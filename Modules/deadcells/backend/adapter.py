@@ -210,9 +210,9 @@ class DeadCellsAdapter(GameAdapter):
             self._live_catalog = read_live_catalog(self.game_directory / 'res.pak')
             state = self.live.launch()
             self.preferences_pending = self.desired != DESIRED_DEFAULTS
-        elif command == 'live_state' and not params:
+        elif command == 'live_state' and (not params or params.keys() == {'readOnly'} and params['readOnly'] is True):
             state = self.live.state()
-            if self.preferences_pending and state['phase'] == 'ready':
+            if not params and not self.live.uncertain and self.preferences_pending and state['phase'] == 'ready':
                 state = self.live.apply_preferences({field: self.desired[key] for key, field in DESIRED_FIELDS.items()})
                 self.preferences_pending = False
         elif command == 'live_set' and params.keys() == {'field', 'value'}:

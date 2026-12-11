@@ -297,8 +297,6 @@ class DeadCellsLiveSession:
         if self.process is None or self.process.poll() is not None:
             self.close()
             return {"phase": "stopped", "rows": []}
-        if self.uncertain:
-            raise _error("outcome_unknown", "unknownOutcome")
         return self._request(0, 0)
 
     def _waiting(self):
@@ -559,10 +557,7 @@ class DeadCellsLiveSession:
                     if include_result and outcome != "ok" and outcome not in (*_ATTEMPT_ERRORS, "outcome_unknown"):
                         raise ValueError("Unrecognized action receipt")
                     if include_result and outcome == "outcome_unknown":
-                        self.uncertain = True
-                        self.run_id = None
-                        self.observed = {}
-                        raise _error("outcome_unknown", "unknownOutcome")
+                        self._unknown_outcome()
                     self.run_id = observation["runId"]
                     self.observed = observation
                     if operation and issued_run != self.run_id:
@@ -591,8 +586,8 @@ class DeadCellsLiveSession:
         return self._waiting()
 
     def _unknown_outcome(self):
-        self.run_id = None
-        self.observed = {}
+        # The last confirmed observation remains useful for read-only status.
+        # All mutations still pass _require_ready, which checks this latch first.
         self.uncertain = True
         raise _error("outcome_unknown", "unknownOutcome")
 

@@ -695,12 +695,13 @@ class DeadCellsLiveTests(unittest.TestCase):
                     session.set_gear_level("weapon1", 88, bad)
             self.assertEqual(game.gear_calls, [(5, 3, 12)])
 
+            last_observation = session.observed
             game.gear_result_uncertain = True
             with self.assertRaises(AdapterError) as error:
                 session.set_gear_level("weapon1", 88, 11)
             self.assertEqual(error.exception.code, "outcome_unknown")
-            self.assertIsNone(session.run_id)
-            self.assertEqual(session.observed, {})
+            self.assertEqual(session.run_id, game.run_id)
+            self.assertEqual(session.observed, last_observation)
             with self.assertRaises(AdapterError):
                 session.set_gear_level("weapon1", 88, 9)
             self.assertEqual(game.gear_calls, [(5, 3, 12), (0, 88, 11)])
@@ -742,6 +743,52 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 test.change("money", 123)
             assert (root / "request").read_bytes() == previous
+
+    def test_read_only_status_still_reads_while_unknown_mutation_stays_blocked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter._live_catalog = {}
+            adapter.desired = {**DESIRED_DEFAULTS, "gameSpeed": 2.0}
+            adapter.preferences_pending = True
+
+            # The Host can mark the outcome unknown before the worker does.
+            ready = adapter._dispatch_live("live_state", {"readOnly": True})
+            self.assertEqual(ready["live"]["phase"], "ready")
+            self.assertEqual(game.operations, [(0, 0)])
+            self.assertTrue(adapter.preferences_pending)
+
+            game.accepting = False
+            with patch.object(live, "REPLY_SECONDS", 0.05), self.assertRaises(AdapterError) as failed:
+                session.change("money", 99)
+            self.assertEqual(failed.exception.code, "outcome_unknown")
+            with patch.object(live, "STATE_REPLY_SECONDS", 0.05):
+                stale = adapter._dispatch_live("live_state", {"readOnly": True})
+            self.assertEqual(stale["live"]["phase"], "stale")
+            self.assertEqual(stale["live"]["runId"], game.run_id)
+
+            game.accepting = True
+            game.money = 31
+            observed = adapter._dispatch_live("live_state", {"readOnly": True})
+            self.assertEqual(observed.target, {"kind": "process", "pid": game.pid})
+            self.assertEqual(observed["live"]["runId"], game.run_id)
+            self.assertEqual(next(row["value"] for row in observed["live"]["rows"] if row["id"] == "money"), 31)
+            # Even if the Host has not seen the worker latch, an ordinary
+            # refresh cannot send the pending preferences across it.
+            adapter._dispatch_live("live_state", {})
+            self.assertTrue(adapter.preferences_pending)
+            self.assertEqual(adapter.desired["gameSpeed"], 2.0)
+            self.assertTrue(session.uncertain)
+            with self.assertRaises(AdapterError) as blocked:
+                session.change("money", 123)
+            self.assertEqual(blocked.exception.code, "outcome_unknown")
+            # The game may read the late status before the next status.
+            self.assertEqual(game.operations, [(0, 0)] * 4)
 
     def test_live_set_errors_carry_exact_current_values_and_process_scope(self):
         with tempfile.TemporaryDirectory() as directory:

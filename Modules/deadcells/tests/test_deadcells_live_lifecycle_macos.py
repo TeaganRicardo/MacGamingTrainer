@@ -95,6 +95,8 @@ class LifecycleFixture(DeadCellsAdapter):
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
+        elif command == "live_state" and params == {"readOnly": True}:
+            effects["gameSpeed"] = 0.5
         elif command == "live_state" and (home / "miss-one-status").exists():
             (home / "miss-one-status").unlink()
             return ScopedReply(
@@ -113,7 +115,8 @@ for line in sys.stdin:
     request = json.loads(line)
     if request["command"].startswith("live_"):
         with (home / "live-requests.log").open("a", encoding="ascii") as trace:
-            trace.write(request["command"] + "\n")
+            suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
+            trace.write(request["command"] + suffix + "\n")
     print(router.handle_encoded(request), flush=True)
 """
 
@@ -172,6 +175,28 @@ model.refreshFromHost()
 wait("a complete read clears the delayed status") { !model.busy && model.hostCurrentIssues.isEmpty }
 precondition(model.liveReady && model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
 
+func checkReadOnlyAfterUnknown() {
+    precondition(model.backendStatus.requiresTargetRestart && model.connected)
+    precondition(model.statusTitle.key == "deadcells.status.readOnly")
+    precondition(model.infiniteHealthEnabled && model.gameSpeed == 0.25)
+    precondition(!model.featurePresentation(DeadCellsCheats.infiniteHealth).canEditDesired)
+    precondition(model.liveValueUnavailableReason("money")?.key == "host.backend.admission.targetRestartRequired")
+    precondition(!model.canPerformRunAction("addScroll"))
+    let before = requests()
+    model.toggle(DeadCellsCheats.infiniteHealth)
+    model.setLiveValue("money", value: 123)
+    model.performRunShortcut("addScroll")
+    model.disableAll()
+    precondition(!model.busy && requests() == before)
+    model.refreshFromHost()
+    wait("Refresh reads verified status without reopening mutations") {
+        !model.busy && model.gameSpeed == 0.5 && requests().last == "live_state:readOnly"
+    }
+    precondition(model.connected && model.backendStatus.requiresTargetRestart)
+    precondition(model.infiniteHealthEnabled && model.hostCurrentIssues.map(\.id).contains("deadcells.restartRequired"))
+    precondition(!model.canPerformRunAction("addScroll"))
+}
+
 let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 if mode != "unknown" {
     precondition(model.runShortcutText("addScroll") == "⌃⌥O")
@@ -191,7 +216,7 @@ if mode != "unknown" {
     try Data().write(to: home.appendingPathComponent("release-scroll"))
     wait("the scroll request lane should settle") { !model.busy }
     if mode == "scroll-unknown" {
-        precondition(model.backendStatus.requiresTargetRestart && !model.liveReady)
+        checkReadOnlyAfterUnknown()
     } else if mode == "clean" {
         precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 1)
     }
@@ -203,7 +228,7 @@ if mode == "clean" || mode == "unknown" {
         wait("an unknown reset must close the target trust gate") {
             model.backendStatus.requiresTargetRestart && !model.busy
         }
-        precondition(!model.liveReady)
+        checkReadOnlyAfterUnknown()
     } else {
         wait("disconnect must settle after a real clear receipt") { !model.liveReady && !model.busy }
         precondition(model.live?.effectsCleared == true)
@@ -252,7 +277,7 @@ case "clean":
 default:
     expected = ["live_launch", "live_add_scroll"]
 }
-precondition(requests().filter { $0 != "live_state" } == expected, "unexpected game mutations: \(requests())")
+precondition(requests().filter { !$0.hasPrefix("live_state") } == expected, "unexpected game mutations: \(requests())")
 print("deadcells_live_lifecycle_fixture_ok")
 """
 

@@ -23,7 +23,7 @@ enum DeadCellsRequest {
     case loadProfile(name: String)
     case deleteProfile(name: String)
     case diagnostics
-    case liveLaunch, liveState, liveDisable, liveResetAll
+    case liveLaunch, liveState, liveReadOnlyState, liveDisable, liveResetAll
     case liveSet(field: String, value: Any)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
@@ -56,7 +56,7 @@ enum DeadCellsRequest {
         case .deleteProfile: .deleteProfile
         case .diagnostics: .diagnostics
         case .liveLaunch: .liveLaunch
-        case .liveState: .liveState
+        case .liveState, .liveReadOnlyState: .liveState
         case .liveDisable, .liveResetAll: .liveDisable
         case .liveSet: .liveSet
         case .liveEncounter: .liveEncounter
@@ -87,6 +87,8 @@ enum DeadCellsRequest {
             return ["feature": field, "value": value]
         case .liveResetAll:
             return ["resetDesired": true]
+        case .liveReadOnlyState:
+            return ["readOnly": true]
         case .setBlueprintDropChance(let value):
             return ["feature": "blueprintDropChance", "value": value]
         case .setGameSpeed(let value):

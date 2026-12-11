@@ -25,7 +25,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     private var hasReadyOwnedRun: Bool {
         guard let live, live.phase == .ready, let pid = live.pid, live.runId != nil,
-              target.isRunning, !admission.requiresTargetRestart else { return false }
+              target.isRunning else { return false }
         return target.processIdentifier.map { $0 == pid } ?? true
     }
     var connected: Bool { liveReady }
@@ -72,7 +72,9 @@ final class DeadCellsModel: TrainerHostModel {
     var busy: Bool { backendStatus.busy }
 
     var statusTitle: TrainerTextToken {
-        if liveReady { return .init(key: "host.connected") }
+        if liveReady {
+            return .init(key: admission.requiresTargetRestart ? "deadcells.status.readOnly" : "host.connected")
+        }
         if launching { return .init(key: "deadcells.status.launching") }
         if live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
         return .init(key: "host.disconnected")
@@ -88,7 +90,15 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
-        runtimeIssue.map { [.init(id: "deadcells.runtime", text: $0, title: .init(key: "host.refreshStatus"))] } ?? []
+        var issues: [TrainerCurrentIssue] = []
+        if admission.requiresTargetRestart {
+            issues.append(.init(id: "deadcells.restartRequired", text: connectionDetailText,
+                                title: .init(key: "deadcells.status.readOnly")))
+        }
+        if let runtimeIssue {
+            issues.append(.init(id: "deadcells.runtime", text: runtimeIssue, title: .init(key: "host.refreshStatus")))
+        }
+        return issues
     }
 
     var connectionMode: TrainerHostConnectionMode { .launchOwned }
@@ -222,7 +232,11 @@ final class DeadCellsModel: TrainerHostModel {
 
     func refreshFromHost() {
         guard hostActionsEnabled else { return }
-        let request: DeadCellsRequest = !detached && live?.pid != nil ? .liveState : .status
+        let request: DeadCellsRequest = if !detached && live?.pid != nil {
+            admission.requiresTargetRestart ? .liveReadOnlyState : .liveState
+        } else {
+            .status
+        }
         guard unavailableReason(request.command) == nil else { return }
         send(request, operation: "host.refreshStatus", announceSuccess: false)
     }
