@@ -1005,6 +1005,33 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter._dispatch_live("live_state", {})
             self.assertEqual([operation for operation, _ in game.operations], [0, APPLY_PREFERENCES, 0])
 
+    def test_diagnostics_use_the_owned_runtime_without_issuing_a_request(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter.profiles = SimpleNamespace(list=lambda: [])
+            adapter.desired = dict(DESIRED_DEFAULTS)
+
+            def connection():
+                checks = adapter.dispatch("diagnostics", {}, None)["diagnostics"]["checks"]
+                return next(check for check in checks if check["id"] == "game_connection")
+
+            self.assertEqual(connection()["detail"], "deadcells.status.waiting")
+            session.state()
+            self.assertTrue(connection()["ok"])
+            self.assertEqual(connection()["detail"], "host.connected")
+            session.uncertain = True
+            self.assertFalse(connection()["ok"])
+            self.assertEqual(connection()["detail"], "host.backend.admission.targetRestartRequired")
+            self.assertEqual([opcode for opcode, _ in game.operations], [0])
+
     def test_rune_grant_requires_current_profile_and_changes_only_the_selected_rune(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

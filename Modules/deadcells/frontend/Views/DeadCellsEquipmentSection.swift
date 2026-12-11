@@ -358,9 +358,10 @@ private struct DeadCellsEquipmentReplacementRows: View {
         let planned = DeadCellsPlannedFunctions.self
         let available = item.map(model.liveReplacementChoices) ?? []
         let choices = matching(available)
-        let chosen = available.first { $0.id == selection }
+        let chosen = choices.first { $0.id == selection }
         let level = parseEquipmentLevel(levelDraft ?? initialLevel)
-        let canReplace = chosen != nil && level != nil && model.canEditLiveEquipment
+        let issue = model.unavailableReason(.liveReplaceEquipment)
+        let canReplace = chosen != nil && level != nil && issue == nil
         let reason = if item == nil || item?.slot == "amulet" {
             text("deadcells.feature.acquireEquipment.destinationUnavailable")
         } else if available.isEmpty {
@@ -412,7 +413,8 @@ private struct DeadCellsEquipmentReplacementRows: View {
                         accessibilityLabel: text(planned.acquireEquipment.titleKey),
                         role: .destructive
                     ) {
-                        guard model.canEditLiveEquipment, let item, let chosen, let level else { return }
+                        guard let item, let level, let chosen, matching(model.liveReplacementChoices(for: item))
+                            .contains(where: { $0.id == chosen.id }) else { return }
                         model.replaceLiveEquipment(chosen.id, level: level, item: item)
                     }
                     .accessibilityIdentifier("deadcells.acquireEquipment.action")
@@ -420,7 +422,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
             }
             .trainerGroupedRows()
         }
-        .onChange(of: available.map(\.id)) { _, ids in
+        .onChange(of: choices.map(\.id)) { _, ids in
             if let selection, !ids.contains(selection) { self.selection = nil }
         }
     }

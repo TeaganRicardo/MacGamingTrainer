@@ -158,12 +158,17 @@ class DeadCellsAdapter(GameAdapter):
             report.add(
                 'backend_session', 'deadcells.diagnostics.session.name', True, 'deadcells.diagnostics.session.detail'
             )
+            runtime = self._live
+            owned = runtime is not None and runtime.process is not None and runtime.process.poll() is None
+            ready = owned and runtime.run_id is not None and not runtime.uncertain
+            detail = (
+                'host.connected' if ready else
+                'host.backend.admission.targetRestartRequired' if owned and runtime.uncertain else
+                'deadcells.status.waiting' if owned else 'deadcells.status.connectionUnavailable'
+            )
             report.add(
-                'game_connection',
-                'deadcells.diagnostics.connection.name',
-                False,
-                'deadcells.status.connectionUnavailable',
-                status='warning',
+                'game_connection', 'deadcells.diagnostics.connection.name', ready, detail,
+                status='passed' if ready else 'warning',
             )
             report.add(
                 'profile_store',
