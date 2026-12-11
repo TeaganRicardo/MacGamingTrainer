@@ -333,6 +333,7 @@
     "deadcells.metric.forgeInvestedPlus": "Legendary Forge +",
     "deadcells.metric.forgeInvestedPlusPlus": "Legendary Forge ++",
     "deadcells.metric.forgeInvestedS": "Legendary Forge S",
-    "deadcells.feature.oneHitKills.help": "Lethal direct weapon hits on ordinary enemies. Bosses, traps, and capped enemies retain stock rules."
+    "deadcells.feature.oneHitKills.help": "Lethal direct weapon hits on ordinary enemies. Bosses, traps, and capped enemies retain stock rules.",
+    "deadcells.feature.invisible.help": "Uses native invisibility and resumes after the game’s normal reveal cooldown."
   }
 }

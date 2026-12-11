@@ -65,7 +65,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
             || additionalEffects.contains { flag($0) == true }
     }
 
-    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills"] }
+    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills", "invisible"] }
 
     func value(_ id: String) -> Double? {
         guard case .number(let value) = rows.first(where: { $0.id == id })?.value else { return nil }
