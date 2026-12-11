@@ -8,7 +8,7 @@ Rules are tagged by how they are enforced:
 - **`[Regression-tested]`** — guarded by portable or macOS behavior/contract tests.
 - **`[Hard review rule]`** — mandatory review gate across all new modules and platform PRs.
 
-> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. Existing modules still carry pre-unification exceptions documented in [§12](#12-current-hades-i--ii-drift--forbidden-legacy-exceptions). The template keeps its frontend in one Swift file because Core contract tests patch it as a single source; split your copy along [§3.2](#3-naming-file-layout--identifier-conventions) as soon as you start filling it in. Its [Save Editor example](../../ContractFixtures/reference_module/backend/save_editor.py) uses a versioned JSON save and a one-field catalog without changing Core. For a fixture run, put `{"formatVersion":1,"gold":12}` in `ReferenceFixture/Saves/Slot1.json` under a temporary home; replace that root when adapting the template to a real game.
+> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. See [§12](#12-reference-scope-for-new-modules) for which parts of the shipped games to use as examples. The template keeps its frontend in one Swift file because Core contract tests patch it as a single source; split your copy along [§3.2](#3-naming-file-layout--identifier-conventions) as soon as you start filling it in. Its [Save Editor example](../../ContractFixtures/reference_module/backend/save_editor.py) uses a versioned JSON save and a one-field catalog without changing Core. For a fixture run, put `{"formatVersion":1,"gold":12}` in `ReferenceFixture/Saves/Slot1.json` under a temporary home; replace that root when adapting the template to a real game.
 
 ---
 
@@ -43,7 +43,7 @@ Rules are tagged by how they are enforced:
    - Integrate the Swift module into Host Core cleanly through [`TrainerGameModule`](../../Sources/Core/Host/TrainerGameModule.swift) and [`TrainerGameContext`](../../Sources/Core/Host/TrainerGameContext.swift).
 
 3. **`@Observable` Model Read by Section Views (`#1112`)** `[Regression-tested]` `[Hard review rule]`
-   - Declare the module model `@Observable`. Don't use `@Published` or `objectWillChange` in it. Hades II uses this pattern (`#1104`). Hades I still redraws its whole page on each model publish (§12).
+   - Declare the module model `@Observable`. Don't use `@Published` or `objectWillChange` in it. Both Hades workbenches use section-scoped observation (`#1104`, `#1305`).
    - Core tracks only the `TrainerHostModel` requirements of an `@Observable` model. State that only the page shows never reaches the Host.
    - `TrainerModuleServices.backendStatus` is not tracked by Observation. Keep observable status in the model and update it from the session or the services status transitions. Track backend access independently of busy state when offline controls stay available during requests.
    - In `workbenchSearch` and `makeManagementCatalog`, read the model inside the closures you return, not while building the catalog. A read while building makes the Host redraw for that state.
@@ -277,13 +277,8 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 
 ---
 
-## 12. Current Hades I / II Drift & Forbidden Legacy Exceptions
+## 12. Reference Scope for New Modules
 
-Start new games from [the reference fixture](../../ContractFixtures/reference_module), not a wholesale copy of either shipped game. [Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) tracks the specific remaining gaps and delivered fixes. Native mechanics, vocabulary, and save formats are not drift.
+Start from [the reference fixture](../../ContractFixtures/reference_module). Use Core as the implementation reference for shared behavior, including command admission, queued desired intents, reply routing, diagnostics, and Save transactions. Use Hades II to choose the equivalent player interaction, not as a module to copy wholesale. Keep native mechanics, vocabulary, and save formats in the game module.
 
-| Area | Universal Standard for Module #3+ | Current `Hades` / `Hades2` Legacy Drift |
-| --- | --- | --- |
-| **Dropdown metadata, warnings & disabled reasons** | Muted `TrainerPopupLabel(primary:mutedSuffixes:)` via [`TrainerNestedPopupButton.swift`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`#763`, `#765`, `#834`, `#889`, `#901`) for all non-primary metadata | Hades II Current Exit metadata is already muted (#1247). Follow the [UI watchlist](hard-ui-specification.md#11-current-hades-i--ii-ui-drift-watchlist-do-not-copy-blindly) for the remaining menu and closed-value checks |
-| **Diagnostics & warning semantics** | [`TrainerDiagnosticsView.swift`](../../Sources/Core/UI/Components/TrainerDiagnosticsView.swift) display-based totals; `.unknown` never counts as `.passed`; warn-first flows | Pre-unification views contain ad-hoc warning vs failure presentation |
-| **Unknown outcome & sparse replies** | Read-only telemetry preserved under unknown outcome (`#1038`, `#1046`); sparse polls preserve catalogs (`#720`, `#760`) | Older polling/recovery edges in existing modules were retrofitted piecemeal rather than designed catalog-first |
-| **Model observation & page shape** | `@Observable` model read by one view per workbench section ([§2.3](#2-architecture-module-boundaries--core-purity), `#1112`) | Hades I observes its `ObservableObject` model at the page level, so each publish redraws the whole page |
+[Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) records the Hades I / II cleanup and verification evidence. Follow the [UI specification](hard-ui-specification.md) and its verification matrix for changes to player-facing controls.
