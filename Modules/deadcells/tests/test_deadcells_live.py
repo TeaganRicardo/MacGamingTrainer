@@ -48,6 +48,7 @@ class GameFixture:
         self.apply_money = False
         self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
         self.flasks = 1
+        self.unlimited_flasks = False
         self.flask_capacity = 3
         self.heal_skill = True
         self.shop_focus = "none"
@@ -56,6 +57,10 @@ class GameFixture:
         self.gear = {0: ["QuickSword", 2, 2], 5: ["BeginnerBow", 3, 3]}
         self.gear_calls = []
         self.gear_result_uncertain = False
+
+    def finish_stock_flask(self, *, cancelled=False):
+        if not cancelled and self.flasks > 0 and not self.unlimited_flasks:
+            self.flasks -= 1
 
     def poll(self):
         path = self.directory / "request"
@@ -80,6 +85,10 @@ class GameFixture:
                     if operation == ADD_SCROLL:
                         self.tiers[tuple(SCROLL_ITEMS)[value]] += 1
                         outcome = "ok"
+                    if operation == EDITABLE["unlimitedFlasks"][0]:
+                        self.unlimited_flasks = bool(value)
+                    if operation == DISABLE_EFFECTS:
+                        self.unlimited_flasks = False
                     if operation == REFILL_FLASKS:
                         outcome = "ok" if self.heal_skill else "blocked"
                         if self.heal_skill:
@@ -127,6 +136,7 @@ class GameFixture:
                     str(self.money) if field.name == "money" else
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.flasks) if field.name == "healings" else
+                    str(self.unlimited_flasks).lower() if field.name == "unlimitedFlasks" else
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
@@ -218,6 +228,8 @@ class DeadCellsLiveTests(unittest.TestCase):
                 self.assertEqual(next(row["value"] for row in scroll["rows"] if row["id"] == "survivalTier"), 3)
                 refill = session.refill_flasks()
                 self.assertEqual(next(row["value"] for row in refill["rows"] if row["id"] == "healings"), 3)
+                flask = session.change("unlimitedFlasks", True)
+                self.assertEqual({row["id"]: row["value"] for row in flask["rows"]}["unlimitedFlasks"], True)
                 shop = session.refresh_shop(initial["encounter"]["sceneId"])
                 self.assertEqual(shop["shopReroll"], {"previousUses": 2, "remainingUses": 1})
                 self.assertEqual(next(row["value"] for row in shop["rows"] if row["id"] == "money"), 720)
@@ -264,6 +276,30 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(error.exception.code, "blocked")
             self.assertEqual(game.flasks, 5)
             self.assertEqual(game.operations, [(0, 0), (REFILL_FLASKS, 0), (REFILL_FLASKS, 0)])
+
+    def test_unlimited_flask_toggle_preserves_charges_on_completion_and_disables_cleanly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+
+            def charges_and_flag(reply):
+                rows = {row["id"]: row["value"] for row in reply["rows"]}
+                return rows["healings"], rows["unlimitedFlasks"]
+
+            self.assertEqual(charges_and_flag(session.state()), (1, False))
+            self.assertEqual(charges_and_flag(session.change("unlimitedFlasks", True)), (1, True))
+            self.assertEqual(game.operations[-1], (126, 1))
+            game.finish_stock_flask()
+            game.finish_stock_flask()
+            self.assertEqual(charges_and_flag(session.state()), (1, True))
+            self.assertEqual(charges_and_flag(session.disable_effects()), (1, False))
+            game.finish_stock_flask(cancelled=True)
+            self.assertEqual(charges_and_flag(session.state()), (1, False))
+            game.finish_stock_flask()
+            self.assertEqual(charges_and_flag(session.state()), (0, False))
 
     def test_shop_uses_only_native_focus_scene_and_cost_and_confirms_final_use(self):
         with tempfile.TemporaryDirectory() as directory:

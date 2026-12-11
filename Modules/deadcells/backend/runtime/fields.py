@@ -68,9 +68,10 @@ FIELDS = (
     RuntimeField('world', 'noMalaise', 'boolean'),
     RuntimeField('world', 'unlimitedJumps', 'boolean'),
     RuntimeField('combat', 'invincible', 'boolean'),
+    RuntimeField('combat', 'unlimitedFlasks', 'boolean'),
 )
 
-_EFFECT_OPERATIONS = {'unlimitedJumps': 121, 'invincible': 125}
+_EFFECT_OPERATIONS = {'unlimitedJumps': 121, 'invincible': 125, 'unlimitedFlasks': 126}
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)

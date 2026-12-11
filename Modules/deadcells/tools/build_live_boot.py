@@ -29,6 +29,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
 
 
 HERO_CAN_RECEIVE_ATTACK = 2041
+HEAL_FLASK_ON_END = 34985
 
 
 class LiveUpdate:
@@ -47,6 +48,7 @@ class LiveUpdate:
         self.unlimited_jumps = self.new_global(7)
         self.speed_percent = self.new_global(3)
         self.invincible = self.new_global(7)
+        self.unlimited_flasks = self.new_global(7)
         self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
 
     def new_global(self, kind):
@@ -91,6 +93,37 @@ class LiveUpdate:
         hero_can_receive_attack.debuginfo.value[:0] = [hero_can_receive_attack.debuginfo.value[0]] * len(prefix)
         hero_can_receive_attack.nops.value = len(hero_can_receive_attack.ops)
         hero_can_receive_attack.nregs.value = len(hero_can_receive_attack.regs)
+
+    def install_flask_charge_guard(self):
+        completion = self.code.fn(HEAL_FLASK_ON_END)
+        seam = 293
+        branch = completion.ops[291]
+        get_count, one, decrement, set_count = completion.ops[seam:seam + 4]
+        if (
+            self.code.full_func_name(completion) != "tool.mainSkills.HealFlask.onEnd"
+            or [op.op for op in (branch, get_count, one, decrement, set_count)]
+            != ["JAlways", "Call1", "Int", "Sub", "Call2"]
+            or branch.df["offset"].value != 5
+            or get_count.df["fun"].value != 13794
+            or self.code.ints[one.df["ptr"].value].value != 1
+            or set_count.df["fun"].value != 13795
+            or completion.ops[302].df["fun"].value != 5327
+        ):
+            raise ValueError("The supported HealFlask consumption body was not found.")
+
+        # Stock completion still heals and refreshes the HUD. Skip only the
+        # charge decrement; the mutation that replaces it still takes its own branch.
+        unlimited = len(completion.regs)
+        completion.regs.append(tIndex(7))
+        gate = (
+            self.encode("GetGlobal", {"dst": unlimited, "global": self.unlimited_flasks}),
+            self.encode("JTrue", {"cond": unlimited, "offset": 4}),
+        )
+        branch.df["offset"].value += len(gate)
+        completion.ops[seam:seam] = gate
+        completion.debuginfo.value[seam:seam] = [completion.debuginfo.value[seam]] * len(gate)
+        completion.nops.value = len(completion.ops)
+        completion.nregs.value = len(completion.regs)
 
     def jump_to(self, jump, target):
         self.instructions[jump].df["offset"].value = target - jump - 1
@@ -651,9 +684,9 @@ class LiveUpdate:
             self.jump_to(disabled, len(self.instructions))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
-        elif name in ("lifeLock", "unlimitedJumps", "invincible"):
+        elif name in ("lifeLock", "unlimitedJumps", "invincible", "unlimitedFlasks"):
             flag = {"lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
-                    "invincible": self.invincible}[name]
+                    "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks}[name]
             self.emit("SetGlobal", **{"global": flag, "src": self.boolean_from(value)})
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
@@ -667,6 +700,7 @@ class LiveUpdate:
         self.emit("SetGlobal", **{"global": self.no_malaise, "src": off})
         self.emit("SetGlobal", **{"global": self.unlimited_jumps, "src": off})
         self.emit("SetGlobal", **{"global": self.invincible, "src": off})
+        self.emit("SetGlobal", **{"global": self.unlimited_flasks, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.jump_to(other_action, len(self.instructions))
@@ -771,6 +805,8 @@ class LiveUpdate:
                 observed = self.as_string(self.read_global(self.unlimited_jumps, 7))
             elif field.name == "invincible":
                 observed = self.as_string(self.read_global(self.invincible, 7))
+            elif field.name == "unlimitedFlasks":
+                observed = self.as_string(self.read_global(self.unlimited_flasks, 7))
             elif field.name == "gameSpeed":
                 observed = self.as_string(self.speed_multiplier())
             else:
@@ -805,9 +841,10 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK)]
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HEAL_FLASK_ON_END)]
     update = LiveUpdate(code)
     update.install()
+    update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
     changed = code.serialise()
     del update, code
