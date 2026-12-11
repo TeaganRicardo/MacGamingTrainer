@@ -322,6 +322,8 @@
     "deadcells.feature.equipment.selectModifier": "选择词条",
     "deadcells.feature.equipment.addModifier": "添加",
     "deadcells.feature.equipment.removeModifier": "移除",
-    "deadcells.feature.equipment.loadModifiers": "检查适配"
+    "deadcells.feature.equipment.loadModifiers": "检查适配",
+    "deadcells.live.shopUnavailable": "请面向商店可用的刷新装置，并确认金币足够。",
+    "deadcells.feature.refreshShop.help": "使用当前对准的商店刷新装置，按游戏原价扣除金币。"
   }
 }

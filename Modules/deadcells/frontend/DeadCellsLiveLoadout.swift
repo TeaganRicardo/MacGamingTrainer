@@ -56,7 +56,8 @@ extension DeadCellsModel {
 
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
         switch function.id {
-        case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "teleportToExit":
+        case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
+             "teleportToExit":
             return runActionUnavailableReason(function.id)
         case "health": return liveValueUnavailableReason("life")
         case "cells": return liveValueUnavailableReason("cells")

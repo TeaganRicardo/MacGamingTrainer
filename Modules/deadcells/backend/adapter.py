@@ -204,6 +204,12 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_refill_flasks' and params.keys() == {'runId'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.refill_flasks()
+        elif command == 'live_refresh_shop' and params.keys() == {'runId', 'sceneId'}:
+            observed = self.live.require_observed_run(params['runId'])
+            scene_id = params['sceneId']
+            if type(scene_id) is not int or observed['encounter']['sceneId'] != scene_id:
+                raise AdapterError('stale_scene', 'deadcells.live.staleScene')
+            state = self.live.refresh_shop(scene_id)
         else:
             raise _invalid_value()
         ready = state['phase'] == 'ready'

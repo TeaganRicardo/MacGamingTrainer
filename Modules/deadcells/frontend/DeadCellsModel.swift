@@ -317,6 +317,9 @@ final class DeadCellsModel: TrainerHostModel {
         case "liftCurse": return liveValueUnavailableReason("curseCounter")
         case "clearMalaise": return liveValueUnavailableReason("heroInfection")
         case "freezeTimer": return freezeTimerUnavailableReason
+        case "refreshShop":
+            guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
+            return unavailableReason(.liveRefreshShop)
         case "revealMap", "teleportToExit":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             if let issue = unavailableReason(.liveEncounter) { return issue }
@@ -343,6 +346,9 @@ final class DeadCellsModel: TrainerHostModel {
         case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsPlannedFunctions.clearMalaise.titleKey)
         case "freezeTimer": toggleFreezeTimer()
         case "revealMap": performLiveEncounter("reveal")
+        case "refreshShop":
+            guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
+            send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsPlannedFunctions.refreshShop.titleKey)
         case "teleportToExit": performLiveEncounter("exit", exitID: selectedLiveExitID)
         default: break
         }
@@ -590,7 +596,8 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .teleportToExit:
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
+             .teleportToExit:
             performRunShortcut(action.rawValue)
         }
     }

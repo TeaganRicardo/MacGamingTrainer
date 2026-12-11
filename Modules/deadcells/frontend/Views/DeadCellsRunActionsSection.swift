@@ -26,7 +26,7 @@ struct DeadCellsRunActionsSection: View {
                     scrollStatPicker
                 }
                 liveActionRow(planned.revealMap)
-                DeadCellsPlannedActionRow(model: model, function: planned.refreshShop)
+                liveActionRow(planned.refreshShop)
                 liveActionRow(planned.teleportToExit, layout: .pickerAction) {
                     exitPicker
                 }
@@ -41,7 +41,8 @@ struct DeadCellsRunActionsSection: View {
         switch function.id {
         case DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
              DeadCellsPlannedFunctions.liftCurse.id, DeadCellsPlannedFunctions.clearMalaise.id,
-             DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.teleportToExit.id:
+             DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
+             DeadCellsPlannedFunctions.teleportToExit.id:
             model.runShortcutText(function.id)
         default:
             DeadCellsShortcutStore.plannedShortcutText(function)
@@ -58,12 +59,14 @@ struct DeadCellsRunActionsSection: View {
         @ViewBuilder picker: () -> Picker
     ) -> some View {
         let unavailable = model.runActionUnavailableReason(function.id).map { localization.string($0) }
+        let help = unavailable ?? (function.id == DeadCellsPlannedFunctions.refreshShop.id
+            ? localization.string("deadcells.feature.refreshShop.help") : "")
         return TrainerLabeledControlRow(
             title: localization.string(function.titleKey),
             icon: function.icon,
             tint: unavailable == nil ? theme.accent : theme.inactive,
             emphasized: false,
-            helpText: unavailable ?? "",
+            helpText: help,
             layout: layout
         ) {
             picker()
@@ -71,7 +74,7 @@ struct DeadCellsRunActionsSection: View {
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: unavailable == nil,
-                helpText: unavailable,
+                helpText: help,
                 accessibilityLabel: localization.string(function.titleKey)
             ) {
                 model.performRunShortcut(function.id)
@@ -106,8 +109,10 @@ struct DeadCellsRunActionsSection: View {
     private var exitPicker: some View {
         let exits = model.liveExits
         let selection = model.selectedLiveExitID
+        let selected = exits.first { $0.id == selection }
+        let selectedTitle = selected.flatMap { $0.names?[localization.language.rawValue] } ?? selected?.title
         return TrainerNestedPopupButton(
-            title: TrainerPopupLabel(primary: exits.first { $0.id == selection }?.title ?? "—"),
+            title: TrainerPopupLabel(primary: selectedTitle ?? "—"),
             entries: exits.map { exit in
                 .item(id: exit.id, label: TrainerPopupLabel(primary: exit.names?[localization.language.rawValue] ?? exit.title), enabled: true, selected: exit.id == selection)
             },
