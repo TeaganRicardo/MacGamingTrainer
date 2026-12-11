@@ -383,7 +383,7 @@
     "deadcells.live.mutationResetUnavailable": "Open the game’s Mutation menu and check that a reset is available.",
     "deadcells.feature.infiniteGold.help": "Take items from normal shops without spending gold. Other gold costs are unchanged.",
     "deadcells.feature.infiniteCells.help": "Invest with the Collector and Legendary Forge without consuming cells.",
-    "deadcells.feature.infiniteAmmo.help": "Beginner’s Bow, Quick Bow, Nerves of Steel, Marksman’s Bow, Infantry Bow, Ice Bow, Gilded Yumi, Hokuto’s Bow, Multiple-nocks Bow, Magic Bow, Blowgun, Sonic Carbine, Throwing Knife and Shrapnel Axes keep their current ammo. Empty weapons stay empty. Free shots aren’t recoverable or counted as lodged ammo. Bow and Endless Quiver and Alchemic Carbine already have unlimited ammo; other finite-ammo weapons are unchanged.",
+    "deadcells.feature.infiniteAmmo.help": "Beginner’s Bow, Quick Bow, Nerves of Steel, Marksman’s Bow, Infantry Bow, Ice Bow, Gilded Yumi, Hokuto’s Bow, Multiple-nocks Bow, Magic Bow, Blowgun, Sonic Carbine, Throwing Knife, Shrapnel Axes and both attacks of the Ice Crossbow keep their current ammo. Empty weapons stay empty. Free shots aren’t recoverable or counted as lodged ammo. Bow and Endless Quiver and Alchemic Carbine already have unlimited ammo; other finite-ammo weapons are unchanged.",
     "deadcells.live.staleProfile": "The loaded Dead Cells profile changed. Refresh and choose again.",
     "deadcells.feature.unlockRune.alreadyOwned": "This profile already owns the Vine Rune."
   }

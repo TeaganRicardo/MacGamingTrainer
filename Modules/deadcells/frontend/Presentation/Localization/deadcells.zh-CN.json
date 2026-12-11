@@ -383,7 +383,7 @@
     "deadcells.live.mutationResetUnavailable": "请打开游戏内的变异菜单，并确认当前可以重置。",
     "deadcells.feature.infiniteGold.help": "在普通商店购买商品不消耗金币，其他金币开支不变。",
     "deadcells.feature.infiniteCells.help": "在收藏家和传奇铸造所投入时不消耗细胞。",
-    "deadcells.feature.infiniteAmmo.help": "初学者弓箭、迅捷之弓、钢铁意志、猎人长弓、步兵短弓、冰之弓、镀金弓、北斗之弓、多头弓、魔法弓、吹箭、音速卡宾枪、飞刀和碎裂手斧射击时不扣现有弹药。弹药用尽后不会自动补充，免费弹体不可拾回，也不计入嵌入弹药。无限箭制弓和炼金卡宾枪原本不限弹药；其他有限弹药的武器不受影响。",
+    "deadcells.feature.infiniteAmmo.help": "初学者弓箭、迅捷之弓、钢铁意志、猎人长弓、步兵短弓、冰之弓、镀金弓、北斗之弓、多头弓、魔法弓、吹箭、音速卡宾枪、飞刀、碎裂手斧和寒冰弩的两种攻击均不扣现有弹药。弹药用尽后不会自动补充，免费弹体不可拾回，也不计入嵌入弹药。无限箭制弓和炼金卡宾枪原本不限弹药；其他有限弹药的武器不受影响。",
     "deadcells.live.staleProfile": "当前加载的《死亡细胞》档位已更换，请刷新后重新选择。",
     "deadcells.feature.unlockRune.alreadyOwned": "当前档位已拥有藤蔓符文。"
   }
