@@ -26,6 +26,10 @@ enum DeadCellsRequest {
     case loadProfile(name: String)
     case deleteProfile(name: String)
     case diagnostics
+    case liveLaunch, liveState, liveDisable
+    case liveSet(field: String, value: Any)
+    case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
+    case workshopCatalog(source: URL)
     case exportWorkshop(source: URL, destination: URL, health: Double)
 
     var command: DeadCellsCommand {
@@ -38,6 +42,12 @@ enum DeadCellsRequest {
         case .loadProfile: .loadProfile
         case .deleteProfile: .deleteProfile
         case .diagnostics: .diagnostics
+        case .liveLaunch: .liveLaunch
+        case .liveState: .liveState
+        case .liveDisable: .liveDisable
+        case .liveSet: .liveSet
+        case .liveEncounter: .liveEncounter
+        case .workshopCatalog: .workshopCatalog
         case .exportWorkshop: .exportWorkshop
         }
     }
@@ -54,7 +64,15 @@ enum DeadCellsRequest {
             return ["name": name]
         case .exportWorkshop(let source, let destination, let health):
             return ["source": source.path, "destination": destination.path, "health": health]
-        case .status, .disableAll, .listProfiles, .diagnostics:
+        case .liveSet(let field, let value):
+            return ["field": field, "value": value]
+        case .liveEncounter(let action, let runID, let sceneID, let exitID):
+            var params: [String: Any] = ["action": action, "runId": runID, "sceneId": sceneID]
+            if let exitID { params["id"] = exitID }
+            return params
+        case .workshopCatalog(let source):
+            return ["source": source.path]
+        case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveDisable:
             return [:]
         }
     }

@@ -13,7 +13,7 @@ from pathlib import Path
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
-from core.reply_target import ScopedReply
+from core.reply_target import ScopedReply, observation_target
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
 
@@ -64,6 +64,9 @@ class DeadCellsAdapter(GameAdapter):
     def __init__(self, context):
         super().__init__(context)
         self.desired = dict(DESIRED_DEFAULTS)
+        self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
+        self._live = None
+        self._live_levels = {}
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
             schema_version=_PROFILE_SCHEMA_VERSION,
@@ -123,6 +126,10 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
+        if command.startswith('live_'):
+            return self._live_command(command, params)
+        if command == 'workshop_catalog':
+            return self._workshop_catalog(params)
         if command == 'export_workshop':
             return self._export_workshop(params)
         if command == 'diagnostics':
@@ -147,6 +154,85 @@ class DeadCellsAdapter(GameAdapter):
             return self._state_payload(diagnostics=report.build(include_counts=False, state=self._state_payload()))
         raise AdapterError('invalid_command', 'deadcells.error.invalidCommand')
 
+    @property
+    def live(self):
+        if self._live is None:
+            from .runtime import DeadCellsLiveSession
+
+            self._live = DeadCellsLiveSession(self.context, self.game_directory)
+        return self._live
+
+    def _live_command(self, command, params):
+        try:
+            return self._dispatch_live(command, params)
+        except ValueError as error:
+            raise _invalid_value() from error
+        except OSError as error:
+            raise AdapterError('live_io_error', 'deadcells.live.ioError', diagnostic=str(error)) from error
+
+    def _dispatch_live(self, command, params):
+        if command == 'live_launch' and not params:
+            from .workshop.live_catalog import read_levels
+
+            self._live_levels = read_levels(self.game_directory / 'res.pak')
+            state = self.live.launch()
+        elif command == 'live_state' and not params:
+            state = self.live.state()
+        elif command == 'live_set' and params.keys() == {'field', 'value'}:
+            state = self.live.change(params['field'], params['value'])
+        elif command == 'live_disable' and not params:
+            state = self.live.disable_effects()
+        elif command == 'live_encounter':
+            state = self._live_encounter(params)
+        else:
+            raise _invalid_value()
+        ready = state['phase'] == 'ready'
+        if ready:
+            state['exitChoices'] = self._exit_choices(state)
+        if ready:
+            target = observation_target(state.get('pid'))
+        else:
+            target = {'kind': 'independent' if command == 'live_launch' else 'observation'}
+        return ScopedReply({'live': state, 'connected': ready}, target)
+
+    def _exit_choices(self, state):
+        from .workshop.live_catalog import exit_choices
+
+        return exit_choices(
+            self._live_levels, state['encounter']['levelId'], state['ownedDlc']
+        )
+
+    def _live_encounter(self, params):
+        action, scene = params.get('action'), params.get('sceneId')
+        keys = {'action', 'runId', 'sceneId'}
+        if action == 'exit':
+            keys.add('id')
+        if action not in ('reveal', 'exit') or keys != params.keys():
+            raise _invalid_value()
+        observed = self.live.require_observed_run(params['runId'])
+        if type(scene) is not int or observed['encounter']['sceneId'] != scene:
+            raise AdapterError('stale_scene', 'deadcells.live.staleScene')
+        if action == 'reveal':
+            return self.live.encounter(action, scene)
+        identifier = params['id']
+        if identifier not in {row['id'] for row in self._exit_choices(observed)}:
+            raise AdapterError('exit_unavailable', 'deadcells.live.exitUnavailable')
+        return self.live.encounter(action, scene, identifier)
+
+    @staticmethod
+    def _workshop_catalog(params):
+        from .workshop import WorkshopError, catalog
+
+        source = params.get('source')
+        if not isinstance(source, str):
+            raise _invalid_value()
+        try:
+            return catalog(Path(source))
+        except (WorkshopError, OSError) as error:
+            raise AdapterError(
+                'workshop_read_failed', 'deadcells.workshop.readFailed', diagnostic=str(error)
+            ) from error
+
     @staticmethod
     def _export_workshop(params):
         from .workshop import WorkshopError, export
@@ -162,4 +248,6 @@ class DeadCellsAdapter(GameAdapter):
             ) from error
 
     def close(self):
-        """Nothing to release: the backend holds no game or file handle."""
+        if self._live is not None:
+            self._live.close()
+            self._live = None

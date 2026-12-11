@@ -12,10 +12,18 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case deleteProfile = "delete_profile"
     case diagnostics = "diagnostics"
     case exportWorkshop = "export_workshop"
+    case workshopCatalog = "workshop_catalog"
+    case liveLaunch = "live_launch"
+    case liveState = "live_state"
+    case liveSet = "live_set"
+    case liveDisable = "live_disable"
+    case liveEncounter = "live_encounter"
 
     var timeout: TimeInterval {
         switch self {
         case .exportWorkshop: return 30.0
+        case .workshopCatalog: return 15.0
+        case .liveLaunch: return 12.0
         default: return 6.0
         }
     }
@@ -29,14 +37,14 @@ enum DeadCellsCommand: String, TrainerCommandContract {
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .setDesired, .disableAll, .loadProfile: return true
+        case .setDesired, .disableAll, .loadProfile, .liveLaunch: return true
         default: return false
         }
     }
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop: return false
+        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .liveLaunch, .liveState: return false
         default: return true
         }
     }

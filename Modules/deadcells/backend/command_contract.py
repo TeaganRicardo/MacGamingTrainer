@@ -16,9 +16,11 @@ def _spec(
     timeout: float = 6.0,
     trusted: bool = True,
     offline: bool = False,
+    owner: bool = False,
+    inner: float = 0.0,
 ) -> DeadCellsCommandSpec:
     # Every command runs in the backend alone: none waits on the game.
-    return _core_spec(name, timeout=timeout, inner=0.0, trusted=trusted, offline=offline)
+    return _core_spec(name, timeout=timeout, inner=inner, trusted=trusted, offline=offline, owner=owner)
 
 
 _COMMAND_SPECS = (
@@ -31,6 +33,12 @@ _COMMAND_SPECS = (
     _spec('delete_profile', trusted=False),
     _spec('diagnostics', trusted=False),
     _spec('export_workshop', timeout=30.0, trusted=False),
+    _spec('workshop_catalog', timeout=15.0, trusted=False),
+    _spec('live_launch', timeout=12.0, trusted=False, owner=True),
+    _spec('live_state', trusted=False, inner=0.35),
+    _spec('live_set', inner=2.5),
+    _spec('live_disable', inner=2.5),
+    _spec('live_encounter', inner=2.5),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
