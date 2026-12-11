@@ -140,3 +140,7 @@ class CollectorCompletionTests(unittest.TestCase):
         self.assertEqual(vm.debits, [])
         self.assertFalse(vm.run(5570, 20, {2: blade, 4: 4, 5: 20}))
         self.assertEqual(blade.fields, {1: 4, 3: False})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -43,6 +43,7 @@ cleared = {
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
 scroll_count = 0
+collector_purchased = False
 
 
 def ready(adapter, *, affix_options=False):
@@ -54,9 +55,12 @@ def ready(adapter, *, affix_options=False):
         for field in FIELDS
     ]
     token = (home / "equipment-token").read_text(encoding="ascii") if (home / "equipment-token").exists() else "2"
+    collector = "-"
+    if (home / "collector-open").exists():
+        collector = "66,QuickSword,20,0,true,false" if collector_purchased else "66,QuickSword,20,3,false,true"
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false", "-",
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false", collector,
     ]
     observed, _, _ = _observation(receipt)
     if affix_options:
@@ -91,6 +95,11 @@ class LifecycleFixture(DeadCellsAdapter):
                 assert release.exists(), "Host fixture did not release the first scroll receipt"
                 if mode == "scroll-unknown":
                     raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
+        elif command == "live_complete_collector":
+            global collector_purchased
+            assert not collector_purchased and (home / "collector-open").exists()
+            assert params == {"runId": 12, "profileGeneration": 7, "menuID": 66, "id": "QuickSword"}
+            collector_purchased = True
         elif command == "live_set":
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
@@ -112,6 +121,7 @@ class LifecycleFixture(DeadCellsAdapter):
 
 manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layout="source")
 adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
+adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword"}}
 adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": "Fire damage", "category": "common"}}
 router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:
@@ -156,7 +166,8 @@ let context = TrainerGameContext<DeadCellsGameModule>(
 let model = context.model
 let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimitedJumps"), ("noMalaise", "noMalaise")]
 wait("backend should be available") { model.hostActionsEnabled }
-precondition(!monitor.isRunning && !model.connected)
+precondition(!monitor.isRunning && !model.connected && model.collectorUnavailable != nil)
+model.completeCollectorBlueprint()
 for (feature, _) in liveToggles {
     precondition(model.liveToggleUnavailableReason(feature) == nil)
     precondition(!model.liveTogglePresentation(feature).canActivate)
@@ -201,6 +212,21 @@ func checkReadOnlyAfterUnknown() {
 }
 
 let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
+if mode == "clean" {
+    precondition(model.liveCollectorSelection == nil && model.collectorUnavailable != nil)
+    try Data().write(to: home.appendingPathComponent("collector-open"))
+    model.refreshFromHost()
+    wait("Collector status should show the selected discovered row and no purchase") {
+        !model.busy && model.liveCollectorSelection?.investedCells == 3
+            && model.liveCollectorSelection?.unlocked == false && model.collectorUnavailable == nil
+    }
+    model.completeCollectorBlueprint()
+    wait("Collector purchase should be reported by the current native receipt") {
+        !model.busy && model.liveCollectorSelection?.unlocked == true
+            && model.collectorUnavailable?.key == "deadcells.feature.collectorProgress.unlocked"
+    }
+    model.completeCollectorBlueprint()
+}
 if mode != "unknown" {
     precondition(model.runShortcutText("addScroll") == "⌃⌥O")
     precondition(model.canPerformRunAction("addScroll"))
@@ -295,7 +321,7 @@ switch mode {
 case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
-    expected = ["live_launch", "live_add_scroll", "live_affix",
+    expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix",
                 "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]
