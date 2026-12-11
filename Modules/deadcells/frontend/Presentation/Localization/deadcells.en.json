@@ -331,6 +331,7 @@
     "deadcells.feature.equipment.loadModifiers": "Check compatibility",
     "deadcells.live.shopRestockUnavailable": "Focus a normal shop’s reroll device with empty stands and stock available.",
     "deadcells.feature.restockShop.help": "Focus the shop’s reroll device. Restock fills empty stands without replacing goods on display or using a reroll.",
+    "deadcells.live.outfitUnavailable": "Open the in-game wardrobe and select an owned outfit compatible with the current head.",
     "deadcells.live.shopUnavailable": "Focus an available shop reroll device.",
     "deadcells.feature.refreshShop.help": "Reroll at the focused shop device, using one of its remaining uses.",
     "deadcells.feature.acquireEquipment.item": "New Equipment",
@@ -349,7 +350,7 @@
     "deadcells.live.mutationResetUnavailable": "Open the game’s Mutation menu and check that a reset is available.",
     "deadcells.feature.infiniteGold.help": "Take items from normal shops without spending gold. Other gold costs are unchanged.",
     "deadcells.feature.infiniteCells.help": "Invest with the Collector and Legendary Forge without consuming cells.",
-    "deadcells.feature.infiniteAmmo.help": "Beginner's Bow, Quick Bow, Nerves of Steel, Marksman’s Bow and Infantry Bow keep their current ammo. Empty bows stay empty. Free arrows aren’t recoverable or counted as lodged ammo.",
+    "deadcells.feature.infiniteAmmo.help": "Beginner’s Bow, Quick Bow, Nerves of Steel, Marksman’s Bow, Infantry Bow, Ice Bow, Gilded Yumi and Hokuto’s Bow keep their current ammo. Empty bows stay empty. Free arrows aren’t recoverable or counted as lodged ammo.",
     "deadcells.live.staleProfile": "The loaded Dead Cells profile changed. Refresh and choose again.",
     "deadcells.feature.unlockRune.alreadyOwned": "This profile already owns the Vine Rune."
   }

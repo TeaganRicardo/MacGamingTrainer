@@ -2,9 +2,11 @@
 
 BASE_CONSUME_AMMO = 1845
 BULLET_SHOOT_FROM_WEAPON = 1741
-# Close Combat (Infantry), Fast, Long (Sniper), Precise, and Start (Beginner)
-# bows each use one stock Weapon.consumeAmmo debit and one ordinary Bullet.
-_BOW_CLASSES = ((15742, 3867), (15763, 3888), (15793, 3918), (15811, 3936), (15837, 3962))
+# The audited single-shot bows all debit once and create one ordinary Bullet.
+_BOW_CLASSES = (
+    (15742, 3867), (15763, 3888), (15766, 3891), (15778, 3903),
+    (15793, 3918), (15798, 3923), (15811, 3936), (15837, 3962),
+)
 
 
 def _shape(operation):

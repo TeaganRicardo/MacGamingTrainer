@@ -331,6 +331,7 @@
     "deadcells.feature.equipment.loadModifiers": "检查适配",
     "deadcells.live.shopRestockUnavailable": "请对准普通商店的刷新装置；店内须有空货架和备货。",
     "deadcells.feature.restockShop.help": "对准商店刷新装置使用。只给空货架补货，不替换在售商品，也不消耗刷新次数。",
+    "deadcells.live.outfitUnavailable": "请打开游戏内换装界面，选择已拥有且兼容当前头部的装束。",
     "deadcells.live.shopUnavailable": "请对准商店可用的刷新装置。",
     "deadcells.feature.refreshShop.help": "对准商店刷新装置使用，消耗该装置一次刷新次数。",
     "deadcells.feature.acquireEquipment.item": "新装备",
@@ -349,7 +350,7 @@
     "deadcells.live.mutationResetUnavailable": "请打开游戏内的变异菜单，并确认当前可以重置。",
     "deadcells.feature.infiniteGold.help": "在普通商店购买商品不消耗金币，其他金币开支不变。",
     "deadcells.feature.infiniteCells.help": "在收藏家和传奇铸造所投入时不消耗细胞。",
-    "deadcells.feature.infiniteAmmo.help": "初学者弓箭、迅捷之弓、钢铁意志、猎人长弓和步兵短弓射击时不扣现有弹药。空弓不补弹，免费箭矢不可拾回，也不计入嵌入箭矢。",
+    "deadcells.feature.infiniteAmmo.help": "初学者弓箭、迅捷之弓、钢铁意志、猎人长弓、步兵短弓、冰之弓、镀金弓和北斗之弓射击时不扣现有弹药。空弓不补弹，免费箭矢不可拾回，也不计入嵌入箭矢。",
     "deadcells.live.staleProfile": "当前加载的《死亡细胞》档位已更换，请刷新后重新选择。",
     "deadcells.feature.unlockRune.alreadyOwned": "当前档位已拥有藤蔓符文。"
   }
