@@ -636,7 +636,7 @@ final class DeadCellsModel: TrainerHostModel {
         case .disableAll:
             disableAll()
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .noSkillCooldowns, .noKnockback,
-             .oneHitKills, .invisible, .rapidFire, .infiniteCells, .infiniteAmmo:
+             .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit, .restockShop:

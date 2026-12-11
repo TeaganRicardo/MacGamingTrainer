@@ -13,6 +13,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
     case oneHitKills
     case invisible
     case rapidFire
+    case infiniteGold
     case infiniteCells
     case infiniteAmmo
     case infiniteFlasks
@@ -32,7 +33,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .infiniteHealth: DeadCellsCheats.infiniteHealth.label.rawKey
         case .disableAll: "host.disableAll"
         case .decreaseGameSpeed, .increaseGameSpeed: "deadcells.shortcut.\(rawValue)"
-        case .invincibility, .noSkillCooldowns, .noKnockback, .oneHitKills, .invisible, .rapidFire, .infiniteCells,
+        case .invincibility, .noSkillCooldowns, .noKnockback, .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells,
              .infiniteAmmo, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit, .restockShop:
             "deadcells.feature.\(rawValue)"
@@ -51,6 +52,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .oneHitKills: TrainerSemanticIcon.Concept.impact
         case .invisible: DeadCellsIcon.invisible
         case .rapidFire: TrainerSemanticIcon.Concept.actionSpeed
+        case .infiniteGold: TrainerSemanticIcon.Concept.currency
         case .infiniteCells: TrainerSemanticIcon.Concept.item
         case .infiniteAmmo: DeadCellsIcon.ammo
         case .infiniteFlasks: DeadCellsIcon.flask
