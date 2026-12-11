@@ -95,6 +95,19 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.reforge.titleKey)
     }
 
+    var vineRuneUnavailable: TrainerTextToken? {
+        guard liveReady, let rune = live?.vineRune, rune.choice != nil else { return liveValueUnavailableReason }
+        if rune.owned { return TrainerTextToken(key: "deadcells.feature.unlockRune.alreadyOwned") }
+        if !rune.available { return TrainerTextToken(key: "deadcells.status.notAvailableInRun") }
+        return unavailableReason(.liveGrantVine)
+    }
+
+    func grantLiveVineRune() {
+        guard vineRuneUnavailable == nil, let rune = live?.vineRune, let runID = live?.runId else { return }
+        send(.liveGrantVine(runID: runID, profileGeneration: rune.profileGeneration),
+             operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
+    }
+
     func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
@@ -112,6 +125,8 @@ extension DeadCellsModel {
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
         case "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
+        case "unlockRune":
+            return vineRuneUnavailable
         case "forgeLevel":
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation", "resetMutations":

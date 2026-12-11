@@ -29,9 +29,28 @@ struct DeadCellsProgressionSection: View {
             }
             VStack(spacing: 1) {
                 ForEach([planned.unlockBlueprint, planned.unlockRune, planned.unlockOutfit]) { function in
+                    if function.id == planned.unlockRune.id, model.liveReady,
+                       let rune = model.live?.vineRune, let label = rune.choice {
+                        let reason = model.vineRuneUnavailable.map { localization.string($0) }
+                        TrainerLabeledControlRow(
+                            title: localization.string(function.titleKey), icon: function.icon,
+                            tint: reason == nil ? theme.accent : theme.inactive, emphasized: false,
+                            helpText: reason ?? ""
+                        ) {
+                            Text(label.names?[localization.language.rawValue] ?? label.title)
+                            TrainerSecondaryActionButton(
+                                title: localization.string("deadcells.feature.unlockRune.action"),
+                                enabled: reason == nil, helpText: reason,
+                                accessibilityLabel: localization.string(function.titleKey)
+                            ) {
+                                model.grantLiveVineRune()
+                            }
+                        }
+                    } else {
                     DeadCellsPlannedActionRow(model: model, function: function) {
                         DeadCellsPlannedPicker(labelKey: function.titleKey, identifier: "\(function.id).choice",
                                                role: .rowAction, reason: localization.string(function.reason))
+                    }
                     }
                 }
                 DeadCellsPlannedActionRow(model: model, function: planned.collectorProgress)
