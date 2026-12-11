@@ -57,6 +57,13 @@ PROGRESSION_FIELDS = (
     integer('progression', 'goldReservesLevel', 5),
 )
 
+VINE_RUNE_STATE = (
+    integer('progression', 'runeProfileGeneration', 2_147_483_647),
+    RuntimeField('progression', 'vineRuneAvailable', 'boolean'),
+    RuntimeField('progression', 'vineRuneOwned', 'boolean'),
+    RuntimeField('progression', 'vineRuneActive', 'boolean'),
+)
+
 # Ordering and numerical bounds are part of the existing versioned overlay.
 FIELDS = (
     integer('resources', 'money', 99_999_999),
@@ -86,6 +93,7 @@ FIELDS = (
     RuntimeField('resources', 'infiniteCells', 'boolean'),
     RuntimeField('combat', 'infiniteAmmo', 'boolean'),
     *PROGRESSION_FIELDS,
+    *VINE_RUNE_STATE,
 )
 
 _EFFECT_OPERATIONS = {
@@ -103,7 +111,7 @@ _EFFECT_OPERATIONS = {
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)
-    if field not in PROGRESSION_FIELDS and field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
+    if field not in (*PROGRESSION_FIELDS, *VINE_RUNE_STATE) and field.name not in {'maxLife', 'gameTimeS', 'noMalaise', *SCROLL_ITEMS}
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")
@@ -134,3 +142,5 @@ RESET_MUTATIONS = 133
 REPLACEABLE_SLOTS = frozenset({"weapon1", "weapon2", "skill1", "skill2", "backpack"})
 DLC_IDS = ("RiseOfTheGiant", "TheBadSeed", "FatalFalls", "TheQueenAndTheSea", "Purple")
 DECIMAL_SCALE = 100
+
+GRANT_VINE_RUNE = 135

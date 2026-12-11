@@ -33,6 +33,7 @@ from .fields import (
     IMMUNE_MALAISE,
     GEAR_LEVEL_MAX,
     GEAR_LEVEL_MIN,
+    GRANT_VINE_RUNE,
     REFILL_FLASKS,
     REFORGE_AFFIXES,
     REFRESH_SHOP,
@@ -52,12 +53,14 @@ from .fields import (
     SPAWN_EQUIPMENT,
     STATE_REPLY_SECONDS,
     TAKE_EXIT,
+    VINE_RUNE_STATE,
 )
 
 _INT32 = Struct("<i")
 _LIVE_BOOT_RECIPE = Path(__file__).with_name("live_boot_patch.json")
 _ATTEMPT_ERRORS = {
     "stale_item": "staleItem",
+    "stale_profile": "staleProfile",
     "stale_scene": "staleScene",
     "blocked": "actionUnavailable",
     "shop_unavailable": "shopUnavailable",
@@ -75,6 +78,9 @@ def _identifiers(raw: str) -> list[str]:
 
 def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     rows = []
+    rune_names = ("profileGeneration", "available", "owned", "active")
+    rune_fields = dict(zip(VINE_RUNE_STATE, rune_names, strict=True))
+    vine_rune: dict[str, bool | int | float] = {}
     for field, raw in zip(FIELDS, numbers[2:]):
         if field.name == "heroInfection" and raw == "-":
             continue
@@ -87,7 +93,10 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
                 raise ValueError("Non-finite observation")
         else:
             value = int(raw)
-        rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
+        if field in rune_fields:
+            vine_rune[rune_fields[field]] = value
+        else:
+            rows.append({**field.row(field.name, value), "editable": field.name in EDITABLE})
 
     item, level, outcome, detail, biome, scene, remaining, total, revealed, dlc, mutations, *equipment, shop = numbers[
         2 + len(FIELDS) :
@@ -111,6 +120,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
         {
             "runId": int(numbers[1]),
             "rows": rows,
+            "vineRune": vine_rune,
             "loadout": loadout,
             "mutations": _identifiers(mutations),
             "ownedDlc": _identifiers(dlc),
@@ -256,6 +266,18 @@ class DeadCellsLiveSession:
         if receipt.get("spawnedItem") != item_id:
             raise _error("spawn_unavailable", "spawnUnavailable")
         return receipt
+
+    def grant_vine_rune(self, run_id: int, profile_generation: int) -> dict[str, Any]:
+        profile = self.require_observed_run(run_id)["vineRune"]
+        if type(profile_generation) is not int or profile_generation != profile["profileGeneration"]:
+            raise _error("stale_profile", "staleProfile")
+        if not profile["available"]:
+            raise _error("blocked", "actionUnavailable")
+        state, _ = self._attempt(GRANT_VINE_RUNE, 0, b"", profile_generation)
+        observed = state["vineRune"]
+        if not (observed["profileGeneration"] == profile_generation and observed["owned"] and observed["active"]):
+            self._unknown_outcome()
+        return state
 
     def replace_equipment(self, slot: str, token: int, item_id: str, level: int) -> dict[str, Any]:
         self._require_ready()

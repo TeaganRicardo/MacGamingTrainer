@@ -30,7 +30,8 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
-    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, SET_GEAR_LEVEL, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT,
+    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_VINE_RUNE, SET_GEAR_LEVEL, REFORGE_AFFIXES, REPLACEABLE_SLOTS,
+    REPLACE_EQUIPMENT,
 )
 
 
@@ -56,6 +57,8 @@ class LiveUpdate:
         self.instructions = []
         self.return_jumps = []
         self.last_sequence = self.new_global(3)
+        self.last_profile = self.new_global(self.types["tool.ItemMetaManager"])
+        self.profile_generation = self.new_global(3)
         self.health_lock = self.new_global(7)
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
@@ -327,6 +330,96 @@ class LiveUpdate:
         for jump in jumps:
             self.jump_to(jump, len(self.instructions))
         return observed, observed_level
+
+    def profile_token(self, profile, sequence):
+        previous = self.read_global(self.last_profile, "tool.ItemMetaManager")
+        generation = self.read_global(self.profile_generation, 3)
+        same = self.emit("JEq", a=profile, b=previous, offset=0)
+        self.emit("SetGlobal", **{"global": self.last_profile, "src": profile})
+        self.emit("SetGlobal", **{"global": self.profile_generation, "src": sequence})
+        self.emit("Mov", dst=generation, src=sequence)
+        self.jump_to(same, len(self.instructions))
+        return generation
+
+    def refresh_vine_markers(self, stage, hud):
+        # Hero.applyItemPickEffect refreshes these same VineLadder objects for LadderKey.
+        absent = [
+            self.emit("JNull", reg=hud, offset=0),
+            self.emit("JNull", reg=self.get(hud, "minimap"), offset=0),
+        ]
+        entities = self.get(stage, "entitiesByClass")
+        vines = self.register("hl.types.ArrayObj")
+        self.emit("SafeCast", dst=vines, src=self.call(339, entities, self.constant(35400)))
+        absent.append(self.emit("JNull", reg=vines, offset=0))
+        index, length, storage = self.constant(0), self.get(vines, "length"), self.get(vines, "array")
+        start = self.emit("Label")
+        absent.append(self.emit("JSGte", a=index, b=length, offset=0))
+        item, vine = self.register(9), self.register("en.inter.VineLadder")
+        self.emit("GetArray", dst=item, array=storage, index=index)
+        self.emit("UnsafeCast", dst=vine, src=item)
+        self.call(19051, vine)  # VineLadder.minimapTracking
+        self.emit("Incr", dst=index)
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        for jump in absent:
+            self.jump_to(jump, len(self.instructions))
+
+    def observe_vine_rune(self, user, profile, inventory, hero):
+        rune = self.read_global(2367, "String")  # Stock supported item ID: LadderKey.
+        owned = self.call(5559, profile, rune)  # ItemMetaManager.hasPermanentItem
+        active = self.call(460, inventory, rune)  # Inventory.hasItem
+        available = self.register(7)
+        self.emit("Bool", dst=available, value=False)
+        main = self.get(self.read_global(458, "$Main"), "ME")
+        unavailable = [
+            self.emit("JTrue", cond=owned, offset=0),
+            self.emit("JTrue", cond=active, offset=0),
+            self.emit("JNull", reg=main, offset=0),
+            self.emit("JNotEq", a=self.get(main, "user"), b=user, offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
+        ]
+        catalog = self.get(self.read_global(658, "$Data"), "item")
+        lookup = self.call(295, self.get(catalog, "byId"), rune)  # CastleDB item ID
+        unavailable.append(self.emit("JNull", reg=lookup, offset=0))
+        self.emit("Bool", dst=available, value=True)
+        for jump in unavailable:
+            self.jump_to(jump, len(self.instructions))
+        return rune, main, available, owned, active
+
+    def grant_vine_rune(self, operation, generation, expected, user, profile, inventory, hero, stage, hud, outcome):
+        rune, main, available, owned, active = self.observe_vine_rune(user, profile, inventory, hero)
+        end = [self.emit("JNotEq", a=operation, b=self.constant(GRANT_VINE_RUNE), offset=0)]
+        self.emit("Mov", dst=outcome, src=self.literal("stale_profile"))
+        end.append(self.emit("JNotEq", a=generation, b=expected, offset=0))
+        self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+        end.append(self.emit("JFalse", cond=available, offset=0))
+
+        item = self.call(552, rune, self.none(552, 1))  # InventItem.fromItem
+        end.append(self.emit("JNull", reg=item, offset=0))
+        item_data = self.get(item, "_itemData")
+        end.append(self.emit("JNull", reg=item_data, offset=0))
+        end.append(self.emit("JNotEq", a=self.get(item_data, "group"), b=self.constant(9), offset=0))
+        added = self.call(5560, profile, rune)  # ItemMetaManager.addPermanentItem
+        end.append(self.emit("JFalse", cond=added, offset=0))
+        self.call(422, inventory, item)  # Inventory.add; existing vines read this inventory, not just the profile.
+        self.emit("Mov", dst=owned, src=self.call(5559, profile, rune))
+        self.emit("Mov", dst=active, src=self.call(460, inventory, rune))
+        self.emit("Bool", dst=available, value=False)
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        end.extend((
+            self.emit("JFalse", cond=owned, offset=0),
+            self.emit("JFalse", cond=active, offset=0),
+        ))
+        # Main.update consumes this exact native save request for its current selected User.
+        self.set(main, "waitToSave", owned)
+        self.refresh_vine_markers(stage, hud)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+        return {
+            "runeProfileGeneration": generation, "vineRuneAvailable": available,
+            "vineRuneOwned": owned, "vineRuneActive": active,
+        }
 
     def join_identifiers(self, owner, array_field=None, item_kind=False):
         text = self.literal("-")
@@ -1010,6 +1103,7 @@ class LiveUpdate:
         self.skip("JNull", reg=user)
         profile = self.get(user, "itemMeta")
         self.skip("JNull", reg=profile)
+        profile_generation = self.profile_token(profile, sequence)
         self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
         has_infection = self.call(233, user)  # User.br_hasInfection
         run = self.get(data, "curRunId")
@@ -1055,10 +1149,14 @@ class LiveUpdate:
                           outcome, detail)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
                                     outcome, detail)
+        vine_rune = self.grant_vine_rune(
+            operation, profile_generation, expected_target, user, profile, inventory, hero, stage, hud, outcome
+        )
 
         separator = self.literal(" ")
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
         progression = {
+            **vine_rune,
             "bossStemCells": self.call(222, user),  # User.br_numGot, not the active difficulty.
             "recyclingLevel": self.call(5567, profile),  # ItemMetaManager.getRecycleCount
             "goldReservesLevel": self.call(5565, profile),  # ItemMetaManager.getMetaMoneyCount
