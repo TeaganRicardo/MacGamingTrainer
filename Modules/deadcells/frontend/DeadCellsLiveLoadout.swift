@@ -30,6 +30,11 @@ extension DeadCellsModel {
         send(.liveMutation(action: action, runID: runID, id: id), operation: title)
     }
 
+    func resetLiveMutations() {
+        guard canEditLiveMutations, let runID = liveMutationGeneration else { return }
+        send(.liveResetMutations(runID: runID), operation: DeadCellsPlannedFunctions.resetMutations.titleKey)
+    }
+
     var liveEquipmentGeneration: Int? { liveReady ? live?.runId : nil }
     var liveEquipment: [DeadCellsLiveEquipment] { liveReady ? live?.equipment ?? [] : [] }
     var canEditLiveEquipment: Bool { liveReady && unavailableReason(.liveAffix) == nil }
@@ -109,7 +114,7 @@ extension DeadCellsModel {
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "forgeLevel":
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
-        case "removeMutation", "acquireMutation":
+        case "removeMutation", "acquireMutation", "resetMutations":
             return canEditLiveMutations ? nil : liveValueUnavailableReason
         case "reforge":
             return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
@@ -119,7 +124,7 @@ extension DeadCellsModel {
             return liveEquipment.contains(where: { !liveReplacementChoices(for: $0).isEmpty })
                 ? unavailableReason(.liveReplaceEquipment) : liveValueUnavailableReason
         case "invincibility", "infiniteFlasks", "unlimitedJumps", "noMalaise", "noSkillCooldowns", "noKnockback",
-             "oneHitKills", "invisible", "rapidFire":
+             "oneHitKills", "invisible", "rapidFire", "infiniteCells":
             return liveToggleUnavailableReason(function.id)
         default: return function.reason
         }

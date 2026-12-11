@@ -42,6 +42,7 @@ from .fields import (
     REPLACE_EQUIPMENT,
     REPLY_SECONDS,
     REQUEST_HEADER,
+    RESET_MUTATIONS,
     REVEAL_MAP,
     SCROLL_ITEMS,
     SCROLL_STATS,
@@ -241,7 +242,7 @@ class DeadCellsLiveSession:
         result = self._request(index, argument)
         if identifier == "heroInfection" and not any(row["id"] == identifier for row in result["rows"]):
             raise _error("malaise_unavailable", "malaiseUnavailable")
-        if identifier in {"noKnockback", "oneHitKills"} and not any(
+        if identifier in {"noKnockback", "oneHitKills", "infiniteCells"} and not any(
             row["id"] == identifier and row["value"] is value for row in result["rows"]
         ):
             raise _error("action_unavailable", "actionUnavailable")
@@ -312,6 +313,16 @@ class DeadCellsLiveSession:
         previous, remaining = map(int, detail.split(","))
         state["shopReroll"] = {"previousUses": previous, "remainingUses": remaining}
         return state
+
+    def reset_mutations(self):
+        self._require_ready()
+        try:
+            result, _ = self._attempt(RESET_MUTATIONS, 0, b"")
+        except AdapterError as error:
+            if error.code == "blocked":
+                raise _error("mutation_reset_unavailable", "mutationResetUnavailable") from error
+            raise
+        return result
 
     def mutation(self, action, identifier):
         self._require_ready()

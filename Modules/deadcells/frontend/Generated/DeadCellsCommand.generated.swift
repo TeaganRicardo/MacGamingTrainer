@@ -19,6 +19,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case liveDisable = "live_disable"
     case liveEncounter = "live_encounter"
     case liveMutation = "live_mutation"
+    case liveResetMutations = "live_reset_mutations"
     case liveAffix = "live_affix"
     case liveAddScroll = "live_add_scroll"
     case liveRefillFlasks = "live_refill_flasks"

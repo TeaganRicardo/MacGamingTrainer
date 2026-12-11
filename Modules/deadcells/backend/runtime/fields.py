@@ -83,6 +83,7 @@ FIELDS = (
     RuntimeField('combat', 'oneHitKills', 'boolean'),
     RuntimeField('combat', 'invisible', 'boolean'),
     RuntimeField('combat', 'rapidFire', 'boolean'),
+    RuntimeField('resources', 'infiniteCells', 'boolean'),
     *PROGRESSION_FIELDS,
 )
 
@@ -95,6 +96,7 @@ _EFFECT_OPERATIONS = {
     'rapidFire': 129,
     'oneHitKills': 130,
     'invisible': 131,
+    'infiniteCells': 137,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)

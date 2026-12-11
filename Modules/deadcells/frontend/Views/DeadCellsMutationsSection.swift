@@ -71,7 +71,20 @@ private struct DeadCellsMutationControls: View {
                 }
                 .accessibilityIdentifier("deadcells.removeMutation.action")
             }
-            DeadCellsPlannedActionRow(model: model, function: planned.resetMutations)
+            TrainerLabeledControlRow(
+                title: localization.string(planned.resetMutations.titleKey), icon: planned.resetMutations.icon,
+                tint: model.canEditLiveMutations ? theme.accent : theme.inactive, emphasized: false,
+                helpText: localization.string("deadcells.feature.resetMutations.help")
+            ) {
+                TrainerSecondaryActionButton(
+                    title: localization.string("deadcells.feature.resetMutations.action"),
+                    enabled: model.canEditLiveMutations,
+                    helpText: localization.string("deadcells.feature.resetMutations.help"),
+                    accessibilityLabel: localization.string(planned.resetMutations.titleKey)
+                ) {
+                    model.resetLiveMutations()
+                }
+            }
             TrainerDualPickerActionRow(
                 title: text(planned.acquireMutation.titleKey),
                 icon: planned.acquireMutation.icon,

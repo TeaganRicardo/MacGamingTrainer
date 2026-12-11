@@ -336,6 +336,9 @@
     "deadcells.feature.oneHitKills.help": "直接武器命中可击杀普通敌人；Boss、机关和有伤害上限的敌人沿用原版规则。",
     "deadcells.feature.invisible.help": "使用原生隐身效果；显形后按游戏原有冷却恢复。",
     "deadcells.feature.reforge.help": "重掷当前所选、可重铸装备的词条，不消耗金币，不改变品质。",
-    "deadcells.feature.rapidFire.help": "仅将装备中的猎人长弓、步兵短弓的射后间隔减半。"
+    "deadcells.feature.rapidFire.help": "仅将装备中的猎人长弓、步兵短弓的射后间隔减半。",
+    "deadcells.feature.resetMutations.help": "请先打开游戏内的变异菜单。按原价扣金币，并保留原版不可重置的变异。",
+    "deadcells.live.mutationResetUnavailable": "请打开游戏内的变异菜单，并确认当前可以重置。",
+    "deadcells.feature.infiniteCells.help": "在收藏家和传奇铸造所投入时不消耗细胞。"
   }
 }

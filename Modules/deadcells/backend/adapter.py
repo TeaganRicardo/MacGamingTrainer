@@ -193,6 +193,9 @@ class DeadCellsAdapter(GameAdapter):
             state = self._live_encounter(params)
         elif command == 'live_mutation':
             state = self._live_mutation(params)
+        elif command == 'live_reset_mutations' and params.keys() == {'runId'}:
+            self.live.require_observed_run(params['runId'])
+            state = self.live.reset_mutations()
         elif command == 'live_affix':
             state = self._live_affix(params)
         elif command == 'live_reforge' and params.keys() == {'runId', 'slot', 'token'}:

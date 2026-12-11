@@ -16,6 +16,7 @@ from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
 from bow_recovery import OLD_SKILL_EXECUTE, install_bow_recovery
+from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
@@ -65,10 +66,11 @@ class LiveUpdate:
         self.unlimited_flasks = self.new_global(7)
         self.invisible = self.new_global(7)
         self.bow_recovery = self.new_global(7)
+        self.free_cell_investments = self.new_global(7)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
-            "invisible": self.invisible, "rapidFire": self.bow_recovery,
+            "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
         }
@@ -965,6 +967,7 @@ class LiveUpdate:
     def install(self):
         install_malaise_guard(self.code, self.encode, self.no_malaise)
         self.install_hero_attack_guard()
+        install_cell_investment_guards(self.code, self.encode, self.free_cell_investments)
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
         install_one_hit_guard(self.code, self.encode, self.one_hit_kills)
@@ -1110,7 +1113,7 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, ENTITY_APPLY_ATTACK, HEAL_FLASK_ON_END)]
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, ENTITY_APPLY_ATTACK, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS)]
     update = LiveUpdate(code)
     update.install()
     update.install_flask_charge_guard()
