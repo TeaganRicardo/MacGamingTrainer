@@ -327,6 +327,8 @@
     "deadcells.feature.refreshShop.help": "Reroll at the focused shop device, using one of its remaining uses.",
     "deadcells.feature.acquireEquipment.item": "New Equipment",
     "deadcells.feature.acquireEquipment.chooseItem": "Choose Equipment",
-    "deadcells.feature.acquireEquipment.destinationUnavailable": "Select an occupied weapon, skill, or backpack slot."
+    "deadcells.feature.acquireEquipment.destinationUnavailable": "Select an occupied weapon, skill, or backpack slot.",
+    "deadcells.feature.noSkillCooldowns.help": "Finishes cooldowns after ordinary single-use skills in either equipped slot.",
+    "deadcells.feature.noKnockback.help": "Removes the added impulse from ordinary enemy hits; scripted and trap movement stay native."
   }
 }

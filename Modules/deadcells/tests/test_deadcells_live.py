@@ -577,6 +577,31 @@ class DeadCellsLiveTests(unittest.TestCase):
                             session.replace_equipment("weapon1", game.token, "AssaultShield", 5)
                         assert len(game.operations) == 2
 
+    def test_no_knockback_changes_only_the_observed_toggle_and_disable_all_clears_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+
+            def value(result):
+                return next(row["value"] for row in result["rows"] if row["id"] == "noKnockback")
+
+            assert value(session.state()) is False
+            assert value(session.change("noKnockback", True)) is True
+            assert game.operations[-1] == (128, 1)
+            assert value(session.change("noKnockback", False)) is False
+            game.confirm_knockback = False
+            with self.assertRaises(AdapterError) as unapplied:
+                session.change("noKnockback", True)
+            assert unapplied.exception.code == "action_unavailable"
+            game.confirm_knockback = True
+            session.change("noKnockback", True)
+            assert value(session.disable_effects()) is False
+            assert game.operations[-1] == (DISABLE_EFFECTS, 0)
+
+
     def test_travel_is_acknowledged_before_the_new_scene_is_observed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -76,6 +76,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     for field, raw in zip(FIELDS, numbers[2:]):
         if field.name == "heroInfection" and raw == "-":
             continue
+        value: bool | int | float
         if field.kind == "boolean":
             value = {"true": True, "false": False}[raw]
         elif field.kind == "number":
@@ -258,7 +259,7 @@ class DeadCellsLiveSession:
             raise _error("blocked", "actionUnavailable")
         if not any(item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]):
             raise _error("stale_item", "staleItem")
-        payload = _LENGTH.pack(level) + item_id.encode("ascii")
+        payload = _INT32.pack(level) + item_id.encode("ascii")
         state, _ = self._attempt(REPLACE_EQUIPMENT, EQUIPMENT_SLOTS.index(slot), payload, token)
         if not any(
             item["slot"] == slot

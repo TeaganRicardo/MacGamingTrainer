@@ -13,9 +13,18 @@ struct DeadCellsLiveToggleRow: View {
             icon: function.icon,
             state: model.liveTogglePresentation(function.id)
                 .trainerControlState(using: theme, localization: localization),
+            helpText: behaviorDetail,
             shortcutText: model.runShortcutText(function.id)
         ) {
             model.toggleLiveFeature(function.id)
+        }
+    }
+
+    private var behaviorDetail: String? {
+        switch function.id {
+        case "noSkillCooldowns": localization.string("deadcells.feature.noSkillCooldowns.help")
+        case "noKnockback": localization.string("deadcells.feature.noKnockback.help")
+        default: nil
         }
     }
 }

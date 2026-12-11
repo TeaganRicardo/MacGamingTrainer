@@ -15,7 +15,9 @@ from pathlib import Path
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
+from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
+from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -48,7 +50,15 @@ class LiveUpdate:
         self.unlimited_jumps = self.new_global(7)
         self.speed_percent = self.new_global(3)
         self.invincible = self.new_global(7)
+        self.no_skill_cooldown = self.new_global(7)
+        self.no_knockback = self.new_global(7)
         self.unlimited_flasks = self.new_global(7)
+        self.feature_flags = {
+            "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
+            "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
+            "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
+            "noMalaise": self.no_malaise,
+        }
         self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
 
     def new_global(self, kind):
@@ -775,10 +785,8 @@ class LiveUpdate:
             self.jump_to(disabled, len(self.instructions))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
-        elif name in ("lifeLock", "unlimitedJumps", "invincible", "unlimitedFlasks"):
-            flag = {"lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
-                    "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks}[name]
-            self.emit("SetGlobal", **{"global": flag, "src": self.boolean_from(value)})
+        elif name in self.feature_flags:
+            self.emit("SetGlobal", **{"global": self.feature_flags[name], "src": self.boolean_from(value)})
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
         else:
@@ -787,11 +795,8 @@ class LiveUpdate:
     def disable_effects(self, operation, data):
         other_action = self.emit("JNotEq", a=operation, b=self.constant(DISABLE_EFFECTS), offset=0)
         off = self.boolean_from(self.constant(0))
-        self.emit("SetGlobal", **{"global": self.health_lock, "src": off})
-        self.emit("SetGlobal", **{"global": self.no_malaise, "src": off})
-        self.emit("SetGlobal", **{"global": self.unlimited_jumps, "src": off})
-        self.emit("SetGlobal", **{"global": self.invincible, "src": off})
-        self.emit("SetGlobal", **{"global": self.unlimited_flasks, "src": off})
+        for flag in self.feature_flags.values():
+            self.emit("SetGlobal", **{"global": flag, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.jump_to(other_action, len(self.instructions))
@@ -805,6 +810,8 @@ class LiveUpdate:
     def install(self):
         install_malaise_guard(self.code, self.encode, self.no_malaise)
         self.install_hero_attack_guard()
+        install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
+        install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
         multiplier = self.speed_multiplier()
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
@@ -891,16 +898,8 @@ class LiveUpdate:
                 observed = self.as_string(self.base_tier(inventory, self.literal(SCROLL_ITEMS[field.name])))
             elif field.name == "healings":
                 observed = self.as_string(self.observe_healings(heal))
-            elif field.name == "lifeLock":
-                observed = self.as_string(self.read_global(self.health_lock, 7))
-            elif field.name == "noMalaise":
-                observed = self.as_string(self.read_global(self.no_malaise, 7))
-            elif field.name == "unlimitedJumps":
-                observed = self.as_string(self.read_global(self.unlimited_jumps, 7))
-            elif field.name == "invincible":
-                observed = self.as_string(self.read_global(self.invincible, 7))
-            elif field.name == "unlimitedFlasks":
-                observed = self.as_string(self.read_global(self.unlimited_flasks, 7))
+            elif field.name in self.feature_flags:
+                observed = self.as_string(self.read_global(self.feature_flags[field.name], 7))
             elif field.name == "gameSpeed":
                 observed = self.as_string(self.speed_multiplier())
             else:
@@ -935,7 +934,7 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HEAL_FLASK_ON_END)]
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, HEAL_FLASK_ON_END)]
     update = LiveUpdate(code)
     update.install()
     update.install_flask_charge_guard()
