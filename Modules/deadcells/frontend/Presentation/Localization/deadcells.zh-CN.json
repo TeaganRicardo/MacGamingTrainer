@@ -339,6 +339,7 @@
     "deadcells.feature.rapidFire.help": "仅将装备中的猎人长弓、步兵短弓的射后间隔减半。",
     "deadcells.feature.resetMutations.help": "请先打开游戏内的变异菜单。按原价扣金币，并保留原版不可重置的变异。",
     "deadcells.live.mutationResetUnavailable": "请打开游戏内的变异菜单，并确认当前可以重置。",
-    "deadcells.feature.infiniteCells.help": "在收藏家和传奇铸造所投入时不消耗细胞。"
+    "deadcells.feature.infiniteCells.help": "在收藏家和传奇铸造所投入时不消耗细胞。",
+    "deadcells.feature.infiniteAmmo.help": "迅捷之弓、钢铁意志、猎人长弓和步兵短弓射击时不扣现有弹药。空弓不补弹，免费箭矢不可拾回，也不计入嵌入箭矢。"
   }
 }

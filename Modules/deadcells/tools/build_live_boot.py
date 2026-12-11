@@ -15,6 +15,7 @@ from pathlib import Path
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
+from ammo_consume import install_ammo_guards
 from bow_recovery import OLD_SKILL_EXECUTE, install_bow_recovery
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
@@ -66,11 +67,13 @@ class LiveUpdate:
         self.unlimited_flasks = self.new_global(7)
         self.invisible = self.new_global(7)
         self.bow_recovery = self.new_global(7)
+        self.infinite_ammo = self.new_global(7)
         self.free_cell_investments = self.new_global(7)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
             "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
+            "infiniteAmmo": self.infinite_ammo,
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
         }
@@ -1119,6 +1122,7 @@ def recipe(source: bytes) -> list[list]:
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
     function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
+    function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))
     changed = code.serialise()
     del update, code
     parsed = Bytecode.from_bytes(changed).section_offsets

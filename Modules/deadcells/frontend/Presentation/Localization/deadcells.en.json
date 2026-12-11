@@ -339,6 +339,7 @@
     "deadcells.feature.rapidFire.help": "Halves the recovery between shots from an equipped Marksman’s Bow or Infantry Bow.",
     "deadcells.feature.resetMutations.help": "Open the game’s Mutation menu. The usual gold cost and mutation exceptions apply.",
     "deadcells.live.mutationResetUnavailable": "Open the game’s Mutation menu and check that a reset is available.",
-    "deadcells.feature.infiniteCells.help": "Invest with the Collector and Legendary Forge without consuming cells."
+    "deadcells.feature.infiniteCells.help": "Invest with the Collector and Legendary Forge without consuming cells.",
+    "deadcells.feature.infiniteAmmo.help": "Quick Bow, Nerves of Steel, Marksman’s Bow and Infantry Bow keep their current ammo. Empty bows stay empty. Free arrows aren’t recoverable or counted as lodged ammo."
   }
 }

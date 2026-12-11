@@ -27,6 +27,7 @@ struct DeadCellsLiveToggleRow: View {
         case "oneHitKills": localization.string("deadcells.feature.oneHitKills.help")
         case "invisible": localization.string("deadcells.feature.invisible.help")
         case "rapidFire": localization.string("deadcells.feature.rapidFire.help")
+        case "infiniteAmmo": localization.string("deadcells.feature.infiniteAmmo.help")
         case "infiniteCells": localization.string("deadcells.feature.infiniteCells.help")
         default: ""
         }

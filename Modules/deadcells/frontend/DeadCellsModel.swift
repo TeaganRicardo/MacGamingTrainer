@@ -370,10 +370,14 @@ final class DeadCellsModel: TrainerHostModel {
         let state = liveReady ? live?.flag(nativeToggleField(id)) : nil
         let issue = liveToggleUnavailableReason(id)
         let armed = state == true
-        let hasSupportedBow = liveEquipment.contains {
-            ($0.slot == "weapon1" || $0.slot == "weapon2") && ($0.itemId == "LongBow" || $0.itemId == "CloseCombatBow")
+        let itemIDs: [String] = switch id {
+        case "rapidFire": ["LongBow", "CloseCombatBow"]
+        case "infiniteAmmo": ["FastBow", "PreciseBow", "LongBow", "CloseCombatBow"]
+        default: []
         }
-        let equipped = id != "rapidFire" || hasSupportedBow
+        let equipped = itemIDs.isEmpty || liveEquipment.contains {
+            ($0.slot == "weapon1" || $0.slot == "weapon2") && itemIDs.contains($0.itemId)
+        }
         return .init(enabled: armed, supported: true, connected: liveReady, active: armed && equipped,
                      dormant: armed && !equipped, activationPending: false, canActivate: issue == nil,
                      canEditDesired: issue == nil, unavailableReason: issue)
@@ -629,7 +633,7 @@ final class DeadCellsModel: TrainerHostModel {
         case .disableAll:
             disableAll()
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .noSkillCooldowns, .noKnockback,
-             .oneHitKills, .invisible, .rapidFire, .infiniteCells:
+             .oneHitKills, .invisible, .rapidFire, .infiniteCells, .infiniteAmmo:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
              .teleportToExit:
