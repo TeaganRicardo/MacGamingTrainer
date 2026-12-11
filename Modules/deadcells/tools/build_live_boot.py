@@ -32,6 +32,12 @@ from games.deadcells.runtime.fields import (  # noqa: E402
 
 
 HERO_CAN_RECEIVE_ATTACK = 2041
+INVISIBILITY_AFFECT = 48
+# The pinned game's native sources use value 0. Invisibility stacks by value;
+# use our own reversible entry, with no native damage-bonus affect.
+OVERLAY_INVISIBILITY_VALUE = 131073
+INVISIBILITY_REVEAL_COOLDOWN = 220200960
+
 HEAL_FLASK_ON_END = 34985
 
 
@@ -55,9 +61,11 @@ class LiveUpdate:
         self.no_knockback = self.new_global(7)
         self.one_hit_kills = self.new_global(7)
         self.unlimited_flasks = self.new_global(7)
+        self.invisible = self.new_global(7)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
+            "invisible": self.invisible,
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
         }
@@ -227,6 +235,53 @@ class LiveUpdate:
         self.emit("ToSFloat", dst=denominator, src=self.constant(DECIMAL_SCALE))
         self.emit("SDiv", dst=result, a=numerator, b=denominator)
         return result
+
+    def float_int(self, value):
+        result = self.register(6)
+        self.emit("ToSFloat", dst=result, src=self.constant(value))
+        return result
+
+    def owned_invisibility(self, hero):
+        value = self.float_int(OVERLAY_INVISIBILITY_VALUE)
+        boxed = self.register(self.code.fn(880).resolve_fun(self.code).args[2].value)
+        self.emit("ToDyn", dst=boxed, src=value)
+        affect = self.call(880, hero, self.constant(INVISIBILITY_AFFECT), boxed)  # Entity.getAffect
+        return affect, value
+
+    def remove_owned_invisibility(self, hero):
+        own, _ = self.owned_invisibility(hero)
+        absent = self.emit("JNull", reg=own, offset=0)
+        self.call(882, hero, own)  # Entity.removeAffects removes exactly this entry.
+        self.jump_to(absent, len(self.instructions))
+
+    def maintain_invisibility(self, game, hero):
+        done = [
+            self.emit("JFalse", cond=self.read_global(self.invisible, 7), offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.call(664, game), offset=0),  # Game.hasCinematic
+        ]
+        own, value = self.owned_invisibility(hero)
+        has_own = self.emit("JNotNull", reg=own, offset=0)
+        # Existing native cloak keeps priority. On a genuine break, the native
+        # code resets the idle timer and owns the reveal cooldown.
+        done.extend((
+            self.emit("JTrue", cond=self.call(873, hero, self.constant(INVISIBILITY_AFFECT)), offset=0),
+            self.emit("JNotGte", a=self.get(hero, "invisibilityTimer"), b=self.float_int(30), offset=0),
+            self.emit("JTrue", cond=self.call(340, self.get(self.get(hero, "cd"), "fastCheck"),
+                      self.constant(INVISIBILITY_REVEAL_COOLDOWN)), offset=0),
+        ))
+        acquire = self.emit("JAlways", offset=0)
+        self.jump_to(has_own, len(self.instructions))
+        # Affect.t uses frames; renew an existing entry before natural expiry.
+        done.append(self.emit("JNotLt", a=self.get(own, "t"), b=self.float_int(30), offset=0))
+        self.jump_to(acquire, len(self.instructions))
+        duration = self.register(6)
+        self.emit("Float", dst=duration, ptr=64)  # Native amulet uses 1.5 seconds.
+        tag_ref = self.register(self.code.fn(2083).resolve_fun(self.code).args[3].value)
+        self.emit("Ref", dst=tag_ref, src=value)
+        self.call(2083, hero, self.constant(INVISIBILITY_AFFECT), duration, tag_ref, self.none(2083, 4))
+        for jump in done:
+            self.jump_to(jump, len(self.instructions))
 
     def speed_multiplier(self):
         raw = self.read_global(self.speed_percent, 3)
@@ -796,18 +851,23 @@ class LiveUpdate:
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
         elif name in self.feature_flags:
             self.emit("SetGlobal", **{"global": self.feature_flags[name], "src": self.boolean_from(value)})
+            if name == "invisible":
+                enabled = self.emit("JNotEq", a=value, b=self.constant(0), offset=0)
+                self.remove_owned_invisibility(hero)
+                self.jump_to(enabled, len(self.instructions))
         elif name == "gameSpeed":
             self.emit("SetGlobal", **{"global": self.speed_percent, "src": value})
         else:
             raise ValueError(f"No Dead Cells live action for {name}")
 
-    def disable_effects(self, operation, data):
+    def disable_effects(self, operation, hero, data):
         other_action = self.emit("JNotEq", a=operation, b=self.constant(DISABLE_EFFECTS), offset=0)
         off = self.boolean_from(self.constant(0))
         for flag in self.feature_flags.values():
             self.emit("SetGlobal", **{"global": flag, "src": off})
         self.emit("SetGlobal", **{"global": self.speed_percent, "src": self.constant(DECIMAL_SCALE)})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
+        self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
 
     def set_malaise_immunity(self, operation, value, outcome):
@@ -835,6 +895,7 @@ class LiveUpdate:
         data = self.get(game, "data")
         self.skip("JNull", reg=data)
         self.keep_hero_healed(hero)
+        self.maintain_invisibility(game, hero)
 
         request = self.literal(SESSION_PLACEHOLDER + "/request")
         self.skip("JFalse", cond=self.call(6411, request))  # FileSystem.exists
@@ -884,7 +945,7 @@ class LiveUpdate:
         for jump in payload_end:
             self.jump_to(jump, len(self.instructions))
 
-        self.disable_effects(operation, data)
+        self.disable_effects(operation, hero, data)
         spawned, spawned_level = self.spawn(hero, stage, identifier, operation, argument)
         outcome, detail = self.literal("blocked"), self.literal("-")
         self.set_malaise_immunity(operation, argument, outcome)

@@ -55,6 +55,7 @@ class GameFixture:
         self.confirm_knockback = True
         self.one_hit = False
         self.confirm_one_hit = True
+        self.invisibility_armed = False
         self.flask_capacity = 3
         self.heal_skill = True
         self.shop_focus = "none"
@@ -94,10 +95,13 @@ class GameFixture:
                     if operation == ADD_SCROLL:
                         self.tiers[tuple(SCROLL_ITEMS)[value]] += 1
                         outcome = "ok"
+                    if operation == EDITABLE["invisible"][0]:
+                        self.invisibility_armed = bool(value)
                     if operation == EDITABLE["unlimitedFlasks"][0]:
                         self.unlimited_flasks = bool(value)
                     if operation == DISABLE_EFFECTS:
                         self.unlimited_flasks = False
+                        self.invisibility_armed = False
                         self.no_knockback = False
                     if operation == EDITABLE["oneHitKills"][0] and self.confirm_one_hit:
                         self.one_hit = bool(value)
@@ -169,6 +173,7 @@ class GameFixture:
                     str(self.unlimited_flasks).lower() if field.name == "unlimitedFlasks" else
                     str(self.no_knockback).lower() if field.name == "noKnockback" else
                     str(self.one_hit).lower() if field.name == "oneHitKills" else
+                    str(self.invisibility_armed).lower() if field.name == "invisible" else
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
@@ -445,6 +450,23 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 test.change("money", 123)
             assert (root / "request").read_bytes() == previous
+
+    def test_invisibility_arms_the_resident_toggle_and_disable_all_clears_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = GameFixture(root)
+
+            def armed(reply):
+                return next(row["value"] for row in reply["rows"] if row["id"] == "invisible")
+
+            assert armed(session.state()) is False
+            assert armed(session.change("invisible", True)) is True
+            assert armed(session.change("invisible", False)) is False
+            assert armed(session.change("invisible", True)) is True
+            assert armed(session.disable_effects()) is False
+            assert session.process.operations == [(0, 0), (131, 1), (131, 0), (131, 1), (DISABLE_EFFECTS, 0)]
 
     def test_disable_effects_is_one_acknowledged_command(self):
         with tempfile.TemporaryDirectory() as directory:
