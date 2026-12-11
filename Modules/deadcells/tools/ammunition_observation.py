@@ -1,11 +1,13 @@
-"""Read the pinned game's finite main-slot bow magazines without mutating them."""
+"""Read the pinned game's verified main-slot magazines without mutating them."""
 
 # Each class uses a finite InventItem magazine. Linked offhands, backpack
 # weapons and special charge meters do not share this observation contract.
-_FINITE_BOWS = (
-    (15742, "CloseCombatBow"), (15757, "DualBow"), (15763, "FastBow"), (15766, "FrostBow"),
-    (15778, "HeavyBow"), (15793, "LongBow"), (15796, "MagicBow"), (15798, "MarkBow"),
-    (15811, "PreciseBow"), (15837, "StartBow"),
+_FINITE_MAGAZINES = (
+    (15735, "bow.$Blowgun"), (15742, "bow.$CloseCombatBow"), (15757, "bow.$DualBow"),
+    (15763, "bow.$FastBow"), (15766, "bow.$FrostBow"), (15778, "bow.$HeavyBow"),
+    (15793, "bow.$LongBow"), (15796, "bow.$MagicBow"), (15798, "bow.$MarkBow"),
+    (15811, "bow.$PreciseBow"), (15831, "bow.$SonicCrossbow"), (15837, "bow.$StartBow"),
+    (15844, "$ThrowingKnife"),
 )
 
 
@@ -15,8 +17,8 @@ def observe_ammunition(update, weapons, item):
     weapon = update.call(4799, weapons, item)  # HeroWeaponsManager.findItemInMain
     missing.append(update.emit("JNull", reg=weapon, offset=0))
     eligible = []
-    for global_id, name in _FINITE_BOWS:
-        kind = f"tool.weap.bow.${name}"
+    for global_id, name in _FINITE_MAGAZINES:
+        kind = f"tool.weap.{name}"
         if update.code.global_types[global_id].value != update.types[kind]:
             raise ValueError(f"The stock ammunition source for {name} changed.")
         cls = update.read_global(global_id, kind)
