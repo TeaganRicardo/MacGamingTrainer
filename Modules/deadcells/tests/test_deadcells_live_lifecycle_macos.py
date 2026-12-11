@@ -146,9 +146,9 @@ let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimite
 wait("backend should be available") { model.hostActionsEnabled }
 precondition(!monitor.isRunning && !model.connected)
 for (feature, _) in liveToggles {
-    precondition(model.liveToggleUnavailableReason(feature) != nil)
+    precondition(model.liveToggleUnavailableReason(feature) == nil)
     precondition(!model.liveTogglePresentation(feature).canActivate)
-    model.toggleLiveFeature(feature)
+    precondition(model.liveTogglePresentation(feature).canEditDesired)
 }
 context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
 wait("the Host should admit the launch-owned process and read one ready state") { model.liveReady }
