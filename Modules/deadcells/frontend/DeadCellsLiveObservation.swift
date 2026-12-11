@@ -52,14 +52,19 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let replacementChoices: [DeadCellsLiveChoice]?
     let compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
-    let vineRune: VineRune?
+    let permanentRunes: PermanentRunes?
 
-    struct VineRune: Decodable, Equatable {
+    struct PermanentRunes: Decodable, Equatable {
         let profileGeneration: Int
-        let available: Bool
-        let owned: Bool
-        let active: Bool
-        let choice: DeadCellsLiveChoice?
+        let grants: [Grant]
+
+        struct Grant: Decodable, Equatable {
+            let id: String
+            let available: Bool
+            let owned: Bool
+            let active: Bool
+            let choice: DeadCellsLiveChoice?
+        }
     }
 
     var exits: [DeadCellsLiveExit] { exitChoices ?? [] }

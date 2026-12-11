@@ -40,7 +40,7 @@ enum DeadCellsRequest {
     case liveReplaceEquipment(runID: Int, slot: String, token: Int, id: String, level: Int)
     case liveMutation(action: String, runID: Int, id: String)
     case liveResetMutations(runID: Int)
-    case liveGrantVine(runID: Int, profileGeneration: Int)
+    case liveGrantRune(runID: Int, profileGeneration: Int, runeID: String)
     case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
     case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
@@ -70,7 +70,7 @@ enum DeadCellsRequest {
         case .liveReplaceEquipment: .liveReplaceEquipment
         case .liveMutation: .liveMutation
         case .liveResetMutations: .liveResetMutations
-        case .liveGrantVine: .liveGrantVine
+        case .liveGrantRune: .liveGrantRune
         case .liveAffix: .liveAffix
         case .exportWorkshop: .exportWorkshop
         }
@@ -116,8 +116,8 @@ enum DeadCellsRequest {
             return ["runId": runID, "slot": slot, "token": token]
         case .liveResetMutations(let runID):
             return ["runId": runID]
-        case .liveGrantVine(let runID, let generation):
-            return ["runId": runID, "profileGeneration": generation]
+        case .liveGrantRune(let runID, let generation, let runeID):
+            return ["runId": runID, "profileGeneration": generation, "runeId": runeID]
         case .workshopCatalog(let source):
             return ["source": source.path]
         case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveDisable:

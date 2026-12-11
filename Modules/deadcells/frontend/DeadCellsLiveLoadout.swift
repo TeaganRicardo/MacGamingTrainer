@@ -109,16 +109,23 @@ extension DeadCellsModel {
              operation: DeadCellsPlannedFunctions.reforge.titleKey)
     }
 
-    var vineRuneUnavailable: TrainerTextToken? {
-        guard liveReady, let rune = live?.vineRune, rune.choice != nil else { return liveValueUnavailableReason }
-        if rune.owned { return TrainerTextToken(key: "deadcells.feature.unlockRune.alreadyOwned") }
-        if !rune.available { return TrainerTextToken(key: "deadcells.status.notAvailableInRun") }
-        return unavailableReason(.liveGrantVine)
+    var livePermanentRunes: DeadCellsLiveObservation.PermanentRunes? {
+        liveReady ? live?.permanentRunes : nil
     }
 
-    func grantLiveVineRune() {
-        guard vineRuneUnavailable == nil, let rune = live?.vineRune, let runID = live?.runId else { return }
-        send(.liveGrantVine(runID: runID, profileGeneration: rune.profileGeneration),
+    func runeGrantUnavailable(_ rune: DeadCellsLiveObservation.PermanentRunes.Grant) -> TrainerTextToken? {
+        guard livePermanentRunes?.grants.contains(rune) == true, rune.choice != nil else {
+            return liveValueUnavailableReason
+        }
+        if rune.owned { return TrainerTextToken(key: "deadcells.feature.unlockRune.alreadyOwned") }
+        if !rune.available { return TrainerTextToken(key: "deadcells.status.notAvailableInRun") }
+        return unavailableReason(.liveGrantRune)
+    }
+
+    func grantLiveRune(_ rune: DeadCellsLiveObservation.PermanentRunes.Grant) {
+        guard runeGrantUnavailable(rune) == nil, let profile = livePermanentRunes,
+              let runID = live?.runId else { return }
+        send(.liveGrantRune(runID: runID, profileGeneration: profile.profileGeneration, runeID: rune.id),
              operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
     }
 
@@ -140,7 +147,9 @@ extension DeadCellsModel {
         case "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":
-            return vineRuneUnavailable
+            guard let runes = livePermanentRunes else { return liveValueUnavailableReason }
+            if runes.grants.contains(where: { runeGrantUnavailable($0) == nil }) { return nil }
+            return runes.grants.first.map { runeGrantUnavailable($0) } ?? liveValueUnavailableReason
         case "forgeLevel":
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation", "resetMutations":
