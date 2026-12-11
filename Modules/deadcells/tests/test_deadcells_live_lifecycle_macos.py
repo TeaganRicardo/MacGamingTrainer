@@ -36,9 +36,9 @@ from games.deadcells.runtime.session import _observation
 
 home = Path.home()
 pid = 1234
-effects = {"lifeLock": True, "stopGameTime": True, "gameSpeed": 0.25, "blueprintDropChance": 20}
+effects = {"lifeLock": True, "stopGameTime": True, "gameSpeed": 0.25, "movementSpeed": 1.75, "blueprintDropChance": 20}
 cleared = {
-    "lifeLock": False, "stopGameTime": False, "gameSpeed": 1, "blueprintDropChance": -1,
+    "lifeLock": False, "stopGameTime": False, "gameSpeed": 1, "movementSpeed": 1, "blueprintDropChance": -1,
     "invincible": False, "unlimitedJumps": False, "noMalaise": False,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
