@@ -45,7 +45,7 @@ mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
 scroll_count = 0
 
 
-def ready():
+def ready(adapter, *, affix_options=False):
     # Use the historic gameplay asset's receipt format, not a second frontend wire model.
     rows = [
         "-" if field.name == "heroInfection" else
@@ -53,15 +53,15 @@ def ready():
         "false" if field.kind == "boolean" else "7"
         for field in FIELDS
     ]
+    token = (home / "equipment-token").read_text(encoding="ascii") if (home / "equipment-token").exists() else "2"
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", "2:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false", "-",
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-", "-", "-", "-", "-", "-", "false", "-",
     ]
     observed, _, _ = _observation(receipt)
-    return ScopedReply(
-        {"live": {"phase": "ready", "pid": pid, **observed}, "connected": True},
-        {"kind": "process", "pid": pid},
-    )
+    if affix_options:
+        observed["affixOptions"] = {"slot": "weapon1", "token": int(token), "ids": ["FireDamage"]}
+    return adapter._live_payload({"phase": "ready", "pid": pid, **observed})
 
 
 class LifecycleFixture(DeadCellsAdapter):
@@ -95,6 +95,8 @@ class LifecycleFixture(DeadCellsAdapter):
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
+        elif command == "live_affix" and params["action"] == "options":
+            return ready(self, affix_options=True)
         elif command == "live_state" and params == {"readOnly": True}:
             effects["gameSpeed"] = 0.5
         elif command == "live_state" and (home / "miss-one-status").exists():
@@ -105,12 +107,13 @@ class LifecycleFixture(DeadCellsAdapter):
             )
         elif command != "live_state":
             return super().dispatch(command, params, request_id)
-        return ready()
+        return ready(self)
 
 
 manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layout="source")
-router = JsonlRequestRouter(LifecycleFixture(GameAdapterContext.from_manifest(manifest)),
-                            save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
+adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
+adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": "Fire damage", "category": "common"}}
+router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:
     request = json.loads(line)
     if request["command"].startswith("live_"):
@@ -222,6 +225,26 @@ if mode != "unknown" {
     }
 }
 
+if mode == "clean" {
+    let equipped = model.liveEquipment[0]
+    model.requestLiveAffixChoices(for: equipped)
+    wait("the options receipt should populate the equipped item's modifier menu") {
+        !model.busy && model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"]
+    }
+
+    model.refreshFromHost()
+    wait("ordinary status should finish") { !model.busy }
+    precondition(model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"],
+                 "ordinary status dropped compatible options for the unchanged equipped item")
+
+    try "77".write(to: home.appendingPathComponent("equipment-token"), atomically: true, encoding: .ascii)
+    model.refreshFromHost()
+    wait("a new item in the same slot should be observed") {
+        !model.busy && model.liveEquipment.first?.token == 77
+    }
+    precondition(model.live?.compatibleAffixes == nil, "options carried over to a different equipped item")
+}
+
 if mode == "clean" || mode == "unknown" {
     model.disconnectFromHost()
     if mode == "unknown" {
@@ -272,7 +295,7 @@ switch mode {
 case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
-    expected = ["live_launch", "live_add_scroll",
+    expected = ["live_launch", "live_add_scroll", "live_affix",
                 "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]

@@ -769,7 +769,7 @@ final class DeadCellsModel: TrainerHostModel {
     private func installLiveObservation(_ raw: Any) {
         do {
             let data = try JSONSerialization.data(withJSONObject: raw, options: [.fragmentsAllowed])
-            let observation = try JSONDecoder().decode(DeadCellsLiveObservation.self, from: data)
+            var observation = try JSONDecoder().decode(DeadCellsLiveObservation.self, from: data)
             if let monitoredPID = target.processIdentifier, let observedPID = observation.pid,
                monitoredPID != observedPID { return }
             if observation.phase == .stale {
@@ -808,6 +808,7 @@ final class DeadCellsModel: TrainerHostModel {
                 || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
                 selectedLiveExitID = nil
             }
+            if !detached, let live { observation.retainAffixChoices(from: live) }
             if live != observation { live = observation }
         } catch {
             clearLiveObservation()
