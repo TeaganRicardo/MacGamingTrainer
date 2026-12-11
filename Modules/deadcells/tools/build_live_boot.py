@@ -16,8 +16,9 @@ from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
 from air_jump import patch_air_jump
 from ammo_consume import install_ammo_guards
-from bow_recovery import OLD_SKILL_EXECUTE, install_bow_recovery
+from bow_recovery import install_bow_recovery
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
+from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_UP_AFFIX, emit_quality_change
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
@@ -31,7 +32,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
-    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_VINE_RUNE, SET_GEAR_LEVEL, REFORGE_AFFIXES, REPLACEABLE_SLOTS,
+    GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_VINE_RUNE, SET_GEAR_LEVEL, SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS,
     REPLACE_EQUIPMENT,
 )
 
@@ -422,7 +423,7 @@ class LiveUpdate:
             "vineRuneOwned": owned, "vineRuneActive": active,
         }
 
-    def join_identifiers(self, owner, array_field=None, item_kind=False):
+    def join_identifiers(self, owner, array_field=None, item_kind=False, *, excluding=None):
         text = self.literal("-")
         comma = self.literal(",")
         missing = self.emit("JNull", reg=owner, offset=0)
@@ -436,7 +437,11 @@ class LiveUpdate:
         self.emit("UnsafeCast", dst=value, src=element)
         if item_kind:
             value = self.call(531, value)  # InventItem.getItemKind
+        if excluding is not None:
+            skip = self.emit("JEq", a=value, b=excluding, offset=0)
         self.emit("Mov", dst=text, src=self.call(20, self.call(20, text, comma), value))
+        if excluding is not None:
+            self.jump_to(skip, len(self.instructions))
         self.emit("Incr", dst=index)
         self.jump_to(self.emit("JAlways", offset=0), start)
         for jump in (missing, no_array, finished):
@@ -707,10 +712,44 @@ class LiveUpdate:
         for jump in end:
             self.jump_to(jump, len(self.instructions))
 
+    def edit_gear_quality(self, packet, length, game, hero, inventory, slots, slot, item, outcome):
+        end = [
+            self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size + 4), offset=0),
+            self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("amulet")), offset=0),
+        ]
+        target = self.call(313, packet, self.constant(REQUEST_HEADER.size))  # Bytes.getI32
+        end.append(self.emit("JUGte", a=target, b=self.constant(MAX_ORDINARY_QUALITY + 1), offset=0))
+        level = self.call(472, item)
+        ammo = self.get(item, "ammo")
+        quality = self.read_global(QUALITY_UP_AFFIX, "String")
+        channels = ("affixes", "inactiveAffixes")
+        before = [self.join_identifiers(item, field, excluding=quality) for field in channels]
+        observed, attempted = emit_quality_change(self, item, target)
+        not_written = self.emit("JFalse", cond=attempted, offset=0)
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        end.append(self.emit("JNotEq", a=observed, b=target, offset=0))
+        self.refresh_inventory(game, hero)
+        for (prior, _), current in zip(slots, self.read_equipment(inventory), strict=True):
+            end.append(self.emit("JNotEq", a=prior, b=current, offset=0))
+        end.extend((
+            self.emit("JNotEq", a=level, b=self.call(472, item), offset=0),
+            self.emit("JNotEq", a=ammo, b=self.get(item, "ammo"), offset=0),
+            self.emit("JNotEq", a=target, b=self.call(GET_UPGRADE_LEVEL, item), offset=0),
+        ))
+        for signature, field in zip(before, channels, strict=True):
+            current = self.join_identifiers(item, field, excluding=quality)
+            comparison = self.call(14, signature, current)  # String.__compare, not object identity.
+            end.append(self.emit("JNotEq", a=comparison, b=self.constant(0), offset=0))
+        self.jump_to(not_written, len(self.instructions))
+        end.append(self.emit("JNotEq", a=observed, b=target, offset=0))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+
     def edit_affixes(self, operation, identifier, packet, length, game, hero, inventory, slots, slot, expected,
                      outcome, detail):
         jumps = []
-        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES):
+        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES, SET_GEAR_QUALITY):
             jumps.append(self.emit("JEq", a=operation, b=self.constant(action), offset=0))
         unhandled = self.emit("JAlways", offset=0)
         for jump in jumps:
@@ -734,6 +773,10 @@ class LiveUpdate:
         self.reforge_affixes(length, hero, inventory, slots, slot, item, outcome)
         end.append(self.emit("JAlways", offset=0))
         self.jump_to(not_reforge, len(self.instructions))
+        not_quality = self.emit("JNotEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0)
+        self.edit_gear_quality(packet, length, game, hero, inventory, slots, slot, item, outcome)
+        end.append(self.emit("JAlways", offset=0))
+        self.jump_to(not_quality, len(self.instructions))
         edit = self.emit("JNotEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0)
         self.affix_options(packet, length, item, detail)
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
@@ -1133,6 +1176,7 @@ class LiveUpdate:
             self.emit("JEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REFORGE_AFFIXES), offset=0),
             self.emit("JEq", a=operation, b=self.constant(0), offset=0),

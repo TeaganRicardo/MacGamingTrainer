@@ -7,9 +7,11 @@ LEGENDARY_AFFIX = 1560
 QUALITY_UP_AFFIX = 5080
 
 
-def emit_quality_change(builder, item: int, target: int) -> int:
-    """Change only QualityUp stack count. Return the witnessed tier, or -1."""
+def emit_quality_change(builder, item: int, target: int) -> tuple[int, int]:
+    """Return the witnessed tier (or -1) and whether a mutation was attempted."""
     answer = builder.constant(-1)
+    attempted = builder.register(7)
+    builder.emit("Bool", dst=attempted, value=False)
     # Unsigned comparison also rejects negative tiers.
     exits = [builder.emit("JUGte", a=target, b=builder.constant(MAX_ORDINARY_QUALITY + 1), offset=0)]
     legendary = builder.read_global(LEGENDARY_AFFIX, "String")
@@ -25,6 +27,7 @@ def emit_quality_change(builder, item: int, target: int) -> int:
     ammo = builder.get(item, "ammo")
     increase = builder.emit("Label")
     end_increase = builder.emit("JSGte", a=current, b=target, offset=0)
+    builder.emit("Bool", dst=attempted, value=True)
     builder.call(503, item, quality, builder.none(503, 2))  # addAffix
     builder.emit("Incr", dst=current)
     builder.jump_to(builder.emit("JAlways", offset=0), increase)
@@ -35,6 +38,7 @@ def emit_quality_change(builder, item: int, target: int) -> int:
     builder.jump_to(lower, len(builder.instructions))
     decrease = builder.emit("Label")
     settled.append(builder.emit("JSLte", a=current, b=target, offset=0))
+    builder.emit("Bool", dst=attempted, value=True)
     builder.call(502, item, quality)  # removeOneAffix
     builder.emit("Decr", dst=current)
     builder.jump_to(builder.emit("JAlways", offset=0), decrease)
@@ -46,4 +50,4 @@ def emit_quality_change(builder, item: int, target: int) -> int:
     builder.emit("Mov", dst=answer, src=readback)
     for branch in exits:
         builder.jump_to(branch, len(builder.instructions))
-    return answer
+    return answer, attempted
