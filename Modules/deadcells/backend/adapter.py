@@ -13,6 +13,7 @@ from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
 from .runtime.fields import PREFERENCE_FLAGS
+from .runtime.session import LiveValueMismatch
 
 _PROFILE_SCHEMA_VERSION = 1
 GAME_SPEED_MIN = 0.25
@@ -69,6 +70,7 @@ class DeadCellsAdapter(GameAdapter):
         super().__init__(context)
         self.desired = dict(DESIRED_DEFAULTS)
         self.preferences_pending = False
+        self._live_error_state = None
         self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
         self._live = None
         self._live_catalog = {}
@@ -106,6 +108,7 @@ class DeadCellsAdapter(GameAdapter):
         return ScopedReply({'connected': False, 'desired': dict(self.desired), **extra}, {'kind': 'observation'})
 
     def dispatch(self, command, params, request_id):
+        self._live_error_state = None
         if command == 'status':
             return self._state_payload()
         if command == 'set_desired':
@@ -179,10 +182,17 @@ class DeadCellsAdapter(GameAdapter):
     def _live_command(self, command, params):
         try:
             return self._dispatch_live(command, params)
+        except LiveValueMismatch as error:
+            self._live_error_state = self._live_payload(error.state)
+            raise
         except ValueError as error:
             raise _invalid_value() from error
         except OSError as error:
             raise AdapterError('live_io_error', 'deadcells.live.ioError', diagnostic=str(error)) from error
+
+    def state_for_error(self):
+        state, self._live_error_state = self._live_error_state, None
+        return state
 
     def _dispatch_live(self, command, params):
         if command == 'live_launch' and not params:
@@ -271,6 +281,9 @@ class DeadCellsAdapter(GameAdapter):
             state = self.live.replace_equipment(slot, params['token'], identifier, params['level'])
         else:
             raise _invalid_value()
+        return self._live_payload(state, independent=command == 'live_launch')
+
+    def _live_payload(self, state, *, independent=False):
         ready = state['phase'] == 'ready'
         if ready:
             state['exitChoices'] = self._exit_choices(state)
@@ -297,7 +310,7 @@ class DeadCellsAdapter(GameAdapter):
         if connected:
             target = observation_target(state['pid'])
         else:
-            target = {'kind': 'independent' if command == 'live_launch' else 'observation'}
+            target = {'kind': 'independent' if independent else 'observation'}
         return ScopedReply({'live': state, 'connected': connected, 'desired': dict(self.desired)}, target)
 
     def _exit_choices(self, state):

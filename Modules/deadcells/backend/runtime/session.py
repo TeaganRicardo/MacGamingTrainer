@@ -65,6 +65,7 @@ from .fields import (
 )
 
 _INT32 = Struct("<i")
+_LOG = logging.getLogger(__name__)
 _LIVE_BOOT_RECIPE = Path(__file__).with_name("live_boot_patch.json")
 _ATTEMPT_ERRORS = {
     "stale_item": "staleItem",
@@ -80,6 +81,42 @@ _ATTEMPT_ERRORS = {
 
 def _error(code, key, detail=None):
     return AdapterError(code, "deadcells.live." + key, diagnostic=detail)
+
+
+class LiveValueMismatch(AdapterError):
+    """A same-run receipt reported a different or unavailable value."""
+
+    def __init__(self, state, identifier, expected, actual, outcome):
+        self.state = state
+        diagnostic = f"live_set field={identifier} expected={expected!r} observed={actual!r} outcome={outcome}"
+        if outcome == "unavailable" and identifier == "heroInfection":
+            super().__init__("malaise_unavailable", "deadcells.live.malaiseUnavailable", diagnostic=diagnostic)
+        elif outcome == "different":
+            super().__init__("value_adjusted", "deadcells.live.valueAdjusted",
+                             diagnostic=diagnostic, arguments=(expected, actual))
+        else:
+            super().__init__("action_unavailable", "deadcells.live.actionUnavailable", diagnostic=diagnostic)
+
+
+def _observed_value(state, field):
+    return next((row["value"] for row in state["rows"] if row["id"] == field), None)
+
+
+def _confirm_value(state, identifier, expected, before, *, decimal=False):
+    actual = _observed_value(state, identifier)
+
+    def matches(value, target):
+        if value is None:
+            return False
+        if decimal:
+            return round(value * DECIMAL_SCALE) == round(target * DECIMAL_SCALE)
+        return type(value) is type(target) and value == target
+
+    if matches(actual, expected):
+        _LOG.info("live_set field=%s expected=%r observed=%r outcome=applied", identifier, expected, actual)
+        return state
+    outcome = "unavailable" if actual is None else "unchanged" if matches(before, actual) else "different"
+    raise LiveValueMismatch(state, identifier, expected, actual, outcome)
 
 
 def _identifiers(raw: str) -> list[str]:
@@ -267,15 +304,12 @@ class DeadCellsLiveSession:
         index, field = EDITABLE[identifier]
         field.validate(value)
         self._require_ready()
-        argument = round(value * DECIMAL_SCALE) if field.kind == "number" else int(value)
+        before = _observed_value(self.observed, identifier)
+        decimal = field.kind == "number"
+        argument = round(value * DECIMAL_SCALE) if decimal else int(value)
+        expected = argument / DECIMAL_SCALE if decimal else value
         result = self._request(index, argument)
-        if identifier == "heroInfection" and not any(row["id"] == identifier for row in result["rows"]):
-            raise _error("malaise_unavailable", "malaiseUnavailable")
-        if identifier in {"noKnockback", "oneHitKills", "infiniteCells", "infiniteGold"} and not any(
-            row["id"] == identifier and row["value"] is value for row in result["rows"]
-        ):
-            raise _error("action_unavailable", "actionUnavailable")
-        return result
+        return _confirm_value(result, identifier, expected, before, decimal=decimal)
 
     def apply_preferences(self, fields):
         self._require_ready()
@@ -346,10 +380,9 @@ class DeadCellsLiveSession:
         if type(enabled) is not bool:
             raise ValueError("Dead Cells Malaise immunity requires a boolean value.")
         self._require_ready()
+        before = _observed_value(self.observed, "noMalaise")
         state, _ = self._attempt(IMMUNE_MALAISE, int(enabled), b"")
-        if not any(row["id"] == "noMalaise" and row["value"] is enabled for row in state["rows"]):
-            raise _error("action_unavailable", "actionUnavailable")
-        return state
+        return _confirm_value(state, "noMalaise", enabled, before)
 
     def add_scroll(self, stat):
         self._require_ready()

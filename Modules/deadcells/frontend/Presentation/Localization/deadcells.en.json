@@ -310,6 +310,7 @@
     "deadcells.live.remove": "Remove",
     "deadcells.live.staleItem": "The selected equipment changed. Choose the current item.",
     "deadcells.live.staleScene": "The level changed. Choose an action for the current level.",
+    "deadcells.live.valueAdjusted": "Requested %@; the game returned %@.",
     "deadcells.live.actionUnavailable": "The game could not apply this action in its current state.",
     "deadcells.live.affixUnavailable": "This affix cannot be edited on the selected item.",
     "deadcells.live.exitUnavailable": "This exit is unavailable from the current level.",

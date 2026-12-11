@@ -310,6 +310,7 @@
     "deadcells.live.remove": "移除",
     "deadcells.live.staleItem": "所选装备已更换，请重新选择当前装备。",
     "deadcells.live.staleScene": "关卡已切换，请对当前关卡重新选择操作。",
+    "deadcells.live.valueAdjusted": "目标值是 %@，游戏返回了 %@。",
     "deadcells.live.actionUnavailable": "游戏当前状态下无法执行此操作。",
     "deadcells.live.affixUnavailable": "这条词缀无法在所选装备上编辑。",
     "deadcells.live.exitUnavailable": "当前关卡无法前往这个出口。",

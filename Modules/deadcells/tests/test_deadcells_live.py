@@ -19,7 +19,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from core.adapter import AdapterError  # noqa: E402
+from core.adapter import AdapterError, GameAdapterContext  # noqa: E402
+from core.protocol import JsonlRequestRouter  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
@@ -55,6 +56,7 @@ class GameFixture:
         self.affixes = []
         self.money = 7
         self.apply_money = False
+        self.money_limit = 99_999_999
         self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
         self.flasks = 1
         self.unlimited_flasks = False
@@ -97,7 +99,7 @@ class GameFixture:
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
                     if operation == EDITABLE["money"][0] and self.apply_money:
-                        self.money = value
+                        self.money = min(value, self.money_limit)
                     if operation == APPLY_PREFERENCES:
                         self.preferences = {field: str(bool(value & (1 << bit))).lower()
                                             for bit, field in enumerate(PREFERENCE_FLAGS)}
@@ -589,7 +591,10 @@ class DeadCellsLiveTests(unittest.TestCase):
             game = GameFixture(root)
             test.process = game
             assert test.state()["phase"] == "ready"
-            after = test.change("money", 50)
+            with self.assertRaises(live.LiveValueMismatch) as unchanged:
+                test.change("money", 50)
+            self.assertEqual(unchanged.exception.code, "action_unavailable")
+            after = unchanged.exception.state
             assert after["pid"] == game.pid
             assert game.operations == [(0, 0), (EDITABLE["money"][0], 50)]
             assert after["rows"][0]["value"] == 7
@@ -604,6 +609,70 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 test.change("money", 123)
             assert (root / "request").read_bytes() == previous
+
+    def test_live_set_errors_carry_exact_current_values_and_process_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            game = GameFixture(root)
+            session.process = game
+            context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=root)
+            adapter = DeadCellsAdapter(context)
+            adapter._live = session
+            router = JsonlRequestRouter(adapter, save_data_root=root, target_running_probe=lambda: False)
+            session.state()
+
+            def write_money(request_id, amount):
+                return router.handle({"id": request_id, "command": "live_set",
+                                      "params": {"field": "money", "value": amount}})
+
+            def assert_error(reply, code, actual):
+                self.assertFalse(reply["ok"])
+                self.assertEqual(reply["error"]["code"], code)
+                self.assertIn(f"observed={actual}", reply["error"]["diagnostic"])
+                self.assertEqual(reply["targetScope"], {"kind": "process", "pid": game.pid})
+                self.assertTrue(reply["state"]["connected"])
+                self.assertEqual(reply["state"]["live"]["runId"], game.run_id)
+                self.assertEqual(reply["state"]["live"]["rows"][0]["value"], actual)
+                self.assertIn("equipment", reply["state"]["live"])
+                self.assertFalse(session.uncertain)
+
+            with self.assertLogs(level="ERROR"):
+                unchanged = write_money("unchanged", 999)
+            assert_error(unchanged, "action_unavailable", 7)
+            self.assertEqual(game.operations, [(0, 0), (EDITABLE["money"][0], 999)])
+            self.assertEqual(write_money("unchanged", 999), unchanged)
+            self.assertEqual(len(game.operations), 2)
+
+            game.apply_money = True
+            game.money_limit = 25
+            with self.assertLogs(level="ERROR"):
+                adjusted = write_money("adjusted", 999)
+            assert_error(adjusted, "value_adjusted", 25)
+            self.assertEqual(adjusted["error"]["arguments"], ["999", "25"])
+
+            with self.assertLogs(level="ERROR"):
+                absent = router.handle({"id": "absent", "command": "live_set",
+                                        "params": {"field": "heroInfection", "value": 0}})
+            self.assertFalse(absent["ok"])
+            self.assertEqual(absent["error"]["code"], "malaise_unavailable")
+            self.assertEqual(absent["targetScope"], {"kind": "process", "pid": game.pid})
+            self.assertNotIn("heroInfection", {row["id"] for row in absent["state"]["live"]["rows"]})
+            self.assertIsNone(adapter.state_for_error())
+
+            with self.assertLogs(level="ERROR"):
+                invalid = router.handle({"id": "invalid", "command": "live_set",
+                                         "params": {"field": "not-a-field", "value": 1}})
+            self.assertFalse(invalid["ok"])
+            self.assertNotIn("state", invalid)
+            self.assertTrue(write_money("exact", 19)["ok"])
+            self.assertEqual(game.money, 19)
+            game.preferences["gameSpeed"] = "1.2300000001"
+            speed = router.handle({"id": "speed", "command": "live_set",
+                                   "params": {"field": "gameSpeed", "value": 1.234}})
+            self.assertTrue(speed["ok"])
+            self.assertEqual(game.operations[-1], (EDITABLE["gameSpeed"][0], 123))
 
     def test_invisibility_arms_the_resident_toggle_and_disable_all_clears_it(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -645,6 +714,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert stale.exception.code == "stale_run"
             assert session.process.operations == [(0, 0)]
             assert session.state()["runId"] == 13
+            session.process.apply_money = True
             session.change("money", 60)
             assert session.process.operations[-1] == (EDITABLE["money"][0], 60)
 
@@ -662,9 +732,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert unavailable.exception.code == "malaise_unavailable"
 
             game.malaise = "126.75"
-            receipt = test.change("heroInfection", 142.25)
+            test.state()
+            with self.assertRaises(live.LiveValueMismatch) as unchanged:
+                test.change("heroInfection", 142.25)
+            self.assertEqual(unchanged.exception.code, "action_unavailable")
             assert game.operations[-1] == (EDITABLE["heroInfection"][0], 14225)
-            observed = next(row for row in receipt["rows"] if row["id"] == "heroInfection")
+            observed = next(row for row in unchanged.exception.state["rows"] if row["id"] == "heroInfection")
             assert observed["value"] == 126.75
             assert observed["editable"] is True
 
