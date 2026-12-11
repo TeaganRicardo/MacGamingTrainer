@@ -37,7 +37,10 @@ from games.deadcells.runtime.session import _observation
 home = Path.home()
 pid = 1234
 effects = {"lifeLock": True, "stopGameTime": True, "gameSpeed": 0.25}
-cleared = {"lifeLock": False, "stopGameTime": False, "gameSpeed": 1}
+cleared = {
+    "lifeLock": False, "stopGameTime": False, "gameSpeed": 1,
+    "invincible": False, "unlimitedJumps": False, "noMalaise": False,
+}
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
 scroll_count = 0
 
@@ -89,6 +92,8 @@ class LifecycleFixture(DeadCellsAdapter):
                 if mode == "scroll-unknown":
                     raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
         elif command == "live_set":
+            with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
+                stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
         elif command != "live_state":
             return super().dispatch(command, params, request_id)
@@ -137,8 +142,14 @@ let context = TrainerGameContext<DeadCellsGameModule>(
     targetMonitor: monitor, makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults()) }
 )
 let model = context.model
+let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimitedJumps"), ("noMalaise", "noMalaise")]
 wait("backend should be available") { model.hostActionsEnabled }
 precondition(!monitor.isRunning && !model.connected)
+for (feature, _) in liveToggles {
+    precondition(model.liveToggleUnavailableReason(feature) != nil)
+    precondition(!model.liveTogglePresentation(feature).canActivate)
+    model.toggleLiveFeature(feature)
+}
 context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
 wait("the Host should admit the launch-owned process and read one ready state") { model.liveReady }
 precondition(monitor.targetObservation.processIdentifier == 1234)
@@ -188,6 +199,25 @@ if mode == "clean" || mode == "unknown" {
         model.connectFromHost(reason: .manual)
         wait("manual reconnect should observe, not reapply, effects") { model.liveReady && !model.busy }
         precondition(model.live?.effectsCleared == true && requests().last == "live_state")
+
+        // Read the real fixture receipt, then turn on the three live-only controls.
+        for (feature, field) in liveToggles {
+            precondition(model.liveTogglePresentation(feature).canActivate)
+            precondition(model.live?.flag(field) == false)
+            model.toggleLiveFeature(feature)
+            precondition(!model.liveTogglePresentation(feature).active, "an unacknowledged toggle looked active")
+            wait("the fixture should acknowledge " + field) {
+                !model.busy && model.live?.flag(field) == true && model.liveTogglePresentation(feature).active
+            }
+        }
+        precondition(model.live?.hasActiveEffects == true && model.live?.effectsCleared == false)
+        model.disableAll()
+        wait("Disable All should reset all three live-only toggles and leave the game connected") {
+            !model.busy && model.liveReady && model.live?.effectsCleared == true && liveToggles.allSatisfy { pair in
+                model.live?.flag(pair.1) == false && !model.liveTogglePresentation(pair.0).active
+            }
+        }
+
         model.setInfiniteHealth(true)
         wait("the fixture should acknowledge Life Lock") { !model.busy && model.infiniteHealthEnabled }
     }
@@ -203,7 +233,7 @@ case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
     expected = ["live_launch", "live_add_scroll", "live_add_scroll", "live_add_scroll",
-                "live_disable", "live_set", "live_disable"]
+                "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]
 }
@@ -233,7 +263,10 @@ def main() -> None:
                 [str(binary), FixtureWorker(sys.executable), str(worker)],
                 journey=f"deadcells.live_lifecycle.{mode}",
                 provisional=True,
-                diagnostics=[home / "host.log", home / "live-requests.log", home / "scroll-requests.jsonl"],
+                diagnostics=[
+                    home / "host.log", home / "live-requests.log", home / "scroll-requests.jsonl",
+                    home / "set-requests.jsonl",
+                ],
                 cwd=temp,
                 env={
                     **os.environ,
@@ -254,6 +287,13 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode == "clean":
+                sets = [
+                    json.loads(row) for row in (home / "set-requests.jsonl").read_text(encoding="ascii").splitlines()
+                ]
+                assert sets == [
+                    {"field": field, "value": True} for field in ("invincible", "unlimitedJumps", "noMalaise", "lifeLock")
+                ], sets
             if mode != "unknown":
                 records = [
                     json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()
