@@ -37,7 +37,7 @@
     "deadcells.workbench.searchEmpty": "No matching functions.",
     "deadcells.error.invalidCommand": "The backend doesn't recognize this command.",
     "deadcells.error.invalidValue": "The supplied value is invalid.",
-    "deadcells.error.gameSpeedRange": "Game speed must be between 0 and 10.",
+    "deadcells.error.gameSpeedRange": "Game speed must be between 0.25 and 3.",
     "deadcells.error.profileInvalid": "Invalid profile name.",
     "deadcells.error.profileReadFailed": "Could not read profile.",
     "deadcells.error.profileWriteFailed": "Could not write profile.",

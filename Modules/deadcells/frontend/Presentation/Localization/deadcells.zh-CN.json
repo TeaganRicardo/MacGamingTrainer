@@ -37,7 +37,7 @@
     "deadcells.workbench.searchEmpty": "未找到匹配的功能。",
     "deadcells.error.invalidCommand": "后端无法识别该命令。",
     "deadcells.error.invalidValue": "请求参数无效，无法应用。",
-    "deadcells.error.gameSpeedRange": "游戏速度范围为 0–10。",
+    "deadcells.error.gameSpeedRange": "游戏速度范围为 0.25–3。",
     "deadcells.error.profileInvalid": "配置名称无效。",
     "deadcells.error.profileReadFailed": "读取配置失败。",
     "deadcells.error.profileWriteFailed": "写入配置失败。",

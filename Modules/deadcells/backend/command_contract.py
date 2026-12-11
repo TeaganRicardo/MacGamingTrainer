@@ -34,7 +34,7 @@ _COMMAND_SPECS = (
     _spec('export_workshop', timeout=30.0, trusted=False),
     _spec('workshop_catalog', timeout=15.0, trusted=False),
     _spec('live_launch', timeout=12.0, trusted=False, owner=True),
-    _spec('live_state', trusted=False, inner=0.35),
+    _spec('live_state', trusted=False, inner=2.85),
     _spec('live_set', inner=2.5),
     _spec('live_disable', inner=2.5),
     _spec('live_encounter', inner=2.5),

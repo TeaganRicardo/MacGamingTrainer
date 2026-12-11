@@ -20,12 +20,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.adapter import AdapterError  # noqa: E402
-from games.deadcells.adapter import DeadCellsAdapter  # noqa: E402
+from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, DISABLE_EFFECTS, EDITABLE, FIELDS,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, RESTOCK_SHOP, OUTFIT,
+    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT,
 )
 
 
@@ -37,6 +37,7 @@ class GameFixture:
         self.sequence = 0
         self.run_id = 12
         self.operations = []
+        self.preferences = {}
         self.malaise = "-"
         self.immune_malaise = False
         self.confirm_immunity = True
@@ -97,6 +98,11 @@ class GameFixture:
                     self.operations.append((operation, value))
                     if operation == EDITABLE["money"][0] and self.apply_money:
                         self.money = value
+                    if operation == APPLY_PREFERENCES:
+                        self.preferences = {field: str(bool(value & (1 << bit))).lower()
+                                            for bit, field in enumerate(PREFERENCE_FLAGS)}
+                        self.preferences["gameSpeed"] = str(target / 100)
+                        outcome = "ok"
                     if operation == IMMUNE_MALAISE:
                         if self.confirm_immunity:
                             self.immune_malaise = bool(value)
@@ -215,6 +221,7 @@ class GameFixture:
                     )
                 }
                 observations = [
+                    self.preferences[field.name] if field.name in self.preferences else
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else
@@ -468,6 +475,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             session.process = game
             adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
             adapter._live = session
+            adapter.desired = dict(DESIRED_DEFAULTS)
             adapter._live_catalog = {"items": {
                 key: {"id": key, "title": title, "names": {"en": title, "zh-CN": localized}}
                 for key, title, localized in (
@@ -785,6 +793,30 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert value(session.disable_effects()) is False
             assert game.operations[-1] == (DISABLE_EFFECTS, 0)
 
+
+    def test_prelaunch_preferences_replay_in_one_request_and_leave_action_values_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            game = GameFixture(path)
+            session.process = game
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter._live_catalog = {}
+            adapter.desired = dict(DESIRED_DEFAULTS)
+            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime"):
+                adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
+            adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
+            self.assertEqual(game.operations, [])
+            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime"}
+            state = adapter._dispatch_live("live_state", {})["live"]
+            observed = {row["id"]: row["value"] for row in state["rows"]}
+            self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
+            self.assertEqual(observed["gameSpeed"], 0.25)
+            self.assertEqual(observed["money"], 7)
+            adapter._dispatch_live("live_state", {})
+            self.assertEqual([operation for operation, _ in game.operations], [0, APPLY_PREFERENCES, 0])
 
     def test_rune_grant_requires_current_profile_and_changes_only_the_selected_rune(self):
         with tempfile.TemporaryDirectory() as directory:

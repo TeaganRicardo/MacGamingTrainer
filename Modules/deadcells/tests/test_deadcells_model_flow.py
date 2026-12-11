@@ -74,10 +74,15 @@ let liveRunActions: Set = [
     DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
     DeadCellsPlannedFunctions.teleportToExit.id, DeadCellsPlannedFunctions.restockShop.id,
 ]
+let prelaunchToggles: Set<String> = [
+    "invincibility", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells",
+    "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps", "oneHitKills", "noKnockback",
+]
 for function in DeadCellsPlannedFunctions.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
     guard matches.count == 1, let result = matches.first else { fail("\(function.id) needs one search result") }
-    if result.isAvailable || !result.canNavigate || result.unavailableReason?.isEmpty != false
+    if result.isAvailable != prelaunchToggles.contains(function.id) || !result.canNavigate
+        || (!result.isAvailable && result.unavailableReason?.isEmpty != false)
         || result.sectionID != function.section.id {
         fail("\(function.id) search result is wrong: \(result)")
     }
@@ -128,9 +133,14 @@ let desiredOnly = TrainerFeaturePresentation(
 )
 if health != desiredOnly { fail("Infinite Health presentation is \(health)") }
 
+model.toggleLiveFeature("infiniteGold")
+wait("Infinite Gold prelaunch choice was not acknowledged") { model.liveTogglePresentation("infiniteGold") == desiredOnly && !model.busy }
+model.toggleFreezeTimer()
+wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
+
 if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
 wait("Game Speed was not acknowledged") { model.acknowledgedGameSpeed == 2.5 && !model.busy }
-if model.setGameSpeed(10.5) { fail("Game Speed outside 0...10 was sent") }
+if model.setGameSpeed(10.5) { fail("Game Speed outside 0.25...3 was sent") }
 
 // A profile keeps the settings and shortcuts; Disable All resets the settings.
 var saved: Bool?
@@ -146,7 +156,8 @@ model.disableAll()
 wait("Disable All did not reset") { !model.infiniteHealth && model.acknowledgedGameSpeed == 1.0 && !model.busy }
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
-    model.infiniteHealth && model.acknowledgedGameSpeed == 2.5 && !model.busy
+    model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
+        && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }
 

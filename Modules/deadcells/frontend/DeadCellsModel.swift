@@ -6,8 +6,7 @@ import TrainerCore
 /// only the views that read it. The Host tracks only the `TrainerHostModel`
 /// requirements. Mark bookkeeping that no view shows `@ObservationIgnored`.
 ///
-/// Live replies describe a run launched by the trainer. They never update the
-/// stored desired settings or imply a setting is active before game readback.
+/// Desired flags drive prelaunch controls. Native receipts alone drive live state.
 @Observable
 final class DeadCellsModel: TrainerHostModel {
     private var target: TrainerTargetObservation
@@ -37,6 +36,8 @@ final class DeadCellsModel: TrainerHostModel {
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
     /// Queued desired edits; each request settles only its own entry.
     private var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
+    private var desiredToggles: [String: Bool] = [:]
+    private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingGameSpeed: TrainerDesiredIntents<Double>?
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
@@ -145,8 +146,7 @@ final class DeadCellsModel: TrainerHostModel {
     var infiniteHealthEnabled: Bool {
         liveReady ? live?.flag("lifeLock") == true : pendingInfiniteHealth?.visible ?? infiniteHealth
     }
-    private static let liveGameSpeedRange = 0.25...3.0
-    var gameSpeedRange: ClosedRange<Double> { liveReady ? Self.liveGameSpeedRange : DeadCellsGameSpeed.range }
+    var gameSpeedRange: ClosedRange<Double> { DeadCellsGameSpeed.range }
     var gameSpeed: Double {
         liveReady ? liveValue("gameSpeed") ?? DeadCellsGameSpeed.defaultValue
             : pendingGameSpeed?.visible ?? acknowledgedGameSpeed
@@ -154,14 +154,14 @@ final class DeadCellsModel: TrainerHostModel {
 
     func gameSpeedText(_ value: Double) -> String {
         let tenths = value * 10
-        if liveReady, abs(tenths.rounded() - tenths) > 0.0001 {
+        if abs(tenths.rounded() - tenths) > 0.0001 {
             return String(format: "%.2f", value)
         }
         return DeadCellsGameSpeed.text(value)
     }
 
     private func normalizedGameSpeed(_ value: Double) -> Double {
-        liveReady ? (value * 100).rounded() / 100 : DeadCellsGameSpeed.normalized(value)
+        (value * 100).rounded() / 100
     }
 
     init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
@@ -361,18 +361,24 @@ final class DeadCellsModel: TrainerHostModel {
         switch id {
         case "invincibility": "invincible"
         case "infiniteFlasks": "unlimitedFlasks"
+        case "freezeTimer": "stopGameTime"
         default: id
         }
     }
 
     func liveToggleUnavailableReason(_ id: String) -> TrainerTextToken? {
-        liveReady && live?.flag(nativeToggleField(id)) != nil ? unavailableReason(.liveSet) : liveValueUnavailableReason
+        if !liveReady { return desiredUnavailableReason }
+        return live?.flag(nativeToggleField(id)) != nil ? unavailableReason(.liveSet) : liveValueUnavailableReason
+    }
+
+    private func desiredToggle(_ field: String) -> Bool {
+        pendingToggles[field]?.visible ?? desiredToggles[field] ?? false
     }
 
     func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
-        let state = liveReady ? live?.flag(nativeToggleField(id)) : nil
+        let field = nativeToggleField(id)
         let issue = liveToggleUnavailableReason(id)
-        let armed = state == true
+        let armed = liveReady ? live?.flag(field) == true : desiredToggle(field)
         let itemIDs: [String] = switch id {
         case "rapidFire": ["LongBow", "CloseCombatBow"]
         case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow"]
@@ -381,36 +387,33 @@ final class DeadCellsModel: TrainerHostModel {
         let equipped = itemIDs.isEmpty || liveEquipment.contains {
             ($0.slot == "weapon1" || $0.slot == "weapon2") && itemIDs.contains($0.itemId)
         }
-        return .init(enabled: armed, supported: true, connected: liveReady, active: armed && equipped,
-                     dormant: armed && !equipped, activationPending: false, canActivate: issue == nil,
+        return .init(enabled: armed, supported: true, connected: liveReady, active: liveReady && armed && equipped,
+                     dormant: liveReady && armed && !equipped, activationPending: false, canActivate: liveReady && issue == nil,
                      canEditDesired: issue == nil, unavailableReason: issue)
     }
 
     func toggleLiveFeature(_ id: String) {
         let field = nativeToggleField(id)
-        guard liveToggleUnavailableReason(id) == nil, let state = live?.flag(field),
+        guard liveToggleUnavailableReason(id) == nil,
               let function = DeadCellsPlannedFunctions.all.first(where: { $0.id == id }) else { return }
-        setLive(field, value: !state, operation: function.titleKey)
+        if liveReady, let state = live?.flag(field) {
+            setLive(field, value: !state, operation: function.titleKey)
+            return
+        }
+        let value = !desiredToggle(field)
+        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        var intents = pendingToggles[field] ?? .init(acknowledged: desiredToggles[field] ?? false)
+        intents.enqueue(entry)
+        pendingToggles[field] = intents
+        send(.setDesiredToggle(field: field, value: value), operation: function.titleKey, completion: { [weak self] _ in
+            guard let self, var current = self.pendingToggles[field], current.settle(entry.id) else { return }
+            self.pendingToggles[field] = current.pending.isEmpty ? nil : current
+        })
     }
 
-    private var freezeTimerUnavailableReason: TrainerTextToken? {
-        guard liveReady, live?.flag("stopGameTime") != nil else { return liveValueUnavailableReason }
-        return unavailableReason(.liveSet)
-    }
-
-    var freezeTimerPresentation: TrainerFeaturePresentation {
-        let enabled = liveReady && live?.flag("stopGameTime") == true
-        let issue = freezeTimerUnavailableReason
-        return .init(enabled: enabled, supported: true, connected: liveReady, active: enabled,
-                     dormant: false, activationPending: false, canActivate: issue == nil,
-                     canEditDesired: issue == nil, unavailableReason: issue)
-    }
-
-    func toggleFreezeTimer() {
-        guard freezeTimerUnavailableReason == nil else { return }
-        setLive("stopGameTime", value: live?.flag("stopGameTime") != true,
-                operation: DeadCellsPlannedFunctions.freezeTimer.titleKey)
-    }
+    private var freezeTimerUnavailableReason: TrainerTextToken? { liveToggleUnavailableReason("freezeTimer") }
+    var freezeTimerPresentation: TrainerFeaturePresentation { liveTogglePresentation("freezeTimer") }
+    func toggleFreezeTimer() { toggleLiveFeature("freezeTimer") }
 
     // MARK: Desired settings
 
@@ -520,7 +523,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func disableAll() {
-        let request: DeadCellsRequest = !detached && live?.phase == .ready ? .liveDisable : .disableAll
+        let request: DeadCellsRequest = liveReady ? .liveResetAll : .disableAll
         guard unavailableReason(request.command) == nil else { return }
         send(request, operation: "host.disableAll")
     }
@@ -548,7 +551,9 @@ final class DeadCellsModel: TrainerHostModel {
     func loadProfile(_ name: String) {
         guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
-        send(.loadProfile(name: name), operation: "deadcells.profile.load")
+        send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
+            if success, let self, self.liveReady { self.refreshFromHost() }
+        })
     }
 
     func deleteProfile(_ name: String) {
@@ -705,6 +710,8 @@ final class DeadCellsModel: TrainerHostModel {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
         }
         if let desired = payload["desired"] as? [String: Any] {
+            let toggles = desired.compactMapValues { $0 as? Bool }
+            if desiredToggles != toggles { desiredToggles = toggles }
             if let value = desired[DeadCellsCheats.infiniteHealth.id] as? Bool, value != infiniteHealth {
                 infiniteHealth = value
             }
@@ -782,5 +789,7 @@ final class DeadCellsModel: TrainerHostModel {
         acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
         pendingInfiniteHealth = nil
         pendingGameSpeed = nil
+        pendingToggles = [:]
+        desiredToggles = [:]
     }
 }

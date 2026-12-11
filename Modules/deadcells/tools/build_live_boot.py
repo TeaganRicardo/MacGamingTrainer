@@ -30,11 +30,11 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
-    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, OUTFIT,
+    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, OUTFIT, PREFERENCE_FLAGS,
 )
 
 
@@ -1208,6 +1208,25 @@ class LiveUpdate:
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
 
+    def apply_preferences(self, operation, mask, speed, hero, data, outcome):
+        end = [
+            self.emit("JNotEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
+            self.emit("JUGte", a=mask, b=self.constant(1 << len(PREFERENCE_FLAGS)), offset=0),
+            self.emit("JSLt", a=speed, b=self.constant(25), offset=0),
+            self.emit("JSLt", a=self.constant(300), b=speed, offset=0),
+        ]
+        for bit, name in enumerate(PREFERENCE_FLAGS):
+            value = self.register(3)
+            self.emit("And", dst=value, a=mask, b=self.constant(1 << bit))
+            if name == "noMalaise":
+                self.emit("SetGlobal", **{"global": self.no_malaise, "src": self.boolean_from(value)})
+            else:
+                self.apply_field(name, value, hero, data, None, None, None)
+        self.emit("SetGlobal", **{"global": self.speed_percent, "src": speed})
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+
     def set_malaise_immunity(self, operation, value, outcome):
         skip = self.emit("JNotEq", a=operation, b=self.constant(IMMUNE_MALAISE), offset=0)
         self.emit("SetGlobal", **{"global": self.no_malaise, "src": self.boolean_from(value)})
@@ -1292,6 +1311,7 @@ class LiveUpdate:
         self.disable_effects(operation, hero, data)
         spawned, spawned_level = self.spawn(hero, stage, identifier, operation, argument)
         outcome, detail = self.literal("blocked"), self.literal("-")
+        self.apply_preferences(operation, argument, expected_target, hero, data, outcome)
         self.set_malaise_immunity(operation, argument, outcome)
         self.use_scroll(operation, argument, hero, inventory, data, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)

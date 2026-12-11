@@ -21,6 +21,7 @@ from core.target_probe import target_process_running
 
 from .fields import (
     ADD_AFFIX,
+    APPLY_PREFERENCES,
     ADD_MUTATION,
     ADD_SCROLL,
     AFFIX_OPTIONS,
@@ -36,6 +37,7 @@ from .fields import (
     GEAR_LEVEL_MIN,
     GRANT_RUNE,
     PERMANENT_RUNES,
+    PREFERENCE_FLAGS,
     RUNE_STATUS_KEYS,
     REFILL_FLASKS,
     REFORGE_AFFIXES,
@@ -268,6 +270,18 @@ class DeadCellsLiveSession:
         ):
             raise _error("action_unavailable", "actionUnavailable")
         return result
+
+    def apply_preferences(self, fields):
+        self._require_ready()
+        mask = sum(1 << bit for bit, name in enumerate(PREFERENCE_FLAGS) if fields[name])
+        speed = round(fields["gameSpeed"] * DECIMAL_SCALE)
+        state, _ = self._attempt(APPLY_PREFERENCES, mask, b"", speed)
+        actual = {row["id"]: row["value"] for row in state["rows"]}
+        if round(actual["gameSpeed"] * DECIMAL_SCALE) != speed or any(
+            actual[name] is not fields[name] for name in PREFERENCE_FLAGS
+        ):
+            self._unknown_outcome()
+        return state
 
     def spawn(self, item_id: str, level: int) -> dict[str, Any]:
         if type(level) is not int or not 1 <= level <= 50:

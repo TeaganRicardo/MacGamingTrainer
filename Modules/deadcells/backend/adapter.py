@@ -12,11 +12,14 @@ from core.reply_target import ScopedReply, observation_target
 from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
+from .runtime.fields import PREFERENCE_FLAGS
 
 _PROFILE_SCHEMA_VERSION = 1
-GAME_SPEED_MIN = 0.0
-GAME_SPEED_MAX = 10.0
-DESIRED_DEFAULTS = {'infiniteHealth': False, 'gameSpeed': 1.0}
+GAME_SPEED_MIN = 0.25
+GAME_SPEED_MAX = 3.0
+DESIRED_FIELDS = {'infiniteHealth': 'lifeLock', 'gameSpeed': 'gameSpeed',
+                  **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'}}
+DESIRED_DEFAULTS = {name: 1.0 if name == 'gameSpeed' else False for name in DESIRED_FIELDS}
 
 
 def _invalid_value():
@@ -25,7 +28,7 @@ def _invalid_value():
 
 def desired_value(feature, value):
     """Return the stored form of one desired setting, or raise for a bad value."""
-    if feature == 'infiniteHealth':
+    if feature in DESIRED_FIELDS and feature != 'gameSpeed':
         if type(value) is not bool:
             raise _invalid_value()
         return value
@@ -34,15 +37,20 @@ def desired_value(feature, value):
             raise _invalid_value()
         if not GAME_SPEED_MIN <= value <= GAME_SPEED_MAX:
             raise AdapterError('invalid_value', 'deadcells.error.gameSpeedRange')
-        return float(value)
+        return round(float(value), 2)
     raise _invalid_value()
 
 
 def _normalize_profile_features(payload, _version):
-    if not isinstance(payload, dict) or set(payload) != set(DESIRED_DEFAULTS):
-        raise ValueError('Profile features must name exactly the desired settings')
+    if not isinstance(payload, dict) or not {'infiniteHealth', 'gameSpeed'} <= payload.keys() <= DESIRED_DEFAULTS.keys():
+        raise ValueError('Profile features do not match the Dead Cells settings')
+    features = {**DESIRED_DEFAULTS, **payload}
+    # Older profiles could store speeds the native runtime never accepted.
+    speed = features['gameSpeed']
+    if type(speed) in (int, float) and math.isfinite(speed) and 0 <= speed <= 10:
+        features['gameSpeed'] = min(GAME_SPEED_MAX, max(GAME_SPEED_MIN, speed))
     try:
-        return {feature: desired_value(feature, payload[feature]) for feature in DESIRED_DEFAULTS}
+        return {feature: desired_value(feature, value) for feature, value in features.items()}
     except AdapterError as error:
         raise ValueError('Profile feature value is invalid') from error
 
@@ -60,6 +68,7 @@ class DeadCellsAdapter(GameAdapter):
     def __init__(self, context):
         super().__init__(context)
         self.desired = dict(DESIRED_DEFAULTS)
+        self.preferences_pending = False
         self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
         self._live = None
         self._live_catalog = {}
@@ -104,9 +113,11 @@ class DeadCellsAdapter(GameAdapter):
             if feature not in DESIRED_DEFAULTS:
                 raise _invalid_value()
             self.desired[feature] = desired_value(feature, params.get('value'))
+            self.preferences_pending = True
             return self._state_payload()
         if command == 'disable_all':
             self.desired = dict(DESIRED_DEFAULTS)
+            self.preferences_pending = True
             return self._state_payload()
         if command == 'list_profiles':
             return {'profiles': self.profiles.list()}
@@ -115,6 +126,7 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'load_profile':
             record = self.profiles.load(params.get('name'))
             self.desired = dict(record['features'])
+            self.preferences_pending = True
             shortcuts = record['shortcuts']
             if isinstance(shortcuts, dict):
                 # Saved profiles may name a shortcut by an alias the catalog has since renamed.
@@ -178,8 +190,12 @@ class DeadCellsAdapter(GameAdapter):
 
             self._live_catalog = read_live_catalog(self.game_directory / 'res.pak')
             state = self.live.launch()
+            self.preferences_pending = self.desired != DESIRED_DEFAULTS
         elif command == 'live_state' and not params:
             state = self.live.state()
+            if self.preferences_pending and state['phase'] == 'ready':
+                state = self.live.apply_preferences({field: self.desired[key] for key, field in DESIRED_FIELDS.items()})
+                self.preferences_pending = False
         elif command == 'live_set' and params.keys() == {'field', 'value'}:
             if params['field'] in ('brutalityTier', 'tacticTier', 'survivalTier'):
                 raise _invalid_value()
@@ -187,8 +203,15 @@ class DeadCellsAdapter(GameAdapter):
                 state = self.live.set_immune_malaise(params['value'])
             else:
                 state = self.live.change(params['field'], params['value'])
-        elif command == 'live_disable' and not params:
+            for key, field in DESIRED_FIELDS.items():
+                if field == params['field']:
+                    self.desired[key] = desired_value(key, next(row['value'] for row in state['rows'] if row['id'] == field))
+                    break
+        elif command == 'live_disable' and (not params or params == {'resetDesired': True}):
             state = self.live.disable_effects()
+            if params:
+                self.desired = dict(DESIRED_DEFAULTS)
+            self.preferences_pending = self.desired != DESIRED_DEFAULTS
         elif command == 'live_encounter':
             state = self._live_encounter(params)
         elif command == 'live_mutation':
@@ -274,7 +297,7 @@ class DeadCellsAdapter(GameAdapter):
             target = observation_target(state.get('pid'))
         else:
             target = {'kind': 'independent' if command == 'live_launch' else 'observation'}
-        return ScopedReply({'live': state, 'connected': ready}, target)
+        return ScopedReply({'live': state, 'connected': ready, 'desired': dict(self.desired)}, target)
 
     def _exit_choices(self, state):
         from .workshop.live_catalog import exit_choices

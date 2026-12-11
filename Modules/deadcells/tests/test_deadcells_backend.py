@@ -14,7 +14,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULTS = {"infiniteHealth": False, "gameSpeed": 1.0}
+sys.path.insert(0, str(ROOT / "Backend"))
+from games.deadcells.adapter import DESIRED_DEFAULTS as DEFAULTS  # noqa: E402
 
 
 def run(home: Path, *requests: tuple[str, dict]) -> list[dict]:
@@ -57,8 +58,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
     )
     assert status["result"] == {"connected": False, "desired": DEFAULTS}, status
     assert health_on["result"]["desired"]["infiniteHealth"] is True
-    assert speed["result"]["desired"] == {"infiniteHealth": True, "gameSpeed": 2.5}
-    assert after["result"] == {"connected": False, "desired": {"infiniteHealth": True, "gameSpeed": 2.5}}
+    assert speed["result"]["desired"] == {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}
+    assert after["result"] == {"connected": False, "desired": {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}}
 
     # Invalid desired values are refused and leave the stored settings alone.
     *refused, unchanged = run(
@@ -83,10 +84,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
     # Each run starts a new backend, so the stored settings start from defaults.
     edges = run(
         home,
-        ("set_desired", {"feature": "gameSpeed", "value": 0}),
-        ("set_desired", {"feature": "gameSpeed", "value": 10}),
+        ("set_desired", {"feature": "gameSpeed", "value": 0.25}),
+        ("set_desired", {"feature": "gameSpeed", "value": 3}),
     )
-    assert [reply["result"]["desired"]["gameSpeed"] for reply in edges] == [0.0, 10.0]
+    assert [reply["result"]["desired"]["gameSpeed"] for reply in edges] == [0.25, 3.0]
 
     # The module offers no connection, so connect is not a command.
     (connect,) = run(home, ("connect", {}))
@@ -97,13 +98,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
         home,
         ("set_desired", {"feature": "infiniteHealth", "value": True}),
         ("set_desired", {"feature": "gameSpeed", "value": 3.0}),
+        ("set_desired", {"feature": "infiniteGold", "value": True}),
         ("save_profile", {"name": "Speedrun"}),
         ("disable_all", {}),
         ("load_profile", {"name": "Speedrun"}),
-    )[2:]
+    )[3:]
     assert [row["name"] for row in saved["result"]["profiles"]] == ["Speedrun"]
     assert cleared["result"]["desired"] == DEFAULTS
-    assert loaded["result"]["desired"] == {"infiniteHealth": True, "gameSpeed": 3.0}
+    assert loaded["result"]["desired"] == {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True}
     (missing,) = run(home, ("load_profile", {"name": "Nope"}))
     assert error_key(missing) == "deadcells.error.profileNotFound"
     deleted, listed = run(home, ("delete_profile", {"name": "Speedrun"}), ("list_profiles", {}))
