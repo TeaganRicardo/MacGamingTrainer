@@ -359,10 +359,13 @@ if model.enabled || !queuedToggle.isOn || queuedToggle.indicatorColor != queuedT
 guard waitUntil(2.0, { model.enabled && !model.busy }) else {
     fail("fixture could not re-enable through session")
 }
-let settledToggle = toggleState()
-if !settledToggle.isOn || settledToggle.indicatorColor != queuedTheme.accent || !model.featureEnabled {
-    fail("the settled toggle did not show the observed value")
+// Nothing stays queued: the toggle follows the next observed value, then the
+// fixture is put back to what the backend holds.
+model.applyBackendPayload(["enabled": false])
+if toggleState().isOn || model.featureEnabled {
+    fail("a settled request stayed queued over the observed value")
 }
+model.applyBackendPayload(["enabled": true])
 
 let protocolBeforeLanguageChange = model.backendStatus.backendProtocolVersion
 let localizationContractPassed = MainActor.assumeIsolated {
@@ -683,6 +686,9 @@ context.prepareForTermination { canTerminate = true }
 guard waitUntil(2.0, { canTerminate == true && !session.isStarted }) else {
     fail("Context did not stop the session after the optional termination hook")
 }
+// A request refused before it is sent leaves nothing queued.
+model.setEnabled(!model.enabled)
+if model.featureEnabled != model.enabled { fail("a refused desired edit stayed queued") }
 
 print("reference_fixture_session_integration_ok")
 """
