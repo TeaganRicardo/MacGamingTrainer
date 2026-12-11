@@ -287,18 +287,18 @@ Before writing any of these in a module, use the Core piece:
 | --- | --- | --- |
 | Send a command with the right timeout, trust and ownership | Declare `trusted`, `offline` and `owner` in `command_contract.py`; send with `TrainerBackendSession.send(_:connected:)` | [§2.2](#2-architecture-module-boundaries--core-purity), [§6.7](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
 | Say whether a control, its shortcut and its search result can run now, and why not | `TrainerBackendStatus.admissionIssue(for:connected:)`; store `TrainerBackendAdmission` to keep controls off request churn | [§6.7](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
-| Handle a lost reply or timeout | `TrainerBackendSession` blocks the target until the game restarts; never retry | [§6.1](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
-| Re-apply durable settings after reconnect | `TrainerConnectionPolicy` | [§6.1](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Handle a lost reply or timeout | `TrainerBackendSession` refuses further changes to that game process until it restarts and keeps read-only status; never retry | [§6.1](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Reconnect after the game or backend restarts | Core decides when to reconnect; the module re-applies only durable settings (toggles, locks, speed) once its runtime reports ready | [§6.1](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
 | Show desired versus observed state for a durable feature | `TrainerFeaturePresentation` | [§6.2](#6-target-identity-connection-modes-stale-replies--unknown-outcomes), [UI §6](hard-ui-specification.md#6-action-buttons-semantic-icons-7-phase-features--shared-controls) |
 | Queue desired edits while requests are in flight | `TrainerDesiredIntents` | [§6.2](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
 | Decide whether a reply is current or stale | The backend reply declares the observation it describes; Core routes the exact receipt | [§6.6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
-| Find the game and keep a second App instance out | `targetApplication` in `module.json`, `TrainerTargetProcessMonitor`, `TrainerTargetOwnership` | [§7.1](#7-process-discovery-log-watching--multi-instance-target-ownership) |
+| Find the game and keep a second App instance out | Declare `targetApplication` in `module.json`; Core watches the process and holds target ownership | [§7.1](#7-process-discovery-log-watching--multi-instance-target-ownership) |
 | Follow the game's log | `TrainerFileLogWatcher` | [§7.2](#7-process-discovery-log-watching--multi-instance-target-ownership) |
 | Declare cheats and their labels | `Backend/core/cheats.py`, `Sources/Core/Cheats/` | [§5.2](#5-localization--declarative-cheat-catalog-contract-828-841) |
 | Global shortcuts and their storage | `GlobalHotkeys`, `TrainerShortcutStore` | [§9](#9-global-hotkeys--shortcut-persistence) |
 | Text drafts that survive background updates and retire on resets | `TrainerTextField` / `TrainerNumberField` with `TrainerObservedDrafts` and `trainerDraftGeneration`; `TrainerSheetLifetime` for sheet callbacks | [UI §8](hard-ui-specification.md#8-text-input-ime-focus-click-away-appkit-bridges--sheets) |
 | Workbench search | `TrainerWorkbenchSearchCatalog`, reading the same reason as the control | [UI §10.2](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
-| Profiles, backups and a Save Editor | `Backend/core/persistence.py`; `SaveEditorSpec` and `CatalogSaveWorkspace` in `Backend/core/save_editor.py`; `TrainerSaveEditorModel.makeWindow` | [§10](#10-persistence-schema-evolution--core-save-transactions) |
+| Profiles, backups and a Save Editor | Profiles: `Backend/core/persistence.py`. Backups, restores and writes: Core Save (`Backend/core/save_service.py`). Editor: `SaveEditorSpec` and `CatalogSaveWorkspace` in `Backend/core/save_editor.py`, `TrainerSaveEditorModel.makeWindow` | [§10](#10-persistence-schema-evolution--core-save-transactions) |
 | Diagnostics report and export | `TrainerDiagnosticsService` | [UI §10](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
 | Run commands on the game's main thread | `Native/CommandMailbox/` and `Backend/core/command_mailbox.py`, starting from the template's `native/CommandMailbox.c` | [AGENTS.md](../../AGENTS.md#add-a-game) |
 
