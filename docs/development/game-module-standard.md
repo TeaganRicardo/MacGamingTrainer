@@ -8,7 +8,7 @@ Rules are tagged by how they are enforced:
 - **`[Regression-tested]`** — guarded by portable or macOS behavior/contract tests.
 - **`[Hard review rule]`** — mandatory review gate across all new modules and platform PRs.
 
-> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. See [§12](#12-reference-scope-for-new-modules) for which parts of the shipped games to use as examples. The template keeps its frontend in one Swift file because Core contract tests patch it as a single source; split your copy along [§3.2](#3-naming-file-layout--identifier-conventions) as soon as you start filling it in. Its [Save Editor example](../../ContractFixtures/reference_module/backend/save_editor.py) uses a versioned JSON save and a one-field catalog without changing Core. For a fixture run, put `{"formatVersion":1,"gold":12}` in `ReferenceFixture/Saves/Slot1.json` under a temporary home; replace that root when adapting the template to a real game.
+> **Start from the clean template:** Copy [`ContractFixtures/reference_module/`](../../ContractFixtures/reference_module) rather than cloning `Hades` or `Hades2`. See [§12](#12-reference-scope-for-new-modules) for the Core types that already implement shared behavior and which parts of the shipped games to use as examples. The template keeps its frontend in one Swift file because Core contract tests patch it as a single source; split your copy along [§3.2](#3-naming-file-layout--identifier-conventions) as soon as you start filling it in. Its [Save Editor example](../../ContractFixtures/reference_module/backend/save_editor.py) uses a versioned JSON save and a one-field catalog without changing Core. For a fixture run, put `{"formatVersion":1,"gold":12}` in `ReferenceFixture/Saves/Slot1.json` under a temporary home; replace that root when adapting the template to a real game.
 
 ---
 
@@ -280,5 +280,28 @@ Use `python3 Tools/product_support.py <id>` to get the build selection. `Tools/p
 ## 12. Reference Scope for New Modules
 
 Start from [the reference fixture](../../ContractFixtures/reference_module). Use Core as the implementation reference for shared behavior, including command admission, queued desired intents, reply routing, diagnostics, and Save transactions. Use Hades II to choose the equivalent player interaction, not as a module to copy wholesale. Keep native mechanics, vocabulary, and save formats in the game module.
+
+Before writing any of these in a module, use the Core piece:
+
+| Need | Use | Rule |
+| --- | --- | --- |
+| Send a command with the right timeout, trust and ownership | Declare `trusted`, `offline` and `owner` in `command_contract.py`; send with `TrainerBackendSession.send(_:connected:)` | [§2.2](#2-architecture-module-boundaries--core-purity), [§6.7](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Say whether a control, its shortcut and its search result can run now, and why not | `TrainerBackendStatus.admissionIssue(for:connected:)`; store `TrainerBackendAdmission` to keep controls off request churn | [§6.7](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Handle a lost reply or timeout | `TrainerBackendSession` blocks the target until the game restarts; never retry | [§6.1](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Re-apply durable settings after reconnect | `TrainerConnectionPolicy` | [§6.1](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Show desired versus observed state for a durable feature | `TrainerFeaturePresentation` | [§6.2](#6-target-identity-connection-modes-stale-replies--unknown-outcomes), [UI §6](hard-ui-specification.md#6-action-buttons-semantic-icons-7-phase-features--shared-controls) |
+| Queue desired edits while requests are in flight | `TrainerDesiredIntents` | [§6.2](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Decide whether a reply is current or stale | The backend reply declares the observation it describes; Core routes the exact receipt | [§6.6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
+| Find the game and keep a second App instance out | `targetApplication` in `module.json`, `TrainerTargetProcessMonitor`, `TrainerTargetOwnership` | [§7.1](#7-process-discovery-log-watching--multi-instance-target-ownership) |
+| Follow the game's log | `TrainerFileLogWatcher` | [§7.2](#7-process-discovery-log-watching--multi-instance-target-ownership) |
+| Declare cheats and their labels | `Backend/core/cheats.py`, `Sources/Core/Cheats/` | [§5.2](#5-localization--declarative-cheat-catalog-contract-828-841) |
+| Global shortcuts and their storage | `GlobalHotkeys`, `TrainerShortcutStore` | [§9](#9-global-hotkeys--shortcut-persistence) |
+| Text drafts that survive background updates and retire on resets | `TrainerTextField` / `TrainerNumberField` with `TrainerObservedDrafts` and `trainerDraftGeneration`; `TrainerSheetLifetime` for sheet callbacks | [UI §8](hard-ui-specification.md#8-text-input-ime-focus-click-away-appkit-bridges--sheets) |
+| Workbench search | `TrainerWorkbenchSearchCatalog`, reading the same reason as the control | [UI §10.2](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
+| Profiles, backups and a Save Editor | `Backend/core/persistence.py`; `SaveEditorSpec` and `CatalogSaveWorkspace` in `Backend/core/save_editor.py`; `TrainerSaveEditorModel.makeWindow` | [§10](#10-persistence-schema-evolution--core-save-transactions) |
+| Diagnostics report and export | `TrainerDiagnosticsService` | [UI §10](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
+| Run commands on the game's main thread | `Native/CommandMailbox/` and `Backend/core/command_mailbox.py`, starting from the template's `native/CommandMailbox.c` | [AGENTS.md](../../AGENTS.md#add-a-game) |
+
+When a new module needs shared behavior that is not listed and another game already has it, move it into Core first and use it from both. The module writes only game meaning: commands, names, rules and save fields.
 
 [Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) records the Hades I / II cleanup and verification evidence. Follow the [UI specification](hard-ui-specification.md) and its verification matrix for changes to player-facing controls.
