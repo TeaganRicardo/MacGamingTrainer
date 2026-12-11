@@ -20,6 +20,7 @@ final class DeadCellsModel: TrainerHostModel {
     private var runtimeIssue: TrainerTextToken?
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
     var selectedLiveExitID: String?
+    var liveScrollStat = "brutality"
 
     var liveReady: Bool { !detached && hasReadyOwnedRun }
 
@@ -307,6 +308,12 @@ final class DeadCellsModel: TrainerHostModel {
 
     func runActionUnavailableReason(_ id: String) -> TrainerTextToken? {
         switch id {
+        case "refillFlasks":
+            guard liveValue("healings") != nil else { return liveValueUnavailableReason }
+            return unavailableReason(.liveRefillFlasks)
+        case "addScroll":
+            guard liveReady else { return liveValueUnavailableReason }
+            return admission.issue(for: DeadCellsCommand.liveAddScroll, connected: liveReady)
         case "liftCurse": return liveValueUnavailableReason("curseCounter")
         case "clearMalaise": return liveValueUnavailableReason("heroInfection")
         case "freezeTimer": return freezeTimerUnavailableReason
@@ -326,6 +333,12 @@ final class DeadCellsModel: TrainerHostModel {
     func performRunShortcut(_ id: String) {
         guard canPerformRunAction(id) else { return }
         switch id {
+        case "refillFlasks":
+            guard let runID = live?.runId else { return }
+            send(.liveRefillFlasks(runID: runID), operation: DeadCellsPlannedFunctions.refillFlasks.titleKey)
+        case "addScroll":
+            guard let runID = live?.runId else { return }
+            send(.liveAddScroll(runID: runID, stat: liveScrollStat), operation: DeadCellsPlannedFunctions.addScroll.titleKey)
         case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsPlannedFunctions.liftCurse.titleKey)
         case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsPlannedFunctions.clearMalaise.titleKey)
         case "freezeTimer": toggleFreezeTimer()
@@ -577,7 +590,7 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .freezeTimer, .liftCurse, .clearMalaise, .revealMap, .teleportToExit:
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .teleportToExit:
             performRunShortcut(action.rawValue)
         }
     }

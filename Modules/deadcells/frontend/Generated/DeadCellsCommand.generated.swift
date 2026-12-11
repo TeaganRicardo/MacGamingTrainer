@@ -20,6 +20,8 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case liveEncounter = "live_encounter"
     case liveMutation = "live_mutation"
     case liveAffix = "live_affix"
+    case liveAddScroll = "live_add_scroll"
+    case liveRefillFlasks = "live_refill_flasks"
 
     var timeout: TimeInterval {
         switch self {

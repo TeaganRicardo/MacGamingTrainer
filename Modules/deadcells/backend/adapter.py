@@ -198,6 +198,12 @@ class DeadCellsAdapter(GameAdapter):
             state = self._live_mutation(params)
         elif command == 'live_affix':
             state = self._live_affix(params)
+        elif command == 'live_add_scroll' and params.keys() == {'runId', 'stat'}:
+            self.live.require_observed_run(params['runId'])
+            state = self.live.add_scroll(params['stat'])
+        elif command == 'live_refill_flasks' and params.keys() == {'runId'}:
+            self.live.require_observed_run(params['runId'])
+            state = self.live.refill_flasks()
         else:
             raise _invalid_value()
         ready = state['phase'] == 'ready'

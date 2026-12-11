@@ -7,6 +7,8 @@ enum DeadCellsShortcutAction: String, CaseIterable {
     case increaseGameSpeed
     case disableAll
     case freezeTimer
+    case refillFlasks
+    case addScroll
     case liftCurse
     case clearMalaise
     case revealMap
@@ -17,7 +19,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .infiniteHealth: DeadCellsCheats.infiniteHealth.label.rawKey
         case .disableAll: "host.disableAll"
         case .decreaseGameSpeed, .increaseGameSpeed: "deadcells.shortcut.\(rawValue)"
-        case .freezeTimer, .liftCurse, .clearMalaise, .revealMap, .teleportToExit:
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .teleportToExit:
             "deadcells.feature.\(rawValue)"
         }
     }
@@ -28,6 +30,8 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         case .decreaseGameSpeed, .increaseGameSpeed: TrainerSemanticIcon.Concept.timeScale
         case .disableAll: TrainerSemanticIcon.Tool.disableAll
         case .freezeTimer: DeadCellsIcon.freezeTimer
+        case .refillFlasks: DeadCellsIcon.flask
+        case .addScroll: DeadCellsIcon.scroll
         case .liftCurse: DeadCellsIcon.curse
         case .clearMalaise: DeadCellsIcon.malaise
         case .revealMap: DeadCellsIcon.map
