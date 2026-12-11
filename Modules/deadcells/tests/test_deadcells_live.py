@@ -1462,15 +1462,15 @@ class DeadCellsLiveTests(unittest.TestCase):
             session = live.DeadCellsLiveSession(None, root)
             session.directory = root
             session.process = game = GameFixture(root)
-            game.equipment.update({0: "2:MagicBow:5:-:-:0,6", 1: "3:FastBow:4:-:-:3,4", 5: "6:StartBow:2:-:-:-"})
+            game.equipment.update({0: "2:MagicBow:5:-:-:0,6", 1: "3:BulletBlade:4:-:-:2,27", 5: "6:StartBow:2:-:-:-"})
 
             initial = session.state()
             assert initial["ammunition"] == {
-                "weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4},
+                "weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 2, "capacity": 27},
             }
-            game.equipment[1] = "3:FastBow:4:-:-:2,4"
+            game.equipment[1] = "3:BulletBlade:4:-:-:0,27"
             fired = session.state()
-            assert fired["ammunition"]["weapon2"]["current"] == 2
+            assert fired["ammunition"]["weapon2"] == {"current": 0, "capacity": 27}
             assert fired["loadout"] == initial["loadout"]
             game.equipment[0] = "4:QuickSword:5:-:-:-"
             game.run_id += 1

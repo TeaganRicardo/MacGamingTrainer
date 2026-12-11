@@ -3,7 +3,8 @@
 # Each class uses a finite InventItem magazine. Linked offhands, backpack
 # weapons and special charge meters do not share this observation contract.
 _FINITE_MAGAZINES = (
-    (15735, "bow.$Blowgun"), (15742, "bow.$CloseCombatBow"), (15757, "bow.$DualBow"),
+    (15735, "bow.$Blowgun"), (15738, "$BulletBlade"),
+    (15742, "bow.$CloseCombatBow"), (15757, "bow.$DualBow"),
     (15763, "bow.$FastBow"), (15766, "bow.$FrostBow"), (15778, "bow.$HeavyBow"),
     (15793, "bow.$LongBow"), (15796, "bow.$MagicBow"), (15798, "bow.$MarkBow"),
     (15811, "bow.$PreciseBow"), (15831, "bow.$SonicCrossbow"), (15837, "bow.$StartBow"),
