@@ -5,68 +5,23 @@ struct DeadCellsEquipmentSection: View {
     @Bindable var model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @State private var selectedSlot: String?
 
     var body: some View {
         let section = DeadCellsWorkbenchSection.equipment
         let planned = DeadCellsPlannedFunctions.self
-        let item = equippedItem(in: selectedSlot)
+        let item = model.selectedLiveEquipment
+        let target = item.map { EquippedTarget(run: model.liveEquipmentGeneration, slot: $0.slot, token: $0.token) }
         TrainerSection(title: text(section.titleKey), icon: section.icon) {
             VStack(spacing: 1) {
                 equippedSlot
                 equippedItemSummary(item)
-                if let item {
-                    DeadCellsGearLevelRow(model: model, item: item)
-                        .id(EquippedTarget(run: model.liveEquipmentGeneration, slot: item.slot, token: item.token))
-                } else {
-                    DeadCellsPlannedActionRow(model: model, function: planned.gearLevel) {
-                        levelField(id: "equipment.edit.level", reason: reason(planned.gearLevel))
-                    }
-                }
-                if let item {
-                    DeadCellsGearQualityRow(model: model, item: item)
-                        .id(EquippedTarget(run: model.liveEquipmentGeneration, slot: item.slot, token: item.token))
-                } else {
-                    editChoice(planned.quality, labelKey: planned.quality.titleKey)
-                }
-                TrainerLabeledControlRow(
-                    title: text(planned.makeLegendary.titleKey), icon: planned.makeLegendary.icon,
-                    tint: theme.accent, emphasized: false,
-                    helpText: text("deadcells.feature.makeLegendary.help")
-                ) {
-                    TrainerSecondaryActionButton(
-                        title: text(planned.makeLegendary.titleKey + ".action"),
-                        enabled: item.map(model.canMakeLiveEquipmentLegendary) == true,
-                        helpText: text("deadcells.feature.makeLegendary.help"),
-                        accessibilityLabel: text(planned.makeLegendary.titleKey)
-                    ) {
-                        if let item { model.makeLiveEquipmentLegendary(item) }
-                    }
-                }
-                if let item {
-                    DeadCellsEquipmentModifierRow(model: model, item: item)
-                        .id(EquippedTarget(run: model.liveEquipmentGeneration, slot: item.slot, token: item.token))
-                } else {
-                    editChoice(planned.setModifier, labelKey: "deadcells.feature.modifier")
-                }
-                if let item, item.slot != "amulet" {
-                    TrainerLabeledControlRow(
-                        title: text(planned.reforge.titleKey), icon: planned.reforge.icon,
-                        tint: theme.accent, emphasized: false,
-                        helpText: text("deadcells.feature.reforge.help")
-                    ) {
-                        TrainerSecondaryActionButton(
-                            title: text("deadcells.feature.reforge.action"),
-                            enabled: model.canReforgeLiveEquipment(item),
-                            helpText: text("deadcells.feature.reforge.help"),
-                            accessibilityLabel: text(planned.reforge.titleKey)
-                        ) {
-                            model.reforgeLiveEquipment(item)
-                        }
-                    }
-                } else {
-                    DeadCellsPlannedActionRow(model: model, function: planned.reforge)
-                }
+                DeadCellsGearLevelRow(model: model, item: item).id(target)
+                DeadCellsGearQualityRow(model: model, item: item).id(target)
+                equippedActionRow(planned.makeLegendary, command: .liveMakeLegendary,
+                                  item: item, action: model.makeLiveEquipmentLegendary)
+                DeadCellsEquipmentModifierRow(model: model, item: item).id(target)
+                equippedActionRow(planned.reforge, command: .liveReforge,
+                                  item: item, action: model.reforgeLiveEquipment)
             }
             .trainerGroupedRows()
             replacementPanel(item)
@@ -87,20 +42,6 @@ struct DeadCellsEquipmentSection: View {
         let token: Int
     }
 
-    private static let nativeSlots = [
-        "deadcells.feature.slot.primary": "weapon1",
-        "deadcells.feature.slot.secondary": "weapon2",
-        "deadcells.feature.slot.leftSkill": "skill1",
-        "deadcells.feature.slot.rightSkill": "skill2",
-        "deadcells.feature.slot.amulet": "amulet",
-        "deadcells.feature.slot.backpack": "backpack",
-    ]
-
-    private func equippedItem(in slotKey: String?) -> DeadCellsLiveEquipment? {
-        guard let slotKey, let slot = Self.nativeSlots[slotKey] else { return nil }
-        return model.liveEquipment.first { $0.slot == slot }
-    }
-
     private func itemName(_ item: DeadCellsLiveEquipment) -> String {
         item.names[localization.language.rawValue] ?? item.title
     }
@@ -114,19 +55,13 @@ struct DeadCellsEquipmentSection: View {
                 EmptyView()
             }
         } else {
-            let key = if selectedSlot == nil {
-                "deadcells.feature.equipment.chooseSlot"
-            } else if model.liveEquipmentGeneration != nil {
-                "deadcells.feature.equipment.emptySlot"
-            } else {
-                "deadcells.feature.equipment.equippedUnavailable"
-            }
-            TrainerEmptyState(text: text(key))
+            let reason = model.equipmentUnavailableReason(.liveGearLevel, item: nil)
+            TrainerEmptyState(text: reason.map { localization.string($0) } ?? "")
         }
     }
 
     private var slotTitle: String {
-        selectedSlot.map { text($0) } ?? text("deadcells.feature.equipment.chooseSlot")
+        text(model.selectedEquipmentSlot?.titleKey ?? "deadcells.feature.equipment.chooseSlot")
     }
 
     private var equippedSlot: some View {
@@ -136,18 +71,18 @@ struct DeadCellsEquipmentSection: View {
         ) {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: slotTitle),
-                entries: DeadCellsPlannedFunctions.slots.map { key in
-                    let equipped = equippedItem(in: key).map { " · " + itemName($0) }
+                entries: DeadCellsEquipmentSlot.allCases.map { slot in
+                    let equipped = model.equippedItem(in: slot).map { " · " + itemName($0) }
                     return .item(
-                        id: key,
-                        label: TrainerPopupLabel(primary: text(key), mutedSuffixes: equipped.map { [$0] } ?? []),
+                        id: slot.rawValue,
+                        label: TrainerPopupLabel(primary: text(slot.titleKey), mutedSuffixes: equipped.map { [$0] } ?? []),
                         enabled: true,
-                        selected: key == selectedSlot
+                        selected: slot == model.selectedEquipmentSlot
                     )
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.equipment.equippedSlot"
-            ) { selectedSlot = $0 }
+            ) { model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: $0) }
             .trainerPicker(.rowValue)
         }
     }
@@ -168,22 +103,25 @@ struct DeadCellsEquipmentSection: View {
         .onChange(of: target) { _, _ in model.equipmentSearch = "" }
     }
 
-    private func editChoice(_ function: DeadCellsPlannedFunction, labelKey: String) -> some View {
-        DeadCellsPlannedActionRow(model: model, function: function) {
-            DeadCellsPlannedPicker(labelKey: labelKey, identifier: "\(function.id).choice",
-                                   role: .rowAction, reason: reason(function), emptyTitle: "—")
+    private func equippedActionRow(
+        _ function: DeadCellsPlannedFunction, command: DeadCellsCommand, item: DeadCellsLiveEquipment?,
+        action: @escaping (DeadCellsLiveEquipment) -> Void
+    ) -> some View {
+        let reason = model.equipmentUnavailableReason(command, item: item)
+        let title = text(function.titleKey)
+        let help = reason.map { localization.string($0) } ?? text(function.titleKey + ".help")
+        return TrainerLabeledControlRow(title: title, icon: function.icon,
+                                        tint: reason == nil ? theme.accent : theme.inactive,
+                                        emphasized: false, helpText: help) {
+            TrainerSecondaryActionButton(title: text(function.titleKey + ".action"),
+                                         enabled: reason == nil, helpText: help,
+                                         accessibilityLabel: title) {
+                if let item { action(item) }
+            }
+            .accessibilityIdentifier("deadcells.\(function.id).action")
         }
     }
 
-    private func levelField(id: String, reason: String) -> some View {
-        TrainerNumberField(text: .constant(""), placeholder: "—",
-                           accessibilityLabel: text(DeadCellsPlannedFunctions.gearLevel.titleKey),
-                           accessibilityIdentifier: "deadcells.\(id)", width: theme.inlineFieldWidth,
-                           enabled: false)
-            .help(reason)
-    }
-
-    private func reason(_ function: DeadCellsPlannedFunction) -> String { localization.string(function.reason) }
     private func text(_ key: String) -> String { localization.string(key) }
 }
 
@@ -240,7 +178,7 @@ private struct DeadCellsWardrobeRow: View {
 
 private struct DeadCellsGearQualityRow: View {
     let model: DeadCellsModel
-    let item: DeadCellsLiveEquipment
+    let item: DeadCellsLiveEquipment?
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var draft: Int?
@@ -248,34 +186,31 @@ private struct DeadCellsGearQualityRow: View {
     var body: some View {
         let function = DeadCellsPlannedFunctions.quality
         let title = localization.string(function.titleKey)
-        let editable = model.canEditLiveGearQuality(item)
-        let selected = draft ?? item.quality
+        let reason = model.equipmentUnavailableReason(.liveGearQuality, item: item)
+        let help = reason.map { localization.string($0) } ?? ""
+        let selected = draft ?? item?.quality
         TrainerLabeledControlRow(
-            title: title, icon: function.icon, tint: editable ? theme.accent : theme.inactive,
-            emphasized: false, layout: .pickerAction
+            title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
+            emphasized: false, helpText: help, layout: .pickerAction
         ) {
-            if editable {
-                TrainerNestedPopupButton(
-                    title: TrainerPopupLabel(primary: qualityTitle(selected)),
-                    entries: (0...3).map { grade in
-                        .item(id: String(grade), label: TrainerPopupLabel(primary: qualityTitle(grade)),
-                              enabled: true, selected: grade == selected)
-                    },
-                    accessibilityLabel: title,
-                    accessibilityIdentifier: "deadcells.equipment.edit.quality"
-                ) { value in draft = Int(value) }
-                .trainerPicker(.rowAction)
-            } else {
-                Text(item.legendary ? localization.string("deadcells.feature.quality.legendary")
-                     : qualityTitle(item.quality))
-            }
+            TrainerNestedPopupButton(
+                title: TrainerPopupLabel(primary: item?.legendary == true
+                    ? localization.string("deadcells.feature.quality.legendary") : selected.map(qualityTitle) ?? "—"),
+                entries: reason == nil ? (0...3).map { grade in
+                    .item(id: String(grade), label: TrainerPopupLabel(primary: qualityTitle(grade)),
+                          enabled: true, selected: grade == selected)
+                } : [],
+                accessibilityLabel: title,
+                accessibilityIdentifier: "deadcells.equipment.edit.quality"
+            ) { value in draft = Int(value) }
+            .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
             TrainerShortcutBadgeSlot(text: nil)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: editable && selected != item.quality,
+                enabled: reason == nil && selected != item?.quality, helpText: help,
                 accessibilityLabel: title
             ) {
-                model.setLiveGearQuality(selected, item: item)
+                if let item, let selected { model.setLiveGearQuality(selected, item: item) }
                 draft = nil
             }
             .accessibilityIdentifier("deadcells.quality.action")
@@ -296,23 +231,24 @@ private struct DeadCellsGearQualityRow: View {
 /// The existing Apply button writes only an explicit, changed draft.
 private struct DeadCellsGearLevelRow: View {
     let model: DeadCellsModel
-    let item: DeadCellsLiveEquipment
+    let item: DeadCellsLiveEquipment?
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var draft: String?
 
     var body: some View {
         let function = DeadCellsPlannedFunctions.gearLevel
-        let editable = model.canEditLiveEquipment
-        let canApply = editable && editedLevel != nil
+        let reason = model.equipmentUnavailableReason(.liveGearLevel, item: item)
+        let help = reason.map { localization.string($0) } ?? ""
+        let editable = reason == nil
         TrainerLabeledControlRow(
             title: localization.string(function.titleKey), icon: function.icon,
-            tint: editable ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction
+            tint: editable ? theme.accent : theme.inactive, emphasized: false, helpText: help, layout: .pickerAction
         ) {
             TrainerNumberField(
                 text: Binding(
-                    get: { draft ?? String(item.level) },
-                    set: { draft = $0 == String(item.level) ? nil : $0 }
+                    get: { draft ?? observedLevel },
+                    set: { draft = $0 == observedLevel ? nil : $0 }
                 ),
                 placeholder: "—",
                 accessibilityLabel: localization.string(function.titleKey),
@@ -324,10 +260,10 @@ private struct DeadCellsGearLevelRow: View {
             TrainerShortcutBadgeSlot(text: nil)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: canApply,
-                accessibilityLabel: localization.string(function.titleKey)
+                enabled: editable && editedLevel != nil,
+                helpText: help, accessibilityLabel: localization.string(function.titleKey)
             ) {
-                guard model.canEditLiveEquipment, let level = editedLevel else { return }
+                guard let item, let level = editedLevel else { return }
                 model.setLiveGearLevel(level, item: item)
                 draft = nil
             }
@@ -335,8 +271,10 @@ private struct DeadCellsGearLevelRow: View {
         }
     }
 
+    private var observedLevel: String { item.map { String($0.level) } ?? "" }
+
     private var editedLevel: Int? {
-        guard let draft, let level = parseEquipmentLevel(draft), level != item.level else { return nil }
+        guard let item, let draft, let level = parseEquipmentLevel(draft), level != item.level else { return nil }
         return level
     }
 
@@ -345,7 +283,7 @@ private struct DeadCellsGearLevelRow: View {
         guard let level = parseEquipmentLevel(completion.text) else {
             return completion.rejected(
                 message: localization.string("deadcells.error.invalidValue"),
-                restoring: String(item.level)
+                restoring: observedLevel
             )
         }
         return String(level)
@@ -375,15 +313,9 @@ private struct DeadCellsEquipmentReplacementRows: View {
         let choices = matching(available)
         let chosen = choices.first { $0.id == selection }
         let level = parseEquipmentLevel(levelDraft ?? initialLevel)
-        let issue = model.unavailableReason(.liveReplaceEquipment)
+        let issue = model.equipmentUnavailableReason(.liveReplaceEquipment, item: item)
         let canReplace = chosen != nil && level != nil && issue == nil
-        let reason = if item == nil || item?.slot == "amulet" {
-            text("deadcells.feature.acquireEquipment.destinationUnavailable")
-        } else if available.isEmpty {
-            text("deadcells.feature.acquireEquipment.empty")
-        } else {
-            ""
-        }
+        let reason = issue.map { localization.string($0) } ?? ""
         VStack(alignment: .leading, spacing: theme.sectionSpacing) {
             if available.isEmpty {
                 TrainerEmptyState(text: reason)
@@ -424,7 +356,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
                     .multilineTextAlignment(.trailing)
                     TrainerSecondaryActionButton(
                         title: text("deadcells.feature.equipment.replace"),
-                        enabled: canReplace,
+                        enabled: canReplace, helpText: reason,
                         accessibilityLabel: text(planned.acquireEquipment.titleKey),
                         role: .destructive
                     ) {
@@ -517,14 +449,17 @@ private struct DeadCellsEquipmentModifierRow: View {
     private static let keyPrefix = "deadcells.feature.equipment."
 
     let model: DeadCellsModel
-    let item: DeadCellsLiveEquipment
+    let item: DeadCellsLiveEquipment?
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var selection: String?
 
     var body: some View {
         let function = DeadCellsPlannedFunctions.setModifier
-        let compatible = model.compatibleLiveAffixes(for: item)
+        let reason = model.equipmentUnavailableReason(.liveAffix, item: item)
+        let help = reason.map { localization.string($0) } ?? ""
+        let compatible = item.flatMap(model.compatibleLiveAffixes(for:))
+        let canLoad = item != nil && compatible == nil
         let current = currentOptions
         let currentIDs = Set(current.map { $0.choice.id })
         let additions = ordered((compatible ?? []).filter { !currentIDs.contains($0.id) }.map {
@@ -532,34 +467,34 @@ private struct DeadCellsEquipmentModifierRow: View {
         })
         let options = current + additions
         let selected = options.first { $0.id == selection && $0.editable }
-        let canApply = selected != nil && model.canEditLiveEquipment
+        let canApply = selected != nil && reason == nil
         return TrainerLabeledControlRow(
             title: localization.string(function.titleKey), icon: function.icon,
-            tint: canApply ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction
+            tint: reason == nil ? theme.accent : theme.inactive, emphasized: false, helpText: help, layout: .pickerAction
         ) {
             TrainerNestedPopupButton(
-                title: selected.map(label) ?? TrainerPopupLabel(primary: text("selectModifier")),
-                entries: entries(current: current, additions: additions, canLoad: compatible == nil),
+                title: selected.map(label) ?? TrainerPopupLabel(primary: item == nil ? "—" : text("selectModifier")),
+                entries: entries(current: current, additions: additions, canLoad: canLoad, loadEnabled: reason == nil),
                 accessibilityLabel: localization.string("deadcells.feature.modifier"),
                 accessibilityIdentifier: "deadcells.setModifier.choice"
             ) { id in
                 if id == Self.loadID {
-                    model.requestLiveAffixChoices(for: item)
+                    if let item { model.requestLiveAffixChoices(for: item) }
                 } else {
                     selection = id
                 }
             }
-            .trainerPicker(.rowAction, state: !options.isEmpty || (compatible == nil && model.canEditLiveEquipment)
+            .trainerPicker(.rowAction, state: !options.isEmpty || (canLoad && reason == nil)
                            ? .interactive : .unavailable)
             TrainerShortcutBadgeSlot(text: nil)
             TrainerSecondaryActionButton(
                 title: selected.map { text($0.action == "add" ? "addModifier" : "removeModifier") }
                     ?? localization.string(function.titleKey + ".action"),
-                enabled: canApply,
+                enabled: canApply, helpText: help,
                 accessibilityLabel: localization.string(function.titleKey),
                 role: selected?.action == "remove" ? .destructive : nil
             ) {
-                if let selected { model.performLiveAffix(selected.action, id: selected.choice.id, item: item) }
+                if let item, let selected { model.performLiveAffix(selected.action, id: selected.choice.id, item: item) }
             }
             .accessibilityIdentifier("deadcells.setModifier.action")
         }
@@ -569,6 +504,7 @@ private struct DeadCellsEquipmentModifierRow: View {
     }
 
     private var currentOptions: [Option] {
+        guard let item else { return [] }
         let current = item.affixes + item.inactiveAffixes
         let counts = Dictionary(grouping: current, by: \.id).mapValues(\.count)
         let activeIDs = Set(item.affixes.map(\.id))
@@ -584,7 +520,8 @@ private struct DeadCellsEquipmentModifierRow: View {
         })
     }
 
-    private func entries(current: [Option], additions: [Option], canLoad: Bool) -> [TrainerPopupMenuEntry] {
+    private func entries(current: [Option], additions: [Option], canLoad: Bool,
+                         loadEnabled: Bool) -> [TrainerPopupMenuEntry] {
         var entries: [TrainerPopupMenuEntry] = []
         if !current.isEmpty {
             entries.append(.sectionHeader(text("currentModifiers")))
@@ -596,7 +533,7 @@ private struct DeadCellsEquipmentModifierRow: View {
                 entries.append(.item(
                     id: Self.loadID,
                     label: TrainerPopupLabel(primary: text("loadModifiers")),
-                    enabled: model.canEditLiveEquipment,
+                    enabled: loadEnabled,
                     selected: false
                 ))
             } else {

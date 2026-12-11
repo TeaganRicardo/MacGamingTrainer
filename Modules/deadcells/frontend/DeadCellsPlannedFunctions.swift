@@ -227,12 +227,5 @@ enum DeadCellsPlannedFunctions {
     /// The mutation groups.
     static let mutationGroups = scrollStats + ["deadcells.feature.mutationGroup.general"]
     /// The equipment slots.
-    static let slots = [
-        "deadcells.feature.slot.primary",
-        "deadcells.feature.slot.secondary",
-        "deadcells.feature.slot.leftSkill",
-        "deadcells.feature.slot.rightSkill",
-        "deadcells.feature.slot.amulet",
-        "deadcells.feature.slot.backpack",
-    ]
+    static let slots = DeadCellsEquipmentSlot.allCases.map(\.titleKey)
 }

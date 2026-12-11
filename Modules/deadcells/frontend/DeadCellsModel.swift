@@ -53,6 +53,7 @@ final class DeadCellsModel: TrainerHostModel {
     var searchQuery = ""
     var numericControlsExpanded = false
     var equipmentSearch = ""
+    var selectedEquipmentSlot: DeadCellsEquipmentSlot?
     var shortcutSettingsPresented = false
     var profilesPresented = false
     var diagnosticsPresented = false

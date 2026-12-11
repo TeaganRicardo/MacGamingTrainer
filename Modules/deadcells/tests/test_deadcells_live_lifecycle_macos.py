@@ -60,7 +60,7 @@ def ready(adapter, *, affix_options=False):
         collector = "66,QuickSword,20,0,true,false" if collector_purchased else "66,QuickSword,20,3,false,true"
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-:-", "-", "-", "-", "-", "-", "false", collector,
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-:-", "-", "-", "-", "3:Amulet:5:-:-:-", "-", "false", collector,
     ]
     observed, _, _ = _observation(receipt)
     if affix_options:
@@ -252,7 +252,36 @@ if mode != "unknown" {
 }
 
 if mode == "clean" {
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    let search = DeadCellsGameModule.workbenchSearch(model: model)!
+    let actions: [(String, DeadCellsCommand)] = [
+        ("gearLevel", .liveGearLevel), ("quality", .liveGearQuality),
+        ("setModifier", .liveAffix), ("reforge", .liveReforge),
+    ]
+    func checkGearAvailability(_ action: (String, DeadCellsCommand), reason key: String?) {
+        let reason = model.equipmentUnavailableReason(action.1, item: model.selectedLiveEquipment)
+        let result = search.search("", localization).first { $0.id == "deadcells.search.\(action.0)" }!
+        precondition(reason?.key == key, "wrong gear control availability for \(action.0): \(String(describing: reason))")
+        precondition(result.isAvailable == (key == nil) && result.canNavigate)
+        precondition(result.unavailableReason == reason.map { localization.string($0) })
+    }
+    model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: "not-a-slot")
+    for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.chooseSlot") }
+    model.selectedEquipmentSlot = .backpack
+    for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.emptySlot") }
     let equipped = model.liveEquipment[0]
+    let before = requests()
+    model.setLiveGearLevel(5, item: equipped)
+    model.reforgeLiveEquipment(equipped)
+    precondition(!model.busy && requests() == before, "empty backpack retargeted a gear action")
+
+    model.selectedEquipmentSlot = .amulet
+    checkGearAvailability(actions[0], reason: nil)
+    checkGearAvailability(actions[1], reason: "deadcells.feature.equipment.amuletQualityUnavailable")
+    checkGearAvailability(actions[2], reason: nil)
+    checkGearAvailability(actions[3], reason: "deadcells.feature.equipment.amuletReforgeUnavailable")
+    model.selectedEquipmentSlot = .primary
+    for action in actions { checkGearAvailability(action, reason: nil) }
     model.requestLiveAffixChoices(for: equipped)
     wait("the options receipt should populate the equipped item's modifier menu") {
         !model.busy && model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"]

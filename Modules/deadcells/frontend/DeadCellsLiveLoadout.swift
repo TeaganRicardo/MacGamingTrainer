@@ -1,5 +1,24 @@
 import TrainerCore
 
+enum DeadCellsEquipmentSlot: String, CaseIterable {
+    case primary = "weapon1"
+    case secondary = "weapon2"
+    case leftSkill = "skill1"
+    case rightSkill = "skill2"
+    case amulet, backpack
+
+    var titleKey: String {
+        let key: String = switch self {
+        case .primary: "primary"
+        case .secondary: "secondary"
+        case .leftSkill: "leftSkill"
+        case .rightSkill: "rightSkill"
+        case .amulet, .backpack: rawValue
+        }
+        return "deadcells.feature.slot." + key
+    }
+}
+
 struct DeadCellsLiveEquipment: Decodable, Equatable {
     let slot: String
     let token: Int
@@ -58,7 +77,50 @@ extension DeadCellsModel {
 
     var liveEquipmentGeneration: Int? { liveReady ? live?.runId : nil }
     var liveEquipment: [DeadCellsLiveEquipment] { liveReady ? live?.equipment ?? [] : [] }
-    var canEditLiveEquipment: Bool { liveReady && unavailableReason(.liveAffix) == nil }
+    var selectedLiveEquipment: DeadCellsLiveEquipment? {
+        selectedEquipmentSlot.flatMap(equippedItem(in:))
+    }
+
+    func equippedItem(in slot: DeadCellsEquipmentSlot) -> DeadCellsLiveEquipment? {
+        liveEquipment.first { $0.slot == slot.rawValue }
+    }
+
+    func equipmentUnavailableReason(_ command: DeadCellsCommand, item: DeadCellsLiveEquipment?) -> TrainerTextToken? {
+        guard liveReady else { return liveValueUnavailableReason }
+        guard selectedEquipmentSlot != nil else { return .init(key: "deadcells.feature.equipment.chooseSlot") }
+        guard let item else { return .init(key: "deadcells.feature.equipment.emptySlot") }
+        guard item == selectedLiveEquipment else { return .init(key: "deadcells.live.staleItem") }
+        if let issue = unavailableReason(command) { return issue }
+        switch command {
+        case .liveGearQuality:
+            if item.slot == DeadCellsEquipmentSlot.amulet.rawValue {
+                return .init(key: "deadcells.feature.equipment.amuletQualityUnavailable")
+            }
+            if item.legendary { return .init(key: "deadcells.feature.equipment.legendaryQualityUnavailable") }
+            if !(0...3).contains(item.quality) { return .init(key: "deadcells.status.notAvailableInRun") }
+        case .liveReforge:
+            if item.slot == DeadCellsEquipmentSlot.amulet.rawValue {
+                return .init(key: "deadcells.feature.equipment.amuletReforgeUnavailable")
+            }
+        case .liveMakeLegendary:
+            if item.legendary { return .init(key: "deadcells.feature.equipment.alreadyLegendary") }
+            if !item.canMakeLegendary { return .init(key: "deadcells.feature.equipment.legendaryUnavailable") }
+        case .liveReplaceEquipment:
+            if item.slot == DeadCellsEquipmentSlot.amulet.rawValue {
+                return .init(key: "deadcells.feature.acquireEquipment.destinationUnavailable")
+            }
+            if liveReplacementChoices(for: item).isEmpty {
+                return .init(key: "deadcells.feature.acquireEquipment.empty")
+            }
+        case .liveAffix:
+            if compatibleLiveAffixes(for: item)?.isEmpty == true,
+               !(item.affixes + item.inactiveAffixes).contains(where: { $0.category != "traits" }) {
+                return .init(key: "deadcells.feature.equipment.noEditableModifiers")
+            }
+        default: break
+        }
+        return nil
+    }
 
     func compatibleLiveAffixes(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice]? {
         guard liveEquipment.contains(item), let options = live?.compatibleAffixes,
@@ -67,13 +129,15 @@ extension DeadCellsModel {
     }
 
     func requestLiveAffixChoices(for item: DeadCellsLiveEquipment) {
-        guard canEditLiveEquipment, liveEquipment.contains(item), let runID = liveEquipmentGeneration else { return }
+        guard equipmentUnavailableReason(.liveAffix, item: item) == nil,
+              let runID = liveEquipmentGeneration else { return }
         send(.liveAffix(action: "options", runID: runID, slot: item.slot, token: item.token, id: nil),
              operation: "deadcells.feature.equipment.loadModifiers", announceSuccess: false)
     }
 
     func performLiveAffix(_ action: String, id: String, item: DeadCellsLiveEquipment) {
-        guard canEditLiveEquipment, liveEquipment.contains(item), let runID = liveEquipmentGeneration else { return }
+        guard equipmentUnavailableReason(.liveAffix, item: item) == nil,
+              let runID = liveEquipmentGeneration else { return }
         let operation = action == "remove" ? "deadcells.feature.equipment.removeModifier"
             : "deadcells.feature.equipment.addModifier"
         send(.liveAffix(action: action, runID: runID, slot: item.slot, token: item.token, id: id),
@@ -81,20 +145,17 @@ extension DeadCellsModel {
     }
 
     func setLiveGearLevel(_ level: Int, item: DeadCellsLiveEquipment) {
-        guard (1...50).contains(level), level != item.level, liveReady, unavailableReason(.liveGearLevel) == nil,
-              liveEquipment.contains(item), let runID = liveEquipmentGeneration else { return }
+        guard (1...50).contains(level), level != item.level,
+              equipmentUnavailableReason(.liveGearLevel, item: item) == nil,
+              let runID = liveEquipmentGeneration else { return }
         send(.liveGearLevel(runID: runID, slot: item.slot, token: item.token, level: level),
              operation: DeadCellsPlannedFunctions.gearLevel.titleKey)
     }
 
-    func canEditLiveGearQuality(_ item: DeadCellsLiveEquipment) -> Bool {
-        item.slot != "amulet" && !item.legendary && (0...3).contains(item.quality)
-            && liveEquipment.contains(item) && unavailableReason(.liveGearQuality) == nil
-    }
-
     func setLiveGearQuality(_ quality: Int, item: DeadCellsLiveEquipment) {
         guard (0...3).contains(quality), quality != item.quality,
-              canEditLiveGearQuality(item), let runID = liveEquipmentGeneration else { return }
+              equipmentUnavailableReason(.liveGearQuality, item: item) == nil,
+              let runID = liveEquipmentGeneration else { return }
         send(.liveGearQuality(runID: runID, slot: item.slot, token: item.token, quality: quality),
              operation: DeadCellsPlannedFunctions.quality.titleKey)
     }
@@ -111,29 +172,23 @@ extension DeadCellsModel {
     }
 
     func replaceLiveEquipment(_ id: String, level: Int, item: DeadCellsLiveEquipment) {
-        guard (1...50).contains(level), unavailableReason(.liveReplaceEquipment) == nil,
+        guard (1...50).contains(level), equipmentUnavailableReason(.liveReplaceEquipment, item: item) == nil,
               let runID = liveEquipmentGeneration,
               liveReplacementChoices(for: item).contains(where: { $0.id == id }) else { return }
         send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level),
              operation: DeadCellsPlannedFunctions.acquireEquipment.titleKey)
     }
 
-    func canMakeLiveEquipmentLegendary(_ item: DeadCellsLiveEquipment) -> Bool {
-        item.canMakeLegendary && liveEquipment.contains(item) && unavailableReason(.liveMakeLegendary) == nil
-    }
-
     func makeLiveEquipmentLegendary(_ item: DeadCellsLiveEquipment) {
-        guard canMakeLiveEquipmentLegendary(item), let runID = liveEquipmentGeneration else { return }
+        guard equipmentUnavailableReason(.liveMakeLegendary, item: item) == nil,
+              let runID = liveEquipmentGeneration else { return }
         send(.liveMakeLegendary(runID: runID, slot: item.slot, token: item.token),
              operation: DeadCellsPlannedFunctions.makeLegendary.titleKey)
     }
 
-    func canReforgeLiveEquipment(_ item: DeadCellsLiveEquipment) -> Bool {
-        liveReady && item.slot != "amulet" && liveEquipment.contains(item) && unavailableReason(.liveReforge) == nil
-    }
-
     func reforgeLiveEquipment(_ item: DeadCellsLiveEquipment) {
-        guard canReforgeLiveEquipment(item), let runID = liveEquipmentGeneration else { return }
+        guard equipmentUnavailableReason(.liveReforge, item: item) == nil,
+              let runID = liveEquipmentGeneration else { return }
         send(.liveReforge(runID: runID, slot: item.slot, token: item.token),
              operation: DeadCellsPlannedFunctions.reforge.titleKey)
     }
@@ -240,22 +295,17 @@ extension DeadCellsModel {
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
         case "removeMutation", "acquireMutation", "resetMutations":
             return canEditLiveMutations ? nil : liveValueUnavailableReason
-        case "makeLegendary":
-            return liveEquipment.contains(where: canMakeLiveEquipmentLegendary) ? nil : liveValueUnavailableReason
-        case "reforge":
-            return liveEquipment.contains(where: canReforgeLiveEquipment) ? nil : liveValueUnavailableReason
+        case "makeLegendary": return equipmentUnavailableReason(.liveMakeLegendary, item: selectedLiveEquipment)
+        case "reforge": return equipmentUnavailableReason(.liveReforge, item: selectedLiveEquipment)
         case "collectorProgress": return collectorUnavailable
         case "wearOutfit":
             return wardrobeUnavailable(.outfit)
         case "wearHead":
             return wardrobeUnavailable(.head)
-        case "quality":
-            return liveEquipment.contains(where: canEditLiveGearQuality) ? nil : liveValueUnavailableReason
-        case "setModifier", "gearLevel":
-            return canEditLiveEquipment ? nil : liveValueUnavailableReason
-        case "acquireEquipment":
-            return liveEquipment.contains(where: { !liveReplacementChoices(for: $0).isEmpty })
-                ? unavailableReason(.liveReplaceEquipment) : liveValueUnavailableReason
+        case "quality": return equipmentUnavailableReason(.liveGearQuality, item: selectedLiveEquipment)
+        case "setModifier": return equipmentUnavailableReason(.liveAffix, item: selectedLiveEquipment)
+        case "gearLevel": return equipmentUnavailableReason(.liveGearLevel, item: selectedLiveEquipment)
+        case "acquireEquipment": return equipmentUnavailableReason(.liveReplaceEquipment, item: selectedLiveEquipment)
         case "invincibility", "infiniteFlasks", "unlimitedJumps", "freeMovement", "noMalaise", "noSkillCooldowns", "noKnockback",
              "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo":
             return liveToggleUnavailableReason(function.id)
