@@ -11,6 +11,7 @@ import TrainerCore
 final class DeadCellsModel: TrainerHostModel {
     private var target: TrainerTargetObservation
     private(set) var live: DeadCellsLiveObservation?
+    private var officialItemDescriptions: [String: [String: String]]?
     private var launching = false
     private var detached = false
     private enum ConnectionChange { case detach(pid: Int32), reconnect(pid: Int32) }
@@ -242,7 +243,20 @@ final class DeadCellsModel: TrainerHostModel {
              completion: { [weak self] _ in self?.connectionChange = nil })
     }
 
-    func backendDidStart() { refreshFromHost() }
+    func backendDidStart() {
+        refreshFromHost()
+        guard officialItemDescriptions == nil else { return }
+        backendSession.send(DeadCellsCommand.itemDescriptionCatalog, connected: connected,
+                            operation: "deadcells.op.itemDescriptions", announceSuccess: false,
+                            reply: { [weak self] reply in
+            guard reply.success else { return }
+            self?.officialItemDescriptions = reply.result?["itemDescriptions"] as? [String: [String: String]]
+        })
+    }
+
+    func officialItemDescription(_ itemID: String, language: TrainerPresentationLanguage) -> String? {
+        officialItemDescriptions?[itemID]?[language.rawValue]
+    }
 
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation

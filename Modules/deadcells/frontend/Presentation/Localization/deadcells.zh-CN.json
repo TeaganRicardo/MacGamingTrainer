@@ -14,6 +14,7 @@
     "deadcells.shortcut.increaseGameSpeed": "提高游戏速度",
     "deadcells.status.connectionUnavailable": "请从修改器启动《死亡细胞》并进入游戏。",
     "deadcells.status.backendBusy": "请等待后端完成当前操作。",
+    "deadcells.op.itemDescriptions": "读取官方物品描述",
     "deadcells.status.updatingGameSpeed": "更新游戏速度",
     "deadcells.manage.profiles": "自定义配置",
     "deadcells.manage.diagnostics": "运行自检",
