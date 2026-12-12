@@ -88,7 +88,7 @@ struct DeadCellsValuesSection: View {
             onCurrentCommit: completion(.life),
             maximumField: .live(.maxLife),
             locked: locked,
-            editable: canEdit(.life),
+            editable: canEdit(.life) || keepingDraft(.live(.life)),
             maximumEditable: false,
             lockEditable: canEdit(.life) && model.live?.flag("lifeLock") != nil,
             currentObserved: isObserved(.life),
@@ -129,7 +129,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .live(field),
             locked: false,
-            editable: canEdit(field),
+            editable: canEdit(field) || keepingDraft(.live(field)),
             lockEnabled: false,
             observed: isObserved(field),
             onLock: {},
@@ -150,7 +150,7 @@ struct DeadCellsValuesSection: View {
             locked: false,
             supported: true,
             available: isObserved(field),
-            editable: canEdit(field),
+            editable: canEdit(field) || keepingDraft(.live(field)),
             lockEnabled: false,
             observed: isObserved(field),
             onLock: {},
@@ -169,7 +169,7 @@ struct DeadCellsValuesSection: View {
             focusValue: .live(field),
             detail: nil,
             onCommit: completion(field),
-            editable: canEdit(field),
+            editable: canEdit(field) || keepingDraft(.live(field)),
             observed: isObserved(field)
         )
         .environment(\.trainerUnavailableFieldHelp, help(field))
@@ -197,7 +197,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .cellsMultiplier,
             suffix: "×",
-            editable: unavailable == nil,
+            editable: unavailable == nil || keepingDraft(.cellsMultiplier),
             onCommit: { input in
                 let current = String(model.cellsMultiplier)
                 guard input.changed, generation == model.editGeneration,
@@ -226,7 +226,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .multiplier(field),
             suffix: "×",
-            editable: unavailable == nil,
+            editable: unavailable == nil || keepingDraft(.multiplier(field)),
             onCommit: { input in
                 let current = model.gameSpeedText(model.localMultiplier(field))
                 guard input.changed, generation == model.editGeneration,
@@ -262,6 +262,10 @@ struct DeadCellsValuesSection: View {
 
     private func isObserved(_ field: LiveField) -> Bool {
         model.liveValue(field.rawValue) != nil
+    }
+
+    private func keepingDraft(_ field: Field) -> Bool {
+        focusedField == field && model.canKeepLiveDraft
     }
 
     private func canEdit(_ field: LiveField) -> Bool {
@@ -314,7 +318,7 @@ private struct DeadCellsBlueprintChanceRow: View {
             icon: function.icon,
             input: Binding(get: { draft ?? current }, set: { draft = $0 }),
             hasOverride: model.blueprintDropChance >= 0,
-            enabled: reason == nil,
+            enabled: reason == nil || (editing && model.canKeepLiveDraft),
             probabilityLabel: localization.string("deadcells.blueprintChance.probability"),
             nativeLabel: "deadcells.blueprintChance.stock",
             resetLabel: localization.string("deadcells.blueprintChance.reset"),
@@ -322,7 +326,7 @@ private struct DeadCellsBlueprintChanceRow: View {
             onEditingChanged: { editing = $0 },
             onCommit: { commit($0, generation: generation) },
             onReset: {
-                guard generation == model.editGeneration else { return }
+                guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }
                 draft = nil
                 model.setBlueprintDropChance(-1)
             }

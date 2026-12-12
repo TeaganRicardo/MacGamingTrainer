@@ -82,6 +82,13 @@ final class DeadCellsModel: TrainerHostModel {
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var busy: Bool { backendStatus.busy }
+    private var refreshingLiveState = false
+
+    // A status read can keep an existing editor mounted. Command admission,
+    // including the busy check at commit time, stays independent of focus.
+    var canKeepLiveDraft: Bool {
+        refreshingLiveState && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
+    }
 
     var statusTitle: TrainerTextToken {
         if liveReady {
@@ -259,7 +266,10 @@ final class DeadCellsModel: TrainerHostModel {
             .status
         }
         guard unavailableReason(request.command) == nil else { return }
-        send(request, operation: "host.refreshStatus", announceSuccess: false)
+        refreshingLiveState = request.command == .liveState
+        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] _ in
+            self?.refreshingLiveState = false
+        })
     }
 
     private func launchGame() {

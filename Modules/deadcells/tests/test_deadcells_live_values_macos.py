@@ -27,6 +27,12 @@ folder = Path(__file__).parent
 state = json.loads((folder / "run.json").read_text())
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "live_state" and (folder / "hold-refresh").exists():
+        (folder / "refresh-started").touch()
+        deadline = time.monotonic() + 6
+        while (folder / "hold-refresh").exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert not (folder / "hold-refresh").exists(), "Host never released the status read"
     if request["command"] == "live_set":
         params = request["params"]
         with (folder / "writes.jsonl").open("a") as sink:
@@ -208,8 +214,17 @@ model.selectedMutationToRemove = "owned"
 model.selectedMutationToAdd = "new"
 checkMutations(true)
 
+let readGate = folder.appendingPathComponent("hold-refresh")
+try Data().write(to: readGate)
 type("123", into: field(goldLabel)!)
 model.refreshFromHost()
+wait("the worker never started the held read") {
+    model.busy && FileManager.default.fileExists(atPath: folder.appendingPathComponent("refresh-started").path)
+}
+wait("a status read never disabled the other live fields") { field(currentLabel)?.isEnabled == false }
+check(field(goldLabel)?.currentEditor()?.string == "123", "an outstanding read retired the focused editor")
+model.setLiveValue("money", value: 321)
+try FileManager.default.removeItem(at: readGate)
 wait("same-run refresh did not settle") { !model.busy }
 check(field(goldLabel)?.currentEditor()?.string == "123", "refresh replaced a focused Gold draft")
 checkMutations(true)
