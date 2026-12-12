@@ -41,6 +41,16 @@ for line in sys.stdin:
             "result": {"itemDescriptions": descriptions}, "targetScope": {"kind": "independent"},
         }), flush=True)
         continue
+    fail_refresh = folder / "fail-refresh"
+    if request["command"] == "live_state" and fail_refresh.exists():
+        fail_refresh.unlink()
+        print(json.dumps({
+            "type": "result", "id": request["id"], "protocolVersion": 6,
+            "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": False,
+            "error": {"code": "live_io_error", "presentation": "deadcells.live.ioError"},
+            "targetScope": {"kind": "process", "pid": state["pid"]},
+        }), flush=True)
+        continue
     if request["command"] == "live_state" and (folder / "hold-refresh").exists():
         (folder / "refresh-started").touch()
         deadline = time.monotonic() + 6
@@ -118,6 +128,11 @@ func descriptionReads() -> Int {
 check(descriptionReads() == 1 && model.officialItemDescription("new", language: .en) == nil,
       "the absent archive produced a tooltip or kept reloading")
 try Data().write(to: folder.appendingPathComponent("archive-installed"))
+try Data().write(to: folder.appendingPathComponent("fail-refresh"))
+model.refreshFromHost()
+wait("failed Refresh Status did not settle") { !model.busy }
+check(model.backendStatus.errorCode == "live_io_error" && descriptionReads() == 1,
+      "background catalog loading erased the Refresh Status failure")
 model.refreshFromHost()
 wait("Refresh Status after installation did not load the mutation description") {
     !model.busy && model.officialItemDescription("new", language: .en) == "Mutation effect.\n\nSecond paragraph."

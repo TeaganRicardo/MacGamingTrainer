@@ -293,10 +293,10 @@ final class DeadCellsModel: TrainerHostModel {
         }
         guard unavailableReason(request.command) == nil else { return }
         refreshingLiveState = request.command == .liveState
-        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] _ in
+        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] success in
             self?.refreshingLiveState = false
+            if success { self?.loadOfficialItemDescriptionsIfMissing() }
         })
-        loadOfficialItemDescriptionsIfMissing()
     }
 
     private func launchGame() {
