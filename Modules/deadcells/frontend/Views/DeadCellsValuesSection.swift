@@ -50,11 +50,8 @@ struct DeadCellsValuesSection: View {
             VStack(spacing: 0) {
                 TrainerMetricGrid { primaryValues }
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
-                    VStack(spacing: 8) {
-                        TrainerMetricGrid { expandedValues }
-                        DeadCellsBlueprintChanceRow(model: model)
-                    }
-                    .padding(.top, 12)
+                    TrainerMetricGrid { expandedValues }
+                        .padding(.top, 12)
                 }
             }
         }
@@ -296,62 +293,4 @@ struct DeadCellsValuesSection: View {
     }
 
     private func text(_ key: String) -> String { localization.string(key) }
-}
-
-
-private struct DeadCellsBlueprintChanceRow: View {
-    let model: DeadCellsModel
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var draft: String?
-    @State private var editing = false
-
-    private var current: String {
-        model.blueprintDropChance < 0 ? "" : String(model.blueprintDropChance)
-    }
-
-    var body: some View {
-        let function = DeadCellsCheats.blueprintDropChance
-        let reason = model.desiredUnavailableReason
-        let generation = model.editGeneration
-        TrainerPercentageSettingRow(
-            title: function.label.resolve(using: localization),
-            icon: function.icon,
-            input: Binding(get: { draft ?? current }, set: { draft = $0 }),
-            hasOverride: model.blueprintDropChance >= 0,
-            enabled: reason == nil || (editing && model.canKeepLiveDraft),
-            probabilityLabel: localization.string("deadcells.blueprintChance.probability"),
-            nativeLabel: "deadcells.blueprintChance.stock",
-            resetLabel: localization.string("deadcells.blueprintChance.reset"),
-            probabilityHelp: reason.map { localization.string($0) } ?? localization.string("deadcells.blueprintChance.help"),
-            onEditingChanged: { editing = $0 },
-            onCommit: { commit($0, generation: generation) },
-            onReset: {
-                guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }
-                draft = nil
-                model.setBlueprintDropChance(-1)
-            }
-        )
-        .id(generation)
-        .onChange(of: generation) { _, _ in
-            editing = false
-            draft = nil
-        }
-        .onChange(of: model.blueprintDropChance) { _, _ in
-            if !editing { draft = nil }
-        }
-    }
-
-    private func commit(_ completion: TrainerTextField.Completion, generation: UInt64) -> String {
-        guard completion.changed, generation == model.editGeneration,
-              model.desiredUnavailableReason == nil else { return current }
-        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.isEmpty {
-            model.setBlueprintDropChance(-1)
-        } else if let value = Int(raw), (0...100).contains(value) {
-            model.setBlueprintDropChance(value)
-        } else {
-            return completion.rejected(message: localization.string("deadcells.blueprintChance.invalid"), restoring: current)
-        }
-        return current
-    }
 }

@@ -64,12 +64,13 @@ enum DeadCellsCheats {
         invisible, infiniteGold, infiniteCells, noMalaise, freezeTimer,
     ]
     static let runToggles = [infiniteFlasks, unlimitedJumps, oneHitKills, noKnockback, freeMovement]
-    static let expandedSettings = [blueprintDropChance, damageMultiplier, cellsMultiplier, movementSpeed]
+    static let expandedSettings = [damageMultiplier, cellsMultiplier, movementSpeed]
+    static let runSettings = [blueprintDropChance]
     static let runActions = [
         refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, refreshShop, teleportToExit, restockShop,
     ]
     static let catalog = TrainerCheatCatalog(
-        definitions: commonToggles + runToggles + expandedSettings + [gameSpeed] + runActions
+        definitions: commonToggles + runToggles + expandedSettings + [gameSpeed] + runActions + runSettings
             + [resetMutations, makeLegendary, reforge, collectorProgress]
     )
 }

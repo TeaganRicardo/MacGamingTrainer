@@ -112,9 +112,9 @@ let currentLabel = localization.localized("host.input.currentValue", arguments: 
 let goldLabel = localization.string("deadcells.metric.gold")
 let malaiseLabel = localization.string("deadcells.metric.malaise")
 let blueprintTitle = localization.string("deadcells.field.blueprintDropChance")
-func blueprintField() -> NSTextField? {
-    host.layoutSubtreeIfNeeded()
-    return fields(host).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
+func blueprintField(in view: NSView) -> NSTextField? {
+    view.layoutSubtreeIfNeeded()
+    return fields(view).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
 }
 let primaryAmmo = localization.string("deadcells.metric.ammo.primary")
 let secondaryAmmo = localization.string("deadcells.metric.ammo.secondary")
@@ -194,14 +194,30 @@ wait("Gold readback never reached the field") {
     model.liveValue("money") == 25 && !model.busy && field(goldLabel)?.stringValue == "25"
 }
 
-wait("Blueprint chance is missing from the expanded Values") { blueprintField()?.stringValue == "20" }
-type("50", into: blueprintField()!)
+check(blueprintField(in: host) == nil, "Blueprint chance is still in expanded Values")
+model.numericControlsExpanded = false
+let blueprintSearch = DeadCellsGameModule.workbenchSearch(model: model)!.search(blueprintTitle, localization)
+    .filter { $0.id == "deadcells.search.blueprintDropChance" }
+check(blueprintSearch.count == 1 && blueprintSearch[0].sectionID == DeadCellsWorkbenchSection.runActions.id
+        && blueprintSearch[0].isAvailable && blueprintSearch[0].canNavigate,
+      "Blueprint chance must have one available Run Actions search result")
+blueprintSearch[0].onNavigate()
+check(!model.numericControlsExpanded, "Blueprint search unexpectedly expanded Values")
+let runHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = runHost
+wait("Blueprint chance is missing from Run Actions") { blueprintField(in: runHost)?.stringValue == "20" }
+check(blueprintField(in: runHost)?.placeholderString == "Default", "Wrong native probability placeholder")
+type("50", into: blueprintField(in: runHost)!)
 finish()
 wait("Blueprint request did not settle") { writes().count == 2 && !model.busy }
 check(writes()[1]["field"] as? String == "blueprintDropChance" && writes()[1]["value"] as? Int == 50,
       "Blueprint chance wrote a different field or value")
-check(model.blueprintDropChance == 20 && blueprintField()?.stringValue == "20",
+check(model.blueprintDropChance == 20 && blueprintField(in: runHost)?.stringValue == "20",
       "Blueprint chance retained an unacknowledged edit")
+window.contentView = host
+model.numericControlsExpanded = true
+wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
 
 let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
 func checkMutations(_ available: Bool) {
