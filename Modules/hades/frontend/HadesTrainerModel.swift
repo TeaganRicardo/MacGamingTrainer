@@ -1354,18 +1354,6 @@ final class HadesTrainerModel: TrainerHostModel {
             return worldOccurrenceActionAvailable ? nil : TrainerTextToken(key: "hades.occurrence.noTarget")
         case .generateChamberObject:
             return chamberObjectUnavailableReason(selectedChamberObject)
-        case .acquireChaosPair:
-            if let reason = runtimeActionUnavailableReason { return reason }
-            guard let blessing = acquisitionOption(.chaos), blessing.acquirable != false,
-                  catalog.contains(where: { $0.id == selectedChaosCurse && $0.kind == "curse" })
-            else { return TrainerTextToken(key: "hades.selectTraitPlaceholder") }
-            return nil
-        case .acquireExactBoon:
-            if let reason = liveEditUnavailableReason { return reason }
-            guard canAcquireExactTrait else { return Self.workbenchUnavailable }
-            guard let trait = acquisitionOption(.exact), trait.acquirable != false
-            else { return TrainerTextToken(key: "hades.selectTraitPlaceholder") }
-            return nil
         case .openSellTraits:
             if let reason = runtimeActionUnavailableReason { return reason }
             guard !canOpenSellTraits else { return nil }
@@ -1374,6 +1362,23 @@ final class HadesTrainerModel: TrainerHostModel {
             return TrainerTextToken(key: isHubScene ? "hades.purgingPool.requiresChamber" : "hades.purgingPool.unavailable")
         default:
             return intentUnavailableReason
+        }
+    }
+
+    func acquisitionUnavailableReason(_ target: HadesAcquisitionTarget) -> TrainerTextToken? {
+        switch target {
+        case .chaos:
+            if let reason = runtimeActionUnavailableReason { return reason }
+            guard let blessing = acquisitionOption(.chaos), blessing.acquirable != false,
+                  catalog.contains(where: { $0.id == selectedChaosCurse && $0.kind == "curse" })
+            else { return TrainerTextToken(key: "hades.selectTraitPlaceholder") }
+            return nil
+        case .exact:
+            if let reason = liveEditUnavailableReason { return reason }
+            guard canAcquireExactTrait else { return Self.workbenchUnavailable }
+            guard let trait = acquisitionOption(.exact), trait.acquirable != false
+            else { return TrainerTextToken(key: "hades.selectTraitPlaceholder") }
+            return nil
         }
     }
 
@@ -1445,16 +1450,6 @@ final class HadesTrainerModel: TrainerHostModel {
         }
         if action == .generateChamberObject {
             if !generateSelectedChamberObject(completion: makeOneShotShortcutResult()) { rejectShortcut(rawValue) }
-            return
-        }
-        if action == .acquireExactBoon {
-            if !acquireSelectedTrait(completion: makeOneShotShortcutResult()),
-               acquisitionRarityAdjustment == .none { rejectShortcut(rawValue) }
-            return
-        }
-        if action == .acquireChaosPair {
-            if !acquireSelectedChaosPair(completion: makeOneShotShortcutResult()),
-               acquisitionRarityAdjustment == .none { rejectShortcut(rawValue) }
             return
         }
         if action == .openSellTraits {

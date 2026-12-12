@@ -2090,7 +2090,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     enum AcquisitionInvocation: Equatable {
-        case button, confirmation, shortcut
+        case button, confirmation
     }
 
     /// Current row determines the effective acquisition settings, independent
@@ -2639,35 +2639,6 @@ final class Hades2TrainerModel: TrainerHostModel {
                   performSpecialReward(selectedSpecialReward, completion: Self.playOneShotShortcutResult) else {
                 rejectShortcut(action)
                 return
-            }
-        case .acquireChaosPair:
-            switch acquireChaosPairResult(
-                blessingReward: selectedChaosBlessing,
-                curseReward: selectedChaosCurse,
-                invocation: .shortcut,
-                completion: Self.playOneShotShortcutResult
-            ) {
-            case .dispatched:
-                break
-            case .reviewPending:
-                presentFeedback(presentation("hades2.acquisition.reviewChanged"), tone: .warning)
-            case .rejected:
-                rejectShortcut(action)
-            }
-        case .acquireExactBoon:
-            guard let option = visibleExactBoon else {
-                rejectShortcut(action)
-                return
-            }
-            switch acquireExactBoonResult(
-                option.id, force: false, invocation: .shortcut, completion: Self.playOneShotShortcutResult
-            ) {
-            case .dispatched:
-                break
-            case .reviewPending:
-                presentFeedback(presentation("hades2.acquisition.reviewChanged"), tone: .warning)
-            case .rejected:
-                rejectShortcut(action)
             }
         case .openSellTraits:
             // Modal acceptance is provisional. Its typed action receipt owns

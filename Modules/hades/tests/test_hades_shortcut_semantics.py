@@ -1,4 +1,4 @@
-"""Hades I 21-shortcut catalog, conflict/reflow rules, bilingual labels, and room-shortcut dispatch."""
+"""Hades I shortcut catalog, conflict/reflow rules, bilingual labels, and room-shortcut dispatch."""
 
 MGT_PLATFORM = "macos"
 
@@ -121,10 +121,10 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
 
         // 1. Catalog order, derived defaults, conflict refusal, disableAll lock, and reflow.
         let ordered = HadesWorkbenchCatalog.orderedShortcutActions
-        check(ordered.count == 24 && Set(ordered).count == 24, "expected 24 distinct Hades shortcuts")
+        check(ordered.count == 22 && Set(ordered).count == 22, "expected 22 distinct Hades shortcuts")
         check(ordered.last == .disableAll, "disableAll must stay last in registry")
         let expectedBoons: [HadesShortcutAction] = [
-            .boonRarityEnabled, .openSellTraits, .acquireChaosPair, .acquireExactBoon,
+            .boonRarityEnabled, .openSellTraits,
         ]
         check(HadesWorkbenchCatalog.shortcutActions(in: .boons) == expectedBoons,
               "boons shortcuts must match visible workbench order")
@@ -147,8 +147,8 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         check(defaultLayout[.increaseGameSpeed]?.displayText == "⌃⌥+", "increaseGameSpeed default chord")
         check(defaultLayout[.boonRarityEnabled]?.displayText == "⌃⌥8", "boonRarityEnabled default chord")
         check(defaultLayout[.openSellTraits]?.displayText == "⌃⌥9", "openSellTraits default chord")
-        check(defaultLayout[.acquireChaosPair]?.displayText == "⌃⌥0", "acquireChaosPair default chord")
-        check(defaultLayout[.acquireExactBoon]?.displayText == "⌃⌥Q", "acquireExactBoon default chord")
+        check(!defaultLayout.values.contains { ["⌃⌥0", "⌃⌥Q"].contains($0.displayText) },
+              "retired acquisition chords were reassigned by default")
         check(defaultLayout[.moneyMultiplierEnabled]?.displayText == "⌃⌥W", "moneyMultiplierEnabled default chord")
         check(defaultLayout[.resourceMultiplierEnabled]?.displayText == "⌃⌥E", "resourceMultiplierEnabled default chord")
         check(defaultLayout[.generateFishing]?.displayText == "⌃⌥R", "generateFishing default chord")
@@ -159,7 +159,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         check(defaultLayout[.spawnOlympian]?.displayText == "⌃⌥O", "spawnOlympian default chord")
         check(defaultLayout[.spawnPickup]?.displayText == "⌃⌥P", "spawnPickup default chord")
         check(defaultLayout[.spawnSpecial]?.displayText == "⌃⌥A", "spawnSpecial default chord")
-        check(Set(defaultLayout.values.map(TrainerHotkeyLayout.identity)).count == 24,
+        check(Set(defaultLayout.values.map(TrainerHotkeyLayout.identity)).count == 22,
               "default chords collided")
 
         // Stale stored disableAll override or collision with another action is evicted cleanly.
@@ -168,7 +168,14 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         seededDefaults.set(customX.payload, forKey: "hades.shortcut.disableAll")
         seededDefaults.set(TrainerHotkeyLayout.disableAllChord.payload, forKey: "hades.shortcut.applyWorldExit")
         seededDefaults.set(defaultLayout[.applyWorldOccurrence]!.payload, forKey: "hades.shortcut.generateChaosGate")
+        let retiredIDs = ["acquireChaosPair", "acquireExactBoon"]
+        for id in retiredIDs { seededDefaults.set(customX.payload, forKey: "hades.shortcut." + id) }
         var store = HadesShortcutStore(defaults: seededDefaults)
+        for id in retiredIDs {
+            check(HadesShortcutAction(rawValue: id) == nil, "retired acquisition ID can receive hotkeys")
+            check(seededDefaults.object(forKey: "hades.shortcut." + id) == nil,
+                  "retired local acquisition shortcut survived cleanup")
+        }
         check(store.chord(.disableAll) == TrainerHotkeyLayout.disableAllChord,
               "retired disableAll override won registration")
         check(store.chord(.applyWorldExit) != TrainerHotkeyLayout.disableAllChord,
@@ -186,6 +193,12 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         store.reset()
         check(store.chord(.generateChaosGate) == defaultLayout[.generateChaosGate],
               "reset did not restore derived layout")
+
+        var oldProfile: [String: Any] = ["_layoutVersion": 1, "generateFishing": customX.payload]
+        for id in retiredIDs { oldProfile[id] = customX.payload }
+        check(store.applyProfile(oldProfile) == .applied && store.chord(.generateFishing) == customX
+              && retiredIDs.allSatisfy { store.payload()[$0] == nil },
+              "import reassigned or kept a retired acquisition shortcut")
 
         // 2. Only the active native language is displayed on a HadesWorldReward.
         let reward = HadesWorldReward(

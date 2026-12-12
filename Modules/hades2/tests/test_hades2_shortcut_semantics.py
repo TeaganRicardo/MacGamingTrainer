@@ -138,7 +138,29 @@ seedKnownBrokenV4Defaults(brokenV4Store)
 let repairedV4 = Hades2ShortcutStore(defaults: brokenV4Store)
 precondition(matchesDerivedDefaults(repairedV4))
 
+let retiredAcquisitionIDs = ["acquireChaosPair", "acquireExactBoon"]
+let seededAcquisition = makeDefaults()
+seededAcquisition.set(Hades2ShortcutStore.currentLayoutVersion, forKey: Hades2ShortcutStore.layoutVersionKey)
+let retainedPoolChord = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
+seededAcquisition.set(retainedPoolChord.payload, forKey: shortcutKey(.openSellTraits))
+for id in retiredAcquisitionIDs {
+    seededAcquisition.set(retainedPoolChord.payload, forKey: "hades2.shortcut.action." + id)
+}
+var retiredAcquisitionStore = Hades2ShortcutStore(defaults: seededAcquisition)
+precondition(retiredAcquisitionStore.chord(.openSellTraits) == retainedPoolChord)
+var oldAcquisitionProfile: [String: Any] = ["_layoutVersion": 1, "openSellTraits": retainedPoolChord.payload]
+for id in retiredAcquisitionIDs {
+    precondition(ShortcutAction(rawValue: id) == nil)
+    precondition(seededAcquisition.object(forKey: "hades2.shortcut.action." + id) == nil)
+    oldAcquisitionProfile[id] = retainedPoolChord.payload
+}
+precondition(retiredAcquisitionStore.applyProfile(oldAcquisitionProfile) == .applied)
+precondition(retiredAcquisitionStore.chord(.openSellTraits) == retainedPoolChord)
+precondition(retiredAcquisitionIDs.allSatisfy { retiredAcquisitionStore.payload()[$0] == nil })
 let defaults = Hades2ShortcutStore(defaults: makeDefaults())
+precondition(defaults.chord(.openSellTraits).displayText == "⌃⌥W")
+precondition(defaults.chord(.moneyMultiplierEnabled).displayText == "⌃⌥T")
+precondition(!Hades2ShortcutStore.defaultLayout().values.contains { ["⌃⌥E", "⌃⌥R"].contains($0.displayText) })
 precondition(matchesDerivedDefaults(defaults))
 precondition(unique(defaults))
 precondition(defaults.chord(.disableAll) == disableAllDefault)

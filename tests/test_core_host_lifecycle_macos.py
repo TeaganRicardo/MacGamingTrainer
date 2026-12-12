@@ -1052,6 +1052,24 @@ struct Runner {
 
                 let saveEditorAction = makeCustom("saveEditor")
                 let saveMgmtAction = makeCommon(.saveManagement, enabled: { disabledEnabled })
+                let diagnostics = TrainerManagementAction(
+                    id: "diagnostics",
+                    title: language == .en ? "Run Diagnostics" : "运行自检",
+                    icon: TrainerSemanticIcon.Tool.diagnostics,
+                    action: {}
+                )
+                let prepare = TrainerManagementAction(
+                    id: "prepareSigning",
+                    title: language == .en ? "Prepare Debug Signature" : "准备调试签名",
+                    icon: .signature,
+                    action: {}
+                )
+                let restore = TrainerManagementAction(
+                    id: "restoreSigning",
+                    title: language == .en ? "Restore Original Signature" : "恢复原始签名",
+                    icon: .undo,
+                    action: {}
+                )
                 let catalog = TrainerManagementCatalog(
                     titles: .init(daily: "Daily", settings: "Settings", maintenance: "Maintenance"),
                     refresh: makeCommon(.refreshStatus),
@@ -1059,11 +1077,12 @@ struct Runner {
                     profiles: makeCustom("profiles"),
                     shortcuts: makeCommon(.shortcuts),
                     log: makeCommon(.log),
-                    diagnostics: makeCustom("diagnostics"),
+                    diagnostics: diagnostics,
                     logHistory: makeCommon(.logHistory),
                     clearLogs: makeCommon(.clearLogs),
                     saveEditor: saveEditorAction,
-                    saveManagement: saveMgmtAction
+                    saveManagement: saveMgmtAction,
+                    additionalMaintenance: [prepare, restore]
                 )
                 check(catalog.groups[0].actions.map(\.id) == ["refreshStatus", "saveEditor", "saveManagement", "disableAll"],
                       "daily group with saveEditor/saveManagement drifted: \(catalog.groups[0].actions.map(\.id))")
@@ -1102,7 +1121,7 @@ struct Runner {
                 disabledEnabled = true
 
                 let mgmtWindow = NSWindow(
-                    contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                    contentRect: NSRect(x: 0, y: 0, width: 1040, height: 420),
                     styleMask: [.titled], backing: .buffered, defer: false
                 )
                 mgmtWindow.isReleasedWhenClosed = false
@@ -1128,6 +1147,35 @@ struct Runner {
                     check(ctrl.label == action.title && ctrl.enabled == action.isEnabled,
                           "rendered management action \(action.id) label/enabled mismatch: label=\(String(describing: ctrl.label)) expected=\(action.title)")
                 }
+                let maintenanceIDs = ["log", "diagnostics", "logHistory", "clearLogs", "prepareSigning", "restoreSigning"]
+                func maintenanceFrames() -> [NSRect] {
+                    let nodes = nativeAccessibilityControls(mgmtHost)
+                    return maintenanceIDs.compactMap { id in
+                        nodes.first { $0.role == "AXButton" && $0.identifier == "trainer.management.\(id)" }?.frame
+                    }
+                }
+                func sameRow(_ first: NSRect, _ second: NSRect) -> Bool {
+                    abs(first.midY - second.midY) < 2
+                }
+                let wide = maintenanceFrames()
+                check(wide.count == maintenanceIDs.count && wide.allSatisfy { sameRow($0, wide[0]) },
+                      "maintenance has forced rows despite ample space in \(language): \(wide)")
+
+                mgmtWindow.setContentSize(NSSize(width: 355, height: 420))
+                waitWindow(mgmtHost, message: "narrow management group reflows") {
+                    let narrow = maintenanceFrames()
+                    return narrow.count == maintenanceIDs.count && !sameRow(narrow.first!, narrow.last!)
+                }
+                let narrow = maintenanceFrames()
+                check(sameRow(narrow[0], narrow[1]),
+                      "narrow maintenance stacked actions that still fit together in \(language): \(narrow)")
+                check(zip(wide, narrow).allSatisfy { abs($0.width - $1.width) < 2 },
+                      "narrow maintenance compressed button labels in \(language): \(narrow)")
+                for (first, second) in zip(narrow, narrow.dropFirst()) {
+                    check(sameRow(first, second) ? first.maxX <= second.minX : first.minY >= second.maxY,
+                          "maintenance controls overlapped or changed order in \(language): \(narrow)")
+                }
+
                 let mgmtSaveBtn = nativeAccessibilityControls(mgmtHost).first {
                     $0.role == "AXButton" && $0.identifier == "trainer.management.saveManagement"
                 }!

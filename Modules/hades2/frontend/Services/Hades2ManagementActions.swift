@@ -42,8 +42,7 @@ enum Hades2ManagementCatalog {
                       icon: .signature, enabled: canChangeSignature, action: model.prepareDebugging),
                 .init(id: "restoreSigning", title: text("hades2.manage.restoreSigning"),
                       icon: .undo, enabled: canChangeSignature, action: model.restoreOriginalSignature),
-            ],
-            maintenanceNote: text("hades2.manage.signatureExplanation")
+            ]
         )
     }
 }

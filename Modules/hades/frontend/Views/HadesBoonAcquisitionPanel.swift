@@ -164,20 +164,12 @@ struct HadesBoonAcquisitionPanel: View {
         )
     }
 
-    private func exactBoonShortcut(_ action: HadesShortcutAction) -> some View {
-        ZStack(alignment: .leading) {
-            TrainerShortcutBadgeSlot(text: model.shortcutText(.acquireChaosPair)).hidden()
-            TrainerShortcutBadgeSlot(text: model.shortcutText(.acquireExactBoon)).hidden()
-            TrainerShortcutBadgeSlot(text: model.shortcutText(action))
-        }
-    }
-
     private var chaosRow: some View {
         VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
             TrainerDualInlinePickerLayout(
             minimumPickerWidth: 144,
             maximumPickerWidth: theme.pickerActionMaxWidth,
-            minimumShortcutWidth: theme.shortcutBadgeMinimumWidth,
+            minimumShortcutWidth: 0,
             minimumActionWidth: theme.compactActionWidth
         ) {
             exactBoonCaption("hades.chaosBlessing")
@@ -186,12 +178,11 @@ struct HadesBoonAcquisitionPanel: View {
             exactBoonCaption("hades.chaosCurse")
             rewardPicker("hades.chaosCurse", selection: $model.selectedChaosCurse, entries: chaosCurses)
 
-            exactBoonShortcut(.acquireChaosPair)
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
-                enabled: model.shortcutUnavailableReason(.acquireChaosPair) == nil,
+                enabled: model.acquisitionUnavailableReason(.chaos) == nil,
                 widthRole: .compactRow,
-                helpText: model.shortcutUnavailableReason(.acquireChaosPair).map { localization.string($0) }
+                helpText: model.acquisitionUnavailableReason(.chaos).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedChaosPair()
             }
@@ -226,7 +217,7 @@ struct HadesBoonAcquisitionPanel: View {
         TrainerDualInlinePickerLayout(
             minimumPickerWidth: 144,
             maximumPickerWidth: theme.pickerActionMaxWidth,
-            minimumShortcutWidth: theme.shortcutBadgeMinimumWidth,
+            minimumShortcutWidth: 0,
             minimumActionWidth: theme.compactActionWidth
         ) {
             exactBoonCaption("hades.exactSource")
@@ -251,12 +242,11 @@ struct HadesBoonAcquisitionPanel: View {
                 placeholder: selectedEntries.isEmpty ? "hades.emptyCatalog" : "hades.selectTraitPlaceholder"
             )
 
-            exactBoonShortcut(.acquireExactBoon)
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
-                enabled: selected != nil && model.shortcutUnavailableReason(.acquireExactBoon) == nil,
+                enabled: selected != nil && model.acquisitionUnavailableReason(.exact) == nil,
                 widthRole: .compactRow,
-                helpText: model.shortcutUnavailableReason(.acquireExactBoon).map { localization.string($0) }
+                helpText: model.acquisitionUnavailableReason(.exact).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedTrait()
             }
@@ -267,7 +257,7 @@ struct HadesBoonAcquisitionPanel: View {
     var body: some View {
         TrainerAcquisitionPanel(
             title: text("hades.catalog"),
-            icon: HadesShortcutAction.acquireExactBoon.icon,
+            icon: .focus,
             search: $model.exactAcquisitionQuery,
             searchPlaceholder: text("hades.search"),
             clearLabel: localization.localized("host.search.clear")

@@ -918,7 +918,6 @@ struct Main {
         check(model.filteredExactBoonOptions.map(\.id) == [otherExact.id] && model.visibleExactBoon == nil,
               "fixture filter did not hide the selected exact reward")
         check(!model.acquireExactBoon(exact.id), "direct submission accepted the hidden reward")
-        model.performShortcut(.acquireExactBoon)
         model.exactBoonSearch = ""
         check(model.visibleExactBoon?.id == exact.id, "clearing the filter did not restore the selected reward")
 
@@ -928,42 +927,33 @@ struct Main {
         check(model.visibleExactBoon?.id == exact.id
               && model.acquisitionSupportsLevel && model.acquisitionAllowsCallerRarity,
               "revoking execution capability broke offline/scene catalog browsing")
-        model.performShortcut(.acquireExactBoon)
         check(!model.acquireExactBoon(exact.id), "direct submission ignored the revoked capability")
         pump(0.20)
         check(exactRequests().isEmpty, "a hidden or unavailable exact reward reached the backend")
 
         model.capabilities["acquireExactReward"] = true
-        model.performShortcut(.acquireExactBoon)
-        waitForIdle(model, logURL: logURL, phase: "visible exact shortcut")
+        check(model.acquireExactBoon(exact.id), "the visible exact reward did not submit")
+        waitForIdle(model, logURL: logURL, phase: "visible exact acquire")
         check(exactRequests().count == 1, "the selected exact reward did not recover after clearing the filter")
 
         // A cross-row request must not send the reset level until reviewed,
-        // even when the shortcut is invoked more than once.
+        // even when the action is invoked more than once.
         check(model.activateAcquisition(.chaos), "fixture could not activate Chaos settings")
         model.acquisitionLevel = "7"
-        model.performShortcut(.acquireExactBoon)
+        check(!model.acquireExactBoon(exact.id), "cross-row acquisition bypassed review")
         check(model.acquisitionReviewAction == .exact && model.acquisitionLevel == "1"
               && model.acquisitionRarity == "Rare", "changed level was not projected for review")
 
-        // Pending-review shortcuts must still reject cleanly on invalid parameters or revoked capability.
+        // Neither invalid parameters nor revoked capability may cross the command boundary.
         model.acquisitionLevel = "0"
-        model.performShortcut(.acquireExactBoon)
-        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
-              "pending exact review masked invalid-level shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        check(!model.acquireExactBoon(exact.id, invocation: .confirmation), "invalid level was confirmed")
         model.acquisitionLevel = "1"
         model.capabilities["acquireExactReward"] = false
-        model.performShortcut(.acquireExactBoon)
-        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
-              "pending exact review masked revoked-capability shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        check(!model.acquireExactBoon(exact.id, invocation: .confirmation), "revoked capability was confirmed")
         model.capabilities["acquireExactReward"] = true
-
-        model.performShortcut(.acquireExactBoon)
-        check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged",
-              "valid pending exact shortcut did not show review warning: \(model.feedbackNotice?.text.key ?? "nil")")
         check(!model.acquireExactBoon(exact.id), "an ordinary button press bypassed the confirmation state")
         pump(0.20)
-        check(exactRequests().count == 1, "the shortcut submitted an unconfirmed level")
+        check(exactRequests().count == 1, "the action submitted an unconfirmed level")
         check(model.acquireExactBoon(exact.id, invocation: .confirmation), "the exact reward confirmation did not submit")
         waitForIdle(model, logURL: logURL, phase: "reviewed exact level")
 
@@ -975,9 +965,9 @@ struct Main {
         check(!model.acquireExactBoon(forceExact.id, force: true),
               "cross-row Force button bypassed confirmation when rarity/level changed")
         check(model.acquisitionReviewAction == .forceExact, "Force button did not enter .forceExact review")
-        model.performShortcut(.acquireExactBoon)
+        check(!model.acquireExactBoon(forceExact.id), "switching to Exact bypassed confirmation")
         check(model.acquisitionReviewAction == .exact,
-              "exact-boon shortcut left Confirm on Forced Acquisition button")
+              "Exact button left Confirm on Forced Acquisition button")
         check(!model.acquireExactBoon(forceExact.id, force: true),
               "switching back to Force button should move confirmation rather than immediately dispatching")
         check(model.acquisitionReviewAction == .forceExact, "Force button did not reclaim .forceExact review")
@@ -989,24 +979,22 @@ struct Main {
               "force exact confirmation did not dispatch with force=true")
 
         // Reverse transition: .exact (game-controlled rarity, no level) -> .chaos requires review,
-        // and the shortcut rejects cleanly if the Chaos capability is revoked.
+        // and acquisition rejects if the Chaos capability is revoked.
         model.selectedExactBoon = gameRarityExact.id
         check(model.activateAcquisition(.exact), "fixture could not select game-rarity exact reward")
         check(!model.acquisitionSupportsLevel && !model.acquisitionAllowsCallerRarity,
               "game-rarity reward retained level or caller rarity")
-        model.performShortcut(.acquireChaosPair)
+        check(!model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id),
+              "reverse transition bypassed review")
         check(model.acquisitionReviewAction == .chaos, "reverse .exact -> .chaos transition skipped review")
-        check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged",
-              "reverse Chaos shortcut did not present review warning")
         check(!model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id),
               "ordinary Chaos button bypassed pending review")
         model.capabilities["acquireChaosPair"] = false
-        model.performShortcut(.acquireChaosPair)
-        check(model.feedbackNotice?.text.key == "hades2.shortcut.unavailable",
-              "pending Chaos review masked revoked capability shortcut rejection: \(model.feedbackNotice?.text.key ?? "nil")")
+        check(!model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id, invocation: .confirmation),
+              "revoked Chaos capability was confirmed")
         model.capabilities["acquireChaosPair"] = true
         pump(0.20)
-        check(chaosRequests().isEmpty, "rejected/unconfirmed Chaos shortcut reached the backend")
+        check(chaosRequests().isEmpty, "rejected/unconfirmed Chaos action reached the backend")
         check(model.acquireChaosPair(blessingReward: blessing.id, curseReward: curse.id, invocation: .confirmation),
               "confirmed Chaos pair did not submit")
         waitForIdle(model, logURL: logURL, phase: "confirmed chaos pair")
@@ -1047,6 +1035,14 @@ struct Main {
                 pump(0.05)
             }
 
+
+            guard let target = namedNativeControl(host, role: "AXStaticText",
+                                                  name: localization.string("hades2.spawn.exactBoons")),
+                  let pool = namedNativeControl(host, role: "AXStaticText",
+                                                name: localization.string("hades2.spawn.purgingPool")) else {
+                fail("Targeted Boon or Pool of Purging title is missing")
+            }
+            check(target.frame.midY > pool.frame.midY, "Targeted Boon did not render above Pool of Purging")
 
             // Reuse the mounted workbench and existing worker to test observation
             // isolation, not a wall-clock performance budget.
@@ -1200,7 +1196,7 @@ struct Main {
             check(model.activateAcquisition(.chaos), "view fixture could not activate Chaos row")
             model.acquisitionLevel = "7"
             pump(0.05)
-            model.performShortcut(.acquireExactBoon)
+            check(!model.acquireExactBoon(exact.id), "view fixture bypassed exact review")
             check(model.acquisitionReviewAction == .exact, "view fixture did not enter .exact review")
             host.layoutSubtreeIfNeeded()
             pump(0.10)

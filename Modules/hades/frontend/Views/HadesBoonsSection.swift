@@ -17,6 +17,7 @@ struct HadesBoonsSection: View {
                        icon: HadesWorkbenchSection.boons.icon) {
             boonRarityPanel
             HadesCurrentEffectsPanel(model: model)
+            HadesBoonAcquisitionPanel(model: model)
             let definition = HadesCheatCatalog.definition(id: "openSellTraits")!
             TrainerCheatOneShotRow(
                 definition: definition,
@@ -34,7 +35,6 @@ struct HadesBoonsSection: View {
                 ) { _ = model.openSellTraits() }
             }
             .trainerGroupedRows()
-            HadesBoonAcquisitionPanel(model: model)
         }
         .trainerSectionTarget(HadesWorkbenchSection.boons.id)
     }

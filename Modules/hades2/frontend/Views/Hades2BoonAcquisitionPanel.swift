@@ -20,7 +20,7 @@ struct Hades2BoonAcquisitionPanel: View {
         let review = model.acquisitionReviewAction
         return TrainerAcquisitionPanel(
             title: text("hades2.spawn.exactBoons"),
-            icon: ShortcutAction.acquireExactBoon.icon,
+            icon: Hades2CheatCatalog.definition(id: "acquireExactBoon")!.icon,
             search: $model.exactBoonSearch,
             searchPlaceholder: text("hades2.spawn.search"),
             clearLabel: localization.localized("host.search.clear")
@@ -37,7 +37,7 @@ struct Hades2BoonAcquisitionPanel: View {
                 TrainerDualInlinePickerLayout(
                     minimumPickerWidth: 144,
                     maximumPickerWidth: theme.pickerActionMaxWidth,
-                    minimumShortcutWidth: theme.shortcutBadgeMinimumWidth,
+                    minimumShortcutWidth: 0,
                     minimumActionWidth: theme.compactActionWidth
                 ) {
                     exactBoonCaption("hades2.spawn.chaosBlessing")
@@ -48,7 +48,6 @@ struct Hades2BoonAcquisitionPanel: View {
                     catalogPicker("hades2.spawn.chaosCurse", selection: $model.selectedChaosCurse,
                                   options: chaosCurseOptions)
 
-                    exactBoonShortcut(.acquireChaosPair)
                     TrainerSecondaryActionButton(
                         title: text(review == .chaos
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
@@ -68,7 +67,7 @@ struct Hades2BoonAcquisitionPanel: View {
                 TrainerDualInlinePickerLayout(
                     minimumPickerWidth: 144,
                     maximumPickerWidth: theme.pickerActionMaxWidth,
-                    minimumShortcutWidth: theme.shortcutBadgeMinimumWidth,
+                    minimumShortcutWidth: 0,
                     minimumActionWidth: theme.compactActionWidth
                 ) {
                     exactBoonCaption("hades2.spawn.exactSource")
@@ -93,7 +92,6 @@ struct Hades2BoonAcquisitionPanel: View {
                     catalogPicker("hades2.spawn.exactTarget", selection: exactItemSelection,
                                   options: selectedExactItems, unselectedKey: "hades2.acquisition.chooseReward")
 
-                    exactBoonShortcut(.acquireExactBoon)
                     TrainerSecondaryActionButton(
                         title: text(review == .exact
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
@@ -377,11 +375,4 @@ struct Hades2BoonAcquisitionPanel: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func exactBoonShortcut(_ action: ShortcutAction) -> some View {
-        ZStack(alignment: .leading) {
-            TrainerShortcutBadgeSlot(text: model.shortcutText(.acquireChaosPair)).hidden()
-            TrainerShortcutBadgeSlot(text: model.shortcutText(.acquireExactBoon)).hidden()
-            TrainerShortcutBadgeSlot(text: model.shortcutText(action))
-        }
-    }
 }

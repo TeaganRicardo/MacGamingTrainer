@@ -400,14 +400,12 @@ def _build_catalog() -> CheatCatalog:
             kind="one_shot",
             label=label("hades2.spawn.exactBoons"),
             action=CheatBackendAction("spawn_reward"),
-            shortcut_id="acquireExactBoon",
         ),
         CheatDefinition(
             id="acquireChaosPair",
             kind="one_shot",
             label=label("hades2.shortcut.acquireChaosPair"),
             action=CheatBackendAction("acquire_chaos_pair"),
-            shortcut_id="acquireChaosPair",
         ),
         CheatDefinition(
             id="openSellTraits",
