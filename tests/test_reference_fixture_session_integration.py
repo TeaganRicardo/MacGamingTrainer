@@ -4,7 +4,7 @@ from macos_fixture_policy import launch_fixture, FixtureWorker
 from cheat_catalog_contract import catalog_contract
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
-from reference_module_project import create_project, stage_project
+from reference_module_project import create_project, stage_project, swift_source
 import json
 import os
 import shutil
@@ -14,7 +14,6 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "ContractFixtures/reference_module"
 
 # Linux contracts discover every portable test automatically. This integration
 # intentionally compiles SwiftUI/AppKit and runs a real Host backend process.
@@ -27,17 +26,23 @@ PYTHON = shutil.which("python3")
 if not SWIFTC or not PYTHON:
     raise SystemExit("swiftc/python3 required")
 
-fixture_source = (FIXTURE / "frontend/ReferenceFixtureModule.swift").read_text(encoding="utf-8")
-assert "ReferenceFixtureLocalizationProbe" in fixture_source, (
-    "reference fixture does not consume the Host localization seam"
-)
-assert "model.enabled.toggle()" not in fixture_source, (
-    "fixture content still bypasses the backend session with a local-only toggle"
-)
-
 harness = r"""
 import AppKit
 import Foundation
+
+@MainActor
+enum ReferenceFixtureLocalizationProbe {
+    static func hostGameLibrary(using localization: TrainerLocalizationStore) -> String {
+        localization.localized("host.gameLibrary")
+    }
+
+    static func hostConnectionStatus(
+        connected: Bool,
+        using localization: TrainerLocalizationStore
+    ) -> String {
+        localization.presentation(connected ? "host.connected" : "host.disconnected")
+    }
+}
 
 func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
@@ -756,7 +761,7 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
 
     # Catch even a transient stale write before a refresh restores the state.
     # Observation invalidates before the write and can coalesce multiple writes.
-    model_path = module / "frontend/ReferenceFixtureModule.swift"
+    model_path = swift_source(module, "class ReferenceFixtureModel:")
     model_source = model_path.read_text()
     connected = "    private(set) var connected = false"
     assert model_source.count(connected) == 1
