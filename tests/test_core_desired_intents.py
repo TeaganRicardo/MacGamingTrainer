@@ -41,6 +41,31 @@ func check(_ condition: Bool, _ message: String) {
         intents.acknowledged = true
         check(intents.settle(first) && intents.pending.isEmpty && intents.visible == true,
               "settling the last request did not show the acknowledged value")
+        var flags: [String: TrainerDesiredIntents<Bool>] = [:]
+        let older = TrainerDesiredIntents.enqueue(true, in: &flags["a"], acknowledged: false)
+        let newer = TrainerDesiredIntents.enqueue(false, in: &flags["a"], acknowledged: false)
+        let other = TrainerDesiredIntents.enqueue(true, in: &flags["b"], acknowledged: false)
+        check(older != newer && other != newer, "edit IDs were reused")
+        flags["a"]?.acknowledged = true
+        check(TrainerDesiredIntents.settle(older, in: &flags["a"]) == false, "newer edit disappeared")
+        check(TrainerDesiredIntents.settle(older, in: &flags["a"]) == nil, "duplicate settled")
+        check(TrainerDesiredIntents.settle(other, in: &flags["a"]) == nil, "settled another setting")
+        check(TrainerDesiredIntents.settle(newer, in: &flags["a"]) == true, "refusal lost accepted value")
+        check(flags["a"] == nil && flags["b"]?.visible == true, "cleanup crossed setting boundaries")
+
+        var speed: TrainerDesiredIntents<Double>?
+        let retired = TrainerDesiredIntents.enqueue(1.75, in: &speed, acknowledged: 1.0)
+        speed = nil
+        let fresh = TrainerDesiredIntents.enqueue(2.25, in: &speed, acknowledged: 1.0)
+        check(TrainerDesiredIntents.settle(retired, in: &speed) == nil && speed?.visible == 2.25,
+              "previous session settled a replacement edit")
+        speed?.acknowledged = 2.0
+        check(TrainerDesiredIntents.settle(fresh, in: &speed) == 2.0 && speed == nil, "ignored accepted value")
+
+        var count: TrainerDesiredIntents<Int>?
+        let reserved = UUID()
+        TrainerDesiredIntents.enqueue(12, in: &count, acknowledged: 3, id: reserved)
+        check(TrainerDesiredIntents.settle(reserved, in: &count) == 3 && count == nil, "refused edit persisted")
         print("core_desired_intents_ok")
     }
 }

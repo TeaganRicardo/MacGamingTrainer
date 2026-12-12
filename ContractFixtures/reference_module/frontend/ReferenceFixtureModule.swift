@@ -302,17 +302,13 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func setEnabled(_ value: Bool) {
         // Queue first: a request refused before it is sent settles here too.
-        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
-        var intents = pendingFeature ?? .init(acknowledged: enabled)
-        intents.enqueue(entry)
-        pendingFeature = intents
+        let id = TrainerDesiredIntents.enqueue(value, in: &pendingFeature, acknowledged: enabled)
         send(
             .setEnabled(value),
             operation: value ? "host.feature.enable" : "host.feature.disable",
             completion: { [weak self] _ in
                 // The reply has been applied; only this request's entry retires.
-                guard let self, var intents = self.pendingFeature, intents.settle(entry.id) else { return }
-                self.pendingFeature = intents.pending.isEmpty ? nil : intents
+                if let self { TrainerDesiredIntents.settle(id, in: &self.pendingFeature) }
             }
         )
     }
@@ -320,18 +316,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
     /// The fixture applies an acknowledged intent immediately while connected.
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
         let supported = cheat.id == ReferenceFixtureCheats.sampleFeature.id
-        let observedEnabled = supported && enabled
-        let unavailableReason = featureUnavailableReason
         return TrainerFeaturePresentation(
-            enabled: supported && featureEnabled,
+            acknowledged: enabled,
+            pending: pendingFeature,
             supported: supported,
             connected: connected,
-            active: connected && observedEnabled,
-            dormant: false,
-            activationPending: supported && pendingFeature != nil,
+            observedActive: enabled,
             canActivate: connected,
-            canEditDesired: unavailableReason == nil,
-            unavailableReason: unavailableReason
+            unavailableReason: featureUnavailableReason
         )
     }
 
