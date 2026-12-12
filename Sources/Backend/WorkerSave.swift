@@ -26,7 +26,7 @@ struct WorkerSave<Codec: SaveEditorCodec> {
     }
 
     func dispatch(_ command: String, params: SaveObject,
-                  inspect: ((Codec.Document, String) throws -> SaveObject)? = nil) throws -> SaveObject {
+                  inspect: ((Codec, Codec.Document, String, Int) throws -> SaveObject)? = nil) throws -> SaveObject {
         do {
             if command.hasPrefix("core.save.") { return try service.manage(command, params: params) }
             return try editor.dispatch(command, params: params, inspect: inspect)

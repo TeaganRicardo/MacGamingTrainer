@@ -4,14 +4,14 @@ extension WorkerSave where Codec == HadesSaveResources {
     func hades(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         if command == "save_editor_detail", let id = params["entryId"] as? String, id.hasPrefix("p:") {
-            return try dispatch(command, params: params) { document, generation in
+            return try dispatch(command, params: params) { _, document, generation, _ in
                 let browser = HadesLuaBrowser(document: document, generation: generation,
                                               language: params["language"] as? String ?? "en")
                 return ["row": try browser.detail(id)]
             }
         }
         if command == "save_editor_query", params["domain"] as? String == "advanced" {
-            return try dispatch(command, params: params) { document, generation in
+            return try dispatch(command, params: params) { _, document, generation, _ in
                 guard let parent = params["parentId"] as? String, (params["query"] ?? "") as? String == "",
                       let offset = BackendFiles.integer(params["offset"] ?? 0),
                       let limit = BackendFiles.integer(params["limit"] ?? 100) else {
