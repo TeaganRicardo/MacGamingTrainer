@@ -89,7 +89,25 @@ request("summary-cross", "save_editor_query",
     ["workspaceId": a["workspaceId"]!, "baselineGeneration": b["baselineGeneration"]!], overview, failure: true)
 request("review", "save_editor_review", a, ["language": "en"])
 request("unstage", "save_editor_unstage", a, ["entryId": "playerStat:TotalRequiredEnemyKills"])
+func gift(_ who: String, _ what: String, _ value: Any) -> Object {
+    ["entryId": "gift:" + who + ":" + what, "operation": "set", "value": value, "language": "en"]
+}
+let odysseus = gift("Odysseus", "GiftPoints", 12)
+let hecate = gift("Hecate", "GiftPoints", 0)
+request("gift-increase", "save_editor_stage", a, odysseus)
+request("gift-combined", "save_editor_stage", a, hecate)
+request("gift-underflow", "save_editor_unstage", a, ["entryId": odysseus["entryId"]!], failure: true)
+request("gift-overflow", "save_editor_stage", a, gift("Hecate", "GiftPoints", 9007199254740991), failure: true)
+request("gift-fraction", "save_editor_stage", a, gift("Hecate", "GiftPoints", 2.25), failure: true)
+request("gift-boolean", "save_editor_stage", a, gift("Hecate", "GiftPoints", true), failure: true)
+request("gift-duplicate", "save_editor_stage", a, gift("Hecate", "Broken", 1), failure: true)
+request("gift-missing", "save_editor_stage", a, gift("Hecate", "Unknown", 1), failure: true)
+request("gift-kept", "save_editor_review", a, ["language": "en"])
+request("gift-undo", "save_editor_unstage", a, ["entryId": hecate["entryId"]!, "language": "en"])
+request("gift-again", "save_editor_stage", a, hecate)
+request("gift-rebuild", "save_editor_stage", a, gift("Hecate", "FutureGift", 5))
 request("restage", "save_editor_stage", a, set("TotalRequiredEnemyKills", 12))
+request("gift-zh", "save_editor_review", a, ["language": "zh-CN"])
 let target = root.appendingPathComponent("saves/Profile3.sav")
 let newer = try Data(contentsOf: root.appendingPathComponent("newer.sav"))
 try newer.write(to: target, options: .atomic)
@@ -98,12 +116,16 @@ let afterRollback = try Data(contentsOf: target)
 precondition(afterRollback == newer)
 request("preserved", "save_editor_review", a, ["language": "en"])
 let result = request("apply", "save_editor_apply", a, ["allowRunning": true,
-    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown"]])
+    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown", "gift:Hecate:GiftPoints"]])
 try Data(contentsOf: target).write(to: root.appendingPathComponent("installed.sav"))
 request("stale", "save_editor_query", a, ["domain": "playerStats"], failure: true)
 request("stale-apply", "save_editor_apply", a, [:], failure: true)
 request("clean", "save_editor_review", result, ["language": "en"])
 request("summary-clean", "save_editor_query", result, overview)
+let reopened = request("gift-open", "save_editor_open", [:], ["source": key(3)])
+request("gift-reopen", "save_editor_stage", reopened, gift("Hecate", "GiftPoints", 1))
+request("gift-cancel", "save_editor_cancel", reopened)
+request("gift-close", "save_editor_close", reopened)
 request("peer", "save_editor_review", b, ["language": "en"])
 request("peer-untargeted", "save_editor_apply", b, [:], failure: true)
 request("close", "save_editor_close", b)
@@ -214,10 +236,22 @@ def exercise(root):
         location = game / "Contents/Resources/Content/Game/Text" / language
         location.mkdir(parents=True)
         boon = "Moonlight" if language == "en" else "月辉"
+        point = "Nectar" if language == "en" else "琼浆"
         (location / "HelpText.sjson").write_text(
+            f'{{ Id = "GiftPoints" DisplayName = "{point}" }}\n'
             f'{{ Id = "MetaCurrency" DisplayName = "{name}" }}\n{{ Id = "KnownBoon" DisplayName = "{boon}" }}')
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
+    # The edited people sort after a full 200-row page. GiftPoints has a
+    # stored total; FutureGift must reconstruct the untouched contributor too.
+    gifts = Hades2SaveDocument.load(saves / "Profile2.sav")
+    people = {f"A{i}": table({"Other": 1}) for i in range(201)}
+    people["Hecate"] = LuaTable(1, 4, [(1, "GiftPoints"), ("GiftPoints", 7), ("FutureGift", 2),
+                                         ("Broken", 1), ("Broken", 2)])
+    people["Odysseus"] = table({"GiftPoints": 3, "FutureGift": 1})
+    gifts.lua_state["GameState"]["GiftRecord"] = table(people)
+    gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
+    (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
     fields = list(duplicate.lua_state["GameState"].entries()) + [("GameplayTime", 55.5)]
     duplicate.lua_state["GameState"] = LuaTable(0, len(fields), fields)
@@ -284,20 +318,43 @@ def exercise(root):
     assert answers["peer-summary"]["items"][-1]["value"] == 1
     assert answers["summary-clean"]["items"][-1]["value"] == 0
     check_records(answers, history)
+    expected.unstage("playerStat:TotalRequiredEnemyKills")
+
+    def compare_gifts(name, review):
+        assert answers[name] == dict(review, baselineGeneration=answers["a"]["baselineGeneration"])
+
+    compare_gifts("gift-increase", expected.stage("gift:Odysseus:GiftPoints", "set", 12))
+    compare_gifts("gift-combined", expected.stage("gift:Hecate:GiftPoints", "set", 0))
+    compare_gifts("gift-kept", expected.review())
+    compare_gifts("gift-undo", expected.unstage("gift:Hecate:GiftPoints"))
+    compare_gifts("gift-again", expected.stage("gift:Hecate:GiftPoints", "set", 0))
+    compare_gifts("gift-rebuild", expected.stage("gift:Hecate:FutureGift", "set", 5))
     expected.stage("playerStat:TotalRequiredEnemyKills", "set", 12)
+    compare_gifts("restage", expected.review())
+    compare_gifts("gift-zh", expected.review(language="zh-CN"))
+    assert answers["gift-zh"]["actions"][2]["effects"][0]["name"] == "赠礼资源累计 · 琼浆"
+    assert answers["gift-reopen"]["actions"][0]["before"] == 0
+    assert answers["gift-reopen"]["actions"][0]["effects"][0]["before"] == 5
+    assert answers["gift-cancel"]["actionCount"] == 0
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
     assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
     result = answers["apply"]
-    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 2
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 5
     assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
-    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime"]
+    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints"]
     previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
     assert (previous["root"] / "files/main/Profile3.sav").read_bytes() == (root / "newer.sav").read_bytes()
     actual = Hades2SaveDocument.load(root / "installed.sav")
     original = Hades2SaveDocument.from_bytes(initial["Profile2.sav"])
     original.lua_state["GameState"]["GameplayTime"] = 20.125
     original.lua_state["GameState"]["TotalRequiredEnemyKills"] = 12
+    state = original.lua_state["GameState"]
+    state["GiftRecord"]["Hecate"]["GiftPoints"] = 0
+    state["GiftRecord"]["Odysseus"]["GiftPoints"] = 12
+    state["GiftRecord"]["Hecate"]["FutureGift"] = 5
+    state["GiftResourceRecord"]["GiftPoints"] = 5
+    state["GiftResourceRecord"]["FutureGift"] = 6
     assert actual.header == original.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(original.lua_values)
     rows = resources.query(domain="resources", language="en", limit=200)["items"]
