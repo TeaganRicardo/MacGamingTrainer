@@ -666,6 +666,46 @@ try JSONSerialization.data(withJSONObject: spawnState)
 wait("spawning a pickup should leave the equipped gear alone") {
     model.selectedLiveEquipment?.token == 17 && model.selectedLiveEquipment?.quality == 1 && !model.busy
 }
+// Rampart and Barricade both localize to 壁垒. Pick by ID even when their names collide.
+let shield = gear("Rampart", name: "Rampart", token: 18, quality: 1)
+    .merging(["names": ["zh-CN": "壁垒"]]) { _, new in new }
+let skill = gear("DiverseDeckJuggernaut", name: "Barricade", token: 18, quality: 1)
+    .merging(["names": ["zh-CN": "壁垒"], "slot": "skill1"]) { _, new in new }
+let gearChoices: [[String: Any]] = [
+    ["id": "Rampart", "title": "Rampart", "category": "weapon", "names": ["zh-CN": "壁垒"]],
+    ["id": "DiverseDeckJuggernaut", "title": "Barricade", "category": "skill", "names": ["zh-CN": "壁垒"]],
+]
+let collisionState = spawnState.merging(["equipment": [shield, skill], "spawnChoices": gearChoices]) { _, new in new }
+model.applyBackendPayload(["live": collisionState])
+localization.language = .zhCN
+wait("identically named equipment needs its category in both menus") {
+    equipmentPopup(itemPickerID)?.itemTitles == ["壁垒 · 技能", "壁垒 · 武器"]
+        && equipmentPopup(slotID)?.itemTitles == ["壁垒 · 武器", "壁垒 · 技能"]
+}
+selectPopup(itemPickerID, value: "Rampart")
+selectPopup(slotID, value: "skill1")
+model.equipmentSearch = "Rampart"
+wait("closed titles or a filtered menu lost the selected category") {
+    equipmentPopup(itemPickerID)?.itemTitles == ["壁垒 · 武器"]
+        && equipmentPopup(itemPickerID)?.accessibilityValue() as? String == "壁垒 · 武器"
+        && equipmentPopup(slotID)?.accessibilityValue() as? String == "壁垒 · 技能"
+        && model.selectedLiveEquipment?.itemId == "DiverseDeckJuggernaut"
+}
+model.equipmentSearch = ""
+localization.language = .en
+let duplicates = [shield, shield.merging(["slot": "weapon2"]) { _, new in new },
+                  shield.merging(["slot": "backpack", "quality": 2]) { _, new in new }]
+model.applyBackendPayload(["live": collisionState.merging(["equipment": duplicates]) { _, new in new }])
+wait("distinguish repeated copies by level and quality; number only identical copies") {
+    equipmentPopup(slotID)?.itemTitles == ["Rampart · Level 7 + · #1", "Rampart · Level 7 + · #2", "Rampart · Level 7 ++"]
+}
+selectPopup(slotID, value: "weapon2")
+wait("the selected copy must stay distinguishable after closing the popup") {
+    equipmentPopup(slotID)?.accessibilityValue() as? String == "Rampart · Level 7 + · #2"
+        && model.selectedEquipmentSlot == .secondary
+}
+model.applyBackendPayload(["live": spawnState])
+model.selectedEquipmentSlot = .primary
 // A destination can occur in both scenes. Its ID alone does not identify the owner.
 let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
     .environmentObject(localization).trainerTheme(.standard))

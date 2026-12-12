@@ -136,6 +136,8 @@
     "deadcells.feature.modifier": "额外特性",
     "deadcells.feature.equipment.equippedSlot": "当前装备",
     "deadcells.feature.equipment.chooseSlot": "选择装备",
+    "deadcells.feature.equipment.weapon": "武器",
+    "deadcells.feature.equipment.skill": "技能",
     "deadcells.feature.equipment.equippedUnavailable": "当前无法读取已装备物品。",
     "deadcells.feature.acquireEquipment": "生成装备",
     "deadcells.feature.acquireEquipment.action": "生成",

@@ -136,6 +136,8 @@
     "deadcells.feature.modifier": "Modifier",
     "deadcells.feature.equipment.equippedSlot": "Current Equipment",
     "deadcells.feature.equipment.chooseSlot": "Choose Equipment",
+    "deadcells.feature.equipment.weapon": "Weapon",
+    "deadcells.feature.equipment.skill": "Skill",
     "deadcells.feature.equipment.equippedUnavailable": "Equipped item details are unavailable.",
     "deadcells.feature.acquireEquipment": "Spawn Equipment",
     "deadcells.feature.acquireEquipment.action": "Spawn",

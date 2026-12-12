@@ -1,6 +1,15 @@
 import SwiftUI
 import TrainerCore
 
+@MainActor
+private func equipmentCategory(_ category: String?, localization: TrainerLocalizationStore) -> String? {
+    switch category {
+    case "weapon": localization.string("deadcells.feature.equipment.weapon")
+    case "skill": localization.string("deadcells.feature.equipment.skill")
+    default: nil
+    }
+}
+
 struct DeadCellsEquipmentSection: View {
     @Bindable var model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -49,13 +58,40 @@ struct DeadCellsEquipmentSection: View {
         let equipped = model.liveEquipment
         let title = text("deadcells.feature.equipment.equippedSlot")
         let selected = model.selectedLiveEquipment
+        func label(_ item: DeadCellsLiveEquipment) -> TrainerPopupLabel {
+            let name = itemName(item)
+            let matches = equipped.filter { itemName($0) == name }
+            guard matches.count > 1 else { return TrainerPopupLabel(primary: name) }
+
+            var suffixes: [String] = []
+            let copies = matches.filter { $0.itemId == item.itemId }
+            if copies.count < matches.count,
+               let category = model.liveSpawnChoices.first(where: { $0.id == item.itemId })?.category,
+               let title = equipmentCategory(category, localization: localization) {
+                suffixes.append(" · " + title)
+            }
+            if copies.count > 1 {
+                func grade(_ copy: DeadCellsLiveEquipment) -> String {
+                    copy.legendary ? text("deadcells.feature.quality.legendary")
+                        : equipmentQualityTitle(copy.quality, localization: localization)
+                }
+                let quality = grade(item)
+                suffixes.append(" · \(text("deadcells.live.level")) \(item.level) \(quality)")
+                // Live equipment arrives in stable slot order, even when several items share a token.
+                let identical = copies.filter { $0.level == item.level && grade($0) == quality }
+                if identical.count > 1, let index = identical.firstIndex(where: { $0.slot == item.slot }) {
+                    suffixes.append(" · #\(index + 1)")
+                }
+            }
+            return TrainerPopupLabel(primary: name, mutedSuffixes: suffixes)
+        }
         return TrainerLabeledControlRow(
             title: title, icon: .armor, tint: theme.accent, emphasized: true
         ) {
             TrainerNestedPopupButton(
-                title: TrainerPopupLabel(primary: selected.map(itemName) ?? text("deadcells.feature.equipment.chooseSlot")),
+                title: selected.map(label) ?? TrainerPopupLabel(primary: text("deadcells.feature.equipment.chooseSlot")),
                 entries: equipped.map { item in
-                    .item(id: item.slot, label: TrainerPopupLabel(primary: itemName(item)),
+                    .item(id: item.slot, label: label(item),
                           enabled: true, selected: item.slot == selected?.slot,
                           toolTip: model.officialItemDescription(item.itemId, language: localization.language))
                 },
@@ -371,10 +407,19 @@ private struct DeadCellsEquipmentSpawnRows: View {
     }
 
     private func itemPicker(_ choices: [DeadCellsLiveChoice], chosen: DeadCellsLiveChoice?) -> some View {
-        TrainerNestedPopupButton(
-            title: TrainerPopupLabel(primary: chosen.map(name) ?? text("deadcells.feature.acquireEquipment.chooseItem")),
+        let byName = Dictionary(grouping: model.liveSpawnChoices, by: name)
+        func label(_ choice: DeadCellsLiveChoice) -> TrainerPopupLabel {
+            let primary = name(choice)
+            guard let matches = byName[primary], matches.count > 1,
+                  let category = equipmentCategory(choice.category, localization: localization) else {
+                return TrainerPopupLabel(primary: primary)
+            }
+            return TrainerPopupLabel(primary: primary, mutedSuffixes: [" · " + category])
+        }
+        return TrainerNestedPopupButton(
+            title: chosen.map(label) ?? TrainerPopupLabel(primary: text("deadcells.feature.acquireEquipment.chooseItem")),
             entries: choices.map { choice in
-                .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)), enabled: true,
+                .item(id: choice.id, label: label(choice), enabled: true,
                       selected: choice.id == selection,
                       toolTip: model.officialItemDescription(choice.id, language: localization.language))
             },
