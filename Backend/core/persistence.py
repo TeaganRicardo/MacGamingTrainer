@@ -112,7 +112,7 @@ def quarantine_corrupt_file(path):
         return None
 
 
-def _quarantine_original(path: Path, original: os.stat_result | None, lock_path: Path):
+def _quarantine_original(path: Path, original: os.stat_result | None, lock_path: Path) -> Path | None:
     """A handover can publish a valid replacement while a reader parses the old bytes."""
     if original is None:
         return None

@@ -20,8 +20,8 @@ struct VersionedDocumentStore {
         do {
             document = try BackendFiles.json(data)
             version = try BackendFiles.schemaVersion(document)
-        } catch {
-            guard quarantineCorrupt else { throw error }
+        } catch BackendStorageError.malformed {
+            guard quarantineCorrupt else { throw BackendStorageError.malformed }
             try BackendFiles.withLock(at: path.appendingPathExtension("lock")) {
                 guard try BackendFiles.read(path) == data else { throw BackendStorageError.fileChanged }
                 try BackendFiles.quarantine(path)

@@ -160,6 +160,16 @@ for journal in [single, multi] {
     try require(try journal.current(interrupted, lifetime: next.lifetime))
     // Exit without finishing. The Python reader must preserve the unknown.
 }
+let malformedJournal = RuntimeRecoveryJournal(path: path("malformed.json"), codec: JournalFormat.singleRequest(version: 2))
+let contents = try Data(contentsOf: malformedJournal.path)
+do { try malformedJournal.prepare(target.lifetime); fatalError("retired malformed journal") }
+catch BackendStorageError.malformed {}
+try require(try Data(contentsOf: malformedJournal.path) == contents)
+let oversized = VersionedDocumentStore(path: path("huge.json"), versions: 1...2, quarantineCorrupt: true)
+do { _ = try oversized.load(); fatalError("quarantined future preferences") }
+catch BackendStorageError.oversizedVersion {}
+do { try oversized.save([:]); fatalError("overwrote future preferences") }
+catch BackendStorageError.oversizedVersion {}
 let settings = VersionedDocumentStore(path: path("settings.json"), versions: 1...2)
 let old = try settings.load()!
 try require(old.version == 1 && old.document["enabled"] as? Bool == true)
@@ -204,6 +214,14 @@ _ = try store.manageNewer(action: "copy", identifier: opaque, name: "remove")
 let remove = store.path("remove").deletingPathExtension().lastPathComponent
 _ = try store.manageNewer(action: "delete", identifier: remove)
 try require(!FileManager.default.fileExists(atPath: store.path("remove").path))
+let wide = ProfileStore(root: path("wide"), versions: 1...2, payloadKey: "settings",
+                        payloadVersion: ("stateVersion", 2), quarantineCorrupt: true) { payload, _ in payload }
+do { _ = try wide.load("wide"); fatalError("read oversized version") }
+catch BackendStorageError.oversizedVersion {}
+do { _ = try wide.save("wide", payload: [:]); fatalError("overwrote oversized version") }
+catch BackendStorageError.oversizedVersion {}
+do { _ = try wide.delete("wide"); fatalError("deleted oversized version") }
+catch BackendStorageError.oversizedVersion {}
 print("swift_backend_state_ok")
 '''
 
@@ -261,11 +279,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     old_record = store.path("Cafe\u0301")
     opaque_shortcuts = old_shortcuts.replace(b'"future": 4', b'"future": 4.0000000000000000001')
     old_record.write_bytes(old_record.read_bytes().replace(old_shortcuts, opaque_shortcuts))
+    (root / "malformed.json").write_bytes(b'{"pid":33,"identity":"known","method":"old",}')
+    huge = 2**64 + 1
+    huge_bytes = json.dumps({"schemaVersion": huge}).encode()
+    (root / "huge.json").write_bytes(huge_bytes)
+    wide = ProfileStore(root / "wide", schema_version=2, compatibility_floor=1, payload_key="settings",
+                        payload_version_key="stateVersion", payload_schema_version=2,
+                        normalize_payload=lambda payload, _: payload, prepare_save_payload=lambda payload: payload)
+    wide.save("wide", {})
+    wide_bytes = json.dumps({**json.loads(wide.path("wide").read_bytes()), "stateVersion": huge}).encode()
+    wide.path("wide").write_bytes(wide_bytes)
     main = root / "main.swift"
     main.write_text(HARNESS)
     binary = root / "StateProbe"
     subprocess.run([
         "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+        ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")), main, "-o", binary,
     ], check=True, timeout=90)
     # A Python read pauses after observing the old bytes. The native handover
@@ -293,6 +322,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     assert not stale, f"quarantined the replacement: {stale}"
     launch_fixture([str(binary), str(root)], journey="native.swift_backend_state",
                    budgets={"native.swift_backend_state": 15.0}, check=True)
+    assert (root / "huge.json").read_bytes() == huge_bytes
+    assert wide.path("wide").read_bytes() == wide_bytes
+    assert wide.list()[0]["newerPayloadVersion"] == str(huge)
     for journal in (first, second):
         assert journal.describe()["outcome"] == "unknown"
         assert journal.describe()["method"] == "swift-mutation"

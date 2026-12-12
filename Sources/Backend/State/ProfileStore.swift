@@ -89,8 +89,9 @@ struct ProfileStore {
     func newer(_ raw: Fields) throws -> (key: String, version: Int)? {
         let version = try BackendFiles.schemaVersion(raw)
         if version > versions.upperBound { return ("newerSchemaVersion", version) }
-        if let payloadVersion, let nested = BackendFiles.integer(raw[payloadVersion.key]), nested > payloadVersion.current {
-            return ("newerPayloadVersion", nested)
+        if let payloadVersion, let rawVersion = raw[payloadVersion.key] {
+            let nested = try BackendFiles.version(rawVersion)
+            if nested > payloadVersion.current { return ("newerPayloadVersion", nested) }
         }
         return nil
     }
@@ -151,16 +152,14 @@ struct ProfileStore {
                 if !includeShortcuts { record.removeValue(forKey: "shortcuts") }
             }
             return record
-        } catch BackendStorageError.unsupportedVersion(let version) {
-            throw BackendStorageError.unsupportedVersion(version)
-        } catch {
+        } catch BackendStorageError.malformed {
             if quarantineCorrupt {
                 try BackendFiles.withLock(at: writerLock) {
                     guard try BackendFiles.read(url) == data else { throw BackendStorageError.fileChanged }
                     try BackendFiles.quarantine(url)
                 }
             }
-            throw error
+            throw BackendStorageError.malformed
         }
     }
 

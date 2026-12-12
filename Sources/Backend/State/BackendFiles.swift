@@ -4,6 +4,7 @@ import Foundation
 enum BackendStorageError: Error, Equatable {
     case malformed
     case unsupportedVersion(Int)
+    case oversizedVersion
     case fileChanged
 }
 
@@ -66,7 +67,10 @@ enum BackendFiles {
     }
 
     static func json(_ data: Data) throws -> [String: Any] {
-        guard let document = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        let value: Any
+        do { value = try TrainerJSON.request(with: data) }
+        catch { throw BackendStorageError.malformed }
+        guard let document = value as? [String: Any] else {
             throw BackendStorageError.malformed
         }
         return document
@@ -81,7 +85,16 @@ enum BackendFiles {
 
     static func schemaVersion(_ document: [String: Any], missing: Int = 0) throws -> Int {
         guard let raw = document["schemaVersion"] else { return missing }
-        guard let version = integer(raw), version >= 0 else { throw BackendStorageError.malformed }
-        return version
+        return try version(raw)
+    }
+
+    static func version(_ raw: Any) throws -> Int {
+        if let value = integer(raw), value >= 0 { return value }
+        // Python accepts integers wider than Int and UInt64. Never mistake
+        // their floating bridge for a missing key or quarantine future data.
+        if let value = raw as? NSNumber, value.doubleValue >= Double(Int.max) {
+            throw BackendStorageError.oversizedVersion
+        }
+        throw BackendStorageError.malformed
     }
 }
