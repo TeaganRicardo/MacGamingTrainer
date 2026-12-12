@@ -16,6 +16,16 @@ MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Append only to the isolated checkout. Observe the request whose timeout
+# BackendClient schedules, not a second table derived from command metadata.
+BUDGET_PROBE = """
+extension BackendClient {
+    var dispatchedBudget: (String, TimeInterval)? {
+        current.map { ($0.command, $0.timeout) }
+    }
+}
+"""
+
 JOURNEY = r"""
 func wait(_ message: String, for predicate: () -> Bool) {
     let deadline = Date().addingTimeInterval(5)
@@ -35,8 +45,15 @@ let args = CommandLine.arguments
 let defaults = InMemoryDefaults()
 let localization = TrainerLocalizationStore(defaults: defaults)
 localization.language = .en
-let session = TrainerBackendSession(client: BackendClient(process:
-    BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"])))
+let transport = BackendClient(process:
+    BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"]))
+let session = TrainerBackendSession(client: transport)
+var budgets: [String: TimeInterval] = [:]
+session.observeStatus { _, status in
+    if status.busy, let (command, timeout) = transport.dispatchedBudget {
+        budgets[command] = timeout
+    }
+}
 let context = TrainerGameContext<ReferenceFixtureGameModule>(
     session: session,
     backendScriptURL: URL(fileURLWithPath: args[2]),
@@ -77,6 +94,16 @@ let slot = URL(fileURLWithPath: args[4])
 wait("Apply did not write the fixture save") {
     (try? String(contentsOf: slot, encoding: .utf8))?.contains("\"gold\" : 46") == true
 }
+wait("Apply did not settle") { windows.canCloseAll && !session.currentStatus.busy }
+budgets.removeValue(forKey: ReferenceFixtureCommand.saveEditorClose.rawValue)
+window.performClose(nil)
+wait("Closing the window did not release its workspace") {
+    budgets[ReferenceFixtureCommand.saveEditorClose.rawValue] != nil && !session.currentStatus.busy
+}
+for command: ReferenceFixtureCommand in [.saveEditorOpen, .saveEditorApply, .saveEditorClose] {
+    guard let sent = budgets[command.rawValue] else { fatalError("Missing \(command) request") }
+    precondition(command.timeout == sent, "\(command): declared \(command.timeout)s, sent \(sent)s")
+}
 print("reference_module_native_save_editor_ok")
 """
 
@@ -86,6 +113,8 @@ def main() -> None:
         temp = Path(td).resolve()
         checkout = temp / "project"
         module = create_project(checkout)
+        with (checkout / "Sources/Core/Runtime/BackendClient.swift").open("a", encoding="utf-8") as client:
+            client.write(BUDGET_PROBE)
 
         home = temp / "home"
         slot = home / "ReferenceFixture/Saves/Slot1.json"
