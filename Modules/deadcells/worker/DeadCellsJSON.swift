@@ -8,7 +8,7 @@ struct DeadCellsJSON {
     let root: Any
     private let source: [UInt8]
     private let ranges: [Range<Int>]
-    private var values: [NSNumber]
+    private var values: [NSNumber?]
     private var changed = Set<Int>()
 
     init(_ data: Data, requireUniqueFields: Bool) throws {
@@ -17,7 +17,7 @@ struct DeadCellsJSON {
         var index = 0
         var start = 0
         var tree = Data()
-        var numbers = [NSNumber]()
+        var numbers = [NSNumber?]()
         var spans = [Range<Int>]()
         while index < bytes.count {
             switch bytes[index] {
@@ -42,11 +42,15 @@ struct DeadCellsJSON {
                 let begin = index
                 while index < bytes.count, ![9, 10, 13, 32, 44, 93, 125].contains(bytes[index]) { index += 1 }
                 let token = String(decoding: bytes[begin..<index], as: UTF8.self)
-                let number: NSNumber
+                let number: NSNumber?
                 if token == "true" || token == "false" {
                     number = NSNumber(value: token == "true")
                 } else if let integer = Int(token), token == String(integer) || token == "-0" {
                     number = NSNumber(value: integer)
+                } else if token.wholeMatch(of: #/-?[1-9][0-9]{18,}/#) != nil {
+                    // An oversized integer remains an opaque span. Never use
+                    // a rounded Double as the starting point for arithmetic.
+                    number = nil
                 } else if let real = Double(token),
                           token.wholeMatch(of: #/-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/#) != nil {
                     guard real.isFinite else { throw Failure.nonFinite }
@@ -80,9 +84,17 @@ struct DeadCellsJSON {
         return 0
     }
 
-    subscript(_ index: Int) -> NSNumber {
-        get { values[index] }
-        set { changed.insert(index); values[index] = newValue }
+    subscript(_ index: Int) -> NSNumber? { values[index] }
+
+    func comparedToZero(_ index: Int) -> ComparisonResult {
+        // Opaque integers are nonzero; their leading sign is still exact.
+        if let number = values[index] { return number.compare(0) }
+        return source[ranges[index].lowerBound] == 45 ? .orderedAscending : .orderedDescending
+    }
+
+    mutating func replace(_ index: Int, with value: NSNumber) {
+        changed.insert(index)
+        values[index] = value
     }
 
     func encoded() -> Data {
@@ -91,7 +103,7 @@ struct DeadCellsJSON {
         for index in changed.sorted() {
             let range = ranges[index]
             result.append(contentsOf: source[start..<range.lowerBound])
-            let value = values[index]
+            let value = values[index]!
             // NSNumber.stringValue rounds floating-point output and drops integral ".0".
             let token: String
             if CFGetTypeID(value) == CFBooleanGetTypeID() { token = String(value.boolValue) }

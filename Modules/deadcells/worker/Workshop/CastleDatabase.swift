@@ -50,12 +50,13 @@ struct CastleDatabase {
                 continue
             }
             if rule.name == "skillCooldown" {
-                guard let group = row["group"] as? Int, [0, 1, 2, 3].contains(values[group].doubleValue) else { continue }
+                guard let group = row["group"] as? Int, let value = values[group],
+                      [0, 1, 2, 3].contains(value.doubleValue) else { continue }
             }
             if rule.name == "normalScrolls" || rule.name == "dualScrolls" {
-                let triple = (row["tripleUps"] as? Int).map { values[$0].doubleValue } ?? 0
-                let dual = (row["doubleUps"] as? Int).map { values[$0].doubleValue } ?? 0
-                guard (triple == 0 ? dual : triple) > 0 else { continue }
+                let triple = (row["tripleUps"] as? Int).map(values.comparedToZero) ?? .orderedSame
+                let dual = (row["doubleUps"] as? Int).map(values.comparedToZero) ?? .orderedSame
+                guard (triple == .orderedSame ? dual : triple) == .orderedDescending else { continue }
             }
             result += targets(row, rule.path[...])
             if let other = rule.additionalPath { result += targets(row, other[...]) }
@@ -72,8 +73,10 @@ struct CastleDatabase {
     func hasEffect(_ rule: WorkshopRule) throws -> Bool {
         for target in placements(rule) {
             for sample in rule.samples {
-                for index in try leaves(target) where try rule.modify(values[index], sample) != values[index] {
-                    return true
+                for index in try leaves(target) {
+                    if let original = values[index] {
+                        if try rule.modify(original, sample) != original { return true }
+                    } else if rule.operation == .clear { return true }
                 }
             }
         }
@@ -87,11 +90,20 @@ struct CastleDatabase {
         for target in placements(rule) {
             var edited = false
             for index in try leaves(target) {
-                let result = try rule.modify(values[index], value)
-                if result != values[index] {
-                    edited = true
-                    values[index] = result
+                let result: NSNumber
+                if let original = values[index] {
+                    result = try rule.modify(original, value)
+                    if result == original { continue }
+                } else if rule.operation == .clear {
+                    result = 0
+                } else if [.scale, .chance, .discount].contains(rule.operation),
+                          values.comparedToZero(index) == .orderedAscending {
+                    continue // These operations leave negative sentinels untouched.
+                } else {
+                    throw WorkshopError("Integer outside the supported range for Workshop rule \(rule.name).")
                 }
+                edited = true
+                values.replace(index, with: result)
             }
             if edited { count += 1 }
         }
