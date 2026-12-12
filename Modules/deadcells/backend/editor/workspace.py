@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
@@ -24,74 +25,9 @@ if TYPE_CHECKING:
 
 EditorDocument = Union[SettingsDocument, SlotDocument]
 
-_DOMAINS = {
-    'progression': ('Permanent Progression', '永久进度'),
-    'checkpoint': ('Run Checkpoint', '局内检查点'),
-    'assist': ('Saved Assist Mode', '已保存的辅助模式'),
-    'assistCurrent': ('Current Assist Mode', '当前辅助模式'),
-    'options': ('Options', '选项'),
-    'custom': ('Custom Mode', '自定义模式'),
-}
-_NAMES = {
-    'LadderKey': ('Vine Rune', '藤蔓符文'),
-    'TeleportKey': ('Teleportation Rune', '传送符文'),
-    'BreakableGroundKey': ('Ram Rune', '牧羊符文'),
-    'WallJumpKey': ('Spider Rune', '蜘蛛符文'),
-    'HomKey': ('Homunculus Rune', '人造人符文'),
-    'CustomKey': ('Customization Rune', '自定义符文'),
-    'ScoringKey': ("Challenger’s Rune", '挑战者符文'),
-    'ExploKey': ("Explorer’s Rune", '探索者符文'),
-    'BackPackKey': ('Backpack', '背包'),
-    'unlocked': ('Unlocked', '已解锁'),
-    'investedCells': ('Invested cells', '已投入细胞'),
-    'forgeCells': ('Invested cells', '已投入细胞'),
-    'deathMoney': ('Carried gold', '继承金币'),
-    'deathCells': ('Carried cells', '继承细胞'),
-    'unlockedBossCells': ('Absorbed Boss Stem Cells', '已吸收的起源细胞'),
-    'bossRuneActivated': ('Active Boss Stem Cells', '启用的起源细胞'),
-    'life': ('Health', '生命'),
-    'maxLife': ('Maximum health', '生命上限'),
-    'money': ('Gold', '金币'),
-    'cells': ('Cells', '细胞'),
-    'enabled': ('Enable Assist Mode', '开启辅助模式'),
-    'continueEnabled': ('Multiple deaths', '允许多次死亡'),
-    'gameContinue': ('Allowed deaths', '允许死亡次数'),
-    'easyParry': ('Easier parry', '招架更简单'),
-    'easyTrap': ('Slower traps', '陷阱变慢'),
-    'revealMap': ('Reveal the map', '显示全地图'),
-    'trapDamage': ('Trap damage', '陷阱伤害'),
-    'enemyHealth': ('Enemies’ health', '敌人生命'),
-    'enemyDamage': ('Enemies’ damage', '敌人伤害'),
-    'lockMimicSpawn': ('Disable Mimic spawns', '阻止拟态怪出现'),
-    'modeAuto': ('Auto-Hit', '自动攻击'),
-    'autoBreakDoors': ('Destroy doors', '破坏所有门'),
-    'slowerMobs': ('Slower enemies', '敌人变慢'),
-    'showModsUI': ('Show the mod selection menu', '显示模组选择菜单'),
-    'numMaxPotions': ('Health Flask capacity', '血瓶容量'),
-    'cursedChestNumCurse': ('Cursed chest penalty', '诅咒宝箱惩罚'),
-    'numBossCells': ('Boss Stem Cell level', '起源细胞等级'),
-    'startingMoney': ('Starting gold', '初始金币'),
-    'mutationLimit': ('Mutation limit', '变异数量上限'),
-    'colorless': ('Colorless equipment', '无色装备'),
-    'legendary': ('Legendary equipment', '传奇装备'),
-    'unlimitedAmmo': ('Unlimited ammo', '无限弹药'),
-    'legendariesDisabled': ('Disable legendary drops', '关闭传奇装备掉落'),
-    'forgeUndergroundDisabled': ('Disable the Legendary Forge', '关闭传奇铸造所'),
-    'perkDisabled': ('Disable mutations', '关闭变异'),
-    'chargedObjectDisabled': ('Disable charged skills', '关闭蓄力技能'),
-    'freeObjectDisabled': ('Disable free items', '关闭免费装备'),
-    'affixesDisabled': ('Disable affixes', '关闭词缀'),
-    'authorizeDoublons': ('Allow duplicate equipment', '允许重复装备'),
-    'unlockFountain': ('Health Fountain never breaks', '补给泉永不损坏'),
-    'oldShopCategories': ('Use the old shop categories', '使用旧商店分类'),
-    'curseHitOnePercent': ('Survive hits while cursed', '诅咒中受击后保留生命'),
-    'hasInfection': ('Enable Malaise', '启用疫病'),
-    'randomSkin': ('Random Outfit', '随机装束'),
-    'randomSkinEveryLevel': ('Random outfit each biome', '每个关卡随机装束'),
-    'randomHead': ('Random Head', '随机头部'),
-    'randomHeadEveryLevel': ('Random head each biome', '每个关卡随机头部'),
-    'fixedSeed': ('Fixed seed', '固定种子'),
-}
+_LABELS = json.loads(Path(__file__).with_name('labels.json').read_bytes())
+_NAMES = {key: (row['en'], row['zh']) for key, row in _LABELS['names'].items()}
+_DOMAINS = {key: _NAMES[key] for key in _LABELS['domains']}
 
 
 def _localized(pair: tuple[str, str]) -> dict[str, str]:
@@ -143,13 +79,7 @@ def _field_spec(identifier: str, entry: Union[Entry, SlotEntry]) -> SaveFieldSpe
     if isinstance(entry, SlotEntry) and len(entry.path) > 2:
         group = entry.path[1]
         group_id = f'{domain}.{group}'
-        group_names = _localized(
-            {
-                'rune': ('Runes', '符文'),
-                'forge': ('Legendary Forge', '传奇铸造所'),
-                'blueprint': ('Existing blueprint entries', '已有蓝图条目'),
-            }[group]
-        )
+        group_names = _localized(_NAMES[group])
         owner_id = f'{group_id}.{entry.path[2]}' if entry.native_name else group_id
         owner_names = _localized((entry.native_name, entry.native_name)) if entry.native_name else group_names
 

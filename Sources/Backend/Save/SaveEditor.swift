@@ -5,6 +5,8 @@ import Foundation
 protocol SaveEditorCodec {
     associatedtype Document
     var defaultTarget: Bool { get }
+    func selected(for source: SaveKey, snapshotID: String?) throws -> Self
+    func acceptsTarget(_ key: SaveKey) -> Bool
     func sources(_ files: [SaveFile]) throws -> [SaveObject]
     func targets(_ files: [SaveFile]) throws -> [SaveObject]
     func defaultSource(_ files: [SaveFile]) throws -> SaveKey?
@@ -18,6 +20,8 @@ protocol SaveEditorCodec {
 
 extension SaveEditorCodec {
     var defaultTarget: Bool { false }
+    func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
+    func acceptsTarget(_ key: SaveKey) -> Bool { true }
     func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
     func validate(_ draft: Document) throws {}
 }
@@ -58,6 +62,7 @@ private struct SaveEdit {
 }
 
 private final class SaveDocument<Codec: SaveEditorCodec> {
+    let codec: Codec
     let id = saveNonce()
     var generation = saveNonce()
     let source: [String: String]
@@ -68,13 +73,14 @@ private final class SaveDocument<Codec: SaveEditorCodec> {
     var edits = [SaveEdit]()
     var protected: Bool { !edits.isEmpty || !recovery.isEmpty }
 
-    init(source: SaveKey, snapshotID: String?, raw: Data, document: Codec.Document) {
+    init(codec: Codec, source: SaveKey, snapshotID: String?, raw: Data) throws {
+        self.codec = codec
         var metadata = source.identity
         metadata["kind"] = snapshotID == nil ? "currentFile" : "managedBackup"
         metadata["snapshotId"] = snapshotID
         self.source = metadata
         sourceHash = saveHash(raw)
-        original = document
+        original = try codec.decode(raw)
     }
 
     var identity: SaveObject {
@@ -97,9 +103,9 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
 
     func close() { documents.removeAll() }
 
-    private func target(_ key: SaveKey) throws -> (SaveTarget, [String]) {
+    private func target(_ key: SaveKey, codec: Codec) throws -> (SaveTarget, [String]) {
         let files = try service.resolve()
-        guard try codec.targets(files).contains(where: { SaveKey(row: $0) == key }),
+        guard codec.acceptsTarget(key), try codec.targets(files).contains(where: { SaveKey(row: $0) == key }),
               let file = files.first(where: { $0.key == key }) else {
             throw SaveFailure.editor("Missing or unsupported save target.")
         }
@@ -121,11 +127,17 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             throw SaveFailure.editor("Missing or unsupported source.")
         }
         let raw = try service.read(key, snapshotID: snapshotID)
-        let doc = try Document(source: key, snapshotID: snapshotID, raw: raw, document: codec.decode(raw))
-        if let selected = params["target"], !(selected is NSNull) {
-            (doc.destination, doc.recovery) = try target(SaveKey(selection: selected))
-        } else if codec.defaultTarget, try codec.targets(service.resolve()).contains(where: { SaveKey(row: $0) == key }) {
-            (doc.destination, doc.recovery) = try target(key)
+        // Bind only after validating membership. One editor still owns every
+        // workspace even if different members use different native formats.
+        let selected = try codec.selected(for: key, snapshotID: snapshotID)
+        let doc = try Document(codec: selected, source: key, snapshotID: snapshotID, raw: raw)
+        // The generic picker may carry a previous format's target on source
+        // change. Explicit retargeting always goes through target(_:codec:).
+        let carried = try params["target"].flatMap { $0 is NSNull ? nil : try SaveKey(selection: $0) }
+        if let carried, selected.acceptsTarget(carried) {
+            (doc.destination, doc.recovery) = try target(carried, codec: selected)
+        } else if selected.defaultTarget, try selected.targets(service.resolve()).contains(where: { SaveKey(row: $0) == key }) {
+            (doc.destination, doc.recovery) = try target(key, codec: selected)
         }
         let answer = try summary(doc, language)
         if documents.count >= 8, let evict { documents.remove(at: evict) }
@@ -135,7 +147,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
 
     private func summary(_ doc: Document, _ language: String) throws -> SaveObject {
         var summary = doc.identity
-        summary["domains"] = try codec.domains(doc.original, language: language)
+        summary["domains"] = try doc.codec.domains(doc.original, language: language)
         summary["review"] = try review(doc, language)
         summary["recoveryPath"] = doc.recovery.count == 1 ? doc.recovery[0] as Any : NSNull()
         summary["recoveryPaths"] = doc.recovery
@@ -144,7 +156,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     }
 
     private func rows(_ doc: Document, _ language: String) throws -> [SaveObject] {
-        try codec.rows(doc.original, language: language).map { row in
+        try doc.codec.rows(doc.original, language: language).map { row in
             var answer = row
             answer["baselineGeneration"] = doc.generation
             return answer
@@ -152,7 +164,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     }
 
     private func query(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
-        let domains = try codec.domains(doc.original, language: language)
+        let domains = try doc.codec.domains(doc.original, language: language)
         let domain = params["domain"] as? String
         let allowed = ["workspaceId", "baselineGeneration", "domain", "language", "query", "offset", "limit"]
         guard Set(params.keys).isSubset(of: allowed),
@@ -189,13 +201,13 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
 
     private func candidate(_ doc: Document) throws -> (Codec.Document, Data) {
         // Decode a separate value: a codec may use a mutable reference type.
-        var draft = try codec.decode(codec.encode(doc.original))
+        var draft = try doc.codec.decode(doc.codec.encode(doc.original))
         for edit in doc.edits {
-            try codec.edit(&draft, entryID: edit.id, operation: edit.operation, value: edit.value)
+            try doc.codec.edit(&draft, entryID: edit.id, operation: edit.operation, value: edit.value)
         }
-        let bytes = try codec.encode(draft)
-        let normalized = try codec.decode(bytes)
-        guard try codec.encode(normalized) == bytes else { throw SaveFailure.value("Unstable save encoding.") }
+        let bytes = try doc.codec.encode(draft)
+        let normalized = try doc.codec.decode(bytes)
+        guard try doc.codec.encode(normalized) == bytes else { throw SaveFailure.value("Unstable save encoding.") }
         return (normalized, bytes)
     }
 
@@ -204,7 +216,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         if doc.edits.isEmpty { return output }
         let (draft, _) = try candidate(doc)
         let before = try rows(doc, language)
-        let after = try codec.rows(draft, language: language)
+        let after = try doc.codec.rows(draft, language: language)
         // Validate dependent edits together. A setter can also synchronize
         // other copies, so only the selected field determines a no-op.
         if let id, let old = before.first(where: { $0["id"] as? String == id })?["value"] as? NSObject,
@@ -224,7 +236,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         }
         output["actions"] = actions
         output["count"] = actions.count
-        do { try codec.validate(draft) }
+        do { try doc.codec.validate(draft) }
         catch let error as SaveFailure {
             output["validationError"] = ["presentation": error.presentation, "arguments": [String]()] as SaveObject
         }
@@ -238,7 +250,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         }
         guard !doc.edits.isEmpty else { throw SaveFailure.editor("No changes to apply.") }
         let (draft, bytes) = try candidate(doc)
-        try codec.validate(draft)
+        try doc.codec.validate(draft)
         guard doc.recovery.isEmpty else {
             throw SaveFailure("rollback_failed", "host.save.error.rollbackFailed", "Unresolved save rollback.",
                               recoveryPath: doc.recovery.joined(separator: "\n"))
@@ -256,7 +268,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                 if try file.digest() == hash { throw SaveFailure.editor("No changes to apply.") }
             }
             result = try service.replace([key: bytes], expectedPaths: [key: destination.path], allowRunning: hot) {
-                guard try self.codec.encode(self.codec.decode(file.data())) == bytes else {
+                guard try doc.codec.encode(doc.codec.decode(file.data())) == bytes else {
                     throw SaveFailure.restore("Installed data did not round-trip.")
                 }
             }
@@ -311,7 +323,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         documents.append(documents.remove(at: index))
         switch command {
         case "save_editor_target":
-            let selected = try target(SaveKey(selection: params["target"]))
+            let selected = try target(SaveKey(selection: params["target"]), codec: doc.codec)
             let previous = (doc.destination, doc.recovery)
             (doc.destination, doc.recovery) = selected
             do { return try summary(doc, language) }

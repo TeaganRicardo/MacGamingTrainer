@@ -1,5 +1,6 @@
 """Exercise the Swift Worker and Python adapter against generated assets and profiles."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
+from test_deadcells_binary_editor import slot  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
@@ -138,12 +140,24 @@ var stopped = false
 try worker.start(scriptURL: root.appendingPathComponent("module.json"), gameID: "deadcells",
     onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
     onStderr: { fputs($0, stderr) }, onTermination: { _ in stopped = true })
-for request in requests { worker.send(request) { error in precondition(error == nil) } }
 let deadline = Date().addingTimeInterval(20)
-while replies.count < requests.count && !stopped && Date() < deadline {
-    RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+var document = [String: Any]()
+for (index, input) in requests.enumerated() {
+    var request = input
+    let command = request["command"] as! String
+    if command == "save_editor_stage" || command == "save_editor_apply" {
+        var params = request["params"] as! [String: Any]
+        params["workspaceId"] = document["workspaceId"]!
+        params["baselineGeneration"] = document["baselineGeneration"]!
+        request["params"] = params
+    }
+    worker.send(request) { error in precondition(error == nil) }
+    while replies.count <= index && !stopped && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    }
+    precondition(replies.count == index + 1)
+    if command == "save_editor_open" { document = replies[index]["result"] as! [String: Any] }
 }
-precondition(replies.count == requests.count)
 worker.stop()
 while !stopped && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
 precondition(stopped)
@@ -154,9 +168,11 @@ try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPath
 def stage(root, manifest):
     module = manifest.source_path.parent
     shutil.copyfile(manifest.source_path, root / "module.json")
-    rules = Path("backend/workshop/rules.json")
-    (root / rules.parent).mkdir(parents=True)
-    shutil.copyfile(module / rules, root / rules)
+    for name in ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
+                 "editor/binary/enum_layouts.json"):
+        resource = Path("backend") / name
+        (root / resource.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(module / resource, root / resource)
     build_worker("deadcells", root / "worker", optimize=False)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
@@ -236,6 +252,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         (adapter.game_directory / "res.pak").write_bytes(descriptions)
     send("item_description_catalog")
     send("item_description_catalog", extra=True)
+    saves = native.game_directory / "save"
+    saves.mkdir()
+    (saves / "user_0.dat").write_bytes(slot(active_scene=True, forge=((1, 2),)))
+    (saves / "dc_options.json").write_text('{"showModsUI":false,"savedAssistMode":{"revealMap":true}}')
+    (saves / "customGameData_0.json").write_text('{"startingMoney":123}')
+    send("save_editor_inventory")
+    send("save_editor_open")
+    for current, old in (("dc_options.json", "user_0.dat"), ("user_0.dat", "customGameData_0.json"),
+                         ("customGameData_0.json", "dc_options.json")):
+        send("save_editor_open", source={"rootId": "local", "relativePath": current}, language="zh-CN",
+             target={"rootId": "local", "relativePath": old})
     replies = launch(root, requests, "deadcells_swift_offline")
     assert len(requests) == len(replies) and replies[2] == replies[3]
     assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
@@ -244,8 +271,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for i, (request, actual) in enumerate(zip(requests, replies)):
         if i == 3:
             continue
-        with patch("logging.exception"):
+        with patch("logging.exception"), patch.dict(os.environ, {"HOME": temporary, "CFFIXED_USER_HOME": temporary}):
             expected = router.handle(request)
+        if request["command"] == "save_editor_open":
+            for reply in (actual, expected):
+                assert reply["ok"] and reply["result"].pop("workspaceId")
+                assert reply["result"].pop("baselineGeneration") == reply["result"]["review"].pop("baselineGeneration")
         if expected["ok"] and request["command"] == "export_workshop":
             compare_exports(actual, expected, target)
         normalize_generated_dates(actual)
@@ -255,6 +286,31 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for name in ("Broken", "Newer"):
         assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
     assert source.read_bytes() == original and archive.read_bytes() == descriptions
+    # Read a different member family from the same pre-edit snapshot and verify
+    # that the save replacement changed no unrelated member.
+    before = {path.name: path.read_bytes() for path in saves.iterdir()}
+    requests = []
+    send("hello")
+    send("save_editor_open", source={"rootId": "local", "relativePath": "customGameData_0.json"})
+    send("save_editor_stage", entryId="custom.startingMoney", operation="set", value=456)
+    send("save_editor_apply")
+    edit = launch(root, requests, "deadcells_swift_edit")
+    assert all(row["ok"] for row in edit), edit
+    receipt = edit[-1]["result"]
+    assert receipt["verified"] and receipt["changeCount"] == 1
+    assert receipt["baselineGeneration"] != edit[1]["result"]["baselineGeneration"]
+    assert json.loads((saves / "customGameData_0.json").read_bytes()) == {"startingMoney": 456}
+    for name in ("user_0.dat", "dc_options.json"):
+        assert (saves / name).read_bytes() == before[name]
+    requests = []
+    send("hello")
+    for name in before:
+        send("save_editor_open", snapshotId=receipt["previousSnapshotId"],
+             source={"rootId": "local", "relativePath": name})
+    snapshots = launch(root, requests, "deadcells_swift_backup")
+    for name, row in zip(before, snapshots[1:], strict=True):
+        assert row["ok"] and row["result"]["target"] is None
+        assert row["result"]["sourceSHA256"] == hashlib.sha256(before[name]).hexdigest()
     for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
         for adapter in (native, oracle):
             file = adapter.game_directory / "res.pak"

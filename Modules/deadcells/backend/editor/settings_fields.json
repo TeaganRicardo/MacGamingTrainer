@@ -1,0 +1,46 @@
+{
+  "assist": [
+    {"name": "enabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "continueEnabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "gameContinue", "kind": "integer", "minimum": 0, "maximum": 6},
+    {"name": "easyParry", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "easyTrap", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "revealMap", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "trapDamage", "kind": "number", "minimum": 0.2, "maximum": 1},
+    {"name": "enemyHealth", "kind": "number", "minimum": 0.2, "maximum": 1},
+    {"name": "enemyDamage", "kind": "number", "minimum": 0.2, "maximum": 1},
+    {"name": "lockMimicSpawn", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "modeAuto", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "autoBreakDoors", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "slowerMobs", "kind": "boolean", "minimum": 0, "maximum": 1}
+  ],
+  "options": [
+    {"name": "showModsUI", "kind": "boolean", "minimum": 0, "maximum": 1}
+  ],
+  "custom": [
+    {"name": "numMaxPotions", "kind": "integer", "minimum": 0, "maximum": 20},
+    {"name": "cursedChestNumCurse", "kind": "integer", "minimum": 0, "maximum": 99},
+    {"name": "numBossCells", "kind": "integer", "minimum": 0, "maximum": 5},
+    {"name": "startingMoney", "kind": "integer", "minimum": 0, "maximum": 9999999},
+    {"name": "mutationLimit", "kind": "integer", "minimum": 0, "maximum": 20},
+    {"name": "colorless", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "legendary", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "unlimitedAmmo", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "legendariesDisabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "forgeUndergroundDisabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "perkDisabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "chargedObjectDisabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "freeObjectDisabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "affixesDisabled", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "authorizeDoublons", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "unlockFountain", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "oldShopCategories", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "curseHitOnePercent", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "hasInfection", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "randomSkin", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "randomSkinEveryLevel", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "randomHead", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "randomHeadEveryLevel", "kind": "boolean", "minimum": 0, "maximum": 1},
+    {"name": "fixedSeed", "kind": "integer", "minimum": -1, "maximum": 2147483647}
+  ]
+}
