@@ -258,7 +258,7 @@ def check_attachment(worker, root, python):
     print("PASS: owned attachment, reuse, release, EOF, mismatch, Python rollback, exit and replacement")
 
 
-def build_consumer(root, game):
+def build_consumer(root, game, *flags):
     helper = root / "owned.dylib"
     image = ",".join(map(str, uuid.UUID(game).bytes))
     command(
@@ -274,6 +274,7 @@ def build_consumer(root, game):
         "-I",
         ROOT / "Native/CommandMailbox",
         f"-DMGT_SUPPORTED_GAME_UUID_BYTES={image}",
+        *flags,
         Path(__file__).with_name("OwnedMailbox.c"),
         "-o",
         helper,
@@ -282,10 +283,12 @@ def build_consumer(root, game):
     return helper
 
 
-def build_client(root):
+def build_client(root, *, adapter=ROOT / "tests/fixtures/swift/MailboxClient.swift", sources=()):
     checkout = root / "checkout"
     module = create_project(checkout)
-    shutil.copy2(ROOT / "tests/fixtures/swift/MailboxClient.swift", module / "worker/ReferenceWorker.swift")
+    shutil.copy2(adapter, module / "worker/ReferenceWorker.swift")
+    for name in sources:
+        shutil.copy2(ROOT / "Modules/hades2/worker" / name, module / "worker" / name)
     swift = root / "swift-client"
     tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", swift)
     sign(swift)

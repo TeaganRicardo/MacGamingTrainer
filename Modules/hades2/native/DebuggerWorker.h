@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <sys/types.h>
+#include <vector>
 
 // Selected once at worker launch. An RPC may refer to this lifetime, never
 // retarget the worker by supplying a different PID.
@@ -16,13 +17,16 @@ struct DebuggerOwner {
     bool operator==(const DebuggerOwner &) const = default;
 };
 
-// Immutable launch evidence for an already resident helper. Its path and
-// expected UUID never come from the bootstrap RPC.
+// Paths and expected UUIDs come from launch evidence, not the bootstrap RPC.
+struct ResidentImage {
+    std::string path;
+    std::string uuid;
+};
+
 struct ResidentMailbox {
     std::string processIdentity;
     std::string socketPath;
-    std::string helperPath;
-    std::string helperUUID;
+    std::vector<ResidentImage> images;
 };
 
 int runDebuggerWorker(const char *architecture, const char *uuid, std::optional<DebuggerOwner> owner,

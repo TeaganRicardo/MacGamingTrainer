@@ -3,21 +3,6 @@ import Foundation
 
 typealias SelectedWorkerAdapter = Hades2Worker
 
-/// The source owns one attachment. Its replies are the same bytes that the resident returns,
-/// not new commands or opaque payloads tunneled through the Host.
-protocol Hades2ResidentSource: AnyObject {
-    var pid: Int { get }
-    var tainted: Bool { get set }
-    var resultLimit: Int { get }
-    var pageTimeout: Duration { get }
-
-    func status(acknowledgedRevision: Int?) throws -> Data
-    func catalog(generation: String) throws -> Data
-    func page(offset: Int, catalogGeneration: String?) throws -> Data
-    func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data
-    func acknowledge(_ receipt: [String: Any]?) throws
-}
-
 final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
     private var reader: Hades2SnapshotReader?
