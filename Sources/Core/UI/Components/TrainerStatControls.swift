@@ -230,7 +230,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 /// Numeric multiplier metric. Same card geometry, typography and suffix
 /// treatment as `TrainerStatMetricCard`, without the lock accessory: a
 /// multiplier carries no lock, so the header row is the label alone.
-package struct TrainerMultiplierMetricCard<Field: Hashable>: View {
+struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
     let icon: String
@@ -242,7 +242,7 @@ package struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let editable: Bool
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: String, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    init(title: String, icon: String, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -254,7 +254,7 @@ package struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self.onCommit = onCommit
     }
 
-    package var body: some View {
+    var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
             // Reserve the lock button's footprint so this card keeps the same
             // header height as its locked siblings in the same grid row.
