@@ -90,7 +90,6 @@ final class DeadCellsModel: TrainerHostModel {
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var busy: Bool { backendStatus.busy }
-    private var refreshingLiveState = false
 
     // Only the focused editor remains interactive during Refresh. Keep its
     // commit local until the reply confirms which run still owns it.
@@ -100,11 +99,13 @@ final class DeadCellsModel: TrainerHostModel {
         case multiplier(DeadCellsLocalMultiplier, Double)
         case cellsMultiplier(Int)
     }
-    private var refreshEdit: ValueEdit?
+    private typealias LiveRefresh = TrainerRefreshEdit<ValueEdit>
+    private var liveRefresh: LiveRefresh?
 
     func commitValueEdit(_ edit: ValueEdit) {
-        if canKeepLiveDraft {
-            refreshEdit = edit
+        if let liveRefresh, canKeepLiveDraft {
+            if case let .value(field, value) = edit, value == liveValue(field) { return }
+            liveRefresh.hold(edit, generation: editGeneration)
             return
         }
         switch edit {
@@ -116,7 +117,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     var canKeepLiveDraft: Bool {
-        refreshingLiveState && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
+        liveRefresh != nil && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
     }
 
     var statusTitle: TrainerTextToken {
@@ -315,18 +316,30 @@ final class DeadCellsModel: TrainerHostModel {
             .status
         }
         guard unavailableReason(request.command) == nil else { return }
-        refreshingLiveState = request.command == .liveState
-        let generation = editGeneration
-        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] success in
-            guard let self else { return }
-            self.refreshingLiveState = false
-            let edit = self.refreshEdit
-            self.refreshEdit = nil
-            guard success else { return }
-            if let edit, self.editGeneration == generation, self.liveReady, self.runtimeIssue == nil {
+        let refresh = request.command == .liveState ? LiveRefresh() : nil
+        let profile = live?.permanentRunes?.profileGeneration
+        send(request, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
+            self?.liveRefresh = refresh
+        }, reply: { [weak self] reply in
+            guard let self, let refresh, self.liveRefresh === refresh else { return }
+            // Retire the hold before committing: the multiplier must compare
+            // against the observation, not against its own pending display.
+            self.liveRefresh = nil
+            refresh.finish(reply, generation: self.editGeneration, services: self.services) { edit, result in
+                // A stale response can deliberately leave the previous ready run visible.
+                guard let observed = result["live"] as? [String: Any],
+                      observed["phase"] as? String == DeadCellsLiveObservation.Phase.ready.rawValue,
+                      observed["pid"] as? Int32 == self.live?.pid,
+                      profile == self.live?.permanentRunes?.profileGeneration,
+                      self.liveReady, self.runtimeIssue == nil, self.hostActionsEnabled,
+                      self.unavailableReason(.liveSet) == nil else { return false }
+                if case let .value(field, _) = edit, self.liveValue(field) == nil { return false }
                 self.commitValueEdit(edit)
+                return true
             }
-            self.loadOfficialItemDescriptionsIfMissing()
+        }, completion: { [weak self] success in
+            if self?.liveRefresh === refresh { self?.liveRefresh = nil }
+            if success { self?.loadOfficialItemDescriptionsIfMissing() }
         })
     }
 
@@ -586,7 +599,9 @@ final class DeadCellsModel: TrainerHostModel {
 
     func localMultiplier(_ field: DeadCellsLocalMultiplier) -> Double {
         // An edit is visible until its receipt; the observed row stays authoritative.
-        if case let .multiplier(key, value) = refreshEdit, key == field { return normalizedMultiplier(value) }
+        if case let .multiplier(key, value) = liveRefresh?.heldValue(generation: editGeneration), key == field {
+            return normalizedMultiplier(value)
+        }
         return pendingMultipliers[field]?.visible ?? (liveReady ? liveValue(field.rawValue) : desiredMultipliers[field]) ?? 1.0
     }
 
@@ -845,6 +860,7 @@ final class DeadCellsModel: TrainerHostModel {
         _ request: DeadCellsRequest,
         operation: String,
         announceSuccess: Bool = true,
+        started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
@@ -858,6 +874,7 @@ final class DeadCellsModel: TrainerHostModel {
             params: request.params,
             operation: operation,
             announceSuccess: announceSuccess,
+            started: started,
             reply: reply,
             completion: completion
         )
@@ -865,7 +882,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     /// A retired target's reply only contributes process-independent metadata.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
-        refreshEdit = nil
+        liveRefresh = nil
         applyProfileMetadata(payload)
     }
 

@@ -185,9 +185,17 @@ package final class TrainerBackendSession {
         scopedLogRequestIDs.append(requestID)
     }
 
-    func acceptsDiagnosticReply(_ reply: BackendReply) -> Bool {
+    func acceptsCurrentReply(_ reply: BackendReply) -> Bool {
         reply.targetAccepted && reply.admittedObservation == targetObservationID
     }
+
+    /// During a reply callback, busy is already false. Do not queue a live
+    /// edit behind another request that could change the just-verified owner.
+    func canCommitEdit(after reply: BackendReply) -> Bool {
+        !terminationRequested && reply.success && acceptsCurrentReply(reply)
+            && !client.hasInFlightRequest && client.queuedRequestCount == 0
+    }
+
     /// `restart()` needs the configuration recorded by a `start()` that got
     /// past script resolution; before that, a restart request is a no-op.
     var canRestart: Bool { !terminationRequested && configuration != nil }

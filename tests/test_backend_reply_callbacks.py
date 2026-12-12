@@ -164,24 +164,39 @@ struct Main {
             return outcome
         }
 
+        // Busy clears before a reply callback, even when another request
+        // already has the next slot and could supersede the refreshed owner.
+        var editAdmission: [Bool] = []
+        for _ in 0..<2 {
+            session.send("status", operation: "read", reply: { reply in
+                editAdmission.append(session.canCommitEdit(after: reply))
+            })
+        }
+        if !waitUntil(waitBudget, { editAdmission.count == 2 }) || editAdmission != [false, true] {
+            fail("a refresh offered the wrong follow-up write slot")
+        }
+        let refused = scoped("failed read", ["kind": "process", "pid": 42], [:], success: false)
+        if session.canCommitEdit(after: refused) { fail("a failed read admitted an edit") }
+
         let current = scoped("current sparse reply", ["kind": "process", "pid": 42], ["health": 81])
-        if !session.acceptsDiagnosticReply(current) || applied.last?["health"] as? Int != 81 {
+        if !session.acceptsCurrentReply(current) || applied.last?["health"] as? Int != 81 {
             fail("a verified sparse observation did not reach the current renderer/export")
         }
         let wrong = scoped("different process", ["kind": "process", "pid": 41], ["health": 10])
-        if session.acceptsDiagnosticReply(wrong) || retired.last?.0["health"] as? Int != 10 || retired.last?.1 != true {
+        if session.acceptsCurrentReply(wrong) || retired.last?.0["health"] as? Int != 10 || retired.last?.1 != true {
             fail("a prior PID was accepted")
         }
         let explicitNull = scoped("unproven process", ["kind": "process", "pid": NSNull()], ["health": 11])
-        if session.acceptsDiagnosticReply(explicitNull) || retired.last?.0["health"] as? Int != 11 {
+        if session.acceptsCurrentReply(explicitNull) || retired.last?.0["health"] as? Int != 11 {
             fail("an explicitly unknown PID inherited current process evidence")
         }
         let reset = scoped("same-PID owner reset", ["kind": "process", "pid": 42], ["health": 1], retireSamePID: true)
-        if session.acceptsDiagnosticReply(reset) || retired.last?.0["health"] as? Int != 1 {
+        if session.acceptsCurrentReply(reset) || session.canCommitEdit(after: reset)
+            || retired.last?.0["health"] as? Int != 1 {
             fail("a matching PID superseded the observation epoch")
         }
         let independent = scoped("independent profile", ["kind": "independent"], ["profile": "stored"], retireSamePID: true)
-        if applied.last?["profile"] as? String != "stored" || session.acceptsDiagnosticReply(independent) {
+        if applied.last?["profile"] as? String != "stored" || session.acceptsCurrentReply(independent) {
             fail("an independent result was lost or reused as a diagnostic")
         }
         let staleError = scoped("retired error with committed receipt", ["kind": "process", "pid": 42],

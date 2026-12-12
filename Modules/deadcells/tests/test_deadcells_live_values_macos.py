@@ -41,16 +41,6 @@ for line in sys.stdin:
             "result": {"itemDescriptions": descriptions}, "targetScope": {"kind": "independent"},
         }), flush=True)
         continue
-    fail_refresh = folder / "fail-refresh"
-    if request["command"] == "live_state" and fail_refresh.exists():
-        fail_refresh.unlink()
-        print(json.dumps({
-            "type": "result", "id": request["id"], "protocolVersion": 6,
-            "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": False,
-            "error": {"code": "live_io_error", "presentation": "deadcells.live.ioError"},
-            "targetScope": {"kind": "process", "pid": state["pid"]},
-        }), flush=True)
-        continue
     if request["command"] == "live_state" and (folder / "hold-refresh").exists():
         (folder / "refresh-started").touch()
         deadline = time.monotonic() + 6
@@ -63,6 +53,16 @@ for line in sys.stdin:
         if (folder / "swap-ammo").exists():
             state["ammunition"]["weapon1"].update(token=8, current=1)
             (folder / "swap-ammo").unlink()
+    fail_refresh = folder / "fail-refresh"
+    if request["command"] == "live_state" and fail_refresh.exists():
+        fail_refresh.unlink()
+        print(json.dumps({
+            "type": "result", "id": request["id"], "protocolVersion": 6,
+            "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": False,
+            "error": {"code": "live_io_error", "presentation": "deadcells.live.ioError"},
+            "targetScope": {"kind": "process", "pid": state["pid"]},
+        }), flush=True)
+        continue
     if request["command"] == "live_set":
         params = request["params"]
         with (folder / "writes.jsonl").open("a") as sink:
@@ -420,17 +420,21 @@ model.selectedMutationToRemove = "owned"
 model.selectedMutationToAdd = "new"
 checkMutations(true)
 
-let readGate = folder.appendingPathComponent("hold-refresh")
-try Data().write(to: readGate)
-type("123", into: field(goldLabel)!)
-model.refreshFromHost()
-wait("the worker never started the held read") {
-    model.busy && FileManager.default.fileExists(atPath: folder.appendingPathComponent("refresh-started").path)
+func holdGoldRead(_ draft: String) throws {
+    wait("Gold did not become editable") { !model.busy && field(goldLabel)?.isEnabled == true }
+    try? FileManager.default.removeItem(at: started)
+    try Data().write(to: hold)
+    type(draft, into: field(goldLabel)!)
+    model.refreshFromHost()
+    wait("the worker never started the held read") {
+        model.busy && FileManager.default.fileExists(atPath: started.path)
+    }
+    wait("a status read never disabled the other live fields") { field(currentLabel)?.isEnabled == false }
+    check(field(goldLabel)?.currentEditor()?.string == draft, "an outstanding read retired the focused editor")
 }
-wait("a status read never disabled the other live fields") { field(currentLabel)?.isEnabled == false }
-check(field(goldLabel)?.currentEditor()?.string == "123", "an outstanding read retired the focused editor")
+try holdGoldRead("123")
 model.setLiveValue("money", value: 321)
-try FileManager.default.removeItem(at: readGate)
+try FileManager.default.removeItem(at: hold)
 wait("same-run refresh did not settle") { !model.busy }
 check(field(goldLabel)?.currentEditor()?.string == "123", "refresh replaced a focused Gold draft")
 checkMutations(true)
@@ -438,6 +442,54 @@ checkMutations(true)
 finish()
 wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
 check(writes().count == writeCountAfterEdits, "cancelling Gold wrote to the worker")
+
+// Hold the read and then the write receipt separately. Neither the field
+// nor the model may promote a completed draft into an observation.
+for (value, useReturn) in [(123, false), (25, true)] {
+    let before = writes().count
+    let observed = model.liveValue("money")!
+    let original = field(goldLabel)!.stringValue
+    try FileManager.default.removeItem(at: gate)
+    try holdGoldRead(String(value))
+    if useReturn {
+        (field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    } else {
+        finish()
+    }
+    check(field(goldLabel)?.currentEditor() == nil && field(goldLabel)?.stringValue == original
+            && model.liveValue("money") == observed && writes().count == before,
+          "Gold committed or appeared applied during the held read")
+    try FileManager.default.removeItem(at: hold)
+    wait("the completed Gold edit did not follow the held read") { writes().count == before + 1 }
+    check(writes().last?["field"] as? String == "money" && writes().last?["value"] as? Int == value
+            && model.busy && model.liveValue("money") == observed && field(goldLabel)?.stringValue == original,
+          "the held edit sent the wrong value or appeared applied ahead of its receipt")
+    try Data().write(to: gate)
+    wait("the deferred Gold receipt did not settle") {
+        !model.busy && model.liveValue("money") == Double(value)
+            && field(goldLabel)?.stringValue == String(value) && field(goldLabel)?.isEnabled == true
+    }
+    check(writes().count == before + 1, "one edit dispatched multiple writes")
+}
+let afterGold = writeCountAfterEdits + 2
+for action in ["unchanged", "escape", "failed read"] {
+    try holdGoldRead(action == "unchanged" ? "25" : "777")
+    if action == "escape" {
+        (field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    } else if action == "failed read" {
+        try Data().write(to: folder.appendingPathComponent("fail-refresh"))
+    }
+    finish()
+    try FileManager.default.removeItem(at: hold)
+    wait("the cancelled or refused edit did not settle") { !model.busy && field(goldLabel)?.isEnabled == true }
+    check(writes().count == afterGold && model.liveValue("money") == 25 && field(goldLabel)?.stringValue == "25",
+          "unchanged, cancelled or unverified Gold reached the worker")
+}
+check(model.backendStatus.errorCode == "live_io_error"
+        && context.feedback.notice?.text.key == "host.input.refreshNotApplied", "missing edit refusal feedback")
+model.refreshFromHost()
+wait("recovery read did not settle") { !model.busy }
+check(writes().count == afterGold, "a later read retried the refused Gold edit")
 
 let oldProfile = model.editGeneration
 let composing = focus(field(goldLabel)!)
@@ -450,10 +502,18 @@ wait("profile replacement kept the previous Gold editor") {
         && field(goldLabel)?.stringValue == "25"
 }
 checkMutations(true)
-check(writes().count == writeCountAfterEdits, "profile replacement committed marked input")
+check(writes().count == afterGold, "profile replacement committed marked input")
+
+let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
+try holdGoldRead("456")
+finish()
+model.applyBackendPayload(["live": nextRun])
+check(model.liveValue("money") == 88, "the replacement run was not observed")
+try FileManager.default.removeItem(at: hold)
+wait("the old run did not settle") { !model.busy && field(goldLabel)?.stringValue == "25" }
+check(writes().count == afterGold, "a completed edit crossed a run change and return")
 
 type("999", into: field(goldLabel)!)
-let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
 model.applyBackendPayload(["live": nextRun])
 checkMutations(false)
 wait("a new run inherited the old Gold draft") {
@@ -462,7 +522,7 @@ wait("a new run inherited the old Gold draft") {
         && field(primaryAmmo)?.stringValue == "2" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
-check(writes().count == writeCountAfterEdits, "changing runs dispatched the abandoned Gold draft")
+check(writes().count == afterGold, "changing runs dispatched the abandoned Gold draft")
 
 // A process can start a new run without a PID change while Return is in flight.
 let oldRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("run.json")))
@@ -474,7 +534,7 @@ try commitDuringRefresh("2.7", damageLabel)
 check(field(damageLabel)?.stringValue == "2.7", "pending damage edit was not visible")
 try FileManager.default.removeItem(at: hold)
 wait("worker did not switch runs") { !model.busy && model.live?.runId == 13 }
-check(writes().count == writeCountAfterEdits && model.liveValue("damageMultiplier") == 2,
+check(writes().count == afterGold && model.liveValue("damageMultiplier") == 2,
       "the new run inherited a multiplier submitted during Refresh")
 
 func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
