@@ -38,11 +38,12 @@ home = Path.home()
 pid = 1234
 effects = {
     "lifeLock": True, "stopGameTime": True, "gameSpeed": 0.25, "movementSpeed": 1.75, "damageMultiplier": 2.5, "blueprintDropChance": 20,
-    "cellsMultiplier": 4,
+    "cellsMultiplier": 4, "equipmentDropChance": 80, "extraFoodDropChance": 50, "extraGemDropChance": 0,
 }
 cleared = {
     "lifeLock": False, "stopGameTime": False, "gameSpeed": 1, "movementSpeed": 1, "damageMultiplier": 1, "blueprintDropChance": -1,
     "invincible": False, "unlimitedJumps": False, "noMalaise": False, "cellsMultiplier": 1,
+    "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
 scroll_count = 0

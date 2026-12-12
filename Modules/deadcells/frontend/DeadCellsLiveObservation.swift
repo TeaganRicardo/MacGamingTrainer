@@ -152,7 +152,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         flag("lifeLock") == false && flag("stopGameTime") == false && value("gameSpeed") == 1
             && DeadCellsLocalMultiplier.allCases.allSatisfy { (value($0.rawValue) ?? 1) == 1 }
             && (value("cellsMultiplier") ?? 1) == 1
-            && (value("blueprintDropChance") ?? -1) == -1
+            && !hasDropOverride
             && !additionalEffects.contains { flag($0) == true }
     }
 
@@ -160,8 +160,12 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         flag("lifeLock") == true || flag("stopGameTime") == true || value("gameSpeed").map { $0 != 1 } == true
             || DeadCellsLocalMultiplier.allCases.contains { value($0.rawValue).map { $0 != 1 } == true }
             || value("cellsMultiplier").map { $0 != 1 } == true
-            || (value("blueprintDropChance") ?? -1) >= 0
+            || hasDropOverride
             || additionalEffects.contains { flag($0) == true }
+    }
+
+    private var hasDropOverride: Bool {
+        DeadCellsCheats.runSettings.contains { (value($0.id) ?? -1) >= 0 }
     }
 
     private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "freeMovement", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo"] }

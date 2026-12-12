@@ -196,10 +196,16 @@ if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
 wait("Game Speed was not acknowledged") { model.acknowledgedGameSpeed == 2.5 && !model.busy }
 if model.setGameSpeed(10.5) { fail("Game Speed outside 0.25...3 was sent") }
 
-model.setBlueprintDropChance(20)
-wait("Blueprint drop chance is staged offline") { !model.busy && model.blueprintDropChance == 20 }
-model.setBlueprintDropChance(-1)
-wait("Stock blueprint drop is restored") { !model.busy && model.blueprintDropChance == -1 }
+model.setDropChance("blueprintDropChance", 20)
+wait("Blueprint drop chance is staged offline") { !model.busy && model.dropChance("blueprintDropChance") == 20 }
+model.setDropChance("blueprintDropChance", -1)
+wait("Stock blueprint drop is restored") { !model.busy && model.dropChance("blueprintDropChance") == -1 }
+
+let lootChances = ["equipmentDropChance": 0, "extraFoodDropChance": 57, "extraGemDropChance": 100]
+for (field, percent) in lootChances { model.setDropChance(field, percent) }
+wait("Loot probabilities were not staged independently") {
+    !model.busy && lootChances.allSatisfy { model.dropChance($0.key) == $0.value }
+}
 
 // Unversioned overrides survive both startup and a second load.
 guard model.shortcutText(.decreaseGameSpeed) == legacySpeed.displayText,
@@ -233,6 +239,7 @@ wait("Disable All did not reset") {
     !model.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled
         && model.localMultiplier(.movementSpeed) == 1.0 && model.localMultiplier(.damageMultiplier) == 1.0
         && model.cellsMultiplier == 1
+        && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
         && model.acknowledgedGameSpeed == 1.0 && !model.busy
 }
 model.loadProfile("Speedrun")
@@ -241,6 +248,7 @@ wait("the profile did not restore the settings and shortcut") {
         && model.liveTogglePresentation("freeMovement") == desiredOnly
         && model.localMultiplier(.movementSpeed) == 1.75 && model.localMultiplier(.damageMultiplier) == 2.25
         && model.cellsMultiplier == 20
+        && lootChances.allSatisfy { model.dropChance($0.key) == $0.value }
         && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }

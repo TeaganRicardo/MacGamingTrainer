@@ -12,7 +12,7 @@ from core.reply_target import ScopedReply, observation_target
 from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
-from .runtime.fields import CELL_DROP_MULTIPLIER_MAX, PREFERENCE_FLAGS, PREFERENCE_MULTIPLIERS
+from .runtime.fields import CELL_DROP_MULTIPLIER_MAX, DROP_CHANCES, PREFERENCE_FLAGS, PREFERENCE_MULTIPLIERS
 from .runtime.session import LiveTargetChanged, LiveValueMismatch
 
 _PROFILE_SCHEMA_VERSION = 1
@@ -22,13 +22,13 @@ DESIRED_FIELDS = {
     'infiniteHealth': 'lifeLock',
     **dict(zip(PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIERS)),
     'cellsMultiplier': 'cellsMultiplier',
-    'blueprintDropChance': 'blueprintDropChance',
+    **{name: name for name in DROP_CHANCES},
     **{name: name for name in PREFERENCE_FLAGS if name != 'lifeLock'},
 }
 DESIRED_DEFAULTS = dict.fromkeys(DESIRED_FIELDS, False) | {
     **dict.fromkeys(PREFERENCE_MULTIPLIERS, 1.0),
     'cellsMultiplier': 1,
-    'blueprintDropChance': -1,
+    **dict.fromkeys(DROP_CHANCES, -1),
 }
 
 
@@ -38,7 +38,7 @@ def _invalid_value():
 
 def desired_value(feature, value):
     """Return the stored form of one desired setting, or raise for a bad value."""
-    if feature == 'blueprintDropChance':
+    if feature in DROP_CHANCES:
         if type(value) is not int or not -1 <= value <= 100:
             raise _invalid_value()
         return value

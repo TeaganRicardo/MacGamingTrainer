@@ -29,7 +29,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
-    BLUEPRINT_CHANCE_SHIFT, BLUEPRINT_CHANCE_MASK, CELL_DROP_BONUS_SHIFT,
+    BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, CELL_DROP_BONUS_SHIFT, DROP_CHANCES, LOOT_CHANCES,
     MAKE_LEGENDARY,
 )
 
@@ -132,7 +132,7 @@ class GameFixture:
                 self.sequence = sequence
                 outcome = detail = "-"
                 payload = packet[REQUEST_HEADER.size:]
-                identifier = "" if operation in (SET_GEAR_LEVEL, REPLACE_EQUIPMENT) else payload.decode("ascii")
+                identifier = "" if operation in (SET_GEAR_LEVEL, REPLACE_EQUIPMENT, APPLY_PREFERENCES) else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
                     if operation == DISCOVER_BLUEPRINT:
@@ -171,16 +171,20 @@ class GameFixture:
                             value_at_slot = (target >> (slot * PREFERENCE_MULTIPLIER_BITS)) & PREFERENCE_MULTIPLIER_MASK
                             self.preferences[field] = str(value_at_slot / 100)
                         self.preferences["blueprintDropChance"] = str(
-                            ((value >> BLUEPRINT_CHANCE_SHIFT) & BLUEPRINT_CHANCE_MASK) - 1
+                            ((value >> BLUEPRINT_CHANCE_SHIFT) & DROP_CHANCE_MASK) - 1
                         )
                         self.preferences["cellsMultiplier"] = str((value >> CELL_DROP_BONUS_SHIFT) + 1)
+                        loot, = struct.unpack("<i", payload)
+                        for slot, field in enumerate(LOOT_CHANCES):
+                            self.preferences[field] = str(((loot >> (7 * slot)) & 127) - 1)
                         if not self.confirm_preferences:
                             self.preferences["movementSpeed"] = "1.0"
                         outcome = "ok"
                     if operation == EDITABLE["cellsMultiplier"][0]:
                         self.preferences["cellsMultiplier"] = str(value)
-                    if operation == EDITABLE["blueprintDropChance"][0]:
-                        self.preferences["blueprintDropChance"] = str(value)
+                    for field in DROP_CHANCES:
+                        if operation == EDITABLE[field][0]:
+                            self.preferences[field] = str(value)
                     for field in ("movementSpeed", "damageMultiplier"):
                         if operation == EDITABLE[field][0]:
                             self.preferences[field] = str(value / 100)
@@ -336,7 +340,7 @@ class GameFixture:
                 }
                 observations = [
                     self.preferences[field.name] if field.name in self.preferences else
-                    "-1" if field.name == "blueprintDropChance" else
+                    "-1" if field.name in DROP_CHANCES else
                     "1" if field.name in ("movementSpeed", "damageMultiplier", "cellsMultiplier") else
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
@@ -1378,6 +1382,9 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter.dispatch("set_desired", {"feature": "movementSpeed", "value": 1.75}, None)
             adapter.dispatch("set_desired", {"feature": "damageMultiplier", "value": 2.0}, None)
             adapter.dispatch("set_desired", {"feature": "blueprintDropChance", "value": 20}, None)
+            loot = {"equipmentDropChance": 0, "extraFoodDropChance": 39, "extraGemDropChance": 100}
+            for field, value in loot.items():
+                adapter.dispatch("set_desired", {"feature": field, "value": value}, None)
             adapter.dispatch("set_desired", {"feature": "cellsMultiplier", "value": 20}, None)
             self.assertEqual(game.operations, [])
             selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"}
@@ -1389,6 +1396,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(observed["damageMultiplier"], 2.0)
             self.assertEqual(game.packed_multipliers, 25 | (175 << 9) | (200 << 18))
             self.assertEqual(observed["blueprintDropChance"], 20)
+            self.assertEqual({name: observed[name] for name in LOOT_CHANCES}, loot)
             self.assertEqual(observed["cellsMultiplier"], 20)
             self.assertEqual(observed["money"], 7)
             adapter._dispatch_live("live_state", {})
@@ -1412,27 +1420,36 @@ class DeadCellsLiveTests(unittest.TestCase):
             changed = session.change("cellsMultiplier", 4)
             self.assertEqual(game.operations[-1], (155, 4))
             self.assertEqual(live._observed_value(changed, "cellsMultiplier"), 4)
+            for op, field in enumerate(LOOT_CHANCES, 156):
+                for invalid in (True, 1.5, -2, 101):
+                    with self.assertRaises(ValueError):
+                        session.change(field, invalid)
+                changed = session.change(field, 65)
+                self.assertEqual(game.operations[-1], (op, 65))
+                self.assertEqual(live._observed_value(changed, field), 65)
             disabled = session.disable_effects()
             cleared = {row["id"]: row["value"] for row in disabled["rows"]}
             self.assertIs(cleared["freeMovement"], False)
             self.assertEqual(cleared["movementSpeed"], 1.0)
             self.assertEqual(cleared["damageMultiplier"], 1.0)
             self.assertEqual(cleared["cellsMultiplier"], 1)
+            self.assertTrue(all(cleared[name] == -1 for name in DROP_CHANCES))
 
     def test_blueprint_and_cell_preference_bits_are_independent_for_all_legal_values(self):
         fields = {field: True for field in PREFERENCE_FLAGS}
-        fields.update(gameSpeed=0.25, movementSpeed=3.0, damageMultiplier=1.75)
+        fields.update(gameSpeed=0.25, movementSpeed=3.0, damageMultiplier=1.75,
+                      equipmentDropChance=0, extraFoodDropChance=59, extraGemDropChance=100)
         session = live.DeadCellsLiveSession(None, Path("."))
         pin = (1 << len(PREFERENCE_FLAGS)) - 1
 
         def apply(operation, mask, payload, sliders):
             self.assertEqual(operation, APPLY_PREFERENCES)
-            self.assertEqual(payload, b"")
+            self.assertEqual(payload, struct.pack("<i", 1 | 60 << 7 | 101 << 14))
             self.assertEqual(mask & pin, pin)
             self.assertEqual(sliders, 25 | (300 << PREFERENCE_MULTIPLIER_BITS) | (175 << (2 * PREFERENCE_MULTIPLIER_BITS)))
             self.assertLess(mask, 2 ** 31)
             options = fields | {
-                "blueprintDropChance": ((mask >> BLUEPRINT_CHANCE_SHIFT) & BLUEPRINT_CHANCE_MASK) - 1,
+                "blueprintDropChance": ((mask >> BLUEPRINT_CHANCE_SHIFT) & DROP_CHANCE_MASK) - 1,
                 "cellsMultiplier": (mask >> CELL_DROP_BONUS_SHIFT) + 1,
             }
             return {"rows": [{"id": name, "value": value} for name, value in options.items()]}, "-"
