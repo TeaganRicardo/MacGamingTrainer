@@ -1,0 +1,198 @@
+"""Python snapshots → Swift Host/worker editor → Python reopen, with a synthetic hot install fault."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from unittest.mock import patch
+
+MGT_PLATFORM = "macos"
+ROOT = Path(__file__).resolve().parents[3]
+MODULE = ROOT / "Modules/hades2"
+FIXTURES = MODULE / "tests/fixtures"
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests"), str(FIXTURES)]
+import build_swift_worker
+from build_inputs import runtime_source_files
+from core.module_manifest import SaveManagementSpec, SaveRootSpec
+from core.save_service import CoreSaveService
+from core.save_resolution import SaveProviderContext
+from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
+from games.hades2.save_provider import Hades2SaveProvider
+from games.hades2.save_workspace import Hades2SaveWorkspace
+from hades2_save import document
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+
+HOST = r"""
+typealias Object = [String: Any]
+let args = CommandLine.arguments
+let root = URL(fileURLWithPath: args[2]).deletingLastPathComponent()
+let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [])
+var replies = [String: Object]()
+var exited = false
+try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
+    onMessage: { replies[$0["id"] as! String] = $0 }, onProtocolError: { fatalError($0) },
+    onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
+let deadline = Date().addingTimeInterval(30)
+@MainActor @discardableResult func request(_ id: String, _ command: String, _ doc: Object = [:],
+        _ params: Object = [:], failure: Bool = false) -> Object {
+    var input = params
+    for key in ["workspaceId", "baselineGeneration"] { input[key] = doc[key] }
+    process.send(["id": id, "command": command, "params": input]) { error in precondition(error == nil) }
+    while replies[id] == nil && !exited && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    }
+    guard let answer = replies[id], answer["ok"] as? Bool == !failure else {
+        fatalError("Invalid response for \(id): \(String(describing: replies[id]))")
+    }
+    if !failure { precondition((answer["targetScope"] as? [String: String]) == ["kind": "independent"]) }
+    return answer[failure ? "error" : "result"] as! Object
+}
+func key(_ number: Int) -> [String: String] { ["rootId": "main", "relativePath": "Profile\(number).sav"] }
+func set(_ name: String, _ value: Any) -> Object {
+    ["entryId": "playerStat:" + name, "operation": "set", "value": value, "language": "en"]
+}
+let snapshot: Object = ["snapshotId": args[3]]
+request("inventory", "save_editor_inventory")
+request("null-source", "save_editor_open", [:], ["source": NSNull()], failure: true)
+request("null-snapshot", "save_editor_open", [:], ["snapshotId": NSNull()], failure: true)
+request("managed", "save_editor_inventory", [:], snapshot)
+let a = request("a", "save_editor_open", [:], snapshot)
+let b = request("b", "save_editor_open", [:], ["source": key(1)])
+let bad = request("bad", "save_editor_open", [:], ["source": key(4)])
+request("duplicates", "save_editor_query", bad, ["domain": "playerStats", "language": "en"])
+request("ambiguous", "save_editor_stage", bad, set("GameplayTime", 777), failure: true)
+request("sibling", "save_editor_stage", bad, set("TotalTime", 123))
+request("cancel", "save_editor_cancel", bad)
+request("query", "save_editor_query", a, ["domain": "playerStats", "search": "", "path": [],
+    "scope": "all", "offset": 0, "limit": 50, "language": "en", "stateFilter": "all"])
+request("entities", "save_editor_query", a, ["domain": "entities", "scope": "records",
+    "search": "Gameplay Time", "language": "zh-CN"])
+request("bad-path", "save_editor_query", a, ["domain": "entities", "path": "not-a-path"], failure: true)
+request("bad-target", "save_editor_target", a, ["target": key(1), "source": key(3)], failure: true)
+request("target", "save_editor_target", a, ["target": key(3)])
+request("noop", "save_editor_stage", a, set("GameplayTime", 100))
+request("first", "save_editor_stage", a, set("GameplayTime", 20.125))
+request("second", "save_editor_stage", b, set("TotalTime", 99))
+request("bad-bool", "save_editor_stage", a, set("TotalTime", false), failure: true)
+request("bad-fraction", "save_editor_stage", a, set("TotalRequiredEnemyKills", 1.25), failure: true)
+request("bad-int", "save_editor_stage", a, set("TotalRequiredEnemyKills", 9007199254740992), failure: true)
+request("bad-negative", "save_editor_stage", a, set("TotalTime", -1), failure: true)
+request("third", "save_editor_stage", a, set("TotalRequiredEnemyKills", 9007199254740991))
+request("review", "save_editor_review", a, ["language": "en"])
+request("unstage", "save_editor_unstage", a, ["entryId": "playerStat:TotalRequiredEnemyKills"])
+request("restage", "save_editor_stage", a, set("TotalRequiredEnemyKills", 12))
+let target = root.appendingPathComponent("saves/Profile3.sav")
+let newer = try Data(contentsOf: root.appendingPathComponent("newer.sav"))
+try newer.write(to: target, options: .atomic)
+request("interrupted", "save_editor_apply", a, ["allowRunning": true], failure: true)
+let afterRollback = try Data(contentsOf: target)
+precondition(afterRollback == newer)
+request("preserved", "save_editor_review", a, ["language": "en"])
+let result = request("apply", "save_editor_apply", a, ["allowRunning": true,
+    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown"]])
+try Data(contentsOf: target).write(to: root.appendingPathComponent("installed.sav"))
+request("stale", "save_editor_query", a, ["domain": "playerStats"], failure: true)
+request("stale-apply", "save_editor_apply", a, [:], failure: true)
+request("clean", "save_editor_review", result, ["language": "en"])
+request("peer", "save_editor_review", b, ["language": "en"])
+request("peer-untargeted", "save_editor_apply", b, [:], failure: true)
+request("close", "save_editor_close", b)
+request("expired", "save_editor_review", b, [:], failure: true)
+request("restore", "core.save.restore", [:], snapshot)
+process.stop()
+while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+precondition(exited)
+try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("answers.json"))
+"""
+
+
+def build(root):
+    def files(checkout, directory):
+        for path in runtime_source_files(checkout, directory):
+            yield FIXTURES / "Hades2SaveEntry.swift" if path.name == "Hades2WorkerEntry.swift" else path
+
+    with patch.object(build_swift_worker, "runtime_source_files", files):
+        build_swift_worker.build_worker("hades2", root / "worker", optimize=False)
+    main = root / "main.swift"
+    main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
+    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    manifest = json.loads((MODULE / "module.json").read_bytes())
+    manifest["saveManagement"]["roots"][0]["path"] = "~/saves"
+    (root / "module.json").write_text(json.dumps(manifest))
+
+
+def exercise(root):
+    saves = root / "saves"
+    saves.mkdir()
+    game = root / "Fixture.app"
+    for number in range(1, 4):
+        (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
+    duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
+    fields = list(duplicate.lua_state["GameState"].entries()) + [("GameplayTime", 55.5)]
+    duplicate.lua_state["GameState"] = LuaTable(0, len(fields), fields)
+    (saves / "Profile4.sav").write_bytes(duplicate.to_bytes())
+    (saves / "Profile5.sav").write_bytes(b"corrupt but a replaceable target")
+    (saves / "Profile4.v.sav").write_bytes(b"marker")
+    (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
+    (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile2")
+    (root / "newer.sav").write_bytes(document(900, "newer"))
+    initial = {file.name: file.read_bytes() for file in saves.iterdir()}
+    spec = SaveManagementSpec((SaveRootSpec("main", str(saves), ("Profile*.sav", "activeProfile", "saveinfo")),),
+                              "games.hades2.save_provider:Hades2SaveProvider", True, "hotPreferred", True)
+    data = root / "Library/Application Support/MacGamingTrainer"
+    service = CoreSaveService("hades2", spec, data, lambda: True,
+        provider_loader=lambda _: Hades2SaveProvider(SaveProviderContext(MODULE, game_path=game)))
+    snapshot = service.backup()["id"]
+    (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile1")
+    (saves / "Profile2.sav").write_bytes(document(200, "after-backup"))
+    expected = Hades2SaveWorkspace.open(service, snapshot_id=snapshot, game_path=game)
+    live_inventory = Hades2SaveWorkspace.inventory(service)
+    managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
+    watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],
+        env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
+        journey="hades2.worker.save", provisional=True, text=True, capture_output=True)
+    assert watch.returncode == 0, watch.stderr[:3000]
+    replies = json.loads((root / "answers.json").read_bytes())
+    answers = {k: v["result"] if v["ok"] else v["error"] for k, v in replies.items()}
+    assert answers["inventory"] == live_inventory and answers["managed"] == managed_inventory
+    for key in ("source", "target", "profile", "relativePath", "sourceSHA256"):
+        assert answers["a"][key] == expected.summary()[key]
+    assert answers["b"]["target"] is None and answers["noop"]["actions"] == []
+    assert answers["target"]["target"]["relativePath"] == "Profile3.sav"
+    assert answers["query"]["items"] == expected.query(domain="playerStats", language="en")["items"]
+    assert answers["entities"]["entities"] == expected.query(domain="entities", scope="records",
+        search="Gameplay Time", language="zh-CN")["entities"]
+    assert answers["duplicates"]["items"][0]["ownerState"] == "ambiguous"
+    assert answers["cancel"]["count"] == 0
+    expected.stage("playerStat:GameplayTime", "set", 20.125)
+    expected.stage("playerStat:TotalRequiredEnemyKills", "set", 9007199254740991)
+    assert answers["review"]["actions"] == expected.review()["actions"]
+    expected.stage("playerStat:TotalRequiredEnemyKills", "set", 12)
+    assert answers["preserved"]["actions"] == expected.review()["actions"]
+    assert answers["interrupted"]["code"] == "restore_failed"
+    assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
+    result = answers["apply"]
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 2
+    assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
+    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime"]
+    previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
+    assert (previous["root"] / "files/main/Profile3.sav").read_bytes() == (root / "newer.sav").read_bytes()
+    actual = Hades2SaveDocument.load(root / "installed.sav")
+    original = Hades2SaveDocument.from_bytes(initial["Profile2.sav"])
+    original.lua_state["GameState"]["GameplayTime"] = 20.125
+    original.lua_state["GameState"]["TotalRequiredEnemyKills"] = 12
+    assert actual.header == original.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(original.lua_values)
+    assert answers["restore"]["operation"]["restored"] and answers["restore"]["operation"]["hot"]
+    assert {file.name: file.read_bytes() for file in saves.iterdir()} == initial
+    assert all(row["valid"] for row in service.list_state()["snapshots"])
+    print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mgt-h2-editor-") as directory:
+        base = Path(directory).resolve()
+        build(base)
+        exercise(base)

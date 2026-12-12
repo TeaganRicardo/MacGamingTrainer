@@ -1,0 +1,200 @@
+import Compression
+import Foundation
+import zlib
+
+// SGB1 / raw LZ4 / luabins format credit: see backend/SAVE_FORMAT_NOTICE.md.
+private func invalidDocument(_ reason: String) -> SaveFailure {
+    SaveFailure("invalid_request", "hades2.saveEditor.error.operationFailed", reason)
+}
+
+private extension Data {
+    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
+        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
+    }
+}
+
+private struct LuaReader {
+    let data: Data
+    var position = 0
+    var remaining: Int { data.count - position }
+
+    mutating func read<T: FixedWidthInteger>() throws -> T {
+        let width = MemoryLayout<T>.size
+        guard width <= remaining else { throw invalidDocument("Truncated luabins value.") }
+        defer { position += width }
+        return data.withUnsafeBytes { T(littleEndian: $0.loadUnaligned(fromByteOffset: position, as: T.self)) }
+    }
+
+    mutating func value(depth: Int) throws -> LuaValue {
+        guard depth <= 128 else { throw invalidDocument("Luabins nesting exceeds 128.") }
+        switch try read() as UInt8 {
+        case UInt8(ascii: "-"): return .null
+        case UInt8(ascii: "0"): return .boolean(false)
+        case UInt8(ascii: "1"): return .boolean(true)
+        case UInt8(ascii: "N"): return .number(bits: try read())
+        case UInt8(ascii: "S"):
+            let length = Int(try read() as Int32)
+            guard (0...remaining).contains(length) else { throw invalidDocument("Invalid luabins string length.") }
+            defer { position += length }
+            return .string(data[position..<(position + length)])
+        case UInt8(ascii: "T"):
+            let array = Int(try read() as Int32), hash = Int(try read() as Int32)
+            guard array >= 0, hash >= 0, array + hash <= remaining / 2 else {
+                throw invalidDocument("Invalid luabins table count.")
+            }
+            var entries = [LuaValue.Entry]()
+            for _ in 0..<(array + hash) {
+                let key = try value(depth: depth + 1)
+                switch key {
+                case .null, .table: throw invalidDocument("Invalid luabins key.")
+                case .number(let bits) where Double(bitPattern: bits).isNaN: throw invalidDocument("NaN key.")
+                default: break
+                }
+                entries.append((key, try value(depth: depth + 1)))
+            }
+            return .table(array: array, entries: entries)
+        default: throw invalidDocument("Unknown luabins type.")
+        }
+    }
+}
+
+/// These are ordered physical entries, not a Swift dictionary. Neither Lua strings
+/// nor number payloads are normalized; duplicates remain distinct on disk.
+private enum LuaValue {
+    typealias Entry = (key: LuaValue, value: LuaValue)
+    case null, boolean(Bool), number(bits: UInt64), string(Data)
+    case table(array: Int, entries: [Entry])
+
+    func append(to data: inout Data) {
+        switch self {
+        case .null: data.append(UInt8(ascii: "-"))
+        case .boolean(let value): data.append(value ? UInt8(ascii: "1") : UInt8(ascii: "0"))
+        case .number(let bits):
+            data.append(UInt8(ascii: "N"))
+            data.appendLE(bits)
+        case .string(let bytes):
+            data.append(UInt8(ascii: "S"))
+            data.appendLE(Int32(bytes.count))
+            data.append(bytes)
+        case .table(let array, let entries):
+            data.append(UInt8(ascii: "T"))
+            data.appendLE(Int32(array))
+            data.appendLE(Int32(entries.count - array))
+            for (key, value) in entries {
+                key.append(to: &data)
+                value.append(to: &data)
+            }
+        }
+    }
+
+    typealias Lookup = Hades2SaveDocument.Lookup
+
+    private func index(_ key: String, in entries: [Entry]) throws -> Int? {
+        var found: Int?
+        for (i, entry) in entries.enumerated() {
+            guard case .string(let bytes) = entry.key, bytes.elementsEqual(key.utf8) else { continue }
+            guard found == nil else { throw Lookup.ambiguous }
+            found = i
+        }
+        return found
+    }
+
+    func number(_ path: ArraySlice<String>) throws -> Double? {
+        guard let key = path.first else {
+            guard case .number(let bits) = self else { throw Lookup.unsupported }
+            return Double(bitPattern: bits)
+        }
+        guard case .table(_, let entries) = self else { throw Lookup.unsupported }
+        guard let i = try index(key, in: entries) else {
+            guard path.count == 1 else { throw Lookup.unsupported }
+            return nil
+        }
+        return try entries[i].value.number(path.dropFirst())
+    }
+
+    mutating func setNumber(_ number: Double, path: ArraySlice<String>) throws {
+        guard let key = path.first else {
+            guard case .number = self else { throw Lookup.unsupported }
+            self = .number(bits: number.bitPattern)
+            return
+        }
+        guard case .table(let array, var entries) = self else { throw Lookup.unsupported }
+        if let i = try index(key, in: entries) {
+            try entries[i].value.setNumber(number, path: path.dropFirst())
+        } else {
+            guard path.count == 1 else { throw Lookup.unsupported }
+            entries.append((.string(Data(key.utf8)), .number(bits: number.bitPattern)))
+        }
+        self = .table(array: array, entries: entries)
+    }
+}
+
+struct Hades2SaveDocument {
+    enum Lookup: Error { case ambiguous, unsupported }
+
+    private static let luaLimit = 3_129_344 * 2
+    private let original: Data
+    private let payloadOffset: Int
+    private let originalLua: Data
+    private var values: [LuaValue]
+
+    init(_ bytes: Data) throws {
+        let header: Hades2SaveHeader
+        do { header = try Hades2SaveHeader(bytes) }
+        catch { throw invalidDocument("Invalid Hades II header: \(error).") }
+        let offset = header.payloadOffset
+        guard bytes.count - offset > 4 else { throw invalidDocument("Missing compressed luabins.") }
+        let length = bytes.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))) }
+        guard length == bytes.count - offset - 4 else { throw invalidDocument("Incorrect compressed length.") }
+        original = bytes
+        payloadOffset = offset
+        originalLua = try Self.transform(bytes.dropFirst(offset + 4), encode: false)
+        var reader = LuaReader(data: originalLua)
+        let count = Int(try reader.read() as UInt8)
+        values = try (0..<count).map { _ in try reader.value(depth: 0) }
+        guard case .table? = values.first, reader.remaining == 0 else {
+            throw invalidDocument("Expected a Hades II root and no trailing bytes.")
+        }
+    }
+
+    func number(path: [String]) throws -> Double? { try values[0].number(path[...]) }
+
+    mutating func setNumber(_ number: Double, path: [String]) throws {
+        try values[0].setNumber(number, path: path[...])
+    }
+
+    func encoded() throws -> Data {
+        var lua = Data([UInt8(values.count)])
+        for value in values { value.append(to: &lua) }
+        if lua == originalLua { return original }
+        guard lua.count <= Self.luaLimit else { throw invalidDocument("Luabins size exceeded.") }
+        let block = try Self.transform(lua, encode: true)
+        // Header bytes are opaque to these semantic edits, including optional 0x12 cosmetics.
+        var result = Data(original.prefix(payloadOffset))
+        result.appendLE(UInt32(block.count))
+        result.append(block)
+        guard result.count <= 64 * 1024 * 1024 else { throw invalidDocument("Save size exceeded.") }
+        let sum = result.dropFirst(8).withUnsafeBytes {
+            UInt32(adler32(1, $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count)))
+        }
+        withUnsafeBytes(of: sum.littleEndian) { result.replaceSubrange(4..<8, with: $0) }
+        return result
+    }
+
+    private static func transform(_ source: Data, encode: Bool) throws -> Data {
+        // A full decode buffer can mean truncation. Allow exactly the Python codec's
+        // limit and reserve one more byte to distinguish an oversized save.
+        let capacity = encode ? source.count + source.count / 255 + 16 : luaLimit + 1
+        var output = Data(count: capacity)
+        let operation = encode ? compression_encode_buffer : compression_decode_buffer
+        let length = output.withUnsafeMutableBytes { destination in
+            source.withUnsafeBytes { input in
+                operation(destination.bindMemory(to: UInt8.self).baseAddress!, capacity,
+                          input.bindMemory(to: UInt8.self).baseAddress!, input.count, nil, COMPRESSION_LZ4_RAW)
+            }
+        }
+        guard length > 0, encode || length < capacity else { throw invalidDocument("Invalid or oversized LZ4.") }
+        output.count = length
+        return output
+    }
+}
