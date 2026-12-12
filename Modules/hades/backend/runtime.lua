@@ -1743,7 +1743,10 @@ world = (function()
     ["npc:Sisyphus"] = { kind = "character", sourceId = "Sisyphus", nativeEncounter = "Story_Sisyphus_01", rooms = { A_Story01 = true } },
     ["npc:Eurydice"] = { kind = "character", sourceId = "Eurydice", nativeEncounter = "Story_Eurydice_01", rooms = { B_Story01 = true } },
     ["npc:Patroclus"] = { kind = "character", sourceId = "Patroclus", nativeEncounter = "Story_Patroclus_01", rooms = { C_Story01 = true } },
-    ["npc:Thanatos"] = { kind = "character", sourceId = "Thanatos", encounterSet = "ThanatosEncounters" },
+    ["npc:Thanatos"] = {
+      kind = "character", sourceId = "Thanatos", encounterSet = "ThanatosEncounters",
+      encounters = { ThanatosElysiumIntro = true },
+    },
     ["shop:Charon"] = { kind = "shop", sourceId = "Charon", rooms = {
       A_Shop01 = true, B_Shop01 = true, C_Shop01 = true,
       A_PreBoss01 = true, B_PreBoss01 = true, C_PreBoss01 = true, D_Hub = true,
@@ -1805,12 +1808,11 @@ world = (function()
   local function ordinaryDoor(door)
     return door.Room and door.ReadyToUse and door.Name ~= "SecretDoor" and door.Name ~= "ShrinePointDoor"
   end
-  -- A run-scoped occurrence survives a normal room transition, but only a
-  -- live room or a room being built by native CreateRoom may select it.
-  -- Stale retained Room tables must never consume a future occurrence.
+  -- Stale retained Room tables must never select a future occurrence.
   local function liveEncounterRoom(run, room)
     if run ~= CurrentRun or type(room) ~= "table" then return false end
     if room == currentRoom() then return true end
+    if occurrenceRequest and occurrenceRequest.departureRoom == room then return true end
     local generation = occurrenceGeneration
     if generation and generation.run == run and generation.hero == hero()
         and generation.sourceRoom ~= nil and generation.sourceRoom == currentRoom()
@@ -2895,8 +2897,15 @@ world = (function()
         local target = request and request.target
         local token = request and request.leaseToken
         local definition = target and occurrenceTargets[target]
-        local result = table.pack(original(run, door, ...))
-        if run == CurrentRun and token and occurrenceRoomMatches(definition, door.Room) then
+        -- LeaveRoom retires OfferedExitDoors before ChooseEncounter and
+        -- updates CurrentRoom afterwards. Bind only this exact destination.
+        local destination = door.Room
+        if request and run == CurrentRun then request.departureRoom = destination end
+        local result = table.pack(pcall(original, run, door, ...))
+        if request then request.departureRoom = nil end
+        if not result[1] then error(result[2], 0) end
+        if run == CurrentRun and token and run.CurrentRoom == destination
+            and occurrenceRoomMatches(definition, destination) then
           consumeOccurrence(target, token)
         end
         if occurrencePendingRoom and occurrencePendingRoom.sourceRoom == source then
@@ -2905,7 +2914,7 @@ world = (function()
         for room, selected in pairs(occurrenceSelectedRooms) do
           if selected.sourceRoom == source then occurrenceSelectedRooms[room] = nil end
         end
-        return table.unpack(result, 1, result.n)
+        return table.unpack(result, 2, result.n)
       end
     end)
   end

@@ -10719,8 +10719,8 @@ if __MacGamingTrainerV1 == nil then
         N_Shop01 = true, O_Shop01 = true, P_Shop01 = true,
       },
       naturalRooms = {
-        F_PreBoss01 = true, G_PreBoss01 = true, H_PreBoss01 = true,
-        N_PreBoss01 = true, O_PreBoss01 = true, P_PreBoss01 = true,
+        F_PreBoss01 = true, G_PreBoss01 = true, H_PreBoss01 = true, I_PreBoss01 = true,
+        N_PreBoss01 = true, O_PreBoss01 = true, P_PreBoss01 = true, Q_PreBoss01 = true,
       },
       encounters = { BridgeShop = true }, bridge = "BridgeShop", admission = { BridgeShop = true },
     },
@@ -11017,26 +11017,22 @@ if __MacGamingTrainerV1 == nil then
     if owns("StartRoom") then return end
     requireFunctions("native world room admission", { "StartRoom" })
     installHook("StartRoom", function(original, run, room, ...)
-      local target, token = M.nextOccurrenceTarget, M.nextOccurrenceToken
-      -- Capture reversible claims before StartRoom changes CurrentRun.CurrentRoom.
-      local roomClaim = run == CurrentRun and M.occurrenceRouting.claim() or nil
-      local encounterClaim = run == CurrentRun and M.occurrenceRouting.liveEncounterClaim() or nil
-      local result = table.pack(original(run, room, ...))
-      if run == CurrentRun and token ~= nil and M.nextOccurrenceTarget == target
-          and M.nextOccurrenceToken == token
-          and M.occurrenceRouting.admitted(occurrenceTargets[target], room) then
-        consumeNextOccurrence(target, token)
-      else
-        -- Taking another native exit abandons this source-room opportunity but
-        -- keeps the run-scoped request available in the destination.
-        if roomClaim and roomClaim.room ~= room then M.occurrenceRouting.roomClaim = nil end
-        if encounterClaim and encounterClaim.room ~= room then M.occurrenceRouting.encounterClaim = nil end
-        if run == CurrentRun and token ~= nil and M.nextOccurrenceToken == token
-            and ((roomClaim and roomClaim.room ~= room) or (encounterClaim and encounterClaim.room ~= room)) then
-          M.occurrenceRouting.report("waiting", room)
+      -- RoomLogic has already assigned CurrentRoom. StartRoom itself can
+      -- yield through presentation and the encounter, even past the next Apply.
+      local routing = M.occurrenceRouting
+      if run == CurrentRun and run.CurrentRoom == room and routing.liveOwner() then
+        if routing.admitted(occurrenceDefinition(), room) then
+          consumeNextOccurrence(M.nextOccurrenceTarget, M.nextOccurrenceToken)
+        else
+          -- Taking another exit abandons the offer, not the run-scoped request.
+          local leftRoom = routing.roomClaim and routing.roomClaim.room ~= room
+          local leftEncounter = routing.encounterClaim and routing.encounterClaim.room ~= room
+          if leftRoom then routing.roomClaim = nil end
+          if leftEncounter then routing.encounterClaim = nil end
+          if leftRoom or leftEncounter then routing.report("waiting", room) end
         end
       end
-      return table.unpack(result, 1, result.n)
+      return original(run, room, ...)
     end)
   end
 

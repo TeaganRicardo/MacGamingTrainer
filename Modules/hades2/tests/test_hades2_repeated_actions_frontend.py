@@ -157,9 +157,13 @@ for line in sys.stdin:
             "sellTraits": True,
             "worldActions": world_mode != "no_world_cap",
         },
-        "occurrenceTargets": [{"id": "charon", "kind": "shop", "sourceId": "charon"}],
+        "occurrenceTargets": [{"id": "shop:Charon", "kind": "shop", "sourceId": "Charon"}],
         "worldActions": {"exits": exits_payload},
     }
+    if request["command"] == "apply_world_occurrence":
+        observed["worldActions"]["occurrence"] = {
+            "target": request["params"]["target"], "leaseToken": request["id"],
+        }
     success = True
     if request["command"] == "open_special_choice":
         modal_request = request["id"]
@@ -560,6 +564,22 @@ struct Main {
               "backend cancellation observation did not release the pressed state")
         check(model.canSelectWorldExitTarget,
               "native cancellation did not restore target-picker selection")
+
+        // A room can admit the target after the last status. Returning to
+        // the trainer must retire the old Cancel action without a manual refresh.
+        check(model.toggleNextOccurrence(), "occurrence Apply was not submitted")
+        waitForIdle(model, logURL: logURL, phase: "arm occurrence")
+        check(model.status == "ready" && model.activeWorldOccurrenceTarget == "shop:Charon",
+              "Apply did not arm the occurrence in a ready game")
+        let beforeRefocus = loggedCommands(at: logURL).count
+        model.hostDidBecomeActive()
+        waitForIdle(model, logURL: logURL, phase: "return after occurrence")
+        check(model.activeWorldOccurrenceTarget == nil && model.canSelectWorldOccurrenceTarget,
+              "returning after native occurrence left the Cancel action armed")
+        model.hostDidBecomeActive()
+        waitForIdle(model, logURL: logURL, phase: "return after settlement")
+        check(loggedCommands(at: logURL).dropFirst(beforeRefocus).map { $0["command"] as? String } == ["status"],
+              "returning after settlement polled or replayed the occurrence")
 
         // Issue #720 model/eligibility regressions: multi-door repair without
         // stale cross-door target carryover, mid-flight target preservation
