@@ -1,0 +1,131 @@
+import Foundation
+
+private extension HadesLuaValue {
+    /// A missing balance is zero. A non-table owner or duplicate key has
+    /// no unique semantic owner and remains a physical Advanced edit.
+    func child(_ key: Data, missing: Self) -> Self? {
+        guard case .table(_, let entries) = self else { return nil }
+        var value: Self?
+        for (name, item) in entries {
+            guard case .string(let raw) = name, raw == key else { continue }
+            guard value == nil else { return nil }
+            value = item
+        }
+        return value ?? missing
+    }
+
+    /// Follow only the catalog path validated by the row lookup. Append to
+    /// the hash part without normalizing duplicate or non-string siblings.
+    mutating func setBalance(_ bits: UInt64, at path: ArraySlice<Data>) throws {
+        guard let key = path.first else { self = .number(bits: bits); return }
+        guard case .table(let arrayCount, var entries) = self else {
+            throw SaveFailure.value("Resource owner is not a table.")
+        }
+        let match = entries.firstIndex { entry in
+            if case .string(let raw) = entry.key { return raw == key }
+            return false
+        }
+        if match == nil { entries.append((.string(key), .table(arrayCount: 0, entries: []))) }
+        try entries[match ?? entries.count - 1].value.setBalance(bits, at: path.dropFirst())
+        self = .table(arrayCount: arrayCount, entries: entries)
+    }
+}
+
+/// Hades semantic inventory only. Physical Lua IDs, nested browsing and
+/// projected header edits require the game's full edit planner.
+struct HadesSaveResources: SaveEditorCodec {
+    let catalog: [HadesCatalog.Row]
+    private static let owner = [Data("GameState".utf8), Data("Resources".utf8)]
+    private static let maximum = 9_007_199_254_740_991
+
+    func sources(_ files: [SaveFile]) -> [SaveObject] { HadesSaveProvider.editorFiles(files) }
+    // HadesWorker resolves the active marker against the verified snapshot.
+    func defaultSource(_ files: [SaveFile]) -> SaveKey? { nil }
+    func decode(_ bytes: Data) throws -> HadesSaveDocument { try .init(decoding: bytes) }
+    func encode(_ document: HadesSaveDocument) throws -> Data { try document.encoded() }
+    func domains(_ document: HadesSaveDocument, language: String) -> [SaveObject] { [["id": "resources"]] }
+
+    private static func metadata(_ name: String, _ language: String) -> SaveObject {
+        let zh = language == "zh-CN"
+        return ["owner": name, "group": zh ? "资源库存" : "Resource balances",
+                "operations": ["set"], "hasChildren": false,
+                "warning": zh ? "直接设置库存；累计获得、消耗和赠礼事件保持为独立记录。"
+                              : "Sets the balance directly. Lifetime gains, spending and gift events are separate records."]
+    }
+
+    func rows(_ document: HadesSaveDocument, language: String) throws -> [SaveObject] {
+        var owner = document.values[0]
+        for key in Self.owner {
+            guard let child = owner.child(key, missing: .table(arrayCount: 0, entries: [])) else { return [] }
+            owner = child
+        }
+        return try catalog.compactMap { item in
+            guard let key = item["id"] as? String, let names = item["names"] as? [String: String],
+                  let name = names[language], let english = names["en"] else { throw CocoaError(.fileReadCorruptFile) }
+            guard case .number(let bits) = owner.child(Data(key.utf8), missing: .number(bits: 0)) else { return nil }
+            let amount = Double(bitPattern: bits)
+            guard amount.isFinite, amount >= 0, amount.rounded() == amount else { return nil }
+            let id = "resource:" + key
+            var display = String(amount)
+            if display.hasSuffix(".0") { display.removeLast(2) }
+            var typed: SaveObject = ["luaType": "number", "value": amount]
+            if amount == 0 && amount.sign == .minus {
+                typed = ["luaType": "number", "encoding": "ieee754", "value": "0000000000000080"]
+                display = "IEEE754:0000000000000080"
+            }
+            var result: SaveObject = ["id": id, "domain": "resources", "name": name, "englishName": english,
+                                      "ownerId": id, "groupId": id, "valueType": "number", "displayValue": display,
+                                      "value": typed, "editable": true,
+                                      "constraints": ["min": 0, "max": Self.maximum, "integer": true] as SaveObject]
+            result.merge(Self.metadata(name, language)) { _, field in field }
+            return result
+        }
+    }
+
+    func edit(_ draft: inout HadesSaveDocument, entryID: String, operation: String, value: Any?) throws {
+        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
+                                  "Expected a Lua number or its eight IEEE-754 bytes.")
+        guard let typed = value as? SaveObject, typed["luaType"] as? String == "number" else { throw invalid }
+        let amount: Double
+        if typed["encoding"] as? String == "ieee754" {
+            guard let hex = typed["value"] as? String, hex.utf8.count == 16,
+                  hex.allSatisfy(\.isHexDigit), let bits = UInt64(hex, radix: 16) else { throw invalid }
+            amount = Double(bitPattern: bits.byteSwapped)
+        } else {
+            guard typed["encoding"] == nil || typed["encoding"] is NSNull, saveBool(typed["value"]) == nil,
+                  let number = typed["value"] as? NSNumber else { throw invalid }
+            amount = number.doubleValue
+        }
+        guard (0...Double(Self.maximum)).contains(amount), amount.rounded() == amount else {
+            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
+                              "Resource balance requires an exactly representable nonnegative integer.")
+        }
+        let key = Data(entryID.dropFirst("resource:".count).utf8)
+        try draft.values[0].setBalance(amount.bitPattern, at: (Self.owner + [key])[...])
+    }
+
+    /// The Hades Host decodes Lua-typed drafts and plain domain IDs.
+    static func hostReply(_ reply: SaveObject, language: String) -> SaveObject {
+        func row(_ input: SaveObject) -> SaveObject {
+            var result = input
+            result.removeValue(forKey: "domain")
+            result["typedValue"] = result.removeValue(forKey: "value")
+            return result
+        }
+        var result = reply
+        if let domains = reply["domains"] as? [SaveObject] { result["domains"] = domains.compactMap { $0["id"] as? String } }
+        if let rows = reply["rows"] as? [SaveObject] {
+            result["rows"] = rows.map(row)
+            result["parentId"] = NSNull()
+            result["breadcrumbs"] = [SaveObject]()
+        }
+        if let detail = reply["row"] as? SaveObject { result["row"] = row(detail) }
+        if let actions = reply["actions"] as? [SaveObject] {
+            result["actions"] = actions.map { action in
+                row(action).merging(metadata(action["name"] as! String, language)) { original, _ in original }
+            }
+        }
+        if let review = reply["review"] as? SaveObject { result["review"] = hostReply(review, language: language) }
+        return result
+    }
+}
