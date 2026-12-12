@@ -1,0 +1,302 @@
+"""Run opt-in C++ vs Python LLDB fixture comparisons, never installed games."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "Tools"))
+import bundled_lldb_runtime as runtime  # noqa: E402
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def command(*args):
+    subprocess.run(args, check=True)
+
+
+def image_id(path):
+    return output("xcrun", "dwarfdump", "--uuid", path).split()[1]
+
+
+def size(path):
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_artifact(path, expected):
+    if not path.is_file() or digest(path) != expected:
+        raise ValueError(f"missing or mismatched artifact: {path.name}")
+
+
+def check_rejections(root, worker, library):
+    # Deliberately mispair worker and runtime without launching either.
+    for expected, other in ((worker, library), (library, worker)):
+        sha = digest(expected)
+        for path in (root / "missing" / expected.name, other):
+            try:
+                verify_artifact(path, sha)
+            except ValueError:
+                continue
+            raise AssertionError(f"preflight accepted {path}")
+
+
+def prepare(root, build, python):
+    source = python / runtime.APP_DIR
+    runtime.validate(source)
+    name, (_, original) = next((n, spec) for n, spec in runtime.LIBRARIES.items() if n.startswith("liblldb."))
+    sdk = (build / "CMakeCache.txt").read_text().split("CMAKE_HOME_DIRECTORY:INTERNAL=")[1].splitlines()[0]
+    library = source / "lib" / name
+    if image_id(library) != image_id(build / original):
+        raise RuntimeError("App and LLDB build have different image UUIDs")
+    version = runtime.RUNTIME_ID.split("-")[1]
+    if f'#define LLDB_VERSION_STRING "{version}"' not in (build / "include/lldb/Version/Version.inc").read_text():
+        raise RuntimeError("wrong LLDB SDK")
+    stage = root / "stage"
+    shutil.copytree(
+        source,
+        stage,
+        symlinks=True,
+        ignore=shutil.ignore_patterns("liblldbPluginScriptInterpreterPython*", "python*", "lldb-argdumper"),
+    )
+    binary = stage / "bin/worker"
+    command(
+        "xcrun",
+        "clang++",
+        "-arch",
+        "arm64",
+        "-std=c++20",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Os",
+        "-I",
+        build / "include",
+        "-I",
+        Path(sdk) / "include",
+        f'-DPINNED_LLDB_VERSION="{version}"',
+        HERE / "worker.cpp",
+        library,
+        "-Wl,-rpath,@executable_path/../lib",
+        "-o",
+        binary,
+    )
+    command("codesign", "-f", "-s", "-", "--timestamp=none", binary)
+    identities = {file.relative_to(stage): digest(file) for file in [binary, *(stage / "lib").glob("*.dylib")]}
+    archive = root / "worker.zip"
+    command("ditto", "-c", "-k", stage, archive)
+    shutil.rmtree(stage)
+    moved = root / "extracted elsewhere"
+    command("ditto", "-x", "-k", archive, moved)
+    worker = moved / "bin/worker"
+    check_rejections(root, worker, moved / "lib" / name)
+    for relative, sha in identities.items():
+        path = moved / relative
+        verify_artifact(path, sha)
+        paths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+) \(offset", output("otool", "-l", path))
+        if any(p.startswith("/") for p in paths):
+            raise RuntimeError(f"absolute RPATH: {path}")
+        command("codesign", "--verify", "--strict", path)
+        for line in output("otool", "-L", path).splitlines()[1:]:
+            dep = line.strip().split(" (compatibility")[0]
+            if not dep.startswith(("/System/Library/", "/usr/lib/", "@rpath/", "@loader_path/")):
+                raise RuntimeError(f"unrelocated dependency: {dep}")
+            if "python" in dep.lower():
+                raise RuntimeError(f"Python dependency: {dep}")
+        if any(symbol.split()[-1].startswith(("_Py", "__Py")) for symbol in output("nm", "-u", path).splitlines()):
+            raise RuntimeError(f"unresolved CPython symbol: {path}")
+    print(
+        json.dumps(
+            dict(
+                runtime=runtime.RUNTIME_ID,
+                lldbUUID=image_id(library),
+                lldbSHA256=digest(library),
+                pythonDebuggerBytes=size(source),
+                nativeDebuggerBytes=size(moved),
+                nativeArchiveBytes=archive.stat().st_size,
+                workerBytes=worker.stat().st_size,
+            )
+        ),
+        flush=True,
+    )
+    return worker
+
+
+def beats(path):
+    if not path.exists():
+        return []
+    return [int(value) for value in path.read_bytes().split(b"\n")[:-1]]
+
+
+def wait_for_beats(path, count):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        values = beats(path)
+        if len(values) >= count:
+            return values
+        time.sleep(0.01)
+    raise TimeoutError("heartbeat stopped")
+
+
+def read(worker):
+    if not select.select([worker.stdout], [], [], 30)[0]:
+        raise TimeoutError("worker response")
+    line = worker.stdout.readline()
+    if not line:
+        raise RuntimeError("worker died")
+    return line.split()
+
+
+def trial(directory, arch, kind, argv, env, expected, *, interrupt=False):
+    ticks = directory / "ticks"
+    ticks.unlink(missing_ok=True)
+    start = time.monotonic()
+    with subprocess.Popen(
+        [*argv, arch], cwd=directory, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as worker:
+        try:
+            greeting = read(worker)
+            ready = time.monotonic() - start
+            if greeting != ["ready"]:
+                raise RuntimeError(greeting)
+            wait_for_beats(ticks, 6)
+            rows = []
+            for uuid in (expected, expected, "wrong-uuid"):
+                index = len(beats(ticks)) - 1
+                sent = time.monotonic()
+                worker.stdin.write(uuid + "\n")
+                worker.stdin.flush()
+                status, attach, modules, rss = read(worker)
+                duration = time.monotonic() - sent
+                if status != ("released" if uuid == expected else "incompatible"):
+                    raise RuntimeError(status)
+                values = wait_for_beats(ticks, len(beats(ticks)) + 6)[index:]
+                gap = max(b - a for a, b in zip(values, values[1:]))
+                rows.append(
+                    dict(
+                        status=status,
+                        modules=int(modules),
+                        rss=int(rss),
+                        attach=float(attach),
+                        roundtrip=duration,
+                        maxGap=gap / 1e9,
+                    )
+                )
+            if interrupt:
+                worker.kill()
+                if worker.wait(timeout=10) >= 0:
+                    raise RuntimeError("expected a terminated worker")
+                print(json.dumps(dict(arch=arch, interruptedAfterRelease=True)), flush=True)
+                return
+            end = time.monotonic()
+            worker.stdin.close()
+            if worker.wait(timeout=10) != 0:
+                raise RuntimeError("shutdown failed")
+            print(
+                json.dumps(
+                    dict(
+                        arch=arch,
+                        kind=kind,
+                        ready=ready,
+                        shutdown=time.monotonic() - end,
+                        cold=rows[0],
+                        warm=rows[1],
+                        mismatch=rows[2],
+                    )
+                ),
+                flush=True,
+            )
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--samples", type=int, default=3)
+    args = parser.parse_args()
+    if args.samples < 1:
+        parser.error("at least one sample is required")
+    command("codesign", "--verify", "--deep", "--strict", args.app)
+    python = args.app.resolve() / "Contents/Resources/Python/arm64"
+    server = (
+        Path(output("xcrun", "--find", "lldb")).resolve().parents[3]
+        / "SharedFrameworks/LLDB.framework/Resources/debugserver"
+    )
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        env = dict(
+            PATH="/usr/bin:/bin",
+            HOME=str(root),
+            CFFIXED_USER_HOME=str(root),
+            TMPDIR=str(root),
+            LLDB_DEBUGSERVER_PATH=str(server),
+        )
+        worker = prepare(root, args.build.resolve(), python)
+        routes = [
+            ("native", [worker]),
+            (
+                "python",
+                [
+                    python / "bin/python3",
+                    "-I",
+                    "-B",
+                    HERE / "baseline.py",
+                    python / runtime.APP_DIR / runtime.PYTHON_ABI,
+                ],
+            ),
+        ]
+        entitlement = root / "fixture.plist"
+        entitlement.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
+        for arch in ("arm64", "x86_64"):
+            directory = root / arch
+            directory.mkdir()
+            fixture = directory / "heartbeat"
+            command(
+                "xcrun",
+                "clang",
+                "-arch",
+                arch,
+                "-framework",
+                "Cocoa",
+                "-framework",
+                "Metal",
+                "-framework",
+                "AudioToolbox",
+                "-framework",
+                "QuartzCore",
+                HERE / "heartbeat.c",
+                "-o",
+                fixture,
+            )
+            command("codesign", "-f", "-s", "-", "--timestamp=none", "--entitlements", entitlement, fixture)
+            expected = image_id(fixture)
+            # A lost idle native worker must not take down the supervisor. Restart on
+            # fresh processes and run the original binding in alternating order.
+            trial(directory, arch, "native", [worker], env, expected, interrupt=True)
+            for i in range(args.samples):
+                for kind, argv in routes if i % 2 == 0 else reversed(routes):
+                    trial(directory, arch, kind, argv, env, expected)
+
+
+if __name__ == "__main__":
+    main()
