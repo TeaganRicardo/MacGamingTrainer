@@ -4,7 +4,7 @@ from macos_fixture_policy import launch_fixture, FixtureWorker
 from cheat_catalog_contract import catalog_contract
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
-from reference_module_project import create_project, stage_project
+from reference_module_project import create_project, stage_project, swift_source
 import json
 import os
 import shutil
@@ -14,7 +14,6 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "ContractFixtures/reference_module"
 
 # Linux contracts discover every portable test automatically. This integration
 # intentionally compiles SwiftUI/AppKit and runs a real Host backend process.
@@ -27,17 +26,24 @@ PYTHON = shutil.which("python3")
 if not SWIFTC or not PYTHON:
     raise SystemExit("swiftc/python3 required")
 
-fixture_source = (FIXTURE / "frontend/ReferenceFixtureModule.swift").read_text(encoding="utf-8")
-assert "ReferenceFixtureLocalizationProbe" in fixture_source, (
-    "reference fixture does not consume the Host localization seam"
-)
-assert "model.enabled.toggle()" not in fixture_source, (
-    "fixture content still bypasses the backend session with a local-only toggle"
-)
-
 harness = r"""
 import AppKit
 import Foundation
+import SwiftUI
+
+@MainActor
+enum ReferenceFixtureLocalizationProbe {
+    static func hostGameLibrary(using localization: TrainerLocalizationStore) -> String {
+        localization.localized("host.gameLibrary")
+    }
+
+    static func hostConnectionStatus(
+        connected: Bool,
+        using localization: TrainerLocalizationStore
+    ) -> String {
+        localization.presentation(connected ? "host.connected" : "host.disconnected")
+    }
+}
 
 func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
@@ -433,12 +439,14 @@ let localizationContractPassed = MainActor.assumeIsolated {
     let items = searchCatalog.search("", localization)
     verifyCheatCatalog(searchIDs: items.map(\.id))
     guard items.map(\.id) == [
+        "referenceFixture.search.gold",
         "referenceFixture.search.profiles",
         "referenceFixture.search.sampleFeature",
+        "referenceFixture.search.goldPreset",
         "referenceFixture.search.saveEditor",
         "referenceFixture.search.diagnostics",
     ],
-          items.map(\.sectionID) == sections.map(\.id) + [sections.last!.id],
+          items.map(\.sectionID) == sections.flatMap({ [$0.id, $0.id] }),
           searchCatalog.search("feature reference", localization).map(\.id) == ["referenceFixture.search.sampleFeature"],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
@@ -475,6 +483,72 @@ if !model.connected || !model.enabled {
 }
 if model.backendStatus.backendProtocolVersion != protocolBeforeLanguageChange || protocolBeforeLanguageChange != 6 {
     fail("presentation language changed protocol identity")
+}
+
+// Drive the same AppKit field and popup as a copied workbench, against the staged worker.
+do {
+    _ = NSApplication.shared.setActivationPolicy(.prohibited)
+    let localization = TrainerLocalizationStore(defaults: localizationDefaults)
+    context.registerPresentation(localization)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 720),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let host = NSHostingView(rootView: ReferenceFixtureContent(model: model)
+        .environmentObject(localization).trainerTheme(.standard))
+    window.contentView = host
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func controls() -> [NSView] {
+        host.layoutSubtreeIfNeeded()
+        return views(host)
+    }
+    func field(_ label: String) -> NSTextField? {
+        controls().compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == label }
+    }
+    func picker() -> NSPopUpButton? {
+        controls().compactMap { $0 as? NSPopUpButton }.first { $0.identifier?.rawValue == "referenceFixture.goldPreset" }
+    }
+    func option(_ id: String) -> NSMenuItem? {
+        picker()?.itemArray.first { ($0.representedObject as? String) == id }
+    }
+    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { fail("missing search") }
+    for (language, caption, preset) in [(TrainerPresentationLanguage.zhCN, "金币", "设置金币"), (.en, "Gold", "Set Gold")] {
+        localization.language = language
+        guard waitUntil(3, { field(caption)?.stringValue == "0" && picker()?.accessibilityLabel() == preset }) else {
+            fail("the field and preset did not render in \(language)")
+        }
+        let items = catalog.search("", localization).filter { $0.title == caption || $0.title == preset }
+        guard items.count == 2, items.allSatisfy({ $0.isAvailable }) else { fail("missing gold destinations") }
+        items.forEach { $0.onNavigate() }
+        if model.busy || model.gold != 0 { fail("navigating dispatched a gold command") }
+    }
+    guard waitUntil(3, {
+        guard let badge = FixtureBadgeProbe.widths[model.shortcutText(.toggleFeature)],
+              let reserved = FixtureBadgeProbe.widths[""] else { return false }
+        return badge > 0 && abs(badge - reserved) < 0.5
+    }) else { fail("shortcut and unbound picker lanes differ: \(FixtureBadgeProbe.widths)") }
+    func edit(_ text: String) {
+        guard let input = field("Gold") else { fail("missing Gold") }
+        input.selectText(nil)
+        guard let editor = input.currentEditor() as? NSTextView else { fail("missing Gold editor") }
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        guard window.makeFirstResponder(nil) else { fail("Gold editor did not resign") }
+    }
+    edit("10000")
+    guard !model.busy, model.gold == 0, field("Gold")?.stringValue == "0",
+          field("Gold")?.accessibilityHelp() == localization.string("referenceFixture.error.goldRange")
+    else { fail("invalid Gold was dispatched or not explained") }
+    edit("100")
+    guard waitUntil(3, { model.gold == 100 && !model.busy && option("100")?.isEnabled == false
+        && option("500")?.isEnabled == true && field("Gold")?.stringValue == "100" })
+    else { fail("the numeric edit did not update the observed preset") }
+    guard let item = option("500"), let action = item.action,
+          NSApp.sendAction(action, to: item.target, from: item),
+          waitUntil(3, { model.gold == 500 && !model.busy && field("Gold")?.stringValue == "500"
+              && option("500")?.isEnabled == false })
+    else { fail("a native preset selection did not round-trip to the numeric field") }
+    model.refreshFromHost()
+    guard waitUntil(3, { !model.busy && model.gold == 500 }) else { fail("worker lost the selected amount") }
 }
 
 // Exercise remaining Host services: typed command binding, shortcuts, profile store, feedback, diagnostics.
@@ -571,6 +645,8 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     let ready = URL(fileURLWithPath: temporaryHome).appendingPathComponent("reference-diagnostics-ready")
     try? FileManager.default.removeItem(at: ready)
     do { try Data().write(to: gate) } catch { fail("could not hold diagnostics reply") }
+    model.refreshFromHost()
+    guard waitUntil(2.0, { !model.busy && model.gold != nil }) else { fail("missing current gold observation") }
     context.feedback.clearNotice()
     var savedStaleReport = false
     model.exportDiagnostics { _, _, done in savedStaleReport = true; done(.saved) }
@@ -595,7 +671,7 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
         let toggle = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
             .trainerControlState(using: .standard, localization: searchLocalization)
         guard toggle.isInteractive, toggle.helpText != reason,
-              items.count == 4, controls.count == 1,
+              items.count == 6, controls.count == 3,
               items.filter({ availableIDs.contains($0.id) }).allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }),
               controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
@@ -668,6 +744,11 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
           diagItem.title == diagnostics.title else {
         return false
     }
+    let edits = results.filter { ["referenceFixture.search.gold", "referenceFixture.search.goldPreset"].contains($0.id) }
+    guard edits.count == 2, let reason = model.goldUnavailableReason,
+          edits.allSatisfy({ !$0.isAvailable && $0.unavailableReason == searchLocalization.string(reason) })
+    else { return false }
+    edits.forEach { $0.onNavigate() }
     profilesItem.onNavigate()
     toggleItem.onNavigate()
     guard !model.busy, !model.enabled else { return false }
@@ -713,6 +794,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     temp = Path(td)
     project = temp / "project"
     module = create_project(project)
+    # Measure the two actual sibling slots without adding probes to the template.
+    badge_path = project / "Sources/Core/UI/Primitives/TrainerBadge.swift"
+    badge = badge_path.read_text()
+    anchor = "    package var body: some View {\n        if siblingShortcuts"
+    assert badge.count(anchor) == 1
+    badge_path.write_text(badge.replace(anchor, '''    package var body: some View {
+        measuredSlot.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            FixtureBadgeProbe.widths[text ?? ""] = width
+        }
+    }
+
+    @ViewBuilder private var measuredSlot: some View {
+        if siblingShortcuts''') + '''
+@MainActor enum FixtureBadgeProbe { static var widths: [String: CGFloat] = [:] }
+''')
     adapter_path = module / "backend/adapter.py"
     adapter_path.write_text(adapter_path.read_text() + r'''
 
@@ -756,7 +852,7 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
 
     # Catch even a transient stale write before a refresh restores the state.
     # Observation invalidates before the write and can coalesce multiple writes.
-    model_path = module / "frontend/ReferenceFixtureModule.swift"
+    model_path = swift_source(module, "class ReferenceFixtureModel:")
     model_source = model_path.read_text()
     connected = "    private(set) var connected = false"
     assert model_source.count(connected) == 1

@@ -10,7 +10,7 @@ from macos_fixture_policy import launch_fixture
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 import os
-from reference_module_project import create_project
+from reference_module_project import create_project, swift_source
 import tempfile
 from pathlib import Path
 
@@ -22,17 +22,22 @@ MANAGEMENT = "ReferenceFixtureManagementSection"
 BODY = "    var body: some View {\n"
 # SwiftUI may build ForEach rows without running the section's own body, so
 # the Common Controls rows count as that section too.
-COMMON_ROWS = "            ForEach(ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle)) { cheat in\n"
+COMMON_ROWS = "                ForEach(toggles) { cheat in\n"
 
 
-def instrument(source: str) -> str:
+def instrument(module: Path) -> None:
     for name in (PAGE, VALUES, COMMON, MANAGEMENT):
-        start = source.index(f"struct {name}: View {{\n")
+        declaration = f"struct {name}: View {{\n"
+        path = swift_source(module, declaration)
+        source = path.read_text()
+        start = source.index(declaration)
         body = source.index(BODY, start) + len(BODY)
         assert "struct " not in source[start + 7:body], f"{name} has no body of its own"
         source = source[:body] + f'        let _ = SectionProbe.record("{name}")\n' + source[body:]
-    assert source.count(COMMON_ROWS) == 1, "Common Controls rows moved"
-    return source.replace(COMMON_ROWS, COMMON_ROWS + f'                let _ = SectionProbe.record("{COMMON}")\n')
+        if name == COMMON:
+            assert source.count(COMMON_ROWS) == 1, "Common Controls rows moved"
+            source = source.replace(COMMON_ROWS, COMMON_ROWS + f'                let _ = SectionProbe.record("{COMMON}")\n')
+        path.write_text(source)
 
 
 PROBE = """
@@ -128,7 +133,12 @@ if hostPublishes != 0 {{ fail("the Host observed page-only state: \\(hostPublish
 // show it alone.
 let connected = redraws("connected") {{ model.applyBackendPayload(["connected": true]) }}
 if hostPublishes == 0 {{ fail("the Host missed a change to connected") }}
-expect("connected", connected, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{VALUES}"])
+expect("connected", connected, redrawn: "{COMMON}", unchanged: ["{PAGE}"])
+
+let gold = redraws("gold observed") {{ model.applyBackendPayload(["gold": 10]) }}
+expect("gold observed", gold, redrawn: "{VALUES}", unchanged: ["{PAGE}", "{MANAGEMENT}"])
+expect("gold observed", gold, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{MANAGEMENT}"])
+if hostPublishes != 0 {{ fail("the Host observed the gold balance") }}
 
 // A Host-only change redraws the Host's management groups and nothing the
 // module page owns.
@@ -160,8 +170,7 @@ print("reference_module_section_observation_ok")
 with tempfile.TemporaryDirectory(prefix="mgt-section-observation-") as td:
     temp = Path(td)
     project = temp / "project"
-    module = create_project(project) / "frontend/ReferenceFixtureModule.swift"
-    module.write_text(instrument(module.read_text(encoding="utf-8")), encoding="utf-8")
+    instrument(create_project(project))
     probe = temp / "SectionProbe.swift"
     probe.write_text(PROBE, encoding="utf-8")
     main = temp / "main.swift"
