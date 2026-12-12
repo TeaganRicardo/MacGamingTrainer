@@ -59,10 +59,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades",
                       onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
                       onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
-    for request in requests {
+    let deadline = Date().addingTimeInterval(15)
+    for var request in requests {
+        // Subsequent editor operations reuse the first Open receipt, including
+        // one stale-baseline probe after Apply. No test-specific worker API.
+        if var params = request["params"] as? [String: Any], params["workspaceId"] as? String == "$open" {
+            while replies.isEmpty && !exited && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+            }
+            guard let opened = replies.first?["result"] as? [String: Any] else {
+                fatalError("Save open failed: \(replies)")
+            }
+            params["workspaceId"] = opened["workspaceId"]
+            if params["baselineGeneration"] as? String == "$open" {
+                params["baselineGeneration"] = opened["baselineGeneration"]
+            }
+            request["params"] = params
+        }
         process.send(request) { error in precondition(error == nil) }
     }
-    let deadline = Date().addingTimeInterval(15)
     while replies.count < requests.count && !exited && Date() < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.005))
     }
