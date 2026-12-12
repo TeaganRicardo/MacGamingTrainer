@@ -188,11 +188,12 @@ struct DeadCellsValuesSection: View {
             locked: false, supported: true, available: ammo != nil,
             editable: reason == nil || keepingDraft(key), lockEnabled: false, observed: ammo != nil, onLock: {},
             onCommit: { input in
+                guard input.changed else { return input.text }
                 let current = model.live?.ammunition?[slot].map { String($0.current) } ?? ""
-                guard input.changed, generation == model.editGeneration, let ammo else { return current }
+                guard generation == model.editGeneration, let ammo else { return current }
                 guard let value = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
                       (0...ammo.capacity).contains(value) else {
-                    return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
+                    return input.rejected(message: text("deadcells.error.invalidValue"))
                 }
                 model.commitValueEdit(.ammo(value, slot: slot, token: ammo.token))
                 return current
@@ -215,12 +216,13 @@ struct DeadCellsValuesSection: View {
             suffix: "×",
             editable: unavailable == nil || keepingDraft(.cellsMultiplier),
             onCommit: { input in
+                guard input.changed else { return input.text }
                 let current = String(model.cellsMultiplier)
-                guard input.changed, generation == model.editGeneration,
+                guard generation == model.editGeneration,
                       model.cellsMultiplierUnavailableReason == nil else { return current }
                 let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let value = raw.isEmpty ? 1 : Int(raw), model.cellsMultiplierRange.contains(value) else {
-                    return input.rejected(message: text("deadcells.error.cellsMultiplierRange"), restoring: current)
+                    return input.rejected(message: text("deadcells.error.cellsMultiplierRange"))
                 }
                 model.setCellsMultiplier(value)
                 return String(model.cellsMultiplier)
@@ -307,11 +309,12 @@ struct DeadCellsValuesSection: View {
     private func completion(_ field: LiveField) -> (TrainerTextField.Completion) -> String {
         let generation = model.editGeneration
         return { input in
+            guard input.changed else { return input.text }
             let current = observedText(field)
-            guard input.changed, generation == model.editGeneration,
+            guard generation == model.editGeneration,
                   canEdit(field) || model.canKeepLiveDraft else { return current }
             guard let value = field.parse(input.text) else {
-                return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
+                return input.rejected(message: text("deadcells.error.invalidValue"))
             }
             model.commitValueEdit(.value(field.rawValue, value))
             return current

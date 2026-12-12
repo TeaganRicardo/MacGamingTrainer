@@ -308,6 +308,20 @@ for (label, requested) in [(localization.string("deadcells.stat.brutality"), "12
         !model.busy && writes().count == previous + 1 && field(label)?.stringValue == requested
     }
 }
+let invalidValue = localization.string("deadcells.error.invalidValue")
+for (label, rejected, observed) in [(fragmentsLabel, "4", "2"), (primaryAmmo, "7", "4")] {
+    let count = writes().count
+    type(rejected, into: field(label)!)
+    finish()
+    _ = focus(field(label)!)
+    finish()
+    check(field(label)?.stringValue == rejected && field(label)?.accessibilityHelp() == invalidValue
+          && writes().count == count, "unchanged blur discarded a rejected draft or submitted it: " + label)
+    type(observed, into: field(label)!)
+    finish()
+    check(field(label)?.accessibilityHelp() != invalidValue && writes().count == count,
+          "correcting to the observed value should clear the rejection without writing: " + label)
+}
 let hold = folder.appendingPathComponent("hold-refresh")
 let started = folder.appendingPathComponent("refresh-started")
 func commitDuringRefresh(_ value: String, _ label: String) throws {
