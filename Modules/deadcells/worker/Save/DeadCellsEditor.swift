@@ -104,16 +104,26 @@ struct DeadCellsEditor: SaveEditorCodec {
     }
 
     func rows(_ document: Document, language: String) -> [SaveObject] {
+        rows(document, language: language, selected: nil)
+    }
+
+    func stagedRows(_ document: Document, entryIDs: [String], generation: String, language: String) -> [SaveObject] {
+        rows(document, language: language, selected: Set(entryIDs))
+    }
+
+    private func rows(_ document: Document, language: String, selected: Set<String>?) -> [SaveObject] {
         switch document.source {
         case .slot(let slot):
-            return slot.entries.map { entry in
-                row(id: entry.id, field: entry.fieldName, value: entry.value,
+            return slot.entries.compactMap { entry in
+                guard selected?.contains(entry.id) ?? true else { return nil }
+                return row(id: entry.id, field: entry.fieldName, value: entry.value,
                     type: entry.bounds == nil ? "boolean" : "integer",
                     limits: entry.bounds.map { ["min": $0.lowerBound, "max": $0.upperBound] },
                     native: entry.nativeName, language: language)
             }
         case .settings(let settings):
-            return settings.entries.map { entry in
+            return settings.entries.compactMap { entry in
+                guard selected?.contains(entry.id) ?? true else { return nil }
                 let definition = entry.field
                 return row(id: entry.id, field: definition.name, value: entry.value, type: definition.kind.rawValue,
                            limits: definition.kind == .boolean ? nil : ["min": definition.minimum, "max": definition.maximum],
