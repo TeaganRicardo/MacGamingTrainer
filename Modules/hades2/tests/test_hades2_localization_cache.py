@@ -131,6 +131,28 @@ def test_catalog_validates_text_once_per_language() -> None:
         localization.invalidate_display_names()
 
 
+def test_sjson_field_boundaries_and_label_formatting() -> None:
+    with tempfile.TemporaryDirectory(prefix="mgt-text-labels-") as directory:
+        game = Path(directory)
+        text = game / "Contents/Resources/Game/Text/en/HelpText.sjson"
+        text.parent.mkdir(parents=True)
+        text.write_text(
+            r'''
+            Id = "Plain" SourceId = "other" 显DisplayName = "wrong" DisplayName = "  Bones  "
+            Id = "Parent" DisplayName = "{#Bold}Rock !·Salt" AltDescription = "wrong"
+            Description = "First \"quoted\" line
+            Second line with a literal \\n and a slash \\."
+            Id = "Child" OtherInheritFrom = "Plain" InheritFrom = { "Parent" }
+            Id = "Escapes" DisplayName = "Moon\t\tDust ！"
+            '''
+        )
+        ids = ("Plain", "Child", "Escapes", "other")
+        names, descriptions = localization.official_text(ids, ["Child"], "en", game)
+        assert names == {"Plain": "Bones", "Child": "Rock! · Salt", "Escapes": "Moon Dust！"}
+        assert descriptions["Child"]["text"] == 'First "quoted" line\nSecond line with a literal \\n and a slash \\.'
+        localization.invalidate_display_names()
+
+
 def test_installed_text_across_generations() -> None:
     with tempfile.TemporaryDirectory() as directory:
         game = Path(directory) / "Fixture.app"
@@ -237,6 +259,7 @@ def test_installed_text_across_generations() -> None:
 
 
 if __name__ == "__main__":
+    test_sjson_field_boundaries_and_label_formatting()
     test_installed_text_across_generations()
     test_localization_cache_and_layouts()
     test_catalog_validates_text_once_per_language()
