@@ -62,9 +62,9 @@ enum WorkerMain {
             let response: Data
             do {
                 guard !oversized else { throw WorkerFailure.invalid("请求过长。") }
-                let envelope = try TrainerJSON.object(with: line) as? [String: Any] ?? [:]
+                let envelope = try TrainerJSON.request(with: line) as? [String: Any] ?? [:]
                 id = WorkerRouter.validID(envelope["id"])
-                response = try router.route(channel.decode(envelope))
+                response = try router.route(channel.decode(envelope, using: TrainerJSON.request(with:)))
             } catch let failure as WorkerFailure {
                 response = try router.errorReply(id, failure)
             } catch {

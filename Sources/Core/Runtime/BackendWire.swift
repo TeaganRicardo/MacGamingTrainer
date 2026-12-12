@@ -108,7 +108,7 @@ class BackendFileChannel {
         }
     }
 
-    func decode(_ envelope: [String: Any]) throws -> [String: Any] {
+    func decode(_ envelope: [String: Any], using parse: (Data) throws -> Any = TrainerJSON.object(with:)) throws -> [String: Any] {
         guard envelope["type"] as? String == "mgt.file" else { return envelope }
         guard Set(envelope.keys) == ["id", "type", "file", "bytes"],
               let id = envelope["id"] as? String, !id.isEmpty, id.unicodeScalars.count <= 128,
@@ -132,7 +132,7 @@ class BackendFileChannel {
         }
         let payload = try handle.readToEnd() ?? Data()
         guard payload.count == bytes,
-              let object = try TrainerJSON.object(with: payload) as? [String: Any],
+              let object = try parse(payload) as? [String: Any],
               let actual = object["id"] as? String, actual.utf8.elementsEqual(id.utf8) else {
             throw Self.failure("私有消息内容或请求标识无效。")
         }

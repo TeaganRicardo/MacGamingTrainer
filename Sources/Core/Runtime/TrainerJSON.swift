@@ -7,7 +7,16 @@ enum TrainerJSON {
         try object(with: data, number: wireNumber)
     }
 
-    static func object(with data: Data, number: (String) -> NSNumber?) throws -> Any {
+    /// Request parity with Python: an integer -0 is 0, whereas floating
+    /// signed zero in Host observations must retain its sign.
+    static func request(with data: Data) throws -> Any {
+        try object(with: data, rejectTrailingCommas: true) { token in
+            token == "-0" ? NSNumber(value: 0) : wireNumber(token)
+        }
+    }
+
+    static func object(with data: Data, rejectTrailingCommas: Bool = false,
+                       number: (String) -> NSNumber?) throws -> Any {
         let bytes = Array(data)
         var result: [UInt8] = []
         var numbers: [NSNumber] = []
@@ -42,6 +51,16 @@ enum TrainerJSON {
                 result.append(contentsOf: "{\"n\":\"\(numbers.count)\"}".utf8)
                 numbers.append(value)
             } else {
+                // Foundation accepts trailing commas. Reject them before a
+                // malformed mutation reaches dispatch, never inside a string.
+                if rejectTrailingCommas && byte == 44 {
+                    var next = index + 1
+                    while next < bytes.count && [9, 10, 13, 32].contains(bytes[next]) { next += 1 }
+                    if next < bytes.count && (bytes[next] == 93 || bytes[next] == 125) {
+                        throw NSError(domain: NSCocoaErrorDomain, code: 3840,
+                                      userInfo: [NSLocalizedDescriptionKey: "Trailing comma in JSON request."])
+                    }
+                }
                 result.append(byte); index += 1
             }
         }
