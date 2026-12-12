@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "Tools"))
 import module_support
 import package_app
 import product_support
+from startup_bytecode import compile_startup
 import verify_module_build
 from clean_signing_metadata import clean_signing_metadata
 from reference_module_project import MODULE_ID, create_project
@@ -62,6 +63,7 @@ def signed_app(project, dist, selection):
         interpreter.parent.mkdir(parents=True)
         interpreter.write_text("#!/bin/sh\n", encoding="utf-8")
         interpreter.chmod(0o755)
+    compile_startup(resources, [Path("Modules") / MODULE_ID / "backend/adapter.py"])
     clean_signing_metadata(app, dist)
     sign(app)
     return app
