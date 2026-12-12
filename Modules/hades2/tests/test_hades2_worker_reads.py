@@ -1,4 +1,4 @@
-"""Replay the same read-only Hades II journey through the two real Host pipes."""
+"""Compare Hades II Host replies and exercise real mailbox receipts in an owned child."""
 
 import json
 import os
@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests")]
 import build_swift_worker
 from build_inputs import runtime_source_files
 from games.hades2 import config, operation_budgets
+from hades2_owned_mailbox import verify_owned_mailbox
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
@@ -144,12 +145,12 @@ def fixture(root):
     (root / "requests.json").write_text(json.dumps(requests))
 
 
-def run(root, mode):
+def run(root, mode, *, journey=None):
     worker, entry = ((sys.executable, FIXTURES / "hades2_recorded_reads.py")
                      if mode == "python" else (root / "worker", root / "module.json"))
     launch_fixture([str(root / "host"), FixtureWorker(str(worker)), str(entry), str(root), mode],
                    env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
-                   journey="hades2.worker_reads." + mode, provisional=True, check=True, capture_output=True)
+                   journey=journey or "hades2.worker_reads." + mode, provisional=True, check=True, capture_output=True)
     return json.loads((root / (mode + ".json")).read_bytes())
 
 
@@ -172,8 +173,9 @@ def failed_page_release(root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="mgt-h2-reads-") as directory:
-        root = Path(directory)
+    # Short private socket pathname also fits Darwin's sockaddr_un.
+    with tempfile.TemporaryDirectory(prefix="mgt-h2-", dir="/tmp") as directory:
+        root = Path(directory).resolve()
         build(root)
         fixture(root)
         expected, actual = run(root, "python"), run(root, "swift")
@@ -190,3 +192,4 @@ if __name__ == "__main__":
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
+        verify_owned_mailbox(root, run)
