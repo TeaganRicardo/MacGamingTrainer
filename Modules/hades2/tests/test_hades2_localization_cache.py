@@ -215,7 +215,15 @@ def test_installed_text_across_generations() -> None:
 
         with patch.object(Path, "open", unreadable):
             assert status("G", 19)["englishNameSource"] == "official_zh_fallback"
-        assert status("G", 20, 2)["englishName"] == "Leaf"
+            with (
+                patch.object(Path, "rglob", side_effect=AssertionError("rescanned while a source stayed unreadable")),
+                patch.object(localization, "_build_text_index", side_effect=AssertionError("reparsed readable files")),
+            ):
+                assert status("G", 20, 2)["englishNameSource"] == "official_zh_fallback"
+        # A transient read error can clear without a metadata or generation change.
+        recovered = status("G", 21, 3)
+        assert recovered["englishName"] == "Leaf"
+        assert recovered["officialDescription"]["en"]["text"] == "Leaf: 42"
 
         other = Path(directory) / "Replacement.app"
         replacement = other / names.relative_to(game)
@@ -223,7 +231,7 @@ def test_installed_text_across_generations() -> None:
         replacement.write_bytes(b'Id = "Fixture" DisplayName = "Replacement\r\nGame"')
         session.set_game_path(other)
         session.attach(303)
-        assert status("H", 21)["englishName"] == "Replacement\nGame"
+        assert status("H", 22)["englishName"] == "Replacement\nGame"
         assert localization.official_display_names(["Fixture"], "en", game_path=game) == {"Fixture": "Leaf"}
         localization.invalidate_display_names()
 

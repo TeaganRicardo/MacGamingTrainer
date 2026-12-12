@@ -266,7 +266,15 @@ class _CachedText:
     content_signature: tuple
     watched: tuple
     watch_signature: tuple
+    unreadable: tuple
     needs_validation: bool = False
+
+
+def _source_bytes(path):
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _installed_text(language, game):
@@ -278,6 +286,8 @@ def _installed_text(language, game):
         cached is not None
         and not cached.needs_validation
         and cached.watch_signature == _source_signature(cached.watched)
+        # Retry only failed inputs: a transient error may clear without a stat change.
+        and all(_source_bytes(path) is None for path in cached.unreadable)
     ):
         return cached.index
     _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
@@ -307,13 +317,8 @@ def _installed_text(language, game):
     quick_signature = _source_signature(watched)
     if garden is not None:
         candidates.add(garden)
-    sources = {}
-    for path in sorted(candidates):
-        try:
-            sources[path] = path.read_bytes()
-        except OSError:
-            # Project the remaining readable text now, but retry on the next lookup.
-            continue
+    sources = {path: raw for path in sorted(candidates) if (raw := _source_bytes(path)) is not None}
+    unreadable = tuple(candidates - sources.keys())
     # Fingerprint the exact bytes the parser will consume, including name-only
     # files used by inheritance, keywords and resource references in hover text.
     signature = tuple((path, hashlib.sha256(raw).digest()) for path, raw in sources.items())
@@ -322,8 +327,11 @@ def _installed_text(language, game):
     else:
         garden_data = _decode_source(sources.pop(garden, b''))
         index = _build_text_index(language, sources, description_paths, _garden_seed_grow_times(garden_data))
-    if len(signature) == len(candidates) and (index.display_names or index.descriptions):
-        _OFFICIAL_TEXT_CACHE[cache_key] = _CachedText(index, signature, watched, quick_signature)
+    if index.display_names or index.descriptions or unreadable:
+        extra = tuple(path for path in unreadable if path not in watched)
+        _OFFICIAL_TEXT_CACHE[cache_key] = _CachedText(
+            index, signature, watched + extra, quick_signature + _source_signature(extra), unreadable
+        )
     return index
 
 
