@@ -199,10 +199,24 @@ final class SaveDirectory {
         let source = try openFile(name)
         var metadata = stat()
         guard fstat(source.fileDescriptor, &metadata) == 0 else { throw savePOSIXError() }
-        var hash = SHA256()
-        while let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
-        return (metadata.st_ino, metadata.st_size, hash.finalize().saveHex)
+        return (metadata.st_ino, metadata.st_size, try saveDigest(source))
     }
+}
+
+func saveDigest(_ source: FileHandle) throws -> String {
+    // FileHandle.read(upToCount:) retained autoreleased chunks until the
+    // whole operation completed. Reuse one buffer for every streamed pass.
+    var hash = SHA256()
+    try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 128 * 1024) { buffer in
+        while true {
+            let count = Darwin.read(source.fileDescriptor, buffer.baseAddress, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw savePOSIXError() }
+            if count == 0 { break }
+            hash.update(bufferPointer: UnsafeRawBufferPointer(start: buffer.baseAddress, count: count))
+        }
+    }
+    return hash.finalize().saveHex
 }
 
 extension SaveFile {
