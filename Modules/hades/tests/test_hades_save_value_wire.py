@@ -27,6 +27,12 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fatalError(message) }
 }
 
+let finiteRaw = try JSONDecoder().decode(HadesSaveValue.self, from:
+    Data(#"{"luaType":"number","encoding":"ieee754","value":"0000000000004540"}"#.utf8))
+check(finiteRaw == .rawNumber("0000000000004540") && finiteRaw.scalarText == nil,
+      "pending IEEE input must reopen as typed JSON, not an inline decimal")
+check(HadesSaveValue.number(42).scalarText == "42", "ordinary numeric input lost the scalar editor")
+
 let large = Double(sign: .plus, exponent: 100, significand: 1)
 let exactLarge = "1267650600228229401496703205376"
 check(HadesSaveValue.number(large).scalarText == exactLarge, "scalar prefill rounded an exact large integer")

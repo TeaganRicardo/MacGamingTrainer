@@ -31,8 +31,7 @@ private extension HadesLuaValue {
     }
 }
 
-/// Hades semantic inventory only. Physical Lua IDs, nested browsing and
-/// projected header edits require the game's full edit planner.
+/// Semantic balances and disjoint, generation-scoped Hero numbers.
 struct HadesSaveResources: SaveEditorCodec {
     let catalog: [HadesCatalog.Row]
     private static let owner = [Data("GameState".utf8), Data("Resources".utf8)]
@@ -76,20 +75,30 @@ struct HadesSaveResources: SaveEditorCodec {
         }
     }
 
-    func edit(_ draft: inout HadesSaveDocument, entryID: String, operation: String, value: Any?) throws {
-        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
-                                  "Expected a Lua number or its eight IEEE-754 bytes.")
-        guard let typed = value as? SaveObject, typed["luaType"] as? String == "number" else { throw invalid }
-        let amount: Double
-        if typed["encoding"] as? String == "ieee754" {
-            guard let hex = typed["value"] as? String, hex.utf8.count == 16,
-                  hex.allSatisfy(\.isHexDigit), let bits = UInt64(hex, radix: 16) else { throw invalid }
-            amount = Double(bitPattern: bits.byteSwapped)
-        } else {
-            guard typed["encoding"] == nil || typed["encoding"] is NSNull, saveBool(typed["value"]) == nil,
-                  let number = typed["value"] as? NSNumber else { throw invalid }
-            amount = number.doubleValue
+    func stagedRows(_ document: HadesSaveDocument, entryIDs: [String], generation: String,
+                    language: String) throws -> [SaveObject] {
+        let browser = HadesLuaBrowser(document: document, generation: generation, language: language)
+        var result = try entryIDs.contains { $0.hasPrefix("resource:") } ? rows(document, language: language) : []
+        for id in entryIDs where id.hasPrefix("p:") {
+            var row = try browser.detail(id, full: false)
+            row["value"] = row.removeValue(forKey: "typedValue")
+            // A finite IEEE-754 input must reopen as raw JSON, not as an inline decimal.
+            row["reviewUsesInput"] = true
+            result.append(row)
         }
+        return result
+    }
+
+    func edit(_ draft: inout HadesSaveDocument, entryID: String, operation: String, value: Any?) throws {
+        if entryID.hasPrefix("p:") {
+            // Core admitted this exact ID against its own generation in stagedRows.
+            // Its candidate is a fresh decode of that baseline, with no structural edits to Hero.
+            let generation = String(entryID.dropFirst(2).prefix { $0 != ":" })
+            let browser = HadesLuaBrowser(document: draft, generation: generation, language: "en")
+            draft = try browser.replacingHeroNumber(entryID, with: value)
+            return
+        }
+        let amount = try HadesLuaValue.typedNumber(value)
         guard (0...Double(Self.maximum)).contains(amount), amount.rounded() == amount else {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                               "Resource balance requires an exactly representable nonnegative integer.")
@@ -116,7 +125,9 @@ struct HadesSaveResources: SaveEditorCodec {
         if let detail = reply["row"] as? SaveObject { result["row"] = row(detail) }
         if let actions = reply["actions"] as? [SaveObject] {
             result["actions"] = actions.map { action in
-                row(action).merging(metadata(action["name"] as! String, language)) { original, _ in original }
+                let fields = (action["id"] as! String).hasPrefix("p:")
+                    ? HadesLuaBrowser.heroMetadata(language) : metadata(action["name"] as! String, language)
+                return row(action).merging(fields) { original, _ in original }
             }
         }
         if let review = reply["review"] as? SaveObject { result["review"] = hostReply(review, language: language) }
