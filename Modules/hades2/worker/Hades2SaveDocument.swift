@@ -138,7 +138,7 @@ enum LuaValue {
         if createParent, path.count == 2, case .null = value {
             value = .table(array: 0, entries: [])
         }
-        if i == nil, path.count == 1 {
+        if path.count == 1, case .null = value, i == nil || createParent {
             value = .number(bits: number.bitPattern)
         } else {
             try value.setNumber(number, path: path.dropFirst(), createParent: createParent)

@@ -44,7 +44,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 guard input["baselineGeneration"] as? String == generation else {
                     throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
                 }
-                var page = try codec.project(document, params: input, pendingCount: pendingCount,
+                var page = try codec.project(document.file, params: input, pendingCount: pendingCount,
                                              language: input["language"] as! String)
                 page["baselineGeneration"] = generation
                 return page
@@ -56,21 +56,20 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
         }
 
-        // Read the bounded inventory and statistics together; Core's review
-        // carries display strings rather than the original typed values.
-        var request = input.filter { ["workspaceId", "language"].contains($0.key) }
-        request["limit"] = 200
-        let original = try dispatch("save_editor_query", params: request)
-        guard let baseline = original["baselineGeneration"] as? String,
-              input["baselineGeneration"] as? String == baseline else {
-            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
+        // Resolve typed values from the same pinned source as Core's edits,
+        // never from a display page (there can be more than 200 gift rows).
+        return try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
+            guard input["baselineGeneration"] as? String == generation else {
+                throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
+            }
+            return try transaction(command, input, codec, document, generation)
         }
-        let rows = (original["rows"] as! [SaveObject]).map { raw in
-            var row = raw
-            row["mutationKinds"] = row.removeValue(forKey: "operations")
-            for field in ["displayValue", "ownerId", "baselineGeneration", "chineseName"] { row[field] = nil }
-            return row
-        }
+    }
+
+    private func transaction(_ command: String, _ params: SaveObject, _ codec: Hades2SaveCodec,
+                             _ document: Hades2SaveCodec.Document, _ baseline: String) throws -> SaveObject {
+        var input = params
+        let language = input["language"] as! String
         if command == "save_editor_apply" {
             // Local, unsubmitted text drafts never enter Core's staged batch.
             // Named scalar writes preserve all other scalar paths.
@@ -78,6 +77,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   drafts.allSatisfy({ !$0.isEmpty }) else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
+            let rows = try codec.stagedRows(document, entryIDs: drafts, generation: baseline, language: language)
             let editable = Set(rows.filter { $0["editable"] as! Bool }.map { $0["id"] as! String })
             var seen = Set<String>()
             let continuous = drafts.filter { editable.contains($0) && seen.insert($0).inserted }
@@ -86,10 +86,22 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             return result
         }
         let review = try dispatch(command, params: input)
+        let pending = review["actions"] as! [SaveObject]
+        let scalar = try pending.contains { !($0["id"] as! String).hasPrefix("gift:") }
+            ? codec.rows(document, language: language) : []
         var changes = [SaveObject]()
-        let actions = (review["actions"] as! [SaveObject]).map { action -> SaveObject in
+        var gifts = [Hades2SaveGift.Change]()
+        var actions = try pending.map { action -> SaveObject in
             let id = action["id"] as! String
-            let row = rows.first { $0["id"] as? String == id }!
+            var row: SaveObject
+            if id.hasPrefix("gift:") {
+                let gift = try Hades2SaveGift(id, in: document.file)
+                gifts.append(.init(field: gift, amount: action["value"] as! Int))
+                row = gift.row(codec.text, language: language)
+            } else {
+                row = scalar.first { $0["id"] as? String == id }!
+            }
+            row["mutationKinds"] = row["operations"]
             var change: SaveObject = ["id": id, "domain": row["domain"]!, "rawId": row["rawId"]!,
                 "operation": action["operation"]!, "before": row["value"]!, "after": action["value"]!]
             changes.append(change)
@@ -98,8 +110,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 change["afterPresent"] = true
             }
             change["entryId"] = id
-            change["entityId"] = "entry:" + id
-            change["entityName"] = row["name"]
+            change["entityId"] = row["entityId"] ?? "entry:" + id
+            change["entityName"] = row["entityName"] ?? row["name"]
             for field in ["name", "englishName", "valueType", "mutationKinds", "constraints"] {
                 change[field] = row[field]
             }
@@ -111,8 +123,18 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["effects"] = [SaveObject]()
             return change
         }
+        let totals = try Hades2SaveGift.totals(gifts)
+        for total in totals.sorted(by: { $0.owner.resource.utf8.lexicographicallyPrecedes($1.owner.resource.utf8) }) {
+            guard var effect = total.effect() else { continue }
+            changes.append(effect)
+            let resource = total.owner.resource
+            let title = codec.text?.index(language: language).displayNames[resource] ?? resource
+            effect["name"] = (language == "zh-CN" ? "赠礼资源累计 · " : "Gift resource total · ") + title
+            let index = actions.firstIndex { $0["id"] as? String == total.owner.id }!
+            actions[index]["effects"] = [effect]
+        }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,
                 "physicalChangeCount": changes.count, "actionCount": actions.count,
-                "actions": actions, "effectCount": 0]
+                "actions": actions, "effectCount": changes.count - actions.count]
     }
 }
