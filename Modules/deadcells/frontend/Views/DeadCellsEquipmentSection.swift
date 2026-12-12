@@ -85,6 +85,7 @@ struct DeadCellsEquipmentSection: View {
             ) { id in
                 if generation == model.runGeneration { model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: id) }
             }
+            .id(generation)
             .trainerPicker(.rowValue)
         }
     }

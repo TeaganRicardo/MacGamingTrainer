@@ -268,13 +268,33 @@ let wardrobeNames = [
     "outfit": ["SkinBase": "Default Outfit", "SkinRed": "Red Outfit"],
     "head": ["BaseFlame": "Classic Head", "BobbyFlame": "Bobby Head"],
 ]
-func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
+func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
         (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popups)
     }
-    wardrobeHost.layoutSubtreeIfNeeded()
-    return popups(wardrobeHost).first { $0.identifier?.rawValue == identifier }
+    root.layoutSubtreeIfNeeded()
+    return popups(root).first { $0.identifier?.rawValue == identifier }
 }
+func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
+    popup(in: wardrobeHost, identifier)
+}
+
+// AppKit can deliver a menu action after the view has updated. Keep the old
+// target alive so this exercises its callback, not just menu teardown.
+func retainedChoice(_ menu: NSPopUpButton, _ id: String) -> () -> Void {
+    guard let item = menu.itemArray.first(where: { $0.representedObject as? String == id }),
+          item.isEnabled, let action = item.action, let target = item.target else { fatalError("missing menu action") }
+    return { check(NSApp.sendAction(action, to: target, from: item), "menu callback was not delivered") }
+}
+let slotID = "deadcells.equipment.equippedSlot"
+wait("missing equipped slot picker") { equipmentPopup(slotID) != nil }
+let oldSlot = equipmentPopup(slotID)!
+let selectOldSlot = retainedChoice(oldSlot, "weapon1")
+model.applyBackendPayload(["live": wardrobeBase.merging(["runId": 14]) { _, new in new }])
+wait("the slot picker kept its previous run") { equipmentPopup(slotID).map { $0 !== oldSlot } == true }
+selectOldSlot()
+check(model.selectedEquipmentSlot == nil, "a retired slot picker selected gear in another run")
+model.applyBackendPayload(["live": wardrobeBase])
 func wardrobeView(_ kind: String) -> NSPopUpButton? {
     let component = kind == "outfit" ? "Outfit" : "Head"
     return equipmentPopup("deadcells.wear\(component).choice")
@@ -389,6 +409,32 @@ model.selectedEquipmentSlot = .backpack
 wait("an empty backpack unexpectedly allows replacement quality or a replacement write") {
     equipmentPopup(qualityPickerID)?.isEnabled == false && replaceButton()?.enabled == false
 }
+// A destination can occur in both scenes. Its ID alone does not identify the owner.
+let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = actionsHost
+func showScene(_ scene: Int) {
+    let state = wardrobeBase.merging([
+        "encounter": ["sceneId": scene], "exitChoices": [["id": "Shared", "title": "Shared"]]
+    ]) { _, new in new }
+    model.applyBackendPayload(["live": state])
+}
+func exitMenu() -> NSPopUpButton? { popup(in: actionsHost, "deadcells.teleportToExit.exit") }
+showScene(10)
+wait("missing live exit picker") { exitMenu()?.isEnabled == true }
+let originalMenu = exitMenu()!
+let selectOldExit = retainedChoice(originalMenu, "Shared")
+selectOldExit()
+showScene(10)
+check(model.canPerformRunAction("teleportToExit"), "same-scene refresh lost the exit")
+showScene(11)
+wait("the exit picker kept its previous scene") { exitMenu().map { $0 !== originalMenu && $0.isEnabled } == true }
+selectOldExit()
+check(model.selectedLiveExitID == nil && !model.canPerformRunAction("teleportToExit"),
+      "a retired menu enabled the exit shortcut in a different scene")
+retainedChoice(exitMenu()!, "Shared")()
+check(model.canPerformRunAction("teleportToExit"), "the new menu could not select its own exit")
+
 _ = loadWardrobe("head", 63)
 model.wearWardrobeChoice("BobbyFlame", kind: .head)
 check(model.wardrobeSelection(for: .head) == nil, "the Head wear dispatch retained old choices")
