@@ -44,53 +44,10 @@ class Field:
             raise SettingsFormatError(f'{self.name} must be between {self.minimum} and {self.maximum}.')
 
 
-_ASSIST = (
-    Field('enabled'),
-    Field('continueEnabled'),
-    Field('gameContinue', 'integer', 0, 6),
-    Field('easyParry'),
-    Field('easyTrap'),
-    Field('revealMap'),
-    Field('trapDamage', 'number', 0.2, 1),
-    Field('enemyHealth', 'number', 0.2, 1),
-    Field('enemyDamage', 'number', 0.2, 1),
-    Field('lockMimicSpawn'),
-    Field('modeAuto'),
-    Field('autoBreakDoors'),
-    Field('slowerMobs'),
-)
-_OPTION_FIELDS = (Field('showModsUI'),)
-_CUSTOM_FIELDS = (
-    Field('numMaxPotions', 'integer', 0, 20),
-    Field('cursedChestNumCurse', 'integer', 0, 99),
-    Field('numBossCells', 'integer', 0, 5),
-    Field('startingMoney', 'integer', 0, 9_999_999),
-    Field('mutationLimit', 'integer', 0, 20),
-    *(
-        Field(name)
-        for name in (
-            'colorless',
-            'legendary',
-            'unlimitedAmmo',
-            'legendariesDisabled',
-            'forgeUndergroundDisabled',
-            'perkDisabled',
-            'chargedObjectDisabled',
-            'freeObjectDisabled',
-            'affixesDisabled',
-            'authorizeDoublons',
-            'unlockFountain',
-            'oldShopCategories',
-            'curseHitOnePercent',
-            'hasInfection',
-            'randomSkin',
-            'randomSkinEveryLevel',
-            'randomHead',
-            'randomHeadEveryLevel',
-        )
-    ),
-    Field('fixedSeed', 'integer', -1, 2**31 - 1),
-)
+_FIELDS = json.loads(Path(__file__).with_name('settings_fields.json').read_bytes())
+_ASSIST = tuple(Field(**row) for row in _FIELDS['assist'])
+_OPTION_FIELDS = tuple(Field(**row) for row in _FIELDS['options'])
+_CUSTOM_FIELDS = tuple(Field(**row) for row in _FIELDS['custom'])
 
 
 def supports_settings(relative_path: str) -> bool:

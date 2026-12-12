@@ -4,6 +4,7 @@ typealias SelectedWorkerAdapter = DeadCellsWorker
 
 /// Diagnostic command slices only. The shipping worker remains unchanged.
 final class DeadCellsWorker: WorkerAdapter {
+    private let saves: WorkerSave<DeadCellsEditor>
     private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
     private let archive: URL
@@ -13,6 +14,8 @@ final class DeadCellsWorker: WorkerAdapter {
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
         archive = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+        let editor = try DeadCellsEditor(directory: module.appendingPathComponent("backend/editor"))
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: editor, provider: DeadCellsSaveProvider())
         workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("backend/workshop/rules.json"))
         profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
                                 payloadKey: "features", gameID: "deadcells",
@@ -20,6 +23,9 @@ final class DeadCellsWorker: WorkerAdapter {
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
+        if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+            return WorkerReply(try saves.dispatch(command, params: params))
+        }
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
         }
@@ -94,5 +100,5 @@ final class DeadCellsWorker: WorkerAdapter {
         return WorkerReply(payload, target: observation.target)
     }
 
-    func close() {}
+    func close() { saves.editor.close() }
 }
