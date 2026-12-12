@@ -194,7 +194,7 @@ struct DeadCellsValuesSection: View {
                       (0...ammo.capacity).contains(value) else {
                     return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
                 }
-                model.setLiveAmmo(value, slot: slot, token: ammo.token)
+                model.commitValueEdit(.ammo(value, slot: slot, token: ammo.token))
                 return current
             }
         )
@@ -257,7 +257,7 @@ struct DeadCellsValuesSection: View {
                 guard let value, DeadCellsLocalMultiplier.range.contains(value) else {
                     return input.rejected(message: text("deadcells.error.\(field.rawValue)Range"))
                 }
-                model.setLocalMultiplier(field, value)
+                model.commitValueEdit(.multiplier(field, value))
                 return model.gameSpeedText(model.localMultiplier(field))
             }
         )
@@ -308,13 +308,12 @@ struct DeadCellsValuesSection: View {
         let generation = model.editGeneration
         return { input in
             let current = observedText(field)
-            guard input.changed, generation == model.editGeneration, canEdit(field) else { return current }
+            guard input.changed, generation == model.editGeneration,
+                  canEdit(field) || model.canKeepLiveDraft else { return current }
             guard let value = field.parse(input.text) else {
                 return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
             }
-            if value != model.liveValue(field.rawValue) {
-                model.setLiveValue(field.rawValue, value: value)
-            }
+            model.commitValueEdit(.value(field.rawValue, value))
             return current
         }
     }

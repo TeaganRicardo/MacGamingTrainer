@@ -54,6 +54,18 @@ def area_shop(b, hero, stage, cinematic, *, reroll=True):
     if reroll:
         skip("JSGte", a=zero, b=b.get(candidate, "remainUses"))
         skip("JTrue", cond=b.call(340, b.get(b.get(candidate, "cd"), "fastCheck"), b.constant(622854144)))
+        # Native reroll clears the existing booths before filtering its queue.
+        # Retain them if this device has no category-compatible replacement.
+        row_type = b.code.fn(21433).resolve_fun(b.code).args[1].value
+        stock_index, stock_count, stock_storage = b.constant(0), b.get(stock, "length"), b.get(stock, "array")
+        stock_raw, row = b.register(9), b.register(row_type)
+        next_row = b.emit("Label")
+        skip("JSGte", a=stock_index, b=stock_count)
+        b.emit("GetArray", dst=stock_raw, array=stock_storage, index=stock_index)
+        b.emit("Incr", dst=stock_index)
+        b.emit("ToVirtual", dst=row, src=stock_raw)
+        b.jump_to(b.emit("JNull", reg=row, offset=0), next_row)
+        b.jump_to(b.emit("JFalse", cond=b.call(21433, candidate, row), offset=0), next_row)
     dx, dy, distance = b.register(3), b.register(3), b.register(3)
     b.emit("Sub", dst=dx, a=x, b=cx)
     b.emit("Sub", dst=dy, a=y, b=cy)

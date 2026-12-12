@@ -57,6 +57,12 @@ for line in sys.stdin:
         while (folder / "hold-refresh").exists() and time.monotonic() < deadline:
             time.sleep(0.005)
         assert not (folder / "hold-refresh").exists(), "Host never released the status read"
+        if (folder / "swap-run").exists():
+            state = json.loads((folder / "next-run.json").read_text())
+            (folder / "swap-run").unlink()
+        if (folder / "swap-ammo").exists():
+            state["ammunition"]["weapon1"].update(token=8, current=1)
+            (folder / "swap-ammo").unlink()
     if request["command"] == "live_set":
         params = request["params"]
         with (folder / "writes.jsonl").open("a") as sink:
@@ -302,6 +308,32 @@ for (label, requested) in [(localization.string("deadcells.stat.brutality"), "12
         !model.busy && writes().count == previous + 1 && field(label)?.stringValue == requested
     }
 }
+let hold = folder.appendingPathComponent("hold-refresh")
+let started = folder.appendingPathComponent("refresh-started")
+func commitDuringRefresh(_ value: String, _ label: String) throws {
+    try Data().write(to: hold)
+    type(value, into: field(label)!)
+    model.refreshFromHost()
+    wait("worker did not hold the read for " + label) { model.busy && FileManager.default.fileExists(atPath: started.path) }
+    finish()
+    try FileManager.default.removeItem(at: started)
+}
+let beforeRefreshEdits = writes().count
+try commitDuringRefresh("1", fragmentsLabel)
+try FileManager.default.removeItem(at: hold)
+wait("Refresh dropped the committed fragments") {
+    !model.busy && field(fragmentsLabel)?.stringValue == "1" && writes().count == beforeRefreshEdits + 1
+}
+try commitDuringRefresh("5", primaryAmmo)
+try FileManager.default.removeItem(at: hold)
+wait("Refresh dropped the committed ammunition") {
+    !model.busy && field(primaryAmmo)?.stringValue == "5" && writes().count == beforeRefreshEdits + 2
+}
+try Data().write(to: folder.appendingPathComponent("swap-ammo"))
+try commitDuringRefresh("3", primaryAmmo)
+try FileManager.default.removeItem(at: hold)
+wait("Refresh did not replace the magazine") { !model.busy && field(primaryAmmo)?.stringValue == "1" }
+check(writes().count == beforeRefreshEdits + 2, "a replacement magazine inherited its predecessor's edit")
 let writeCountBeforeMultipliers = writes().count
 // Keep the submitted multiplier visible while an old observation is in
 // flight. An invalid draft must never put the error on a valid readback.
@@ -330,17 +362,10 @@ type("３.０×", into: field(damageLabel)!)
 finish()
 check(field(damageLabel)?.stringValue == "3.0" && field(damageLabel)?.accessibilityHelp() != rangeError
       && writes().count == writeCountBeforeMultipliers + 1, "a corrected upper bound stayed invalid or wrote twice")
-let hold = folder.appendingPathComponent("hold-refresh")
-let started = folder.appendingPathComponent("refresh-started")
-try Data().write(to: hold)
-type("0,25", into: field(damageLabel)!)
-model.refreshFromHost()
-wait("the worker did not hold the status read") { model.busy && FileManager.default.fileExists(atPath: started.path) }
-finish()
+try commitDuringRefresh("0,25", damageLabel)
 check(field(damageLabel)?.stringValue == "0.25", "a status refresh dropped the committed edit")
 try FileManager.default.removeItem(at: hold)
 wait("lower endpoint failed") { !model.busy && model.liveValue("damageMultiplier") == 0.25 }
-try FileManager.default.removeItem(at: started)
 type("1.5", into: field(speedLabel)!)
 finish()
 wait("an unchanged native receipt left a pending multiplier visible") {
@@ -409,6 +434,19 @@ wait("a new run inherited the old Gold draft") {
 }
 finish()
 check(writes().count == writeCountAfterEdits, "changing runs dispatched the abandoned Gold draft")
+
+// A process can start a new run without a PID change while Return is in flight.
+let oldRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("run.json")))
+model.applyBackendPayload(["live": oldRun])
+wait("the previous run did not mount") { field(damageLabel)?.stringValue == "2.0" && field(goldLabel)?.stringValue == "7" }
+try FileManager.default.removeItem(at: started)
+try Data().write(to: folder.appendingPathComponent("swap-run"))
+try commitDuringRefresh("2.7", damageLabel)
+check(field(damageLabel)?.stringValue == "2.7", "pending damage edit was not visible")
+try FileManager.default.removeItem(at: hold)
+wait("worker did not switch runs") { !model.busy && model.live?.runId == 13 }
+check(writes().count == writeCountAfterEdits && model.liveValue("damageMultiplier") == 2,
+      "the new run inherited a multiplier submitted during Refresh")
 
 func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {

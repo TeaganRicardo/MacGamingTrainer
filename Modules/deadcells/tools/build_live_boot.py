@@ -1466,12 +1466,13 @@ def recipe(source: bytes) -> list[list]:
     ))
     function_indices.append(install_enemy_cell_drops(code, update.encode, update.enemy_cell_bonus))
     function_indices.extend(install_door_conditions(code, update.encode, update.ignore_door_conditions))
-    function_indices.extend(install_free_movement(
-        code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
-    ))
+    # Install the later Hero.fixedUpdate seam first (LightningAoe, then movement).
     function_indices.extend(install_player_damage(
         code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
         update.one_hit_kills, update.new_global(321),
+    ))
+    function_indices.extend(install_free_movement(
+        code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
     ))
     function_indices.extend(install_rapid_fire(code, update.encode, update.rapid_fire))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))

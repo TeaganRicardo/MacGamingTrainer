@@ -140,11 +140,23 @@ def _scope_secondary(function, encode, secondary, anchor, dst, attack, target):
     splice(function, anchor, [*block.finish(), call])
 
 
+def _scope_lightning(hero, encode, secondary):
+    # LightningAoe reads the Hero's affect but puts the victim in both slots.
+    # Attribute only this synchronous proc, never other self-damage.
+    expect(hero, 11836, "GetGlobal", dst=30, **{"global": 4658})  # LightningAoe
+    expect(hero, 13119, "Call2", dst=171, fun=875, arg0=0, arg1=80)  # Hero.getHighestAffectValue
+    expect(hero, 13123, "Call3", dst=144, fun=18460, arg0=147, arg1=6, arg2=196)
+    _scope_secondary(hero, encode, secondary, 13129, 1, 144, 147)
+
+
 def install_player_damage(code, encode, percent_global, hundred_ptr, enabled_global, secondary):
     indices = [
         install_multiplier(code, encode, percent_global, hundred_ptr, secondary),
         install_one_hit_guard(code, encode, enabled_global, secondary),
     ]
+    hero = code.fn(2155)
+    _scope_lightning(hero, encode, secondary)
+    indices.append(code.functions.index(hero))
     # Native player effects with an intentionally anonymous packet. Exclude
     # HeroAttackSource:651: its damage already derives from the first finalDmg.
     for identifier, anchors, dst, attack, target in (

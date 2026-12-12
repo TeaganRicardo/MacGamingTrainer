@@ -250,6 +250,15 @@ def verify_area_selection():
         return registers[shop]
 
     assert pick() is nearer
+    # Another category's reserve is not usable by this device. The stock
+    # reroll destroys the room's existing booths before checking its queue.
+    fixture.objects[nearer]["cat"] = "skill"
+    assert pick() is fixture.shop
+    fixture.objects[fixture.hero]["focused"] = nearer
+    assert pick() is fixture.shop
+    fixture.objects[fixture.shop]["cat"] = "skill"
+    assert pick() is None
+    fixture.objects[fixture.shop]["cat"] = fixture.objects[nearer]["cat"] = "weapon"
     fixture.objects[fixture.hero]["focused"] = fixture.shop
     assert pick() is fixture.shop
     fixture.objects[fixture.shop]["_level"] = object()

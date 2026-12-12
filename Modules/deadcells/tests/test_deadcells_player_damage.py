@@ -3,7 +3,9 @@
 from types import SimpleNamespace
 
 from test_deadcells_free_movement import Object, Word, encode, execute, fn
-from player_damage import ATTACK_UPDATE_DAMAGE, ENTITY_APPLY_ATTACK, _scope_secondary, install_multiplier, install_one_hit_guard
+from player_damage import (
+    ATTACK_UPDATE_DAMAGE, ENTITY_APPLY_ATTACK, _scope_lightning, _scope_secondary, install_multiplier, install_one_hit_guard,
+)
 
 
 def stock():
@@ -64,14 +66,19 @@ def test_cases():
     head = Object({25: level, 118: None, 144: Object({0: hero})})
     enemy = Object({25: level, 118: None, 108: team})
 
+    state = {2: None}
+
     def hit(*, percent=200, actor=hero, owner=None, result=0, damage_type=0, target_team=team, live_hero=hero,
             mob=True, boss=False, obstruction=False, soft=False, base=40, additive=10, networking=False,
-            admitted=True, secondary=False, identifier="Zombie", group=0, incoming=4):
+            admitted=True, secondary=False, identifier="Zombie", group=0, incoming=4, one_hit=True, proc=None):
         target = Object({25: level, 51: 40, 55: 0 if soft else -1, 56: 1, 99: obstruction, 108: target_team,
                          129: {"id": identifier, "group": group, "props": {}}})
         packet = Object({7: actor, 8: Object({0: owner}) if owner else None, 13: damage_type, 14: result, 15: 1.5})
+        if proc is not None:
+            packet = proc
+            target = packet.fields[7]
         before = packet.fields.copy()
-        globals_ = {0: percent, 1: True, 2: packet if secondary else None,
+        globals_ = {0: percent, 1: one_hit, 2: packet if secondary else state[2],
                     429: Object({5: Object({20: live_hero})}), 397: target if mob else None,
                     341: target if boss else None, 4112: trap, 2586: head, 1343: 2}
         calls = {6007: lambda obj, kind: obj is kind,
@@ -117,10 +124,33 @@ def test_cases():
     native = fn(2017, 4, [(1, "Call2", {"dst": 2, "fun": 6976, "arg0": 3, "arg1": 28})])
     _scope_secondary(native, encode, 2, 1, 2, 3, 28)
     outer, inner = object(), object()
-    state = {2: outer}
+    state[2] = outer
     observed = []
     execute(native.ops, 0, {3: inner, 28: enemy}, state, {6976: lambda *_: observed.append(state[2])})
     assert observed == [inner] and state[2] is outer
+
+    # Hero's LightningAoe proc is self-sourced. Nested packets stay distinct;
+    # even the same target hitting itself outside this call receives no boost.
+    lightning = fn(2155, 13130, [
+        (11836, "GetGlobal", {"dst": 30, "global": 4658}),
+        (13119, "Call2", {"dst": 171, "fun": 875, "arg0": 0, "arg1": 80}),
+        (13123, "Call3", {"dst": 144, "fun": 18460, "arg0": 147, "arg1": 6, "arg2": 196}),
+        (13129, "Call2", {"dst": 1, "fun": 6976, "arg0": 144, "arg1": 147}),
+    ])
+    _scope_lightning(lightning, encode, 2)
+
+    enemy.fields.update({51: 40, 55: -1, 56: 1, 99: False})
+    bolt = Object({7: enemy, 8: None, 13: 3, 14: 0, 15: 1.5})
+
+    def proc(packet, victim):
+        assert packet is bolt and victim is enemy
+        assert hit(proc=packet) == (100, 40)
+        assert hit(proc=packet, percent=100, one_hit=False) == (50, 4)
+        execute(native.ops, 0, {3: inner, 28: victim}, state, {6976: lambda *_: observed.append(state[2])})
+        assert observed[-1] is inner and state[2] is bolt
+
+    execute(lightning.ops, 13129, {144: bolt, 147: enemy}, state, {6976: proc})
+    assert state[2] is outer and hit(proc=bolt) == (50, 4)
 
     shifted = stock()
     shifted.functions[0].ops[268].df["src"].value = 99
