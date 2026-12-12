@@ -18,15 +18,15 @@ from games.deadcells.workshop.item_descriptions import read_item_descriptions  #
 from games.deadcells.workshop.live_catalog import discoverable_blueprint_ids, read_live_catalog  # noqa: E402
 
 
-def localization_mo(messages):
+def localization_mo(messages, order="<"):
     rows = [(source.encode(), translated.encode()) for source, translated in messages.items()]
     payload = bytearray()
     sources, translations = [], []
     for source, translated in rows:
         for string, table in ((source, sources), (translated, translations)):
-            table.append(struct.pack("<II", len(string), 28 + 16 * len(rows) + len(payload)))
+            table.append(struct.pack(order + "II", len(string), 28 + 16 * len(rows) + len(payload)))
             payload += string + b"\0"
-    header = struct.pack("<7I", 0x950412DE, 0, len(rows), 28, 28 + 8 * len(rows), 0, 0)
+    header = struct.pack(order + "7I", 0x950412DE, 0, len(rows), 28, 28 + 8 * len(rows), 0, 0)
     return header + b"".join(sources + translations) + payload
 
 
@@ -44,7 +44,7 @@ def description_fixture_pak(items, catalogs):
     root += entry("data.cdb", json.dumps({"sheets": [{"name": "item", "lines": items}]}).encode())
     root += b"\x04lang\1" + struct.pack("<I", len(catalogs))
     for language, text in catalogs.items():
-        root += entry(f"main.{language}.mo", localization_mo(text))
+        root += entry(f"main.{language}.mo", text if isinstance(text, bytes) else localization_mo(text))
     root += b"DATA"
     return struct.pack("<3sBII", b"PAK", 0, 12 + len(root), len(payload)) + root + payload
 

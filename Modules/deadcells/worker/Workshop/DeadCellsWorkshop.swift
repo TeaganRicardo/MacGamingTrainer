@@ -1,0 +1,71 @@
+import Foundation
+
+struct DeadCellsWorkshop {
+    private let rules: [WorkshopRule]
+    private let invalid = WorkerFailure("invalid_value", "deadcells.error.invalidValue")
+
+    init(rulesURL: URL) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        rules = try decoder.decode([WorkshopRule].self, from: Data(contentsOf: rulesURL))
+    }
+
+    func catalog(_ params: [String: Any]) throws -> WorkerReply {
+        guard let source = params["source"] as? String else { throw invalid }
+        do {
+            let database = try CastleDatabase(DeadCellsPak(URL(fileURLWithPath: source)).read("data.cdb"))
+            let offered = try rules.filter(database.hasEffect)
+            return WorkerReply(["sourcePath": source, "rules": offered.map(\.row)])
+        } catch {
+            throw WorkerFailure("workshop_read_failed", "deadcells.workshop.readFailed", diagnostic: String(describing: error))
+        }
+    }
+
+    func export(_ params: [String: Any]) throws -> WorkerReply {
+        guard let source = params["source"] as? String, let destination = params["destination"] as? String,
+              let changes = params["changes"] as? [String: Any] else { throw invalid }
+        do {
+            var directory: ObjCBool = false
+            guard destination.hasPrefix("/"), FileManager.default.fileExists(atPath: destination, isDirectory: &directory),
+                  directory.boolValue else { throw WorkshopError("Choose an existing folder for the exported mod.") }
+            guard !changes.isEmpty else { throw WorkshopError("Choose at least one Workshop effect.") }
+            var database = try CastleDatabase(DeadCellsPak(URL(fileURLWithPath: source)).read("data.cdb"))
+            var modified = [String: Int]()
+            for (name, change) in changes {
+                guard let rule = rules.first(where: { $0.name == name }) else {
+                    throw WorkshopError("Unknown Workshop rule \(name).")
+                }
+                let count = try database.apply(rule, change: change)
+                if count > 0 { modified[name] = count }
+            }
+            guard !modified.isEmpty else {
+                throw WorkshopError("The selected controls produce no changes for this game database.")
+            }
+            let folder = try publish(database.encoded(), into: URL(fileURLWithPath: destination))
+            return WorkerReply(["folder": folder.path, "changed": modified, "sourcePath": source])
+        } catch {
+            throw WorkerFailure("workshop_export_failed", "deadcells.workshop.exportFailed", diagnostic: String(describing: error))
+        }
+    }
+
+    private func publish(_ data: Data, into destination: URL) throws -> URL {
+        var template = destination.appendingPathComponent("Dead Cells Trainer XXXXXX").path.utf8CString
+        guard template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }) != nil else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        let folder = URL(fileURLWithPath: String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        do {
+            let archive = folder.appendingPathComponent("res.pak")
+            try DeadCellsPak.workshop(database: data).write(to: archive, options: .withoutOverwriting)
+            let metadata = #"{"name":"Mac Gaming Trainer","category":"Gameplay","visibility":"Private"}"# + "\n"
+            try Data(metadata.utf8).write(to: folder.appendingPathComponent("settings.json"), options: .withoutOverwriting)
+            guard try DeadCellsPak(archive).read("data.cdb") == data else {
+                throw WorkshopError("The exported Workshop archive failed verification.")
+            }
+            return folder
+        } catch {
+            try FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+}

@@ -1,0 +1,270 @@
+"""Exercise the Swift Worker and Python adapter against generated assets and profiles."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import sys
+import tempfile
+from unittest.mock import patch
+import zlib
+
+MGT_PLATFORM = "macos"
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "Tools"))
+sys.path.insert(0, str(ROOT / "Backend"))
+sys.path.insert(0, str(ROOT / "tests"))
+from build_swift_worker import build_worker  # noqa: E402
+from core.adapter import GameAdapterContext  # noqa: E402
+from core.protocol import JsonlRequestRouter  # noqa: E402
+from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
+from games.deadcells.workshop import RULES  # noqa: E402
+from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
+from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
+from module_support import load_manifest  # noqa: E402
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
+from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
+
+
+def database():
+    rows = {
+        "hero": [{"props": {
+            "heroLife": 2**53 + 1, "runSpd": 0.25, "rallyPerHit": 0.2, "gravityFactor": 1.2, "onHitGlobalShield": 5,
+        }, "skills": [
+            {"skill": "DodgeRoll", "cooldown": 0.4, "props": {"power": 0.8}},
+            {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 0.6}},
+            {"skill": "JumpBeheaded", "props": {"power": 0.4}},
+        ]}],
+        "weapon": [{"strikeChain": [{"power": [25, 35, -1, -0.0], "coolDown": 0.25, "critMul": 2, "animSpd": 1.25}]}],
+        "mob": [{"life": 200, "skill": [{"power": 5, "coolDown": 4}], "newSkill": [{"power": 8, "cooldown": 2}],
+                 "props": {"moveSpeedMul": 0.5}}],
+        "item": [{"group": 3, "castCD": 12, "moneyCost": 21, "cellCost": 24,
+                  "commonProps": {"ammo": 10, "ammoRecoveryTick": 2, "ammoRecoveryStart": 3}},
+                 {"group": 8, "castCD": 10}],
+        "difficulty": [{"goldRatio": 1, "cellDropMultiplier": 2, "fountainLockLevel": 3, "exitsLocked": True,
+                        "carriedInfection": 2}],
+        "blueprintDrop": [{"chance": 0.2}],
+        "level": [{"tripleUps": 1, "doubleUps": 0, "baseLootLevel": 1, "mobDensity": 3, "eliteRoomChance": 0.3,
+                   "props": {"timedDoor": 5, "levelTrapFrequency": 1.5}, "nextLevels": [{"gates": 1023}]},
+                  {"tripleUps": 0, "doubleUps": 0}],
+        "unknown": [{"text": 'title \\"12.3" 中文 true false', "field": None, "number": 2.0}],
+    }
+    data = {"sheets": [{"name": key, "lines": value} for key, value in rows.items()]}
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def stamped_pak(contents, offset=0):
+    # Base asset with a version stamp, wide offset, and an extra nested directory.
+    header = bytes(64) + b"\0\1" + struct.pack("<I", 2) + b"\x04lang\1" + bytes(4)
+    header += b"\x08data.cdb\2" + struct.pack("<QII", offset, len(contents), zlib.adler32(contents)) + b"DATA"
+    return struct.pack("<3sBII", b"PAK", 1, len(header) + 12, len(contents)) + header + contents
+
+
+def compare_exports(actual, expected, destination):
+    native, oracle = (Path(row["result"].pop("folder")) for row in (actual, expected))
+    assert native.parent == destination and native.name.startswith("Dead Cells Trainer ")
+    assert native != oracle and native.stat().st_mode & 0o777 == 0o700
+    assert {entry.name for entry in native.iterdir()} == {"settings.json", "res.pak"}
+    assert (native / "settings.json").read_bytes() == (oracle / "settings.json").read_bytes()
+    assert Pak(native / "res.pak").read("data.cdb") == Pak(oracle / "res.pak").read("data.cdb")
+    assert (native / "res.pak").read_bytes() == (oracle / "res.pak").read_bytes()
+
+
+def seed_profiles(adapter):
+    adapter.profiles.root.mkdir(parents=True)
+    for name, version, features in (
+        ("Older", 1, {"infiniteHealth": True, "gameSpeed": 7.0}),
+        ("Slow", 1, {"infiniteHealth": False, "gameSpeed": 0}),
+        ("Broken", 1, {"infiniteHealth": 1, "gameSpeed": 1.0}),
+        ("Newer", 9, {}),
+    ):
+        raw = {"name": name, "schemaVersion": version, "gameID": "deadcells", "features": features,
+               "updatedAt": "2026-01-01T00:00:00+00:00"}
+        adapter.profiles.path(name).write_text(json.dumps(raw))
+
+
+def profile_requests(send):
+    send("status")
+    send("restore_desired", **{**DESIRED_DEFAULTS, "infiniteHealth": True})
+    send("restore_desired", gameSpeed=1.5)
+    send("restore_desired", **{**DESIRED_DEFAULTS, "cellsMultiplier": False})
+    send("status")
+    for key, initial in DESIRED_DEFAULTS.items():
+        value = True if isinstance(initial, bool) else 2.675 if isinstance(initial, float) else 5
+        send("set_desired", feature=key, value=value)
+        send("set_desired", feature=key, value=0 if isinstance(initial, bool) else True)
+    for key, values in (("gameSpeed", [0.2499, 0.25, 1.125, 1.135, 1.005, 2.675, 3, 3.0001]),
+                        ("cellsMultiplier", [0, 1, 20, 21, 1.1]), ("blueprintDropChance", [-2, -1, 100, 101, 1.1])):
+        for value in values:
+            send("set_desired", feature=key, value=value)
+    send("set_desired", feature="invincibility", value=True)
+    send("list_profiles")
+    send("save_profile", name="  试验  ", shortcuts={"_layoutVersion": 2, "rapidFire": {
+        "keyCode": 1, "modifiers": 256, "keyLabel": "S",
+    }})
+    send("disable_all")
+    send("load_profile", name="试验")
+    send("save_profile", name="without shortcuts")
+    send("delete_profile", name="without shortcuts")
+    send("delete_profile", name="missing")
+    send("save_profile", name="../other")
+    send("save_profile", name="illegal shortcut", shortcuts=[])
+    for name in ("Older", "Slow", "Newer", "Broken", "absent"):
+        send("load_profile", name=name)
+        send("status")
+    send("save_profile", name="Newer")
+    send("delete_profile", name="Newer")
+    send("diagnostics")
+    send("disable_all")
+    send("status")
+
+
+def normalize_generated_dates(reply):
+    for row in reply.get("result", {}).get("profiles", []):
+        if row["name"] in {"试验", "without shortcuts"}:
+            assert row.pop("updatedAt")
+
+
+HOST = r"""
+let args = CommandLine.arguments
+let root = URL(fileURLWithPath: args[2])
+let input = try Data(contentsOf: root.appendingPathComponent("requests.json"))
+let requests = try TrainerJSON.request(with: input) as! [[String: Any]]
+let worker = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [],
+                            maxStdoutBufferBytes: 4096)
+var replies = [[String: Any]]()
+var stopped = false
+try worker.start(scriptURL: root.appendingPathComponent("module.json"), gameID: "deadcells",
+    onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
+    onStderr: { fputs($0, stderr) }, onTermination: { _ in stopped = true })
+for request in requests { worker.send(request) { error in precondition(error == nil) } }
+let deadline = Date().addingTimeInterval(20)
+while replies.count < requests.count && !stopped && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+}
+precondition(replies.count == requests.count)
+worker.stop()
+while !stopped && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+precondition(stopped)
+try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("replies.json"))
+"""
+
+
+def stage(root, manifest):
+    module = manifest.source_path.parent
+    shutil.copyfile(manifest.source_path, root / "module.json")
+    rules = Path("backend/workshop/rules.json")
+    (root / rules.parent).mkdir(parents=True)
+    shutil.copyfile(module / rules, root / rules)
+    build_worker("deadcells", root / "worker", optimize=False)
+    main = root / "main.swift"
+    main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
+    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+
+
+def launch(root, requests, name):
+    (root / "requests.json").write_text(json.dumps(requests))
+    launch_fixture(
+        [str(root / "host"), FixtureWorker(str(root / "worker")), str(root)], capture_output=True, check=True,
+        journey=name, provisional=True, env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
+    )
+    return json.loads((root / "replies.json").read_bytes())
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
+    root = Path(temporary)
+    source = root / "res.pak"
+    original = stamped_pak(database())
+    source.write_bytes(original)
+    target = root / "导出"
+    target.mkdir()
+    previous = target / "Dead Cells Trainer existing"
+    previous.mkdir()
+    (previous / "res.pak").write_bytes(b"keep me")
+    requests = []
+
+    def send(command, **params):
+        requests.append({"id": str(len(requests)), "command": command, "params": params})
+
+    def export(changes, destination=target):
+        send("export_workshop", source=str(source), changes=changes, destination=str(destination))
+
+    send("hello")
+    send("workshop_catalog", source=str(source))
+    export({rule.name: True if rule.is_toggle else rule.maximum for rule in RULES})
+    requests.append(requests[-1])  # Exactly once: reusing this id must not create another folder.
+    export({"weaponDamage": 0.5, "shopPrices": 0, "skillCooldown": 0.5, "health": 1})
+    for invalid in ({}, {"noSuchRule": True}, {"health": 1}, {"health": True}, {"health": 40},
+                    {"openFountains": 1}, {"normalScrolls": 1.1}, {"weaponDamage": 1.0000001}):
+        export(invalid)
+    export({"health": 2}, root / "missing")
+    export({"health": 2}, "relative")
+    send("export_workshop", source=str(source), destination=str(target), changes=[])
+    send("workshop_catalog", source=None)
+    for i, payload in enumerate((
+        workshop_pak("data.cdb", database()), workshop_pak("other", b"{}"), original[:-1] + b"!",
+        stamped_pak(b"{}", 2**64 - 1), b"PAK", stamped_pak(b"{"), stamped_pak(b'{"sheets":[]}'),
+        stamped_pak(b'{"sheets":[{"name":"a","lines":[]},{"name":"a","lines":[]}]}'),
+    )):
+        sample = root / f"{i}.pak"
+        sample.write_bytes(payload)
+        send("workshop_catalog", source=str(sample))
+
+    profile_requests(send)
+    manifest = load_manifest("deadcells").runtime
+    stage(root, manifest)
+    native = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root))
+    oracle = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root / "baseline"))
+    for adapter in (native, oracle):
+        seed_profiles(adapter)
+    router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
+    descriptions = description_fixture_pak(
+        [
+            {"id": "Item", "group": 4, "gameplayDesc": "A ", "props": {"a": 0.125}, "commonProps": {"a": 1}},
+            {"id": "Mutation", "group": 12, "gameplayDesc": "B", "commonProps": {"b": 1, "bIncPerTier": 1}},
+            {"id": "Head", "group": 14, "gameplayDesc": "ONLYIMG", "ambiantDesc": "ALT"},
+            {"id": "Ignored", "group": 8, "gameplayDesc": "B"},
+        ],
+        {"en": {"A": " First ::a::%.  \n\n {second@rare} ::+a:: ::b::.", "B": "Value ::b::.",
+                "ONLYIMG": "{logo@img}", "ALT": "Alternative."},
+         "zh": localization_mo({"A": "中文版 {暴击@CC} ::a::％", "ALT": "备用文本。"}, order=">")},
+    )
+    archive = native.game_directory / "res.pak"
+    for adapter in (native, oracle):
+        adapter.game_directory.mkdir(parents=True)
+        (adapter.game_directory / "res.pak").write_bytes(descriptions)
+    send("item_description_catalog")
+    send("item_description_catalog", extra=True)
+    replies = launch(root, requests, "deadcells_swift_offline")
+    assert len(requests) == len(replies) and replies[2] == replies[3]
+    assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
+    assert len(replies[2]["result"]["changed"]) == len(RULES)
+    assert len(list(target.iterdir())) == 3 and (previous / "res.pak").read_bytes() == b"keep me"
+    for i, (request, actual) in enumerate(zip(requests, replies)):
+        if i == 3:
+            continue
+        with patch("logging.exception"):
+            expected = router.handle(request)
+        if expected["ok"] and request["command"] == "export_workshop":
+            compare_exports(actual, expected, target)
+        normalize_generated_dates(actual)
+        normalize_generated_dates(expected)
+        assert actual == expected, (i, request, actual, expected)
+    assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
+    for name in ("Broken", "Newer"):
+        assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
+    assert source.read_bytes() == original and archive.read_bytes() == descriptions
+    for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
+        for adapter in (native, oracle):
+            file = adapter.game_directory / "res.pak"
+            if sample is None:
+                file.unlink()
+            else:
+                file.write_bytes(sample)
+        request = {"id": name, "command": "item_description_catalog", "params": {}}
+        with patch("logging.exception"):
+            expected = router.handle(request)
+        observed = launch(root, [request], "deadcells_swift_" + name)
+        assert observed == [expected], (name, observed, expected)
+    print(f"Swift Dead Cells offline worker: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")
