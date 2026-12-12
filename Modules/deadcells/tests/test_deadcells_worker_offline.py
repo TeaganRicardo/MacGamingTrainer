@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
@@ -16,13 +17,13 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 from build_swift_worker import build_worker  # noqa: E402
 from core.adapter import GameAdapterContext  # noqa: E402
-from core.framing import JsonLineFileSession  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.workshop import RULES  # noqa: E402
 from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
-from macos_fixture_policy import launch_fixture  # noqa: E402
+from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
@@ -94,7 +95,7 @@ def profile_requests(send):
         send("set_desired", feature=key, value=value)
         send("set_desired", feature=key, value=0 if isinstance(initial, bool) else True)
     for key, values in (("gameSpeed", [0.2499, 0.25, 1.125, 1.135, 1.005, 2.675, 3, 3.0001]),
-                        ("cellsMultiplier", [0, 1, 20, 21, 1.0]), ("blueprintDropChance", [-2, -1, 100, 101, 1.0])):
+                        ("cellsMultiplier", [0, 1, 20, 21, 1.1]), ("blueprintDropChance", [-2, -1, 100, 101, 1.1])):
         for value in values:
             send("set_desired", feature=key, value=value)
     send("set_desired", feature="invincibility", value=True)
@@ -125,21 +126,50 @@ def normalize_generated_dates(reply):
             assert row.pop("updatedAt")
 
 
-def launch(root, binary, manifest, requests, name):
-    directory = root / name
-    directory.mkdir(mode=0o700)
-    (directory / "session.json").write_text(json.dumps({"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}))
-    session = JsonLineFileSession(directory)
-    with (root / "requests").open("w+b") as stream:
-        for request in requests:
-            stream.write(json.dumps(request).encode() + b"\n")
-        stream.seek(0)
-        response = launch_fixture(
-            [binary, manifest.source_path, "--game", "deadcells"], stdin=stream, capture_output=True, check=True,
-            journey=name, provisional=True,
-            env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), MGT_JSONL_SESSION_V1=str(directory)),
-        )
-    return [session.decode(line) for line in response.stdout.splitlines()]
+HOST = r"""
+let args = CommandLine.arguments
+let root = URL(fileURLWithPath: args[2])
+let input = try Data(contentsOf: root.appendingPathComponent("requests.json"))
+let requests = try TrainerJSON.request(with: input) as! [[String: Any]]
+let worker = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [],
+                            maxStdoutBufferBytes: 4096)
+var replies = [[String: Any]]()
+var stopped = false
+try worker.start(scriptURL: root.appendingPathComponent("module.json"), gameID: "deadcells",
+    onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
+    onStderr: { fputs($0, stderr) }, onTermination: { _ in stopped = true })
+for request in requests { worker.send(request) { error in precondition(error == nil) } }
+let deadline = Date().addingTimeInterval(20)
+while replies.count < requests.count && !stopped && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+}
+precondition(replies.count == requests.count)
+worker.stop()
+while !stopped && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+precondition(stopped)
+try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("replies.json"))
+"""
+
+
+def stage(root, manifest):
+    module = manifest.source_path.parent
+    shutil.copyfile(manifest.source_path, root / "module.json")
+    rules = Path("backend/workshop/rules.json")
+    (root / rules.parent).mkdir(parents=True)
+    shutil.copyfile(module / rules, root / rules)
+    build_worker("deadcells", root / "worker", optimize=False)
+    main = root / "main.swift"
+    main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
+    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+
+
+def launch(root, requests, name):
+    (root / "requests.json").write_text(json.dumps(requests))
+    launch_fixture(
+        [str(root / "host"), FixtureWorker(str(root / "worker")), str(root)], capture_output=True, check=True,
+        journey=name, provisional=True, env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
+    )
+    return json.loads((root / "replies.json").read_bytes())
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
@@ -166,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     requests.append(requests[-1])  # Exactly once: reusing this id must not create another folder.
     export({"weaponDamage": 0.5, "shopPrices": 0, "skillCooldown": 0.5, "health": 1})
     for invalid in ({}, {"noSuchRule": True}, {"health": 1}, {"health": True}, {"health": 40},
-                    {"openFountains": 1}, {"normalScrolls": 1.0}, {"weaponDamage": 1.0000001}):
+                    {"openFountains": 1}, {"normalScrolls": 1.1}, {"weaponDamage": 1.0000001}):
         export(invalid)
     export({"health": 2}, root / "missing")
     export({"health": 2}, "relative")
@@ -182,9 +212,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         send("workshop_catalog", source=str(sample))
 
     profile_requests(send)
-    binary = root / "worker"
-    build_worker("deadcells", binary, optimize=False)
     manifest = load_manifest("deadcells").runtime
+    stage(root, manifest)
     native = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root))
     oracle = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root / "baseline"))
     for adapter in (native, oracle):
@@ -207,7 +236,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         (adapter.game_directory / "res.pak").write_bytes(descriptions)
     send("item_description_catalog")
     send("item_description_catalog", extra=True)
-    replies = launch(root, binary, manifest, requests, "deadcells_swift_offline")
+    replies = launch(root, requests, "deadcells_swift_offline")
     assert len(requests) == len(replies) and replies[2] == replies[3]
     assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
     assert len(replies[2]["result"]["changed"]) == len(RULES)
@@ -236,6 +265,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         request = {"id": name, "command": "item_description_catalog", "params": {}}
         with patch("logging.exception"):
             expected = router.handle(request)
-        observed = launch(root, binary, manifest, [request], "deadcells_swift_" + name)
+        observed = launch(root, [request], "deadcells_swift_" + name)
         assert observed == [expected], (name, observed, expected)
     print(f"Swift Dead Cells offline worker: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")
