@@ -49,9 +49,12 @@ cleared = {
     "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
-native_fixture = mode.startswith(("held-", "restore-"))
 scroll_count = 0
 collector_purchased = False
+
+
+def native_fixture():
+    return mode.startswith(("held-", "restore-")) or (home / "process-exited").exists()
 
 
 def ready(adapter, *, affix_options=False):
@@ -78,7 +81,7 @@ def ready(adapter, *, affix_options=False):
 
 class LifecycleFixture(DeadCellsAdapter):
     def dispatch(self, command, params, request_id):
-        if native_fixture:
+        if native_fixture():
             # Replace only launch and the game process. The real adapter,
             # mailbox and readback verification run through the Host.
             if command == "live_launch":
@@ -89,7 +92,12 @@ class LifecycleFixture(DeadCellsAdapter):
                 game.confirm_preferences = mode != "restore-mismatch"
                 self.live.process = game
                 self.live.directory = game_dir
-                (home / "native.pid").write_text(str(game.pid), encoding="ascii")
+                if mode.startswith("scroll-unknown"):
+                    # Deliver the launch receipt before the Host can see this process.
+                    game.pid = 4321
+                    (home / "candidate.pid").write_text(str(game.pid), encoding="ascii")
+                else:
+                    (home / "native.pid").write_text(str(game.pid), encoding="ascii")
                 with patch.object(self.live, "launch", return_value=self.live._waiting()), patch(
                     "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
                 ):
@@ -118,7 +126,7 @@ class LifecycleFixture(DeadCellsAdapter):
                 while not release.exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
                 assert release.exists(), "Host fixture did not release the first scroll receipt"
-                if mode == "scroll-unknown":
+                if mode.startswith("scroll-unknown"):
                     raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
         elif command == "live_complete_collector":
             global collector_purchased
@@ -174,7 +182,7 @@ for line in sys.stdin:
         while not (home / "release-settings").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert (home / "release-settings").exists()
-    if native_fixture and request["command"].startswith("live_") and adapter.live.process is not None:
+    if native_fixture() and request["command"].startswith("live_") and adapter.live.process is not None:
         (home / "native-operations.json").write_text(json.dumps(adapter.live.process.operations), encoding="ascii")
         if (mode, request["command"]) in {
             ("restore-read-lost", "live_state"), ("restore-lost", "live_apply_preferences"),
@@ -195,22 +203,28 @@ func wait(_ predicateDescription: String, _ condition: () -> Bool) {
 }
 
 let env = ProcessInfo.processInfo.environment
+let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 let home = URL(fileURLWithPath: env["HOME"]!)
 let trace = home.appendingPathComponent("live-requests.log")
 func requests() -> [String] {
     ((try? String(contentsOf: trace, encoding: .ascii)) ?? "").split(separator: "\n").map(String.init)
 }
 NSApplication.shared.setActivationPolicy(.accessory)
+var missingSnapshots = 0
 let monitor = TrainerTargetProcessMonitor(snapshot: {
     // An unbundled executable publishes no NSWorkspace launch notice. Only
     // a Host presence refresh can read this later process observation.
     let file = home.appendingPathComponent("native.pid")
     let identifier = (try? String(contentsOf: file, encoding: .ascii)).flatMap(Int32.init)
+    if identifier == nil { missingSnapshots += 1 }
     return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: 0, processIdentifier: identifier)
 })
-let session = TrainerBackendSession(client: BackendClient(
+let client = BackendClient(
     process: BackendProcess(executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: ["-u"])
-))
+)
+let session = mode == "occupied"
+    ? TrainerBackendSession(client: client, acquireTargetOwnership: { .occupied(ownerPID: nil) })
+    : TrainerBackendSession(client: client)
 let context = TrainerGameContext<DeadCellsGameModule>(
     session: session, backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
     logSink: TrainerLogSink(url: home.appendingPathComponent("host.log")),
@@ -229,13 +243,23 @@ func waitForLaunchAdmission() {
 let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimitedJumps"), ("noMalaise", "noMalaise")]
 wait("backend should be available") { model.hostActionsEnabled }
 precondition(!monitor.isRunning && !model.connected && model.collectorUnavailable != nil)
+if mode == "occupied" {
+    let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+    precondition(!card.primaryActionEnabled && model.unavailableReason(.liveLaunch)?.key == "host.liveSession.occupied")
+    card.performPrimaryAction()
+    model.launchActionFromHost?()
+    precondition(!model.busy && requests().isEmpty)
+    context.beginTermination()
+    context.prepareForTermination {}
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
 model.completeCollectorBlueprint()
 for (feature, _) in liveToggles {
     precondition(model.liveToggleUnavailableReason(feature) == nil)
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
 }
-let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 if mode.hasPrefix("restore-") {
     model.setLocalMultiplier(.movementSpeed, 1.75)
     wait("acknowledge desired speed") { !model.busy && model.localMultiplier(.movementSpeed) == 1.75 }
@@ -316,6 +340,10 @@ if mode.hasPrefix("restore-") {
     wait("settle restoration journey") { ended }
     print("deadcells_live_lifecycle_fixture_ok")
     return
+}
+if mode.hasPrefix("scroll-unknown") {
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge only movement speed") { !model.busy && model.localMultiplier(.movementSpeed) == 1.75 }
 }
 if mode.hasPrefix("held-") {
     let profile = mode == "held-profile"
@@ -482,7 +510,7 @@ if mode != "unknown" {
     }
     try Data().write(to: home.appendingPathComponent("release-scroll"))
     wait("the scroll request lane should settle") { !model.busy }
-    if mode == "scroll-unknown" {
+    if mode.hasPrefix("scroll-unknown") {
         checkReadOnlyAfterUnknown()
         let oldWorker = session.lifecycleID
         let before = requests()
@@ -496,6 +524,48 @@ if mode != "unknown" {
         model.refreshFromHost()
         wait("read-only refresh after worker replacement") { !model.busy }
         precondition(model.backendStatus.requiresTargetRestart && requests() == before)
+        func tryLaunch() {
+            if mode == "scroll-unknown-card" {
+                context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+            } else {
+                model.launchActionFromHost?()
+            }
+        }
+        tryLaunch()
+        precondition(!model.busy && requests() == before)
+
+        // Losing the monitor observation is not proof of a new process.
+        let pidFile = home.appendingPathComponent("native.pid")
+        try FileManager.default.removeItem(at: pidFile)
+        monitor.refresh()
+        precondition(model.backendStatus.requiresTargetRestart && !model.canPerformRunAction("addScroll"))
+        waitForLaunchAdmission()
+        try "1234".write(to: pidFile, atomically: true, encoding: .ascii)
+        tryLaunch() // The launch preflight should rediscover the same process.
+        precondition(monitor.targetObservation.processIdentifier == 1234 && model.backendStatus.requiresTargetRestart)
+        precondition(!model.busy && requests() == before)
+
+        try FileManager.default.removeItem(at: pidFile)
+        try Data().write(to: home.appendingPathComponent("process-exited"))
+        monitor.refresh()
+        precondition(model.backendStatus.requiresTargetRestart && !model.connected)
+        waitForLaunchAdmission()
+        tryLaunch()
+        wait("new launch receipt alone is not fresh process evidence") {
+            model.live?.phase == .waiting && model.live?.pid == 4321 && !model.busy
+        }
+        let prior = missingSnapshots
+        wait("startup probe still checks presence while locked") { missingSnapshots > prior }
+        precondition(!monitor.isRunning && model.backendStatus.requiresTargetRestart && !model.connected)
+        model.performRunShortcut("addScroll")
+        precondition(!model.busy && requests() == before + ["live_launch"])
+        try FileManager.default.moveItem(at: home.appendingPathComponent("candidate.pid"), to: pidFile)
+        wait("only the observed fresh owned process can receive acknowledged settings") {
+            model.liveReady && !model.busy && model.localMultiplier(.movementSpeed) == 1.75
+        }
+        precondition(monitor.targetObservation.processIdentifier == 4321 && model.live?.pid == 4321)
+        precondition(!model.backendStatus.requiresTargetRestart && model.canPerformRunAction("addScroll"))
+        precondition(!model.infiniteHealthEnabled && model.gameSpeed == 1)
     } else if mode == "scroll-replaced" {
         precondition(model.live == nil && !model.connected, "stale live receipt attached to the replacement")
     } else if mode == "clean" {
@@ -599,6 +669,8 @@ context.prepareForTermination { terminated = true }
 wait("trainer shutdown should finish after the owned worker settles") { terminated }
 let expected: [String]
 switch mode {
+case "scroll-unknown", "scroll-unknown-card":
+    expected = ["live_launch", "live_add_scroll", "live_launch", "live_apply_preferences", "live_disable"]
 case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
@@ -627,7 +699,8 @@ def main() -> None:
             cwd=temp,
         )
         for mode in (
-            "clean", "unknown", "scroll-unknown", "scroll-replaced", "held-reset", "held-profile", "held-newer",
+            "clean", "unknown", "scroll-unknown", "scroll-unknown-card", "scroll-replaced",
+            "held-reset", "held-profile", "held-newer", "occupied",
             "restore-success", "restore-mismatch", "restore-lost", "restore-read-lost",
         ):
             home = temp / mode
@@ -675,6 +748,16 @@ def main() -> None:
                     expected.append(DISABLE_EFFECTS)
                 assert [op for op, _ in operations if op] == expected, (mode, operations)
                 continue
+            if mode == "occupied":
+                assert not (home / "live-requests.log").exists()
+                continue
+            if mode.startswith("scroll-unknown"):
+                from test_deadcells_live import APPLY_PREFERENCES, DISABLE_EFFECTS, DESIRED_DEFAULTS
+
+                restored, = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
+                assert restored == {**DESIRED_DEFAULTS, "movementSpeed": 1.75}
+                operations = json.loads((home / "native-operations.json").read_text())
+                assert [op for op, _ in operations if op] == [APPLY_PREFERENCES, DISABLE_EFFECTS], operations
             if mode.startswith("held-"):
                 committed, = [json.loads(line) for line in (home / "committed.jsonl").read_text().splitlines()]
                 restored, = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
