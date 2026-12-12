@@ -311,6 +311,53 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for name, row in zip(before, snapshots[1:], strict=True):
         assert row["ok"] and row["result"]["target"] is None
         assert row["result"]["sourceSHA256"] == hashlib.sha256(before[name]).hexdigest()
+    # A selected out-of-range integer must never pass through Double. An
+    # unrelated rule can still export the same archive without rewriting it.
+    wide = root / "wide.pak"
+    data = database().replace(str(2**53 + 1).encode(), str(2**63 + 1).encode())
+    data = data.replace(b"35,-1,", b"35,-9223372036854775809,")
+    data = data.replace(b'"tripleUps":1', b'"tripleUps":9223372036854775810')
+    data = data.replace(b'"fountainLockLevel":3', b'"fountainLockLevel":9223372036854775811')
+    wide.write_bytes(stamped_pak(data))
+    requests = []
+    existing = set(target.iterdir())
+    for changes in ({"health": 2}, {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True}):
+        send("export_workshop", source=str(wide), changes=changes, destination=str(target))
+    # Probe complete changes, not the first editable leaf. Both orderings
+    # reject weapon damage, and only the second archive allows loot level +1.
+    for order, (power, loot) in enumerate((([25, 2**63 + 1], 2**63 - 1), ([2**63 + 1, 25], 2**63 - 2))):
+        sample = root / f"catalog-{order}.pak"
+        mixed = database().replace(b"[25,35,-1,-0.0]", json.dumps(power, separators=(",", ":")).encode())
+        sample.write_bytes(stamped_pak(mixed.replace(b'"baseLootLevel":1', f'"baseLootLevel":{loot}'.encode())))
+        send("workshop_catalog", source=str(sample))
+        send("export_workshop", source=str(sample), changes={"weaponDamage": 2}, destination=str(target))
+        send("export_workshop", source=str(sample), changes={"startingLootLevel": 1}, destination=str(target))
+    send("export_workshop", source=str(sample), changes={"startingLootLevel": 12}, destination=str(target))
+    malformed = root / "malformed.pak"
+    malformed.write_bytes(stamped_pak(database().replace(b'"baseLootLevel":1', b'"baseLootLevel":"bad"')))
+    send("workshop_catalog", source=str(malformed))
+    rejected, exported, *catalogs = launch(root, requests, "deadcells_swift_wide")
+    assert not rejected["ok"] and rejected["error"]["code"] == "workshop_export_failed", rejected
+    assert rejected["error"]["diagnostic"] == "Integer outside the supported range for Workshop rule health."
+    assert exported["ok"], exported
+    folder = Path(exported["result"]["folder"])
+    for order in range(2):
+        catalog, damage, loot = catalogs[order * 3:order * 3 + 3]
+        assert catalog["ok"], catalog
+        offered = {rule["id"] for rule in catalog["result"]["rules"]}
+        assert "health" in offered and "weaponDamage" not in offered, offered
+        assert not damage["ok"] and damage["error"]["code"] == "workshop_export_failed"
+        assert ("startingLootLevel" in offered) == loot["ok"] == bool(order)
+    assert catalogs[-2]["error"]["code"] == "workshop_export_failed"
+    assert catalogs[-1]["error"]["code"] == "workshop_read_failed"
+    loot_folder = Path(catalogs[5]["result"]["folder"])
+    assert b'"baseLootLevel":9223372036854775807' in Pak(loot_folder / "res.pak").read("data.cdb")
+    assert set(target.iterdir()) - existing == {folder, loot_folder}
+    assert str(2**63 + 1).encode() in Pak(folder / "res.pak").read("data.cdb")
+    expected = router.handle({**requests[1], "id": "wide"})
+    compare_exports(exported, expected, target)
+    assert exported["result"] == expected["result"]
+    assert wide.read_bytes() == stamped_pak(data)
     for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
         for adapter in (native, oracle):
             file = adapter.game_directory / "res.pak"
