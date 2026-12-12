@@ -55,6 +55,8 @@ def _resolve_game_app(game_path=None):
 
 
 def _sjson_unescape(value):
+    if '\\' not in value:
+        return value
     # Match the source once so an escaped backslash cannot start another escape.
     escapes = {'"': '"', 'n': '\n', 'r': '\r', 't': '\t', '\\': '\\'}
     return re.sub(r'\\(["nrt\\])', lambda match: escapes[match.group(1)], value)
@@ -62,9 +64,15 @@ def _sjson_unescape(value):
 
 _MARKUP_TOKEN = re.compile(r'\{#[A-Za-z0-9_]+\}|[（(]\s*#[A-Za-z0-9_]+\s*[)）]|(?<!\w)#[A-Za-z][A-Za-z0-9_]*(?!\w)')
 _BRACE_MARKUP = re.compile(r'\{[^{}]*\}')
+# Plain labels need trimming only. All internal space fixes start with
+# whitespace before another space or punctuation.
+_DISPLAY_FORMAT = re.compile(r'[{}#·]|\s\W')
 
 
 def _clean_display_name(value):
+    if not _DISPLAY_FORMAT.search(value):
+        return value.strip(' \t\r\n·')
+
     # DisplayName strings are presentation labels, not dialogue templates.
     # Any brace-delimited control/format token is unrenderable in the trainer
     # and should never leak into picker labels (e.g. {#Emph}, {#Echo}).
@@ -335,12 +343,21 @@ def _installed_text(language, game):
     return index
 
 
+def _sjson_field(name, prefix=''):
+    # Start with the literal so re can skip directly to the next candidate.
+    # Checking its left word boundary afterwards still rejects e.g. SourceId.
+    # Consume quoted text in runs, stopping only at escapes and closing quotes.
+    return re.compile(rf'{name}(?<!\w{name})\s*=\s*' + prefix + r'"([^"\\]*(?:\\.[^"\\]*)*)"')
+
+
+_ID = _sjson_field('Id')
+_DISPLAY_NAME = _sjson_field('DisplayName')
+_INHERIT_FROM = _sjson_field('InheritFrom', r'(?:\{\s*)?')
+_DESCRIPTION = _sjson_field('Description')
+
+
 def _build_text_index(language, sources, description_paths, garden_seed_grow_times):
     names = {}
-    id_pattern = re.compile(r'\bId\s*=\s*"((?:\\.|[^"\\])*)"')
-    display_pattern = re.compile(r'\bDisplayName\s*=\s*"((?:\\.|[^"\\])*)"')
-    inherit_pattern = re.compile(r'\bInheritFrom\s*=\s*(?:\{\s*)?"((?:\\.|[^"\\])*)"')
-    description_pattern = re.compile(r'\bDescription\s*=\s*"((?:\\.|[^"\\])*)"')
     inherited_from = {}
     descriptions = {}
     description_parents = {}
@@ -349,11 +366,11 @@ def _build_text_index(language, sources, description_paths, garden_seed_grow_tim
     for path, raw in sources.items():
         text = _decode_source(raw)
         allow_descriptions = path in description_paths
-        ids = list(id_pattern.finditer(text))
+        ids = list(_ID.finditer(text))
         for index, match in enumerate(ids):
             identifier = _sjson_unescape(match.group(1))
             end = ids[index + 1].start() if index + 1 < len(ids) else min(len(text), match.end() + 8192)
-            display = display_pattern.search(text, match.end(), end)
+            display = _DISPLAY_NAME.search(text, match.end(), end)
             if display and identifier not in names:
                 display_name = _sjson_unescape(display.group(1))
                 raw_names[identifier] = display_name
@@ -361,10 +378,10 @@ def _build_text_index(language, sources, description_paths, garden_seed_grow_tim
                 if identifier.startswith('Objective_'):
                     objectives[identifier] = display_name
             if allow_descriptions and identifier not in descriptions:
-                description = description_pattern.search(text, match.end(), end)
+                description = _DESCRIPTION.search(text, match.end(), end)
                 if description:
                     descriptions[identifier] = _sjson_unescape(description.group(1))
-            inherit = inherit_pattern.search(text, match.end(), end)
+            inherit = _INHERIT_FROM.search(text, match.end(), end)
             if inherit:
                 parent = _sjson_unescape(inherit.group(1))
                 inherited_from.setdefault(identifier, parent)
