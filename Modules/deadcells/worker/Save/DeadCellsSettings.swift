@@ -59,9 +59,9 @@ struct DeadCellsSettings {
             if let section { record = root[section] as? [String: Any] }
             else { record = root }
             for field in specs {
-                guard let index = record?[field.name] as? Int, field.matches(json[index]) else { continue }
+                guard let index = record?[field.name] as? Int, let value = json[index], field.matches(value) else { continue }
                 found.append(Entry(id: "\(prefix).\(field.name)", path: (section.map { [$0] } ?? []) + [field.name],
-                                   value: json[index], field: field, index: index))
+                                   value: value, field: field, index: index))
             }
         }
         switch family {
@@ -87,7 +87,7 @@ struct DeadCellsSettings {
                 throw DeadCellsSaveError("Unknown Dead Cells settings field: \(id).")
             }
             try entry.field.validate(value)
-            changed[entry.index] = value
+            changed.replace(entry.index, with: value)
         }
         let candidate = try Self(changed.encoded(), family: family, fields: fields)
         for (id, value) in edits where candidate.entries.first(where: { $0.id == id })?.value != value {
