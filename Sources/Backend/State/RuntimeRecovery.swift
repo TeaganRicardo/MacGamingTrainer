@@ -151,6 +151,10 @@ struct RuntimeRecoveryJournal {
         }
     }
 
+    func requireClear(_ lifetime: ProcessLifetime) throws {
+        try check(read(), lifetime, false)
+    }
+
     func retireConfirmed(_ lifetime: ProcessLifetime) throws {
         try locked {
             guard var document = try read() else { return }

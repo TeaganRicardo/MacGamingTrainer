@@ -71,6 +71,10 @@ do { _ = try probe.locate { _ in }; fatalError("accepted two targets") } catch B
 probes[14] = nil
 do { _ = try probe.locate { _ in start = "other" }; fatalError("PID reused while verifying") }
 catch BackendTargetError.replaced {}
+let alias = try BackendTargetProbe(
+    targetApplication: ["processName": "Alias", "executablePathSuffix": "Sample.app/Contents/MacOS/Sample"],
+    candidates: { [.init(pid: 12, command: "Alias")] }, path: { probes[$0] })
+try require(try alias.isRunning())
 let legacy = ProcessLifetime(pid: 12, identity: "Mon Dec  7 19:01:00 2026")
 try require(!target.lifetime.replaces(legacy))
 try require(ProcessLifetime(pid: 12, identity: "ps-utc-v1:Mon Dec  7 19:01:00 2026")
@@ -111,7 +115,13 @@ for journal in [single, multi] {
     let confirmed = try session.begin(next, method: "known", requestID: "known-id")
     try journal.finish(confirmed, outcome: .confirmed, receipt: ["requestId": "known-id"])
     try require(try journal.describe()?["outcome"] as? String == "confirmed")
-    try journal.retireConfirmed(next.lifetime)
+    let reconnected = try session.bind(replacement)
+    try session.observe(5, for: reconnected, verifiedReady: true)
+    try require(!session.ready && session.observed == 5)
+    do { _ = try session.begin(reconnected, method: "oneshot"); fatalError("lost confirmed receipt") }
+    catch RecoveryFailure.confirmed {}
+    try session.observe(6, for: reconnected, verifiedReady: true, retireConfirmed: true)
+    try require(session.ready && session.observed == 6)
     let interrupted = try journal.begin(next.lifetime, method: "swift-mutation", requestID: "new-id")
     try require(try journal.current(interrupted, lifetime: next.lifetime))
     // Exit without finishing. The Python reader must preserve the unknown.

@@ -45,13 +45,19 @@ final class RuntimeTargetSession<Settings, Observation> {
         return owner
     }
 
-    func observe(_ observation: Observation, for owner: Binding, verifiedReady: Bool) throws {
+    /// Only modules that can reconcile a confirmed receipt at runtime-ready
+    /// should opt in. A successful read alone cannot retire that receipt.
+    func observe(
+        _ observation: Observation, for owner: Binding, verifiedReady: Bool, retireConfirmed: Bool = false
+    ) throws {
         guard binding == owner else { throw RecoveryFailure.lifetime }
         observed = observation
         ready = false
         guard verifiedReady else { return }
-        do { try journal.retireConfirmed(owner.lifetime) }
-        catch RecoveryFailure.unknown { return }
+        do {
+            if retireConfirmed { try journal.retireConfirmed(owner.lifetime) }
+            else { try journal.requireClear(owner.lifetime) }
+        } catch RecoveryFailure.unknown, RecoveryFailure.confirmed { return }
         ready = true
     }
 
@@ -60,9 +66,7 @@ final class RuntimeTargetSession<Settings, Observation> {
     func begin(_ owner: Binding, method: String, requestID: String? = nil) throws -> RecoveryRequest {
         guard binding == owner else { throw RecoveryFailure.lifetime }
         guard ready else {
-            if try journal.describe(observing: owner.lifetime)?["outcome"] as? String == "unknown" {
-                throw RecoveryFailure.unknown
-            }
+            try journal.requireClear(owner.lifetime)
             throw RecoveryFailure.lifetime
         }
         let request = try journal.begin(owner.lifetime, method: method, requestID: requestID)

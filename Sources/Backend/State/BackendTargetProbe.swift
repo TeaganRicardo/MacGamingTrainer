@@ -87,7 +87,8 @@ struct BackendTargetProbe {
 
     func isRunning() throws -> Bool {
         try candidates().contains { row in
-            guard matches(row) else { return false }
+            let alias = !row.command.hasPrefix("/") && (row.command as NSString).lastPathComponent == processName
+            guard matches(row) || alias else { return false }
             guard let executable = resolve(row) else { return suffix.isEmpty }
             return executable.matches(suffix: suffix, bundleID: bundleID, processName: processName, presenceOnly: true)
         }

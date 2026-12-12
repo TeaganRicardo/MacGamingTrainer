@@ -39,6 +39,7 @@ struct TrainerTargetExecutable {
         } else if suffix.isEmpty && !presenceOnly {
             return false
         }
-        return !suffix.isEmpty || url.lastPathComponent == processName || info?["CFBundleExecutable"] as? String == processName
+        return !suffix.isEmpty || processName.isEmpty || url.lastPathComponent == processName
+            || info?["CFBundleExecutable"] as? String == processName
     }
 }
