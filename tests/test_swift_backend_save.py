@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
+from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
+from core.structured_save_edit import StructuredSaveEligibility
 
 
 def service(home):
@@ -24,6 +26,69 @@ def service(home):
     return CoreSaveService("reference_fixture", spec, home / "data", lambda: False)
 
 
+def compare_paired_drafts(root, run):
+    class Codec:
+        def encode(self, doc):
+            if doc["life"] > doc["maxLife"] or doc["active"] > doc["absorbed"]:
+                raise ValueError("Invalid paired values")
+            return json.dumps(doc, sort_keys=True).encode()
+
+        def decode(self, raw):
+            return json.loads(raw)
+
+        def load(self, path):
+            return self.decode(path.read_bytes())
+
+    def write_life(doc, value):
+        doc["life"] = doc["mirror"] = value
+
+    fields = tuple(
+        SaveFieldSpec(key, "player", (key,), {"en": key}, "stats", {"en": "Stats"},
+                      "hero", {"en": "Hero"}, "integer", write=write_life if key == "life" else None)
+        for key in ("life", "maxLife", "active", "absorbed")
+    )
+    source = {"rootId": "main", "relativePath": "Slot1.json"}
+    spec = SaveEditorSpec(
+        Codec(), StructuredSaveEligibility(editor_files=lambda _: [source], is_source=lambda _: True),
+        SaveFieldCatalog((SaveDomainSpec("player", {"en": "Player"}, icon="bag"),), fields),
+    )
+    old, new = root / "python", root / "swift"
+    for home in (old, new):
+        (home / "fixture").mkdir(parents=True)
+        (home / "fixture/Slot1.json").write_bytes(Codec().encode(
+            dict(life=70, mirror=42, maxLife=100, active=0, absorbed=0)
+        ))
+    editor = CatalogSaveWorkspace.registry(lambda: service(old), spec).handle
+    opened = editor("open", {"source": source})
+    identity = {k: opened[k] for k in ("workspaceId", "baselineGeneration")}
+
+    def stage(key, value):
+        return dict(command="stage", entryId=key, operation="set", value=value)
+
+    review = {"command": "review"}
+    unstage = dict(command="unstage", entryId="maxLife")
+    plan = [
+        stage("life", 70), stage("maxLife", 200), stage("life", 150), stage("maxLife", 220),
+        stage("maxLife", 120), review, stage("life", 160), unstage, review, stage("life", 70),
+        unstage, {"command": "cancel"}, stage("absorbed", 3), stage("active", 2),
+        stage("absorbed", 1), review, stage("active", 3), stage("active", 0), stage("absorbed", 0),
+        review, stage("life", False), stage("life", 70.0), stage("absorbed", False), review,
+    ]
+    expected = []
+    for request in plan:
+        params = identity | request
+        try:
+            result = editor(params.pop("command"), params)
+            expected.append([a["id"] + "=" + a["after"] for a in result["actions"]])
+        except ValueError:
+            expected.append(["failure"])
+    assert expected[2] == ["maxLife=200", "life=150"] and expected[13] == ["absorbed=3", "active=2"]
+    (new / "plan.json").write_text(json.dumps(plan))
+    run(new, "paired")
+    actual = json.loads((new / "answers.json").read_text())
+    assert actual == expected, [(q, a, b) for q, a, b in zip(plan, actual, expected) if a != b]
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="mgt-save-worker-") as temporary:
         root = Path(temporary).resolve()
@@ -32,6 +97,7 @@ def main():
             "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
+            ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
 
@@ -40,6 +106,7 @@ def main():
                                     budgets={"native.swift_save_transactions": 20.0})
             assert result.returncode == expected, (action, result.returncode)
 
+        compare_paired_drafts(root, run)
         home = root / "main"
         run(home, "normal")
         previous = service(home)

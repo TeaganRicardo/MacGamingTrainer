@@ -25,6 +25,7 @@ import Foundation
             try service.replace([key: value(number)], expectedPaths: [key: file.physicalPath], verify: verify)
         }
         let action = CommandLine.arguments[2]
+        if action == "paired" { return try exercisePairedDraft(service, home: home) }
         if action == "claim" || action == "indeterminate" {
             hot = false
             let result = try service.applyStaged(expected: nil)

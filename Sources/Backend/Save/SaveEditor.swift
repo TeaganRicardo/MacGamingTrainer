@@ -199,12 +199,20 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return (normalized, bytes)
     }
 
-    private func review(_ doc: Document, _ language: String) throws -> SaveObject {
+    private func review(_ doc: Document, _ language: String, stagedSet id: String? = nil) throws -> SaveObject {
         var output: SaveObject = ["baselineGeneration": doc.generation, "actions": [SaveObject](), "count": 0, "effectCount": 0]
         if doc.edits.isEmpty { return output }
         let (draft, _) = try candidate(doc)
         let before = try rows(doc, language)
         let after = try codec.rows(draft, language: language)
+        // Validate dependent edits together. A setter can also synchronize
+        // other copies, so only the selected field determines a no-op.
+        if let id, let old = before.first(where: { $0["id"] as? String == id })?["value"] as? NSObject,
+           let new = after.first(where: { $0["id"] as? String == id })?["value"],
+           saveBool(old) == saveBool(new), old.isEqual(new) {
+            doc.edits.removeAll { $0.id == id }
+            return try review(doc, language)
+        }
         let actions = try doc.edits.map { edit -> SaveObject in
             guard let old = before.first(where: { $0["id"] as? String == edit.id }),
                   let new = after.first(where: { $0["id"] as? String == edit.id }) else {
@@ -319,6 +327,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         case "save_editor_apply": return try apply(doc, params)
         case "save_editor_stage", "save_editor_unstage", "save_editor_cancel":
             let previous = doc.edits
+            var stagedSet: String?
             if command == "save_editor_cancel" { doc.edits.removeAll() }
             else {
                 guard let id = params["entryId"] as? String, !id.isEmpty else { throw SaveFailure.value("Invalid entry.") }
@@ -332,14 +341,12 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                         throw SaveFailure.value("Unknown or read-only entry.")
                     }
                     let update = SaveEdit(id: id, operation: operation, value: params["value"])
-                    var checked = try codec.decode(codec.encode(doc.original))
-                    try codec.edit(&checked, entryID: id, operation: operation, value: update.value)
-                    if try codec.encode(checked) == codec.encode(doc.original) { doc.edits.removeAll { $0.id == id } }
-                    else if let i = doc.edits.firstIndex(where: { $0.id == id }) { doc.edits[i] = update }
+                    if operation == "set" { stagedSet = id }
+                    if let i = doc.edits.firstIndex(where: { $0.id == id }) { doc.edits[i] = update }
                     else { doc.edits.append(update) }
                 }
             }
-            do { return try review(doc, language) }
+            do { return try review(doc, language, stagedSet: stagedSet) }
             catch { doc.edits = previous; throw error }
         default: throw SaveFailure("unknown_command", "host.backend.error.invalidRequest", "Unknown Save Editor command.")
         }
