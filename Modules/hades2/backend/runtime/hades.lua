@@ -105,15 +105,21 @@ if __MacGamingTrainerV1 == nil then
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
   end
   local function number(n) return finite(n) and n or 0 end
-  local function quote(s)
-    return '"' .. string.gsub(s, '[%z\1-\31\\"]', function(c)
-      local escapes = { ['"'] = '\\"', ['\\'] = '\\\\', ['\n'] = '\\n',
-        ['\r'] = '\\r', ['\t'] = '\\t', ['\b'] = '\\b', ['\f'] = '\\f' }
-      return escapes[c] or string.format('\\u%04x', string.byte(c))
-    end) .. '"'
-  end
   function M.json(value)
-    local seen = {}
+    -- Observation rows repeat keys and enum strings. Share the escaped bytes
+    -- within this encoding only, never across requests or receipt fallbacks.
+    local seen, quoted = {}, {}
+    local function quote(s)
+      local encoded = quoted[s]
+      if encoded then return encoded end
+      encoded = '"' .. string.gsub(s, '[%z\1-\31\\"]', function(c)
+        local escapes = { ['"'] = '\\"', ['\\'] = '\\\\', ['\n'] = '\\n',
+          ['\r'] = '\\r', ['\t'] = '\\t', ['\b'] = '\\b', ['\f'] = '\\f' }
+        return escapes[c] or string.format('\\u%04x', string.byte(c))
+      end) .. '"'
+      quoted[s] = encoded
+      return encoded
+    end
     local function encode(v)
       local kind = type(v)
       if kind == "nil" or v == jsonNull then return "null" end
@@ -160,22 +166,28 @@ if __MacGamingTrainerV1 == nil then
     local domainOrder = { "resources", "elements", "currentRunTraits" }
     local generation, publishedRevision = nil, 0
 
-    local function append(result, value)
-      if value == nil then
-        result[#result + 1] = missing
-        return
-      end
-      local kind = type(value)
-      if kind == "table" or kind == "function" or kind == "userdata" or kind == "thread" then
-        local token = identities[value]
-        if token == nil then
-          token = {}
-          identities[value] = token
+    -- A large trait inventory appends thousands of fields. Keep the cursor
+    -- local to this fingerprint instead of re-finding the array end each time.
+    local function fingerprint()
+      local values, index = {}, 0
+      local function append(value)
+        index = index + 1
+        if value == nil then
+          values[index] = missing
+          return
         end
-        result[#result + 1] = token
-        return
+        local kind = type(value)
+        if kind == "table" or kind == "function" or kind == "userdata" or kind == "thread" then
+          local token = identities[value]
+          if token == nil then
+            token = {}
+            identities[value] = token
+          end
+          value = token
+        end
+        values[index] = value
       end
-      result[#result + 1] = value
+      return values, append
     end
     local function sameFingerprint(left, right)
       if type(left) ~= "table" or type(right) ~= "table" or #left ~= #right then return false end
@@ -254,7 +266,7 @@ if __MacGamingTrainerV1 == nil then
         return project(result, finish(true))
       end, nil, runtimeState.mutationResults[result])
     end
-    return { append = append, retain = retainDomain, run = run, runBatch = runBatch }
+    return { fingerprint = fingerprint, retain = retainDomain, run = run, runBatch = runBatch }
   end)()
   function M.observe(command, params, nonce, acknowledgedRevision)
     return M.observationRetention.run(command, params, nonce, acknowledgedRevision)
@@ -2913,25 +2925,25 @@ if __MacGamingTrainerV1 == nil then
       return order, metadata, allowed
     end
     local function resourceFingerprint()
-      local result = {}
-      M.observationRetention.append(result, GameState)
-      M.observationRetention.append(result, type(GameState) == "table" and GameState.Resources or nil)
-      M.observationRetention.append(result, ResourceData)
-      M.observationRetention.append(result, M.resourceLocks)
+      local result, append = M.observationRetention.fingerprint()
+      append(GameState)
+      append(type(GameState) == "table" and GameState.Resources or nil)
+      append(ResourceData)
+      append(M.resourceLocks)
       local order, _, allowed = resourceCatalog()
       -- resourceCatalog may publish its stable native layout on first use. Record
       -- the post-discovery owner so the next warm request does not invalidate
       -- solely because this observation itself initialized the cache.
-      M.observationRetention.append(result, M.catalogCache.resources)
+      append(M.catalogCache.resources)
       -- order/metadata/allowed are immutable catalog presentation for this
       -- resident source generation. Warm freshness tracks only mutable values;
       -- replacing ResourceData/catalog owners above invalidates the whole domain.
       for _, id in ipairs(order) do
         if allowed[id] then
-          M.observationRetention.append(result, id)
-          M.observationRetention.append(result, type(GameState) == "table"
+          append(id)
+          append(type(GameState) == "table"
             and type(GameState.Resources) == "table" and GameState.Resources[id] or nil)
-          M.observationRetention.append(result, M.resourceLocks[id])
+          append(M.resourceLocks[id])
         end
       end
       return result
@@ -5774,9 +5786,8 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function observationFingerprint()
-      local result = {}
+      local result, append = M.observationRetention.fingerprint()
       local owner = M.runtimeOwners.traitInventory()
-      local function append(value) M.observationRetention.append(result, value) end
       local function appendSequence(value)
         append(value)
         if type(value) == "table" then
@@ -9810,17 +9821,17 @@ if __MacGamingTrainerV1 == nil then
 
   M.observationRetention.elementOrder = { "Fire", "Water", "Earth", "Air", "Aether" }
   function M.observationRetention.elementFingerprint(hero)
-    local result = {}
-    M.observationRetention.append(result, hero)
-    M.observationRetention.append(result, type(hero) == "table" and hero.Elements or nil)
-    M.observationRetention.append(result, TraitElementData)
-    M.observationRetention.append(result, M.elementLocks)
+    local result, append = M.observationRetention.fingerprint()
+    append(hero)
+    append(type(hero) == "table" and hero.Elements or nil)
+    append(TraitElementData)
+    append(M.elementLocks)
     for _, element in ipairs(M.observationRetention.elementOrder) do
       local values = type(hero) == "table" and type(hero.Elements) == "table" and hero.Elements or nil
-      M.observationRetention.append(result, element)
-      M.observationRetention.append(result, values and values[element] or nil)
-      M.observationRetention.append(result, type(TraitElementData) == "table" and TraitElementData[element] or nil)
-      M.observationRetention.append(result, M.elementLocks[element])
+      append(element)
+      append(values and values[element] or nil)
+      append(type(TraitElementData) == "table" and TraitElementData[element] or nil)
+      append(M.elementLocks[element])
     end
     return result
   end
