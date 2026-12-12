@@ -1,4 +1,4 @@
-"""Exercise the Swift Worker and Python adapter only against generated Workshop assets."""
+"""Exercise the Swift Worker and Python adapter against generated assets and profiles."""
 
 import json
 import os
@@ -18,7 +18,7 @@ from build_swift_worker import build_worker  # noqa: E402
 from core.adapter import GameAdapterContext  # noqa: E402
 from core.framing import JsonLineFileSession  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
-from games.deadcells.adapter import DeadCellsAdapter  # noqa: E402
+from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.workshop import RULES  # noqa: E402
 from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
@@ -69,7 +69,62 @@ def compare_exports(actual, expected, destination):
     assert (native / "res.pak").read_bytes() == (oracle / "res.pak").read_bytes()
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-workshop-") as temporary:
+def seed_profiles(adapter):
+    adapter.profiles.root.mkdir(parents=True)
+    for name, version, features in (
+        ("Older", 1, {"infiniteHealth": True, "gameSpeed": 7.0}),
+        ("Slow", 1, {"infiniteHealth": False, "gameSpeed": 0}),
+        ("Broken", 1, {"infiniteHealth": 1, "gameSpeed": 1.0}),
+        ("Newer", 9, {}),
+    ):
+        raw = {"name": name, "schemaVersion": version, "gameID": "deadcells", "features": features,
+               "updatedAt": "2026-01-01T00:00:00+00:00"}
+        adapter.profiles.path(name).write_text(json.dumps(raw))
+
+
+def profile_requests(send):
+    send("status")
+    send("restore_desired", **{**DESIRED_DEFAULTS, "infiniteHealth": True})
+    send("restore_desired", gameSpeed=1.5)
+    send("restore_desired", **{**DESIRED_DEFAULTS, "cellsMultiplier": False})
+    send("status")
+    for key, initial in DESIRED_DEFAULTS.items():
+        value = True if isinstance(initial, bool) else 2.675 if isinstance(initial, float) else 5
+        send("set_desired", feature=key, value=value)
+        send("set_desired", feature=key, value=0 if isinstance(initial, bool) else True)
+    for key, values in (("gameSpeed", [0.2499, 0.25, 1.125, 1.135, 1.005, 2.675, 3, 3.0001]),
+                        ("cellsMultiplier", [0, 1, 20, 21, 1.0]), ("blueprintDropChance", [-2, -1, 100, 101, 1.0])):
+        for value in values:
+            send("set_desired", feature=key, value=value)
+    send("set_desired", feature="invincibility", value=True)
+    send("list_profiles")
+    send("save_profile", name="  试验  ", shortcuts={"_layoutVersion": 2, "rapidFire": {
+        "keyCode": 1, "modifiers": 256, "keyLabel": "S",
+    }})
+    send("disable_all")
+    send("load_profile", name="试验")
+    send("save_profile", name="without shortcuts")
+    send("delete_profile", name="without shortcuts")
+    send("delete_profile", name="missing")
+    send("save_profile", name="../other")
+    send("save_profile", name="illegal shortcut", shortcuts=[])
+    for name in ("Older", "Slow", "Newer", "Broken", "absent"):
+        send("load_profile", name=name)
+        send("status")
+    send("save_profile", name="Newer")
+    send("delete_profile", name="Newer")
+    send("diagnostics")
+    send("disable_all")
+    send("status")
+
+
+def normalize_generated_dates(reply):
+    for row in reply.get("result", {}).get("profiles", []):
+        if row["name"] in {"试验", "without shortcuts"}:
+            assert row.pop("updatedAt")
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     root = Path(temporary)
     source = root / "res.pak"
     original = stamped_pak(database())
@@ -108,11 +163,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-workshop-") as temporary:
         sample.write_bytes(payload)
         send("workshop_catalog", source=str(sample))
 
+    profile_requests(send)
     binary = root / "worker"
     build_worker("deadcells", binary, optimize=False)
     manifest = load_manifest("deadcells").runtime
-    context = GameAdapterContext.from_manifest(manifest, home=root)
-    router = JsonlRequestRouter(DeadCellsAdapter(context), save_data_root=root / "save", target_running_probe=lambda: False)
+    native = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root))
+    oracle = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root / "baseline"))
+    for adapter in (native, oracle):
+        seed_profiles(adapter)
+    router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
     directory = root / "session"
     directory.mkdir(mode=0o700)
     (directory / "session.json").write_text(json.dumps({"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}))
@@ -123,7 +182,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-workshop-") as temporary:
         stream.seek(0)
         response = launch_fixture(
             [binary, manifest.source_path, "--game", "deadcells"], stdin=stream, capture_output=True, check=True,
-            journey="deadcells_swift_workshop", provisional=True,
+            journey="deadcells_swift_offline", provisional=True,
             env=dict(os.environ, HOME=temporary, CFFIXED_USER_HOME=temporary, MGT_JSONL_SESSION_V1=str(directory)),
         )
     replies = [session.decode(line) for line in response.stdout.splitlines()]
@@ -138,6 +197,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-workshop-") as temporary:
             expected = router.handle(request)
         if expected["ok"] and request["command"] == "export_workshop":
             compare_exports(actual, expected, target)
-        assert actual == expected, (i, actual.get("error"), expected.get("error"))
+        normalize_generated_dates(actual)
+        normalize_generated_dates(expected)
+        assert actual == expected, (i, request, actual, expected)
+    assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
+    for name in ("Broken", "Newer"):
+        assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
     assert source.read_bytes() == original
-    print(f"Swift Dead Cells Workshop: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")
+    print(f"Swift Dead Cells offline worker: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")
