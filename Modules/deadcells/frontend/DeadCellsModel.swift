@@ -951,6 +951,13 @@ final class DeadCellsModel: TrainerHostModel {
                 }
             }
             if live != observation { live = observation }
+            // Only a current, accepted ready observation can start restoration.
+            // A separate typed write keeps unknown outcomes tied to this process.
+            if observation.preferencesPending == true, liveReady, terminationTarget == nil,
+               let pid = observation.pid, target.processIdentifier == pid, let runID = observation.runId,
+               unavailableReason(.liveApplyPreferences) == nil {
+                send(.liveApplyPreferences(pid: pid, runID: runID), operation: "host.refreshStatus", announceSuccess: false)
+            }
         } catch {
             clearLiveObservation()
             runtimeIssue = .init(key: "host.backend.error.protocolError")

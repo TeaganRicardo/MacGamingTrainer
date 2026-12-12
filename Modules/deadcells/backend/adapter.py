@@ -252,8 +252,17 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_state' and (not params or params.keys() == {'readOnly'} and params['readOnly'] is True):
             state = self.live.state()
             if not params and not self.live.uncertain and self.preferences_pending and state['phase'] == 'ready':
-                state = self.live.apply_preferences({field: self.desired[key] for key, field in DESIRED_FIELDS.items()})
-                self.preferences_pending = False
+                # A poll can report pending work, never perform it. The Host
+                # must first accept this process observation and admit a write.
+                state['preferencesPending'] = True
+        elif command == 'live_apply_preferences' and params.keys() == {'pid', 'runId'}:
+            self.live.require_observed_run(params['runId'])
+            if type(params['pid']) is not int or params['pid'] != self.live.process.pid:
+                raise AdapterError('stale_run', 'deadcells.live.staleRun')
+            if not self.preferences_pending:
+                raise _invalid_value()
+            state = self.live.apply_preferences({field: self.desired[key] for key, field in DESIRED_FIELDS.items()})
+            self.preferences_pending = False
         elif command == 'live_set' and params.keys() == {'field', 'value'}:
             if params['field'] in ('brutalityTier', 'tacticTier', 'survivalTier'):
                 raise _invalid_value()
