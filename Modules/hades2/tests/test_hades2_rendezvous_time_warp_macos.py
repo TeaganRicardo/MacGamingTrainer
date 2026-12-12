@@ -234,6 +234,9 @@ def build_standins(tmp):
     bind = source.index("result = bindGeneration(&candidate);", installer)
     assert bind < source.index('#include "MailboxRendezvous.h"', installer)
     source = source[:bind] + source[bind:].replace("result = bindGeneration(&candidate);", "result = 0;", 1)
+    consumer.write_text(source, encoding="utf-8")
+    consumer = native / "TimeWarpControl.h"
+    source = consumer.read_text(encoding="utf-8")
     resolver = "timeWarpExecutablePath(image_base)"
     assert source.count(resolver) == 1
     source = source.replace(resolver, f"timeWarpExecutablePath(*(uintptr_t *)(image_base + {_EXECUTABLE_HEADER_RVA}))")
