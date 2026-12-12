@@ -34,8 +34,7 @@ private struct DeadCellsMutationControls: View {
         let workbench = DeadCellsWorkbench.self
         let generation = model.runGeneration
         let current = ordered(model.liveMutations)
-        let activeIDs = Set(current.map(\.id))
-        let candidates = ordered(model.liveMutationChoices.filter { !activeIDs.contains($0.id) })
+        let candidates = ordered(model.liveMutationChoices)
         let byGroup = Dictionary(grouping: candidates) { mutation in
             mutation.category.flatMap { Group(rawValue: $0.lowercased()) } ?? .general
         }
@@ -61,7 +60,9 @@ private struct DeadCellsMutationControls: View {
                     labelKey: workbench.removeMutation.titleKey,
                     identifier: "deadcells.\(DeadCellsWorkbench.removeMutation.id).mutation"
                 ) { id in
-                    if generation == model.runGeneration { model.selectedMutationToRemove = id }
+                    guard generation == model.runGeneration,
+                          model.liveMutations.contains(where: { $0.id == id }) else { return }
+                    model.selectedMutationToRemove = id
                 }
                 TrainerShortcutBadgeSlot(text: nil)
                 TrainerSecondaryActionButton(
@@ -122,7 +123,9 @@ private struct DeadCellsMutationControls: View {
                     identifier: "deadcells.\(DeadCellsWorkbench.acquireMutation.id).second",
                     role: .layoutAllocated
                 ) { id in
-                    if generation == model.runGeneration { model.selectedMutationToAdd = id }
+                    guard generation == model.runGeneration,
+                          model.liveMutationChoices.contains(where: { $0.id == id }) else { return }
+                    model.selectedMutationToAdd = id
                 }
             } shortcut: {
                 TrainerShortcutBadgeSlot(text: nil)

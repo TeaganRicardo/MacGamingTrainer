@@ -60,6 +60,11 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let collectorSelection: CollectorSelection?
     let blueprintDiscovery: BlueprintDiscovery?
 
+    var availableMutations: [DeadCellsLiveChoice] {
+        let activeIDs = Set((activeMutations ?? []).map(\.id))
+        return (mutationChoices ?? []).filter { !activeIDs.contains($0.id) }
+    }
+
     struct BlueprintDiscovery: Decodable, Equatable {
         let choices: [DeadCellsLiveChoice]
     }

@@ -905,9 +905,7 @@ final class DeadCellsModel: TrainerHostModel {
                 if let id = selectedMutationToRemove, observation.activeMutations?.contains(where: { $0.id == id }) != true {
                     selectedMutationToRemove = nil
                 }
-                if let id = selectedMutationToAdd,
-                   observation.mutationChoices?.contains(where: { $0.id == id }) != true
-                    || observation.activeMutations?.contains(where: { $0.id == id }) == true {
+                if let id = selectedMutationToAdd, !observation.availableMutations.contains(where: { $0.id == id }) {
                     selectedMutationToAdd = nil
                 }
             }

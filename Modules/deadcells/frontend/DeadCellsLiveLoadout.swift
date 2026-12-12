@@ -60,7 +60,7 @@ enum DeadCellsWardrobeKind: String, Decodable {
 extension DeadCellsModel {
     var liveMutationGeneration: Int? { liveReady ? live?.runId : nil }
     var liveMutations: [DeadCellsLiveChoice] { liveReady ? live?.activeMutations ?? [] : [] }
-    var liveMutationChoices: [DeadCellsLiveChoice] { liveReady ? live?.mutationChoices ?? [] : [] }
+    var liveMutationChoices: [DeadCellsLiveChoice] { liveReady ? live?.availableMutations ?? [] : [] }
     var mutationRemovalIssue: TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
         if let issue = unavailableReason(.liveMutation) { return issue }
@@ -71,8 +71,7 @@ extension DeadCellsModel {
     var mutationAdditionIssue: TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
         if let issue = unavailableReason(.liveMutation) { return issue }
-        guard liveMutationChoices.contains(where: { $0.id == selectedMutationToAdd }),
-              !liveMutations.contains(where: { $0.id == selectedMutationToAdd }) else {
+        guard liveMutationChoices.contains(where: { $0.id == selectedMutationToAdd }) else {
             return .init(key: "deadcells.status.selectMutation")
         }
         return nil

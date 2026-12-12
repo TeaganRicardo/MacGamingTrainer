@@ -258,6 +258,47 @@ wait("a new run inherited the old Gold draft") {
 finish()
 check(writes().count == 2, "changing runs dispatched the abandoned Gold draft")
 
+func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
+    func popups(_ view: NSView) -> [NSPopUpButton] {
+        (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popups)
+    }
+    root.layoutSubtreeIfNeeded()
+    return popups(root).first { $0.identifier?.rawValue == identifier }
+}
+
+// AppKit can deliver a menu action after the view has updated. Keep the old
+// target alive so this exercises its callback, not just menu teardown.
+func retainedChoice(_ menu: NSPopUpButton, _ id: String) -> () -> Void {
+    guard let item = menu.itemArray.first(where: { $0.representedObject as? String == id }),
+          item.isEnabled, let action = item.action, let target = item.target else { fatalError("missing menu action") }
+    return { check(NSApp.sendAction(action, to: target, from: item), "menu callback was not delivered") }
+}
+
+// Within one run an acquired mutation moves from the add menu to the
+// remove menu. A late action must not resurrect either retired selection.
+let mutationsHost = NSHostingView(rootView: DeadCellsMutationsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = mutationsHost
+let removeID = "deadcells.removeMutation.mutation"
+let addID = "deadcells.acquireMutation.second"
+wait("missing mutation menus") {
+    popup(in: mutationsHost, removeID) != nil && popup(in: mutationsHost, addID) != nil
+}
+let selectRemove = retainedChoice(popup(in: mutationsHost, removeID)!, "owned")
+let selectAdd = retainedChoice(popup(in: mutationsHost, addID)!, "new")
+selectRemove()
+selectAdd()
+checkMutations(true)
+var swapped = nextRun as! [String: Any]
+swapped["activeMutations"] = [["id": "new", "title": "New"]]
+model.applyBackendPayload(["live": swapped])
+selectRemove()
+selectAdd()
+check(model.selectedMutationToRemove == nil && model.selectedMutationToAdd == nil,
+      "a late callback restored a mutation outside its current menu")
+model.applyBackendPayload(["live": nextRun])
+checkMutations(false)
+
 // The equipment section renders loaded wardrobe options from its current
 // observation; a read refresh alone must not close a still-attested picker.
 let wardrobeHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
@@ -268,24 +309,10 @@ let wardrobeNames = [
     "outfit": ["SkinBase": "Default Outfit", "SkinRed": "Red Outfit"],
     "head": ["BaseFlame": "Classic Head", "BobbyFlame": "Bobby Head"],
 ]
-func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
-    func popups(_ view: NSView) -> [NSPopUpButton] {
-        (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popups)
-    }
-    root.layoutSubtreeIfNeeded()
-    return popups(root).first { $0.identifier?.rawValue == identifier }
-}
 func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
     popup(in: wardrobeHost, identifier)
 }
 
-// AppKit can deliver a menu action after the view has updated. Keep the old
-// target alive so this exercises its callback, not just menu teardown.
-func retainedChoice(_ menu: NSPopUpButton, _ id: String) -> () -> Void {
-    guard let item = menu.itemArray.first(where: { $0.representedObject as? String == id }),
-          item.isEnabled, let action = item.action, let target = item.target else { fatalError("missing menu action") }
-    return { check(NSApp.sendAction(action, to: target, from: item), "menu callback was not delivered") }
-}
 let slotID = "deadcells.equipment.equippedSlot"
 wait("missing equipped slot picker") { equipmentPopup(slotID) != nil }
 let oldSlot = equipmentPopup(slotID)!
