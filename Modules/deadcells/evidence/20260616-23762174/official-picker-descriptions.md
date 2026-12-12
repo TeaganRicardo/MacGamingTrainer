@@ -5,7 +5,9 @@ localization. For each CastleDB item ID it resolves the trimmed
 `gameplayDesc` key in the requested language's `lang/main.*.mo`, then uses
 `ambiantDesc` only if that language has no gameplay text. Names, text and
 availability stay independent. The status and action replies do not include
-this catalog, and hovering never talks to the backend.
+this catalog, and hovering never talks to the backend. If the archive is missing
+on first open, Refresh Status or a successful game launch retries the read. A
+loaded catalog is kept for the App session.
 
 On the supported Steam asset, the catalog has 522 item IDs (90,316 bytes
 of compact UTF-8 JSON data). All 170 eligible equipment choices and all 56

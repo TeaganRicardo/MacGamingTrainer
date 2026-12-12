@@ -31,13 +31,14 @@ for line in sys.stdin:
         assert request["params"] == {}
         with (folder / "description-reads").open("a") as trace:
             trace.write("catalog\n")
+        descriptions = {
+            "new": {"en": "Mutation effect.\n\nSecond paragraph.", "zh-CN": "变异效果。\n\n第二段。"},
+            "AssaultShield": {"en": "Weapon effect.", "zh-CN": "武器效果。"},
+        } if (folder / "archive-installed").exists() else {}
         print(json.dumps({
             "type": "result", "id": request["id"], "protocolVersion": 6,
             "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
-            "result": {"itemDescriptions": {
-                "new": {"en": "Mutation effect.\n\nSecond paragraph.", "zh-CN": "变异效果。\n\n第二段。"},
-                "AssaultShield": {"en": "Weapon effect.", "zh-CN": "武器效果。"},
-            }}, "targetScope": {"kind": "independent"},
+            "result": {"itemDescriptions": descriptions}, "targetScope": {"kind": "independent"},
         }), flush=True)
         continue
     if request["command"] == "live_state" and (folder / "hold-refresh").exists():
@@ -110,6 +111,20 @@ let context = TrainerGameContext<DeadCellsGameModule>(
 )
 let model = context.model
 wait("synthetic run never became ready") { model.liveReady && !model.busy }
+let readTrace = folder.appendingPathComponent("description-reads")
+func descriptionReads() -> Int {
+    (try? String(contentsOf: readTrace, encoding: .utf8).split(separator: "\n").count) ?? 0
+}
+check(descriptionReads() == 1 && model.officialItemDescription("new", language: .en) == nil,
+      "the absent archive produced a tooltip or kept reloading")
+try Data().write(to: folder.appendingPathComponent("archive-installed"))
+model.refreshFromHost()
+wait("Refresh Status after installation did not load the mutation description") {
+    !model.busy && model.officialItemDescription("new", language: .en) == "Mutation effect.\n\nSecond paragraph."
+}
+model.refreshFromHost()
+wait("a second Refresh Status did not settle") { !model.busy }
+check(descriptionReads() == 2, "Refresh Status re-read a valid catalog")
 model.numericControlsExpanded = true
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 850),
                       styleMask: [.titled], backing: .buffered, defer: false)
@@ -481,8 +496,7 @@ selectPopup(itemPickerID, value: "AssaultShield")
 wait("the selected item tooltip did not reach the closed popup") {
     equipmentPopup(itemPickerID)?.accessibilityHelp() == "Weapon effect."
 }
-let reads = try String(contentsOf: folder.appendingPathComponent("description-reads"), encoding: .utf8)
-check(reads.split(separator: "\n").count == 1, "menu render and locale changes re-read the catalog")
+check(descriptionReads() == 2, "menu render and locale changes re-read the catalog")
 wait("the new quality picker did not activate with exactly four ordinary grades") {
     equipmentPopup(qualityPickerID)?.isEnabled == true
         && equipmentPopup(qualityPickerID)?.itemTitles == ["Normal", "+", "++", "S"]
