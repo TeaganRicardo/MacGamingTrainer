@@ -16,10 +16,12 @@ private struct PairedSaveCodec: SaveEditorCodec {
     }
 
     func rows(_ document: Document, language: String) -> [SaveObject] {
-        ["life", "maxLife", "active", "absorbed"].map { id in
-            let value = document[id]!
-            return ["id": id, "name": id, "displayValue": String(value), "value": value,
-                    "operations": ["set"], "valueType": "integer"]
+        ["life", "maxLife", "active", "absorbed", "resource"].map { id in
+            let value = document[id] ?? 0
+            var row: SaveObject = ["id": id, "name": id, "displayValue": String(value), "value": value,
+                                   "operations": ["set"], "valueType": "integer"]
+            if id == "resource" { row["beforePresent"] = document[id] != nil }
+            return row
         }
     }
 
@@ -47,4 +49,22 @@ func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
         }
     }
     try JSONEncoder().encode(answers).write(to: home.appendingPathComponent("answers.json"))
+
+    // Missing and explicit zero display identically. Only the latter persists a key.
+    let file = try service.resolve().first!
+    let original = try file.data()
+    let target = identity.merging(["target": file.key.identity]) { _, new in new }
+    _ = try editor.dispatch("save_editor_target", params: target)
+    var change = identity.merging(["entryId": "resource", "operation": "set", "value": 0]) { _, new in new }
+    func stageCount() throws -> Int {
+        try editor.dispatch("save_editor_stage", params: change)["count"] as! Int
+    }
+    try SaveTransactionJourney.require(try stageCount() == 1, "missing resource treated as an explicit zero")
+    let undo = try editor.dispatch("save_editor_unstage", params: change)
+    try SaveTransactionJourney.require(undo["count"] as? Int == 0 && file.data() == original, "unstage touched disk")
+    _ = try stageCount()
+    let applied = try editor.dispatch("save_editor_apply", params: identity)
+    try SaveTransactionJourney.require(try PairedSaveCodec().decode(file.data())["resource"] == 0, "missing explicit zero")
+    change["baselineGeneration"] = applied["baselineGeneration"]
+    try SaveTransactionJourney.require(try stageCount() == 0, "repeated explicit zero should be a no-op")
 }
