@@ -41,6 +41,7 @@ enum DeadCellsWorkbench {
     static let scrollFragments = value("scrollFragments", "deadcells.field.scrollFragments", .scroll)
     static let levelTime = value("levelTime", "deadcells.metric.levelTime", .timer)
     static let areaKills = value("areaKills", "deadcells.field.areaKills", .skull)
+    static let extraJumps = value("extraJumps", "deadcells.field.extraJumps", .jump)
     /// Read-only: difficulty is chosen before a run.
     static let activeBossCells = value("activeBossCells", "deadcells.field.activeBossCells",
                                        .activeCell)
@@ -80,7 +81,7 @@ enum DeadCellsWorkbench {
 
     static let primaryValues = [health, cells, gold, flasks]
     static let expandedValues = [
-        brutality, tactics, survival, curse, malaise, ammo, scrollFragments, levelTime, areaKills, activeBossCells,
+        brutality, tactics, survival, curse, malaise, ammo, scrollFragments, levelTime, areaKills, activeBossCells, extraJumps,
     ] + DeadCellsCheats.expandedSettings.map { destination($0, .values) }
     static let common = (DeadCellsCheats.commonToggles + [DeadCellsCheats.gameSpeed]).map { destination($0, .common) }
     static let run = (DeadCellsCheats.runToggles + DeadCellsCheats.runActions + DeadCellsCheats.runSettings)

@@ -1,6 +1,5 @@
-"""Execute the emitted wardrobe branches against stock-selector witnesses."""
+"""Execute the emitted wardrobe branches against a disposable in-level hero."""
 
-import ast
 import operator
 import sys
 import unittest
@@ -10,6 +9,8 @@ from types import SimpleNamespace as Record
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE.parents[1] / "Backend"))
 from games.deadcells.runtime.fields import HEAD, OUTFIT  # noqa: E402
+sys.path.insert(0, str(MODULE / "tools"))
+from live_appearance import appearance  # noqa: E402
 
 
 class Builder:
@@ -50,13 +51,14 @@ class Builder:
         self.emit("string", dst=result, src=register)
         return result
 
+    appearance_sprite, appearance_generation, appearance_head, appearance_outfit, appearance_scene = range(100, 105)
+
     def read_global(self, index, klass):
-        value = {
-            (298, "ui.$Process"): Record(ALL=_array([self.screen]) if self.screen else _array([])),
-            (7906, "ui.sel.$HeadSelector"): "head",
-            (6914, "ui.sel.$SkinSelector"): "outfit",
-        }[index, klass]
-        return self.constant(value)
+        return self.constant(self.globals.get(index))
+
+    def field(self, parent, field):
+        assert field == "forcedCustomHead"
+        return 0, 367
 
     def call(self, method, *args):
         result = self.register()
@@ -70,7 +72,7 @@ class Builder:
         while pc < len(self.instructions):
             op, a = self.instructions[pc]
             pc += 1
-            if op == "Label":
+            if op in ("Label", "Trap", "EndTrap"):
                 continue
             if op == "get":
                 registers[a["dst"]] = getattr(registers[a["parent"]], a["field"])
@@ -78,7 +80,21 @@ class Builder:
                 setattr(registers[a["parent"]], a["field"], registers[a["src"]])
             elif op == "string":
                 registers[a["dst"]] = str(registers[a["src"]])
-            elif op in ("UnsafeCast", "ToVirtual", "Mov"):
+            elif op == "Null":
+                registers[a["dst"]] = None
+            elif op == "SetGlobal":
+                self.globals[a["global"]] = registers[a["src"]]
+            elif op == "CallMethod":
+                args = [registers[i] for i in a["args"]]
+                if a["field"] == 122:
+                    assert args == [self.hero]
+                    registers[a["dst"]] = Record()
+                else:
+                    assert a["field"] == 0
+                    head, stage, parent, ui = args
+                    assert parent is None and ui is None and head.forcedCustomHead.item
+                    head.level, head.hero = stage, self.hero
+            elif op in ("SafeCast", "UnsafeCast", "ToVirtual", "Mov"):
                 registers[a["dst"]] = registers[a["src"]]
             elif op == "GetArray":
                 registers[a["dst"]] = registers[a["array"]][registers[a["index"]]]
@@ -104,104 +120,59 @@ class Builder:
             return "".join(args)
         if method == 6007:
             return args[0].kind == args[1]
-        if method == 5546:
-            return args[1] in args[0].owned
-        screen = args[0]
-        assert screen.kind == "head"
-        if method == 26378:
-            return screen.heads.array[args[1]].locked
-        if method == 26379:
-            return screen.heads.array[args[1]].incompatible
-        assert method == 26388
-        self.calls.append((screen.uniqId, screen.userHead))
-        screen.destroyed = not screen.stays_open
-        self.user.heroHeadSkin = screen.userHead
-        if not screen.keeps_old_drawable:
-            self.hero.heroHead = object()
-        return None
+        self.calls.append(method)
+        if method == 2200:
+            assert args == [self.hero.heroHead]
+        elif method == 1966:
+            self.user.heroSkin = args[1]
+            if not self.failed_rebuild:
+                self.hero.spr = object()
+        else:
+            raise AssertionError(method)
 
 
-def _array(rows):
-    return Record(length=len(rows), array=rows)
+class WardrobeTests(unittest.TestCase):
+    def setUp(self):
+        self.hero = Record(spr=object(), kind="beheaded", life=25, destroyed=False,
+                           heroHead=Record(forcedCustomHead=None, heroHasHead=True))
+        self.stage = Record(uniqId=2)
+        self.user = Record(heroSkin="Classic", heroHeadSkin="BaseFlame")
+        rows = [Record(item="BaseFlame"), Record(item="BobbyFlame")]
+        self.slots = {4258: "beheaded", 658: Record(customHead=Record(all=Record(length=2, array=rows)))}
+        self.calls = []
 
+    def request(self, sequence, op=0, identifier=None, expected=0, fail=False):
+        b = Builder(None, self.hero, self.user)
+        b.globals, b.failed_rebuild = self.slots, fail
+        outcome = b.constant("blocked")
+        witness = appearance(b, b.constant(self.hero), b.constant(self.stage), b.constant(self.user),
+                             b.constant(op), b.constant(identifier), b.constant(expected), b.constant(sequence),
+                             outcome, OUTFIT, HEAD, int)
+        result = b.run(outcome, witness)
+        self.calls.extend(b.calls)
+        return result
 
-def _stock_menu(*, kind="head", generation=31, destroyed=False, keeps_old_drawable=False, stays_open=False):
-    return Record(
-        kind=kind, uniqId=generation, destroyed=destroyed, closeOnValidate=True, userHead="BaseFlame",
-        heads=_array([
-            Record(id="BaseFlame", locked=False, incompatible=False),
-            Record(id="BobbyFlame", locked=False, incompatible=False),
-            Record(id="ConciergeFlame", locked=True, incompatible=False),
-            Record(id="CellHead", locked=False, incompatible=True),
-        ]),
-        keeps_old_drawable=keeps_old_drawable, stays_open=stays_open,
-    )
+    def test_changes_are_visual_and_expire_with_native_drawables(self):
+        self.assertEqual(self.request(1)[1], "1,Classic,BaseFlame")
+        self.assertEqual(self.request(2, OUTFIT, "Red", 1), ("ok", "2,Red,BaseFlame"))
+        self.assertEqual(self.request(3, HEAD, "BobbyFlame", 2), ("ok", "3,Red,BobbyFlame"))
+        self.assertEqual(self.request(4)[1], "3,Red,BobbyFlame")
+        self.assertEqual(self.calls, [1966, 2200])
+        self.assertEqual(vars(self.user), {"heroSkin": "Classic", "heroHeadSkin": "BaseFlame"})
+        self.hero.spr = object()
+        self.assertEqual(self.request(5, OUTFIT, "Other", 3), ("outfit_unavailable", "5,Classic,BobbyFlame"))
+        self.stage.uniqId = 3
+        self.assertEqual(self.request(6, HEAD, "BaseFlame", 5)[0], "head_unavailable")
+        self.assertEqual(self.request(7, HEAD, "UnknownHead", 6)[0], "head_unavailable")
+        self.assertEqual(self.calls, [1966, 2200])
 
-
-def _install_emitter():
-    tree = ast.parse((MODULE / "tools" / "build_live_boot.py").read_text())
-    emitter = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "LiveUpdate")
-    for name in ("frontmost_ui", "wardrobe_screen", "observe_wardrobe", "wardrobe"):
-        method = next(node for node in emitter.body if isinstance(node, ast.FunctionDef) and node.name == name)
-        namespace = {"HEAD": HEAD, "OUTFIT": OUTFIT}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), "<wardrobe emitter>", "exec"), namespace)
-        setattr(Builder, name, namespace[name])
-
-
-_install_emitter()
-
-
-def _exercise(menu, identifier=None, *, generation=31, hero_alive=True, hero_head=True):
-    hero = Record(life=10 if hero_alive else 0, destroyed=False, heroHead=object() if hero_head else None)
-    user = Record(heroHeadSkin="BaseFlame")
-    builder = Builder(menu, hero, user)
-    outcome, detail = builder.constant("blocked"), builder.constant("-")
-    builder.wardrobe(
-        builder.constant(HEAD), builder.constant(int(identifier is not None)), builder.constant(identifier),
-        builder.constant(generation), builder.constant(hero), builder.constant(user), outcome, detail, head=True,
-    )
-    return builder.run(outcome, detail), builder.calls, user.heroHeadSkin
-
-
-class HeadSelectorTests(unittest.TestCase):
-    def test_refresh_witness_attests_only_the_live_frontmost_owned_selector(self):
-        def observe(menu, owned=("BaseFlame", "SkinBase"), *, life=10):
-            hero = Record(life=life, destroyed=False)
-            user = Record(heroSkin="SkinBase", heroHeadSkin="BaseFlame")
-            builder = Builder(menu, hero, user)
-            result = builder.observe_wardrobe(builder.constant(hero), builder.constant(user),
-                                              builder.constant(Record(owned=owned)))
-            witness = builder.run(result)[0]
-            self.assertEqual(builder.calls, [])
-            return witness
-
-        self.assertEqual(observe(_stock_menu(), ("BaseFlame",)), "head,31,SkinBase,BaseFlame")
-        self.assertEqual(observe(_stock_menu(kind="outfit", generation=34), ("SkinBase",)),
-                         "outfit,34,SkinBase,BaseFlame")
-        self.assertEqual(observe(_stock_menu(), ("SkinBase",)), "-")
-        self.assertEqual(observe(_stock_menu(), life=0), "-")
-        for menu in (None, _stock_menu(destroyed=True), _stock_menu(kind="confirmation"), _stock_menu(generation=0)):
-            self.assertEqual(observe(menu), "-")
-    def test_read_lists_only_owned_compatible_choices_from_frontmost_live_head_selector(self):
-        self.assertEqual(_exercise(_stock_menu()), (("ok", "31,BaseFlame,BaseFlame,BobbyFlame"), [], "BaseFlame"))
-        for menu in (None, _stock_menu(kind="confirmation"), _stock_menu(kind="outfit"), _stock_menu(destroyed=True)):
-            self.assertEqual(_exercise(menu), (("head_unavailable", "-"), [], "BaseFlame"))
-
-    def test_wear_requires_exact_menu_and_only_accepts_a_changed_compatible_owned_head(self):
-        self.assertEqual(_exercise(_stock_menu(), "BobbyFlame"), (("ok", "0,BobbyFlame"), [(31, "BobbyFlame")], "BobbyFlame"))
-        self.assertEqual(_exercise(_stock_menu(generation=33), "BobbyFlame")[0], ("stale_scene", "-"))
-        for identifier in ("ConciergeFlame", "CellHead", "BaseFlame", "SkinRed"):
-            with self.subTest(identifier=identifier):
-                outcome, calls, current = _exercise(_stock_menu(), identifier)
-                self.assertEqual((outcome[0], calls, current), ("head_unavailable", [], "BaseFlame"))
-        for kwargs in ({"hero_alive": False}, {"hero_head": False}):
-            outcome, calls, current = _exercise(_stock_menu(), "BobbyFlame", **kwargs)
-            self.assertEqual((outcome[0], calls, current), ("head_unavailable", [], "BaseFlame"))
-
-    def test_acknowledgment_requires_native_drawable_replaced_and_menu_disposed(self):
-        for menu in (_stock_menu(keeps_old_drawable=True), _stock_menu(stays_open=True)):
-            outcome, calls, current = _exercise(menu, "BobbyFlame")
-            self.assertEqual((outcome[0], calls, current), ("outcome_unknown", [(31, "BobbyFlame")], "BobbyFlame"))
+    def test_invalid_hero_and_unconfirmed_rebuild(self):
+        self.hero.kind = "richter"
+        self.assertEqual(self.request(1)[1], "-")
+        self.hero.kind = "beheaded"
+        self.assertEqual(self.request(2)[1], "2,Classic,BaseFlame")
+        self.assertEqual(self.request(3, OUTFIT, "Red", 2, fail=True)[0], "outcome_unknown")
+        self.assertEqual(self.user.heroSkin, "Classic")
 
 
 if __name__ == "__main__":

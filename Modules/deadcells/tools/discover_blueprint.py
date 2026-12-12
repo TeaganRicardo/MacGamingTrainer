@@ -4,10 +4,17 @@ from games.deadcells.runtime.fields import DISCOVERABLE_BLUEPRINTS, DISCOVERABLE
 
 
 def discover_blueprint(b, operation, ordinal, expected, generation, game, user, profile, hero, outcome, detail):
+    # Ordinary status carries the list in its unused detail field. Never
+    # interpret a stale command lowered to status as a discovery ordinal.
+    selected = b.constant(-1)
+    status = b.emit("JEq", a=operation, b=b.constant(0), offset=0)
     end = [b.emit("JNotEq", a=operation, b=b.constant(DISCOVER_BLUEPRINT), offset=0)]
     b.emit("Mov", dst=outcome, src=b.literal("stale_profile"))
     end.append(b.emit("JNotEq", a=generation, b=expected, offset=0))
     b.emit("Mov", dst=outcome, src=b.literal("blocked"))
+    b.emit("Mov", dst=selected, src=ordinal)
+    b.jump_to(status, len(b.instructions))
+    ordinal = selected
     main, active_profile = b.active_profile(user, hero)
     end.extend((
         b.emit("JFalse", cond=active_profile, offset=0),
@@ -17,9 +24,11 @@ def discover_blueprint(b, operation, ordinal, expected, generation, game, user, 
     items = b.get(b.read_global(658, "$Data"), "item")
     by_id = b.get(items, "byId")
     listing, zero = b.constant(-1), b.constant(0)
+    is_status = b.emit("JEq", a=operation, b=zero, offset=0)
     is_listing = b.emit("JNotEq", a=ordinal, b=listing, offset=0)
     b.emit("Mov", dst=outcome, src=b.literal("ok"))
     b.jump_to(is_listing, len(b.instructions))
+    b.jump_to(is_status, len(b.instructions))
     comma = b.literal(",")
     row_type = 85  # Stock CastleDB Item.
     for index, identifier in enumerate(DISCOVERABLE_BLUEPRINTS):

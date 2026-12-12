@@ -82,12 +82,12 @@ class NativeDiscovery:
             return args[0] + args[1]
         raise AssertionError(f"Unexpected native call: {function}")
 
-    def execute(self, ordinal, expected_profile=7):
+    def execute(self, ordinal, expected_profile=7, operation=DISCOVER_BLUEPRINT):
         self.instructions = []
         self.registers = []
         c = self.constant
         outcome, detail = c("blocked"), c("-")
-        discover_blueprint(self, c(DISCOVER_BLUEPRINT), c(ordinal), c(expected_profile), c(7), c(None),
+        discover_blueprint(self, c(operation), c(ordinal), c(expected_profile), c(7), c(None),
                            c(None), c(self.profile), c(self.hero), outcome, detail)
         regs = self.registers
         pc = 0
@@ -127,6 +127,13 @@ class NativeDiscovery:
 
 
 class OutfitDiscoveryTests(unittest.TestCase):
+    def test_status_lists_blueprints_without_acting_on_a_retired_command(self):
+        vm = NativeDiscovery()
+        ordinal = DISCOVERABLE_BLUEPRINTS.index("GuillainThief")
+        self.assertEqual(vm.execute(ordinal, expected_profile=0, operation=0), ("blocked", "-,GuillainThief"))
+        self.assertEqual(vm.native_writes, [])
+        self.assertFalse(vm.main.waitToSave)
+
     def test_selected_body_blueprint_adds_one_unpurchased_native_record(self):
         vm = NativeDiscovery()
         self.assertEqual(vm.execute(-1), ("ok", "-,GuillainThief"))

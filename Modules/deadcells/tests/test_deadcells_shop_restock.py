@@ -5,7 +5,7 @@ import sys
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from shop_restock import restock_shop  # noqa: E402
+from shop_restock import area_shop, restock_shop  # noqa: E402
 
 
 class Program:
@@ -33,6 +33,10 @@ class Program:
         return self.result("Constant", value=value)
 
     literal = constant
+
+    def read_global(self, index, kind):
+        assert index == 5176 and kind == "en.inter.$ShopReroll"
+        return self.constant("shop-class")
 
     def as_string(self, register):
         return self.result("String", src=register)
@@ -74,12 +78,14 @@ class Program:
                     registers[destination] = native_call.objects[owner][op["name"]]
             elif operation == "Native":
                 registers[destination] = native_call(op["function"], *[registers[arg] for arg in op["arguments"]])
-            elif operation in ("Add", "Sub", "JEq", "JNotEq", "JSGte"):
+            elif operation in ("Add", "Sub", "Mul", "JEq", "JNotEq", "JSGte"):
                 left, right = registers[op["a"]], registers[op["b"]]
                 if operation == "Add":
                     registers[destination] = left + right
                 elif operation == "Sub":
                     registers[destination] = left - right
+                elif operation == "Mul":
+                    registers[destination] = left * right
                 elif operation == "JEq":
                     jump = left == right
                 elif operation == "JNotEq":
@@ -104,9 +110,13 @@ class ShopFixture:
         self.room, self.other_room, self.merchant, self.booth_types = (object() for _ in range(4))
         self.queue, self.booths, self.new_booths = [], [], []
         self.objects[self.shop] = dict(cx=20, cy=9, boothX=10, remainUses=0, cat="weapon")
-        self.objects[self.hero] = dict(cx=19, cy=9)
+        self.devices = [self.shop]
+        self.objects["shop-class"] = {"__clid": 811}
+        self.objects["cd"] = dict(fastCheck={})
+        self.objects[self.shop].update(initDone=True, destroyed=False, _level=self.stage, cd="cd")
+        self.objects[self.hero] = dict(cx=19, cy=9, focused=None, life=10)
         self.objects[self.room] = dict(merchant=self.merchant)
-        self.objects[self.stage] = dict(entitiesByClass=self.booth_types)
+        self.objects[self.stage] = dict(entitiesByClass=self.booth_types, map=self.map)
         self.objects[self.merchant] = dict(isMimic=False, items=self.queue)
         self.fail_registration = False
         self.fail_readback = False
@@ -128,8 +138,12 @@ class ShopFixture:
             assert args[0] is self.map
             return self.room if args[2] == 9 and 10 <= args[1] <= 20 else self.other_room
         if function == 339:
+            if args == (self.booth_types, 811):
+                return self.devices
             assert args == (self.booth_types, 65409)
             return self.booths
+        if function == 340:
+            return args[1] in args[0]
         if function == 21433:
             return self.objects[args[0]]["cat"] == self.objects[args[1]]["cat"]
         if function == 57:
@@ -196,9 +210,6 @@ def refusal_and_uncertainty():
     fixture = ShopFixture()
     untouched, _ = fixture.reserve("weapon", 502)
     assert execute(fixture, focus=False) == ("shop_restock_unavailable", "-")
-    fixture.objects[fixture.hero]["cy"] = 10
-    assert execute(fixture) == ("shop_restock_unavailable", "-")
-    fixture.objects[fixture.hero]["cy"] = 9
     fixture.objects[fixture.merchant]["isMimic"] = True
     assert execute(fixture) == ("shop_restock_unavailable", "-")
     assert fixture.queue == [untouched]
@@ -206,6 +217,7 @@ def refusal_and_uncertainty():
 
     one_left = ShopFixture()
     one_left.reserve("weapon", 501)
+    one_left.objects[one_left.hero]["cy"] = 51  # another room
     assert execute(one_left) == ("ok", "1")
     assert not one_left.queue and len(one_left.new_booths) == 1
 
@@ -220,7 +232,46 @@ def refusal_and_uncertainty():
         assert failed.objects[failed.new_booths[0]]["item"] is item
 
 
+def verify_area_selection():
+    fixture = ShopFixture()
+    fixture.reserve("weapon", 501)
+    fixture.objects[fixture.shop]["remainUses"] = 2
+    fixture.objects[fixture.hero].update(cx=11, cy=100)
+    nearer = object()
+    fixture.devices.append(nearer)
+    fixture.objects[nearer] = {**fixture.objects[fixture.shop], "cx": 12}
+
+    def pick(reroll=True):
+        program = Program()
+        shop = area_shop(program, program.constant(fixture.hero), program.constant(fixture.stage),
+                         program.constant(False), reroll=reroll)
+        registers = {}
+        program.run(registers, fixture)
+        return registers[shop]
+
+    assert pick() is nearer
+    # Another category's reserve is not usable by this device. The stock
+    # reroll destroys the room's existing booths before checking its queue.
+    fixture.objects[nearer]["cat"] = "skill"
+    assert pick() is fixture.shop
+    fixture.objects[fixture.hero]["focused"] = nearer
+    assert pick() is fixture.shop
+    fixture.objects[fixture.shop]["cat"] = "skill"
+    assert pick() is None
+    fixture.objects[fixture.shop]["cat"] = fixture.objects[nearer]["cat"] = "weapon"
+    fixture.objects[fixture.hero]["focused"] = fixture.shop
+    assert pick() is fixture.shop
+    fixture.objects[fixture.shop]["_level"] = object()
+    assert pick() is nearer
+    fixture.objects[nearer]["remainUses"] = 0
+    assert pick() is None
+    assert pick(reroll=False) is nearer
+    fixture.objects[nearer]["destroyed"] = True
+    assert pick(reroll=False) is None
+
+
 if __name__ == "__main__":
+    verify_area_selection()
     verified_restock()
     refusal_and_uncertainty()
     print("deadcells_shop_restock_ok")
