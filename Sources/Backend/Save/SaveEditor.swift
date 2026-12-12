@@ -207,8 +207,10 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         let after = try codec.rows(draft, language: language)
         // Validate dependent edits together. A setter can also synchronize
         // other copies, so only the selected field determines a no-op.
-        if let id, let old = before.first(where: { $0["id"] as? String == id })?["value"] as? NSObject,
-           let new = after.first(where: { $0["id"] as? String == id })?["value"],
+        if let id, let oldRow = before.first(where: { $0["id"] as? String == id }),
+           let newRow = after.first(where: { $0["id"] as? String == id }),
+           (saveBool(oldRow["beforePresent"]) ?? true) == (saveBool(newRow["beforePresent"]) ?? true),
+           let old = oldRow["value"] as? NSObject, let new = newRow["value"],
            saveBool(old) == saveBool(new), old.isEqual(new) {
             doc.edits.removeAll { $0.id == id }
             return try review(doc, language)
