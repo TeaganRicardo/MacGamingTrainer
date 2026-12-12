@@ -1,0 +1,268 @@
+#if canImport(Darwin)
+import Darwin
+import Foundation
+import MGTMailboxClient
+
+/// A ticket belongs to one response of one lease. A delayed acceptance from
+/// an old context must never acknowledge another command.
+final class MailboxTicket {
+    fileprivate enum Kind {
+        case command(UInt64)
+        case control(MailboxControl)
+    }
+
+    fileprivate let kind: Kind
+    fileprivate init(_ kind: Kind) { self.kind = kind }
+}
+
+struct MailboxCommandReply {
+    let ticket: MailboxTicket
+    let text: String
+    let roundTripNS: UInt64
+    let queueNS: UInt64
+    let executionNS: UInt64
+}
+
+enum MailboxErrorVerdict {
+    case refusal(any Error)
+    case unknown(String)
+}
+
+enum MailboxControlVerdict {
+    case accepted
+    case acknowledgeWith(MailboxControl)
+    case failed(MailboxErrorVerdict)
+}
+
+/// Serialized, single-producer lease. The adapter owns the durable journal:
+/// record intent before sending, accept a decoded result, then acknowledge.
+/// No reconnect or command retry is implicit in this type.
+final class CommandMailbox {
+    private let endpoint: MailboxEndpoint
+    private var slot: MailboxSlot?
+    private var sequence: UInt64 = 0
+    private var pending: MailboxTicket?
+    private(set) var tainted = false
+
+    init(_ endpoint: MailboxEndpoint) throws {
+        self.endpoint = endpoint
+        slot = try MailboxSlot(endpoint)
+    }
+
+    private func current() throws -> MailboxSlot {
+        guard !tainted else { throw MailboxFailure.restartRequired }
+        guard pending == nil else { throw MailboxFailure.unacknowledged }
+        guard let slot, endpoint.isCurrent() else { throw MailboxFailure.notSent(ESRCH) }
+        return slot
+    }
+
+    func poison() {
+        tainted = true
+        if let slot { mgt_mailbox_poison(slot.memory, slot.hi, slot.lo) }
+    }
+
+    private func unknown(_ detail: String) -> MailboxFailure {
+        poison()
+        return .unknown(detail)
+    }
+
+    func close() throws {
+        guard let slot else { return }
+        if pending != nil { poison() }
+        try slot.close()
+        self.slot = nil
+    }
+
+    deinit {
+        if pending != nil { poison() }
+    }
+
+    func acknowledge(_ ticket: MailboxTicket) throws {
+        guard !tainted else { throw MailboxFailure.restartRequired }
+        guard pending === ticket, let slot else { throw MailboxFailure.unacknowledged }
+        switch ticket.kind {
+        case .command(let sequence):
+            guard mgt_mailbox_ack(slot.memory, slot.hi, slot.lo, sequence) == MGT_MAILBOX_OK else {
+                throw unknown("Cannot acknowledge command \(sequence)")
+            }
+        case .control(let control):
+            do {
+                let reply = try endpoint.control(control, generation: (slot.hi, slot.lo), mutating: true)
+                guard reply.status == MGT_RDV_OK, !reply.tainted else {
+                    throw MailboxFailure.rejected(reply.status, reply.diagnostic)
+                }
+            } catch {
+                throw unknown("Cannot acknowledge control: \(error)")
+            }
+        }
+        pending = nil
+    }
+
+    /// The module owns control payloads, readback checks, and reset policy.
+    func control(_ request: MailboxControl, mutating: Bool,
+                 classify: (MailboxReply) -> MailboxControlVerdict) throws -> (MailboxReply, MailboxTicket?) {
+        let slot = try current()
+        guard !Task.isCancelled else { throw MailboxFailure.notSent(ECANCELED) }
+        let reply: MailboxReply
+        do {
+            reply = try endpoint.control(request, generation: (slot.hi, slot.lo), mutating: mutating)
+        } catch MailboxFailure.unknown(let detail) {
+            throw unknown(detail)
+        }
+        // A failed readback can both describe this mutation and retire the
+        // lease. Report the mutation once; future calls see restartRequired.
+        switch classify(reply) {
+        case .failed(.unknown(let detail)): throw unknown(detail)
+        case _ where reply.tainted || reply.status == MGT_MAILBOX_INSTALL_RESTART_REQUIRED.rawValue:
+            poison()
+            throw MailboxFailure.restartRequired
+        case .accepted: break
+        case .acknowledgeWith(let control):
+            pending = MailboxTicket(.control(control))
+        case .failed(.refusal(let error)): throw error
+        }
+        return (reply, pending)
+    }
+
+    func execute(_ source: String, timeout: TimeInterval,
+                 classifyError: (Int32, String) -> MailboxErrorVerdict) throws -> MailboxCommandReply {
+        let slot = try current()
+        guard !source.isEmpty, source.utf8.count <= MGTClientSourceCapacity,
+              timeout > 0, timeout <= 30 else { throw MailboxFailure.invalidRequest }
+        guard !Task.isCancelled else { throw MailboxFailure.notStarted(targetLost: false) }
+        guard sequence < .max else { throw MailboxFailure.restartRequired }
+        sequence += 1
+        let started = mgt_mailbox_monotonic_ns()
+        let deadline = started + UInt64(timeout * 1e9)
+        let published = source.withCString {
+            mgt_mailbox_submit(slot.memory, slot.hi, slot.lo, sequence, $0, source.utf8.count)
+        }
+        if published == MGT_MAILBOX_POISONED { throw unknown("Poisoned lease") }
+        guard published == MGT_MAILBOX_OK else {
+            throw MailboxFailure.rejected(Int32(published.rawValue), "Mailbox rejected publication")
+        }
+        var checkAt = started + 50_000_000
+        var receipt = MGTMailboxReceipt()
+        func read() throws -> Bool {
+            let status = mgt_mailbox_read(slot.memory, slot.hi, slot.lo, sequence, &receipt,
+                                          slot.output, Int(MGTClientResultCapacity))
+            if status == MGT_MAILBOX_BUSY || status == MGT_MAILBOX_EMPTY { return false }
+            guard status == MGT_MAILBOX_OK, receipt.sequence == sequence,
+                  receipt.generation_hi == slot.hi, receipt.generation_lo == slot.lo,
+                  receipt.length <= MGTClientResultCapacity else {
+                throw unknown("Invalid receipt for command \(sequence): \(status.rawValue)")
+            }
+            return true
+        }
+
+        var targetLost = false
+        while try !read() {
+            let now = mgt_mailbox_monotonic_ns()
+            if now >= checkAt {
+                targetLost = !endpoint.isCurrent()
+                checkAt = now + 50_000_000
+            }
+            if targetLost || now >= deadline || Task.isCancelled {
+                // A claim may race the deadline. Resolve the terminal receipt
+                // once, regardless of who won, without ever republishing.
+                let cancelled = mgt_mailbox_cancel(slot.memory, slot.hi, slot.lo, sequence) == MGT_MAILBOX_OK
+                guard try read(), !cancelled || receipt.outcome == MGT_MAILBOX_CANCELLED.rawValue else {
+                    throw unknown("Lost receipt for command \(sequence)")
+                }
+                break
+            }
+            slot.wait(nanoseconds: min(deadline, checkAt) - now)
+        }
+
+        let bytes = UnsafeRawBufferPointer(start: slot.output, count: receipt.length)
+        guard let text = String(validating: bytes, as: UTF8.self) else { throw unknown("Invalid UTF-8 receipt") }
+        let ticket = MailboxTicket(.command(sequence))
+        pending = ticket
+        switch receipt.outcome {
+        case MGT_MAILBOX_SUCCESS.rawValue where receipt.status == 0:
+            return MailboxCommandReply(ticket: ticket, text: text, roundTripNS: mgt_mailbox_monotonic_ns() - started,
+                                       queueNS: receipt.queue_ns, executionNS: receipt.execution_ns)
+        case MGT_MAILBOX_CANCELLED.rawValue where receipt.status == 0 && receipt.length == 0
+            && receipt.queue_ns == 0 && receipt.execution_ns == 0:
+            try acknowledge(ticket)
+            throw MailboxFailure.notStarted(targetLost: targetLost)
+        case MGT_MAILBOX_ERROR.rawValue where receipt.status != 0:
+            switch classifyError(receipt.status, text) {
+            case .refusal(let error):
+                try acknowledge(ticket)
+                throw error
+            case .unknown(let detail): throw unknown(detail)
+            }
+        case MGT_MAILBOX_UNKNOWN.rawValue: throw unknown(text)
+        default: throw unknown("Contradictory completion evidence")
+        }
+    }
+}
+
+/// The file is unlinked before SCM_RIGHTS transfer. Only the two mappings
+/// survive installation; the wake socket exists only for this generation.
+private final class MailboxSlot {
+    let memory: UnsafeMutablePointer<MGTMailboxSlot>
+    let output: UnsafeMutableRawPointer
+    let hi = UInt64.random(in: 0 ... .max)
+    let lo = UInt64.random(in: 1 ... .max)
+    private var wake: Int32 = -1
+    private static let size = MemoryLayout<MGTMailboxSlot>.size
+
+    init(_ endpoint: MailboxEndpoint) throws {
+        var template = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-slot-XXXXXX").path.utf8CString
+        let fd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+        guard fd >= 0 else { throw MailboxFailure.notSent(errno) }
+        defer { Darwin.close(fd) }
+        guard template.withUnsafeBufferPointer({ unlink($0.baseAddress!) }) == 0,
+              fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, ftruncate(fd, off_t(Self.size)) == 0,
+              let mapping = mmap(nil, Self.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0),
+              mapping != MAP_FAILED else { throw MailboxFailure.notSent(errno) }
+        memory = mapping.assumingMemoryBound(to: MGTMailboxSlot.self)
+        output = .allocate(byteCount: Int(MGTClientResultCapacity), alignment: 1)
+        guard mgt_mailbox_init(memory, hi, lo, UInt32(getpid()), UInt32(endpoint.pid)) == MGT_MAILBOX_OK else {
+            throw MailboxFailure.incompatible
+        }
+        var pair = [Int32](repeating: -1, count: 2)
+        guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else { throw MailboxFailure.notSent(errno) }
+        wake = pair[0]
+        defer { Darwin.close(pair[1]) }
+        guard fcntl(wake, F_SETFD, FD_CLOEXEC) == 0, fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0 else {
+            throw MailboxFailure.notSent(errno)
+        }
+        try endpoint.install(generation: (hi, lo), slot: fd, wake: pair[1])
+    }
+
+    private var closed = false
+
+    func close() throws {
+        let status = mgt_mailbox_close(memory, hi, lo)
+        guard status == MGT_MAILBOX_OK else {
+            throw MailboxFailure.rejected(Int32(status.rawValue), "Mailbox close failed")
+        }
+        closed = true
+    }
+
+    deinit {
+        if !closed { mgt_mailbox_close(memory, hi, lo) }
+        if wake >= 0 { Darwin.close(wake) }
+        munmap(memory, Self.size)
+        output.deallocate()
+    }
+
+    func wait(nanoseconds: UInt64) {
+        guard wake >= 0 else {
+            usleep(UInt32(min(nanoseconds / 1_000, 1_000)))
+            return
+        }
+        var descriptor = pollfd(fd: wake, events: Int16(POLLIN), revents: 0)
+        let result = poll(&descriptor, 1, Int32((nanoseconds + 999_999) / 1_000_000))
+        if result == 0 || (result < 0 && errno == EINTR) { return }
+        var byte: UInt8 = 0
+        if result < 0 || recv(wake, &byte, 1, MSG_DONTWAIT) <= 0 {
+            Darwin.close(wake)
+            wake = -1
+        }
+    }
+}
+#endif
