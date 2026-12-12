@@ -19,12 +19,18 @@ func writeSaveJSON(_ object: SaveObject, at url: URL, beforeReplace: () throws -
 extension SaveDirectory {
     // For an edit the bytes are new, but Finder tags, permissions and ordinary
     // flags belong to the displaced file. Restore also preserves timestamps.
-    func stage(_ name: String, metadataFrom source: SaveFile, bytes: Data? = nil) throws {
+    @discardableResult
+    func stage(_ name: String, metadataFrom source: SaveFile, bytes: Data? = nil,
+               captureDigest: Bool = false) throws -> String? {
         let parent = try source.directory()
         let input = try parent.openFile(source.url.lastPathComponent)
         let inputFD = input.fileDescriptor
         var meta = stat()
         guard fstat(inputFD, &meta) == 0 else { throw savePOSIXError() }
+        // A rotating sibling can disappear from the directory between the
+        // digest and copy. Both operations must refer to one open version.
+        let digest = captureDigest ? try saveDigest(input) : nil
+        if captureDigest { try input.seek(toOffset: 0) }
         let dest = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard dest >= 0 else { throw savePOSIXError() }
         let output = FileHandle(fileDescriptor: dest, closeOnDealloc: true)
@@ -42,6 +48,7 @@ extension SaveDirectory {
         try input.close()
         try parent.verify()
         try verify()
+        return digest
     }
 }
 
@@ -60,12 +67,17 @@ struct SaveCapture {
             let parent = try target.directory(create: true)
             let name = target.url.lastPathComponent
             do {
-                let expected = mustMatch ? try file.digest() : nil
-                try parent.stage(name, metadataFrom: file)
-                let copied = try parent.digest(name).hash
-                if let expected, copied != expected { throw SaveFailure.busy("Save changed while copying.") }
-                hashes[key] = copied
-                rows.append(target)
+                for attempt in 1...3 {
+                    let expected = try parent.stage(name, metadataFrom: file, captureDigest: true)
+                    let copied = try parent.digest(name).hash
+                    if copied == expected {
+                        hashes[key] = copied
+                        rows.append(target)
+                        break
+                    }
+                    guard !mustMatch, attempt < 3 else { throw SaveFailure.busy("Save changed while copying.") }
+                    guard unlinkat(parent.fd, name, 0) == 0 else { throw savePOSIXError() }
+                }
             } catch POSIXError.ENOENT where !mustMatch {
                 // An unowned rotating file may vanish between discovery and open.
                 if unlinkat(parent.fd, name, 0) != 0, errno != ENOENT { throw savePOSIXError() }

@@ -95,6 +95,21 @@ struct SaveManagement: Decodable {
 }
 
 
+extension SaveManagement {
+    private enum CodingKeys: String, CodingKey { case roots, hotBackup, restorePolicy, stagedRestore }
+
+    init(from decoder: Decoder) throws {
+        let input = try decoder.container(keyedBy: CodingKeys.self)
+        roots = try input.decode([Root].self, forKey: .roots)
+        hotBackup = try input.contains(.hotBackup) ? input.decode(Bool.self, forKey: .hotBackup) : true
+        stagedRestore = try input.contains(.stagedRestore) ? input.decode(Bool.self, forKey: .stagedRestore) : false
+        restorePolicy = try input.contains(.restorePolicy) ? input.decode(String.self, forKey: .restorePolicy) : "hotPreferred"
+        guard ["hotPreferred", "stoppedOnly"].contains(restorePolicy) else {
+            throw SaveFailure.request("Unknown save restore policy.")
+        }
+    }
+}
+
 func saveBool(_ value: Any?) -> Bool? {
     guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
     return n.boolValue

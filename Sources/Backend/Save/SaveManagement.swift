@@ -79,7 +79,7 @@ extension CoreSaveService {
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id, preserve: preserve) }
-        if try saveStat(staged) != nil { try FileManager.default.removeItem(at: staged) }
+        if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
         do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
         catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
             guard try hot || running() else { throw failure }
