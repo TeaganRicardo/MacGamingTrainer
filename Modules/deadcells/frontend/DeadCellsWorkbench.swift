@@ -57,7 +57,7 @@ enum DeadCellsWorkbench {
     static let makeLegendary = destination(DeadCellsCheats.makeLegendary, .equipment)
     static let reforge = destination(DeadCellsCheats.reforge, .equipment)
     static let setModifier = editor("setModifier", .equipment, .hexStar)
-    static let acquireEquipment = editor("acquireEquipment", .equipment, .exchange)
+    static let acquireEquipment = editor("acquireEquipment", .equipment, .gift)
     static let wearOutfit = editor("wearOutfit", .equipment, .outfit)
     static let wearHead = editor("wearHead", .equipment, .head)
 

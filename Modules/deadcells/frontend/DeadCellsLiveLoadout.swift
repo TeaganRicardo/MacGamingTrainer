@@ -6,17 +6,6 @@ enum DeadCellsEquipmentSlot: String, CaseIterable {
     case leftSkill = "skill1"
     case rightSkill = "skill2"
     case amulet, backpack
-
-    var titleKey: String {
-        let key: String = switch self {
-        case .primary: "primary"
-        case .secondary: "secondary"
-        case .leftSkill: "leftSkill"
-        case .rightSkill: "rightSkill"
-        case .amulet, .backpack: rawValue
-        }
-        return "deadcells.feature.slot." + key
-    }
 }
 
 struct DeadCellsLiveEquipment: Decodable, Equatable {
@@ -128,13 +117,6 @@ extension DeadCellsModel {
         case .liveMakeLegendary:
             if item.legendary { return .init(key: "deadcells.feature.equipment.alreadyLegendary") }
             if !item.canMakeLegendary { return .init(key: "deadcells.feature.equipment.legendaryUnavailable") }
-        case .liveReplaceEquipment:
-            if item.slot == DeadCellsEquipmentSlot.amulet.rawValue {
-                return .init(key: "deadcells.feature.acquireEquipment.destinationUnavailable")
-            }
-            if liveReplacementChoices(for: item).isEmpty {
-                return .init(key: "deadcells.feature.acquireEquipment.empty")
-            }
         case .liveAffix:
             if compatibleLiveAffixes(for: item)?.isEmpty == true,
                !(item.affixes + item.inactiveAffixes).contains(where: { $0.category != "traits" }) {
@@ -183,22 +165,19 @@ extension DeadCellsModel {
              operation: DeadCellsWorkbench.quality.titleKey)
     }
 
-    func liveReplacementChoices(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice] {
-        guard liveReady, liveEquipment.contains(item) else { return [] }
-        let category: String
-        switch item.slot {
-        case "weapon1", "weapon2", "backpack": category = "weapon"
-        case "skill1", "skill2": category = "skill"
-        default: return []
-        }
-        return live?.replacementChoices?.filter { $0.category == category && $0.id != item.itemId } ?? []
+    var liveSpawnChoices: [DeadCellsLiveChoice] { liveReady ? live?.spawnChoices ?? [] : [] }
+
+    var spawnEquipmentIssue: TrainerTextToken? {
+        guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
+        guard !liveSpawnChoices.isEmpty else { return .init(key: "deadcells.feature.acquireEquipment.empty") }
+        return unavailableReason(.liveSpawnEquipment)
     }
 
-    func replaceLiveEquipment(_ id: String, level: Int, quality: Int, item: DeadCellsLiveEquipment) {
-        guard (1...50).contains(level), (0...3).contains(quality), equipmentUnavailableReason(.liveReplaceEquipment, item: item) == nil,
-              let runID = liveEquipmentGeneration,
-              liveReplacementChoices(for: item).contains(where: { $0.id == id }) else { return }
-        send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level, quality: quality),
+    func spawnLiveEquipment(_ id: String, level: Int, quality: Int, sceneID: Int) {
+        guard spawnEquipmentIssue == nil, let runID = liveEquipmentGeneration,
+              sceneID == live?.encounter?.sceneId, (1...50).contains(level), (0...3).contains(quality),
+              liveSpawnChoices.contains(where: { $0.id == id }) else { return }
+        send(.liveSpawnEquipment(runID: runID, sceneID: sceneID, id: id, level: level, quality: quality),
              operation: DeadCellsWorkbench.acquireEquipment.titleKey)
     }
 
@@ -381,7 +360,7 @@ extension DeadCellsModel {
         case "quality": return equipmentUnavailableReason(.liveGearQuality, item: selectedLiveEquipment)
         case "setModifier": return equipmentUnavailableReason(.liveAffix, item: selectedLiveEquipment)
         case "gearLevel": return equipmentUnavailableReason(.liveGearLevel, item: selectedLiveEquipment)
-        case "acquireEquipment": return equipmentUnavailableReason(.liveReplaceEquipment, item: selectedLiveEquipment)
+        case "acquireEquipment": return spawnEquipmentIssue
         default:
             if DeadCellsCheats.catalog.definition(id: function.id)?.kind == .toggle {
                 return liveToggleUnavailableReason(function.id)

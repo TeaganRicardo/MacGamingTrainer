@@ -43,7 +43,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
-    SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
+    SET_GEAR_QUALITY, REFORGE_AFFIXES, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, DROP_CHANCE_BITS, LOOT_CHANCES, DROP_CHANCES, CELL_DROP_BONUS_SHIFT, CELL_DROP_MULTIPLIER_MAX,
 )
@@ -330,27 +330,55 @@ class LiveUpdate:
         self.emit("Sub", dst=text_length, a=length, b=start)
         return self.call(316, packet, start, text_length, self.none(316, 3))  # Bytes.getString
 
-    def spawn(self, hero, stage, identifier, operation, level):
-        observed = self.literal("-")
-        observed_level = self.constant(0)
-        jumps = [self.emit("JNotEq", a=operation, b=self.constant(SPAWN_EQUIPMENT), offset=0),
-                 self.emit("JNull", reg=identifier, offset=0)]
+    def spawn_equipment(self, operation, packet, length, hero, stage, level, expected_scene, outcome, detail):
+        observed, observed_level = self.literal("-"), self.constant(0)
+        end = [self.emit("JNotEq", a=operation, b=self.constant(SPAWN_EQUIPMENT), offset=0)]
+        self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
+        end.append(self.emit("JNotEq", a=self.get(stage, "uniqId"), b=expected_scene, offset=0))
+        self.emit("Mov", dst=outcome, src=self.literal("blocked"))
+        start = REQUEST_HEADER.size
+        end.extend((
+            self.emit("JSGte", a=self.constant(start + 4), b=length, offset=0),
+            self.emit("JSLt", a=level, b=self.constant(GEAR_LEVEL_MIN), offset=0),
+            self.emit("JSGt", a=level, b=self.constant(GEAR_LEVEL_MAX), offset=0),
+            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
+            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
+        ))
+        quality = self.call(313, packet, self.constant(start))
+        end.append(self.emit("JUGte", a=quality, b=self.constant(MAX_ORDINARY_QUALITY + 1), offset=0))
+        identifier = self.packet_string(packet, length, start + 4)
+        # The adapter accepts only droppable, non-paired gear in the installed catalog.
         item = self.call(552, identifier, self.none(552, 1))  # InventItem.fromItem
-        jumps.append(self.emit("JNull", reg=item, offset=0))
+        end.append(self.emit("JNull", reg=item, offset=0))
         self.call(474, item, level)
+        staged, _ = emit_quality_change(self, item, quality)
+        end.append(self.emit("JNotEq", a=staged, b=quality, offset=0))
 
-        drop = self.register("en.inter.ItemDrop")
+        # Match TrainingWeaponSpawner.spawnItem: place a new non-armory pickup,
+        # including the sub-cell offsets. Only ItemDrop.onActivate calls Hero.pickItem.
+        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
+        drop, is_new = self.register("en.inter.ItemDrop"), self.register(7)
         self.emit("New", dst=drop)
-        is_new = self.register(7)
-        self.emit("Bool", dst=is_new, value=False)
-        self.call(10015, drop, stage, self.get(hero, "cx"), self.get(hero, "cy"), item,
-                  is_new, self.none(10015, 6))
-        self.call(9982, drop)  # ItemDrop.init sets up the entity for the level update.
-        self.call(9999, drop)  # ItemDrop.onDropAsLoot
+        self.emit("Bool", dst=is_new, value=True)
+        cx, cy = self.get(hero, "cx"), self.get(hero, "cy")
+        self.call(10015, drop, stage, cx, cy, item, is_new, self.none(10015, 6))
+        self.call(9982, drop)  # ItemDrop.init
+        xr, yr = self.none(859, 3), self.none(859, 4)
+        self.emit("ToDyn", dst=xr, src=self.get(hero, "xr"))
+        self.emit("ToDyn", dst=yr, src=self.get(hero, "yr"))
+        self.call(859, drop, cx, cy, xr, yr)  # Entity.setPosCase
         created = self.get(drop, "item")
+        end.extend((
+            self.emit("JTrue", cond=self.get(drop, "destroyed"), offset=0),
+            self.emit("JTrue", cond=self.get(drop, "pickLocked"), offset=0),
+            self.emit("JNotEq", a=self.get(drop, "_level"), b=stage, offset=0),
+            self.emit("JNull", reg=created, offset=0),
+        ))
         self.emit("Mov", dst=observed, src=self.call(531, created))  # InventItem.getItemKind
-        self.emit("Mov", dst=observed_level, src=self.call(472, created))  # InventItem.getRawItemLevel
-        for jump in jumps:
+        self.emit("Mov", dst=observed_level, src=self.call(472, created))
+        self.emit("Mov", dst=detail, src=self.as_string(self.call(GET_UPGRADE_LEVEL, created)))
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        for jump in end:
             self.jump_to(jump, len(self.instructions))
         return observed, observed_level
 
@@ -731,109 +759,6 @@ class LiveUpdate:
             self.jump_to(unchanged, len(self.instructions))
             result.append((current, token))
         return result
-
-    def replace_equipment(self, operation, packet, length, hero, inventory, slots, slot, expected, sequence, outcome):
-        packet_start = REQUEST_HEADER.size
-        preset_size = 8  # little-endian i32 level and ordinary quality
-        end = [self.emit("JNotEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0)]
-        item, token = self.register("tool.InventItem"), self.constant(0)
-        self.emit("Null", dst=item)
-        for index, (current, generation) in enumerate(slots):
-            if EQUIPMENT_SLOTS[index] not in REPLACEABLE_SLOTS:
-                continue
-            other = self.emit("JNotEq", a=slot, b=self.constant(index), offset=0)
-            self.emit("Mov", dst=item, src=current)
-            self.emit("Mov", dst=token, src=generation)
-            self.jump_to(other, len(self.instructions))
-        self.emit("Mov", dst=outcome, src=self.literal("stale_item"))
-        end.extend((
-            self.emit("JNull", reg=item, offset=0),
-            self.emit("JNotEq", a=token, b=expected, offset=0),
-        ))
-        self.emit("Mov", dst=outcome, src=self.literal("blocked"))
-        end.append(self.emit("JSGte", a=self.constant(packet_start + preset_size), b=length, offset=0))
-        level = self.call(313, packet, self.constant(packet_start))
-        quality = self.call(313, packet, self.constant(packet_start + 4))
-        end.extend((
-            self.emit("JUGte", a=quality, b=self.constant(MAX_ORDINARY_QUALITY + 1), offset=0),
-            self.emit("JSLt", a=level, b=self.constant(1), offset=0),
-            self.emit("JSGt", a=level, b=self.constant(50), offset=0),
-            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
-            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
-            self.emit("JNotNull", reg=self.get(item, "pairedItem"), offset=0),
-        ))
-        identifier = self.packet_string(packet, length, packet_start + preset_size)
-        catalog = self.get(self.read_global(658, "$Data"), "item")
-        by_id = self.get(catalog, "byId")
-        registered = self.call(295, by_id, identifier)  # StringMap.get
-        end.append(self.emit("JNull", reg=registered, offset=0))
-        item_data = self.register(self.field(item, "_itemData")[1])
-        self.emit("ToVirtual", dst=item_data, src=registered)
-        # Reject paired items from the authoritative catalog before allocating
-        # a new permanent item ID. Fresh dual weapons may not yet have a partner.
-        for tag in ("DualWeaponBase", "DualWeaponOffhand"):
-            native_tag = self.literal(tag)
-            end.extend((
-                self.emit("JTrue", cond=self.call(500, item, native_tag), offset=0),
-                self.emit("JTrue", cond=self.call(6574, item_data, native_tag), offset=0),  # Cdb.itemHasTag
-            ))
-        stock_quality = self.emit("JEq", a=quality, b=self.constant(0), offset=0)
-        for tag in ("NoAffix", "NoQualityUpgrade"):
-            end.append(self.emit("JTrue", cond=self.call(6574, item_data, self.literal(tag)), offset=0))
-        self.jump_to(stock_quality, len(self.instructions))
-        # Inventory.replace accepts native weapon groups 4–6 and active skill groups 0–3.
-        group = self.get(item_data, "group")
-        end.extend((
-            self.emit("JSLt", a=group, b=self.constant(0), offset=0),
-            self.emit("JSGt", a=group, b=self.constant(6), offset=0),
-        ))
-        skill = self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("skill1")), offset=0)
-        skill2 = self.emit("JEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("skill2")), offset=0)
-        end.append(self.emit("JSLt", a=group, b=self.constant(4), offset=0))
-        preflight_complete = self.emit("JAlways", offset=0)
-        for jump in (skill, skill2):
-            self.jump_to(jump, len(self.instructions))
-        end.append(self.emit("JSGte", a=group, b=self.constant(4), offset=0))
-        self.jump_to(preflight_complete, len(self.instructions))
-
-        replacement = self.call(552, identifier, self.none(552, 1))  # InventItem.fromItem
-        end.extend((
-            self.emit("JNull", reg=replacement, offset=0),
-            self.emit("JNotNull", reg=self.get(replacement, "pairedItem"), offset=0),
-        ))
-        self.call(474, replacement, level)  # InventItem.setItemLevel
-        staged_quality, _ = emit_quality_change(self, replacement, quality)
-        end.append(self.emit("JNotEq", a=staged_quality, b=quality, offset=0))
-        not_backpack = self.emit("JNotEq", a=slot, b=self.constant(EQUIPMENT_SLOTS.index("backpack")), offset=0)
-        end.append(self.emit("JFalse", cond=self.call(446, inventory, replacement), offset=0))  # Inventory.canPutInBackpack
-        self.jump_to(not_backpack, len(self.instructions))
-
-        # Only this callback installs the entirely configured candidate. No
-        # second mutation edits the new slot after the replacement receipt.
-        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
-        transformed = self.call(2098, hero, item, replacement)  # Hero.transformInventoryItem
-        after = self.read_equipment(inventory)
-        mismatch = [
-            self.emit("JNotEq", a=transformed, b=replacement, offset=0),
-            self.emit("JNotEq", a=self.call(472, replacement), b=level, offset=0),
-            self.emit("JNotEq", a=self.call(GET_UPGRADE_LEVEL, replacement), b=quality, offset=0),
-        ]
-        for index, ((before, _), current) in enumerate(zip(slots, after, strict=True)):
-            not_selected = self.emit("JNotEq", a=slot, b=self.constant(index), offset=0)
-            mismatch.append(self.emit("JNotEq", a=current, b=replacement, offset=0))
-            checked = self.emit("JAlways", offset=0)
-            self.jump_to(not_selected, len(self.instructions))
-            mismatch.append(self.emit("JNotEq", a=current, b=before, offset=0))
-            self.jump_to(checked, len(self.instructions))
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        for jump in mismatch:
-            self.jump_to(jump, len(self.instructions))
-        observed = self.observe_equipment(after, sequence)
-        for (current, token), (observed_item, observed_token) in zip(slots, observed, strict=True):
-            self.emit("Mov", dst=current, src=observed_item)
-            self.emit("Mov", dst=token, src=observed_token)
-        for jump in end:
-            self.jump_to(jump, len(self.instructions))
 
     def edit_gear_level(self, operation, packet, length, hero, inventory, slots, slot, expected, outcome):
         other = self.emit("JNotEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0)
@@ -1536,7 +1461,7 @@ class LiveUpdate:
             self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0),
-            self.emit("JEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(SPAWN_EQUIPMENT), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REFORGE_AFFIXES), offset=0),
             self.emit("JEq", a=operation, b=self.constant(MAKE_LEGENDARY), offset=0),
             self.emit("JEq", a=operation, b=self.constant(0), offset=0),
@@ -1546,15 +1471,15 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
 
         self.disable_effects(operation, hero, data)
-        spawned, spawned_level = self.spawn(hero, stage, identifier, operation, argument)
         outcome, detail = self.literal("blocked"), self.literal("-")
         self.apply_preferences(operation, argument, expected_target, packet, length, hero, data, outcome)
         self.set_malaise_immunity(operation, argument, outcome)
         self.use_scroll(operation, argument, length, game, hero, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
         slots = self.observe_equipment(self.read_equipment(inventory), sequence)
-        self.replace_equipment(operation, packet, length, hero, inventory, slots, argument, expected_target,
-                               sequence, outcome)
+        spawned, spawned_level = self.spawn_equipment(
+            operation, packet, length, hero, stage, argument, expected_target, outcome, detail
+        )
         self.edit_gear_level(operation, packet, length, hero, inventory, slots, argument, expected_target, outcome)
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
         self.reset_mutations(operation, length, game, hero, inventory, data, outcome)

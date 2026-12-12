@@ -116,12 +116,12 @@ model.numericControlsExpanded = false
 // Resolve dynamic keys for every shipped destination in both languages.
 let workbench = DeadCellsWorkbench.self
 let withAction = workbench.mutations + workbench.progressionActions
-    + workbench.equipment.filter { $0.id != workbench.acquireEquipment.id }
+    + workbench.equipment
 var keys = workbench.all.map(\.titleKey) + workbench.all.compactMap(\.detailKey)
 keys += withAction.map { $0.titleKey + ".action" }
 keys += DeadCellsCheats.runActions.map { $0.label.rawKey + ".action" }
 keys += DeadCellsCheats.catalog.definitions.compactMap { $0.help?.rawKey }
-keys += DeadCellsEquipmentSlot.allCases.map(\.titleKey) + ["deadcells.status.notLoaded"]
+keys += ["deadcells.status.notLoaded"]
 for language in [TrainerPresentationLanguage.en, .zhCN] {
     localization.language = language
     for key in keys where localization.string(key) == key {
