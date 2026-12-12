@@ -65,8 +65,12 @@ for line in sys.stdin:
         while not (folder / "reply").exists() and time.monotonic() < deadline:
             time.sleep(0.005)
         assert (folder / "reply").exists(), "Host never released the Gold reply"
-        row = next(row for row in state["rows"] if row["id"] == params["field"])
-        if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
+        if params["field"] == "ammo":
+            magazine = state["ammunition"][params["slot"]]
+            assert params["runId"] == state["runId"] and params["token"] == magazine["token"]
+            magazine["current"] = params["value"]
+        elif params["field"] not in ("blueprintDropChance", "movementSpeed"):  # Exercise the unchanged native readback.
+            row = next(row for row in state["rows"] if row["id"] == params["field"])
             row["value"] = params["value"]
     if request["command"] == "live_encounter":
         with (folder / "exit-requests.jsonl").open("a") as sink:
@@ -108,7 +112,7 @@ let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
 localization.language = .en
 let monitor = TrainerTargetProcessMonitor(snapshot: {
     // The fixture starts with an already-running target. A launch event would
-    // queue an extra Host refresh that can race the explicit wardrobe reads.
+    // queue an extra Host refresh that can race the wardrobe refresh.
     TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 4242)
 })
 let session = TrainerBackendSession(client: BackendClient(process:
@@ -162,6 +166,7 @@ func blueprintField(in view: NSView) -> NSTextField? {
 let primaryAmmo = localization.string("deadcells.metric.ammo.primary")
 let secondaryAmmo = localization.string("deadcells.metric.ammo.secondary")
 let fragmentsLabel = localization.string("deadcells.field.scrollFragments")
+let extraJumpsLabel = localization.string("deadcells.field.extraJumps")
 let bossCellsLabel = localization.string("deadcells.field.activeBossCells")
 
 func fields(_ view: NSView) -> [NSTextField] {
@@ -208,13 +213,13 @@ check(field(maximumLabel)?.isEditable != true, "maximum health is editable")
 check(model.liveValue("heroInfection") == nil && field(malaiseLabel)?.isEnabled == false
         && field(malaiseLabel)?.stringValue == "",
       "absent Malaise rendered as an available numeric value")
-wait("live run counters did not render as observed, read-only values") {
-    field(fragmentsLabel)?.stringValue == "3" && field(fragmentsLabel)?.isEnabled == false
+wait("fragments must be editable while active difficulty is observed only") {
+    field(fragmentsLabel)?.stringValue == "3" && field(fragmentsLabel)?.isEnabled == true
         && field(bossCellsLabel)?.stringValue == "2" && field(bossCellsLabel)?.isEnabled == false
 }
-wait("main weapon ammunition did not render as separate read-only magazines") {
-    field(primaryAmmo)?.stringValue == "0 / 6" && field(primaryAmmo)?.isEnabled == false
-        && field(secondaryAmmo)?.stringValue == "3 / 4" && field(secondaryAmmo)?.isEnabled == false
+wait("main weapon ammunition did not render as separate editable magazines") {
+    field(primaryAmmo)?.stringValue == "0" && field(primaryAmmo)?.isEnabled == true
+        && field(secondaryAmmo)?.stringValue == "3" && field(secondaryAmmo)?.isEnabled == true
 }
 check(model.workbenchUnavailableReason(DeadCellsWorkbench.ammo) == nil,
       "search still treats the observed ammunition as unavailable")
@@ -269,11 +274,80 @@ for (name, percent) in [("equipmentDropChance", 80), ("extraFoodDropChance", 25)
     finish()
     wait("Unacknowledged loot request for " + name) { !model.busy && model.dropChance(name) == percent }
 }
-let writeCountAfterDrops = writes().count
-check(writeCountAfterDrops == 5, "Expected a single request per loot field")
+check(writes().count == 5, "Expected a single request per loot field")
 window.contentView = host
 model.numericControlsExpanded = true
+wait("Extra Jumps did not show the editable cap") {
+    field(extraJumpsLabel)?.stringValue == "2" && field(extraJumpsLabel)?.isEditable == true
+}
+type("5", into: field(extraJumpsLabel)!)
+finish()
+wait("Extra Jumps failed to commit the configured cap") {
+    model.liveValue("extraJumps") == 5 && !model.busy && field(extraJumpsLabel)?.stringValue == "5"
+}
+let writeCountAfterJumps = writes().count
+check(writeCountAfterJumps == 6, "Expected one Extra Jumps write")
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
+
+for (label, requested) in [(localization.string("deadcells.stat.brutality"), "12"),
+                           (localization.string("deadcells.stat.tactics"), "3"),
+                           (localization.string("deadcells.stat.survival"), "5"),
+                           (fragmentsLabel, "2"), (localization.string("deadcells.metric.levelTime"), "9.5"),
+                           (primaryAmmo, "4"), (secondaryAmmo, "0")] {
+    let previous = writes().count
+    guard let editor = field(label), editor.isEditable && editor.isEnabled else { fatalError("disabled: " + label) }
+    type(requested, into: editor)
+    finish()
+    wait("missing observed edit for " + label) {
+        !model.busy && writes().count == previous + 1 && field(label)?.stringValue == requested
+    }
+}
+let writeCountBeforeMultipliers = writes().count
+// Keep the submitted multiplier visible while an old observation is in
+// flight. An invalid draft must never put the error on a valid readback.
+let damageLabel = localization.string("deadcells.feature.damageMultiplier")
+let speedLabel = localization.string("deadcells.feature.movementSpeed")
+let rangeError = localization.string("deadcells.error.damageMultiplierRange")
+let gate = folder.appendingPathComponent("reply")
+wait("Damage Multiplier did not mount") { field(damageLabel)?.stringValue == "2.0" }
+try FileManager.default.removeItem(at: gate)
+type("3.0", into: field(damageLabel)!)
+finish()
+wait("3.0x did not reach the worker") { writes().count == writeCountBeforeMultipliers + 1 }
+check(field(damageLabel)?.stringValue == "3.0" && model.liveValue("damageMultiplier") == 2,
+      "the field snapped back while waiting for a multiplier receipt")
+try Data().write(to: gate)
+wait("3.0x did not settle") { !model.busy && model.liveValue("damageMultiplier") == 3 }
+type("3.1", into: field(damageLabel)!)
+finish()
+check(field(damageLabel)?.stringValue == "3.1" && field(damageLabel)?.accessibilityHelp() == rangeError,
+      "the invalid outline was placed on the valid 3.0 readback")
+_ = focus(field(damageLabel)!)
+finish()
+check(field(damageLabel)?.stringValue == "3.1" && writes().count == writeCountBeforeMultipliers + 1,
+      "an unchanged rejected draft was dismissed or submitted")
+type("３.０×", into: field(damageLabel)!)
+finish()
+check(field(damageLabel)?.stringValue == "3.0" && field(damageLabel)?.accessibilityHelp() != rangeError
+      && writes().count == writeCountBeforeMultipliers + 1, "a corrected upper bound stayed invalid or wrote twice")
+let hold = folder.appendingPathComponent("hold-refresh")
+let started = folder.appendingPathComponent("refresh-started")
+try Data().write(to: hold)
+type("0,25", into: field(damageLabel)!)
+model.refreshFromHost()
+wait("the worker did not hold the status read") { model.busy && FileManager.default.fileExists(atPath: started.path) }
+finish()
+check(field(damageLabel)?.stringValue == "0.25", "a status refresh dropped the committed edit")
+try FileManager.default.removeItem(at: hold)
+wait("lower endpoint failed") { !model.busy && model.liveValue("damageMultiplier") == 0.25 }
+try FileManager.default.removeItem(at: started)
+type("1.5", into: field(speedLabel)!)
+finish()
+wait("an unchanged native receipt left a pending multiplier visible") {
+    !model.busy && field(speedLabel)?.stringValue == "1.0"
+}
+let writeCountAfterEdits = writes().count
+check(writeCountAfterEdits == writeCountBeforeMultipliers + 3, "unexpected multiplier edits")
 
 let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
 func checkMutations(_ available: Bool) {
@@ -309,7 +383,7 @@ checkMutations(true)
 (field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
 finish()
 wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
-check(writes().count == writeCountAfterDrops, "cancelling Gold wrote to the worker")
+check(writes().count == writeCountAfterEdits, "cancelling Gold wrote to the worker")
 
 let oldProfile = model.editGeneration
 let composing = focus(field(goldLabel)!)
@@ -322,7 +396,7 @@ wait("profile replacement kept the previous Gold editor") {
         && field(goldLabel)?.stringValue == "25"
 }
 checkMutations(true)
-check(writes().count == writeCountAfterDrops, "profile replacement committed marked input")
+check(writes().count == writeCountAfterEdits, "profile replacement committed marked input")
 
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
@@ -331,10 +405,10 @@ checkMutations(false)
 wait("a new run inherited the old Gold draft") {
     field(goldLabel)?.stringValue == "88" && field(goldLabel)?.currentEditor() == nil
         && field(fragmentsLabel)?.stringValue == "0" && field(bossCellsLabel)?.stringValue == "0"
-        && field(primaryAmmo)?.stringValue == "2 / 6" && field(secondaryAmmo)?.stringValue == ""
+        && field(primaryAmmo)?.stringValue == "2" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
-check(writes().count == writeCountAfterDrops, "changing runs dispatched the abandoned Gold draft")
+check(writes().count == writeCountAfterEdits, "changing runs dispatched the abandoned Gold draft")
 
 func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
@@ -392,7 +466,7 @@ check(model.selectedMutationToRemove == nil && model.selectedMutationToAdd == ni
 model.applyBackendPayload(["live": nextRun])
 checkMutations(false)
 
-// The equipment section renders loaded wardrobe options from its current
+// The equipment section renders both wardrobe options from its current
 // observation; a read refresh alone must not close a still-attested picker.
 let wardrobeHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
     .environmentObject(localization).trainerTheme(.standard))
@@ -423,67 +497,73 @@ func wardrobeView(_ kind: String) -> NSPopUpButton? {
     let component = kind == "outfit" ? "Outfit" : "Head"
     return equipmentPopup("deadcells.wear\(component).choice")
 }
-func wardrobeStatus(_ kind: String, menu: Int, outfit: String = "SkinBase", head: String = "BaseFlame",
-                    profile: Int = 41) -> [String: Any] {
-    wardrobeBase.merging([
-        "wardrobeWitness": ["kind": kind, "menuID": menu, "outfitID": outfit, "headID": head],
-        "permanentRunes": ["profileGeneration": profile, "grants": []]
-    ]) { _, receipt in receipt }
+func wardrobeStatus(_ generation: Int) -> [String: Any] {
+    var state = wardrobeBase
+    state["permanentRunes"] = ["profileGeneration": 41, "grants": []]
+    state["wardrobeWitness"] = ["generation": generation, "outfitID": "SkinBase", "headID": "BaseFlame"]
+    for kind in ["outfit", "head"] {
+        let current = kind == "outfit" ? "SkinBase" : "BaseFlame"
+        let choices = wardrobeNames[kind]!.sorted { $0.key < $1.key }.map { ["id": $0.key, "title": $0.value] }
+        state["\(kind)Selection"] = [
+            "generation": generation, "currentID": current, "current": choices.first { $0["id"] == current }!,
+            "choices": choices
+        ]
+    }
+    return state
 }
-func loadWardrobe(_ kind: String, _ menu: Int) -> [String: Any] {
-    var state = wardrobeStatus(kind, menu: menu)
-    let current = kind == "outfit" ? "SkinBase" : "BaseFlame"
-    let choices = wardrobeNames[kind]!.sorted { $0.key < $1.key }.map { ["id": $0.key, "title": $0.value] }
-    state["\(kind)Selection"] = [
-        "menuID": menu, "currentID": current, "current": choices.first { $0["id"] == current }!, "choices": choices
-    ]
-    model.applyBackendPayload(["live": state])
-    return wardrobeStatus(kind, menu: menu)
+let status = wardrobeStatus(61)
+model.applyBackendPayload(["live": status])
+wait("both wardrobe pickers should populate without a manual read") {
+    wardrobeView("outfit")?.itemTitles.contains("Red Outfit") == true
+        && wardrobeView("head")?.itemTitles.contains("Bobby Head") == true
+}
+let statusRead = folder.appendingPathComponent("wardrobe-status-read")
+var compact = status
+compact.removeValue(forKey: "outfitSelection")
+compact.removeValue(forKey: "headSelection")
+try JSONSerialization.data(withJSONObject: compact).write(to: folder.appendingPathComponent("wardrobe-status.json"))
+model.refreshFromHost()
+wait("ordinary refresh did not consume the new native status") {
+    FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
 }
 for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
-    let status = loadWardrobe(kind, 61)
-    wait("the native \(kind) popup did not display the explicitly loaded choice") {
-        wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
-    }
-    let statusRead = folder.appendingPathComponent("wardrobe-status-read")
-    if FileManager.default.fileExists(atPath: statusRead.path) {
-        try FileManager.default.removeItem(at: statusRead)
-    }
-    try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("wardrobe-status.json"))
-    model.refreshFromHost()
-    wait("ordinary refresh did not consume the new native status") {
-        FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
-    }
-    check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true,
-          "\(kind) lost loaded choices after a successful refresh of the exact same selector")
+    check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true, "same wearer lost its choices")
     let mismatches: [[String: Any]] = [
         wardrobeBase,
-        wardrobeStatus(kind, menu: 62),
-        wardrobeStatus(kind == "head" ? "outfit" : "head", menu: 61),
-        wardrobeStatus(kind, menu: 61, outfit: "SkinRed"),
-        wardrobeStatus(kind, menu: 61, head: "BobbyFlame"),
-        wardrobeStatus(kind, menu: 61, profile: 42),
-        status.merging(["runId": 14]) { _, new in new },
-        status.merging(["phase": "stale"]) { _, new in new },
+        compact.merging(["runId": 14]) { _, new in new },
+        compact.merging(["phase": "stale"]) { _, new in new },
+        compact.merging(["permanentRunes": ["profileGeneration": 42, "grants": []]]) { _, new in new },
+        compact.merging(["wardrobeWitness": ["generation": 62, "outfitID": "SkinRed", "headID": "BaseFlame"]]) { _, new in new },
     ]
     for mismatch in mismatches {
-        _ = loadWardrobe(kind, 61)
         model.applyBackendPayload(["live": mismatch])
-        wait("\(kind) kept choices after the native selector or its owner changed") {
+        wait("\(kind) kept choices after its owner changed") {
             wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false
         }
         model.applyBackendPayload(["live": status])
-        RunLoop.current.run(until: Date().addingTimeInterval(0.025))
-        check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false,
-              "\(kind) repopulated discards without another read")
+        wait("\(kind) failed to repopulate from a fresh receipt") {
+            wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
+        }
     }
 }
 func gear(_ id: String, name: String, token: Int, quality: Int) -> [String: Any] {
     ["itemId": id, "title": name, "names": ["en": name], "token": token, "slot": "weapon1",
-     "level": 7, "quality": quality, "legendary": false, "canMakeLegendary": true,
+     "level": 7, "quality": quality, "legendary": false, "canMakeLegendary": true, "ranged": false,
      "affixes": [], "inactiveAffixes": []]
 }
 let initialGear = gear("QuickSword", name: "Balanced Blade", token: 17, quality: 1)
+var rapidGear = gear("SonicCrossbow", name: "Sonic Carbine", token: 19, quality: 1)
+rapidGear["ranged"] = true
+for (slot, active) in [("weapon1", true), ("weapon2", true), ("backpack", false)] {
+    rapidGear["slot"] = slot
+    let rangedState = wardrobeBase.merging([
+        "equipment": [rapidGear], "rows": [["id": "rapidFire", "value": true]]
+    ]) { _, value in value }
+    model.applyBackendPayload(["live": rangedState])
+    let presentation = model.liveTogglePresentation("rapidFire")
+    check(presentation.active == active && presentation.dormant != active,
+          "Rapid Fire ignored the ranged tag or slot")
+}
 let spawnState = wardrobeBase.merging([
     "equipment": [initialGear], "encounter": ["sceneId": 37],
     "spawnChoices": [["id": "QuickSword", "title": "Balanced Blade", "category": "weapon"],
@@ -605,11 +685,11 @@ wait("the fresh button did not send the explicit exit") { exitRequests().count =
 check(exitRequests()[1]["id"] as? String == "Shared" && exitRequests()[1]["sceneId"] as? Int == 11,
       "the fresh button did not use the explicit selection")
 
-_ = loadWardrobe("head", 63)
+model.applyBackendPayload(["live": wardrobeStatus(63)])
 model.wearWardrobeChoice("BobbyFlame", kind: .head)
 check(model.wardrobeSelection(for: .head) == nil, "the Head wear dispatch retained old choices")
 wait("the Head wear request did not settle") { !model.busy }
-_ = loadWardrobe("outfit", 64)
+model.applyBackendPayload(["live": wardrobeStatus(64)])
 model.disconnectFromHost()
 check(model.wardrobeSelection(for: .outfit) == nil, "detach retained the old Outfit choices")
 wait("the detach request did not settle") { !model.busy }
@@ -626,16 +706,18 @@ def main() -> None:
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
         rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5,
+                "brutalityTier": 11, "tacticTier": 2, "survivalTier": 3,
+                "damageMultiplier": 2.0, "movementSpeed": 1.0,
                 "blueprintDropChance": 20, "equipmentDropChance": -1, "extraFoodDropChance": 0, "extraGemDropChance": 95}
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,
                 "activeMutations": [{"id": "owned", "title": "Owned"}],
                 "mutationChoices": [{"id": "owned", "title": "Owned"}, {"id": "new", "title": "New"}],
-                "ammunition": {"weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4}}
-                if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6}},
+                "ammunition": {"weapon1": {"current": 0, "capacity": 6, "token": 4}, "weapon2": {"current": 3, "capacity": 4, "token": 5}}
+                if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6, "token": 9}},
                 "rows": [{"id": field, "value": value} for field, value in (rows | {
-                    "money": money, "scrollFragments": 3 if run_id == 12 else 0,
+                    "money": money, "extraJumps": 2, "scrollFragments": 3 if run_id == 12 else 0,
                     "activeBossCells": 2 if run_id == 12 else 0,
                 }).items()],
             }

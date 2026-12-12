@@ -110,7 +110,6 @@ struct DeadCellsEquipmentSection: View {
 }
 
 private struct DeadCellsWardrobeRow: View {
-    private static let loadID = "loadWardrobe"
     let model: DeadCellsModel
     let kind: DeadCellsWardrobeKind
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -125,7 +124,7 @@ private struct DeadCellsWardrobeRow: View {
         let wardrobe = model.wardrobeSelection(for: kind)
         let choices = wardrobe?.choices ?? []
         let selected = choices.first { $0.id == selection }
-        let canWear = availability == nil && wardrobe?.menuID != nil && selected != nil
+        let canWear = availability == nil && selected != nil
             && selected?.id != wardrobe?.currentID
         let help = localization.string(availability?.key ?? function.titleKey + ".help")
         return TrainerLabeledControlRow(
@@ -134,10 +133,7 @@ private struct DeadCellsWardrobeRow: View {
         ) {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: (selected ?? wardrobe?.current).map(name) ?? "—"),
-                entries: [
-                    .item(id: Self.loadID, label: TrainerPopupLabel(primary: localization.string(function.titleKey + ".load")),
-                          enabled: availability == nil, selected: false)
-                ] + choices.map { choice in
+                entries: choices.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
                           enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID),
                           toolTip: model.officialItemDescription(choice.id, language: localization.language))
@@ -146,9 +142,9 @@ private struct DeadCellsWardrobeRow: View {
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
                 guard owner == model.wardrobeOwner(kind) else { return }
-                if id == Self.loadID { model.loadWardrobe(kind) } else { selection = id }
+                selection = id
             }
-            .trainerPicker(.rowAction, state: availability == nil ? .interactive : .unavailable)
+            .trainerPicker(.rowAction, state: availability == nil && !choices.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: canWear, helpText: help, accessibilityLabel: title
@@ -432,7 +428,6 @@ private struct DeadCellsEquipmentModifierRow: View {
         var editable: Bool { choice.category != "traits" }
     }
 
-    private static let loadID = "loadCompatibility"
     private static let keyPrefix = "deadcells.feature.equipment."
 
     let model: DeadCellsModel
@@ -446,11 +441,10 @@ private struct DeadCellsEquipmentModifierRow: View {
         let function = DeadCellsWorkbench.setModifier
         let reason = model.equipmentUnavailableReason(.liveAffix, item: item)
         let help = reason.map { localization.string($0) } ?? ""
-        let compatible = item.flatMap(model.compatibleLiveAffixes(for:))
-        let canLoad = item != nil && compatible == nil
+        let compatible = item?.compatibleAffixes ?? []
         let current = currentOptions
         let currentIDs = Set(current.map { $0.choice.id })
-        let additions = ordered((compatible ?? []).filter { !currentIDs.contains($0.id) }.map {
+        let additions = ordered(compatible.filter { !currentIDs.contains($0.id) }.map {
             Option(choice: $0, action: "add")
         })
         let options = current + additions
@@ -462,19 +456,14 @@ private struct DeadCellsEquipmentModifierRow: View {
         ) {
             TrainerNestedPopupButton(
                 title: selected.map(label) ?? TrainerPopupLabel(primary: item == nil ? "—" : text("selectModifier")),
-                entries: entries(current: current, additions: additions, canLoad: canLoad, loadEnabled: reason == nil),
+                entries: entries(current: current, additions: additions),
                 accessibilityLabel: localization.string("deadcells.feature.modifier"),
                 accessibilityIdentifier: "deadcells.setModifier.choice"
             ) { id in
-                guard generation == model.runGeneration else { return }
-                if id == Self.loadID {
-                    if let item { model.requestLiveAffixChoices(for: item) }
-                } else {
-                    selection = id
-                }
+                guard generation == model.runGeneration, item == model.selectedLiveEquipment else { return }
+                selection = id
             }
-            .trainerPicker(.rowAction, state: !options.isEmpty || (canLoad && reason == nil)
-                           ? .interactive : .unavailable)
+            .trainerPicker(.rowAction, state: !options.isEmpty ? .interactive : .unavailable)
             TrainerShortcutBadgeSlot(text: nil)
             TrainerSecondaryActionButton(
                 title: selected.map { text($0.action == "add" ? "addModifier" : "removeModifier") }
@@ -487,6 +476,7 @@ private struct DeadCellsEquipmentModifierRow: View {
             }
             .accessibilityIdentifier("deadcells.setModifier.action")
         }
+        .onChange(of: item?.token) { _, _ in selection = nil }
         .onChange(of: options.map(\.id)) { _, ids in
             if let selection, !ids.contains(selection) { self.selection = nil }
         }
@@ -509,25 +499,15 @@ private struct DeadCellsEquipmentModifierRow: View {
         })
     }
 
-    private func entries(current: [Option], additions: [Option], canLoad: Bool,
-                         loadEnabled: Bool) -> [TrainerPopupMenuEntry] {
+    private func entries(current: [Option], additions: [Option]) -> [TrainerPopupMenuEntry] {
         var entries: [TrainerPopupMenuEntry] = []
         if !current.isEmpty {
             entries.append(.sectionHeader(text("currentModifiers")))
             entries += current.map(entry)
         }
-        if canLoad || !additions.isEmpty {
+        if !additions.isEmpty {
             entries.append(.sectionHeader(text("compatibleModifiers")))
-            if canLoad {
-                entries.append(.item(
-                    id: Self.loadID,
-                    label: TrainerPopupLabel(primary: text("loadModifiers")),
-                    enabled: loadEnabled,
-                    selected: false
-                ))
-            } else {
-                entries += additions.map(entry)
-            }
+            entries += additions.map(entry)
         }
         return entries
     }

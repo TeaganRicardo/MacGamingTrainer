@@ -35,6 +35,7 @@ enum DeadCellsRequest {
     case liveLaunch, liveState, liveReadOnlyState, liveDisable, liveResetAll
     case liveApplyPreferences(pid: Int32, runID: Int)
     case liveSet(field: String, value: Any)
+    case liveAmmo(runID: Int, slot: String, token: Int, value: Int)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
     case liveAddScroll(runID: Int)
@@ -48,14 +49,12 @@ enum DeadCellsRequest {
     case liveSpawnEquipment(runID: Int, sceneID: Int, id: String, level: Int, quality: Int)
     case liveMutation(action: String, runID: Int, id: String)
     case liveResetMutations(runID: Int)
-    case liveOutfitOptions(runID: Int)
-    case liveWearOutfit(runID: Int, menuID: Int, id: String)
-    case liveHeadOptions(runID: Int)
-    case liveWearHead(runID: Int, menuID: Int, id: String)
+    case liveWearOutfit(runID: Int, generation: Int, id: String)
+    case liveWearHead(runID: Int, generation: Int, id: String)
     case liveGrantRune(runID: Int, profileGeneration: Int, runeID: String)
     case liveCompleteCollector(runID: Int, profileGeneration: Int, menuID: Int, id: String)
-    case liveBlueprintDiscovery(runID: Int, profileGeneration: Int, id: String?)
-    case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
+    case liveBlueprintDiscovery(runID: Int, profileGeneration: Int, id: String)
+    case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String)
     case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
     var command: DeadCellsCommand {
@@ -73,7 +72,7 @@ enum DeadCellsRequest {
         case .liveState, .liveReadOnlyState: .liveState
         case .liveDisable, .liveResetAll: .liveDisable
         case .liveApplyPreferences: .liveApplyPreferences
-        case .liveSet: .liveSet
+        case .liveSet, .liveAmmo: .liveSet
         case .liveEncounter: .liveEncounter
         case .workshopCatalog: .workshopCatalog
         case .liveAddScroll: .liveAddScroll
@@ -87,8 +86,8 @@ enum DeadCellsRequest {
         case .liveSpawnEquipment: .liveSpawnEquipment
         case .liveMutation: .liveMutation
         case .liveResetMutations: .liveResetMutations
-        case .liveOutfitOptions, .liveWearOutfit: .liveOutfit
-        case .liveHeadOptions, .liveWearHead: .liveHead
+        case .liveWearOutfit: .liveOutfit
+        case .liveWearHead: .liveHead
         case .liveGrantRune: .liveGrantRune
         case .liveCompleteCollector: .liveCompleteCollector
         case .liveBlueprintDiscovery: .liveBlueprintDiscovery
@@ -125,6 +124,8 @@ enum DeadCellsRequest {
             return ["name": name]
         case .exportWorkshop(let source, let destination, let changes):
             return ["source": source.path, "destination": destination.path, "changes": changes]
+        case .liveAmmo(let runID, let slot, let token, let value):
+            return ["field": "ammo", "runId": runID, "slot": slot, "token": token, "value": value]
         case .liveSet(let field, let value):
             return ["field": field, "value": value]
         case .liveEncounter(let action, let runID, let sceneID, let exitID):
@@ -134,9 +135,7 @@ enum DeadCellsRequest {
         case .liveMutation(let action, let runID, let id):
             return ["action": action, "runId": runID, "id": id]
         case .liveAffix(let action, let runID, let slot, let token, let id):
-            var params: [String: Any] = ["action": action, "runId": runID, "slot": slot, "token": token]
-            if let id { params["id"] = id }
-            return params
+            return ["action": action, "runId": runID, "slot": slot, "token": token, "id": id]
         case .liveAddScroll(let runID):
             return ["runId": runID]
         case .liveRefillFlasks(let runID):
@@ -153,17 +152,12 @@ enum DeadCellsRequest {
             return ["runId": runID, "slot": slot, "token": token]
         case .liveResetMutations(let runID):
             return ["runId": runID]
-        case .liveOutfitOptions(let runID), .liveHeadOptions(let runID):
-            return ["runId": runID, "action": "options"]
-        case .liveWearOutfit(let runID, let menuID, let id), .liveWearHead(let runID, let menuID, let id):
-            return ["runId": runID, "action": "wear", "menuID": menuID, "id": id]
+        case .liveWearOutfit(let runID, let generation, let id), .liveWearHead(let runID, let generation, let id):
+            return ["runId": runID, "generation": generation, "id": id]
         case .liveGrantRune(let runID, let generation, let runeID):
             return ["runId": runID, "profileGeneration": generation, "runeId": runeID]
         case .liveBlueprintDiscovery(let runID, let generation, let id):
-            var args: [String: Any] = ["runId": runID, "profileGeneration": generation,
-                                       "action": id == nil ? "options" : "discover"]
-            if let id { args["id"] = id }
-            return args
+            return ["runId": runID, "profileGeneration": generation, "action": "discover", "id": id]
         case .liveCompleteCollector(let runID, let generation, let menuID, let id):
             return ["runId": runID, "profileGeneration": generation, "menuID": menuID, "id": id]
         case .workshopCatalog(let source):

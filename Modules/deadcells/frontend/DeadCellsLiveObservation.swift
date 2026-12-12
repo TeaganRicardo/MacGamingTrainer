@@ -52,7 +52,6 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let equipment: [DeadCellsLiveEquipment]?
     let spawnChoices: [DeadCellsLiveChoice]?
     let ammunition: [String: Ammunition]?
-    private(set) var compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
     let permanentRunes: PermanentRunes?
     let wardrobeWitness: WardrobeWitness?
@@ -83,19 +82,17 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     struct Ammunition: Decodable, Equatable {
         let current: Int
         let capacity: Int
-
-        var display: String { "\(current) / \(capacity)" }
+        let token: Int
     }
 
-    struct WardrobeWitness: Decodable, Hashable {
-        let kind: DeadCellsWardrobeKind
-        let menuID: Int
+    struct WardrobeWitness: Decodable, Equatable {
+        let generation: Int
         let outfitID: String
         let headID: String
     }
 
     struct WardrobeSelection: Decodable, Equatable {
-        let menuID: Int?
+        let generation: Int
         let currentID: String
         let current: DeadCellsLiveChoice?
         let choices: [DeadCellsLiveChoice]
@@ -114,32 +111,13 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         }
     }
 
-    mutating func retainAffixChoices(from previous: Self) {
-        guard compatibleAffixes == nil, let loaded = previous.compatibleAffixes,
-              phase == .ready, previous.phase == .ready,
-              let pid, pid == previous.pid, let runId, runId == previous.runId,
-              let item = equipment?.first(where: { $0.slot == loaded.slot && $0.token == loaded.token }),
-              previous.equipment?.contains(item) == true else { return }
-        compatibleAffixes = loaded
-    }
-
     mutating func retainWardrobeChoices(from previous: Self) {
         guard phase == .ready, previous.phase == .ready,
               let pid, pid == previous.pid, let runId, runId == previous.runId,
               let profile = permanentRunes?.profileGeneration, profile == previous.permanentRunes?.profileGeneration,
               let witness = wardrobeWitness, witness == previous.wardrobeWitness else { return }
-        switch witness.kind {
-        case .outfit:
-            if outfitSelection == nil, let loaded = previous.outfitSelection,
-               loaded.menuID == witness.menuID, loaded.currentID == witness.outfitID {
-                outfitSelection = loaded
-            }
-        case .head:
-            if headSelection == nil, let loaded = previous.headSelection,
-               loaded.menuID == witness.menuID, loaded.currentID == witness.headID {
-                headSelection = loaded
-            }
-        }
+        if outfitSelection == nil { outfitSelection = previous.outfitSelection }
+        if headSelection == nil { headSelection = previous.headSelection }
     }
 
     mutating func clearWardrobeChoices() {
@@ -169,7 +147,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         DeadCellsCheats.runSettings.contains { (value($0.id) ?? -1) >= 0 }
     }
 
-    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "freeMovement", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo"] }
+    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "freeMovement", "ignoreDoorConditions", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo"] }
 
     func value(_ id: String) -> Double? {
         guard case .number(let value) = rows.first(where: { $0.id == id })?.value else { return nil }

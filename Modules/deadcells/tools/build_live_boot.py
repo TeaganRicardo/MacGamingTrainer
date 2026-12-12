@@ -14,14 +14,14 @@ from pathlib import Path
 
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
-from air_jump import patch_air_jump
+from air_jump import observe_extra_jumps, patch_air_jump
 from ammunition_observation import observe_ammunition
 from ammo_consume import install_ammo_guards
 from blueprint_drop import install_blueprint_drop
 from equipment_drop import install_equipment_drop
 from food_drop import install_food_drop
 from extra_gem_drop import install_extra_gem_drop
-from bow_recovery import install_bow_recovery
+from rapid_fire import install_rapid_fire
 from enemy_cell_drops import install_enemy_cell_drops
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from equipment_legendary import emit_legendary_conversion
@@ -31,16 +31,17 @@ from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, SHOP_PURCHASE_TYPES, in
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
-from one_hit import ENTITY_APPLY_ATTACK, install_one_hit_guard
-from shop_restock import restock_shop
-from weapon_hit_damage import install_weapon_hit_damage
+from player_damage import install_player_damage
+from shop_restock import area_shop, restock_shop
+from live_appearance import appearance
+from traversal import activate_teleporters, install_door_conditions, move_to_exit
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
-    EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
+    ACTIVATE_TELEPORTERS, ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
+    EQUIPMENT_SLOTS, SET_AMMO, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
@@ -75,12 +76,20 @@ class LiveUpdate:
         self.instructions = []
         self.return_jumps = []
         self.last_sequence = self.new_global(3)
+        self.appearance_sprite = self.new_global(self.types["libs.heaps.slib.HSprite"])
+        self.appearance_outfit = self.new_global(self.types["String"])
+        self.appearance_head = self.new_global(self.types["String"])
+        self.appearance_scene = self.new_global(3)
+        self.appearance_generation = self.new_global(3)
         self.last_profile = self.new_global(self.types["tool.ItemMetaManager"])
         self.profile_generation = self.new_global(3)
         self.health_lock = self.new_global(7)
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
+        self.jump_limit = self.new_global(3)
+        self.jump_run = self.new_global(3)
         self.free_movement = self.new_global(7)
+        self.ignore_door_conditions = self.new_global(7)
         self.multiplier_slots = {name: self.new_global(3) for name in PREFERENCE_MULTIPLIERS}
         self.invincible = self.new_global(7)
         self.no_skill_cooldown = self.new_global(7)
@@ -88,7 +97,7 @@ class LiveUpdate:
         self.one_hit_kills = self.new_global(7)
         self.unlimited_flasks = self.new_global(7)
         self.invisible = self.new_global(7)
-        self.bow_recovery = self.new_global(7)
+        self.rapid_fire = self.new_global(7)
         self.infinite_ammo = self.new_global(7)
         self.free_cell_investments = self.new_global(7)
         self.collector_completion = self.new_global(self.types["tool.ItemProgress"])
@@ -97,8 +106,9 @@ class LiveUpdate:
         self.enemy_cell_bonus = self.new_global(3)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
+            "ignoreDoorConditions": self.ignore_door_conditions,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
-            "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
+            "invisible": self.invisible, "rapidFire": self.rapid_fire, "infiniteCells": self.free_cell_investments,
             "infiniteAmmo": self.infinite_ammo, "infiniteGold": self.free_shop_purchases,
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
@@ -615,130 +625,6 @@ class LiveUpdate:
         for jump in end:
             self.jump_to(jump, len(self.instructions))
 
-    def wardrobe_screen(self, name, class_global, hero, end):
-        screen = self.frontmost_ui(name, class_global, end)
-        end.extend((
-            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
-            self.emit("JTrue", cond=self.get(hero, "destroyed"), offset=0),
-            self.emit("JFalse", cond=self.get(screen, "closeOnValidate"), offset=0),
-        ))
-        return screen
-
-    def observe_wardrobe(self, hero, user, profile):
-        result = self.literal("-")
-        outfit = self.get(user, "heroSkin")
-        head = self.get(user, "heroHeadSkin")
-        done = [
-            self.emit("JNull", reg=outfit, offset=0),
-            self.emit("JNull", reg=head, offset=0),
-        ]
-        comma = self.literal(",")
-        for kind, name, class_global, current in (
-            ("outfit", "ui.sel.SkinSelector", 6914, outfit),
-            ("head", "ui.sel.HeadSelector", 7906, head),
-        ):
-            unavailable = []
-            screen = self.wardrobe_screen(name, class_global, hero, unavailable)
-            menu = self.get(screen, "uniqId")
-            unavailable.extend((
-                self.emit("JSGte", a=self.constant(0), b=menu, offset=0),
-                self.emit("JFalse", cond=self.call(5546, profile, current), offset=0),  # hasUnlockedItem
-            ))
-            # Only attest identity. The separate options command still owns
-            # all choice enumeration and revalidates the native selection.
-            witness = self.literal(kind + ",")
-            for token in (self.as_string(menu), comma, outfit, comma, head):
-                witness = self.call(20, witness, token)
-            self.emit("Mov", dst=result, src=witness)
-            done.append(self.emit("JAlways", offset=0))
-            for jump in unavailable:
-                self.jump_to(jump, len(self.instructions))
-        for jump in done:
-            self.jump_to(jump, len(self.instructions))
-        return result
-
-    def wardrobe(self, operation, action, identifier, expected, hero, user, outcome, detail, *, head=False):
-        # Both selectors record the checked choice on the menu, then close it.
-        # HeadSelector.close also disposes and rebuilds the hero's visible head.
-        if head:
-            selector, class_global, choice_type = "ui.sel.HeadSelector", 7906, 24755
-            choices_field, selected_field, user_field = "heads", "userHead", "heroHeadSkin"
-            locked, incompatible, close = 26378, 26379, 26388
-            unavailable, opcode = "head_unavailable", HEAD
-        else:
-            selector, class_global, choice_type = "ui.sel.SkinSelector", 6914, 24795
-            choices_field, selected_field, user_field = "skins", "userSkin", "heroSkin"
-            locked, incompatible, close = 24607, 24608, 24616
-            unavailable, opcode = "outfit_unavailable", OUTFIT
-        end = [self.emit("JNotEq", a=operation, b=self.constant(opcode), offset=0)]
-        self.emit("Mov", dst=outcome, src=self.literal(unavailable))
-        screen = self.wardrobe_screen(selector, class_global, hero, end)
-        current = self.get(user, user_field)
-        end.append(self.emit("JNull", reg=current, offset=0))
-        generation = self.get(screen, "uniqId")
-        inspect = self.emit("JNull", reg=identifier, offset=0)
-        end.append(self.emit("JNotEq", a=action, b=self.constant(1), offset=0))
-        self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
-        end.append(self.emit("JNotEq", a=generation, b=expected, offset=0))
-        valid = self.emit("JAlways", offset=0)
-        self.jump_to(inspect, len(self.instructions))
-        end.append(self.emit("JNotEq", a=action, b=self.constant(0), offset=0))
-        self.jump_to(valid, len(self.instructions))
-        self.emit("Mov", dst=outcome, src=self.literal(unavailable))
-
-        comma = self.literal(",")
-        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, self.as_string(generation), comma), current))
-        choices = self.get(screen, choices_field)
-        index, count, storage = self.constant(0), self.get(choices, "length"), self.get(choices, "array")
-        start = self.emit("Label")
-        finished = self.emit("JSGte", a=index, b=count, offset=0)
-        row, option = self.register(9), self.register(choice_type)
-        self.emit("GetArray", dst=row, array=storage, index=index)
-        self.emit("ToVirtual", dst=option, src=row)
-        choice_id = self.get(option, "id")
-        advance = [
-            self.emit("JTrue", cond=self.call(locked, screen, index), offset=0),  # isEntryLocked
-            self.emit("JTrue", cond=self.call(incompatible, screen, index), offset=0),  # isEntryIncompatible
-        ]
-        listing = self.emit("JNull", reg=identifier, offset=0)
-        advance.append(self.emit("JNotEq", a=choice_id, b=identifier, offset=0))
-        if head:
-            old_head = self.get(hero, "heroHead")
-            end.extend((
-                self.emit("JEq", a=choice_id, b=current, offset=0),
-                self.emit("JNull", reg=old_head, offset=0),
-            ))
-        # This is the accepted stock path, not a direct write to User or disk.
-        self.set(screen, selected_field, choice_id)
-        self.call(close, screen)
-        self.emit("Mov", dst=outcome, src=self.literal("outcome_unknown"))
-        if head:
-            new_head = self.get(hero, "heroHead")
-            end.extend((
-                self.emit("JNull", reg=new_head, offset=0),
-                self.emit("JEq", a=old_head, b=new_head, offset=0),
-            ))
-        changed = self.get(user, user_field)
-        end.extend((
-            self.emit("JNotEq", a=choice_id, b=changed, offset=0),
-            self.emit("JFalse", cond=self.get(screen, "destroyed"), offset=0),
-        ))
-        self.emit("Mov", dst=detail, src=self.call(20, self.literal("0,"), changed))
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        end.append(self.emit("JAlways", offset=0))
-
-        self.jump_to(listing, len(self.instructions))
-        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, detail, comma), choice_id))
-        for jump in advance:
-            self.jump_to(jump, len(self.instructions))
-        self.emit("Incr", dst=index)
-        self.jump_to(self.emit("JAlways", offset=0), start)
-        self.jump_to(finished, len(self.instructions))
-        end.append(self.emit("JNotNull", reg=identifier, offset=0))
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        for jump in end:
-            self.jump_to(jump, len(self.instructions))
-
     EQUIPMENT_GETTERS = ((436, 0), (436, 1), (462, 0), (462, 1), (425, None), (440, None))
 
     def equipped_at(self, inventory, index):
@@ -794,20 +680,38 @@ class LiveUpdate:
         for jump in end:
             self.jump_to(jump, len(self.instructions))
 
-    def affix_options(self, packet, length, item, detail):
-        # Concatenated length-prefixed IDs let the runtime test the original eligibility rule.
-        cursor, size_of_length = self.constant(REQUEST_HEADER.size), self.constant(4)
+    def compatible_affixes(self, item, signature, amulet):
+        # One cache per slot. Only enumerate CastleDB when the token, kind, level
+        # or active/inactive affixes change. Ammo is not part of eligibility.
+        key, ids = (self.new_global(self.types["String"]) for _ in range(2))
+        previous, result = self.read_global(key, "String"), self.read_global(ids, "String")
+        miss = self.emit("JNull", reg=previous, offset=0)
+        cached = self.emit("JEq", a=self.call(14, previous, signature), b=self.constant(0), offset=0)
+        self.jump_to(miss, len(self.instructions))
+        self.emit("Mov", dst=result, src=self.literal("-"))
+        rows = self.get(self.get(self.read_global(658, "$Data"), "affix"), "all")
+        index, length, comma = self.constant(0), self.call(695, rows), self.literal(",")
         start = self.emit("Label")
-        finished = self.emit("JSGte", a=cursor, b=length, offset=0)
-        size = self.call(313, packet, cursor)
-        self.emit("Add", dst=cursor, a=cursor, b=size_of_length)
-        identifier = self.call(316, packet, cursor, size, self.none(316, 3))
-        self.emit("Add", dst=cursor, a=cursor, b=size)
-        denied = self.emit("JFalse", cond=self.call(499, item, identifier), offset=0)  # InventItem.canReceiveAffix
-        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, detail, self.literal(",")), identifier))
-        self.jump_to(denied, len(self.instructions))
+        finished = self.emit("JSGte", a=index, b=length, offset=0)
+        row = self.register(5099)  # Stock CastleDB Affix.
+        self.emit("ToVirtual", dst=row, src=self.call(696, rows, index))
+        self.emit("Incr", dst=index)
+        group = self.get(row, "group")
+        # Common and rare on all equipment; stat modifiers only on amulets.
+        allowed = [self.emit("JEq", a=group, b=self.constant(g), offset=0) for g in ((0, 2, 3) if amulet else (2, 3))]
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        for jump in allowed:
+            self.jump_to(jump, len(self.instructions))
+        identifier = self.get(row, "id")
+        # Same InventItem.canReceiveAffix check as the actual addition.
+        self.jump_to(self.emit("JFalse", cond=self.call(499, item, identifier), offset=0), start)
+        self.emit("Mov", dst=result, src=self.call(20, self.call(20, result, comma), identifier))
         self.jump_to(self.emit("JAlways", offset=0), start)
         self.jump_to(finished, len(self.instructions))
+        self.emit("SetGlobal", **{"global": ids, "src": result})
+        self.emit("SetGlobal", **{"global": key, "src": signature})
+        self.jump_to(cached, len(self.instructions))
+        return result
 
     def reforge_affixes(self, length, hero, inventory, slots, slot, item, outcome):
         end = [
@@ -869,9 +773,9 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
 
     def edit_affixes(self, operation, identifier, packet, length, game, hero, inventory, slots, slot, expected,
-                     outcome, detail):
+                     outcome):
         jumps = []
-        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES, SET_GEAR_QUALITY, MAKE_LEGENDARY):
+        for action in (ADD_AFFIX, REMOVE_AFFIX, REFORGE_AFFIXES, SET_GEAR_QUALITY, MAKE_LEGENDARY):
             jumps.append(self.emit("JEq", a=operation, b=self.constant(action), offset=0))
         unhandled = self.emit("JAlways", offset=0)
         for jump in jumps:
@@ -907,11 +811,6 @@ class LiveUpdate:
         self.edit_gear_quality(packet, length, game, hero, inventory, slots, slot, item, outcome)
         end.append(self.emit("JAlways", offset=0))
         self.jump_to(not_quality, len(self.instructions))
-        edit = self.emit("JNotEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0)
-        self.affix_options(packet, length, item, detail)
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        end.append(self.emit("JAlways", offset=0))
-        self.jump_to(edit, len(self.instructions))
         end.append(self.emit("JNull", reg=identifier, offset=0))
         remove = self.emit("JNotEq", a=operation, b=self.constant(ADD_AFFIX), offset=0)
         end.append(self.emit("JFalse", cond=self.call(499, item, identifier), offset=0))
@@ -963,41 +862,13 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return self.as_string(count)
 
-    def focused_shop(self, hero, stage, cinematic, *, reroll=True):
-        shop = self.register("en.inter.ShopReroll")
-        self.emit("Null", dst=shop)
-        focused = self.get(hero, "focused")
-        unavailable = [
-            self.emit("JTrue", cond=cinematic, offset=0),
-            self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0),
-            self.emit("JNull", reg=focused, offset=0),
-        ]
-        shop_class = self.read_global(5176, "en.inter.$ShopReroll")
-        unavailable.append(self.emit("JFalse", cond=self.call(6007, focused, shop_class), offset=0))  # Std.is
-        candidate = self.register("en.inter.ShopReroll")
-        self.emit("UnsafeCast", dst=candidate, src=focused)
-        unavailable.extend((
-            self.emit("JTrue", cond=self.get(candidate, "destroyed"), offset=0),
-            self.emit("JNotEq", a=self.get(candidate, "_level"), b=stage, offset=0),
-        ))
-        if reroll:
-            unavailable.extend((
-                self.emit("JSGte", a=self.constant(0), b=self.get(candidate, "remainUses"), offset=0),
-                self.emit("JFalse", cond=self.call(21427, candidate, hero), offset=0),  # Native canBeActivated.
-            ))
-        self.emit("Mov", dst=shop, src=candidate)
-        for jump in unavailable:
-            self.jump_to(jump, len(self.instructions))
-        return shop
-
     def refresh_shop(self, hero, stage, cinematic, outcome, detail):
         self.emit("Mov", dst=outcome, src=self.literal("shop_unavailable"))
-        shop = self.focused_shop(hero, stage, cinematic)
+        shop = area_shop(self, hero, stage, cinematic)
         unavailable = self.emit("JNull", reg=shop, offset=0)
         before = self.get(shop, "remainUses")
-        # The native long-press release path clears focus and preserves stock,
-        # costs and use limits. Keep the old object for final-use readback.
-        self.call(2062, hero, self.boolean_from(self.constant(1)))  # Hero.activateFocus(true)
+        # Use that device's normal activation, without touching unrelated focus.
+        self.call(21432, shop, hero, self.boolean_from(self.constant(1)))
         after = self.get(shop, "remainUses")
         expected = self.register(3)
         self.emit("Sub", dst=expected, a=before, b=self.constant(1))
@@ -1025,7 +896,7 @@ class LiveUpdate:
         return remaining, total
 
     def observe_shop(self, game, hero, stage):
-        shop = self.focused_shop(hero, stage, self.call(664, game))
+        shop = area_shop(self, hero, stage, self.call(664, game))
         available = self.register(7)
         self.emit("Bool", dst=available, value=False)
         unavailable = self.emit("JNull", reg=shop, offset=0)
@@ -1033,63 +904,28 @@ class LiveUpdate:
         self.jump_to(unavailable, len(self.instructions))
         return self.as_string(available)
 
-    def move_to_exit(self, hero, stage, identifier, outcome, detail):
-        # Match a physical Exit owned by this scene, not a catalog destination
-        # alone. Sublevel/trigger-only links are not doorways.
-        self.emit("Mov", dst=outcome, src=self.literal("exit_unavailable"))
-        entities = self.get(stage, "entities")
-        end = [self.emit("JNull", reg=entities, offset=0)]
-        index, length, storage = self.constant(0), self.get(entities, "length"), self.get(entities, "array")
-        exit_class = self.read_global(2614, "en.inter.$Exit")
-        start = self.emit("Label")
-        end.append(self.emit("JSGte", a=index, b=length, offset=0))
-        element, door = self.register(9), self.register("en.inter.Exit")
-        self.emit("GetArray", dst=element, array=storage, index=index)
-        advance = [self.emit("JFalse", cond=self.call(6007, element, exit_class), offset=0)]  # Std.is
-        self.emit("UnsafeCast", dst=door, src=element)
-        advance.extend((
-            self.emit("JTrue", cond=self.get(door, "destroyed"), offset=0),
-            self.emit("JNotEq", a=self.get(door, "_level"), b=stage, offset=0),
-            self.emit("JNotEq", a=self.get(door, "destLevel"), b=identifier, offset=0),
-        ))
-        # Target sprite coordinates are the stock floor anchor; interactY
-        # is higher (center of the prompt), unsuitable for standing.
-        x, y = self.get(door, "cx"), self.get(door, "cy")
-        advance.append(self.emit("JFalse", cond=self.call(815, hero, x, y), offset=0))  # Entity.isPositionEmpty
-        self.call(2014, hero, self.call(747, door), self.call(748, door))  # Hero.setPosPixel
-        zero = self.register(6)
-        self.emit("Float", dst=zero, ptr=1)
-        self.set(hero, "dx", zero)
-        self.set(hero, "dy", zero)
-        self.emit("Mov", dst=detail, src=identifier)
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        end.append(self.emit("JAlways", offset=0))
-        for jump in advance:
-            self.jump_to(jump, len(self.instructions))
-        self.emit("Incr", dst=index)
-        self.jump_to(self.emit("JAlways", offset=0), start)
-        for jump in end:
-            self.jump_to(jump, len(self.instructions))
-
     def edit_encounter(self, operation, identifier, game, hero, stage, map_data, argument, expected, outcome, detail):
         scene = self.get(stage, "uniqId")
         cinematic = self.call(664, game)  # Game.hasCinematic
         end = []
-        for action in (REVEAL_MAP, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP, RESTOCK_SHOP):
+        for action in (REVEAL_MAP, ACTIVATE_TELEPORTERS, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP, RESTOCK_SHOP):
             other = self.emit("JNotEq", a=operation, b=self.constant(action), offset=0)
             self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
             end.append(self.emit("JNotEq", a=scene, b=expected, offset=0))
             self.emit("Mov", dst=outcome, src=self.literal("blocked"))
             end.append(self.emit("JTrue", cond=cinematic, offset=0))
             end.append(self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0))
-            if action == REVEAL_MAP:
+            if action in (REVEAL_MAP, ACTIVATE_TELEPORTERS):
                 hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
                 end.append(self.emit("JNull", reg=hud, offset=0))
                 minimap = self.get(hud, "minimap")
                 end.append(self.emit("JNull", reg=minimap, offset=0))
                 end.append(self.emit("JNull", reg=self.get(minimap, "fow"), offset=0))
-                self.call(3317, minimap)
-                self.set(hero, "assistMapRevealed", self.boolean_from(self.constant(1)))
+                if action == REVEAL_MAP:
+                    self.call(3317, minimap)
+                    self.set(hero, "assistMapRevealed", self.boolean_from(self.constant(1)))
+                else:
+                    self.emit("Mov", dst=detail, src=activate_teleporters(self, stage))
             elif action == SPAWN_ENEMY:
                 end.append(self.emit("JNull", reg=identifier, offset=0))
                 life_tier = self.get(map_data, "mobLifeTier")
@@ -1111,7 +947,7 @@ class LiveUpdate:
                 if action == REFRESH_SHOP:
                     self.refresh_shop(hero, stage, cinematic, outcome, detail)
                 else:
-                    shop = self.focused_shop(hero, stage, cinematic, reroll=False)
+                    shop = area_shop(self, hero, stage, cinematic, reroll=False)
                     restock_shop(self, shop, hero, stage, map_data, outcome, detail)
                 end.append(self.emit("JAlways", offset=0))
                 self.jump_to(other, len(self.instructions))
@@ -1121,7 +957,7 @@ class LiveUpdate:
                 end.append(self.emit("JNotNull", reg=self.get(game, "training"), offset=0))
                 end.append(self.emit("JNotNull", reg=self.get(game, "bossRush"), offset=0))
                 end.append(self.emit("JTrue", cond=self.get(stage, "isSubLevel"), offset=0))
-                self.move_to_exit(hero, stage, identifier, outcome, detail)
+                move_to_exit(self, hero, stage, identifier, outcome, detail)
                 end.append(self.emit("JAlways", offset=0))
                 self.jump_to(other, len(self.instructions))
                 continue
@@ -1132,7 +968,7 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return scene
 
-    def equipment_record(self, item, token, weapons):
+    def equipment_record(self, item, token, ammo, amulet):
         record = self.literal("-")
         missing = self.emit("JNull", reg=item, offset=0)
         separator = self.literal(":")
@@ -1142,12 +978,13 @@ class LiveUpdate:
             self.as_string(self.call(472, item)),
             self.join_identifiers(item, "affixes"),
             self.join_identifiers(item, "inactiveAffixes"),
-            observe_ammunition(self, weapons, item) if weapons is not None else self.literal("-"),
         )
         value = values[0]
         for next_value in values[1:]:
             value = self.call(20, self.call(20, value, separator), next_value)
-        self.emit("Mov", dst=record, src=value)
+        compatible = self.compatible_affixes(item, value, amulet)
+        value = self.call(20, self.call(20, value, separator), ammo)
+        self.emit("Mov", dst=record, src=self.call(20, self.call(20, value, separator), compatible))
         self.jump_to(missing, len(self.instructions))
         return record
 
@@ -1184,6 +1021,34 @@ class LiveUpdate:
         tier = self.register(3)
         self.emit("Add", dst=tier, a=count, b=self.constant(1))
         return tier
+
+    def set_scroll_count(self, hero, name, value):
+        # Base tiers are 1 + the corresponding inventory count. Mutate that
+        # source, not the derived (equipment-inclusive) tier on the hero.
+        inventory = self.get(hero, "inventory")
+        fragment = name == "scrollFragments"
+        kind = self.literal("QuarterUp" if fragment else SCROLL_ITEMS[name])
+        current = self.call(448, inventory, kind)
+        if not fragment:
+            self.emit("Incr", dst=current)
+        loop = self.emit("Label")
+        done = self.emit("JEq", a=current, b=value, offset=0)
+        remove = self.emit("JSGt", a=current, b=value, offset=0)
+        item = self.call(552, kind, self.none(552, 1))  # InventItem.fromItem
+        missing = self.emit("JNull", reg=item, offset=0)
+        self.call(422, inventory, item)  # Inventory.add
+        self.emit("Incr", dst=current)
+        self.jump_to(self.emit("JAlways", offset=0), loop)
+        self.jump_to(remove, len(self.instructions))
+        absent = self.emit("JFalse", cond=self.call(434, inventory, kind), offset=0)  # Inventory.removeOne
+        self.emit("Decr", dst=current)
+        self.jump_to(self.emit("JAlways", offset=0), loop)
+        for jump in (done, missing, absent):
+            self.jump_to(jump, len(self.instructions))
+        if fragment:
+            self.call(2172, hero)  # Hero.hudUpdateKeyStock
+        else:
+            self.call(1961, hero)  # Hero.computeTiers also recalculates max life.
 
     def enabled_heal_skill(self, hero):
         manager = self.get(hero, "mainSkillsManager")
@@ -1285,6 +1150,12 @@ class LiveUpdate:
             self.call(1991, hero, value, self.constant(0))  # setLifeAndRally
         elif name == "curseCounter":
             self.change_curse(hero, value)
+        elif name == "extraJumps":
+            # Zero-valued global means native. A finite cap of zero is valid.
+            encoded = self.register(3)
+            self.emit("Add", dst=encoded, a=value, b=self.constant(1))
+            self.emit("SetGlobal", **{"global": self.jump_limit, "src": encoded})
+            self.emit("SetGlobal", **{"global": self.jump_run, "src": self.get(data, "curRunId")})
         elif name == "heroInfection":
             disabled = self.emit("JFalse", cond=has_infection, offset=0)
             self.call(1944, hero, self.decimal(value), self.none(1944, 2))  # Hero.setInfection
@@ -1296,6 +1167,10 @@ class LiveUpdate:
             self.call(5327, hud, count, self.call(13796, heal))
             self.jump_to(no_hud, len(self.instructions))
             self.jump_to(disabled, len(self.instructions))
+        elif name in SCROLL_ITEMS or name == "scrollFragments":
+            self.set_scroll_count(hero, name, value)
+        elif name == "gameTimeS":
+            self.set(data, name, self.decimal(value))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
         elif name in self.feature_flags:
@@ -1329,6 +1204,7 @@ class LiveUpdate:
         for slot in self.drop_chances.values():
             self.emit("SetGlobal", **{"global": slot, "src": stock})
         self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": stock})
+        self.emit("SetGlobal", **{"global": self.jump_limit, "src": stock})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
@@ -1400,7 +1276,6 @@ class LiveUpdate:
         install_free_shop_purchases(self.code, self.encode, self.free_shop_purchases, tIndex)
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
-        install_one_hit_guard(self.code, self.encode, self.one_hit_kills)
         multiplier = self.speed_multiplier(self.multiplier_slots["gameSpeed"])
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
@@ -1458,7 +1333,6 @@ class LiveUpdate:
             self.emit("JSGte", a=self.constant(REQUEST_HEADER.size), b=length, offset=0),
             self.emit("JEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
             self.emit("JEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
-            self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SPAWN_EQUIPMENT), offset=0),
@@ -1484,9 +1358,9 @@ class LiveUpdate:
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
         self.reset_mutations(operation, length, game, hero, inventory, data, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
-                          outcome, detail)
-        self.wardrobe(operation, argument, identifier, expected_target, hero, user, outcome, detail)
-        self.wardrobe(operation, argument, identifier, expected_target, hero, user, outcome, detail, head=True)
+                          outcome)
+        wardrobe = appearance(self, hero, stage, user, operation, identifier, expected_target, sequence, outcome,
+                              OUTFIT, HEAD, Reg)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
                                     outcome, detail)
         permanent_runes = self.grant_runes(
@@ -1521,6 +1395,8 @@ class LiveUpdate:
                 self.jump_to(disabled, len(self.instructions))
             elif field.name in SCROLL_ITEMS:
                 observed = self.as_string(self.base_tier(inventory, self.literal(SCROLL_ITEMS[field.name])))
+            elif field.name == "extraJumps":
+                observed = self.as_string(observe_extra_jumps(self, game, inventory, run))
             elif field.name == "scrollFragments":
                 # Hero.applyItemPickEffect counts QuarterUp inventory items to open the native scroll picker.
                 observed = self.as_string(self.call(448, inventory, self.literal("QuarterUp")))
@@ -1545,6 +1421,12 @@ class LiveUpdate:
                 observed = self.as_string(self.get(owner, field.name))
             text = self.call(20, self.call(20, text, separator), observed)
         weapons = self.get(hero, "weaponsManager")
+        equipment = []
+        for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True):
+            ammo = observe_ammunition(
+                self, weapons, item, token, hud, operation, SET_AMMO[slot], expected_target, argument, outcome,
+            ) if slot in SET_AMMO else self.literal("-")
+            equipment.append(self.equipment_record(item, token, ammo, slot == "amulet"))
         observations = (
             spawned, self.as_string(spawned_level), outcome, detail,
             self.get(map_data, "id"), self.as_string(scene),
@@ -1552,11 +1434,10 @@ class LiveUpdate:
             self.as_string(self.get(hero, "assistMapRevealed")),
             self.owned_dlc(),
             self.join_identifiers(self.call(431, inventory), item_kind=True),
-            *(self.equipment_record(item, token, weapons if slot in ("weapon1", "weapon2") else None)
-              for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True)),
+            *equipment,
             self.observe_shop(game, hero, stage),
             collector,
-            self.observe_wardrobe(hero, user, profile),
+            wardrobe,
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)
@@ -1576,19 +1457,23 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, ENTITY_APPLY_ATTACK, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS)]
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS)]
     update = LiveUpdate(code)
     update.install()
     update.install_flask_charge_guard()
-    function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
+    function_indices.append(patch_air_jump(
+        code, update.unlimited_jumps, update.jump_limit, update.jump_run, update.encode,
+    ))
     function_indices.append(install_enemy_cell_drops(code, update.encode, update.enemy_cell_bonus))
+    function_indices.extend(install_door_conditions(code, update.encode, update.ignore_door_conditions))
     function_indices.extend(install_free_movement(
         code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
     ))
-    function_indices.append(install_weapon_hit_damage(
+    function_indices.extend(install_player_damage(
         code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
+        update.one_hit_kills, update.new_global(321),
     ))
-    function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
+    function_indices.extend(install_rapid_fire(code, update.encode, update.rapid_fire))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))
     chances = update.drop_chances
     function_indices.extend(install_blueprint_drop(code, update.encode, chances["blueprintDropChance"], tIndex))

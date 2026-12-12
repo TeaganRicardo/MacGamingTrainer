@@ -1,4 +1,4 @@
-"""Fill empty positions in a focused normal Dead Cells shop from its stock queue."""
+"""Fill empty positions in an area’s normal Dead Cells shop from its stock queue."""
 
 from __future__ import annotations
 
@@ -6,6 +6,69 @@ from __future__ import annotations
 _SHOP_BOOTH_CLID = 65409
 _STOCK_SLOTS = 3
 _BOOTH_SPACING = 3
+
+
+def area_shop(b, hero, stage, cinematic, *, reroll=True):
+    """Pick at dispatch time: valid focused device first, then closest by tile."""
+    shop = b.register("en.inter.ShopReroll")
+    b.emit("Null", dst=shop)
+    zero = b.constant(0)
+    end = [
+        b.emit("JTrue", cond=cinematic, offset=0),
+        b.emit("JSGte", a=zero, b=b.get(hero, "life"), offset=0),
+    ]
+    classes = b.get(stage, "entitiesByClass")
+    cls = b.read_global(5176, "en.inter.$ShopReroll")
+    devices = b.register("hl.types.ArrayObj")
+    b.emit("SafeCast", dst=devices, src=b.call(339, classes, b.get(cls, "__clid")))
+    end.append(b.emit("JNull", reg=devices, offset=0))
+    if reroll:
+        # onActivate enumerates this list without a null check.
+        end.append(b.emit("JNull", reg=b.call(339, classes, b.constant(_SHOP_BOOTH_CLID)), offset=0))
+    level_map = b.get(stage, "map")
+    focused, x, y = b.get(hero, "focused"), b.get(hero, "cx"), b.get(hero, "cy")
+    index, length, storage = b.constant(0), b.get(devices, "length"), b.get(devices, "array")
+    best = b.constant(2147483647)
+    candidate, raw = b.register("en.inter.ShopReroll"), b.register(9)
+    loop = b.emit("Label")
+    end.append(b.emit("JSGte", a=index, b=length, offset=0))
+    b.emit("GetArray", dst=raw, array=storage, index=index)
+    b.emit("Incr", dst=index)
+    b.emit("UnsafeCast", dst=candidate, src=raw)
+
+    def skip(op, **args):
+        b.jump_to(b.emit(op, **args, offset=0), loop)
+
+    skip("JTrue", cond=b.get(candidate, "destroyed"))
+    skip("JFalse", cond=b.get(candidate, "initDone"))
+    skip("JNotEq", a=b.get(candidate, "_level"), b=stage)
+    cx, cy = b.get(candidate, "cx"), b.get(candidate, "cy")
+    room = b.call(3179, level_map, cx, cy)
+    skip("JNull", reg=room)
+    merchant = b.get(room, "merchant")
+    skip("JNull", reg=merchant)
+    skip("JTrue", cond=b.get(merchant, "isMimic"))
+    stock = b.get(merchant, "items")
+    skip("JNull", reg=stock)
+    skip("JSGte", a=zero, b=b.get(stock, "length"))
+    if reroll:
+        skip("JSGte", a=zero, b=b.get(candidate, "remainUses"))
+        skip("JTrue", cond=b.call(340, b.get(b.get(candidate, "cd"), "fastCheck"), b.constant(622854144)))
+    dx, dy, distance = b.register(3), b.register(3), b.register(3)
+    b.emit("Sub", dst=dx, a=x, b=cx)
+    b.emit("Sub", dst=dy, a=y, b=cy)
+    b.emit("Mul", dst=dx, a=dx, b=dx)
+    b.emit("Mul", dst=dy, a=dy, b=dy)
+    b.emit("Add", dst=distance, a=dx, b=dy)
+    chosen = b.emit("JEq", a=focused, b=candidate, offset=0)
+    skip("JSGte", a=distance, b=best)  # stable native registration order for ties
+    b.jump_to(chosen, len(b.instructions))
+    b.emit("Mov", dst=shop, src=candidate)
+    b.emit("Mov", dst=best, src=distance)
+    b.jump_to(b.emit("JNotEq", a=focused, b=candidate, offset=0), loop)
+    for jump in end:
+        b.jump_to(jump, len(b.instructions))
+    return shop
 
 
 def _find_booth(update, stage, x, y):
@@ -48,8 +111,6 @@ def restock_shop(update, shop, hero, stage, map_data, outcome, detail):
     y = update.get(shop, "cy")
     room = update.call(3179, map_data, update.get(shop, "cx"), y)  # LevelMap.getRoomAt
     end.append(update.emit("JNull", reg=room, offset=0))
-    hero_room = update.call(3179, map_data, update.get(hero, "cx"), update.get(hero, "cy"))
-    end.append(update.emit("JNotEq", a=hero_room, b=room, offset=0))
     merchant = update.get(room, "merchant")
     end.append(update.emit("JNull", reg=merchant, offset=0))
     end.append(update.emit("JTrue", cond=update.get(merchant, "isMimic"), offset=0))

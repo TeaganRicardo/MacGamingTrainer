@@ -106,13 +106,15 @@ FIELDS = (
     *PROGRESSION_FIELDS,
     *RUNE_STATE,
     integer('world', 'blueprintDropChance', 100, -1),
-    integer('world', 'scrollFragments', 2_147_483_647),
+    integer('world', 'scrollFragments', 3),
     integer('world', 'activeBossCells', 5),
     RuntimeField('world', 'freeMovement', 'boolean'),
     RuntimeField('world', 'movementSpeed', 'number', 0.25, 3),
     RuntimeField('combat', 'damageMultiplier', 'number', 0.25, 3),
     integer('resources', 'cellsMultiplier', CELL_DROP_MULTIPLIER_MAX, 1),
     *(integer('world', name, 100, -1) for name in LOOT_CHANCES),
+    RuntimeField('world', 'ignoreDoorConditions', 'boolean'),
+    integer('world', 'extraJumps', 99),
 )
 
 _EFFECT_OPERATIONS = {
@@ -135,6 +137,8 @@ _EFFECT_OPERATIONS = {
     'equipmentDropChance': 156,
     'extraFoodDropChance': 157,
     'extraGemDropChance': 158,
+    'ignoreDoorConditions': 159,
+    'extraJumps': 169,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
@@ -143,11 +147,8 @@ EDITABLE = {
     and field.name
     not in {
         'maxLife',
-        'gameTimeS',
         'noMalaise',
-        'scrollFragments',
         'activeBossCells',
-        *SCROLL_ITEMS,
     }
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
@@ -161,15 +162,16 @@ REMOVE_MUTATION = 103
 ADD_AFFIX = 104
 REMOVE_AFFIX = 105
 REVEAL_MAP = 106
+ACTIVATE_TELEPORTERS = 160
 SPAWN_ENEMY = 107
 TAKE_EXIT = 108
-AFFIX_OPTIONS = 109
 CLEAR_ROOM = 110
 ADD_SCROLL = 111
 REFILL_FLASKS = 112
 REFRESH_SHOP = 113
 RESTOCK_SHOP = 140
 IMMUNE_MALAISE = 122
+SET_AMMO = {"weapon1": 171, "weapon2": 172}
 SET_GEAR_LEVEL = 123
 GEAR_LEVEL_MIN = 1
 GEAR_LEVEL_MAX = 50
