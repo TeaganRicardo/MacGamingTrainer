@@ -7,6 +7,7 @@ import Foundation
 private final class SaveChange {
     let file: SaveFile
     let directory: SaveDirectory
+    let targetPath: String
     let holding = ".trainer-hot-save-" + saveNonce()
     let baseline: String?
     let desired: String?
@@ -17,6 +18,7 @@ private final class SaveChange {
     init(file: SaveFile, baseline: String?, desired: String?) throws {
         self.file = file
         directory = try file.directory(create: true)
+        targetPath = file.physicalPath
         self.baseline = baseline
         self.desired = desired
     }
@@ -59,6 +61,8 @@ private final class SaveChange {
     // Return false when a later independent publication had to be retained.
     func undo(checkpoint: Bool) throws -> Bool {
         let displaced = try identity(holding).1
+        // Do not move an uncheckpointed writer's inode in a detached tree.
+        if displaced != baseline { try directory.verify() }
         guard try identity(name) == (stagedInode, desired) else {
             if baseline != nil, displaced != baseline || !checkpoint {
                 throw SaveFailure.restore("A second save must be preserved.")
@@ -88,7 +92,36 @@ private final class SaveChange {
     }
 
     var note: SaveObject {
-        ["target": file.url.path, "holdingPath": directory.url.appendingPathComponent(holding).path]
+        let parent = URL(fileURLWithPath: targetPath).deletingLastPathComponent()
+        return ["target": targetPath, "holdingPath": parent.appendingPathComponent(holding).path]
+    }
+
+    func recoveryNote(at root: URL, failures: inout [String]) -> SaveObject {
+        var result = note
+        guard installed, !directory.isCurrent else { return result }
+        // The parent can move before or during the inverse exchange. Only
+        // the original directory descriptor still identifies both entries.
+        for (entry, folder, field) in [(holding, "hot-displaced", "recoveryCopyPath"),
+                                       (name, "hot-relocated-live", "relocatedLiveCopyPath")] {
+            do {
+                let source: FileHandle
+                do { source = try directory.openFile(entry) }
+                catch POSIXError.ENOENT { continue }
+                let key = file.key
+                let path = root.appendingPathComponent(folder + "/" + key.rootID + "/" + key.relativePath)
+                let parent = try SaveFile(key: key, url: path).directory(create: true)
+                let expected = try parent.stage(name, from: source, captureDigest: true)
+                guard try parent.digest(name).hash == expected else {
+                    throw SaveFailure.restore("Recovery copy changed during capture.")
+                }
+                guard fsync(parent.fd) == 0 else { throw savePOSIXError() }
+                result[field] = path.path
+            } catch {
+                // A failed capture on one side must not suppress the other.
+                failures.append("\(field): \(error)")
+            }
+        }
+        return result
     }
 }
 
@@ -136,6 +169,7 @@ extension CoreSaveService {
         let marker = root.appendingPathComponent("unresolved-targets.json")
         var changes = [SaveChange]()
         var checkpoint: SaveSnapshot?
+        var paths = [SaveKey: String]()
         var baseline = [SaveKey: String]()
         var result: SaveObject
         func cleanup() throws {
@@ -164,7 +198,8 @@ extension CoreSaveService {
             }
             try SaveCapture.verify(hashes: baseline, files: resolve(owned: owned), owned: owned)
             try verifyTargets()
-            try writeSaveJSON(recoveryMarker(keys: keys, baseline: baseline), at: marker)
+            paths = Dictionary(uniqueKeysWithValues: changes.map { ($0.file.key, $0.targetPath) })
+            try writeSaveJSON(recoveryMarker(paths: paths, baseline: baseline), at: marker)
             try writeSaveJSON(["reason": "Interrupted save transaction.", "files": changes.map(\.note)],
                               at: root.appendingPathComponent("hot-files.json"))
             BackendFiles.syncDirectory(transactions)
@@ -208,7 +243,13 @@ extension CoreSaveService {
                 // Leave the verified baseline, holding files, and the claim intact.
                 do {
                     let mutated = Set(installed.map(\.file.key))
-                    try writeSaveJSON(recoveryMarker(keys: mutated, baseline: baseline), at: marker)
+                    try writeSaveJSON(recoveryMarker(paths: paths.filter { mutated.contains($0.key) },
+                                                     baseline: baseline), at: marker)
+                } catch { failures.append(String(describing: error)) }
+                let notes = changes.map { $0.recoveryNote(at: root, failures: &failures) }
+                do {
+                    try writeSaveJSON(["reason": failures.joined(separator: "; "), "files": notes],
+                                      at: root.appendingPathComponent("hot-files.json"))
                 } catch { failures.append(String(describing: error)) }
                 throw SaveFailure.rollback(root, failures.joined(separator: "; "))
             }
@@ -222,7 +263,7 @@ extension CoreSaveService {
         catch {
             result["maintenanceWarning"] = "rollback_cleanup_failed"
             do {
-                try writeSaveJSON(recoveryMarker(keys: keys, baseline: baseline, resolved: true), at: marker)
+                try writeSaveJSON(recoveryMarker(paths: paths, baseline: baseline, resolved: true), at: marker)
             } catch { NSLog("Save cleanup marker failed: %@", String(describing: error)) }
         }
         return result

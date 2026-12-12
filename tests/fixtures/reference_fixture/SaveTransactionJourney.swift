@@ -40,6 +40,32 @@ import Foundation
             catch let failure as SaveFailure { precondition(failure.code == "snapshot_invalid") }
             return
         }
+        if action == "moved" || action == "moved-two-writers" {
+            let moved = home.appendingPathComponent("moved", isDirectory: true)
+            let writer = try FileHandle(forWritingTo: file.url)
+            do {
+                _ = try replace(81) {
+                    // The old descriptor now writes to the retained inode. A
+                    // second writer may publish to the relocated live name.
+                    try writer.truncate(atOffset: 0)
+                    try writer.write(contentsOf: Data("concurrent-held".utf8))
+                    try writer.synchronize()
+                    try writer.close()
+                    try FileManager.default.moveItem(at: root, to: moved)
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+                    try Data("unrelated".utf8).write(to: file.url)
+                    if action == "moved-two-writers" {
+                        let live = moved.appendingPathComponent(file.url.lastPathComponent)
+                        try Data("concurrent-live".utf8).write(to: live, options: .atomic)
+                    }
+                    throw FailedVerification()
+                }
+                fatalError("acknowledged an edit in a detached directory")
+            } catch let failure as SaveFailure {
+                precondition(failure.code == "rollback_failed" && failure.recoveryPath != nil)
+            }
+            return
+        }
         if action == "interrupted" {
             // Remove the disposable holding entry just before rollback. The
             // transaction must retain both the new live bytes and the backup.

@@ -187,8 +187,13 @@ final class SaveDirectory {
 
     deinit { close(fd) }
 
+    var isCurrent: Bool {
+        var current = stat()
+        return lstat(url.path, &current) == 0 && identity.matches(current)
+    }
+
     func verify() throws {
-        guard identity.matches(try saveStat(url)) else { throw SaveFailure.unsafe("Save directory changed.") }
+        guard isCurrent else { throw SaveFailure.unsafe("Save directory changed.") }
     }
 
     func openFile(_ name: String) throws -> FileHandle {

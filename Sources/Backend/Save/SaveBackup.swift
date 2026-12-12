@@ -24,6 +24,13 @@ extension SaveDirectory {
                captureDigest: Bool = false) throws -> String? {
         let parent = try source.directory()
         let input = try parent.openFile(source.url.lastPathComponent)
+        let digest = try stage(name, from: input, bytes: bytes, captureDigest: captureDigest)
+        try parent.verify()
+        return digest
+    }
+
+    func stage(_ name: String, from input: FileHandle, bytes: Data? = nil,
+               captureDigest: Bool) throws -> String? {
         let inputFD = input.fileDescriptor
         var meta = stat()
         guard fstat(inputFD, &meta) == 0 else { throw savePOSIXError() }
@@ -46,7 +53,6 @@ extension SaveDirectory {
         try output.synchronize()
         try output.close()
         try input.close()
-        try parent.verify()
         try verify()
         return digest
     }

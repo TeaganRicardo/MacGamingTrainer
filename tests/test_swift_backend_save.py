@@ -29,7 +29,8 @@ def main():
         root = Path(temporary).resolve()
         binary = root / "SaveProbe"
         subprocess.run([
-            "swiftc", "-swift-version", "6", ROOT / "Sources/Backend/State/BackendFiles.swift",
+            "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+            ROOT / "Sources/Backend/State/BackendFiles.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
@@ -81,6 +82,33 @@ def main():
             selected.write_bytes(copy.read_bytes())
             assert service(case).recovery_targets() == ()
             assert copy.read_bytes() == original
+
+        for action in ("moved", "moved-two-writers"):
+            case = root / action
+            selected = case / "fixture/Slot1.json"
+            selected.parent.mkdir(parents=True)
+            selected.write_bytes(original)
+            run(case, action)
+            assert selected.read_bytes() == b"unrelated"
+            record, = service(case).recovery_targets()
+            assert record["targetPath"] == str(selected)
+            recovery = Path(record["recoveryPath"])
+            assert (recovery / "files/main/Slot1.json").read_bytes() == original
+            row, = json.loads((recovery / "hot-files.json").read_text())["files"]
+            assert row["target"] == str(selected) and not Path(row["holdingPath"]).exists()
+            held = recovery / "hot-displaced/main/Slot1.json"
+            live = recovery / "hot-relocated-live/main/Slot1.json"
+            assert Path(row["recoveryCopyPath"]) == held
+            assert Path(row["relocatedLiveCopyPath"]) == live
+            assert held.read_bytes() == (case / "moved" / Path(row["holdingPath"]).name).read_bytes() == b"concurrent-held"
+            assert live.read_bytes() == (case / "moved/Slot1.json").read_bytes()
+            if action == "moved-two-writers":
+                assert live.read_bytes() == b"concurrent-live"
+            else:
+                assert json.loads(live.read_bytes())["gold"] == 81
+            # Switching back to Python must not restore or prune any evidence.
+            assert str(recovery) in service(case).list_state()["recoveryPaths"]
+            assert selected.read_bytes() == b"unrelated" and live.is_file() and held.is_file()
 
         # The Python snapshot is intact but a member was modified afterwards.
         member = Path(manual["path"]) / "files/main/Slot1.json"

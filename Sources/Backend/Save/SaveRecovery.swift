@@ -10,10 +10,10 @@ extension CoreSaveService {
             .sorted { $0.path < $1.path }
     }
 
-    func recoveryMarker(keys: Set<SaveKey>, baseline: [SaveKey: String], resolved: Bool = false) throws -> SaveObject {
-        let targets = try keys.sorted().map { key -> SaveObject in
+    func recoveryMarker(paths: [SaveKey: String], baseline: [SaveKey: String], resolved: Bool = false) -> SaveObject {
+        let targets = paths.keys.sorted().map { key -> SaveObject in
             var entry: SaveObject = key.identity
-            entry["path"] = try live(key).physicalPath
+            entry["path"] = paths[key]
             entry["sha256"] = baseline[key] as Any? ?? NSNull()
             entry["resolved"] = resolved
             return entry
@@ -36,7 +36,8 @@ extension CoreSaveService {
                     let files = try SaveSnapshot.members(in: folder.appendingPathComponent("files"))
                     let baseline = try files.mapValues { try $0.digest() }
                     let keys = try Set(resolve().map(\.key)).union(baseline.keys)
-                    metadata = try recoveryMarker(keys: keys, baseline: baseline)
+                    let paths = Dictionary(uniqueKeysWithValues: try keys.map { ($0, try live($0).physicalPath) })
+                    metadata = recoveryMarker(paths: paths, baseline: baseline)
                     changed = true
                 }
                 guard try BackendFiles.schemaVersion(metadata) == 1,
