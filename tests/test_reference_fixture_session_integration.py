@@ -499,6 +499,17 @@ if !context.feedback.currentIssues.isEmpty || context.feedback.notice != nil {
 
 let defaultChord = model.shortcutText(.toggleFeature)
 let customChord = HotkeyChord(keyCode: 23, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "5")
+let versionKey = "reference_fixture.shortcut.layoutVersion"
+guard localizationDefaults.integer(forKey: versionKey) == 1 else { fail("missing local shortcut version") }
+localizationDefaults.set(true, forKey: versionKey)
+model.applyBackendPayload(["shortcuts": ["_layoutVersion": 1, "toggleFeature": customChord.payload]])
+guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
+      model.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable",
+      model.setShortcut(.toggleFeature, chord: customChord) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
+      model.shortcutText(.toggleFeature) == defaultChord
+else { fail("Reference accepted an unreadable local layout") }
+localizationDefaults.set(1, forKey: versionKey)
+model.clearProfileShortcutWarning()
 if model.setShortcut(.toggleFeature, chord: customChord) != .applied
     || model.shortcutText(.toggleFeature) != "⌃⌥5"
     || model.setShortcut(.toggleFeature, chord: TrainerHotkeyLayout.disableAllChord) != .conflict(actionID: ReferenceFixtureShortcutAction.disableAll.rawValue)

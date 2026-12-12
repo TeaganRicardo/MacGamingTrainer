@@ -39,12 +39,17 @@ let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
 localization.language = .en
 let session = TrainerBackendSession(client: BackendClient(process:
     BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"])))
+let shortcutDefaults = InMemoryDefaults()
+let speedKey = "deadcells.shortcut.decreaseGameSpeed"
+let layoutKey = "deadcells.shortcut.layoutVersion"
+let legacySpeed = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.commandModifier, keyLabel: "F3")
+shortcutDefaults.set(legacySpeed.payload, forKey: speedKey)
 let context = TrainerGameContext<DeadCellsGameModule>(
     session: session,
     backendScriptURL: URL(fileURLWithPath: args[2]),
     logSink: TrainerLogSink(url: URL(fileURLWithPath: args[3]).appendingPathComponent("trainer.log")),
     localization: localization,
-    makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults()) }
+    makeModel: { DeadCellsModel(services: $0, defaults: shortcutDefaults as InMemoryDefaults) }
 )
 let model = context.model
 wait("the backend did not start") { model.hostActionsEnabled }
@@ -171,6 +176,23 @@ model.setBlueprintDropChance(20)
 wait("Blueprint drop chance is staged offline") { !model.busy && model.blueprintDropChance == 20 }
 model.setBlueprintDropChance(-1)
 wait("Stock blueprint drop is restored") { !model.busy && model.blueprintDropChance == -1 }
+
+// Unversioned overrides survive both startup and a second load.
+guard model.shortcutText(.decreaseGameSpeed) == legacySpeed.displayText,
+      shortcutDefaults.integer(forKey: layoutKey) == 1,
+      DeadCellsShortcutStore(defaults: shortcutDefaults).chord(.decreaseGameSpeed) == legacySpeed
+else { fail("lost unversioned speed binding") }
+shortcutDefaults.set(2, forKey: layoutKey)
+model.resetShortcuts()
+model.applyBackendPayload(["shortcuts": ["_layoutVersion": 1]])
+guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
+      model.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable",
+      model.setShortcut(.decreaseGameSpeed, chord: legacySpeed) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
+      shortcutDefaults.integer(forKey: layoutKey) == 2,
+      HotkeyChord(payload: shortcutDefaults.object(forKey: speedKey) as Any) == legacySpeed
+else { fail("future local layout was writable or missing its warning") }
+shortcutDefaults.set(1, forKey: layoutKey)
+model.clearProfileShortcutWarning()
 
 // A profile keeps the settings and shortcuts; Disable All resets the settings.
 var saved: Bool?
