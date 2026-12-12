@@ -31,17 +31,11 @@ struct DeadCellsValuesSection: View {
         case live(LiveField), ammo(String), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
     }
 
-    private struct RunOwner: Equatable {
-        let pid: Int32
-        let runID: Int
-    }
-
     @Bindable var model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var focusedField: Field?
     @State private var drafts = TrainerObservedDrafts<Field>()
-    @State private var draftGeneration: UInt64 = 0
 
     var body: some View {
         let section = DeadCellsWorkbenchSection.values
@@ -66,12 +60,8 @@ struct DeadCellsValuesSection: View {
         }
         .trainerSectionTarget(section.id)
         .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
-        .environment(\.trainerDraftGeneration, draftGeneration)
-        .onChange(of: runOwner) {
-            focusedField = nil
-            drafts.reset(to: observedDrafts)
-            draftGeneration &+= 1
-        }
+        .environment(\.trainerDraftGeneration, model.editGeneration)
+        .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: observedDrafts)
     }
 
     @ViewBuilder
@@ -85,7 +75,7 @@ struct DeadCellsValuesSection: View {
 
     private var healthCard: some View {
         let function = DeadCellsWorkbench.health
-        let owner = runOwner
+        let generation = model.editGeneration
         let locked = model.liveReady && model.infiniteHealthEnabled
         return TrainerVitalMetricCard(
             title: text(function.titleKey),
@@ -98,13 +88,13 @@ struct DeadCellsValuesSection: View {
             onCurrentCommit: completion(.life),
             maximumField: .live(.maxLife),
             locked: locked,
-            editable: canEdit(.life),
+            editable: canEdit(.life) || keepingDraft(.live(.life)),
             maximumEditable: false,
             lockEditable: canEdit(.life) && model.live?.flag("lifeLock") != nil,
             currentObserved: isObserved(.life),
             maximumObserved: isObserved(.maxLife),
             onLock: {
-                guard let owner, owner == runOwner, canEdit(.life) else { return }
+                guard generation == model.editGeneration, canEdit(.life) else { return }
                 model.setInfiniteHealth(!locked)
             }
         )
@@ -139,7 +129,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .live(field),
             locked: false,
-            editable: canEdit(field),
+            editable: canEdit(field) || keepingDraft(.live(field)),
             lockEnabled: false,
             observed: isObserved(field),
             onLock: {},
@@ -160,7 +150,7 @@ struct DeadCellsValuesSection: View {
             locked: false,
             supported: true,
             available: isObserved(field),
-            editable: canEdit(field),
+            editable: canEdit(field) || keepingDraft(.live(field)),
             lockEnabled: false,
             observed: isObserved(field),
             onLock: {},
@@ -179,7 +169,7 @@ struct DeadCellsValuesSection: View {
             focusValue: .live(field),
             detail: nil,
             onCommit: completion(field),
-            editable: canEdit(field),
+            editable: canEdit(field) || keepingDraft(.live(field)),
             observed: isObserved(field)
         )
         .environment(\.trainerUnavailableFieldHelp, help(field))
@@ -207,7 +197,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .cellsMultiplier,
             suffix: "×",
-            editable: unavailable == nil,
+            editable: unavailable == nil || keepingDraft(.cellsMultiplier),
             onCommit: { input in
                 let current = String(model.cellsMultiplier)
                 guard input.changed, generation == model.editGeneration,
@@ -221,7 +211,6 @@ struct DeadCellsValuesSection: View {
             }
         )
         .help(text("deadcells.cellsMultiplier.help"))
-        .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
 
@@ -237,7 +226,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .multiplier(field),
             suffix: "×",
-            editable: unavailable == nil,
+            editable: unavailable == nil || keepingDraft(.multiplier(field)),
             onCommit: { input in
                 let current = model.gameSpeedText(model.localMultiplier(field))
                 guard input.changed, generation == model.editGeneration,
@@ -253,13 +242,7 @@ struct DeadCellsValuesSection: View {
             }
         )
         .help(text("deadcells.\(field.rawValue).help"))
-        .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
-    }
-
-    private var runOwner: RunOwner? {
-        guard model.liveReady, let pid = model.live?.pid, let runID = model.live?.runId else { return nil }
-        return RunOwner(pid: pid, runID: runID)
     }
 
     private var observedDrafts: [Field: String] {
@@ -281,6 +264,10 @@ struct DeadCellsValuesSection: View {
         model.liveValue(field.rawValue) != nil
     }
 
+    private func keepingDraft(_ field: Field) -> Bool {
+        focusedField == field && model.canKeepLiveDraft
+    }
+
     private func canEdit(_ field: LiveField) -> Bool {
         field.bounds != nil && model.liveValueUnavailableReason(field.rawValue) == nil
     }
@@ -294,10 +281,10 @@ struct DeadCellsValuesSection: View {
     }
 
     private func completion(_ field: LiveField) -> (TrainerTextField.Completion) -> String {
-        let owner = runOwner
+        let generation = model.editGeneration
         return { input in
             let current = observedText(field)
-            guard input.changed, owner == runOwner, canEdit(field) else { return current }
+            guard input.changed, generation == model.editGeneration, canEdit(field) else { return current }
             guard let value = field.parse(input.text) else {
                 return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
             }
@@ -331,7 +318,7 @@ private struct DeadCellsBlueprintChanceRow: View {
             icon: function.icon,
             input: Binding(get: { draft ?? current }, set: { draft = $0 }),
             hasOverride: model.blueprintDropChance >= 0,
-            enabled: reason == nil,
+            enabled: reason == nil || (editing && model.canKeepLiveDraft),
             probabilityLabel: localization.string("deadcells.blueprintChance.probability"),
             nativeLabel: "deadcells.blueprintChance.stock",
             resetLabel: localization.string("deadcells.blueprintChance.reset"),
@@ -339,13 +326,12 @@ private struct DeadCellsBlueprintChanceRow: View {
             onEditingChanged: { editing = $0 },
             onCommit: { commit($0, generation: generation) },
             onReset: {
-                guard generation == model.editGeneration else { return }
+                guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }
                 draft = nil
                 model.setBlueprintDropChance(-1)
             }
         )
         .id(generation)
-        .environment(\.trainerDraftGeneration, generation)
         .onChange(of: generation) { _, _ in
             editing = false
             draft = nil

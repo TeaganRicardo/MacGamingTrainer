@@ -45,7 +45,7 @@ private struct DeadCellsGameSpeedRow: View {
             placeholder: DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue),
             accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
             accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
-            enabled: enabled,
+            enabled: enabled || (editing && model.canKeepLiveDraft),
             emphasized: enabled,
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
             increaseShortcut: model.shortcutText(.increaseGameSpeed),

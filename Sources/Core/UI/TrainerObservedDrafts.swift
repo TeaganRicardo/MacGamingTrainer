@@ -51,6 +51,25 @@ extension Binding {
 }
 
 extension View {
+    /// Replace only drafts belonging to the retired owner. A different owner
+    /// (for example, an offline setting) keeps both its text and its focus.
+    package func trainerResetDrafts<Field: Hashable>(
+        _ drafts: Binding<TrainerObservedDrafts<Field>>,
+        focus: Binding<Field?>,
+        on generation: UInt64,
+        to observed: [Field: String],
+        preserving keep: @escaping (Field) -> Bool = { _ in false }
+    ) -> some View {
+        onChange(of: generation) { _, _ in
+            var next = observed
+            for (field, text) in drafts.wrappedValue.values where keep(field) {
+                next[field] = text
+            }
+            drafts.wrappedValue.reset(to: next)
+            if let field = focus.wrappedValue, !keep(field) { focus.wrappedValue = nil }
+        }
+    }
+
     package func trainerObservedDrafts<Field: Hashable>(
         _ drafts: Binding<TrainerObservedDrafts<Field>>,
         observed: [Field: String],

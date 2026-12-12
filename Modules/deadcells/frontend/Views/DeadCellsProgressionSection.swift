@@ -29,23 +29,23 @@ struct DeadCellsProgressionSection: View {
             }
             VStack(spacing: 1) {
                 DeadCellsBlueprintDiscoveryRow(model: model, function: workbench.unlockBlueprint, category: "gear")
-                    .id("gearBlueprint:\(model.livePermanentRunes?.profileGeneration ?? 0)")
                 if let runes = model.livePermanentRunes {
                     DeadCellsRuneGrantRow(model: model, runes: runes)
-                        .id(runes.profileGeneration)
                 } else {
                     unavailableRuneRow
                 }
                 DeadCellsBlueprintDiscoveryRow(model: model, function: workbench.unlockOutfit, category: "outfit")
-                    .id("outfitBlueprint:\(model.livePermanentRunes?.profileGeneration ?? 0)")
                 collectorRow
             }
+            .id(model.progressionOwner)
             .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
     }
 
     private var collectorRow: some View {
+        let owner = model.progressionOwner
+        let collector = model.liveCollectorSelection
         let function = DeadCellsWorkbench.collectorProgress
         let title = localization.string(function.titleKey)
         let reason = model.collectorUnavailable
@@ -66,7 +66,11 @@ struct DeadCellsProgressionSection: View {
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: reason == nil, helpText: help, accessibilityLabel: title
-            ) { model.completeCollectorBlueprint() }
+            ) {
+                if owner == model.progressionOwner, collector == model.liveCollectorSelection {
+                    model.completeCollectorBlueprint()
+                }
+            }
         }
     }
 
@@ -109,6 +113,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
     @State private var selection: String?
 
     var body: some View {
+        let owner = model.progressionOwner
         let title = localization.string(function.titleKey)
         let reason = model.blueprintDiscoveryUnavailable
         let choices = model.liveDiscoveryChoices?.filter { $0.category == category }
@@ -131,6 +136,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
+                guard owner == model.progressionOwner else { return }
                 if id == "$load" { model.loadDiscoverableBlueprints(function) } else { selection = id }
             }
             .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
@@ -138,7 +144,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
                 title: localization.string(function.titleKey + ".action"),
                 enabled: reason == nil && selected != nil, helpText: help, accessibilityLabel: title
             ) {
-                if let selected { model.discoverBlueprint(selected, as: function) }
+                if owner == model.progressionOwner, let selected { model.discoverBlueprint(selected, as: function) }
             }
         }
     }
@@ -156,6 +162,7 @@ private struct DeadCellsRuneGrantRow: View {
     @State private var selection: String?
 
     var body: some View {
+        let owner = model.progressionOwner
         let function = DeadCellsWorkbench.unlockRune
         let title = localization.string(function.titleKey)
         let choices = runes.grants.filter { $0.choice != nil }
@@ -175,13 +182,15 @@ private struct DeadCellsRuneGrantRow: View {
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.unlockRune.choice"
-            ) { selection = $0 }
+            ) { id in
+                if owner == model.progressionOwner { selection = id }
+            }
             .trainerPicker(.rowAction)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: reason == nil, helpText: help, accessibilityLabel: title
             ) {
-                if let selected { model.grantLiveRune(selected) }
+                if owner == model.progressionOwner, let selected { model.grantLiveRune(selected) }
             }
         }
     }
