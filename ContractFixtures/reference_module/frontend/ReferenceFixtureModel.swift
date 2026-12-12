@@ -10,6 +10,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
     private(set) var connected = false
     /// What the backend last reported.
     private(set) var enabled = false
+    private(set) var gold: Int?
+    private(set) var editGeneration: UInt64 = 0
     /// Queued toggles; each request settles only its own entry.
     private var pendingFeature: TrainerDesiredIntents<Bool>?
     private(set) var profiles: [TrainerProfileEntry] = []
@@ -125,6 +127,17 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func refreshFromHost() {
         send(.status, operation: "host.refreshStatus", announceSuccess: false)
+    }
+
+    var goldUnavailableReason: TrainerTextToken? {
+        guard connected, gold != nil else { return TrainerTextToken(key: "referenceFixture.error.notConnected") }
+        return unavailableReason(.setGold)
+    }
+
+    func setGold(_ value: Int, generation: UInt64) {
+        guard editGeneration == generation, goldUnavailableReason == nil,
+              (0...9999).contains(value), value != gold else { return }
+        send(.setGold(value), operation: "referenceFixture.metric.gold", announceSuccess: false)
     }
 
     func setEnabled(_ value: Bool) {
@@ -331,16 +344,27 @@ final class ReferenceFixtureModel: TrainerHostModel {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
         }
         if let connected = payload["connected"] as? Bool {
+            if connected != self.connected {
+                editGeneration &+= 1
+                gold = nil
+            }
             self.connected = connected
         }
+        if connected, let gold = payload["gold"] as? Int { self.gold = gold }
         if let enabled = payload["enabled"] as? Bool {
             self.enabled = enabled
         }
     }
 
-    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) { diagnostics = [] }
+    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        editGeneration &+= 1
+        gold = nil
+        diagnostics = []
+    }
 
     func backendDidStop() {
+        editGeneration &+= 1
+        gold = nil
         diagnostics = []
         connected = false
         enabled = false

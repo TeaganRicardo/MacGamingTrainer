@@ -41,6 +41,7 @@ class ReferenceFixtureAdapter(GameAdapter):
     def __init__(self, context):
         super().__init__(context)
         self.connected = False
+        self.gold = 0
         self.enabled = False
         self.save_workspaces = CatalogSaveWorkspace.registry(lambda: self.save_service, SAVE_EDITOR_SPEC)
         self.profiles = ProfileStore(
@@ -73,7 +74,10 @@ class ReferenceFixtureAdapter(GameAdapter):
         )
 
     def _state_payload(self, **extra):
-        return ScopedReply({'connected': self.connected, 'enabled': self.enabled, **extra}, {'kind': 'observation'})
+        state = {'connected': self.connected, 'enabled': self.enabled, **extra}
+        if self.connected:
+            state['gold'] = self.gold
+        return ScopedReply(state, {'kind': 'observation'})
 
     def dispatch(self, command, params, request_id):
         if command.startswith('save_editor_'):
@@ -85,6 +89,14 @@ class ReferenceFixtureAdapter(GameAdapter):
             return self._state_payload()
         if command == 'disconnect':
             self.connected = False
+            return self._state_payload()
+        if command == 'set_gold':
+            if not self.connected:
+                raise AdapterError('not_connected', 'referenceFixture.error.notConnected')
+            value = params.get('value')
+            if type(value) is not int or not 0 <= value <= 9999:
+                raise AdapterError('invalid_value', 'referenceFixture.error.goldRange')
+            self.gold = value
             return self._state_payload()
         if command == 'set_enabled':
             self.enabled = bool(params.get('value', False))

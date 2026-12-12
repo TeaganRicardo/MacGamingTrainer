@@ -6,10 +6,11 @@ import TrainerCore
 /// model state it shows, so a change redraws that section, not the page. The
 /// page itself reads only the sheet flags from the model.
 struct ReferenceFixtureContent: View {
+    @Environment(\.trainerTheme) private var theme
     @Bindable var model: ReferenceFixtureModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ReferenceFixtureValuesSection(model: model)
             ReferenceFixtureCommonControlsSection(model: model)
             ReferenceFixtureManagementSection()

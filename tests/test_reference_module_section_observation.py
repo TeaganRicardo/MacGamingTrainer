@@ -22,7 +22,7 @@ MANAGEMENT = "ReferenceFixtureManagementSection"
 BODY = "    var body: some View {\n"
 # SwiftUI may build ForEach rows without running the section's own body, so
 # the Common Controls rows count as that section too.
-COMMON_ROWS = "            ForEach(ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle)) { cheat in\n"
+COMMON_ROWS = "                ForEach(toggles) { cheat in\n"
 
 
 def instrument(module: Path) -> None:
@@ -133,7 +133,12 @@ if hostPublishes != 0 {{ fail("the Host observed page-only state: \\(hostPublish
 // show it alone.
 let connected = redraws("connected") {{ model.applyBackendPayload(["connected": true]) }}
 if hostPublishes == 0 {{ fail("the Host missed a change to connected") }}
-expect("connected", connected, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{VALUES}"])
+expect("connected", connected, redrawn: "{COMMON}", unchanged: ["{PAGE}"])
+
+let gold = redraws("gold observed") {{ model.applyBackendPayload(["gold": 10]) }}
+expect("gold observed", gold, redrawn: "{VALUES}", unchanged: ["{PAGE}", "{MANAGEMENT}"])
+expect("gold observed", gold, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{MANAGEMENT}"])
+if hostPublishes != 0 {{ fail("the Host observed the gold balance") }}
 
 // A Host-only change redraws the Host's management groups and nothing the
 // module page owns.

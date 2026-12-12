@@ -502,10 +502,10 @@ def run_context_journey(*, state_only=True):
                         "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n        stalePayloads += 1\n",
                     )
                     .replace(
-                        "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) { diagnostics = [] }",
+                        "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {",
                         "    var targetLifetimes: [TrainerTargetObservation] = []\n"
                         "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {\n"
-                        "        diagnostics = []\n        targetLifetimes.append(observation)\n    }",
+                        "        targetLifetimes.append(observation)",
                     )
                     .replace(
                         "    func setEnabled(_ value: Bool)",

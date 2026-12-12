@@ -4,7 +4,7 @@ import TrainerCore
 
 struct ReferenceFixtureValuesSection: View {
     private enum MetricField: Hashable {
-        case profileCount
+        case gold, profileCount
     }
 
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -14,23 +14,43 @@ struct ReferenceFixtureValuesSection: View {
     @State private var metricDrafts = TrainerObservedDrafts<MetricField>([.profileCount: "0"])
 
     var body: some View {
-        TrainerMetricGrid {
-            TrainerCounterMetricCard(
-                title: localization.string("referenceFixture.metric.profiles"),
-                icon: TrainerSemanticIcon.Tool.profiles,
-                tint: theme.accent,
-                text: $metricDrafts.binding(.profileCount),
-                focus: $focusedMetric,
-                focusValue: .profileCount,
-                detail: localization.string("referenceFixture.metric.profilesDetail"),
-                editable: false
-            )
+        let section = ReferenceFixtureWorkbenchSection.values
+        let generation = model.editGeneration
+        let reason = model.goldUnavailableReason
+        let observed = model.gold.map(String.init) ?? ""
+        TrainerSection(title: localization.string(section.titleKey), icon: section.item.icon) {
+            TrainerMetricGrid {
+                TrainerCounterMetricCard(
+                    title: localization.string("referenceFixture.metric.gold"),
+                    icon: TrainerSemanticIcon.Concept.currency, tint: theme.accent,
+                    text: $metricDrafts.binding(.gold, default: observed),
+                    focus: $focusedMetric, focusValue: .gold, detail: nil,
+                    onCommit: { input in
+                        let current = model.gold.map(String.init) ?? ""
+                        guard input.changed, generation == model.editGeneration else { return current }
+                        guard let value = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                              (0...9999).contains(value) else {
+                            return input.rejected(message: localization.string("referenceFixture.error.goldRange"),
+                                                  restoring: current)
+                        }
+                        model.setGold(value, generation: generation)
+                        return current
+                    },
+                    editable: reason == nil, observed: model.gold != nil
+                )
+                .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
+                TrainerCounterMetricCard(
+                    title: localization.string("referenceFixture.metric.profiles"),
+                    icon: TrainerSemanticIcon.Tool.profiles, tint: theme.accent,
+                    text: $metricDrafts.binding(.profileCount), focus: $focusedMetric,
+                    focusValue: .profileCount, detail: localization.string("referenceFixture.metric.profilesDetail"),
+                    editable: false
+                )
+            }
         }
-        .trainerSectionTarget(ReferenceFixtureWorkbenchSection.values.id)
-        .trainerObservedDrafts(
-            $metricDrafts,
-            observed: [.profileCount: String(model.profiles.count)],
-            focused: focusedMetric
-        )
+        .trainerSectionTarget(section.id)
+        .environment(\.trainerDraftGeneration, generation)
+        .trainerObservedDrafts($metricDrafts, observed: [.gold: observed, .profileCount: String(model.profiles.count)],
+                               focused: focusedMetric)
     }
 }

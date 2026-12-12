@@ -34,7 +34,16 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             let common = ReferenceFixtureWorkbenchSection.common
             let management = ReferenceFixtureWorkbenchSection.management
             // Search destinations share availability with their controls.
+            let goldIssue = model.goldUnavailableReason
+            func goldResult(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection)
+                -> TrainerWorkbenchSearchCatalog.Result {
+                .init(id: "referenceFixture.search." + id, title: localization.string(title),
+                      detail: localization.string(section.titleKey), icon: TrainerSemanticIcon.Concept.currency,
+                      sectionID: section.id, isAvailable: goldIssue == nil,
+                      unavailableReason: goldIssue.map { localization.string($0) }, onNavigate: {})
+            }
             let valueResults = [
+                goldResult("gold", "referenceFixture.metric.gold", values),
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "referenceFixture.search.profiles",
                     title: localization.string("referenceFixture.metric.profiles"),
@@ -80,7 +89,8 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                     onNavigate: {}
                 ),
             ]
-            let results = valueResults + cheatResults + managementResults
+            let preset = goldResult("goldPreset", "referenceFixture.feature.goldPreset", common)
+            let results = valueResults + cheatResults + [preset] + managementResults
             guard !normalized.isEmpty else { return results }
             return TrainerWorkbenchSearch.matches(normalized, entries: results) {
                 [$0.title, $0.detail]
