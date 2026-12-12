@@ -39,7 +39,7 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
         case .saveEditorReview: return 30.0
         case .saveEditorCancel: return 30.0
         case .saveEditorApply: return 30.0
-        case .saveEditorClose: return 30.0
+        case .saveEditorClose: return 10.0
         default: return 6.0
         }
     }
