@@ -43,6 +43,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let phase: Phase
     let pid: Int32?
     let runId: Int?
+    let preferencesPending: Bool?
     let rows: [Row]
     let encounter: Encounter?
     let mutations: [String]?
