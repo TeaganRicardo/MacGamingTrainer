@@ -112,6 +112,26 @@ for journal in [single, multi] {
     }
     try session.restoreIfReady(next, method: "settings") { _, _ in fatalError("double restore") }
     try require(!session.pending && session.observed == 4 && count == 1)
+    let first = try session.begin(next, method: "same", requestID: "a")
+    try session.complete(first, for: next)
+    let current = try session.begin(next, method: "same", requestID: "c")
+    do { try session.complete(first, for: next); fatalError("stale duplicate retired a new request") }
+    catch RecoveryFailure.lifetime {}
+    try require(try !journal.finish(first))
+    try require(try journal.current(current, lifetime: next.lifetime))
+    try require(!session.ready)
+    try session.observe(7, for: next, verifiedReady: false)
+    try session.complete(current, for: next)
+    try require(!session.ready)
+    do { _ = try session.begin(next, method: "new"); fatalError("completion overrode lost readiness") }
+    catch RecoveryFailure.lifetime {}
+    try session.observe(8, for: next, verifiedReady: true)
+    session.stage(false)
+    try session.restoreIfReady(next, method: "settings") { desired, _ in
+        try require(!desired)
+        session.stage(true)
+    }
+    try require(session.pending && session.desired)
     let confirmed = try session.begin(next, method: "known", requestID: "known-id")
     try journal.finish(confirmed, outcome: .confirmed, receipt: ["requestId": "known-id"])
     try require(try journal.describe()?["outcome"] as? String == "confirmed")

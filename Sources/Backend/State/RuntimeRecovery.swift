@@ -41,6 +41,7 @@ enum RecoveryOutcome: String {
 }
 
 struct RecoveryRequest {
+    let dispatchID = UUID()
     let lifetime: ProcessLifetime
     let identifier: String
 }
@@ -69,9 +70,17 @@ protocol RecoveryCodec {
 
 /// A durable receipt is never a replay queue. A request is unknown before
 /// dispatch; losing the worker or its reply cannot implicitly clear that fact.
-struct RuntimeRecoveryJournal {
+final class RuntimeRecoveryJournal {
     let path: URL
     let codec: any RecoveryCodec
+    // The legacy marker only stores a method. Successive calls of the same
+    // method still have different owners, even within one process lifetime.
+    private var exclusiveOwner: UUID?
+
+    init(path: URL, codec: any RecoveryCodec) {
+        self.path = path
+        self.codec = codec
+    }
 
     func read() throws -> RecoveryDocument? {
         guard let data = try BackendFiles.read(path) else { return nil }
@@ -86,6 +95,7 @@ struct RuntimeRecoveryJournal {
         if document.requests.isEmpty {
             try FileManager.default.removeItem(at: path)
             BackendFiles.syncDirectory(path.deletingLastPathComponent())
+            exclusiveOwner = nil
             return
         }
         let data = try JSONSerialization.data(withJSONObject: codec.encode(document), options: [.sortedKeys])
@@ -126,21 +136,31 @@ struct RuntimeRecoveryJournal {
             let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             document.requests.append(.init(id: id, method: method, requestID: requestID, outcome: .unknown))
             try write(document, exclusive: codec.exclusive)
-            return RecoveryRequest(lifetime: document.lifetime, identifier: id)
+            let request = RecoveryRequest(lifetime: document.lifetime, identifier: id)
+            if codec.exclusive { exclusiveOwner = request.dispatchID }
+            return request
         }
+    }
+
+    private func ownedRow(_ request: RecoveryRequest, in document: RecoveryDocument) -> Int? {
+        guard document.lifetime == request.lifetime,
+              !codec.exclusive || exclusiveOwner == request.dispatchID else { return nil }
+        return document.requests.firstIndex { $0.id == request.identifier }
     }
 
     func current(_ request: RecoveryRequest, lifetime: ProcessLifetime) throws -> Bool {
-        guard lifetime.same(request.lifetime), let document = try read(), document.lifetime == request.lifetime else {
-            return false
+        try locked {
+            guard lifetime.same(request.lifetime), let document = try read() else { return false }
+            return ownedRow(request, in: document) != nil
         }
-        return document.requests.contains { $0.id == request.identifier }
     }
 
-    func finish(_ request: RecoveryRequest, outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil) throws {
+    @discardableResult
+    func finish(
+        _ request: RecoveryRequest, outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil
+    ) throws -> Bool {
         try locked {
-            guard var document = try read(), document.lifetime == request.lifetime,
-                  let index = document.requests.firstIndex(where: { $0.id == request.identifier }) else { return }
+            guard var document = try read(), let index = ownedRow(request, in: document) else { return false }
             if let outcome {
                 document.requests[index].outcome = outcome
                 document.requests[index].receipt = receipt
@@ -148,6 +168,7 @@ struct RuntimeRecoveryJournal {
                 document.requests.remove(at: index)
             }
             try write(document)
+            return true
         }
     }
 
