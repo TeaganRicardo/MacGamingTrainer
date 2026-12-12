@@ -283,6 +283,10 @@ def _counter_paths(resource):
     )
 
 
+def is_counter_effect(row):
+    return row["domain"] == "questRewards" and row["path"] in _counter_paths(row["rawId"])
+
+
 def direct_field_rows(root, language, game_path=None):
     """Expose existing reward fields through the codec's typed editor."""
     zh = language == "zh-CN"
