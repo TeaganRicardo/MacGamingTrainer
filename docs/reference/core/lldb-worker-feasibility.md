@@ -113,3 +113,82 @@ claim. Attach performance stays with #1238 and #1263.
 | Hades | The actual entry is the time-warp worker extending the game worker. Preserve bootstrap, matching receipt acknowledgement, speed reset on disconnect, EOF cleanup and tainted-process handling in the game adapter. |
 | Hades II | Preserve the transport handshake, prewarm cancellation, bootstrap, separate time-warp calls and explicit cleanup state including pending resume. Keep initial attach loss distinct from an uncertain command. |
 | Ordinary commands | Use the direct mailbox after bootstrap. Compare the adapters independently before a default switch. Test switching back between sessions with a pending receipt, not just the clean-session binding alternation above. |
+
+## Sidecar boundary: file discovery before process ownership
+
+The first integration uses Hades II because its existing client already has
+a read-only prewarm request. The C++ worker accepts the selected image
+architecture and UUID at startup. It uses the same sequential JSONL request
+IDs, result/error envelope, release state and 8 MiB line bound as
+`core.sidecar`. It does not take a PID, run the executable, or accept
+expressions. No Host IPC changes or additional intermediary are needed.
+
+Run with the same App and SDKs as above, including the LLVM headers matching
+the packaged LLVM image:
+
+```sh
+python3.15 -B Modules/hades2/tests/fixtures/prewarm_worker.py \
+  "$APP" "$LLDB_BUILD" --native-build "$NATIVE_BUILD"
+```
+
+The moved signed worker passed the existing `_LLDBWorkerClient` handshake,
+parsed an owned signed arm64 file with a non-ASCII path once, and rejected a
+missing file, wrong architecture and wrong UUID. The test also exercised an
+exact-limit frame, oversized line followed by valid input, malformed JSON,
+unsupported requests, EOF and explicit shutdown. After killing an idle
+native worker, a fresh session parsed the fixture with the original App's
+Python binding and the unmodified module worker. The session switch is
+explicit; it never retries a failed command.
+
+### Consumer handoff
+
+- **Hades II** (`transport_client.py`, `lldb_worker.py`): this slice covers
+  `hello`, `transport.prewarm`, and only the unattached cases of
+  `transport.alive`, `transport.detach`, and `transport.close`. It advertises
+  only prewarm. Do not select it for live sessions: the client currently
+  checks only `protocolVersion`, and a successful speculative worker is
+  adopted for attachment. LLDB's module cache belongs to that process.
+  Starting a second worker for attach would discard the prewarm benefit.
+- The remaining Hades II calls are `transport.attach`,
+  `transport.bootstrap_mailbox`, `transport.set_tainted`, `transport.execute`,
+  `transport.acknowledge_result`, and `time_warp.{configure,current_speed,set_speed,reset}`.
+  An initial lost attach can be retried only on an explicit later connection.
+  Lost bootstrap, execute, set-speed or reset replies can mean unknown
+  outcomes. The client quarantines unconfirmed release; a cleared PID alone
+  is insufficient while cleanup or OS resume is pending.
+- **Hades** (`client.py`, `direct_mailbox.py`, `time_warp_worker.py`):
+  there is no prewarm or hello. The temporary worker handles
+  `bootstrap_mailbox(pid, executable, socketPath)` and returns
+  `{"bootstrapped":true}`. The legacy worker also handles `connect`, `status`,
+  `disconnect`, `acknowledge_result`, both `time_warp.{current_speed,set_speed}`
+  and all `schema.MUTATING_COMMANDS`. Keep that command vocabulary, durable
+  intent, exact acknowledgement sequence/method/ID and speed reset on
+  disconnect or EOF in the adapter. Even a status call can mutate state.
+- **Shared destination**: keep the #1365 Swift backend as the Host's only
+  peer. The adapter owns the process-lifetime journal and #1368 endpoint.
+  Establish the supported running image and exact process start independently
+  of file prewarm. Require debugger release before installing a direct slot;
+  keep normal operations on the mailbox. A fresh worker cannot clear an
+  unknown receipt on a surviving process.
+
+### Provisioning decision before distribution
+
+The fixture SDK is not a release artifact. On the tested macOS 27.0.1 Mac,
+`vtool -show-build` reported minimum OS 27.2 for LLVM and Clang, 27.0 for
+LLDB, zstd, z3 and xz, versus 26.0 in the tested App manifest. Successful
+local execution does not establish the lower deployment target.
+
+Build the payload once per SDK revision, outside normal PR jobs. Pin the
+source archives and hashes for every dependency, the two patch digests,
+compiler/SDK, architecture, CMake options and deployment target from
+`app.json`. Build the dependency closure at that target, including LLVM
+and Clang. Pair the generated headers with the matching signed runtime
+images, licenses and a file-hash inventory. Keep this payload separate from
+the Python-enabled debugger until the last binding consumer migrates.
+
+Use one archive digest and staging path for local builds, CI and Release.
+Verify the digest before extraction, compare each image's minimum OS,
+architecture and identity, and run the moved signed archive probe against
+the exact staged libraries. A build explicitly requesting that payload
+should report a missing or mismatched archive before packaging. No workflow,
+product default or deployment target changes in this slice.

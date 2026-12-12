@@ -58,7 +58,7 @@ def check_rejections(root, worker, library):
             raise AssertionError(f"preflight accepted {path}")
 
 
-def prepare(root, build, python, native_build):
+def prepare(root, build, python, native_build, *, worker_source=HERE / "worker.cpp", extra_flags=()):
     source = python / runtime.APP_DIR
     runtime.validate(source)
     name, (_, original) = next((n, spec) for n, spec in runtime.LIBRARIES.items() if n.startswith("liblldb."))
@@ -103,8 +103,9 @@ def prepare(root, build, python, native_build):
         "-I",
         Path(sdk) / "include",
         f'-DPINNED_LLDB_VERSION="{version}"',
-        HERE / "worker.cpp",
+        worker_source,
         library,
+        *extra_flags,
         "-Wl,-rpath,@executable_path/../lib",
         "-o",
         binary,
