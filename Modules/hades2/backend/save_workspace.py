@@ -1742,15 +1742,23 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             return grouped
 
         solo = {}
+        gift_owners = {}
         for intent in intents:
+            if intent["id"].startswith("gift:"):
+                # Only the combined delta is range-checked. An individual gift
+                # can underflow on its own, so record the last contributor by resource.
+                gift_owners["linked:giftTotal:" + intent["path"][-1]] = intent["id"]
+                continue
             solo[intent["id"]] = {row["id"]: row for row in self._linked_change_rows((intent,))}
 
         for effect in effects:
+            if effect["id"] in gift_owners:
+                grouped[gift_owners[effect["id"]]].append(effect)
+                continue
             contributors = [
-                intent["id"]
-                for intent in intents
-                if effect["id"] in solo[intent["id"]]
-                and self._same_linked_effect(effect, solo[intent["id"]][effect["id"]])
+                entry_id
+                for entry_id, rows in solo.items()
+                if effect["id"] in rows and self._same_linked_effect(effect, rows[effect["id"]])
             ]
             # A combination-only effect has no single originating action.
             # Attribute it to the last staged action that completed the current
