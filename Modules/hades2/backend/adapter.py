@@ -959,10 +959,19 @@ class Hades2Adapter(GameAdapter):
         speed_target = float(self.preferences.get('gameSpeed', desired_feature_defaults()['gameSpeed']))
         self._observe_game_speed()
         speed_confirmed = self._time_warp_speed is not None and abs(self._time_warp_speed - speed_target) <= 1e-6
-        if self.runtime.allows_process_time_warp():
-            if force_full or not speed_confirmed:
+        if self.runtime.allows_process_time_warp() and (force_full or not speed_confirmed):
+            try:
                 self._apply_game_speed(speed_target)
-            speed_confirmed = abs(self._time_warp_speed - speed_target) <= 1e-6
+            except TransportError as error:
+                # No clock bindings is a confirmed refusal of this feature, not
+                # a failure of the resident session. _call_time_warp has already
+                # checked the target lifetime and projected the localized error.
+                if error.code != 'time_warp_unsupported' or self.runtime.transport_tainted:
+                    raise
+                self.recovery.guard(self.runtime.pid, 'replay_preferences')
+                speed_confirmed = False
+            else:
+                speed_confirmed = abs(self._time_warp_speed - speed_target) <= 1e-6
 
         observed = observed_state
         # The Hades reconciler selects executable actions by each resident

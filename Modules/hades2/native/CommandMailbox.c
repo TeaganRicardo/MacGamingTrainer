@@ -11,7 +11,7 @@
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST))
 #if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <dlfcn.h>
-#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <libkern/OSCacheControl.h>
 #include "ProcessTimeWarpIdentity.h"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
@@ -421,6 +421,17 @@ static int bindTimeWarpExports(void *handle) {
     return 0;
 }
 
+/* Resolve only the executable header verified by this mailbox lease. A
+ * preloaded library can precede it in dyld or even share its basename. */
+static const char *timeWarpExecutablePath(uintptr_t base) {
+    Dl_info executable;
+    if (base == 0 || !dladdr((const void *)base, &executable) || executable.dli_fbase != (const void *)base
+        || ((const struct mach_header *)executable.dli_fbase)->filetype != MH_EXECUTE
+        || executable.dli_fname == NULL || executable.dli_fname[0] != '/' || strchr(executable.dli_fname, '\n') != NULL)
+        return NULL;
+    return executable.dli_fname;
+}
+
 static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
                                        uint32_t payload_len, uint32_t *u32_out, double *f64_out,
                                        char *output, size_t capacity) {
@@ -485,13 +496,11 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
         return failure(output, capacity, INSTALL_FAILURE, "Time Warp ABI mismatch");
     }
 
-    const char *image_path = _dyld_get_image_name(0);
+    const char *image_path = timeWarpExecutablePath(image_base);
     if (image_path == NULL)
         return failure(output, capacity, INSTALL_FAILURE, "Cannot identify the Hades II executable");
-    const char *separator = strrchr(image_path, '/');
-    const char *image_name = separator != NULL ? separator + 1 : image_path;
-    size_t name_length = strlen(image_name);
-    int state = tw_ctrl.install_state(image_name, name_length);
+    size_t path_length = strlen(image_path);
+    int state = tw_ctrl.install_state(image_path, path_length);
     if (state == -4) {
         *u32_out = TW_RES_INSTALL_ERR;
         *f64_out = (double)state;
@@ -515,7 +524,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
         return 0;
     }
     double target_speed = subop == MGT_H2_TW_RESET ? 1.0 : request.speed;
-    int rc = state == 0 ? tw_ctrl.install(image_name, name_length, target_speed)
+    int rc = state == 0 ? tw_ctrl.install(image_path, path_length, target_speed)
                         : tw_ctrl.set_speed(target_speed);
     if (rc != 0) {
         *u32_out = state == 0 || rc == -7 ? TW_RES_INSTALL_ERR : TW_RES_SET_FAILED;

@@ -40,6 +40,7 @@ from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 _UPDATE_RVA = 0x320428
 _LUA_RVA = 0x602B648
+_EXECUTABLE_HEADER_RVA = 0x38  # Immediately after the synthetic LC_UUID.
 
 _LUA_STUBS = [
     ("gettop", 0x14248, "080840f9091040f9290140f9080109cb"),
@@ -62,24 +63,58 @@ def _c_bytes(hex_text: str) -> str:
     return ", ".join(f"0x{b:02x}" for b in raw)
 
 
+_OBSERVER = """
+#include <time.h>
+
+double observer_seconds(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -1.0;
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+"""
+
+
 _HOST_TEMPLATE = """
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/machine.h>
+#include <mach-o/ldsyms.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
+extern double observer_seconds(void);
+
+static double game_seconds(void) {{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -1.0;
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}}
+
+static void sample_clocks(void) {{
+    /* The helper does not rebind clock_gettime_nsec_np. Use simultaneous
+     * deltas instead of assuming the scheduler slept for exactly 50ms. */
+    uint64_t real_start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    double game_start = game_seconds(), observer_start = observer_seconds();
+    usleep(50000);
+    double game = game_seconds() - game_start, observer = observer_seconds() - observer_start;
+    double elapsed = (clock_gettime_nsec_np(CLOCK_MONOTONIC) - real_start) * 1e-9;
+    fprintf(stdout, "%.6f %.6f\\n", game / elapsed, observer / elapsed);
+    fflush(stdout);
+}}
+
 static void write_hex_bytes(uint8_t *dest, const uint8_t *src, size_t n) {{
     memcpy(dest, src, n);
 }}
 
 int main(int argc, char **argv) {{
-    if (argc < 4) return 2;
+    if (argc != 5) return 2;
+    if ((dlsym(RTLD_DEFAULT, "MGTFixturePreload") != NULL) != (argv[4][0] == '1')) return 3;
     const char *query_path = argv[1];
     const char *mailbox_path = argv[2];
     const char *sock_path = argv[3];
@@ -96,6 +131,9 @@ int main(int argc, char **argv) {{
     memcpy((void *)base, header, sizeof(header));
     memcpy((void *)(base + sizeof(header)), uuid_cmd, sizeof(uuid_cmd));
     memcpy((void *)(base + sizeof(header) + sizeof(uuid_cmd)), game_uuid, sizeof(game_uuid));
+
+    uintptr_t executable_header = (uintptr_t)&_mh_execute_header;
+    memcpy((void *)(base + 0x{header_rva:x}), &executable_header, sizeof(executable_header));
 
     {stub_writes}
     int unused_lua_state = 0;
@@ -132,9 +170,13 @@ int main(int argc, char **argv) {{
     void (*update_fn)(void) = (void (*)(void))(base + 0x{update_rva:x});
     fprintf(stdout, "READY\\n");
     fflush(stdout);
+    struct pollfd input = {{ .fd = STDIN_FILENO, .events = POLLIN }};
     for (;;) {{
-        struct timespec ts;
-        if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 8;
+        if (poll(&input, 1, 0) > 0 && (input.revents & POLLIN)) {{
+            char trigger;
+            if (read(STDIN_FILENO, &trigger, 1) != 1) return 8;
+            sample_clocks();
+        }}
         update_fn();
         usleep(1000);
     }}
@@ -183,15 +225,18 @@ def build_standins(tmp):
     native = fixture_module / "native"
     shutil.copytree(module / "native", native)
 
-    # The target has the verified executable stubs but no Lua runtime. Skip
-    # only its Lua registry call. The production hook, lease adoption and
-    # native control handler are all exercised without publishing Lua commands.
+    # The synthetic image has the verified stubs but no Lua runtime. Skip
+    # its registry call and supply the actual linked executable header to
+    # the production resolver instead of the anonymous stub allocation.
     consumer = native / "CommandMailbox.c"
     source = consumer.read_text(encoding="utf-8")
     installer = source.index("static int mgtMailboxRendezvousInstallSlot(")
     bind = source.index("result = bindGeneration(&candidate);", installer)
     assert bind < source.index('#include "MailboxRendezvous.h"', installer)
     source = source[:bind] + source[bind:].replace("result = bindGeneration(&candidate);", "result = 0;", 1)
+    resolver = "timeWarpExecutablePath(image_base)"
+    assert source.count(resolver) == 1
+    source = source.replace(resolver, f"timeWarpExecutablePath(*(uintptr_t *)(image_base + {_EXECUTABLE_HEADER_RVA}))")
     consumer.write_text(source, encoding="utf-8")
 
     helper = resources / "Backend/core/native/libMGTTimeWarp.dylib"
@@ -224,6 +269,7 @@ def build_standins(tmp):
     target_source.write_text(
         _HOST_TEMPLATE.format(
             game_uuid_c=_c_bytes(game_uuid.hex()),
+            header_rva=_EXECUTABLE_HEADER_RVA,
             stub_writes=stub_writes,
             update_prefix_c=_c_bytes("eb2bb86de923016dfc6f02a9fa6703a9"),
             update_rva=_UPDATE_RVA,
@@ -231,16 +277,28 @@ def build_standins(tmp):
         ),
         encoding="utf-8",
     )
-    subprocess.run([*compile_args, str(target_source), "-o", str(target)], check=True, timeout=15)
-    return target, native, helper, partial_native, partial_helper, game_uuid
+    preload = tmp / "no_clocks.dylib"
+    # A basename-only allowlist would also warp the unrelated observer.
+    observer = tmp / "observer" / target.name
+    observer.parent.mkdir()
+    for image, body in ((preload, "int MGTFixturePreload(void) { return 1; }"), (observer, _OBSERVER)):
+        subprocess.run([*compile_args, "-dynamiclib", "-x", "c", "-", "-o", str(image)],
+                       input=body, text=True, check=True, timeout=15)
+    subprocess.run([*compile_args, str(target_source), str(observer), "-o", str(target)], check=True, timeout=15)
+    return target, native, helper, partial_native, partial_helper, game_uuid, preload
 
 
 @contextmanager
-def standin(target, native, socket_path, game_uuid):
+def standin(target, native, socket_path, game_uuid, preload=None):
     mailbox_path = native / "libMGTCommandMailbox.dylib"
     query = native / "libMGTNativeEffectQuery.dylib"
+    env = dict(os.environ)
+    env.pop("DYLD_INSERT_LIBRARIES", None)
+    if preload is not None:
+        env["DYLD_INSERT_LIBRARIES"] = str(preload)
     with subprocess.Popen(
-        [str(target), str(query), str(mailbox_path), str(socket_path)], stdout=subprocess.PIPE
+        [str(target), str(query), str(mailbox_path), str(socket_path), "1" if preload else "0"],
+        env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     ) as proc:
         try:
             line = read_fixture_line(proc.stdout, deadline=time.monotonic() + 5, description="Hades II native stand-in")
@@ -253,7 +311,7 @@ def standin(target, native, socket_path, game_uuid):
             )
             ping = client.ping()
             assert ping is not None and ping.ready and not ping.tainted, ping
-            yield client, mailbox_path
+            yield client, mailbox_path, proc
         finally:
             proc.terminate()
             try:
@@ -312,7 +370,16 @@ print(reply.status)
     assert int(child.stdout) == MGT_RDV_UNAUTHORIZED, child.stdout
 
 
-def check_installed_helper(client, mailbox_path, helper_path, helper_uuid):
+def check_clocks(proc, expected):
+    proc.stdin.write(b"?")
+    proc.stdin.flush()
+    line = read_fixture_line(proc.stdout, deadline=time.monotonic() + 3, description="Time Warp clock rates")
+    game, observer = map(float, line.split())
+    assert math.isclose(game, expected, rel_tol=0.15), (expected, game, observer)
+    assert math.isclose(observer, 1.0, rel_tol=0.15), (expected, game, observer)
+
+
+def check_installed_helper(client, mailbox_path, helper_path, helper_uuid, proc):
     assert control(client, (1, 2), helper_uuid, _SET, 2.5).status == MGT_RDV_UNAUTHORIZED
     lease = Hades2CommandMailbox(mailbox_path, client.target_pid, alive=lambda: True)
     token = (lease.generation_hi, lease.generation_lo)
@@ -339,8 +406,10 @@ def check_installed_helper(client, mailbox_path, helper_path, helper_uuid):
         wrong_image = control(client, token, wrong_uuid, _SET, 2.5)
         assert wrong_image.status != MGT_RDV_OK and wrong_image.u32_value == _LOAD_FAILED, wrong_image
         assert speed_controller.current_speed() == 1.0
+        check_clocks(proc, 1.0)
 
         assert speed_controller.set_speed(2.5) == 2.5
+        check_clocks(proc, 2.5)
         wrong_loaded = control(client, token, wrong_uuid, _RESET)
         assert wrong_loaded.status != MGT_RDV_OK and wrong_loaded.u32_value == _LOAD_FAILED, wrong_loaded
         observed = control(client, token, helper_uuid, _CURRENT)
@@ -353,6 +422,8 @@ def check_installed_helper(client, mailbox_path, helper_path, helper_uuid):
             samples_ms.append((time.perf_counter() - started) * 1000)
             assert applied.status == MGT_RDV_OK and applied.f64_value == speed, applied
         assert speed_controller.reset() == 1.0
+        check_clocks(proc, 1.0)
+        assert not client.ping().tainted
     finally:
         lease.close()
     assert control(client, token, helper_uuid, _SET, 2.5).status == MGT_RDV_UNAUTHORIZED
@@ -395,19 +466,21 @@ def exercise():
         tempfile.TemporaryDirectory(prefix="mgt-h2-rdv-", dir="/tmp") as socket_dir,
     ):
         tmp, socket_dir = Path(workspace), Path(socket_dir)
-        target, native, helper, partial_native, partial_helper, game_uuid = build_standins(tmp)
+        target, native, helper, partial_native, partial_helper, game_uuid, preload = build_standins(tmp)
         original_uuid = slice_uuid_bytes(helper, architecture="arm64")
         partial_uuid = slice_uuid_bytes(partial_helper, architecture="arm64")
         assert original_uuid != partial_uuid
-        with standin(target, native, socket_dir / "regular.sock", game_uuid) as (client, mailbox):
-            samples = check_installed_helper(client, mailbox, helper, original_uuid)
+        samples = []
+        for name, inserted in (("regular.sock", None), ("preloaded.sock", preload)):
+            with standin(target, native, socket_dir / name, game_uuid, inserted) as (client, mailbox, proc):
+                samples.extend(check_installed_helper(client, mailbox, helper, original_uuid, proc))
         # Replace the signed file with a fresh inode. Even a client that
         # presents the replacement's UUID cannot authorize this helper.
         replacement = Path(shutil.copy2(partial_helper, helper.with_suffix(".replacement")))
         replacement.replace(helper)
-        with standin(target, native, socket_dir / "substituted.sock", game_uuid) as (client, mailbox):
+        with standin(target, native, socket_dir / "substituted.sock", game_uuid) as (client, mailbox, _):
             check_substituted_helper(client, mailbox, original_uuid, partial_uuid)
-        with standin(target, partial_native, socket_dir / "partial.sock", game_uuid) as (client, mailbox):
+        with standin(target, partial_native, socket_dir / "partial.sock", game_uuid) as (client, mailbox, _):
             check_partial_install(client, mailbox, partial_uuid)
         print(
             f"hades2 stand-in native speed set n={len(samples)} median={statistics.median(samples):.3f}ms "

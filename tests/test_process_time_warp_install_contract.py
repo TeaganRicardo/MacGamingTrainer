@@ -181,6 +181,7 @@ static _Atomic uint64_t ticks = 1000;
 static struct mach_header headers[2];
 static const char *image_paths[2] = {"/fixture/TargetA", "/fixture/TargetB"};
 static int original_marker;
+static const struct mach_header *without_clocks;
 static mgt_image_callback registered_callback;
 
 kern_return_t mach_timebase_info(mach_timebase_info_data_t *info) {
@@ -213,7 +214,7 @@ void _dyld_register_func_for_add_image(mgt_image_callback callback) {
     callback(&headers[1], 0);
 }
 int rebind_symbols_image(void *header, intptr_t slide, struct rebinding bindings[], size_t count) {
-    (void)header;
+    if (header == without_clocks) return 0;
     (void)slide;
     atomic_fetch_add_explicit(&selected_rebinds, 1, memory_order_relaxed);
     for (size_t i = 0; i < count; ++i) {
@@ -302,6 +303,46 @@ with tempfile.TemporaryDirectory(prefix="mgt-time-warp-install-") as td:
         str(retry_path), "-lm", "-o", str(retry_binary),
     ], check=True)
     subprocess.run([str(retry_binary)], check=True, timeout=10)
+
+    # Another image shares the executable's name and has working clocks.
+    # It must neither mask an unsupported executable nor be rebound later.
+    path_harness = retry_harness[:retry_harness.index('int main(void)')] + r'''
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "legacy") == 0) {
+        const char *names = "TargetB\nTargetA";
+        if (MGTTimeWarpInstall(names, strlen(names), 1.5) != 0 || selected_rebinds != 2
+                || MGTTimeWarpInstallState(names, strlen(names)) != MGT_INSTALL_INSTALLED
+                || MGTTimeWarpInstallState(image_paths[0], strlen(image_paths[0])) != -4) return 53;
+        return 0;
+    }
+
+    image_paths[0] = "/overlay/TargetA";
+    image_paths[1] = "/game/TargetA";
+    const char *target = image_paths[1];
+    without_clocks = &headers[1];
+    if (MGTTimeWarpInstall(target, strlen(target), 2.5) != -3 || MGTTimeWarpHookMask() != 0
+            || MGTTimeWarpGetSpeed() != 1.0 || selected_rebinds != 0) return 50;
+
+    without_clocks = NULL;
+    if (MGTTimeWarpInstall(target, strlen(target), 2.5) != 0 || selected_rebinds != 1
+            || MGTTimeWarpGetSpeed() != 2.5 || MGTTimeWarpHookMask() == 0) return 51;
+    registered_callback(&headers[0], 0);
+    if (selected_rebinds != 1 || MGTTimeWarpInstallState(target, strlen(target)) != MGT_INSTALL_INSTALLED
+            || MGTTimeWarpInstallState("TargetA", 7) != -4
+            || MGTTimeWarpInstall("TargetA", 7, 1.0) != -4 || MGTTimeWarpGetSpeed() != 2.5) return 52;
+    return 0;
+}
+'''
+    path_source = temp / 'path_filter.c'
+    path_binary = temp / 'path_filter'
+    path_source.write_text(path_harness)
+    subprocess.run([
+        'cc', '-std=c11', '-D_DEFAULT_SOURCE', '-pthread', '-Wall', '-Wextra', '-Werror',
+        '-I', str(temp / 'stubs'), '-I', str(NATIVE), '-I', str(NATIVE / 'vendor/fishhook'),
+        str(path_source), '-lm', '-o', str(path_binary),
+    ], check=True)
+    subprocess.run([str(path_binary)], check=True, timeout=10)
+    subprocess.run([str(path_binary), "legacy"], check=True, timeout=10)
 
     # A resolved original pointer is not evidence that fishhook wrote a slot.
     # This driver reports image traversal success but supplies no binding receipt.

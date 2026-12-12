@@ -179,19 +179,22 @@ static CFTimeInterval warped_ca_current_media_time(void) {
 }
 
 static const char *image_basename(const char *path) {
-    if (path == NULL) return "";
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;
 }
 
 static bool selected_image_name(const char *path) {
-    const char *name = image_basename(path);
+    if (path == NULL) return false;
+    const char *basename = image_basename(path);
     const char *cursor = image_filter.names;
     const char *limit = image_filter.names + image_filter.length;
     while (cursor < limit) {
         const char *newline = memchr(cursor, '\n', (size_t)(limit - cursor));
         const char *end = newline ? newline : limit;
         size_t length = (size_t)(end - cursor);
+        /* Absolute entries select a single dyld path. Existing callers
+         * passing a list of bare names retain basename matching. */
+        const char *name = *cursor == '/' ? path : basename;
         if (length == strlen(name) && memcmp(cursor, name, length) == 0) return true;
         cursor = newline ? newline + 1 : limit;
     }
