@@ -40,7 +40,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
-    EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
+    EQUIPMENT_SLOTS, SET_AMMO, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, REPLACEABLE_SLOTS, REPLACE_EQUIPMENT, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
@@ -1220,7 +1220,7 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return scene
 
-    def equipment_record(self, item, token, weapons, amulet):
+    def equipment_record(self, item, token, ammo, amulet):
         record = self.literal("-")
         missing = self.emit("JNull", reg=item, offset=0)
         separator = self.literal(":")
@@ -1235,7 +1235,6 @@ class LiveUpdate:
         for next_value in values[1:]:
             value = self.call(20, self.call(20, value, separator), next_value)
         compatible = self.compatible_affixes(item, value, amulet)
-        ammo = observe_ammunition(self, weapons, item) if weapons is not None else self.literal("-")
         value = self.call(20, self.call(20, value, separator), ammo)
         self.emit("Mov", dst=record, src=self.call(20, self.call(20, value, separator), compatible))
         self.jump_to(missing, len(self.instructions))
@@ -1274,6 +1273,34 @@ class LiveUpdate:
         tier = self.register(3)
         self.emit("Add", dst=tier, a=count, b=self.constant(1))
         return tier
+
+    def set_scroll_count(self, hero, name, value):
+        # Base tiers are 1 + the corresponding inventory count. Mutate that
+        # source, not the derived (equipment-inclusive) tier on the hero.
+        inventory = self.get(hero, "inventory")
+        fragment = name == "scrollFragments"
+        kind = self.literal("QuarterUp" if fragment else SCROLL_ITEMS[name])
+        current = self.call(448, inventory, kind)
+        if not fragment:
+            self.emit("Incr", dst=current)
+        loop = self.emit("Label")
+        done = self.emit("JEq", a=current, b=value, offset=0)
+        remove = self.emit("JSGt", a=current, b=value, offset=0)
+        item = self.call(552, kind, self.none(552, 1))  # InventItem.fromItem
+        missing = self.emit("JNull", reg=item, offset=0)
+        self.call(422, inventory, item)  # Inventory.add
+        self.emit("Incr", dst=current)
+        self.jump_to(self.emit("JAlways", offset=0), loop)
+        self.jump_to(remove, len(self.instructions))
+        absent = self.emit("JFalse", cond=self.call(434, inventory, kind), offset=0)  # Inventory.removeOne
+        self.emit("Decr", dst=current)
+        self.jump_to(self.emit("JAlways", offset=0), loop)
+        for jump in (done, missing, absent):
+            self.jump_to(jump, len(self.instructions))
+        if fragment:
+            self.call(2172, hero)  # Hero.hudUpdateKeyStock
+        else:
+            self.call(1961, hero)  # Hero.computeTiers also recalculates max life.
 
     def enabled_heal_skill(self, hero):
         manager = self.get(hero, "mainSkillsManager")
@@ -1386,6 +1413,10 @@ class LiveUpdate:
             self.call(5327, hud, count, self.call(13796, heal))
             self.jump_to(no_hud, len(self.instructions))
             self.jump_to(disabled, len(self.instructions))
+        elif name in SCROLL_ITEMS or name == "scrollFragments":
+            self.set_scroll_count(hero, name, value)
+        elif name == "gameTimeS":
+            self.set(data, name, self.decimal(value))
         elif name == "stopGameTime":
             self.emit("SetField", obj=data, field=self.field(data, name)[0], src=self.boolean_from(value))
         elif name in self.feature_flags:
@@ -1634,6 +1665,12 @@ class LiveUpdate:
                 observed = self.as_string(self.get(owner, field.name))
             text = self.call(20, self.call(20, text, separator), observed)
         weapons = self.get(hero, "weaponsManager")
+        equipment = []
+        for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True):
+            ammo = observe_ammunition(
+                self, weapons, item, token, hud, operation, SET_AMMO[slot], expected_target, argument, outcome,
+            ) if slot in SET_AMMO else self.literal("-")
+            equipment.append(self.equipment_record(item, token, ammo, slot == "amulet"))
         observations = (
             spawned, self.as_string(spawned_level), outcome, detail,
             self.get(map_data, "id"), self.as_string(scene),
@@ -1641,8 +1678,7 @@ class LiveUpdate:
             self.as_string(self.get(hero, "assistMapRevealed")),
             self.owned_dlc(),
             self.join_identifiers(self.call(431, inventory), item_kind=True),
-            *(self.equipment_record(item, token, weapons if slot in ("weapon1", "weapon2") else None, slot == "amulet")
-              for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True)),
+            *equipment,
             self.observe_shop(game, hero, stage),
             collector,
             self.observe_wardrobe(hero, user, profile),

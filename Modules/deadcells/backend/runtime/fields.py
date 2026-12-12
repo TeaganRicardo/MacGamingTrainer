@@ -106,7 +106,7 @@ FIELDS = (
     *PROGRESSION_FIELDS,
     *RUNE_STATE,
     integer('world', 'blueprintDropChance', 100, -1),
-    integer('world', 'scrollFragments', 2_147_483_647),
+    integer('world', 'scrollFragments', 3),
     integer('world', 'activeBossCells', 5),
     RuntimeField('world', 'freeMovement', 'boolean'),
     RuntimeField('world', 'movementSpeed', 'number', 0.25, 3),
@@ -143,11 +143,8 @@ EDITABLE = {
     and field.name
     not in {
         'maxLife',
-        'gameTimeS',
         'noMalaise',
-        'scrollFragments',
         'activeBossCells',
-        *SCROLL_ITEMS,
     }
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
@@ -169,6 +166,7 @@ REFILL_FLASKS = 112
 REFRESH_SHOP = 113
 RESTOCK_SHOP = 140
 IMMUNE_MALAISE = 122
+SET_AMMO = {"weapon1": 171, "weapon2": 172}
 SET_GEAR_LEVEL = 123
 GEAR_LEVEL_MIN = 1
 GEAR_LEVEL_MAX = 50

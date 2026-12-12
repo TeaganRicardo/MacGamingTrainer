@@ -319,14 +319,14 @@ extension DeadCellsModel {
         case "cells": return liveValueUnavailableReason("cells")
         case "gold": return liveValueUnavailableReason("money")
         case "flasks": return liveValueUnavailableReason("healings")
-        case "brutality": return liveValue("brutalityTier") == nil ? liveValueUnavailableReason : nil
-        case "tactics": return liveValue("tacticTier") == nil ? liveValueUnavailableReason : nil
-        case "survival": return liveValue("survivalTier") == nil ? liveValueUnavailableReason : nil
+        case "brutality": return liveValueUnavailableReason("brutalityTier")
+        case "tactics": return liveValueUnavailableReason("tacticTier")
+        case "survival": return liveValueUnavailableReason("survivalTier")
         case "curse": return liveValueUnavailableReason("curseCounter")
         case "malaise": return liveValueUnavailableReason("heroInfection")
-        case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
+        case "levelTime": return liveValueUnavailableReason("gameTimeS")
         case "ammo":
-            return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
+            return liveReady && live?.ammunition?.isEmpty == false ? unavailableReason(.liveSet) : liveValueUnavailableReason
         case "gameSpeed", "infiniteHealth":
             return desiredUnavailableReason
         case "cellsMultiplier": return cellsMultiplierUnavailableReason
@@ -334,7 +334,8 @@ extension DeadCellsModel {
             return localMultiplierUnavailableReason(.movementSpeed)
         case "damageMultiplier":
             return localMultiplierUnavailableReason(.damageMultiplier)
-        case "areaKills", "scrollFragments", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
+        case "scrollFragments": return liveValueUnavailableReason(function.id)
+        case "areaKills", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":
             guard let runes = livePermanentRunes else { return liveValueUnavailableReason }

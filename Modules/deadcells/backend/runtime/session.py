@@ -64,6 +64,7 @@ from .fields import (
     RESET_MUTATIONS,
     REVEAL_MAP,
     SESSION_PLACEHOLDER,
+    SET_AMMO,
     SET_GEAR_LEVEL,
     SET_GEAR_QUALITY,
     SPAWN_ENEMY,
@@ -210,7 +211,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
         token, identifier, gear_level, active, inactive, ammo, *compatibility = raw.split(":")
         if ammo != "-":
             current, capacity = map(int, ammo.split(","))
-            ammunition[slot] = {"current": current, "capacity": capacity}
+            ammunition[slot] = {"current": current, "capacity": capacity, "token": int(token)}
         loadout.append(
             {
                 "slot": slot,
@@ -374,6 +375,21 @@ class DeadCellsLiveSession:
         expected = argument / DECIMAL_SCALE if decimal else value
         result = self._request(index, argument)
         return _confirm_value(result, identifier, expected, before, decimal=decimal)
+
+    def set_ammunition(self, run_id, slot, token, value):
+        observed = self.require_observed_run(run_id)
+        magazine = observed["ammunition"].get(slot)
+        if not magazine or type(token) is not int or magazine["token"] != token:
+            raise _error("stale_item", "staleItem")
+        if type(value) is not int or not 0 <= value <= magazine["capacity"]:
+            raise ValueError("Ammunition exceeds the current magazine.")
+        state, _ = self._attempt(SET_AMMO[slot], value, b"", token)
+        actual = state["ammunition"].get(slot)
+        if not actual or actual["token"] != token:
+            raise LiveTargetChanged(state, "stale_item", "staleItem")
+        if actual["current"] != value:
+            raise LiveTargetChanged(state, "blocked", "actionUnavailable")
+        return state
 
     def apply_preferences(self, fields):
         self._require_ready()

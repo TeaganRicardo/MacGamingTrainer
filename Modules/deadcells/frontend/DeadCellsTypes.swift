@@ -34,6 +34,7 @@ enum DeadCellsRequest {
     case diagnostics
     case liveLaunch, liveState, liveReadOnlyState, liveDisable, liveResetAll
     case liveSet(field: String, value: Any)
+    case liveAmmo(runID: Int, slot: String, token: Int, value: Int)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
     case liveAddScroll(runID: Int)
@@ -71,7 +72,7 @@ enum DeadCellsRequest {
         case .liveLaunch: .liveLaunch
         case .liveState, .liveReadOnlyState: .liveState
         case .liveDisable, .liveResetAll: .liveDisable
-        case .liveSet: .liveSet
+        case .liveSet, .liveAmmo: .liveSet
         case .liveEncounter: .liveEncounter
         case .workshopCatalog: .workshopCatalog
         case .liveAddScroll: .liveAddScroll
@@ -121,6 +122,8 @@ enum DeadCellsRequest {
             return ["name": name]
         case .exportWorkshop(let source, let destination, let changes):
             return ["source": source.path, "destination": destination.path, "changes": changes]
+        case .liveAmmo(let runID, let slot, let token, let value):
+            return ["field": "ammo", "runId": runID, "slot": slot, "token": token, "value": value]
         case .liveSet(let field, let value):
             return ["field": field, "value": value]
         case .liveEncounter(let action, let runID, let sceneID, let exitID):

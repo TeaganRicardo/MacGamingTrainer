@@ -13,22 +13,24 @@ struct DeadCellsValuesSection: View {
             case .cells, .curseCounter: 0 ... 99_999
             case .money: 0 ... 99_999_999
             case .healings: 0 ... 99
-            case .brutalityTier, .tacticTier, .survivalTier: nil
+            case .brutalityTier, .tacticTier, .survivalTier: 1 ... 75
             case .heroInfection: 0 ... 500
-            case .maxLife, .gameTimeS, .areaKills, .scrollFragments, .activeBossCells: nil
+            case .gameTimeS: 0 ... 604_800
+            case .scrollFragments: 0 ... 3
+            case .maxLife, .areaKills, .activeBossCells: nil
             }
         }
 
         func parse(_ raw: String) -> Double? {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let bounds, let value = Double(text), bounds.contains(value),
-                  self == .heroInfection || Int(exactly: value) != nil else { return nil }
+                  self == .heroInfection || self == .gameTimeS || Int(exactly: value) != nil else { return nil }
             return value
         }
     }
 
     private enum Field: Hashable {
-        case live(LiveField), ammo(String), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
+        case live(LiveField), ammo(String, Int?), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
     }
 
     @Bindable var model: DeadCellsModel
@@ -174,13 +176,29 @@ struct DeadCellsValuesSection: View {
 
     private func ammoCard(_ slot: String, titleKey: String) -> some View {
         let ammo = model.liveReady ? model.live?.ammunition?[slot] : nil
-        return TrainerCounterMetricCard(
+        let key = Field.ammo(slot, ammo?.token)
+        let generation = model.editGeneration
+        let reason = ammo == nil ? model.liveValueUnavailableReason : model.unavailableReason(.liveSet)
+        return TrainerStatMetricCard(
             title: text(titleKey), icon: DeadCellsWorkbench.ammo.icon, tint: theme.metricTint(.reach),
-            text: .constant(ammo?.display ?? ""), focus: $focusedField, focusValue: .ammo(titleKey),
-            detail: nil, editable: false, observed: ammo != nil
+            text: $drafts.binding(key, default: ammo.map { String($0.current) } ?? ""),
+            focus: $focusedField, focusValue: key,
+            suffix: ammo.map { "/ \($0.capacity)" } ?? "",
+            locked: false, supported: true, available: ammo != nil,
+            editable: reason == nil || keepingDraft(key), lockEnabled: false, observed: ammo != nil, onLock: {},
+            onCommit: { input in
+                let current = model.live?.ammunition?[slot].map { String($0.current) } ?? ""
+                guard input.changed, generation == model.editGeneration, let ammo else { return current }
+                guard let value = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      (0...ammo.capacity).contains(value) else {
+                    return input.rejected(message: text("deadcells.error.invalidValue"), restoring: current)
+                }
+                model.setLiveAmmo(value, slot: slot, token: ammo.token)
+                return current
+            }
         )
-        .environment(\.trainerUnavailableFieldHelp,
-                     ammo == nil ? localization.string(model.liveValueUnavailableReason) : nil)
+        .id(key)
+        .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
     }
 
     private var enemyCellDropsCard: some View {
@@ -244,6 +262,10 @@ struct DeadCellsValuesSection: View {
 
     private var observedDrafts: [Field: String] {
         var observed = Dictionary(uniqueKeysWithValues: LiveField.allCases.map { (Field.live($0), observedText($0)) })
+        for slot in ["weapon1", "weapon2"] {
+            let ammo = model.liveReady ? model.live?.ammunition?[slot] : nil
+            observed[.ammo(slot, ammo?.token)] = ammo.map { String($0.current) } ?? ""
+        }
         for field in DeadCellsLocalMultiplier.allCases {
             observed[.multiplier(field)] = model.gameSpeedText(model.localMultiplier(field))
         }

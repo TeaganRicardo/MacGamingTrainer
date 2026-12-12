@@ -41,8 +41,12 @@ for line in sys.stdin:
         while not (folder / "reply").exists() and time.monotonic() < deadline:
             time.sleep(0.005)
         assert (folder / "reply").exists(), "Host never released the Gold reply"
-        row = next(row for row in state["rows"] if row["id"] == params["field"])
-        if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
+        if params["field"] == "ammo":
+            magazine = state["ammunition"][params["slot"]]
+            assert params["runId"] == state["runId"] and params["token"] == magazine["token"]
+            magazine["current"] = params["value"]
+        elif params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
+            row = next(row for row in state["rows"] if row["id"] == params["field"])
             row["value"] = params["value"]
     if request["command"] == "live_encounter":
         with (folder / "exit-requests.jsonl").open("a") as sink:
@@ -165,13 +169,13 @@ check(field(maximumLabel)?.isEditable != true, "maximum health is editable")
 check(model.liveValue("heroInfection") == nil && field(malaiseLabel)?.isEnabled == false
         && field(malaiseLabel)?.stringValue == "",
       "absent Malaise rendered as an available numeric value")
-wait("live run counters did not render as observed, read-only values") {
-    field(fragmentsLabel)?.stringValue == "3" && field(fragmentsLabel)?.isEnabled == false
+wait("fragments must be editable while active difficulty is observed only") {
+    field(fragmentsLabel)?.stringValue == "3" && field(fragmentsLabel)?.isEnabled == true
         && field(bossCellsLabel)?.stringValue == "2" && field(bossCellsLabel)?.isEnabled == false
 }
-wait("main weapon ammunition did not render as separate read-only magazines") {
-    field(primaryAmmo)?.stringValue == "0 / 6" && field(primaryAmmo)?.isEnabled == false
-        && field(secondaryAmmo)?.stringValue == "3 / 4" && field(secondaryAmmo)?.isEnabled == false
+wait("main weapon ammunition did not render as separate editable magazines") {
+    field(primaryAmmo)?.stringValue == "0" && field(primaryAmmo)?.isEnabled == true
+        && field(secondaryAmmo)?.stringValue == "3" && field(secondaryAmmo)?.isEnabled == true
 }
 check(model.workbenchUnavailableReason(DeadCellsWorkbench.ammo) == nil,
       "search still treats the observed ammunition as unavailable")
@@ -226,12 +230,25 @@ for (name, percent) in [("equipmentDropChance", 80), ("extraFoodDropChance", 25)
     finish()
     wait("Unacknowledged loot request for " + name) { !model.busy && model.dropChance(name) == percent }
 }
-let writeCountAfterDrops = writes().count
-check(writeCountAfterDrops == 5, "Expected a single request per loot field")
+check(writes().count == 5, "Expected a single request per loot field")
 window.contentView = host
 model.numericControlsExpanded = true
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
 
+for (label, requested) in [(localization.string("deadcells.stat.brutality"), "12"),
+                           (localization.string("deadcells.stat.tactics"), "3"),
+                           (localization.string("deadcells.stat.survival"), "5"),
+                           (fragmentsLabel, "2"), (localization.string("deadcells.metric.levelTime"), "9.5"),
+                           (primaryAmmo, "4"), (secondaryAmmo, "0")] {
+    let previous = writes().count
+    guard let editor = field(label), editor.isEditable && editor.isEnabled else { fatalError("disabled: " + label) }
+    type(requested, into: editor)
+    finish()
+    wait("missing observed edit for " + label) {
+        !model.busy && writes().count == previous + 1 && field(label)?.stringValue == requested
+    }
+}
+let writeCountAfterDrops = writes().count
 let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
 func checkMutations(_ available: Bool) {
     let results = mutationSearch.search("", localization)
@@ -288,7 +305,7 @@ checkMutations(false)
 wait("a new run inherited the old Gold draft") {
     field(goldLabel)?.stringValue == "88" && field(goldLabel)?.currentEditor() == nil
         && field(fragmentsLabel)?.stringValue == "0" && field(bossCellsLabel)?.stringValue == "0"
-        && field(primaryAmmo)?.stringValue == "2 / 6" && field(secondaryAmmo)?.stringValue == ""
+        && field(primaryAmmo)?.stringValue == "2" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
 check(writes().count == writeCountAfterDrops, "changing runs dispatched the abandoned Gold draft")
@@ -549,14 +566,15 @@ def main() -> None:
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
         rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5,
+                "brutalityTier": 11, "tacticTier": 2, "survivalTier": 3,
                 "blueprintDropChance": 20, "equipmentDropChance": -1, "extraFoodDropChance": 0, "extraGemDropChance": 95}
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,
                 "activeMutations": [{"id": "owned", "title": "Owned"}],
                 "mutationChoices": [{"id": "owned", "title": "Owned"}, {"id": "new", "title": "New"}],
-                "ammunition": {"weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4}}
-                if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6}},
+                "ammunition": {"weapon1": {"current": 0, "capacity": 6, "token": 4}, "weapon2": {"current": 3, "capacity": 4, "token": 5}}
+                if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6, "token": 9}},
                 "rows": [{"id": field, "value": value} for field, value in (rows | {
                     "money": money, "scrollFragments": 3 if run_id == 12 else 0,
                     "activeBossCells": 2 if run_id == 12 else 0,

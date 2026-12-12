@@ -328,13 +328,19 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func setLiveValue(_ field: String, value: Double) {
-        guard value.isFinite, !["brutalityTier", "tacticTier", "survivalTier"].contains(field),
-              liveValueUnavailableReason(field) == nil else { return }
+        guard value.isFinite, liveValueUnavailableReason(field) == nil else { return }
         if let integer = Int(exactly: value) {
             setLive(field, value: integer, operation: "host.refreshStatus")
         } else {
             setLive(field, value: value, operation: "host.refreshStatus")
         }
+    }
+
+    func setLiveAmmo(_ value: Int, slot: String, token: Int) {
+        guard liveReady, unavailableReason(.liveSet) == nil, let runID = live?.runId,
+              let ammo = live?.ammunition?[slot], ammo.token == token,
+              (0...ammo.capacity).contains(value), ammo.current != value else { return }
+        send(.liveAmmo(runID: runID, slot: slot, token: token, value: value), operation: DeadCellsWorkbench.ammo.titleKey)
     }
 
     private func setLive(

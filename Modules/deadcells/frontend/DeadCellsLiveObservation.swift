@@ -81,8 +81,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     struct Ammunition: Decodable, Equatable {
         let current: Int
         let capacity: Int
-
-        var display: String { "\(current) / \(capacity)" }
+        let token: Int
     }
 
     struct WardrobeWitness: Decodable, Hashable {

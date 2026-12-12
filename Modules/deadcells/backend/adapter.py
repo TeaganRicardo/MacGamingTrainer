@@ -243,9 +243,11 @@ class DeadCellsAdapter(GameAdapter):
             if not params and not self.live.uncertain and self.preferences_pending and state['phase'] == 'ready':
                 state = self.live.apply_preferences({field: self.desired[key] for key, field in DESIRED_FIELDS.items()})
                 self.preferences_pending = False
-        elif command == 'live_set' and params.keys() == {'field', 'value'}:
-            if params['field'] in ('brutalityTier', 'tacticTier', 'survivalTier'):
+        elif command == 'live_set' and params.keys() == {'field', 'value', 'runId', 'slot', 'token'}:
+            if params['field'] != 'ammo' or params['slot'] not in ('weapon1', 'weapon2'):
                 raise _invalid_value()
+            state = self.live.set_ammunition(params['runId'], params['slot'], params['token'], params['value'])
+        elif command == 'live_set' and params.keys() == {'field', 'value'}:
             if params['field'] == 'noMalaise':
                 state = self.live.set_immune_malaise(params['value'])
             else:

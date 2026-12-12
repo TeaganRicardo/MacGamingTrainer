@@ -30,7 +30,7 @@ from games.deadcells.runtime.fields import (  # noqa: E402
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, CELL_DROP_BONUS_SHIFT, DROP_CHANCES, LOOT_CHANCES,
-    MAKE_LEGENDARY,
+    MAKE_LEGENDARY, SET_AMMO,
 )
 
 
@@ -67,6 +67,7 @@ class GameFixture:
         self.apply_money = False
         self.money_limit = 99_999_999
         self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
+        self.timer = 7.0
         self.scroll_open = False
         self.can_open_scroll = True
         self.flasks = 1
@@ -163,6 +164,23 @@ class GameFixture:
                                 self.collector_purchased = True
                                 self.collector_invested = 0
                             outcome, detail = "ok", identifier
+                    for stat in self.tiers:
+                        if operation == EDITABLE[stat][0]:
+                            self.tiers[stat] = value
+                    if operation == EDITABLE["scrollFragments"][0]:
+                        self.run_counters["scrollFragments"] = value
+                    if operation == EDITABLE["gameTimeS"][0]:
+                        self.timer = value / 100
+                    if operation in SET_AMMO.values():
+                        slot = list(SET_AMMO.values()).index(operation)
+                        fields = self.equipment[slot].split(":")
+                        outcome = "stale_item"
+                        if int(fields[0]) == target:
+                            capacity = int(fields[5].split(",")[1])
+                            if 0 <= value <= capacity:
+                                fields[5] = f"{value},{capacity}"
+                                self.equipment[slot] = ":".join(fields)
+                                outcome = "ok"
                     if operation == EDITABLE["money"][0] and self.apply_money:
                         self.money = min(value, self.money_limit)
                     if operation == APPLY_PREFERENCES:
@@ -347,6 +365,7 @@ class GameFixture:
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else
+                    str(self.timer) if field.name == "gameTimeS" else
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.progression[field.name]) if field.name in self.progression else
                     str(self.run_counters[field.name]) if field.name in self.run_counters else
@@ -501,7 +520,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             opened = session.add_scroll()
             self.assertEqual(
                 {row["id"]: (row["value"], row["editable"]) for row in opened["rows"] if row["id"] in SCROLL_ITEMS},
-                dict.fromkeys(SCROLL_ITEMS, (1, False)),
+                dict.fromkeys(SCROLL_ITEMS, (1, True)),
             )
             self.assertTrue(game.scroll_open)
 
@@ -1732,11 +1751,11 @@ class DeadCellsLiveTests(unittest.TestCase):
 
             initial = session.state()
             assert initial["ammunition"] == {
-                "weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 2, "capacity": 27},
+                "weapon1": {"current": 0, "capacity": 6, "token": 2}, "weapon2": {"current": 2, "capacity": 27, "token": 3},
             }
             game.equipment[1] = "3:BulletBlade:4:-:-:0,27"
             fired = session.state()
-            assert fired["ammunition"]["weapon2"] == {"current": 0, "capacity": 27}
+            assert fired["ammunition"]["weapon2"] == {"current": 0, "capacity": 27, "token": 3}
             assert fired["loadout"] == initial["loadout"]
             game.equipment[0] = "4:QuickSword:5:-:-:-"
             game.run_id += 1
@@ -1744,7 +1763,26 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert session.state()["ammunition"] == {}
             assert game.operations == [(0, 0)] * 3
 
-    def test_run_counters_report_stock_fragments_and_active_difficulty_read_only(self):
+    def test_main_slot_ammo_edit_is_bound_to_the_displayed_magazine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+            game.equipment.update({0: "2:MagicBow:5:-:-:0,6", 1: "3:BulletBlade:4:-:-:2,27"})
+            session.state()
+            edited = session.set_ammunition(12, "weapon1", 2, 5)
+            assert edited["ammunition"]["weapon1"]["current"] == 5
+            assert edited["ammunition"]["weapon2"]["current"] == 2
+            with self.assertRaises(ValueError):
+                session.set_ammunition(12, "weapon2", 3, 28)
+            game.equipment[1] = "4:MagicBow:6:-:-:2,6"
+            with self.assertRaises(live.LiveTargetChanged) as swapped:
+                session.set_ammunition(12, "weapon2", 3, 5)
+            assert swapped.exception.state["ammunition"]["weapon2"] == {"token": 4, "current": 2, "capacity": 6}
+            assert game.operations == [(0, 0), (SET_AMMO["weapon1"], 5), (SET_AMMO["weapon2"], 5)]
+
+    def test_run_values_edit_tiers_time_and_fragments_but_not_active_difficulty(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
@@ -1756,19 +1794,24 @@ class DeadCellsLiveTests(unittest.TestCase):
                 return {name: (rows[name]["value"], rows[name]["editable"]) for name in
                         ("scrollFragments", "activeBossCells", "bossStemCells")}
 
-            assert counters() == {"scrollFragments": (3, False), "activeBossCells": (2, False),
+            assert counters() == {"scrollFragments": (3, True), "activeBossCells": (2, False),
                                   "bossStemCells": (4, False)}
 
             game.run_counters["scrollFragments"] = 0  # Native fourth pickup consumes the fragment inventory.
-            assert counters()["scrollFragments"] == (0, False)
+            assert counters()["scrollFragments"] == (0, True)
             game.run_id += 1
             game.run_counters["activeBossCells"] = 0
-            assert counters() == {"scrollFragments": (0, False), "activeBossCells": (0, False),
+            assert counters() == {"scrollFragments": (0, True), "activeBossCells": (0, False),
                                   "bossStemCells": (4, False)}
-            for field in game.run_counters:
+            for name, value in (("activeBossCells", 1), ("scrollFragments", 4), ("tacticTier", 0)):
                 with self.assertRaises(ValueError):
-                    session.change(field, 1)
+                    session.change(name, value)
             assert game.operations == [(0, 0)] * 3
+            for name, value in (("scrollFragments", 3), ("gameTimeS", 1.25), ("brutalityTier", 14),
+                                ("tacticTier", 7), ("survivalTier", 3), ("brutalityTier", 2)):
+                reply = session.change(name, value)
+                assert next(row["value"] for row in reply["rows"] if row["id"] == name) == value
+            assert game.tiers == {"brutalityTier": 2, "tacticTier": 7, "survivalTier": 3}
 
     def test_one_hit_flag_has_readback_and_disable_all(self):
         with tempfile.TemporaryDirectory() as directory:
