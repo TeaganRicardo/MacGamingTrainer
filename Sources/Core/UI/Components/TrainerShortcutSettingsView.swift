@@ -6,11 +6,11 @@ import SwiftUI
 package struct TrainerShortcutSettingsEntry: Identifiable {
     package let id: String
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let chordText: String
     let isEditable: Bool
 
-    package init(id: String, title: String, icon: String, chordText: String, isEditable: Bool) {
+    package init(id: String, title: String, icon: TrainerSemanticIcon, chordText: String, isEditable: Bool) {
         self.id = id
         self.title = title
         self.icon = icon
@@ -82,7 +82,7 @@ package struct TrainerShortcutSettingsView: View {
                 LazyVStack(alignment: .leading, spacing: theme.sheetSpacing) {
                     ForEach(entries) { entry in
                         HStack {
-                            Label(entry.title, systemImage: entry.icon)
+                            Label(entry.title, trainerIcon: entry.icon)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             if entry.isEditable {

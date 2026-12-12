@@ -64,7 +64,7 @@ struct DeadCellsGameModule: TrainerGameModule {
                     id: "deadcells.search.workshop",
                     title: localization.string("deadcells.workshop.title"),
                     detail: localization.string(management.titleKey),
-                    icon: TrainerSemanticIcon.Section.settings,
+                    icon: .workshop,
                     sectionID: management.id, isAvailable: managementUnavailableKey == nil,
                     canNavigate: true,
                     unavailableReason: managementUnavailableKey.map { localization.string($0) },
@@ -159,7 +159,7 @@ struct DeadCellsGameModule: TrainerGameModule {
             additionalMaintenance: [.init(
                 id: "workshop",
                 title: localization.string("deadcells.workshop.title"),
-                icon: TrainerSemanticIcon.Section.settings,
+                icon: .workshop,
                 enabled: canStartBackendAction
             ) {
                 toolWindows.open("deadcells-workshop", localization.string("deadcells.workshop.title")) {

@@ -4,7 +4,7 @@ package struct TrainerTimeWarpRow: View {
     @Environment(\.trainerTheme) private var theme
 
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let helpText: String
     @Binding var input: String
     @Binding var sliderValue: Double
@@ -32,7 +32,7 @@ package struct TrainerTimeWarpRow: View {
 
     package init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         helpText: String,
         input: Binding<String>,
         sliderValue: Binding<Double>,

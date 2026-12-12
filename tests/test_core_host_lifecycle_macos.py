@@ -220,7 +220,7 @@ enum LifecycleStubModule: TrainerGameModule {
             TrainerWorkbenchSectionItem(
                 id: "extra",
                 titleKey: "lifecycleFixture.hello",
-                icon: "star"
+                icon: .spark
             )
         ]
     }
@@ -406,6 +406,24 @@ struct Runner {
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         check(localization.localized("host.shortcutSettings") != "host.shortcutSettings",
               "Host.strings table did not load beside test executable")
+
+        // Exercise the actual template image, including menu/compact sizing.
+        for role in TrainerSemanticIcon.allCases {
+            for scale in [1.0, 2.0] {
+                let renderer = ImageRenderer(content: TrainerGlyph(role).foregroundStyle(.black))
+                renderer.scale = scale
+                guard let image = renderer.cgImage else { fail("missing glyph: \(role)") }
+                var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+                pixels.withUnsafeMutableBytes { data in
+                    let context = CGContext(data: data.baseAddress, width: image.width, height: image.height,
+                                            bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                }
+                check(pixels.contains { $0 > 0 }, "empty glyph: \(role) at \(scale)x")
+            }
+        }
 
         func makeContext<Module: TrainerGameModule>(
             _ module: Module.Type,
@@ -1005,7 +1023,7 @@ struct Runner {
                     }
                 }
                 func makeCustom(_ id: String) -> TrainerManagementAction {
-                    TrainerManagementAction(id: id, title: id, icon: "gearshape") { fired.append(id) }
+                    TrainerManagementAction(id: id, title: id, icon: .settings) { fired.append(id) }
                 }
                 for (kind, key) in expectedKeys {
                     let action = makeCommon(kind)
@@ -1132,8 +1150,8 @@ struct Runner {
                 let firstTitle = language == .en ? "Toggle God Mode" : "开启无敌"
                 let secondTitle = language == .en ? "Disable All Effects" : "关闭全部效果"
                 let entries = [
-                    TrainerShortcutSettingsEntry(id: "first", title: firstTitle, icon: "shield", chordText: "⌃⌥1", isEditable: true),
-                    TrainerShortcutSettingsEntry(id: "second", title: secondTitle, icon: "xmark", chordText: "⌃⌥⌫", isEditable: false),
+                    TrainerShortcutSettingsEntry(id: "first", title: firstTitle, icon: .shield, chordText: "⌃⌥1", isEditable: true),
+                    TrainerShortcutSettingsEntry(id: "second", title: secondTitle, icon: .close, chordText: "⌃⌥⌫", isEditable: false),
                 ]
                 var assignedCalls: [(String, String)] = []
                 var resetCalls = 0
@@ -1270,7 +1288,7 @@ struct Runner {
                     }
                     let manyEntries = (0..<30).map { index in
                         TrainerShortcutSettingsEntry(
-                            id: "entry.\(index)", title: "Action \(index)", icon: "star",
+                            id: "entry.\(index)", title: "Action \(index)", icon: .spark,
                             chordText: "⌃⌥\(index)", isEditable: true
                         )
                     }

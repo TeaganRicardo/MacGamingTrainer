@@ -65,6 +65,12 @@ if liveReason == model.liveValueUnavailableReason.key { fail("the module string 
 guard let search = DeadCellsGameModule.workbenchSearch(model: model) else { fail("search is missing") }
 let results = search.search("", localization)
 verifyCheatCatalog(searchIDs: results.map(\.id))
+guard DeadCellsCheats.refreshShop.icon != DeadCellsCheats.restockShop.icon,
+      DeadCellsCheats.infiniteFlasks.icon != DeadCellsCheats.refillFlasks.icon,
+      DeadCellsCheats.infiniteAmmo.icon == DeadCellsWorkbench.ammo.icon,
+      DeadCellsShortcutAction.restockShop.icon == DeadCellsCheats.restockShop.icon else {
+    fail("workbench and shortcut glyphs must preserve the action or shared resource")
+}
 guard let workshop = results.first(where: { $0.id == "deadcells.search.workshop" }),
       workshop.isAvailable == model.hostActionsEnabled, workshop.canNavigate,
       workshop.sectionID == DeadCellsWorkbenchSection.management.id,
@@ -86,6 +92,7 @@ let offlineIDs = Set(DeadCellsCheats.catalog.definitions.filter {
 for function in DeadCellsWorkbench.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
     guard matches.count == 1, let result = matches.first else { fail("\(function.id) needs one search result") }
+    if result.icon != function.icon { fail("search icon mismatch for \(function.id)") }
     if result.isAvailable != offlineIDs.contains(function.id) || !result.canNavigate
         || (!result.isAvailable && result.unavailableReason?.isEmpty != false)
         || result.sectionID != function.section.id {

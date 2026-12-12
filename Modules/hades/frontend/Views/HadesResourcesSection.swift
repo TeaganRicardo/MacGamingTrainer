@@ -87,7 +87,7 @@ struct HadesResourcesSection: View {
             let selectedLocked = observedLocks[selectedResource] != nil
             TrainerResourceEditor(
                 title: text("hades.resources"),
-                icon: TrainerSemanticIcon.Concept.item,
+                icon: HadesResourceIcon.icon(for: selectedResource),
                 search: $resourceSearch,
                 selection: $selectedResource,
                 amount: draft(.resource(selectedResource)),

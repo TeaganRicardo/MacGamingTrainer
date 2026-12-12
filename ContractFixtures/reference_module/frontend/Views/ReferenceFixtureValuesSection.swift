@@ -23,7 +23,7 @@ struct ReferenceFixtureValuesSection: View {
             TrainerMetricGrid {
                 TrainerCounterMetricCard(
                     title: localization.string("referenceFixture.metric.gold"),
-                    icon: TrainerSemanticIcon.Concept.currency, tint: theme.accent,
+                    icon: ReferenceFixtureCheats.goldIcon, tint: theme.accent,
                     text: $metricDrafts.binding(.gold, default: observed),
                     focus: $focusedMetric, focusValue: .gold, detail: nil,
                     onCommit: { input in

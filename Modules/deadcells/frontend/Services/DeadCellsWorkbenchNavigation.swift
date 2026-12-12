@@ -16,14 +16,14 @@ enum DeadCellsWorkbenchSection: String, CaseIterable {
     var id: String { "\(DeadCellsGameModule.descriptor.id)-workbench-\(rawValue)" }
     var titleKey: String { "deadcells.section.\(rawValue)" }
 
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch self {
         case .values: TrainerSemanticIcon.Section.metrics
         case .common: TrainerSemanticIcon.Section.general
         case .runActions: TrainerSemanticIcon.Section.navigation
         case .mutations: TrainerSemanticIcon.Section.effects
         case .equipment: TrainerSemanticIcon.Section.inventory
-        case .progression: DeadCellsIcon.progression
+        case .progression: .unlock
         case .management: TrainerSemanticIcon.Section.settings
         }
     }

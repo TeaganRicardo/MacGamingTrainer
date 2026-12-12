@@ -37,9 +37,9 @@ enum DeadCellsShortcutAction: String, CaseIterable {
         }
     }
 
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch self {
-        case .decreaseGameSpeed, .increaseGameSpeed: TrainerSemanticIcon.Concept.timeScale
+        case .decreaseGameSpeed, .increaseGameSpeed: DeadCellsCheats.gameSpeed.icon
         case .disableAll: TrainerSemanticIcon.Tool.disableAll
         default: DeadCellsCheats.catalog.definition(id: rawValue)!.icon
         }

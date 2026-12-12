@@ -176,7 +176,6 @@ package struct TrainerSaveEditorSource: Decodable, Equatable {
 package struct TrainerSaveEditorDomain: Decodable, Identifiable, Equatable, Hashable {
     package let id: String
     package let title: String
-    package let icon: String?
 }
 
 package struct TrainerSaveEditorChoice: Decodable, Equatable {
@@ -372,14 +371,15 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package static func makeWindow(
         session: TrainerBackendSession,
         snapshotID: String? = nil,
-        titleKey: String = "host.saveEditor.title"
+        titleKey: String = "host.saveEditor.title",
+        domainIcons: [String: TrainerSemanticIcon] = [:]
     ) -> TrainerToolWindowContent {
         let model = TrainerSaveEditorModel(
             session: session,
             snapshotID: snapshotID
         )
         return TrainerToolWindowContent(canClose: { !model.busy }, onClose: model.close) {
-            TrainerSaveEditorView(model: model, titleKey: titleKey)
+            TrainerSaveEditorView(model: model, titleKey: titleKey, domainIcons: domainIcons)
         }
     }
 

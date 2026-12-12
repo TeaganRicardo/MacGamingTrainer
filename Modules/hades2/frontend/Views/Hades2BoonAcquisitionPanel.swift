@@ -20,7 +20,7 @@ struct Hades2BoonAcquisitionPanel: View {
         let review = model.acquisitionReviewAction
         return TrainerAcquisitionPanel(
             title: text("hades2.spawn.exactBoons"),
-            icon: Hades2WorkbenchIcon.exactBoons,
+            icon: ShortcutAction.acquireExactBoon.icon,
             search: $model.exactBoonSearch,
             searchPlaceholder: text("hades2.spawn.search"),
             clearLabel: localization.localized("host.search.clear")

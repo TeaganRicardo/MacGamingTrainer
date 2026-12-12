@@ -99,7 +99,7 @@ struct TrainerDualPickerActionLayout: Layout {
 package struct TrainerDualPickerActionRow<FirstPicker: View, SecondPicker: View, Shortcut: View, Action: View>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color
     let emphasized: Bool
     let helpText: String
@@ -108,7 +108,7 @@ package struct TrainerDualPickerActionRow<FirstPicker: View, SecondPicker: View,
     let shortcut: Shortcut
     let action: Action
 
-    package init(title: String, icon: String, tint: Color, emphasized: Bool,
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, emphasized: Bool,
          helpText: String = "",
          @ViewBuilder firstPicker: () -> FirstPicker,
          @ViewBuilder secondPicker: () -> SecondPicker,

@@ -38,7 +38,7 @@ package struct TrainerCheatDefinition: Identifiable, Equatable, Hashable, Sendab
     package let kind: TrainerCheatKind
     package let label: TrainerCheatLabel
     package let help: TrainerCheatLabel?
-    package let icon: String
+    package let icon: TrainerSemanticIcon
     package let action: TrainerCheatActionSpec
     package let shortcutID: String?
     package let aliases: [String]
@@ -48,7 +48,7 @@ package struct TrainerCheatDefinition: Identifiable, Equatable, Hashable, Sendab
         kind: TrainerCheatKind,
         label: TrainerCheatLabel,
         help: TrainerCheatLabel? = nil,
-        icon: String,
+        icon: TrainerSemanticIcon,
         action: TrainerCheatActionSpec,
         shortcutID: String? = nil,
         aliases: [String] = []

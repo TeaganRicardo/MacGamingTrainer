@@ -3,7 +3,7 @@ import SwiftUI
 package struct TrainerVitalMetricCard<Field: Hashable>: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color
     @Binding var current: String
     @Binding var maximum: String
@@ -21,7 +21,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let maximumObserved: Bool?
     let onLock: () -> Void
 
-    package init(title: String, icon: String, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: @escaping () -> Void) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -71,7 +71,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
 
 package struct TrainerAmountMetricCard<Field: Hashable>: View {
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color
     @Binding var text: String
     let focus: Binding<Field?>
@@ -86,7 +86,7 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
 
     package init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         tint: Color,
         text: Binding<String>,
         focus: Binding<Field?>,
@@ -129,7 +129,7 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
 
 package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color
     @Binding var text: String
     let focus: Binding<Field?>
@@ -139,7 +139,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let editable: Bool
     let observed: Bool?
 
-    package init(title: String, icon: String, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool, observed: Bool? = nil) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool, observed: Bool? = nil) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -173,7 +173,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
 package struct TrainerStatMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color?
     @Binding var text: String
     let focus: Binding<Field?>
@@ -188,7 +188,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let onLock: () -> Void
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: String, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -233,7 +233,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color?
     @Binding var text: String
     let focus: Binding<Field?>
@@ -242,7 +242,7 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let editable: Bool
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    init(title: String, icon: String, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint

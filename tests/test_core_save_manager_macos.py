@@ -1272,7 +1272,7 @@ private struct HostUnsupportedSaveModule: TrainerGameModule {
         toolWindows: TrainerToolWindowActions
     ) -> TrainerManagementCatalog? {
         TrainerManagementCatalog(saveManagement: TrainerManagementAction(
-            id: "module-save", title: "Module bypass", icon: "",
+            id: "module-save", title: "Module bypass", icon: .controls,
             action: { HostSaveProbeBridge.moduleSaveActionCalls += 1 }
         ))
     }
@@ -1299,7 +1299,7 @@ private struct HostSupportedSaveModule: TrainerGameModule {
     ) -> TrainerManagementCatalog? {
         guard HostSaveProbeBridge.supplySaveOverride else { return nil }
         return TrainerManagementCatalog(saveManagement: TrainerManagementAction(
-            id: "module-save", title: "Module bypass", icon: "",
+            id: "module-save", title: "Module bypass", icon: .controls,
             action: { HostSaveProbeBridge.moduleSaveActionCalls += 1 }
         ))
     }

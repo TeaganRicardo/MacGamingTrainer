@@ -6,7 +6,7 @@ import SwiftUI
 package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     @Binding var search: String
     let searchPlaceholder: String
     let clearLabel: String
@@ -15,7 +15,7 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
 
     package init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         search: Binding<String>,
         searchPlaceholder: String,
         clearLabel: String,

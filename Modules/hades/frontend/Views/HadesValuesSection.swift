@@ -32,7 +32,7 @@ struct HadesValuesSection: View {
             VStack(spacing: 0) {
                 TrainerMetricGrid {
                     TrainerVitalMetricCard(
-                        title: text("hades.health"), icon: TrainerSemanticIcon.Concept.vitality, tint: .pink,
+                        title: text("hades.health"), icon: HadesCheatCatalog.definition(id: "health")!.icon, tint: .pink,
                         current: draft(.value(.health)), maximum: draft(.value(.maxHealth)),
                         focus: $focusedField, currentField: .value(.health),
                         onCurrentCommit: model.workbenchCompletion(.value(.health), localization: localization),
@@ -42,7 +42,7 @@ struct HadesValuesSection: View {
                         onLock: { model.lockHealth(!model.healthLocked) }
                     )
                     TrainerAmountMetricCard(
-                        title: text("hades.money"), icon: TrainerSemanticIcon.Concept.currency, tint: .yellow,
+                        title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
                         locked: observesHero && model.moneyLocked, editable: model.canMutate,
                         lockEnabled: !model.isEnabled(.infiniteMoney),
@@ -50,7 +50,7 @@ struct HadesValuesSection: View {
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
                     TrainerAmountMetricCard(
-                        title: text("hades.rerolls"), icon: TrainerSemanticIcon.Concept.randomize, tint: theme.accent,
+                        title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
                         locked: observesHero && model.rerollsLocked, editable: model.canMutate,
                         lockEnabled: !model.isEnabled(.infiniteRerolls),
@@ -59,7 +59,7 @@ struct HadesValuesSection: View {
                     )
                     // God Gauge has no fixed lock: Full God Gauge covers it.
                     TrainerCounterMetricCard(
-                        title: text("hades.godGauge"), icon: HadesWorkbenchIcon.godGauge, tint: theme.accent,
+                        title: text("hades.godGauge"), icon: HadesCheatCatalog.definition(id: "godGauge")!.icon, tint: theme.accent,
                         text: draft(.value(.godGauge)), focus: $focusedField, focusValue: .value(.godGauge),
                         detail: nil, onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization), editable: model.canMutate
                     )

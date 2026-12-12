@@ -66,7 +66,7 @@ package struct TrainerHostSidebarSections: View {
                     if section.separatedFromPrevious { Divider().padding(.vertical, 2) }
                     let button = TrainerSectionButton(
                         title: localization.string(section.titleKey),
-                        systemImage: section.icon,
+                        icon: section.icon,
                         selected: selectedSection == section.id
                             || (selectedSection == nil && section.id == sections.first?.id)
                     ) {

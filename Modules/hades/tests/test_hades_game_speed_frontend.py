@@ -55,9 +55,7 @@ with tempfile.TemporaryDirectory(prefix='hades-speed-swift-') as temp:
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout.strip())
 
-# Hades I drives the shared slider through its own model and keeps the decode, search placement, and localized titles.
-nav = (ROOT / 'Modules/hades/frontend/HadesWorkbenchNavigation.swift').read_text()
-assert '(.common, ["hades.gameSpeed"])' in nav
+# Search placement is exercised through the actual workbench in test_hades_workbench_availability.
 hades_titles = {
     language: json.loads((ROOT / f'Modules/hades/frontend/Presentation/Localization/hades.{language}.json').read_text())['entries']['hades.gameSpeed']
     for language in ('zh-CN', 'en')

@@ -168,7 +168,7 @@ struct CoreCheatDefinitionHarness {
                 id: "alpha",
                 kind: .toggle,
                 label: .key("host.alpha"),
-                icon: "bolt.fill",
+                icon: .bolt,
                 action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value"),
                 shortcutID: "alpha",
                 aliases: ["oldAlpha"]
@@ -182,7 +182,7 @@ struct CoreCheatDefinitionHarness {
                 id: "",
                 kind: .toggle,
                 label: .key(""),
-                icon: "bolt.fill",
+                icon: .bolt,
                 action: TrainerCheatActionSpec(command: " "),
                 shortcutID: "",
                 aliases: ["dupAlias", "dupAlias", "collision", "oldRetired"]
@@ -191,7 +191,7 @@ struct CoreCheatDefinitionHarness {
                 id: "collision",
                 kind: .value,
                 label: .key("host.value"),
-                icon: "bolt.fill",
+                icon: .bolt,
                 action: TrainerCheatActionSpec(command: "set_value"),
                 shortcutID: "sameShortcut",
                 aliases: ["sharedAlias"]
@@ -200,7 +200,7 @@ struct CoreCheatDefinitionHarness {
                 id: "collision",
                 kind: .lock,
                 label: .key(" "),
-                icon: "bolt.fill",
+                icon: .bolt,
                 action: TrainerCheatActionSpec(command: "lock_vital"),
                 shortcutID: "sameShortcut",
                 aliases: ["sharedAlias"]

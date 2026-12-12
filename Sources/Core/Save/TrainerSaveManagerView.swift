@@ -22,12 +22,12 @@ struct TrainerSaveManagerView: View {
     var body: some View {
         TrainerSheetScaffold(title: localization.localized("host.saveManagement"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 780) {
             if model.busy { TrainerLoadingIndicator() }
-            Button { model.reveal() } label: { Label(localization.localized("host.save.openFolder"), systemImage: TrainerSemanticIcon.Tool.saveFolder) }
+            Button { model.reveal() } label: { Label(localization.localized("host.save.openFolder"), trainerIcon: TrainerSemanticIcon.Tool.saveFolder) }
                 .disabled(model.busy)
-            Button { model.refresh() } label: { Label(localization.localized("host.refresh"), systemImage: TrainerSemanticIcon.Concept.refresh) }
+            Button { model.refresh() } label: { Label(localization.localized("host.refresh"), trainerIcon: .refresh) }
                 .disabled(model.busy)
             Button { showRetention = true } label: {
-                Label(localization.localized("host.save.retention.title"), systemImage: TrainerSemanticIcon.Tool.retention)
+                Label(localization.localized("host.save.retention.title"), trainerIcon: TrainerSemanticIcon.Tool.retention)
             }
             .disabled(model.busy || model.retention == nil)
             TrainerPrimaryActionButton(
@@ -40,7 +40,7 @@ struct TrainerSaveManagerView: View {
             if let pending = model.pendingRestore {
                 TrainerInlineNotice(color: pending.indeterminate ? theme.warning : theme.deferred) {
                     HStack(spacing: theme.compactControlSpacing) {
-                        Image(systemName: TrainerSemanticIcon.Tool.saveHistory)
+                        TrainerGlyph(TrainerSemanticIcon.Tool.saveHistory)
                         Text(pendingRestoreText(pending))
                             .font(.caption)
                             .foregroundStyle(pending.indeterminate ? theme.warning : theme.deferred)
@@ -60,7 +60,7 @@ struct TrainerSaveManagerView: View {
             if !model.recoveryPaths.isEmpty {
                 TrainerInlineNotice(color: theme.warning) {
                     HStack(alignment: .top, spacing: theme.compactControlSpacing) {
-                        Image(systemName: TrainerSemanticIcon.Feedback.warning)
+                        TrainerGlyph(.warning)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(localization.localized("host.save.recoveryCopiesWarning"))
                                 .font(.caption)
@@ -80,7 +80,7 @@ struct TrainerSaveManagerView: View {
             ForEach(model.unconfirmedWrites) { write in
                 TrainerInlineNotice(color: theme.warning) {
                     HStack(alignment: .top, spacing: theme.compactControlSpacing) {
-                        Image(systemName: TrainerSemanticIcon.Feedback.warning)
+                        TrainerGlyph(.warning)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(localization.localized(write.operation)).font(.caption.bold())
                             Text(localization.localized("host.save.error.writeUnconfirmed"))
@@ -96,12 +96,12 @@ struct TrainerSaveManagerView: View {
             }
 
             if !model.error.isEmpty {
-                TrainerMessageBanner(text: localization.presentation(model.error, arguments: model.errorArguments), icon: TrainerSemanticIcon.Feedback.warning, color: theme.warning)
+                TrainerMessageBanner(text: localization.presentation(model.error, arguments: model.errorArguments), icon: .warning, color: theme.warning)
             } else if !model.notice.isEmpty {
-                TrainerMessageBanner(text: localization.presentation(model.notice, arguments: model.noticeArguments), icon: TrainerSemanticIcon.Feedback.success, color: theme.success)
+                TrainerMessageBanner(text: localization.presentation(model.notice, arguments: model.noticeArguments), icon: .success, color: theme.success)
             }
             if !model.observationWarning.isEmpty {
-                TrainerMessageBanner(text: localization.localized(model.observationWarning), icon: TrainerSemanticIcon.Feedback.warning, color: theme.warning)
+                TrainerMessageBanner(text: localization.localized(model.observationWarning), icon: .warning, color: theme.warning)
             }
 
             if let usage = model.storageUsage {
@@ -118,10 +118,10 @@ struct TrainerSaveManagerView: View {
             }
             if let retention = model.retention {
                 if retention.overBudget {
-                    TrainerMessageBanner(text: localization.localized("host.save.retention.overBudget"), icon: TrainerSemanticIcon.Feedback.storageWarning, color: theme.warning)
+                    TrainerMessageBanner(text: localization.localized("host.save.retention.overBudget"), icon: .warning, color: theme.warning)
                 }
                 if !retention.warning.isEmpty {
-                    TrainerMessageBanner(text: localization.localized("host.save.retention.warning." + retention.warning), icon: TrainerSemanticIcon.Feedback.warning, color: theme.warning)
+                    TrainerMessageBanner(text: localization.localized("host.save.retention.warning." + retention.warning), icon: .warning, color: theme.warning)
                 }
             }
 
@@ -211,7 +211,7 @@ struct TrainerSaveManagerView: View {
                 deleteIDs = deletable
                 confirmDelete = true
             } label: {
-                Label(localization.localized("host.deleteSelected"), systemImage: TrainerSemanticIcon.Action.remove)
+                Label(localization.localized("host.deleteSelected"), trainerIcon: .trash)
             }
             .disabled(model.busy || deletable.isEmpty)
         }
@@ -303,7 +303,7 @@ struct TrainerSaveManagerView: View {
                                 managedBackupEditor(snapshot)
                             }
                         } label: {
-                            Label(localization.localized("host.save.edit"), systemImage: TrainerSemanticIcon.Action.edit)
+                            Label(localization.localized("host.save.edit"), trainerIcon: .edit)
                         }
                         .disabled(!snapshot.valid)
                     }
@@ -311,25 +311,25 @@ struct TrainerSaveManagerView: View {
                         Button {
                             model.protect(id: snapshot.id, protected: !snapshot.protected)
                         } label: {
-                            Label(localization.localized(snapshot.protected ? "host.save.allowAutomaticCleanup" : "host.save.keepBackup"), systemImage: snapshot.protected ? TrainerSemanticIcon.Action.unprotect : TrainerSemanticIcon.Action.protect)
+                            Label(localization.localized(snapshot.protected ? "host.save.allowAutomaticCleanup" : "host.save.keepBackup"), trainerIcon: snapshot.protected ? .unlock : .lock)
                         }
                     }
                     Button {
                         beginRename(snapshot)
                     } label: {
-                        Label(localization.localized("host.rename"), systemImage: TrainerSemanticIcon.Action.rename)
+                        Label(localization.localized("host.rename"), trainerIcon: .edit)
                     }
                     Button {
                         model.reveal(id: snapshot.id)
                     } label: {
-                        Label(localization.localized("host.showInFinder"), systemImage: TrainerSemanticIcon.Tool.saveFolder)
+                        Label(localization.localized("host.showInFinder"), trainerIcon: TrainerSemanticIcon.Tool.saveFolder)
                     }
                     Divider()
                     Button(role: .destructive) {
                         deleteIDs = [snapshot.id]
                         confirmDelete = true
                     } label: {
-                        Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
+                        Label(localization.localized("host.delete"), trainerIcon: .trash)
                     }
                     .disabled(model.pendingRestoreSnapshotIDs.contains(snapshot.id))
                 }
@@ -409,10 +409,10 @@ private struct TrainerSaveRestoreConfirmationView: View {
 
     var body: some View {
         let restoreHelp = localization.localized("host.save.restoreExplanation")
-        TrainerSheetScaffold(title: localization.localized("host.save.restoreTitle"), icon: TrainerSemanticIcon.Action.restore, width: 460) {
+        TrainerSheetScaffold(title: localization.localized("host.save.restoreTitle"), icon: .undo, width: 460) {
             EmptyView()
         } content: {
-            TrainerSection(title: localization.localized("host.save.restoreOptions"), icon: TrainerSemanticIcon.Action.restore) {
+            TrainerSection(title: localization.localized("host.save.restoreOptions"), icon: .undo) {
                 VStack(spacing: 1) {
                     TrainerRow {
                         Text(snapshot.displayName(for: localization.language.rawValue))

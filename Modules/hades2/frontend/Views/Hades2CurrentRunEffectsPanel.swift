@@ -218,7 +218,7 @@ struct Hades2CurrentRunEffectsPanel: View {
             HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
                 TrainerIconLabel(
                     title: text("hades2.traits.manager"),
-                    icon: TrainerSemanticIcon.Concept.controls,
+                    icon: .controls,
                     tint: model.canMutateTraits ? theme.accent : theme.inactive,
                     emphasized: model.canMutateTraits
                 )

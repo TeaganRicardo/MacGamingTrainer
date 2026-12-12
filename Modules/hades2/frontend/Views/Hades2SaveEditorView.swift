@@ -322,7 +322,7 @@ struct Hades2SaveEditorView: View {
             Button {
                 model.query(offset: model.offset)
             } label: {
-                Image(systemName: TrainerSemanticIcon.Concept.refresh)
+                TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
             .disabled(!model.documentCurrent || model.busy)
@@ -755,7 +755,7 @@ struct Hades2SaveEditorView: View {
                     Button {
                         model.unstage(entryID: action.entryID, baseline: action.baselineGeneration)
                     } label: {
-                        Image(systemName: TrainerSemanticIcon.Action.remove)
+                        TrainerGlyph(.trash)
                     }
                     .buttonStyle(.borderless)
                     .help(removeLabel)

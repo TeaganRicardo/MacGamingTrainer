@@ -2,26 +2,22 @@ import Foundation
 import TrainerCore
 
 extension HadesFeature {
-    var icon: String { cheatDefinition.icon }
+    var icon: TrainerSemanticIcon { cheatDefinition.icon }
 }
 
 extension HadesShortcutAction {
-    var icon: String {
-        if let definition = HadesCheatCatalog.definition(id: rawValue) {
-            return definition.icon
-        }
-        return switch self {
-        case .decreaseGameSpeed, .increaseGameSpeed: TrainerSemanticIcon.Concept.timeScale
-        case .applyWorldExit: HadesWorkbenchIcon.doorway
-        case .applyWorldOccurrence: HadesWorkbenchIcon.characterReward
-        case .generateChamberObject: HadesWorkbenchIcon.chamberObject
-        case .spawnOlympian: TrainerSemanticIcon.Section.effects
-        case .spawnPickup: TrainerSemanticIcon.Section.inventory
-        case .spawnSpecial: HadesWorkbenchIcon.characterReward
-        case .acquireChaosPair: HadesWorkbenchIcon.portal
-        case .acquireExactBoon: TrainerSemanticIcon.Action.acquire
-        case .openSellTraits: HadesWorkbenchIcon.purge
-        default: TrainerSemanticIcon.Concept.controls
+    var icon: TrainerSemanticIcon {
+        switch self {
+        case .decreaseGameSpeed, .increaseGameSpeed: HadesCheatCatalog.definition(id: "gameSpeed")!.icon
+        case .applyWorldExit: .exit
+        case .applyWorldOccurrence: .walk
+        case .generateChamberObject: .pavilion
+        case .spawnOlympian: HadesCheatCatalog.definition(id: "spawnReward")!.icon
+        case .spawnPickup: .dropCrystal
+        case .spawnSpecial: .person
+        case .acquireChaosPair: .splitCircle
+        case .acquireExactBoon: .focus
+        default: HadesCheatCatalog.definition(id: rawValue)!.icon
         }
     }
 }
@@ -41,7 +37,7 @@ enum HadesWorkbenchSection: String, CaseIterable, Identifiable {
         case .management: "hades.management"
         }
     }
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch self {
         case .values: TrainerSemanticIcon.Section.metrics
         case .common: TrainerSemanticIcon.Section.general
@@ -55,72 +51,14 @@ enum HadesWorkbenchSection: String, CaseIterable, Identifiable {
     static var visible: [Self] { allCases }
 }
 
-enum HadesWorkbenchIcon {
-    static let godGauge = HadesCheatIcon.godGauge
-    static let purge = HadesCheatIcon.purge
-    static let catalog = TrainerSemanticIcon.Concept.precision
-    static let level = TrainerSemanticIcon.Concept.level
-    static let route = "arrow.triangle.branch"
-    static let chamberObject = "shippingbox"
-    static let fishing = HadesCheatIcon.fishing
-    static let portal = HadesCheatIcon.portal
-    static let characterReward = "moon.stars.fill"
-    static let doorway = TrainerSemanticIcon.Section.navigation
-    static let refreshStatus = TrainerSemanticIcon.Tool.refreshStatus
-
-    static func worldObject(for id: String) -> String {
-        switch id.replacingOccurrences(of: "world.", with: "") {
-        case "trove": return "shippingbox.fill"
-        case "well": return "drop.circle.fill"
-        case "purge": return "arrow.left.arrow.right.circle"
-        case "fishing": return fishing
-        case "chaos", "chaosGate": return portal
-        default: return chamberObject
-        }
-    }
-
-    static func icon(for titleKey: String) -> String? {
-        switch titleKey {
-        case "hades.health", "hades.maxHealth": return TrainerSemanticIcon.Concept.vitality
-        case "hades.money": return TrainerSemanticIcon.Concept.currency
-        case "hades.rerolls": return TrainerSemanticIcon.Concept.randomize
-        case "hades.godGauge": return godGauge
-        case "hades.gameSpeed": return TrainerSemanticIcon.Concept.timeScale
-        case "hades.currentTraits": return TrainerSemanticIcon.Concept.controls
-        case "hades.catalog", "hades.exactSource", "hades.selectTrait": return catalog
-        case "hades.rarity", "hades.minimumRarity", "hades.setRarity": return TrainerSemanticIcon.Concept.quality
-        case "hades.rarity.forceLegendary": return HadesCheatIcon.legendary
-        case "hades.rarity.forceDuo": return HadesCheatIcon.duo
-        case "hades.level", "hades.setLevel": return level
-        case "hades.apply": return TrainerSemanticIcon.Action.apply
-        case "hades.remove", "hades.cancelCurse": return TrainerSemanticIcon.Action.remove
-        case "hades.purgingPool": return purge
-        case "hades.chaosPair": return portal
-        case "hades.chaosBlessing", "hades.chaosCurse": return TrainerSemanticIcon.Section.effects
-        case "hades.remainingUses", "hades.expireEffect": return TrainerSemanticIcon.Concept.duration
-        case "hades.activateBlessing": return TrainerSemanticIcon.Concept.actionSpeed
-        case "hades.refreshEffect": return TrainerSemanticIcon.Concept.refresh
-        case "hades.resources": return TrainerSemanticIcon.Section.inventory
-        case "hades.gainResource": return TrainerSemanticIcon.Action.acquire
-        case "hades.fishing.probability": return fishing
-        case "hades.chaosGate.probability": return portal
-        case "hades.spawn.olympianBoons": return TrainerSemanticIcon.Section.effects
-        case "hades.spawn.pickupRewards": return TrainerSemanticIcon.Section.inventory
-        case "hades.spawn.characterRewards": return characterReward
-        case "hades.worldActions.modifyExit": return doorway
-        case "hades.occurrence.title": return characterReward
-        case "hades.chamberObject": return chamberObject
-        case "host.refreshStatus": return refreshStatus
-        case "hades.saveEditor.title": return TrainerSemanticIcon.Tool.saveEditor
-        case "host.saveManagement": return TrainerSemanticIcon.Tool.saveManagement
-        case "host.shortcutSettings": return TrainerSemanticIcon.Tool.shortcuts
-        case "hades.manage.profiles": return TrainerSemanticIcon.Tool.profiles
-        case "hades.manage.diagnostics": return TrainerSemanticIcon.Tool.diagnostics
-        case "host.viewLog": return TrainerSemanticIcon.Tool.log
-        case "host.viewLogHistory": return TrainerSemanticIcon.Tool.logHistory
-        case "host.clearCompletedLogs": return TrainerSemanticIcon.Tool.clearLogs
-        default: return nil
-        }
+private func worldIcon(for id: String) -> TrainerSemanticIcon {
+    switch id {
+    case "trove": .chest
+    case "well": .drop
+    case "purge": HadesShortcutAction.openSellTraits.icon
+    case "fishing": HadesShortcutAction.generateFishing.icon
+    case "chaos", "chaosGate": HadesShortcutAction.generateChaosGate.icon
+    default: HadesShortcutAction.generateChamberObject.icon
     }
 }
 
@@ -128,6 +66,7 @@ struct HadesWorkbenchEntry: Identifiable {
     let id: String
     let titleKey: String
     let section: HadesWorkbenchSection
+    let icon: TrainerSemanticIcon
     var shortcut: HadesShortcutAction? = nil
     var resource: HadesResourceDefinition? = nil
     var worldNames: [String: String]? = nil
@@ -177,18 +116,8 @@ struct HadesWorkbenchEntry: Identifiable {
             return nil
         }
     }
-    var icon: String {
-        if let shortcut { return shortcut.icon }
-        if let resource { return HadesResourceIcon.systemName(for: resource.id) }
-        if worldNames != nil { return HadesWorkbenchIcon.worldObject(for: id) }
-        if let feature = HadesFeature.allCases.first(where: { $0.key == titleKey }) {
-            return feature.icon
-        }
-        if let icon = HadesWorkbenchIcon.icon(for: titleKey) { return icon }
-        return section.icon
-    }
-
 }
+
 enum HadesWorkbenchCatalog {
     /// Single visible-order owner for shortcut defaults and the settings list.
     static let orderedShortcutActions: [HadesShortcutAction] = [
@@ -239,32 +168,74 @@ enum HadesWorkbenchCatalog {
                 id: "shortcut.\(action.rawValue)",
                 titleKey: action.key,
                 section: section(for: action),
+                icon: action.icon,
                 shortcut: action
             )
         }
-        let other: [(HadesWorkbenchSection, [String])] = [
-            (.values, ["hades.health", "hades.maxHealth", "hades.money", "hades.rerolls",
-                       "hades.godGauge"]),
-            (.common, ["hades.gameSpeed"]),
-            (.boons, ["hades.rarity.forceLegendary", "hades.rarity.forceDuo",
-                      "hades.currentTraits", "hades.purgingPool", "hades.catalog", "hades.exactSource", "hades.selectTrait",
-                      "hades.rarity", "hades.minimumRarity",
-                      "hades.level", "hades.setLevel", "hades.setRarity", "hades.apply", "hades.remove", "hades.chaosPair",
-                      "hades.chaosBlessing", "hades.chaosCurse",
-                      "hades.remainingUses", "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect"]),
-            (.resources, ["hades.resources", "hades.gainResource", "hades.fishing.probability"]),
-            (.rooms, ["hades.chaosGate.probability", "hades.spawn.olympianBoons", "hades.spawn.pickupRewards", "hades.spawn.characterRewards"]),
-            (.management, ["host.refreshStatus", "hades.saveEditor.title", "host.saveManagement", "host.shortcutSettings",
-                           "hades.manage.profiles", "hades.manage.diagnostics", "host.viewLog",
-                           "host.viewLogHistory", "host.clearCompletedLogs"]),
+        let other: [(HadesWorkbenchSection, [(String, TrainerSemanticIcon)])] = [
+            (.values, [
+                ("hades.health", HadesCheatCatalog.definition(id: "health")!.icon),
+                ("hades.maxHealth", HadesCheatCatalog.definition(id: "maxHealth")!.icon),
+                ("hades.money", HadesCheatCatalog.definition(id: "money")!.icon),
+                ("hades.rerolls", HadesCheatCatalog.definition(id: "rerolls")!.icon),
+                ("hades.godGauge", HadesCheatCatalog.definition(id: "godGauge")!.icon),
+            ]),
+            (.common, [
+                ("hades.gameSpeed", HadesCheatCatalog.definition(id: "gameSpeed")!.icon),
+            ]),
+            (.boons, [
+                ("hades.rarity.forceLegendary", HadesCheatCatalog.definition(id: "forceLegendary")!.icon),
+                ("hades.rarity.forceDuo", HadesCheatCatalog.definition(id: "forceDuo")!.icon),
+                ("hades.currentTraits", .controls),
+                ("hades.purgingPool", HadesCheatCatalog.definition(id: "openSellTraits")!.icon),
+                ("hades.catalog", HadesShortcutAction.acquireExactBoon.icon),
+                ("hades.exactSource", HadesShortcutAction.acquireExactBoon.icon),
+                ("hades.selectTrait", HadesShortcutAction.acquireExactBoon.icon),
+                ("hades.rarity", HadesCheatCatalog.definition(id: "boonRarityEnabled")!.icon),
+                ("hades.minimumRarity", HadesCheatCatalog.definition(id: "boonRarityEnabled")!.icon),
+                ("hades.level", .level),
+                ("hades.setLevel", .level),
+                ("hades.setRarity", HadesCheatCatalog.definition(id: "boonRarityEnabled")!.icon),
+                ("hades.apply", .success),
+                ("hades.remove", .trash),
+                ("hades.chaosPair", HadesShortcutAction.acquireChaosPair.icon),
+                ("hades.chaosBlessing", .spark),
+                ("hades.chaosCurse", .mask),
+                ("hades.remainingUses", .hourglass),
+                ("hades.activateBlessing", .bolt),
+                ("hades.expireEffect", .hourglass),
+                ("hades.refreshEffect", .refresh),
+            ]),
+            (.resources, [
+                ("hades.resources", .crystal),
+                ("hades.gainResource", HadesCheatCatalog.definition(id: "gainResource")!.icon),
+                ("hades.fishing.probability", HadesShortcutAction.generateFishing.icon),
+            ]),
+            (.rooms, [
+                ("hades.chaosGate.probability", HadesShortcutAction.generateChaosGate.icon),
+                ("hades.spawn.olympianBoons", HadesShortcutAction.spawnOlympian.icon),
+                ("hades.spawn.pickupRewards", HadesShortcutAction.spawnPickup.icon),
+                ("hades.spawn.characterRewards", HadesShortcutAction.spawnSpecial.icon),
+            ]),
+            (.management, [
+                ("host.refreshStatus", TrainerSemanticIcon.Tool.refreshStatus),
+                ("hades.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
+                ("host.saveManagement", TrainerSemanticIcon.Tool.saveManagement),
+                ("host.shortcutSettings", TrainerSemanticIcon.Tool.shortcuts),
+                ("hades.manage.profiles", TrainerSemanticIcon.Tool.profiles),
+                ("hades.manage.diagnostics", TrainerSemanticIcon.Tool.diagnostics),
+                ("host.viewLog", TrainerSemanticIcon.Tool.log),
+                ("host.viewLogHistory", TrainerSemanticIcon.Tool.logHistory),
+                ("host.clearCompletedLogs", TrainerSemanticIcon.Tool.clearLogs),
+            ]),
         ]
-        let fixed = other.flatMap { section, keys in
-            keys.map { HadesWorkbenchEntry(id: $0, titleKey: $0, section: section) }
+        let fixed = other.flatMap { section, entries in
+            entries.map { HadesWorkbenchEntry(id: $0.0, titleKey: $0.0, section: section, icon: $0.1) }
         }
         let numbers = HadesFeature.allCases.filter {
             !$0.isToggle && $0 != .gameSpeed && $0 != .moneyMultiplier && $0 != .resourceMultiplier
         }.map {
-            HadesWorkbenchEntry(id: "numeric.\($0.rawValue)", titleKey: $0.key, section: .values)
+            HadesWorkbenchEntry(id: "numeric.\($0.rawValue)", titleKey: $0.key, section: .values, icon: $0.icon)
         }
         return actions + fixed + numbers
     }()
@@ -277,11 +248,11 @@ enum HadesWorkbenchCatalog {
     ) -> [HadesWorkbenchEntry] {
         let dynamic = resources.map {
             HadesWorkbenchEntry(id: "resource.\($0.id)", titleKey: "hades.resources",
-                                section: .resources, resource: $0)
+                                section: .resources, icon: HadesResourceIcon.icon(for: $0.id), resource: $0)
         }
         let world = worldTerms.sorted { $0.key < $1.key }.map { key, names in
             HadesWorkbenchEntry(id: "world.\(key)", titleKey: "hades.chamberObject",
-                section: key == "fishing" ? .resources : .rooms, worldNames: names)
+                section: key == "fishing" ? .resources : .rooms, icon: worldIcon(for: key), worldNames: names)
         }
         return TrainerWorkbenchSearch.matches(query, entries: entries + dynamic + world) { entry in
             labels(entry.titleKey) + labels(entry.section.titleKey)

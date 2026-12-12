@@ -38,7 +38,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             @MainActor func goldResult(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection)
                 -> TrainerWorkbenchSearchCatalog.Result {
                 .init(id: "referenceFixture.search." + id, title: localization.string(title),
-                      detail: localization.string(section.titleKey), icon: TrainerSemanticIcon.Concept.currency,
+                      detail: localization.string(section.titleKey), icon: ReferenceFixtureCheats.goldIcon,
                       sectionID: section.id, isAvailable: goldIssue == nil,
                       unavailableReason: goldIssue.map { localization.string($0) }, onNavigate: {})
             }

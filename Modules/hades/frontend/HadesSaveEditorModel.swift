@@ -134,15 +134,15 @@ enum HadesSaveEditorDomain: String, CaseIterable, Identifiable, Decodable {
     var id: String { rawValue }
     var titleKey: String { "hades.saveEditor.domain." + rawValue }
 
-    var sectionIcon: String {
+    var sectionIcon: TrainerSemanticIcon {
         switch self {
         case .all: return TrainerSemanticIcon.Section.general
         case .resources: return TrainerSemanticIcon.Section.inventory
-        case .progression: return "rectangle.stack.fill"
-        case .equipment: return "bolt.shield.fill"
-        case .relationships: return "person.2.fill"
-        case .narrative: return "text.book.closed.fill"
-        case .statistics: return "chart.bar.fill"
+        case .progression: return .layers
+        case .equipment: return .armor
+        case .relationships: return .people
+        case .narrative: return .book
+        case .statistics: return .chart
         case .history: return TrainerSemanticIcon.Tool.saveHistory
         case .advanced: return TrainerSemanticIcon.Tool.profiles
         }

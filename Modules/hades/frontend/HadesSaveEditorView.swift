@@ -201,7 +201,7 @@ struct HadesSaveEditorView: View {
             Button {
                 model.query(offset: model.offset)
             } label: {
-                Image(systemName: TrainerSemanticIcon.Concept.refresh)
+                TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
             .disabled(model.workspaceID == nil || model.busy)
@@ -420,7 +420,7 @@ struct HadesSaveEditorView: View {
                                     Button {
                                         model.unstage(action.id, baseline: baseline)
                                     } label: {
-                                        Image(systemName: TrainerSemanticIcon.Action.remove)
+                                        TrainerGlyph(.trash)
                                     }
                                     .buttonStyle(.borderless)
                                     .help(removeLabel)
@@ -626,7 +626,7 @@ private struct HadesSaveEditorField: View {
         VStack(alignment: .leading, spacing: 4) {
             TrainerLabeledControlRow(
                 title: row.name,
-                icon: row.hasChildren ? TrainerSemanticIcon.Tool.saveFolder : TrainerSemanticIcon.Action.rename,
+                icon: row.hasChildren ? TrainerSemanticIcon.Tool.saveFolder : .edit,
                 tint: theme.accent,
                 emphasized: pending != nil,
                 helpText: warningHelp ?? ""
@@ -723,7 +723,7 @@ private struct HadesSaveTypedEditor: View {
         }
     }
     var body: some View {
-        TrainerSheetScaffold(title: row.name, icon: TrainerSemanticIcon.Action.edit, width: 700) {
+        TrainerSheetScaffold(title: row.name, icon: .edit, width: 700) {
             if !row.owner.isEmpty {
                 Text(row.owner + " · " + row.group)
                     .font(.caption)

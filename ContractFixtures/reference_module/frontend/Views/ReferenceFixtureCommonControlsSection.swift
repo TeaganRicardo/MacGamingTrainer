@@ -42,7 +42,7 @@ struct ReferenceFixtureCommonControlsSection: View {
         let reason = model.goldUnavailableReason
         let amounts = [0, 100, 500]
         return TrainerLabeledControlRow(
-            title: title, icon: TrainerSemanticIcon.Concept.currency,
+            title: title, icon: ReferenceFixtureCheats.goldIcon,
             tint: reason == nil ? theme.accent : theme.inactive, emphasized: false,
             helpText: reason.map { localization.string($0) } ?? ""
         ) {

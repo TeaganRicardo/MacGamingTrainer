@@ -267,7 +267,7 @@ struct HadesBoonAcquisitionPanel: View {
     var body: some View {
         TrainerAcquisitionPanel(
             title: text("hades.catalog"),
-            icon: HadesWorkbenchIcon.catalog,
+            icon: HadesShortcutAction.acquireExactBoon.icon,
             search: $model.exactAcquisitionQuery,
             searchPlaceholder: text("hades.search"),
             clearLabel: localization.localized("host.search.clear")

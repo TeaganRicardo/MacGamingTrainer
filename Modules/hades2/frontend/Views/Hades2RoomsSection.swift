@@ -370,7 +370,7 @@ struct Hades2RoomsSection: View {
         let actionReason = model.selectedWorldExitActionUnavailable
         return TrainerDualPickerActionRow(
             title: text("hades2.worldActions.modifyExit"),
-            icon: Hades2WorkbenchIcon.doorway,
+            icon: ShortcutAction.applyWorldExit.icon,
             tint: model.canSelectWorldExit ? theme.accent : theme.inactive,
             emphasized: model.selectedWorldExitLease != nil
         ) {
@@ -426,7 +426,7 @@ struct Hades2RoomsSection: View {
         return VStack(alignment: .leading, spacing: 4) {
             TrainerLabeledControlRow(
                 title: text("hades2.occurrence.title"),
-                icon: Hades2WorkbenchIcon.occurrence,
+                icon: ShortcutAction.applyNextOccurrence.icon,
                 tint: model.canSelectWorldOccurrence ? theme.accent : theme.inactive,
                 emphasized: pending,
                 layout: .pickerAction
@@ -511,11 +511,11 @@ struct Hades2RoomsSection: View {
         let rewards = choices.special
         let opensChoice = rewards.first { $0.id == model.selectedSpecialReward }?.kind == "native_choice"
         return VStack(spacing: 1) {
-            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: TrainerSemanticIcon.Section.effects, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.selectedOlympianReward), onAction: model.spawnBoon)
-            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: TrainerSemanticIcon.Section.inventory, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.selectedPickupReward), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: ShortcutAction.spawnOlympian.icon, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.selectedOlympianReward), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: ShortcutAction.spawnPickup.icon, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.selectedPickupReward), onAction: model.spawnBoon)
             spawnRow(
                 title: text("hades2.spawn.characterRewards"),
-                icon: Hades2WorkbenchIcon.specialReward,
+                icon: ShortcutAction.spawnSpecial.icon,
                 options: rewards,
                 selection: $model.selectedSpecialReward,
                 shortcut: .spawnSpecial,
@@ -555,7 +555,7 @@ struct Hades2RoomsSection: View {
 
     private func spawnRow(
         title: String?,
-        icon: String?,
+        icon: TrainerSemanticIcon?,
         options: [BoonOption],
         selection: Binding<String>,
         shortcut: ShortcutAction,

@@ -58,7 +58,7 @@ struct Hades2SaveAdvancedValueView: View {
 
     var body: some View {
         let presentationID = lifetime.id
-        return TrainerSheetScaffold(title: entry.displayName, icon: TrainerSemanticIcon.Action.edit, width: 780) {
+        return TrainerSheetScaffold(title: entry.displayName, icon: .edit, width: 780) {
             if loading { TrainerLoadingIndicator() }
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {

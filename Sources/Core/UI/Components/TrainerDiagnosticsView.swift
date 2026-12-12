@@ -3,12 +3,12 @@ import SwiftUI
 package enum TrainerDiagnosticStatus: String {
     case passed, warning, failed, unknown
 
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch self {
-        case .passed: "checkmark.circle.fill"
-        case .warning: "exclamationmark.circle.fill"
-        case .failed: "xmark.circle.fill"
-        case .unknown: "questionmark.circle.fill"
+        case .passed: .success
+        case .warning: .alert
+        case .failed: .failure
+        case .unknown: .question
         }
     }
 }
@@ -106,7 +106,7 @@ package struct TrainerDiagnosticsView: View {
                 guard lifetime.accepts(presentationID), !busy, canExport else { return }
                 actions.export()
             } label: {
-                Label(labels.export, systemImage: TrainerSemanticIcon.Tool.exportDiagnostics)
+                Label(labels.export, trainerIcon: TrainerSemanticIcon.Tool.exportDiagnostics)
             }
             .disabled(!lifetime.isActive || busy || !canExport)
             .help(labels.explanation)
@@ -114,7 +114,7 @@ package struct TrainerDiagnosticsView: View {
                 guard lifetime.accepts(presentationID), !busy, canRefresh else { return }
                 actions.refresh()
             } label: {
-                Label(labels.refresh, systemImage: TrainerSemanticIcon.Concept.refresh)
+                Label(labels.refresh, trainerIcon: .refresh)
             }
             .disabled(!lifetime.isActive || busy || !canRefresh)
             .help(labels.explanation)
@@ -128,7 +128,7 @@ package struct TrainerDiagnosticsView: View {
                     ForEach(checks) { check in
                         TrainerListCard {
                             HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: check.status.icon)
+                                TrainerGlyph(check.status.icon)
                                     .foregroundStyle(check.status == .passed ? theme.success : theme.warning)
                                     .accessibilityLabel(localization.localized("host.diagnostics." + check.status.rawValue))
                                 VStack(alignment: .leading, spacing: 3) {

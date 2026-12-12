@@ -17,15 +17,13 @@ struct Hades2GatheringPanel: View {
         }
     }
 
-    private func icon(for family: Hades2GatheringFamily) -> String { family.icon }
-
     var body: some View {
         let generation = model.editGeneration
         return VStack(spacing: 1) {
             ForEach(Hades2GatheringFamily.allCases) { family in
                 Hades2OccurrenceSetting(
                     title: text(family.titleKey),
-                    icon: icon(for: family),
+                    icon: family.icon,
                     input: Binding(
                         get: { percentages[family] ?? "" },
                         set: { percentages[family] = $0 }

@@ -18,7 +18,7 @@ package struct TrainerManagementAction: Identifiable {
             }
         }
 
-        var icon: String {
+        var icon: TrainerSemanticIcon {
             switch self {
             case .refreshStatus: TrainerSemanticIcon.Tool.refreshStatus
             case .disableAll: TrainerSemanticIcon.Tool.disableAll
@@ -33,11 +33,11 @@ package struct TrainerManagementAction: Identifiable {
 
     package let id: String
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     private let availability: () -> Bool
     private let handler: () -> Void
 
-    package init(id: String, title: String, icon: String,
+    package init(id: String, title: String, icon: TrainerSemanticIcon,
          enabled: @escaping () -> Bool = { true }, action: @escaping () -> Void) {
         self.id = id
         self.title = title
@@ -271,7 +271,7 @@ package struct TrainerManagementCommandMenu: Commands {
                 if index > 0 { Divider() }
                 ForEach(groups[index].actions) { action in
                     Button(action: action.perform) {
-                        Label(action.title, systemImage: action.icon)
+                        Label(action.title, trainerIcon: action.icon)
                     }
                     .disabled(!action.isEnabled)
                 }

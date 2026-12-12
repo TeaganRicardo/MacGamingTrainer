@@ -152,24 +152,24 @@ struct Hades2ValuesSection: View {
     @ViewBuilder
     private var primarySessionMetrics: some View {
         editableVitalMetric(
-            text("hades2.vital.health"), icon: TrainerSemanticIcon.Concept.vitality, current: draft(.healthCurrent), maximum: draft(.healthMax),
+            text("hades2.vital.health"), icon: Hades2CheatCatalog.definition(id: "health")!.icon, current: draft(.healthCurrent), maximum: draft(.healthMax),
             currentField: .healthCurrent, maxField: .healthMax, color: theme.metricTint(.vitality),
             vital: "health", locked: model.healthLocked
         )
         editableVitalMetric(
-            text("hades2.vital.mana"), icon: TrainerSemanticIcon.Concept.energy, current: draft(.manaCurrent), maximum: draft(.manaMax),
+            text("hades2.vital.mana"), icon: Hades2CheatCatalog.definition(id: "mana")!.icon, current: draft(.manaCurrent), maximum: draft(.manaMax),
             currentField: .manaCurrent, maxField: .manaMax, color: theme.metricTint(.energy),
             vital: "mana", locked: model.manaLocked
         )
         editableAmountMetric(
-            text("hades2.vital.armor"), icon: TrainerSemanticIcon.Concept.defense, text: draft(.armorCurrent), focus: .armorCurrent,
+            text("hades2.vital.armor"), icon: Hades2CheatCatalog.definition(id: "armor")!.icon, text: draft(.armorCurrent), focus: .armorCurrent,
             color: theme.metricTint(.protection), locked: model.armorLocked, enabled: model.canEditVital("armor", field: "current"),
             edit: .vital("armor", field: "current"), lockEditable: model.canSetVital("armor"), observed: model.armor != nil
         ) {
             model.lockVital("armor", locked: !model.armorLocked)
         }
         editableAmountMetric(
-            text("hades2.vital.runGold"), icon: TrainerSemanticIcon.Concept.currency, text: draft(.coins), focus: .coins,
+            text("hades2.vital.runGold"), icon: Hades2CheatCatalog.definition(id: "runGold")!.icon, text: draft(.coins), focus: .coins,
             color: theme.metricTint(.currency), locked: model.moneyLocked, enabled: model.canEditRunGold,
             edit: .resource("Money"), lockEnabled: !model.infiniteMoney || model.moneyLocked,
             lockEditable: model.canSetResource, observed: model.money != nil
@@ -192,7 +192,7 @@ struct Hades2ValuesSection: View {
             damageMetric
         case .rerolls:
             editableAmountMetric(
-                text(metric.titleKey), icon: TrainerSemanticIcon.Concept.randomize, text: draft(.rerolls), focus: .rerolls,
+                text(metric.titleKey), icon: metric.icon, text: draft(.rerolls), focus: .rerolls,
                 color: theme.metricTint(.chance), locked: model.rerollsLocked, enabled: model.canEditRerolls,
                 edit: .rerolls, lockEnabled: !model.infiniteRerolls || model.rerollsLocked,
                 lockEditable: model.canSetRerolls, observed: model.rerolls != nil
@@ -201,7 +201,7 @@ struct Hades2ValuesSection: View {
             }
         case .spellCharge:
             editableCounterMetric(
-                text(metric.titleKey), icon: Hades2WorkbenchIcon.spellCharge, text: draft(.spellCharge),
+                text(metric.titleKey), icon: metric.icon, text: draft(.spellCharge),
                 focus: .spellCharge, color: theme.metricTint(.charge),
                 detail: model.spellChargeCost.map { cost in
                     localization.string("hades2.metric.cost", arguments: [Hades2DraftText.number(cost)])
@@ -210,7 +210,7 @@ struct Hades2ValuesSection: View {
             )
         case .biomeTime:
             editableAmountMetric(
-                text(metric.titleKey), icon: TrainerSemanticIcon.Concept.timer,
+                text(metric.titleKey), icon: metric.icon,
                 text: draft(.biomeTime), focus: .biomeTime,
                 color: theme.metricTint(.duration), locked: model.biomeTimeLocked,
                 enabled: model.canEditBiomeTime, edit: .biomeTime,
@@ -267,7 +267,7 @@ struct Hades2ValuesSection: View {
         )
     }
 
-    private func editableVitalMetric(_ title: String, icon: String, current: Binding<String>, maximum: Binding<String>,
+    private func editableVitalMetric(_ title: String, icon: TrainerSemanticIcon, current: Binding<String>, maximum: Binding<String>,
         currentField: EditField, maxField: EditField, color: Color, vital: String, locked: Bool) -> some View {
         TrainerVitalMetricCard(
             title: title,
@@ -290,7 +290,7 @@ struct Hades2ValuesSection: View {
         )
     }
 
-    private func editableAmountMetric(_ title: String, icon: String, text: Binding<String>, focus: EditField, color: Color,
+    private func editableAmountMetric(_ title: String, icon: TrainerSemanticIcon, text: Binding<String>, focus: EditField, color: Color,
         locked: Bool, enabled: Bool, edit: Hades2RuntimeTextEdit, lockEnabled: Bool = true,
         lockEditable: Bool? = nil, observed: Bool, onLock: @escaping () -> Void) -> some View {
         TrainerAmountMetricCard(
@@ -310,7 +310,7 @@ struct Hades2ValuesSection: View {
         )
     }
 
-    private func editableCounterMetric(_ title: String, icon: String, text: Binding<String>, focus: EditField,
+    private func editableCounterMetric(_ title: String, icon: TrainerSemanticIcon, text: Binding<String>, focus: EditField,
         color: Color, detail: String?, edit: Hades2RuntimeTextEdit) -> some View {
         TrainerCounterMetricCard(
             title: title,

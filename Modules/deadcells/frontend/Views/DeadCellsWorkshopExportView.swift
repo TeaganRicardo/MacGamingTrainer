@@ -18,7 +18,7 @@ struct DeadCellsWorkshopExportView: View {
 
     var body: some View {
         TrainerSheetScaffold(title: text("deadcells.workshop.title"),
-                             icon: TrainerSemanticIcon.Concept.controls, width: 680, minimumWidth: 480) {
+                             icon: .workshop, width: 680, minimumWidth: 480) {
             if isBusy { TrainerLoadingIndicator() }
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
@@ -70,6 +70,59 @@ struct DeadCellsWorkshopExportView: View {
         }
     }
 
+    private static func categoryIcon(_ category: String) -> TrainerSemanticIcon {
+        switch category {
+        case "combat": .burst
+        case "movement": .shoe
+        case "resources": .box
+        case "equipment": .armor
+        case "world": .map
+        default: .controls
+        }
+    }
+
+    private static func ruleIcon(_ rule: DeadCellsWorkshopRule) -> TrainerSemanticIcon {
+        switch rule.id {
+        case "health": DeadCellsWorkbench.health.icon
+        case "weaponDamage": DeadCellsCheats.damageMultiplier.icon
+        case "criticalDamage": .sharpStar
+        case "weaponAnimation": .slashes
+        case "attackRecovery": .refresh
+        case "skillCooldown": .timer
+        case "enemyLife": .enemyHeart
+        case "enemyAttack": .enemyBurst
+        case "enemyAttackCooldown": .hourglass
+        case "enemySpeed": .dash
+        case "rally": .medicalShield
+        case "hitProtection": .shield
+        case "flaskHealing": DeadCellsWorkbench.flasks.icon
+        case "runSpeed": .wingedShoe
+        case "rollCooldown": .dash
+        case "jumpStrength": .jump
+        case "gravity": .dropCrystal
+        case "gold": DeadCellsWorkbench.gold.icon
+        case "cells": DeadCellsWorkbench.cells.icon
+        case "shopPrices": .coinStacks
+        case "blueprintPrices": DeadCellsWorkbench.unlockBlueprint.icon
+        case "blueprintDrops": DeadCellsCheats.blueprintDropChance.icon
+        case "startingLootLevel": DeadCellsWorkbench.gearLevel.icon
+        case "ammo": DeadCellsWorkbench.ammo.icon
+        case "ammoRecovery": .refresh
+        case "normalScrolls": .scroll
+        case "dualScrolls": .addScroll
+        case "mobDensity": .people
+        case "eliteRoomChance": .crown
+        case "timedDoors": .timer
+        case "trapFrequency": .claws
+        case "runeGates": .tablet
+        case "bossGates": .diamondCell
+        case "openFountains": .pool
+        case "openDifficultyExits": .exit
+        case "removeCarriedMalaise": DeadCellsCheats.clearMalaise.icon
+        default: categoryIcon(rule.category)
+        }
+    }
+
     private func ruleList(_ catalog: DeadCellsWorkshopCatalog) -> some View {
         let categoryOrder = ["combat", "movement", "resources", "equipment", "world"]
         let groups = Dictionary(grouping: catalog.rules, by: \.category)
@@ -80,7 +133,7 @@ struct DeadCellsWorkshopExportView: View {
                 ForEach(categories, id: \.self) { category in
                     if let rules = groups[category] {
                         TrainerSection(
-                            title: text("deadcells.category.\(category)"), icon: TrainerSemanticIcon.Concept.controls
+                            title: text("deadcells.category.\(category)"), icon: Self.categoryIcon(category)
                         ) {
                             VStack(spacing: 0) {
                                 ForEach(rules) { rule in
@@ -99,7 +152,7 @@ struct DeadCellsWorkshopExportView: View {
 
     private func ruleRow(_ rule: DeadCellsWorkshopRule) -> some View {
         let title = text(rule.titleKey)
-        return TrainerLabeledControlRow(title: title, icon: TrainerSemanticIcon.Concept.controls,
+        return TrainerLabeledControlRow(title: title, icon: Self.ruleIcon(rule),
                                        tint: theme.inactive, emphasized: false) {
             switch rule.control {
             case .toggle(let value):

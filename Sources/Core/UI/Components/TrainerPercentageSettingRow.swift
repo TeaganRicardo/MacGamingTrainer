@@ -10,7 +10,7 @@ package struct TrainerPercentageSettingRow: View {
     @StateObject private var pairedAction = TrainerPairedTextAction()
 
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     @Binding var input: String
     let hasOverride: Bool
     let enabled: Bool
@@ -33,7 +33,7 @@ package struct TrainerPercentageSettingRow: View {
 
     package init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         input: Binding<String>,
         hasOverride: Bool,
         enabled: Bool,

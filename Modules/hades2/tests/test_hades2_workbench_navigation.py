@@ -158,6 +158,15 @@ for key in ["hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.tr
 }
 precondition(matches("无法匹配的功能").isEmpty)
 let entries = Hades2WorkbenchCatalog.entries
+for metric in Hades2ExpandedMetric.order {
+    precondition(entries.first { $0.id == metric.titleKey }?.icon == metric.icon)
+}
+for entry in entries {
+    if let action = entry.shortcut { precondition(entry.icon == action.icon) }
+}
+precondition(Hades2BoonStat.attackRange.icon != Hades2BoonStat.specialRange.icon)
+precondition(ShortcutAction.infiniteHealth.icon == Hades2CheatCatalog.definition(id: "health")!.icon)
+precondition(ShortcutAction.infiniteHealth.icon != Hades2CheatCatalog.definition(id: "enemyHealth")!.icon)
 let numericKeys = entries.filter { $0.section == .values }.map(\.titleKey)
 precondition(numericKeys == ["hades2.vital.health", "hades2.vital.mana", "hades2.vital.armor", "hades2.vital.runGold"]
     + Hades2ExpandedMetric.order.map(\.titleKey), "search must follow the numeric card order")

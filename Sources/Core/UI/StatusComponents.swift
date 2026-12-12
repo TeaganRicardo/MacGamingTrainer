@@ -2,10 +2,10 @@ import SwiftUI
 
 struct TrainerSectionHeading: View {
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
 
     var body: some View {
-        Label(title, systemImage: icon)
+        Label(title, trainerIcon: icon)
             .font(.headline)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
@@ -36,10 +36,10 @@ struct TrainerPageHeader<Trailing: View>: View {
 /// provide only their controls; heading typography and spacing stay global.
 struct TrainerSectionHeader<Accessory: View>: View {
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let accessory: Accessory
 
-    init(title: String, icon: String, @ViewBuilder accessory: () -> Accessory) {
+    init(title: String, icon: TrainerSemanticIcon, @ViewBuilder accessory: () -> Accessory) {
         self.title = title
         self.icon = icon
         self.accessory = accessory()
@@ -57,13 +57,13 @@ struct TrainerSectionHeader<Accessory: View>: View {
 package struct TrainerSection<Accessory: View, Content: View>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let accessory: Accessory
     let content: Content
 
     package init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         @ViewBuilder accessory: () -> Accessory,
         @ViewBuilder content: () -> Content
     ) {
@@ -84,7 +84,7 @@ package struct TrainerSection<Accessory: View, Content: View>: View {
 }
 
 extension TrainerSection where Accessory == EmptyView {
-    package init(title: String, icon: String, @ViewBuilder content: () -> Content) {
+    package init(title: String, icon: TrainerSemanticIcon, @ViewBuilder content: () -> Content) {
         self.init(title: title, icon: icon, accessory: { EmptyView() }, content: content)
     }
 }

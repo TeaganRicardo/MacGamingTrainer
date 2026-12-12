@@ -131,7 +131,7 @@ struct TrainerConnectionStatusCard: View {
                 }
                 Spacer(minLength: 8)
                 Button(action: onRefresh) {
-                    Image(systemName: TrainerSemanticIcon.Tool.refreshStatus)
+                    TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
                         .frame(width: theme.sidebarTrailingColumnWidth)
                         .contentShape(Rectangle())
                 }

@@ -134,6 +134,12 @@ func wait(_ reason: String, _ test: () -> Bool) {
             return result
         }
 
+        let speedResult = result("hades.gameSpeed")
+        check(speedResult.sectionID == HadesWorkbenchSection.common.id
+              && speedResult.icon == HadesShortcutAction.decreaseGameSpeed.icon
+              && speedResult.icon == HadesShortcutAction.increaseGameSpeed.icon,
+              "Game Speed search must lead to Common Controls with the same icon as both shortcuts")
+
         let sell = HadesShortcutAction.openSellTraits
         let fish = HadesShortcutAction.generateFishing
         let chaos = HadesShortcutAction.generateChaosGate
@@ -699,7 +705,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   "navigating to an unavailable action dispatched or claimed a mutation")
 
             let defaultUnavailable = TrainerWorkbenchSearchCatalog.Result(
-                id: "default", title: "Default", detail: "", icon: "", sectionID: "other",
+                id: "default", title: "Default", detail: "", icon: .controls, sectionID: "other",
                 isAvailable: false, unavailableReason: "Disabled", onNavigate: { fatalError("non-navigable row opened") }
             )
             keyboard.queryChanged("default", pageVisible: true, results: [])

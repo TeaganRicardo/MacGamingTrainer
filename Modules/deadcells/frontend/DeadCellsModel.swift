@@ -636,7 +636,12 @@ final class DeadCellsModel: TrainerHostModel {
 
     func makeSettingsEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
         TrainerSaveEditorModel.makeWindow(
-            session: backendSession, snapshotID: snapshotID, titleKey: "deadcells.saveEditor.title"
+            session: backendSession, snapshotID: snapshotID, titleKey: "deadcells.saveEditor.title",
+            domainIcons: [
+                "progression": .unlock, "checkpoint": .flag,
+                "assist": .medicalShield, "assistCurrent": .heart,
+                "options": .settings, "custom": .controls,
+            ]
         )
     }
 

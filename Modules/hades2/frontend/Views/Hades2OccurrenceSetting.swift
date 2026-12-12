@@ -12,7 +12,7 @@ struct Hades2OccurrenceSetting: View {
 
     @State private var editingOwner: ActionOwner?
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     @Binding var input: String
     let hasOverride: Bool
     let enabled: Bool
