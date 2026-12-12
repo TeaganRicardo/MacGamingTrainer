@@ -25,10 +25,11 @@ struct WorkerSave<Codec: SaveEditorCodec> {
         editor = CoreSaveEditor(service: service, codec: codec)
     }
 
-    func dispatch(_ command: String, params: SaveObject) throws -> SaveObject {
+    func dispatch(_ command: String, params: SaveObject,
+                  inspect: ((Codec.Document, String) throws -> SaveObject)? = nil) throws -> SaveObject {
         do {
             if command.hasPrefix("core.save.") { return try service.manage(command, params: params) }
-            return try editor.dispatch(command, params: params)
+            return try editor.dispatch(command, params: params, inspect: inspect)
         } catch let error as SaveFailure {
             throw WorkerFailure(error.code, error.presentation, diagnostic: error.description,
                                 arguments: error.recoveryPath.map { [$0] } ?? [], recoveryPath: error.recoveryPath)

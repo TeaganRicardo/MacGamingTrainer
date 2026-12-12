@@ -61,18 +61,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                       onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
     let deadline = Date().addingTimeInterval(15)
     for var request in requests {
-        // Subsequent editor operations reuse the first Open receipt, including
-        // one stale-baseline probe after Apply. No test-specific worker API.
-        if var params = request["params"] as? [String: Any], params["workspaceId"] as? String == "$open" {
-            while replies.isEmpty && !exited && Date() < deadline {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.005))
-            }
-            guard let opened = replies.first?["result"] as? [String: Any] else {
-                fatalError("Save open failed: \(replies)")
-            }
-            params["workspaceId"] = opened["workspaceId"]
-            if params["baselineGeneration"] as? String == "$open" {
-                params["baselineGeneration"] = opened["baselineGeneration"]
+        // Resolve fixture references only in the Host. The worker sees the real
+        // identity returned by Open or Apply for the specific document.
+        if var params = request["params"] as? [String: Any] {
+            for field in ["workspaceId", "baselineGeneration", "parentId", "entryId"] {
+                guard let raw = params[field] as? String, raw.hasPrefix("$") || raw.hasPrefix("p:$") else { continue }
+                let marker = raw.hasPrefix("$") ? raw : String(raw.split(separator: ":")[1])
+                let label = String(marker.dropFirst())
+                func receipt() -> [String: Any]? {
+                    replies.first { $0["id"] as? String == label }?["result"] as? [String: Any]
+                }
+                while receipt() == nil && !exited && Date() < deadline {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+                }
+                let key = field == "workspaceId" ? "workspaceId" : "baselineGeneration"
+                guard let value = receipt()?[key] as? String else { fatalError("Missing receipt: \(label)") }
+                params[field] = raw.replacingOccurrences(of: marker, with: value)
             }
             request["params"] = params
         }
