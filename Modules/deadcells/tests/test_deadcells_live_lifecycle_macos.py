@@ -207,6 +207,15 @@ let context = TrainerGameContext<DeadCellsGameModule>(
     targetMonitor: monitor, makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults()) }
 )
 let model = context.model
+func waitForLaunchAdmission() {
+    // Observing an exit starts Core's staged-save check on the same worker.
+    // Wait for the actual card, not just the disappearance of the PID.
+    wait("Host finished exit work and enabled Launch") {
+        !monitor.isRunning && !context.saveManager.busy && !model.busy
+            && model.unavailableReason(.liveLaunch) == nil
+            && context.connectionStatusCard(onLaunch: model.launchActionFromHost).primaryActionEnabled
+    }
+}
 let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimitedJumps"), ("noMalaise", "noMalaise")]
 wait("backend should be available") { model.hostActionsEnabled }
 precondition(!monitor.isRunning && !model.connected && model.collectorUnavailable != nil)
@@ -261,7 +270,9 @@ if mode.hasPrefix("held-") {
     precondition(requests().isEmpty)
     try FileManager.default.removeItem(at: pidFile)
     monitor.refresh()
+    waitForLaunchAdmission()
     context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("the admitted launch reached the worker") { requests().first == "live_launch" }
     wait("next eligible run sees only confirmed settings") {
         model.liveReady && !model.busy && !model.infiniteHealthEnabled && model.localMultiplier(.movementSpeed) == movement
             && model.gameSpeed == speed
