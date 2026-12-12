@@ -129,6 +129,15 @@ adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": 
 router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "set_desired" and request["params"].get("value") == 2.75:
+        # Lose a reply after the retiring worker has already accepted the edit.
+        router.handle_encoded(request)
+        with (home / "lost.log").open("a", encoding="ascii") as trace:
+            trace.write("lost\n")
+        os._exit(17)
+    if request["command"] == "restore_desired":
+        with (home / "restored.jsonl").open("a", encoding="ascii") as trace:
+            trace.write(json.dumps(request["params"]) + "\n")
     if request["command"].startswith("live_"):
         with (home / "live-requests.log").open("a", encoding="ascii") as trace:
             suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
@@ -175,6 +184,42 @@ for (feature, _) in liveToggles {
     precondition(model.liveToggleUnavailableReason(feature) == nil)
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
+}
+if env["MGT_DEADCELLS_FIXTURE_MODE"] == "clean" {
+    model.setInfiniteHealth(true)
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("worker acknowledged prelaunch preferences") {
+        !model.busy && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75
+    }
+    var saved = false
+    model.saveProfile("Recovery") { saved = $0 }
+    wait("save confirmed settings") { saved && !model.busy }
+    let originalWorker = session.lifecycleID
+    precondition(model.setGameSpeed(2.75))
+    wait("automatic replacement after a lost edit") {
+        session.lifecycleID != originalWorker && model.hostActionsEnabled
+    }
+    model.refreshFromHost()
+    wait("read restored settings from the replacement") { !model.busy }
+    precondition(!model.connected && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75)
+    precondition(!model.featurePresentation(DeadCellsCheats.infiniteHealth).active && model.gameSpeed == 1)
+
+    func restartAndRead() {
+        let worker = session.lifecycleID
+        context.restartBackend()
+        wait("manual replacement") { session.lifecycleID != worker && model.hostActionsEnabled }
+        model.refreshFromHost()
+        wait("read replacement state") { !model.busy }
+    }
+    model.disableAll()
+    wait("reset supersedes snapshot") { !model.busy && !model.infiniteHealth }
+    restartAndRead()
+    precondition(!model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1)
+    model.loadProfile("Recovery")
+    wait("profile supersedes reset") { !model.busy && model.infiniteHealth }
+    restartAndRead()
+    precondition(model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75)
+    precondition(requests().isEmpty)
 }
 context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
 wait("the Host should admit the launch-owned process and read one ready state") { model.liveReady }
@@ -249,6 +294,18 @@ if mode != "unknown" {
     wait("the scroll request lane should settle") { !model.busy }
     if mode == "scroll-unknown" {
         checkReadOnlyAfterUnknown()
+        let oldWorker = session.lifecycleID
+        let before = requests()
+        context.restartBackend()
+        wait("replace worker while the target is blocked") {
+            session.lifecycleID != oldWorker && model.hostActionsEnabled
+        }
+        precondition(model.backendStatus.requiresTargetRestart && !model.connected)
+        model.performRunShortcut("addScroll")
+        model.launchActionFromHost?()
+        model.refreshFromHost()
+        wait("read-only refresh after worker replacement") { !model.busy }
+        precondition(model.backendStatus.requiresTargetRestart && requests() == before)
     } else if mode == "clean" {
         precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 1)
     }
@@ -409,6 +466,11 @@ def main() -> None:
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
             if mode == "clean":
+                assert (home / "lost.log").read_text().splitlines() == ["lost"]
+                restored = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
+                assert [(s["infiniteHealth"], s["movementSpeed"], s["gameSpeed"]) for s in restored] == [
+                    (True, 1.75, 1), (False, 1, 1), (True, 1.75, 1)
+                ], restored
                 sets = [
                     json.loads(row) for row in (home / "set-requests.jsonl").read_text(encoding="ascii").splitlines()
                 ]

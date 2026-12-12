@@ -18,6 +18,7 @@ struct ReferenceFixtureValuesSection: View {
         let generation = model.editGeneration
         let reason = model.goldUnavailableReason
         let observed = model.gold.map(String.init) ?? ""
+        let values: [MetricField: String] = [.gold: observed, .profileCount: String(model.profiles.count)]
         TrainerSection(title: localization.string(section.titleKey), icon: section.item.icon) {
             TrainerMetricGrid {
                 TrainerCounterMetricCard(
@@ -36,7 +37,8 @@ struct ReferenceFixtureValuesSection: View {
                         model.setGold(value, generation: generation)
                         return current
                     },
-                    editable: reason == nil, observed: model.gold != nil
+                    editable: reason == nil || (focusedMetric == .gold && model.canKeepGoldDraft),
+                    observed: model.gold != nil
                 )
                 .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
                 TrainerCounterMetricCard(
@@ -50,7 +52,7 @@ struct ReferenceFixtureValuesSection: View {
         }
         .trainerSectionTarget(section.id)
         .environment(\.trainerDraftGeneration, generation)
-        .trainerObservedDrafts($metricDrafts, observed: [.gold: observed, .profileCount: String(model.profiles.count)],
-                               focused: focusedMetric)
+        .trainerObservedDrafts($metricDrafts, observed: values, focused: focusedMetric)
+        .trainerResetDrafts($metricDrafts, focus: $focusedMetric, on: generation, to: values)
     }
 }

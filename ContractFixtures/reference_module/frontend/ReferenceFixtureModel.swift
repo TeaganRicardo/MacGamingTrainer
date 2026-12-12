@@ -134,6 +134,11 @@ final class ReferenceFixtureModel: TrainerHostModel {
         return unavailableReason(.setGold)
     }
 
+    var canKeepGoldDraft: Bool {
+        connected && gold != nil && backendStatus.operation.key == "host.refreshStatus"
+            && backendStatus.admissionIssue(for: ReferenceFixtureCommand.setGold, connected: true) == nil
+    }
+
     func setGold(_ value: Int, generation: UInt64) {
         guard editGeneration == generation, goldUnavailableReason == nil,
               (0...9999).contains(value), value != gold else { return }

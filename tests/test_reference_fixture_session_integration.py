@@ -527,11 +527,14 @@ do {
               let reserved = FixtureBadgeProbe.widths[""] else { return false }
         return badge > 0 && abs(badge - reserved) < 0.5
     }) else { fail("shortcut and unbound picker lanes differ: \(FixtureBadgeProbe.widths)") }
-    func edit(_ text: String) {
+    func typeGold(_ text: String) {
         guard let input = field("Gold") else { fail("missing Gold") }
         input.selectText(nil)
         guard let editor = input.currentEditor() as? NSTextView else { fail("missing Gold editor") }
         editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    }
+    func edit(_ text: String) {
+        typeGold(text)
         guard window.makeFirstResponder(nil) else { fail("Gold editor did not resign") }
     }
     edit("10000")
@@ -547,8 +550,32 @@ do {
           waitUntil(3, { model.gold == 500 && !model.busy && field("Gold")?.stringValue == "500"
               && option("500")?.isEnabled == false })
     else { fail("a native preset selection did not round-trip to the numeric field") }
+    let readGate = URL(fileURLWithPath: temporaryHome).appendingPathComponent("hold-gold-refresh")
+    try Data().write(to: readGate)
+    typeGold("77")
     model.refreshFromHost()
-    guard waitUntil(3, { !model.busy && model.gold == 500 }) else { fail("worker lost the selected amount") }
+    guard waitUntil(3, { model.busy && picker()?.isEnabled == false }),
+          field("Gold")?.currentEditor()?.string == "77" else { fail("status read retired Gold") }
+    try FileManager.default.removeItem(at: readGate)
+    guard waitUntil(3, { !model.busy && picker()?.isEnabled == true }),
+          model.gold == 500, field("Gold")?.currentEditor()?.string == "77"
+    else { fail("refresh lost the preset or replaced the same-owner draft") }
+    (field("Gold")?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    guard !model.busy && field("Gold")?.stringValue == "500" else { fail("cancel did not restore Gold") }
+
+    // Two owners can return the same value in one render pass.
+    guard let oldMenu = picker(), let previousOption = option("100"), previousOption.isEnabled,
+          let retainedTarget = previousOption.target, let oldAction = previousOption.action
+    else { fail("missing old preset action") }
+    typeGold("88")
+    model.hostTargetLifetimeChanged(observation: fixtureTarget)
+    model.applyBackendPayload(["connected": true, "gold": 500])
+    guard !model.busy, waitUntil(3, {
+        field("Gold")?.currentEditor() == nil && field("Gold")?.stringValue == "500"
+            && picker().map { $0 !== oldMenu } == true
+    }) else { fail("a replacement target inherited the abandoned draft or menu") }
+    guard NSApp.sendAction(oldAction, to: retainedTarget, from: previousOption),
+          !model.busy && model.gold == 500 else { fail("old menu action reached a new target") }
 }
 
 // Exercise remaining Host services: typed command binding, shortcuts, profile store, feedback, diagnostics.
@@ -816,6 +843,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
 _fixture_dispatch = ReferenceFixtureAdapter.dispatch
 def _held_profile_dispatch(self, command, params, request_id=None):
     result = _fixture_dispatch(self, command, params, request_id)
+    if command == 'status':
+        import pathlib, time
+        gate = pathlib.Path.home() / 'hold-gold-refresh'
+        deadline = time.monotonic() + 5
+        while gate.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
     if command == 'load_profile':
         import pathlib, time
         gate = pathlib.Path.home() / 'hold-reference-profile'

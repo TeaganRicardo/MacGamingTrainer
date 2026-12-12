@@ -22,7 +22,9 @@ final class DeadCellsModel: TrainerHostModel {
     var selectedMutationToAdd: String?
     var selectedMutationToRemove: String?
 
-    private(set) var editGeneration: UInt64 = 0
+    private(set) var runGeneration: UInt64 = 0
+    private var profileGeneration: UInt64 = 0
+    var editGeneration: UInt64 { runGeneration &+ profileGeneration }
     var liveReady: Bool { !detached && hasReadyOwnedRun }
 
     private var hasReadyOwnedRun: Bool {
@@ -33,6 +35,9 @@ final class DeadCellsModel: TrainerHostModel {
     var connected: Bool { liveReady }
     var liveExits: [DeadCellsLiveExit] { liveReady ? live?.exits ?? [] : [] }
     private var gameRunning: Bool { target.isRunning || live?.pid != nil }
+    /// The worker reports a complete durable snapshot. Never rebuild it from
+    /// visible controls: they may contain queued edits or one-shot values.
+    @ObservationIgnored private var acknowledgedSettings: [String: Any]?
     /// What the backend last reported.
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
@@ -77,6 +82,13 @@ final class DeadCellsModel: TrainerHostModel {
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var busy: Bool { backendStatus.busy }
+    private var refreshingLiveState = false
+
+    // A status read can keep an existing editor mounted. Command admission,
+    // including the busy check at commit time, stays independent of focus.
+    var canKeepLiveDraft: Bool {
+        refreshingLiveState && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
+    }
 
     var statusTitle: TrainerTextToken {
         if liveReady {
@@ -189,11 +201,18 @@ final class DeadCellsModel: TrainerHostModel {
         target = services.targetObservation
         backendStatus = services.backendStatus
         admission = services.backendStatus.admission
-        statusObserver = services.session.observeStatus { [weak self] _, current in
+        statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             self.backendStatus = current
             if self.admission != current.admission { self.admission = current.admission }
             if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
+            // Automatic replacement starts a client without calling backendDidStart.
+            // Seed its offline settings before any refresh can return fresh defaults.
+            if !previous.backendAvailable, current.backendAvailable, self.terminationTarget == nil,
+               let settings = self.acknowledgedSettings,
+               self.admission.issue(for: DeadCellsCommand.restoreDesired, connected: false) == nil {
+                self.send(.restoreDesired(settings), operation: "host.refreshStatus", announceSuccess: false)
+            }
         }
         installShortcuts()
     }
@@ -247,7 +266,10 @@ final class DeadCellsModel: TrainerHostModel {
             .status
         }
         guard unavailableReason(request.command) == nil else { return }
-        send(request, operation: "host.refreshStatus", announceSuccess: false)
+        refreshingLiveState = request.command == .liveState
+        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] _ in
+            self?.refreshingLiveState = false
+        })
     }
 
     private func launchGame() {
@@ -637,7 +659,7 @@ final class DeadCellsModel: TrainerHostModel {
         profileShortcutWarning = nil
         send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
             guard success, let self else { return }
-            self.editGeneration &+= 1
+            self.profileGeneration &+= 1
             if self.liveReady { self.refreshFromHost() }
         })
     }
@@ -800,6 +822,7 @@ final class DeadCellsModel: TrainerHostModel {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
         }
         if let desired = payload["desired"] as? [String: Any] {
+            acknowledgedSettings = desired
             if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
                 desiredBlueprintDropChance = chance
             }
@@ -846,24 +869,25 @@ final class DeadCellsModel: TrainerHostModel {
                 switch connectionChange {
                 case .detach(let pid) where pid == observation.pid:
                     if observation.effectsCleared {
-                        if !detached { editGeneration &+= 1 }
+                        if !detached { runGeneration &+= 1 }
                         detached = true
                         selectedLiveExitID = nil
                     } else {
                         runtimeIssue = .init(key: "deadcells.live.actionUnavailable")
                     }
                 case .reconnect(let pid) where pid == observation.pid:
-                    if detached { editGeneration &+= 1 }
+                    if detached { runGeneration &+= 1 }
                     detached = false
                 default: break
                 }
             }
             if observation.phase != .waiting { stopStartupProbe() }
-            if live?.pid != observation.pid || live?.runId != observation.runId {
-                editGeneration &+= 1
+            let runChanged = live?.pid != observation.pid || live?.runId != observation.runId
+                || (live?.phase == .ready) != (observation.phase == .ready)
+            if runChanged {
+                runGeneration &+= 1
             }
-            if live?.pid != observation.pid || live?.runId != observation.runId
-                || live?.encounter?.sceneId != observation.encounter?.sceneId
+            if runChanged || live?.encounter?.sceneId != observation.encounter?.sceneId
                 || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
                 selectedLiveExitID = nil
             }
@@ -873,9 +897,17 @@ final class DeadCellsModel: TrainerHostModel {
             } else if let live {
                 observation.retainWardrobeChoices(from: live)
             }
-            if detached || live?.pid != observation.pid || live?.runId != observation.runId || observation.phase != .ready {
+            if detached || runChanged || observation.phase != .ready {
                 selectedMutationToAdd = nil
                 selectedMutationToRemove = nil
+            } else {
+                // The page may be hidden when a choice disappears.
+                if let id = selectedMutationToRemove, observation.activeMutations?.contains(where: { $0.id == id }) != true {
+                    selectedMutationToRemove = nil
+                }
+                if let id = selectedMutationToAdd, !observation.availableMutations.contains(where: { $0.id == id }) {
+                    selectedMutationToAdd = nil
+                }
             }
             if live != observation { live = observation }
         } catch {
@@ -897,7 +929,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     private func clearLiveObservation() {
         stopStartupProbe()
-        if live != nil { editGeneration &+= 1 }
+        if live != nil { runGeneration &+= 1 }
         live = nil
         selectedMutationToAdd = nil
         selectedMutationToRemove = nil
@@ -921,18 +953,13 @@ final class DeadCellsModel: TrainerHostModel {
         launching = false
         clearLiveObservation()
         diagnostics = []
-        // The stopped backend's desired settings and queued requests are gone.
-        infiniteHealth = false
-        acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
+        // Only accepted settings outlive the worker. Its queue and live
+        // observation belong to the retired session.
         pendingInfiniteHealth = nil
         pendingGameSpeed = nil
         pendingMultipliers = [:]
-        desiredMultipliers = [:]
         pendingCellsMultiplier = nil
-        desiredCellsMultiplier = 1
         pendingBlueprintDropChance = nil
-        desiredBlueprintDropChance = -1
         pendingToggles = [:]
-        desiredToggles = [:]
     }
 }

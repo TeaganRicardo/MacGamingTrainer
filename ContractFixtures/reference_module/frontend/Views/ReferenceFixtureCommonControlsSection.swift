@@ -60,6 +60,7 @@ struct ReferenceFixtureCommonControlsSection: View {
                 guard let amount = Int(id), amounts.contains(amount) else { return }
                 model.setGold(amount, generation: generation)
             }
+            .id(generation)
             .trainerPicker(.rowValue, state: reason == nil ? .interactive : .unavailable)
         }
     }

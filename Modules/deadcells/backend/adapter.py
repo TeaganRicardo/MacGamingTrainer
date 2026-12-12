@@ -129,6 +129,13 @@ class DeadCellsAdapter(GameAdapter):
         self._live_error_state = None
         if command == 'status':
             return self._state_payload()
+        if command == 'restore_desired':
+            # Seed a replacement worker only. No target is acquired here.
+            # live_launch stages non-default preferences for the first ready read.
+            if self._live is not None or params.keys() != DESIRED_DEFAULTS.keys():
+                raise _invalid_value()
+            self.desired = {key: desired_value(key, value) for key, value in params.items()}
+            return self._state_payload()
         if command == 'set_desired':
             feature = params.get('feature')
             if feature not in DESIRED_DEFAULTS:
