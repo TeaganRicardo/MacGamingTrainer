@@ -14,28 +14,7 @@ struct Hades2CurrentRunEffectsPanel: View {
     @State private var traitSearch = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-            // Runtime trait management is a multi-control form. Keep it as a
-            // panel, while the Purging Pool is one functional row and must use
-            // the same Core geometry as every other single-action feature.
-            currentRunTraitsPanel.trainerPanel()
-            let definition = Hades2CheatCatalog.definition(id: "openSellTraits")!
-            TrainerCheatOneShotRow(
-                definition: definition,
-                tint: model.canOpenSellTraits ? theme.accent : theme.inactive,
-                emphasized: model.canOpenSellTraits
-            ) {
-                TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(ShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
-            } actionButton: {
-                TrainerSecondaryActionButton(
-                    title: text("hades2.spawn.open"),
-                    enabled: model.canOpenSellTraits,
-                    widthRole: .compactRow,
-                    helpText: model.openSellTraitsUnavailable.map { localization.string($0) }
-                ) { _ = model.openSellTraits() }
-            }
-            .trainerGroupedRows()
-        }
+        currentRunTraitsPanel.trainerPanel()
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .onChange(of: model.editGeneration) { _, _ in
             focusedField = nil

@@ -3,6 +3,7 @@ import TrainerCore
 
 /// Hades II-specific shortcut defaults and historical schema migrations over Core `TrainerShortcutStore`.
 struct Hades2ShortcutStore {
+    private static let retiredAcquisitionIDs = ["acquireChaosPair", "acquireExactBoon"]
     static let currentLayoutVersion = 9
     private static let moduleNamespace = "hades2"
     static var layoutVersionKey: String { "\(moduleNamespace).shortcut.layoutVersion" }
@@ -23,6 +24,7 @@ struct Hades2ShortcutStore {
         Hades2CheatCatalog.catalog.retiredIDs
             .union(Hades2CheatCatalog.legacyAliases.keys)
             .union(["forceLegendary", "forceDuo"])
+            .union(retiredAcquisitionIDs)
     ).sorted()
 
     private var core: TrainerShortcutStore<ShortcutAction>
@@ -91,14 +93,22 @@ struct Hades2ShortcutStore {
 
     static func defaultLayout() -> [ShortcutAction: HotkeyChord] {
         let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
-        return TrainerHotkeyLayout.defaultLayout(
-            orderedActions: Hades2WorkbenchCatalog.orderedShortcutActions,
+        let actions = Hades2WorkbenchCatalog.orderedShortcutActions
+        // Keep the retired acquisition slots empty by default, not registered.
+        let slotOrder = actions.flatMap { action in
+            action == .openSellTraits ? [action.rawValue] + retiredAcquisitionIDs : [action.rawValue]
+        }
+        let layout = TrainerHotkeyLayout.defaultLayout(
+            orderedActions: slotOrder,
             dedicated: [
-                .decreaseGameSpeed: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
-                .increaseGameSpeed: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
-                .disableAll: TrainerHotkeyLayout.disableAllChord,
+                ShortcutAction.decreaseGameSpeed.rawValue: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
+                ShortcutAction.increaseGameSpeed.rawValue: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
+                ShortcutAction.disableAll.rawValue: TrainerHotkeyLayout.disableAllChord,
             ]
         )
+        return Dictionary(uniqueKeysWithValues: actions.compactMap { action in
+            layout[action.rawValue].map { (action, $0) }
+        })
     }
 
     func chord(_ action: ShortcutAction) -> HotkeyChord {
@@ -164,6 +174,7 @@ struct Hades2ShortcutStore {
         if versions.stored < currentLayoutVersion {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
+        for id in retiredAcquisitionIDs { defaults.removeObject(forKey: namespacedKey(suffix: id)) }
         if versions.legacy != nil { removeLegacyAndRetiredKeys(defaults) }
     }
 

@@ -487,16 +487,14 @@ package enum Hades2CheatCatalog {
             kind: .oneShot,
             label: .key("hades2.spawn.exactBoons"),
             icon: .focus,
-            action: TrainerCheatActionSpec(command: "spawn_reward"),
-            shortcutID: "acquireExactBoon"
+            action: TrainerCheatActionSpec(command: "spawn_reward")
         ),
         TrainerCheatDefinition(
             id: "acquireChaosPair",
             kind: .oneShot,
             label: .key("hades2.shortcut.acquireChaosPair"),
             icon: .splitCircle,
-            action: TrainerCheatActionSpec(command: "acquire_chaos_pair"),
-            shortcutID: "acquireChaosPair"
+            action: TrainerCheatActionSpec(command: "acquire_chaos_pair")
         ),
         TrainerCheatDefinition(
             id: "openSellTraits",

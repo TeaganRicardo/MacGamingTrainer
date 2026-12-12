@@ -1101,6 +1101,12 @@ func pump(_ seconds: TimeInterval = 0.05) {
                     return fields(host).filter { $0.accessibilityLabel() == catalogSearch }.count == 2
                 }
                 let query = fields(host).last { $0.accessibilityLabel() == catalogSearch }!
+                wait("Targeted Boon renders above Pool of Purging") {
+                    host.layoutSubtreeIfNeeded()
+                    let target = namedNativeControl(host, role: "AXStaticText", name: localization.string("hades.catalog"))
+                    let pool = namedNativeControl(host, role: "AXStaticText", name: localization.string("hades.purgingPool"))
+                    return target != nil && pool != nil && target!.frame.midY > pool!.frame.midY
+                }
                 let selectedID = "ArtemisWeaponTrait"
                 model.selectedExactTrait = selectedID
                 wait("original exact trait is available") { exactButton()?.enabled == true }
@@ -1119,7 +1125,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
                     let before = commands().count
                     check(exactButton()?.enabled == false && !model.acquireSelectedTrait(),
                           "\(reason) did not block Apply")
-                    model.performShortcut(HadesShortcutAction.acquireExactBoon.rawValue)
                     pump(0.1)
                     check(commands().count == before, "\(reason) crossed the command boundary")
                 }
@@ -1135,6 +1140,9 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 }
 
                 let before = commands().count
+                for actionID in ["acquireExactBoon", "acquireChaosPair"] { model.performShortcut(actionID) }
+                pump(0.10)
+                check(commands().count == before, "retired acquisition ID dispatched a gameplay command")
                 check(exactButton()?.press() == true, "restored Apply button could not be pressed")
                 wait("restored selection reaches the fixture") { tail(before) == ["add_trait"] && !model.busy }
                 let wire = commands().last?["params"] as? [String: Any]
@@ -2359,7 +2367,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                   "workbench order lost native rooms panel")
             check(HadesWorkbenchCatalog.orderedShortcutActions == [.invincibility, .infiniteHealth, .infiniteMoney,
                 .infiniteRerolls, .fullGodGauge, .infiniteAmmo, .forceEnableRerolls, .decreaseGameSpeed, .increaseGameSpeed,
-                .boonRarityEnabled, .openSellTraits, .acquireChaosPair, .acquireExactBoon,
+                .boonRarityEnabled, .openSellTraits,
                 .moneyMultiplierEnabled, .resourceMultiplierEnabled, .generateFishing, .applyWorldExit,
                 .applyWorldOccurrence, .generateChamberObject, .generateChaosGate, .spawnOlympian, .spawnPickup,
                 .spawnSpecial, .disableAll],
@@ -2385,6 +2393,11 @@ func pump(_ seconds: TimeInterval = 0.05) {
                   && searchFunctions("standard drops").contains { $0.id == "hades.spawn.pickupRewards" && $0.section == .rooms }
                   && searchFunctions("存档编辑器").contains { $0.id == "hades.saveEditor.title" },
                   "bilingual Hades workbench discovery missing entries")
+            for query in ["获取所选奖励", "Acquire Chaos Pair", "指定祝福"] {
+                let actions = searchFunctions(query).filter { $0.section == .boons }
+                check(actions.contains { $0.shortcut == nil }, "lost a targeted boon search destination: " + query)
+                check(actions.allSatisfy { $0.shortcut == nil }, "targeted boon search advertised a retired shortcut")
+            }
             let dynamicResources = [
                 HadesResourceDefinition(id: "z-elixir", names: ["en": "Élixir", "zh-CN": "药水"]),
                 HadesResourceDefinition(id: "a-elixir", names: ["en": "Elixir", "zh-CN": "药水"]),

@@ -450,7 +450,6 @@ enum HadesShortcutAction: String, CaseIterable, Identifiable {
     case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls
     case decreaseGameSpeed, increaseGameSpeed
     case boonRarityEnabled, openSellTraits
-    case acquireChaosPair, acquireExactBoon
     case moneyMultiplierEnabled, resourceMultiplierEnabled, generateFishing
     case applyWorldExit, applyWorldOccurrence, generateChamberObject, generateChaosGate
     case spawnOlympian, spawnPickup, spawnSpecial
@@ -468,8 +467,6 @@ enum HadesShortcutAction: String, CaseIterable, Identifiable {
         case .spawnOlympian: "hades.shortcut.spawnOlympian"
         case .spawnPickup: "hades.shortcut.spawnPickup"
         case .spawnSpecial: "hades.shortcut.spawnSpecial"
-        case .acquireChaosPair: "hades.shortcut.acquireChaosPair"
-        case .acquireExactBoon: "hades.shortcut.acquireExactBoon"
         default: HadesCheatCatalog.definition(id: rawValue)?.label.rawKey ?? "hades.\(rawValue)"
         }
     }
@@ -479,6 +476,7 @@ enum HadesShortcutAction: String, CaseIterable, Identifiable {
 }
 
 struct HadesShortcutStore {
+    private static let retiredAcquisitionIDs = ["acquireChaosPair", "acquireExactBoon"]
     static let currentLayoutVersion = 5
     private static let moduleNamespace = "hades"
     static var layoutVersionKey: String { "\(moduleNamespace).shortcut.layoutVersion" }
@@ -497,14 +495,22 @@ struct HadesShortcutStore {
 
     static func defaultLayout() -> [HadesShortcutAction: HotkeyChord] {
         let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
-        return TrainerHotkeyLayout.defaultLayout(
-            orderedActions: HadesWorkbenchCatalog.orderedShortcutActions,
+        let actions = HadesWorkbenchCatalog.orderedShortcutActions
+        // Keep the retired acquisition slots empty by default, not registered.
+        let slotOrder = actions.flatMap { action in
+            action == .openSellTraits ? [action.rawValue] + retiredAcquisitionIDs : [action.rawValue]
+        }
+        let layout = TrainerHotkeyLayout.defaultLayout(
+            orderedActions: slotOrder,
             dedicated: [
-                .decreaseGameSpeed: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
-                .increaseGameSpeed: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
-                .disableAll: TrainerHotkeyLayout.disableAllChord,
+                HadesShortcutAction.decreaseGameSpeed.rawValue: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
+                HadesShortcutAction.increaseGameSpeed.rawValue: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
+                HadesShortcutAction.disableAll.rawValue: TrainerHotkeyLayout.disableAllChord,
             ]
         )
+        return Dictionary(uniqueKeysWithValues: actions.compactMap { action in
+            layout[action.rawValue].map { (action, $0) }
+        })
     }
 
     private static func shortcutDefaultsKey(for actionID: String) -> String {
@@ -566,6 +572,7 @@ struct HadesShortcutStore {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
         defaults.removeObject(forKey: shortcutDefaultsKey(for: "heal"))
+        for id in retiredAcquisitionIDs { defaults.removeObject(forKey: shortcutDefaultsKey(for: id)) }
         for legacyKey in legacyActionAliases.keys.sorted() {
             defaults.removeObject(forKey: shortcutDefaultsKey(for: legacyKey))
         }

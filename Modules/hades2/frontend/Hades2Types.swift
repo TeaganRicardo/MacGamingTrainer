@@ -134,7 +134,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case invincibility, infiniteHealth, infiniteMana, infiniteMoney, infiniteRerolls
     case forceEnableRerolls, instantCastCooldown, hexAlwaysReady, infiniteAmmo, autoMiniGames
     case decreaseGameSpeed, increaseGameSpeed
-    case boonRarityEnabled, acquireChaosPair, acquireExactBoon, openSellTraits
+    case boonRarityEnabled, openSellTraits
     case moneyMultiplierEnabled, resourceMultiplierEnabled
     case generateFlora, generateMining, generateDigging, generateShades, generateFishing, matureGarden
     case applyWorldExit
@@ -203,8 +203,6 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .spawnOlympian: return "hades2.shortcut.spawnOlympian"
         case .spawnPickup: return "hades2.shortcut.spawnPickup"
         case .spawnSpecial: return "hades2.shortcut.spawnSpecial"
-        case .acquireChaosPair: return "hades2.shortcut.acquireChaosPair"
-        case .acquireExactBoon: return "hades2.shortcut.acquireExactBoon"
         case .openSellTraits: return "hades2.shortcut.openPurgingPool"
         case .applyWorldExit: return "hades2.shortcut.applyWorldExit"
         case .applyNextOccurrence: return "hades2.shortcut.applyNextOccurrence"
