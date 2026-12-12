@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from core.adapter import AdapterError  # noqa: E402
 from games.hades2 import catalog, localization  # noqa: E402
+from games.hades2.resident_session import Hades2ResidentSession  # noqa: E402
 
 
 def test_localization_cache_and_layouts() -> None:
@@ -48,7 +52,7 @@ def test_localization_cache_and_layouts() -> None:
             assert localization.official_display_names({"WeaponUpgrade"}, "zh-CN", game_path=game) == {
                 "WeaponUpgrade": "月神之锤"
             }
-            assert localization._OFFICIAL_TEXT_CACHE[key]["WeaponUpgrade"] == "月神之锤"
+            assert localization._OFFICIAL_TEXT_CACHE[key].index.display_names["WeaponUpgrade"] == "月神之锤"
 
             replacement = base / "ReplacementGame.app"
             replacement_text = replacement / "Contents/Resources/Content/Game/Text/zh-CN/RewardText.zh-CN.sjson"
@@ -127,7 +131,105 @@ def test_catalog_validates_text_once_per_language() -> None:
         localization.invalidate_display_names()
 
 
+def test_installed_text_across_generations() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        game = Path(directory) / "Fixture.app"
+        content = game / "Contents/Resources/Content"
+        names = content / "Game/Text/en/Names.sjson"
+        chinese = content / "Game/Text/zh-CN/Extra/Names.sjson"
+        garden = content / "Scripts/GardenData.lua"
+        for file in (names, chinese, garden):
+            file.parent.mkdir(parents=True)
+        names.write_text('Id = "Parent" DisplayName = "Root"')
+        chinese.write_text('Id = "Fixture" DisplayName = "树根"')
+        help_text = names.with_name("HelpText.sjson")
+        help_text.write_text(
+            'Id = "Fixture" InheritFrom = "Parent"\n'
+            'Id = "Parent" Description = "{$ResourceData.Parent.Name}: {$GardenData.Seeds.X.GrowTimeMax}"'
+        )
+        garden.write_text("\tSeeds = {\n\t\tX = {\n\t\t\tGrowTimeMax = 8,\n\t\t},\n\t}\n")
+        transport = Mock(last_duration=0.01, last_expression_duration=0, tainted=False)
+        transport.attach.side_effect = lambda pid: setattr(transport, "pid", pid)
+        transport.detach.side_effect = lambda: setattr(transport, "pid", None)
+        session = Hades2ResidentSession(transport, bootstrap="fixture", game_path=game)
+
+        def status(generation, count, revision=1):
+            transport.execute.return_value = json.dumps({
+                "__trainerObservation": {"generation": generation, "revision": revision, "retained": []},
+                "resources": [{"id": "Fixture", "count": count}],
+            })
+            reply = session.status()
+            row = reply.payload["resources"][0]
+            assert row["count"] == count and session.catalog_generation == generation
+            return row
+
+        session.attach(101)
+        first = status("A", 11)
+        assert first["englishName"] == "Root" and first["name"] == "树根"
+        assert first["officialDescription"]["en"]["text"] == "Root: 8"
+        first["officialDescription"]["en"]["text"] = "caller edit"
+        session.detach()
+        assert session.catalog_generation is None
+        assert session._observation_revision is None and not session._observation_collections
+        session.attach(202)
+        transport.execute.side_effect = AdapterError("waiting", "fixture loading")
+        try:
+            session.status()
+        except AdapterError as error:
+            assert error.code == "waiting"
+        else:
+            raise AssertionError("failed first status accepted")
+        assert session.pid == 202 and session.catalog("A") is None
+        session.detach()
+        session.attach(202)
+        transport.execute.side_effect = None
+        with patch.object(localization, "_build_text_index", side_effect=AssertionError("reparsed unchanged text")):
+            assert status("B", 12)["officialDescription"]["en"]["text"] == "Root: 8"
+            with patch.object(Path, "rglob", side_effect=AssertionError("rescanned on a hot command")):
+                status("B", 13, 2)
+            session.invalidate_generation()
+            status("B", 14)
+            status("C", 15)
+
+        # Name-only changes are invisible to the directory and description-file mtimes.
+        stamp = names.stat()
+        names.write_text('Id = "Parent" DisplayName = "Leaf"')
+        os.utime(names, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        changed = status("D", 16)
+        assert changed["englishName"] == "Leaf"
+        assert changed["officialDescription"]["en"]["text"] == "Leaf: 8"
+        garden.write_text(garden.read_text().replace("8", "42"))
+        chinese.unlink()
+        changed = status("E", 17)
+        assert changed["nameSource"] == "official_en_fallback"
+        assert changed["officialDescription"]["en"]["text"] == "Leaf: 42"
+        chinese.write_text('Id = "Fixture" DisplayName = "叶子"')
+        assert status("F", 18)["name"] == "叶子"
+
+        read = Path.open
+
+        def unreadable(path, *args, **kwargs):
+            if path == names:
+                raise PermissionError("fixture")
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "open", unreadable):
+            assert status("G", 19)["englishNameSource"] == "official_zh_fallback"
+        assert status("G", 20, 2)["englishName"] == "Leaf"
+
+        other = Path(directory) / "Replacement.app"
+        replacement = other / names.relative_to(game)
+        replacement.parent.mkdir(parents=True)
+        replacement.write_bytes(b'Id = "Fixture" DisplayName = "Replacement\r\nGame"')
+        session.set_game_path(other)
+        session.attach(303)
+        assert status("H", 21)["englishName"] == "Replacement\nGame"
+        assert localization.official_display_names(["Fixture"], "en", game_path=game) == {"Fixture": "Leaf"}
+        localization.invalidate_display_names()
+
+
 if __name__ == "__main__":
+    test_installed_text_across_generations()
     test_localization_cache_and_layouts()
     test_catalog_validates_text_once_per_language()
     print("hades2_localization_cache_ok")
