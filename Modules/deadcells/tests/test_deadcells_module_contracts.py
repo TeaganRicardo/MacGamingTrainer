@@ -20,6 +20,7 @@ from module_contract_helpers import (  # noqa: E402
 )
 import module_support  # noqa: E402
 from games.deadcells.adapter import DESIRED_DEFAULTS  # noqa: E402
+from games.deadcells.command_contract import command_metadata  # noqa: E402
 from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG  # noqa: E402
 
 # Derive coverage from the actual runtime profile fields, including differently named native flags.
@@ -49,6 +50,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
 check_command_budget_audit("deadcells")
+# The generic editor budgets opening and releasing a workspace separately.
+for command in command_metadata():
+    name = command["name"]
+    if name.startswith("save_editor_"):
+        assert command["timeoutSeconds"] == {"save_editor_open": 35, "save_editor_close": 10}.get(name, 30), name
 
 # 3. Every key the module uses exists in English and Simplified Chinese.
 check_module_localization("deadcells", expected_namespace="deadcells", check_swift_cjk=True)

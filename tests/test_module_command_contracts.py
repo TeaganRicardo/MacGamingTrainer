@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend")]
 
-from module_contract_helpers import verify_command_swift_flags  # noqa: E402
+from module_contract_helpers import check_command_budget_audit, verify_command_swift_flags  # noqa: E402
 from reference_module_project import MODULE_ID, create_project  # noqa: E402
 
 
@@ -31,6 +31,7 @@ def test_reference_module_command_contract_codegen_parity() -> None:
             check=True,
         )
         assert out.read_bytes() == checked_in.read_bytes(), "reference_fixture command contract drifted"
+        check_command_budget_audit(MODULE_ID, root=project)
 
 
 def test_small_timeout_values_preserved() -> None:
