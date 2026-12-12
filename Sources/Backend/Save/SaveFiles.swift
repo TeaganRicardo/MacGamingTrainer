@@ -1,0 +1,304 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+struct SaveKey: Hashable, Comparable {
+    let rootID: String
+    let relativePath: String
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.rootID, lhs.relativePath) < (rhs.rootID, rhs.relativePath)
+    }
+
+    var identity: [String: String] { ["rootId": rootID, "relativePath": relativePath] }
+
+    var isValid: Bool {
+        Self.component(rootID) && relativePath.split(separator: "/", omittingEmptySubsequences: false)
+            .allSatisfy { Self.component(String($0)) }
+    }
+
+    static func component(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/")
+            && !name.contains("\\") && !name.contains("\0")
+    }
+}
+
+struct SaveFile {
+    let key: SaveKey
+    let url: URL
+}
+
+protocol SaveProvider {
+    func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey]
+    func restoreBusy(files: [SaveFile]) throws -> Bool
+    func describeSnapshot(files: [SaveFile], createdAt: String) throws -> [String: Any]?
+}
+
+extension SaveProvider {
+    func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] { declared.map(\.key) }
+    func restoreBusy(files: [SaveFile]) throws -> Bool { false }
+    func describeSnapshot(files: [SaveFile], createdAt: String) throws -> [String: Any]? { nil }
+}
+
+struct DefaultSaveProvider: SaveProvider {}
+
+struct SaveFailure: Error, CustomStringConvertible {
+    let code: String
+    let presentation: String
+    let description: String
+    let recoveryPath: String?
+
+    init(_ code: String, _ presentation: String, _ reason: String, recoveryPath: String? = nil) {
+        self.code = code
+        self.presentation = presentation
+        self.description = reason
+        self.recoveryPath = recoveryPath
+    }
+
+    static func unsafe(_ text: String) -> Self { Self("save_unsafe", "host.save.error.unsafe", text) }
+    static func invalid(_ text: String) -> Self { Self("snapshot_invalid", "host.save.error.invalidSnapshot", text) }
+    static func request(_ text: String) -> Self { Self("invalid_request", "host.save.error.failed", text) }
+    static func busy(_ text: String) -> Self { Self("save_busy", "host.save.error.busy", text) }
+    static func missing(_ text: String) -> Self { Self("save_not_found", "host.save.error.notFound", text) }
+    static func restore(_ text: String) -> Self { Self("restore_failed", "host.save.error.restoreFailed", text) }
+    static func changed(_ text: String) -> Self { Self("save_target_changed", "host.saveEditor.targetChanged", text) }
+    static func rollback(_ root: URL, _ text: String) -> Self {
+        Self("rollback_failed", "host.save.error.rollbackFailed", text, recoveryPath: root.path)
+    }
+}
+
+struct SaveManagement: Decodable {
+    struct Root: Decodable {
+        let id: String
+        let path: String
+        let include: [String]
+    }
+
+    let roots: [Root]
+    let hotBackup: Bool
+    let restorePolicy: String
+    let stagedRestore: Bool
+
+    func directories(home: URL) throws -> [String: URL] {
+        var result = [String: URL]()
+        for root in roots {
+            guard SaveKey.component(root.id), result[root.id] == nil, !root.include.isEmpty,
+                  root.path.hasPrefix("/") || root.path.hasPrefix("~/") else {
+                throw SaveFailure.unsafe("Invalid save root.")
+            }
+            result[root.id] = root.path.hasPrefix("~/")
+                ? home.appendingPathComponent(String(root.path.dropFirst(2)), isDirectory: true)
+                : URL(fileURLWithPath: root.path, isDirectory: true)
+        }
+        return result
+    }
+}
+
+
+func saveBool(_ value: Any?) -> Bool? {
+    guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+    return n.boolValue
+}
+
+func savePOSIXError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+func saveStat(_ url: URL) throws -> stat? {
+    var value = stat()
+    if lstat(url.path, &value) != 0 {
+        if errno == ENOENT { return nil }
+        throw savePOSIXError()
+    }
+    return value
+}
+
+extension stat {
+    var saveKind: mode_t { st_mode & S_IFMT }
+    func matches(_ other: stat?) -> Bool { st_dev == other?.st_dev && st_ino == other?.st_ino }
+}
+
+func saveDirectory(_ url: URL, create: Bool = false) throws -> Bool {
+    if try saveStat(url) == nil {
+        if !create { return false }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+    guard try saveStat(url)?.saveKind == S_IFDIR else { throw SaveFailure.unsafe("Unsafe save directory.") }
+    return true
+}
+
+func saveHash(_ data: Data) -> String { SHA256.hash(data: data).saveHex }
+
+extension SHA256.Digest {
+    var saveHex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+// Hold the directory through the entire read or swap. Revalidate the path at
+// the end as well: a save root can be renamed while the descriptor stays open.
+final class SaveDirectory {
+    let url: URL
+    let fd: Int32
+    private let identity: stat
+
+    init(root: URL, subpath: String = "", create: Bool = false) throws {
+        guard try saveDirectory(root, create: create), let rootStat = try saveStat(root) else {
+            throw SaveFailure.unsafe("Missing save directory.")
+        }
+        let flags = O_RDONLY | O_NOFOLLOW | O_DIRECTORY
+        var parent = Darwin.open(root.path, flags)
+        guard parent >= 0 else { throw savePOSIXError() }
+        var path = root
+        var metadata = stat()
+        do {
+            guard fstat(parent, &metadata) == 0, rootStat.matches(metadata) else {
+                throw SaveFailure.unsafe("Save root changed while opening.")
+            }
+            for part in subpath.split(separator: "/").map(String.init) {
+                guard SaveKey.component(part) else { throw SaveFailure.unsafe("Invalid directory component.") }
+                if create, mkdirat(parent, part, 0o700) < 0, errno != EEXIST { throw savePOSIXError() }
+                let next = openat(parent, part, flags)
+                guard next >= 0 else { throw savePOSIXError() }
+                close(parent)
+                parent = next
+                path.appendPathComponent(part, isDirectory: true)
+            }
+            guard fstat(parent, &metadata) == 0 else { throw savePOSIXError() }
+        } catch {
+            close(parent)
+            throw error
+        }
+        url = path
+        fd = parent
+        identity = metadata
+    }
+
+    deinit { close(fd) }
+
+    func verify() throws {
+        guard identity.matches(try saveStat(url)) else { throw SaveFailure.unsafe("Save directory changed.") }
+    }
+
+    func openFile(_ name: String) throws -> FileHandle {
+        guard SaveKey.component(name) else { throw SaveFailure.unsafe("Invalid file name.") }
+        let f = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard f >= 0 else { throw savePOSIXError() }
+        let file = FileHandle(fileDescriptor: f, closeOnDealloc: true)
+        var metadata = stat()
+        guard fstat(f, &metadata) == 0, metadata.saveKind == S_IFREG else {
+            throw SaveFailure.unsafe("Non-regular save file.")
+        }
+        return file
+    }
+
+    func read(_ name: String) throws -> Data {
+        let source = try openFile(name)
+        let data = try source.readToEnd() ?? Data()
+        try verify()
+        return data
+    }
+
+    func digest(_ name: String) throws -> (inode: ino_t, size: Int64, hash: String) {
+        let source = try openFile(name)
+        var metadata = stat()
+        guard fstat(source.fileDescriptor, &metadata) == 0 else { throw savePOSIXError() }
+        var hash = SHA256()
+        while let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
+        return (metadata.st_ino, metadata.st_size, hash.finalize().saveHex)
+    }
+}
+
+extension SaveFile {
+    func directory(create: Bool = false) throws -> SaveDirectory {
+        let parts = key.relativePath.split(separator: "/")
+        let root = parts.reduce(url) { current, _ in current.deletingLastPathComponent() }
+        return try SaveDirectory(root: root, subpath: parts.dropLast().joined(separator: "/"), create: create)
+    }
+
+    func data() throws -> Data { try directory().read(url.lastPathComponent) }
+
+    func digest() throws -> String {
+        let parent = try directory()
+        let digest = try parent.digest(url.lastPathComponent)
+        try parent.verify()
+        return digest.hash
+    }
+}
+
+final class CoreSaveService {
+    let spec: SaveManagement
+    let roots: [String: URL]
+    let provider: any SaveProvider
+    let gameID: String
+    let dataDirectory: URL
+    let running: () throws -> Bool
+    var retentionWarning = ""
+
+    init(gameID: String, spec: SaveManagement, dataDirectory: URL, home: URL,
+         provider: any SaveProvider = DefaultSaveProvider(), running: @escaping () throws -> Bool) throws {
+        self.gameID = gameID
+        self.spec = spec
+        self.dataDirectory = dataDirectory
+        self.provider = provider
+        self.running = running
+        roots = try spec.directories(home: home)
+    }
+
+    func live(_ key: SaveKey) throws -> SaveFile {
+        guard key.isValid, let root = roots[key.rootID] else { throw SaveFailure.unsafe("Invalid save target.") }
+        return SaveFile(key: key, url: root.appendingPathComponent(key.relativePath, isDirectory: false))
+    }
+
+    func resolve(owned: Set<SaveKey>? = nil) throws -> [SaveFile] {
+        var declared = [SaveFile]()
+        var volatile = Set<SaveKey>()
+        for root in spec.roots {
+            let base = roots[root.id]!
+            guard try saveDirectory(base) else { continue }
+            func collect(_ path: URL, _ prefix: String, _ glob: ArraySlice<String>) throws {
+                guard let pattern = glob.first, SaveKey.component(pattern) else {
+                    throw SaveFailure.unsafe("Invalid save pattern.")
+                }
+                let directory = try SaveDirectory(root: base, subpath: prefix)
+                for name in try FileManager.default.contentsOfDirectory(atPath: path.path) {
+                    guard fnmatch(pattern, name, 0) == 0 || pattern == "**" else { continue }
+                    let candidate = path.appendingPathComponent(name, isDirectory: false)
+                    let key = SaveKey(rootID: root.id, relativePath: prefix + name)
+                    let kind = try saveStat(candidate)?.saveKind
+                    if kind == S_IFDIR {
+                        if glob.count > 1 || pattern == "**" {
+                            try collect(candidate, prefix + name + "/", pattern == "**" ? glob : glob.dropFirst())
+                        }
+                    } else if glob.count == 1 {
+                        if name.wholeMatch(of: #/\.trainer-hot-save-[0-9a-f]{32}/#) != nil { continue }
+                        if let owned, !owned.contains(key) { volatile.insert(key) }
+                        if kind == nil && volatile.contains(key) { continue }
+                        guard kind == S_IFREG else { throw SaveFailure.unsafe("Unsafe save file.") }
+                        declared.append(SaveFile(key: key, url: candidate))
+                    }
+                }
+                if pattern == "**", glob.count > 1 { try collect(path, prefix, glob.dropFirst()) }
+                try directory.verify()
+            }
+            for pattern in root.include {
+                try collect(base, "", pattern.components(separatedBy: "/")[...])
+            }
+        }
+        let selection = try provider.resolve(roots: roots, declared: declared)
+        return try Set(selection).sorted().compactMap { key in
+            let file = try live(key)
+            let kind = try saveStat(file.url)?.saveKind
+            if kind == nil && volatile.contains(key) { return nil }
+            guard kind == S_IFREG else { throw SaveFailure.unsafe("Missing or unsafe save file.") }
+            try file.directory().verify()
+            return file
+        }
+    }
+}
+
+// Foundation canonicalizes /private/tmp back to /tmp on macOS. Resolve the
+// physical name exactly as pathlib.resolve() does for cross-worker markers.
+extension URL {
+    var savePhysicalPath: String {
+        guard let p = realpath(path, nil) else { return path }
+        defer { free(p) }
+        return String(cString: p)
+    }
+}
