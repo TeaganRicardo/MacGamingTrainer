@@ -54,7 +54,7 @@ enum DeadCellsRequest {
     case liveGrantRune(runID: Int, profileGeneration: Int, runeID: String)
     case liveCompleteCollector(runID: Int, profileGeneration: Int, menuID: Int, id: String)
     case liveBlueprintDiscovery(runID: Int, profileGeneration: Int, id: String?)
-    case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String?)
+    case liveAffix(action: String, runID: Int, slot: String, token: Int, id: String)
     case exportWorkshop(source: URL, destination: URL, changes: [String: Any])
 
     var command: DeadCellsCommand {
@@ -130,9 +130,7 @@ enum DeadCellsRequest {
         case .liveMutation(let action, let runID, let id):
             return ["action": action, "runId": runID, "id": id]
         case .liveAffix(let action, let runID, let slot, let token, let id):
-            var params: [String: Any] = ["action": action, "runId": runID, "slot": slot, "token": token]
-            if let id { params["id"] = id }
-            return params
+            return ["action": action, "runId": runID, "slot": slot, "token": token, "id": id]
         case .liveAddScroll(let runID):
             return ["runId": runID]
         case .liveRefillFlasks(let runID):

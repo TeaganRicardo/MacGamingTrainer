@@ -28,7 +28,6 @@ from .fields import (
     CELL_DROP_BONUS_SHIFT,
     ADD_MUTATION,
     ADD_SCROLL,
-    AFFIX_OPTIONS,
     CLEAR_ROOM,
     COLLECTOR_COMPLETE,
     DECIMAL_SCALE,
@@ -208,7 +207,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     for slot, raw in zip(EQUIPMENT_SLOTS, equipment):
         if raw == "-":
             continue
-        token, identifier, gear_level, active, inactive, ammo = raw.split(":")
+        token, identifier, gear_level, active, inactive, ammo, *compatibility = raw.split(":")
         if ammo != "-":
             current, capacity = map(int, ammo.split(","))
             ammunition[slot] = {"current": current, "capacity": capacity}
@@ -220,6 +219,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
                 "level": int(gear_level),
                 "affixes": _identifiers(active),
                 "inactiveAffixes": _identifiers(inactive),
+                "compatibleAffixes": _identifiers(compatibility[0]) if compatibility else [],
             }
         )
     return (
@@ -619,14 +619,9 @@ class DeadCellsLiveSession:
             self._unknown_outcome()
         return state
 
-    def affix(self, action, slot, token, identifier=None, choices=()):
+    def affix(self, action, slot, token, identifier):
         self._require_ready()
         slot_index = EQUIPMENT_SLOTS.index(slot)
-        if action == "options":
-            payload = b"".join(_INT32.pack(len(candidate)) + candidate.encode("ascii") for candidate in choices)
-            state, detail = self._attempt(AFFIX_OPTIONS, slot_index, payload, token)
-            state["affixOptions"] = {"slot": slot, "token": token, "ids": _identifiers(detail)}
-            return state
         operation = {"add": ADD_AFFIX, "remove": REMOVE_AFFIX}[action]
         previous = next(
             (item for item in self.observed["loadout"] if item["slot"] == slot and item["token"] == token), None
@@ -636,8 +631,8 @@ class DeadCellsLiveSession:
         previous_count = (previous["affixes"] + previous["inactiveAffixes"]).count(identifier)
         state, _ = self._attempt(operation, slot_index, identifier.encode("ascii"), token)
         observed = next((item for item in state["loadout"] if item["slot"] == slot and item["token"] == token), None)
-        if observed is None:
-            raise _error("stale_item", "staleItem")
+        if observed is None or observed["itemId"] != previous["itemId"]:
+            raise LiveTargetChanged(state, "stale_item", "staleItem")
         count = (observed["affixes"] + observed["inactiveAffixes"]).count(identifier)
         if (action == "add" and count <= previous_count) or (action == "remove" and count >= previous_count):
             raise _error("action_unavailable", "actionUnavailable")
@@ -684,7 +679,7 @@ class DeadCellsLiveSession:
         outcome, detail = reply.pop("result")
         if outcome == "outcome_unknown":
             self._unknown_outcome()
-        if outcome in ("stale_scene", "outfit_unavailable", "head_unavailable"):
+        if outcome in ("stale_scene", "stale_item", "outfit_unavailable", "head_unavailable"):
             raise LiveTargetChanged(reply, outcome, _ATTEMPT_ERRORS[outcome])
         if outcome != "ok":
             raise _error(outcome, _ATTEMPT_ERRORS[outcome])
@@ -708,13 +703,7 @@ class DeadCellsLiveSession:
         pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        query = (
-            operation == AFFIX_OPTIONS
-            or operation in (OUTFIT, HEAD)
-            and value == 0
-            or operation == DISCOVER_BLUEPRINT
-            and value == -1
-        )
+        query = operation in (OUTFIT, HEAD) and value == 0 or operation == DISCOVER_BLUEPRINT and value == -1
         changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:

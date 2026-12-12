@@ -24,7 +24,7 @@ from core.protocol import JsonlRequestRouter  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, REMOVE_AFFIX, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
@@ -237,14 +237,14 @@ class GameFixture:
                     elif operation == REMOVE_MUTATION:
                         self.mutations.remove(identifier)
                         outcome = "ok"
-                    elif operation in (ADD_AFFIX, AFFIX_OPTIONS):
+                    elif operation in (ADD_AFFIX, REMOVE_AFFIX):
                         outcome = "stale_item"
                         if target == self.token:
                             outcome = "ok"
                             if operation == ADD_AFFIX:
                                 self.affixes.append(identifier)
                             else:
-                                detail = "-,FireDamage"
+                                self.affixes.remove(identifier)
                     elif operation == REPLACE_EQUIPMENT:
                         level, quality = struct.unpack_from("<ii", payload)
                         identifier = payload[8:].decode("ascii")
@@ -358,8 +358,9 @@ class GameFixture:
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
+                compatible = ["FireDamage", "Pierce", "-"][len(self.affixes)]
                 current = (
-                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-:-"
+                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-:-:{compatible}"
                     if 0 in self.gear else "-"
                 )
                 backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-:-" if 5 in self.gear else "-"
@@ -1178,9 +1179,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert session.mutation("add", "P_CDR_Kill")["mutations"] == ["P_CDR_Kill"]
             assert session.mutation("remove", "P_CDR_Kill")["mutations"] == []
             item = initial["loadout"][0]
-            choices = session.affix("options", item["slot"], item["token"], choices=["FireDamage", "Pierce"])
-            assert choices["affixOptions"] == {"slot": "weapon1", "token": 2, "ids": ["FireDamage"]}
-
+            assert item["compatibleAffixes"] == ["FireDamage"]
             session.process.token += 1
             with self.assertRaises(AdapterError) as changed:
                 session.affix("add", item["slot"], item["token"], "FireDamage")
@@ -1188,6 +1187,13 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert session.process.affixes == []
             current = session.affix("add", item["slot"], session.process.token, "FireDamage")
             assert current["loadout"][0]["affixes"] == ["FireDamage"]
+            assert current["loadout"][0]["compatibleAffixes"] == ["Pierce"]
+            second = session.affix("add", item["slot"], session.process.token, "Pierce")
+            assert second["loadout"][0]["affixes"] == ["FireDamage", "Pierce"]
+            assert second["loadout"][0]["compatibleAffixes"] == []
+            removed = session.affix("remove", item["slot"], session.process.token, "Pierce")
+            assert removed["loadout"][0]["compatibleAffixes"] == ["Pierce"]
+            assert session.process.operations[-3:] == [(ADD_AFFIX, 0), (ADD_AFFIX, 0), (REMOVE_AFFIX, 0)]
 
     def test_equipment_replacement_targets_only_the_attested_occupied_slot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1806,7 +1812,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert changed.exception.code == "stale_scene"
             assert session.state()["encounter"]["levelId"] == "T_Courtyard"
 
-    def test_missing_affix_choices_reply_does_not_block_changes(self):
+    def test_status_miss_retains_last_known_equipment_options(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
@@ -1817,9 +1823,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             game.accepting = False
             ticks = itertools.count(step=1.0)
             with patch.object(live.time, "monotonic", side_effect=lambda: next(ticks)), patch.object(live.time, "sleep"):
-                with self.assertRaises(AdapterError) as failed:
-                    session.affix("options", item["slot"], item["token"], choices=["FireDamage"])
-            assert failed.exception.code == "runtime_unavailable"
+                assert session.state()["phase"] == "stale"
+            assert session.observed["loadout"][0]["compatibleAffixes"] == ["FireDamage"]
             game.accepting = True
             assert session.affix("add", item["slot"], item["token"], "FireDamage")["loadout"][0]["affixes"] == [
                 "FireDamage"

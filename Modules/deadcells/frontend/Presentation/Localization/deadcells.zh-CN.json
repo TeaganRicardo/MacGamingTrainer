@@ -369,7 +369,6 @@
     "deadcells.feature.equipment.selectModifier": "选择词条",
     "deadcells.feature.equipment.addModifier": "添加",
     "deadcells.feature.equipment.removeModifier": "移除",
-    "deadcells.feature.equipment.loadModifiers": "检查适配",
     "deadcells.live.shopRestockUnavailable": "请对准普通商店的刷新装置；店内须有空货架和备货。",
     "deadcells.feature.restockShop.help": "对准商店刷新装置使用。只给空货架补货，不替换在售商品，也不消耗刷新次数。",
     "deadcells.live.outfitUnavailable": "请打开游戏内换装界面，选择已拥有且兼容当前头部的装束。",

@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
@@ -869,20 +869,38 @@ class LiveUpdate:
         for jump in end:
             self.jump_to(jump, len(self.instructions))
 
-    def affix_options(self, packet, length, item, detail):
-        # Concatenated length-prefixed IDs let the runtime test the original eligibility rule.
-        cursor, size_of_length = self.constant(REQUEST_HEADER.size), self.constant(4)
+    def compatible_affixes(self, item, signature, amulet):
+        # One cache per slot. Only enumerate CastleDB when the token, kind, level
+        # or active/inactive affixes change. Ammo is not part of eligibility.
+        key, ids = (self.new_global(self.types["String"]) for _ in range(2))
+        previous, result = self.read_global(key, "String"), self.read_global(ids, "String")
+        miss = self.emit("JNull", reg=previous, offset=0)
+        cached = self.emit("JEq", a=self.call(14, previous, signature), b=self.constant(0), offset=0)
+        self.jump_to(miss, len(self.instructions))
+        self.emit("Mov", dst=result, src=self.literal("-"))
+        rows = self.get(self.get(self.read_global(658, "$Data"), "affix"), "all")
+        index, length, comma = self.constant(0), self.call(695, rows), self.literal(",")
         start = self.emit("Label")
-        finished = self.emit("JSGte", a=cursor, b=length, offset=0)
-        size = self.call(313, packet, cursor)
-        self.emit("Add", dst=cursor, a=cursor, b=size_of_length)
-        identifier = self.call(316, packet, cursor, size, self.none(316, 3))
-        self.emit("Add", dst=cursor, a=cursor, b=size)
-        denied = self.emit("JFalse", cond=self.call(499, item, identifier), offset=0)  # InventItem.canReceiveAffix
-        self.emit("Mov", dst=detail, src=self.call(20, self.call(20, detail, self.literal(",")), identifier))
-        self.jump_to(denied, len(self.instructions))
+        finished = self.emit("JSGte", a=index, b=length, offset=0)
+        row = self.register(5099)  # Stock CastleDB Affix.
+        self.emit("ToVirtual", dst=row, src=self.call(696, rows, index))
+        self.emit("Incr", dst=index)
+        group = self.get(row, "group")
+        # Common and rare on all equipment; stat modifiers only on amulets.
+        allowed = [self.emit("JEq", a=group, b=self.constant(g), offset=0) for g in ((0, 2, 3) if amulet else (2, 3))]
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        for jump in allowed:
+            self.jump_to(jump, len(self.instructions))
+        identifier = self.get(row, "id")
+        # Same InventItem.canReceiveAffix check as the actual addition.
+        self.jump_to(self.emit("JFalse", cond=self.call(499, item, identifier), offset=0), start)
+        self.emit("Mov", dst=result, src=self.call(20, self.call(20, result, comma), identifier))
         self.jump_to(self.emit("JAlways", offset=0), start)
         self.jump_to(finished, len(self.instructions))
+        self.emit("SetGlobal", **{"global": ids, "src": result})
+        self.emit("SetGlobal", **{"global": key, "src": signature})
+        self.jump_to(cached, len(self.instructions))
+        return result
 
     def reforge_affixes(self, length, hero, inventory, slots, slot, item, outcome):
         end = [
@@ -944,9 +962,9 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
 
     def edit_affixes(self, operation, identifier, packet, length, game, hero, inventory, slots, slot, expected,
-                     outcome, detail):
+                     outcome):
         jumps = []
-        for action in (ADD_AFFIX, REMOVE_AFFIX, AFFIX_OPTIONS, REFORGE_AFFIXES, SET_GEAR_QUALITY, MAKE_LEGENDARY):
+        for action in (ADD_AFFIX, REMOVE_AFFIX, REFORGE_AFFIXES, SET_GEAR_QUALITY, MAKE_LEGENDARY):
             jumps.append(self.emit("JEq", a=operation, b=self.constant(action), offset=0))
         unhandled = self.emit("JAlways", offset=0)
         for jump in jumps:
@@ -982,11 +1000,6 @@ class LiveUpdate:
         self.edit_gear_quality(packet, length, game, hero, inventory, slots, slot, item, outcome)
         end.append(self.emit("JAlways", offset=0))
         self.jump_to(not_quality, len(self.instructions))
-        edit = self.emit("JNotEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0)
-        self.affix_options(packet, length, item, detail)
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        end.append(self.emit("JAlways", offset=0))
-        self.jump_to(edit, len(self.instructions))
         end.append(self.emit("JNull", reg=identifier, offset=0))
         remove = self.emit("JNotEq", a=operation, b=self.constant(ADD_AFFIX), offset=0)
         end.append(self.emit("JFalse", cond=self.call(499, item, identifier), offset=0))
@@ -1207,7 +1220,7 @@ class LiveUpdate:
             self.jump_to(jump, len(self.instructions))
         return scene
 
-    def equipment_record(self, item, token, weapons):
+    def equipment_record(self, item, token, weapons, amulet):
         record = self.literal("-")
         missing = self.emit("JNull", reg=item, offset=0)
         separator = self.literal(":")
@@ -1217,12 +1230,14 @@ class LiveUpdate:
             self.as_string(self.call(472, item)),
             self.join_identifiers(item, "affixes"),
             self.join_identifiers(item, "inactiveAffixes"),
-            observe_ammunition(self, weapons, item) if weapons is not None else self.literal("-"),
         )
         value = values[0]
         for next_value in values[1:]:
             value = self.call(20, self.call(20, value, separator), next_value)
-        self.emit("Mov", dst=record, src=value)
+        compatible = self.compatible_affixes(item, value, amulet)
+        ammo = observe_ammunition(self, weapons, item) if weapons is not None else self.literal("-")
+        value = self.call(20, self.call(20, value, separator), ammo)
+        self.emit("Mov", dst=record, src=self.call(20, self.call(20, value, separator), compatible))
         self.jump_to(missing, len(self.instructions))
         return record
 
@@ -1533,7 +1548,6 @@ class LiveUpdate:
             self.emit("JSGte", a=self.constant(REQUEST_HEADER.size), b=length, offset=0),
             self.emit("JEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
             self.emit("JEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
-            self.emit("JEq", a=operation, b=self.constant(AFFIX_OPTIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0),
             self.emit("JEq", a=operation, b=self.constant(REPLACE_EQUIPMENT), offset=0),
@@ -1559,7 +1573,7 @@ class LiveUpdate:
         self.edit_mutations(operation, identifier, game, hero, inventory, outcome)
         self.reset_mutations(operation, length, game, hero, inventory, data, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
-                          outcome, detail)
+                          outcome)
         self.wardrobe(operation, argument, identifier, expected_target, hero, user, outcome, detail)
         self.wardrobe(operation, argument, identifier, expected_target, hero, user, outcome, detail, head=True)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
@@ -1627,7 +1641,7 @@ class LiveUpdate:
             self.as_string(self.get(hero, "assistMapRevealed")),
             self.owned_dlc(),
             self.join_identifiers(self.call(431, inventory), item_kind=True),
-            *(self.equipment_record(item, token, weapons if slot in ("weapon1", "weapon2") else None)
+            *(self.equipment_record(item, token, weapons if slot in ("weapon1", "weapon2") else None, slot == "amulet")
               for slot, (item, token) in zip(EQUIPMENT_SLOTS, slots, strict=True)),
             self.observe_shop(game, hero, stage),
             collector,

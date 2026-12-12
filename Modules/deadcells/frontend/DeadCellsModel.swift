@@ -906,7 +906,6 @@ final class DeadCellsModel: TrainerHostModel {
                 || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
                 selectedLiveExitID = nil
             }
-            if !detached, let live { observation.retainAffixChoices(from: live) }
             if detached || !wardrobeOwnershipConfirmed {
                 observation.clearWardrobeChoices()
             } else if let live {
@@ -925,6 +924,9 @@ final class DeadCellsModel: TrainerHostModel {
                 }
             }
             if live != observation { live = observation }
+            if !detached, observation.phase == .ready, runChanged || selectedLiveEquipment == nil {
+                selectedEquipmentSlot = observation.equipment?.first.flatMap { DeadCellsEquipmentSlot(rawValue: $0.slot) }
+            }
         } catch {
             clearLiveObservation()
             runtimeIssue = .init(key: "host.backend.error.protocolError")
@@ -946,6 +948,7 @@ final class DeadCellsModel: TrainerHostModel {
         stopStartupProbe()
         if live != nil { runGeneration &+= 1 }
         live = nil
+        selectedEquipmentSlot = nil
         selectedMutationToAdd = nil
         selectedMutationToRemove = nil
         detached = false

@@ -50,7 +50,9 @@ scroll_count = 0
 collector_purchased = False
 
 
-def ready(adapter, *, affix_options=False):
+added = []
+
+def ready(adapter):
     # Use the historic gameplay asset's receipt format, not a second frontend wire model.
     rows = [
         "-" if field.name == "heroInfection" else
@@ -59,16 +61,16 @@ def ready(adapter, *, affix_options=False):
         for field in FIELDS
     ]
     token = (home / "equipment-token").read_text(encoding="ascii") if (home / "equipment-token").exists() else "2"
+    current = ",".join(added) if token == "2" and added else "-"
+    choices = ["FireDamage", "Pierce", "-"][len(added)] if token == "2" else "Pierce"
     collector = "-"
     if (home / "collector-open").exists():
         collector = "66,QuickSword,20,0,true,false" if collector_purchased else "66,QuickSword,20,3,false,true"
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-:-", "-", "-", "-", "3:Amulet:5:-:-:-", "-", "false", collector, "-",
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:{current}:-:-:{choices}", "-", "-", "-", "3:Amulet:5:-:-:-:Pierce", "-", "false", collector, "-",
     ]
     observed, _, _ = _observation(receipt)
-    if affix_options:
-        observed["affixOptions"] = {"slot": "weapon1", "token": int(token), "ids": ["FireDamage"]}
     return adapter._live_payload({"phase": "ready", "pid": pid, **observed})
 
 
@@ -108,8 +110,10 @@ class LifecycleFixture(DeadCellsAdapter):
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
-        elif command == "live_affix" and params["action"] == "options":
-            return ready(self, affix_options=True)
+        elif command == "live_affix":
+            expected = ["FireDamage", "Pierce"][len(added)]
+            assert params == {"runId": 12, "action": "add", "slot": "weapon1", "token": 2, "id": expected}
+            added.append(expected)
         elif command == "live_state" and params == {"readOnly": True}:
             effects["gameSpeed"] = 0.5
         elif command == "live_state" and (home / "miss-one-status").exists():
@@ -126,7 +130,9 @@ class LifecycleFixture(DeadCellsAdapter):
 manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layout="source")
 adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
 adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword", "names": {}}}
-adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": "Fire damage", "category": "common"}}
+adapter._live_catalog["affixes"] = {
+    key: {"id": key, "title": key, "category": "common"} for key in ("FireDamage", "Pierce")
+}
 router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:
     request = json.loads(line)
@@ -326,6 +332,7 @@ if mode == "clean" {
         precondition(result.isAvailable == (key == nil) && result.canNavigate)
         precondition(result.unavailableReason == reason.map { localization.string($0) })
     }
+    precondition(model.selectedEquipmentSlot == .primary)
     model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: "not-a-slot")
     for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.chooseSlot") }
     model.selectedEquipmentSlot = .backpack
@@ -343,22 +350,30 @@ if mode == "clean" {
     checkGearAvailability(actions[3], reason: "deadcells.feature.equipment.amuletReforgeUnavailable")
     model.selectedEquipmentSlot = .primary
     for action in actions { checkGearAvailability(action, reason: nil) }
-    model.requestLiveAffixChoices(for: equipped)
-    wait("the options receipt should populate the equipped item's modifier menu") {
-        !model.busy && model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"]
+    let start = requests().count
+    precondition(equipped.compatibleAffixes?.map(\.id) == ["FireDamage"])
+    model.performLiveAffix("add", id: "FireDamage", item: equipped)
+    wait("first edit should publish fresh choices") {
+        !model.busy && model.selectedLiveEquipment?.compatibleAffixes?.map(\.id) == ["Pierce"]
     }
-
-    model.refreshFromHost()
-    wait("ordinary status should finish") { !model.busy }
-    precondition(model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"],
-                 "ordinary status dropped compatible options for the unchanged equipped item")
+    let next = model.selectedLiveEquipment!
+    precondition(next.affixes.map(\.id) == ["FireDamage"])
+    model.performLiveAffix("add", id: "Pierce", item: next)
+    wait("second edit should update the same item") {
+        !model.busy && model.selectedLiveEquipment?.affixes.map(\.id) == ["FireDamage", "Pierce"]
+    }
+    precondition(model.selectedLiveEquipment?.compatibleAffixes?.isEmpty == true)
+    precondition(Array(requests().dropFirst(start)) == ["live_affix", "live_affix"])
 
     try "77".write(to: home.appendingPathComponent("equipment-token"), atomically: true, encoding: .ascii)
     model.refreshFromHost()
     wait("a new item in the same slot should be observed") {
         !model.busy && model.liveEquipment.first?.token == 77
     }
-    precondition(model.live?.compatibleAffixes == nil, "options carried over to a different equipped item")
+    precondition(model.selectedLiveEquipment?.compatibleAffixes?.map(\.id) == ["Pierce"])
+    let afterSwap = requests()
+    model.performLiveAffix("add", id: "Pierce", item: next)
+    precondition(!model.busy && requests() == afterSwap, "old modifier callback reached another item")
 }
 
 if mode == "clean" || mode == "unknown" {
@@ -411,7 +426,7 @@ switch mode {
 case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
-    expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix",
+    expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix", "live_affix",
                 "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]

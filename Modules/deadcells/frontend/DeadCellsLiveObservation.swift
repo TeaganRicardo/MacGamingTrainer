@@ -51,7 +51,6 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     let equipment: [DeadCellsLiveEquipment]?
     let replacementChoices: [DeadCellsLiveChoice]?
     let ammunition: [String: Ammunition]?
-    private(set) var compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
     let permanentRunes: PermanentRunes?
     let wardrobeWitness: WardrobeWitness?
@@ -111,15 +110,6 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
             let active: Bool
             let choice: DeadCellsLiveChoice?
         }
-    }
-
-    mutating func retainAffixChoices(from previous: Self) {
-        guard compatibleAffixes == nil, let loaded = previous.compatibleAffixes,
-              phase == .ready, previous.phase == .ready,
-              let pid, pid == previous.pid, let runId, runId == previous.runId,
-              let item = equipment?.first(where: { $0.slot == loaded.slot && $0.token == loaded.token }),
-              previous.equipment?.contains(item) == true else { return }
-        compatibleAffixes = loaded
     }
 
     mutating func retainWardrobeChoices(from previous: Self) {

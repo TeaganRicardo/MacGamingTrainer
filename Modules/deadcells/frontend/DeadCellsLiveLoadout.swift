@@ -31,12 +31,7 @@ struct DeadCellsLiveEquipment: Decodable, Equatable {
     let canMakeLegendary: Bool
     let affixes: [DeadCellsLiveChoice]
     let inactiveAffixes: [DeadCellsLiveChoice]
-}
-
-struct DeadCellsLiveCompatibleAffixes: Decodable, Equatable {
-    let slot: String
-    let token: Int
-    let choices: [DeadCellsLiveChoice]
+    let compatibleAffixes: [DeadCellsLiveChoice]?
 }
 
 enum DeadCellsWardrobeKind: String, Decodable {
@@ -136,26 +131,13 @@ extension DeadCellsModel {
                 return .init(key: "deadcells.feature.acquireEquipment.empty")
             }
         case .liveAffix:
-            if compatibleLiveAffixes(for: item)?.isEmpty == true,
+            if item.compatibleAffixes?.isEmpty == true,
                !(item.affixes + item.inactiveAffixes).contains(where: { $0.category != "traits" }) {
                 return .init(key: "deadcells.feature.equipment.noEditableModifiers")
             }
         default: break
         }
         return nil
-    }
-
-    func compatibleLiveAffixes(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice]? {
-        guard liveEquipment.contains(item), let options = live?.compatibleAffixes,
-              options.slot == item.slot, options.token == item.token else { return nil }
-        return options.choices
-    }
-
-    func requestLiveAffixChoices(for item: DeadCellsLiveEquipment) {
-        guard equipmentUnavailableReason(.liveAffix, item: item) == nil,
-              let runID = liveEquipmentGeneration else { return }
-        send(.liveAffix(action: "options", runID: runID, slot: item.slot, token: item.token, id: nil),
-             operation: "deadcells.feature.equipment.loadModifiers", announceSuccess: false)
     }
 
     func performLiveAffix(_ action: String, id: String, item: DeadCellsLiveEquipment) {

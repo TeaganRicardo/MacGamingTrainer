@@ -385,8 +385,6 @@ class DeadCellsAdapter(GameAdapter):
                 for item in self._live_catalog.get('equipment', {}).values()
                 if not item['dlc'] or item['dlc'] in state['ownedDlc']
             ]
-            if options := state.get('affixOptions'):
-                state['compatibleAffixes'] = {**options, 'choices': self._affix_choices(options['ids'])}
             for key, catalog_key in (('outfitSelection', 'items'), ('headSelection', 'heads')):
                 if selection := state.get(key):
                     catalog = self._live_catalog.get(catalog_key, {})
@@ -476,14 +474,12 @@ class DeadCellsAdapter(GameAdapter):
             'canMakeLegendary': self._legendary_candidate(item),
             'affixes': self._affix_choices(item['affixes']),
             'inactiveAffixes': self._affix_choices(item['inactiveAffixes']),
+            'compatibleAffixes': self._affix_choices(item['compatibleAffixes']),
         }
 
     def _live_affix(self, params):
         action = params.get('action')
-        keys = {'runId', 'action', 'slot', 'token'}
-        if action in ('add', 'remove'):
-            keys.add('id')
-        if action not in ('options', 'add', 'remove') or params.keys() != keys:
+        if action not in ('add', 'remove') or params.keys() != {'runId', 'action', 'slot', 'token', 'id'}:
             raise _invalid_value()
         observed = self.live.require_observed_run(params['runId'])
         slot, token, identifier = params['slot'], params['token'], params.get('id')
@@ -491,13 +487,7 @@ class DeadCellsAdapter(GameAdapter):
         if item is None or type(token) is not int:
             raise AdapterError('stale_item', 'deadcells.live.staleItem')
         choices = self._live_catalog.get('affixes', {})
-        candidate_ids = [
-            key
-            for key, choice in choices.items()
-            if choice['category'] in ('common', 'rare') or (choice['category'] == 'stats' and slot == 'amulet')
-        ]
-        # Native options and mutation commands both check the exact item token.
-        if action == 'add' and identifier not in candidate_ids:
+        if action == 'add' and (identifier not in item['compatibleAffixes'] or identifier not in choices):
             raise AdapterError('affix_unavailable', 'deadcells.live.affixUnavailable')
         if action == 'remove' and (
             identifier not in item['affixes'] + item['inactiveAffixes']
@@ -505,7 +495,7 @@ class DeadCellsAdapter(GameAdapter):
             or choices.get(identifier, {}).get('category') in (None, 'traits')
         ):
             raise AdapterError('affix_unavailable', 'deadcells.live.affixUnavailable')
-        return self.live.affix(action, slot, token, identifier, candidate_ids)
+        return self.live.affix(action, slot, token, identifier)
 
     @staticmethod
     def _workshop_catalog(params):
