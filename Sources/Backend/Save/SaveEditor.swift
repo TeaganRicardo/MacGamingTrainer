@@ -296,7 +296,8 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return output
     }
 
-    func dispatch(_ command: String, params: SaveObject) throws -> SaveObject {
+    func dispatch(_ command: String, params: SaveObject,
+                  inspect: ((Codec.Document, String) throws -> SaveObject)? = nil) throws -> SaveObject {
         guard let language = (params["language"] ?? "en") as? String, ["en", "zh-CN"].contains(language) else {
             throw SaveFailure.editor("Invalid editor language.")
         }
@@ -330,9 +331,13 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             (doc.destination, doc.recovery) = selected
             do { return try summary(doc, language) }
             catch { (doc.destination, doc.recovery) = previous; throw error }
-        case "save_editor_query": return try query(doc, params, language)
+        case "save_editor_query":
+            // Read the same captured baseline, never a draft or a fresh parse of the target.
+            if let inspect { return try inspect(doc.original, doc.generation) }
+            return try query(doc, params, language)
         case "save_editor_review": return try review(doc, language)
         case "save_editor_detail":
+            if let inspect { return try inspect(doc.original, doc.generation) }
             guard let id = params["entryId"] as? String,
                   let row = try rows(doc, language).first(where: { $0["id"] as? String == id }) else {
                 throw SaveFailure.value("Unknown entry.")

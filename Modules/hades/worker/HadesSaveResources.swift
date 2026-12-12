@@ -66,16 +66,10 @@ struct HadesSaveResources: SaveEditorCodec {
             let amount = Double(bitPattern: bits)
             guard amount.isFinite, amount >= 0, amount.rounded() == amount else { return nil }
             let id = "resource:" + key
-            var display = String(amount)
-            if display.hasSuffix(".0") { display.removeLast(2) }
-            var typed: SaveObject = ["luaType": "number", "value": amount]
-            if amount == 0 && amount.sign == .minus {
-                typed = ["luaType": "number", "encoding": "ieee754", "value": "0000000000000080"]
-                display = "IEEE754:0000000000000080"
-            }
+            let value = HadesLuaValue.number(bits: bits)
             var result: SaveObject = ["id": id, "domain": "resources", "name": name, "englishName": english,
-                                      "ownerId": id, "groupId": id, "valueType": "number", "displayValue": display,
-                                      "value": typed, "editable": true,
+                                      "ownerId": id, "groupId": id, "valueType": "number", "displayValue": value.display,
+                                      "value": value.typed, "editable": true,
                                       "constraints": ["min": 0, "max": Self.maximum, "integer": true] as SaveObject]
             result.merge(Self.metadata(name, language)) { _, field in field }
             return result
