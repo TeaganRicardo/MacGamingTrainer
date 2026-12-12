@@ -88,12 +88,12 @@ final class DeadCellsModel: TrainerHostModel {
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var busy: Bool { backendStatus.busy }
-    private var refreshingLiveState = false
+    private typealias LiveRefresh = TrainerRefreshEdit<(field: String, value: Double)>
+    private var liveRefresh: LiveRefresh?
 
-    // A status read can keep an existing editor mounted. Command admission,
-    // including the busy check at commit time, stays independent of focus.
+    // Only a field that was already focused may finish editing during a read.
     var canKeepLiveDraft: Bool {
-        refreshingLiveState && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
+        liveRefresh != nil && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
     }
 
     var statusTitle: TrainerTextToken {
@@ -292,9 +292,24 @@ final class DeadCellsModel: TrainerHostModel {
             .status
         }
         guard unavailableReason(request.command) == nil else { return }
-        refreshingLiveState = request.command == .liveState
-        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] success in
-            self?.refreshingLiveState = false
+        let refresh = request.command == .liveState ? LiveRefresh() : nil
+        let profile = live?.permanentRunes?.profileGeneration
+        send(request, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
+            self?.liveRefresh = refresh
+        }, reply: { [weak self] reply in
+            guard let self, let refresh, self.liveRefresh === refresh else { return }
+            refresh.finish(reply, generation: self.editGeneration, services: self.services) { edit, result in
+                // A stale response can deliberately leave the previous ready run visible.
+                guard let observed = result["live"] as? [String: Any],
+                      observed["phase"] as? String == DeadCellsLiveObservation.Phase.ready.rawValue,
+                      observed["pid"] as? Int32 == self.live?.pid,
+                      profile == self.live?.permanentRunes?.profileGeneration,
+                      self.hostActionsEnabled, self.liveValueUnavailableReason(edit.field) == nil else { return false }
+                if edit.value != self.liveValue(edit.field) { self.setLiveValue(edit.field, value: edit.value) }
+                return true
+            }
+        }, completion: { [weak self] success in
+            if self?.liveRefresh === refresh { self?.liveRefresh = nil }
             if success { self?.loadOfficialItemDescriptionsIfMissing() }
         })
     }
@@ -351,6 +366,15 @@ final class DeadCellsModel: TrainerHostModel {
     func liveValueUnavailableReason(_ field: String) -> TrainerTextToken? {
         guard liveValue(field) != nil else { return liveValueUnavailableReason }
         return unavailableReason(.liveSet)
+    }
+
+    func commitLiveEdit(_ field: String, value: Double, generation: UInt64) {
+        guard generation == editGeneration, let observed = liveValue(field), value != observed else { return }
+        if let liveRefresh, canKeepLiveDraft {
+            liveRefresh.hold((field, value), generation: generation)
+        } else {
+            setLiveValue(field, value: value)
+        }
     }
 
     func setLiveValue(_ field: String, value: Double) {
@@ -802,6 +826,7 @@ final class DeadCellsModel: TrainerHostModel {
         _ request: DeadCellsRequest,
         operation: String,
         announceSuccess: Bool = true,
+        started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
@@ -815,6 +840,7 @@ final class DeadCellsModel: TrainerHostModel {
             params: request.params,
             operation: operation,
             announceSuccess: announceSuccess,
+            started: started,
             reply: reply,
             completion: completion
         )

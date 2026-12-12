@@ -20,6 +20,7 @@
 "host.amount" = "数量";
 "host.input.currentValue" = "当前{0}";
 "host.input.maximumValue" = "{0}上限";
+"host.input.refreshNotApplied" = "未发送此次修改。请检查刷新后的数值，再重新输入。";
 "host.lock" = "锁定";
 "host.unlock" = "解锁";
 "host.lockValue" = "锁定{0}";

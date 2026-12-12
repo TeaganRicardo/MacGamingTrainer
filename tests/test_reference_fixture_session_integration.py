@@ -550,18 +550,76 @@ do {
           waitUntil(3, { model.gold == 500 && !model.busy && field("Gold")?.stringValue == "500"
               && option("500")?.isEnabled == false })
     else { fail("a native preset selection did not round-trip to the numeric field") }
-    let readGate = URL(fileURLWithPath: temporaryHome).appendingPathComponent("hold-gold-refresh")
-    try Data().write(to: readGate)
-    typeGold("77")
-    model.refreshFromHost()
-    guard waitUntil(3, { model.busy && picker()?.isEnabled == false }),
-          field("Gold")?.currentEditor()?.string == "77" else { fail("status read retired Gold") }
+    let goldFolder = URL(fileURLWithPath: temporaryHome)
+    let readGate = goldFolder.appendingPathComponent("hold-gold-refresh")
+    let writeGate = goldFolder.appendingPathComponent("hold-gold-write")
+    func goldWrites() -> [Int] {
+        let url = goldFolder.appendingPathComponent("gold-writes")
+        let log = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        return log.split(separator: "\n").compactMap { Int($0) }
+    }
+    func holdGoldRead(_ draft: String) throws {
+        guard waitUntil(3, { !model.busy && field("Gold")?.isEnabled == true }) else { fail("Gold not editable") }
+        let started = goldFolder.appendingPathComponent("gold-refresh-started")
+        try? FileManager.default.removeItem(at: started)
+        try Data().write(to: readGate)
+        typeGold(draft)
+        model.refreshFromHost()
+        guard waitUntil(3, {
+            model.busy && picker()?.isEnabled == false && FileManager.default.fileExists(atPath: started.path)
+        }), field("Gold")?.currentEditor()?.string == draft else { fail("status read retired Gold") }
+    }
+    try holdGoldRead("77")
     try FileManager.default.removeItem(at: readGate)
     guard waitUntil(3, { !model.busy && picker()?.isEnabled == true }),
           model.gold == 500, field("Gold")?.currentEditor()?.string == "77"
     else { fail("refresh lost the preset or replaced the same-owner draft") }
     (field("Gold")?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     guard !model.busy && field("Gold")?.stringValue == "500" else { fail("cancel did not restore Gold") }
+
+    var expectedWrites = [100, 500]
+    guard goldWrites() == expectedWrites else { fail("invalid or cancelled input wrote to the worker") }
+    for (value, useReturn) in [(77, false), (500, true)] {
+        let observed = model.gold!
+        try Data().write(to: writeGate)
+        try holdGoldRead(String(value))
+        if useReturn {
+            (field("Gold")?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        } else if !window.makeFirstResponder(nil) { fail("Gold could not resign during a read") }
+        guard field("Gold")?.currentEditor() == nil, field("Gold")?.stringValue == String(observed),
+              model.gold == observed, goldWrites() == expectedWrites else { fail("Gold changed during the read") }
+        try FileManager.default.removeItem(at: readGate)
+        expectedWrites.append(value)
+        guard waitUntil(3, { goldWrites() == expectedWrites }),
+              model.busy, model.gold == observed, field("Gold")?.stringValue == String(observed)
+        else { fail("Gold edit was lost, duplicated or shown before the receipt") }
+        try FileManager.default.removeItem(at: writeGate)
+        guard waitUntil(3, {
+            !model.busy && model.gold == value && field("Gold")?.stringValue == String(value)
+                && field("Gold")?.isEnabled == true && picker()?.isEnabled == true
+        }), goldWrites() == expectedWrites else { fail("Gold did not round-trip once") }
+    }
+    for action in ["unchanged", "escape", "replace", "composition"] {
+        try holdGoldRead(action == "unchanged" ? "500" : "98")
+        guard let editor = field("Gold")?.currentEditor() as? NSTextView else { fail("missing editor") }
+        if action == "escape" {
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        } else if action == "composition" {
+            editor.setMarkedText("55", selectedRange: NSRange(location: 2, length: 0),
+                                 replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            guard editor.hasMarkedText() else { fail("missing marked Gold draft") }
+        } else if !window.makeFirstResponder(nil) { fail("Gold did not resign") }
+        if action == "replace" || action == "composition" {
+            model.hostTargetLifetimeChanged(observation: fixtureTarget)
+            model.applyBackendPayload(["connected": true, "gold": 500])
+        }
+        guard waitUntil(3, { field("Gold")?.currentEditor() == nil }) else { fail("retired editor survived") }
+        try FileManager.default.removeItem(at: readGate)
+        guard waitUntil(3, {
+            !model.busy && model.gold == 500 && field("Gold")?.stringValue == "500"
+                && field("Gold")?.isEnabled == true && picker()?.isEnabled == true
+        }), goldWrites() == expectedWrites else { fail("Gold write after \(action)") }
+    }
 
     // Two owners can return the same value in one render pass.
     guard let oldMenu = picker(), let previousOption = option("100"), previousOption.isEnabled,
@@ -843,12 +901,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
 _fixture_dispatch = ReferenceFixtureAdapter.dispatch
 def _held_profile_dispatch(self, command, params, request_id=None):
     result = _fixture_dispatch(self, command, params, request_id)
-    if command == 'status':
+    if command in ('status', 'set_gold'):
         import pathlib, time
-        gate = pathlib.Path.home() / 'hold-gold-refresh'
+        gate = pathlib.Path.home() / ('hold-gold-refresh' if command == 'status' else 'hold-gold-write')
+        if command == 'set_gold':
+            with gate.with_name('gold-writes').open('a') as trace:
+                trace.write(str(params['value']) + '\n')
+        elif gate.exists():
+            gate.with_name('gold-refresh-started').touch()
         deadline = time.monotonic() + 5
         while gate.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
+        assert not gate.exists(), 'Host did not release the Gold receipt'
     if command == 'load_profile':
         import pathlib, time
         gate = pathlib.Path.home() / 'hold-reference-profile'

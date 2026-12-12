@@ -20,6 +20,7 @@
 "host.amount" = "Amount";
 "host.input.currentValue" = "Current {0}";
 "host.input.maximumValue" = "Maximum {0}";
+"host.input.refreshNotApplied" = "The edit wasn’t sent. Check the refreshed value and enter the change again.";
 "host.lock" = "Lock";
 "host.unlock" = "Unlock";
 "host.lockValue" = "Lock {0}";

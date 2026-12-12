@@ -95,7 +95,7 @@ package final class TrainerModuleServices: ObservableObject {
     ) {
         guard reply.success, let payload = reply.result, let report = report(payload),
               report["checks"] is [[String: Any]] else { return }
-        guard session.acceptsDiagnosticReply(reply) else {
+        guard session.acceptsCurrentReply(reply) else {
             feedback.present(TrainerTextToken(key: "host.diagnostics.targetChanged"), tone: .warning)
             return
         }
