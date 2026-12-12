@@ -88,18 +88,14 @@ struct HadesValuesSection: View {
         .trainerSectionTarget(HadesWorkbenchSection.values.id)
         .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.heroReady ? focusedField : nil)
         .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
-        .onChange(of: model.runtimeOwnerGeneration) { _, _ in
-            var next = observedRuntimeDrafts
-            for (field, text) in drafts.values {
-                if case .feature = field { next[field] = text }
-            }
-            drafts.reset(to: next)
-            if case .some(.value(_)) = focusedField { focusedField = nil }
+        .trainerResetDrafts($drafts, focus: $focusedField, on: model.runtimeOwnerGeneration, to: observedRuntimeDrafts) {
+            if case .feature = $0 { return true }
+            return false
         }
-        .onChange(of: model.profileDraftGeneration) { _, _ in
-            drafts.reset(to: observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature })
-            focusedField = nil
-        }
+        .trainerResetDrafts(
+            $drafts, focus: $focusedField, on: model.profileDraftGeneration,
+            to: observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature }
+        )
     }
 
     private var observedRuntimeDrafts: [EditField: String] {

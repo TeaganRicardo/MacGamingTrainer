@@ -60,7 +60,7 @@ enum DeadCellsWardrobeKind: String, Decodable {
 extension DeadCellsModel {
     var liveMutationGeneration: Int? { liveReady ? live?.runId : nil }
     var liveMutations: [DeadCellsLiveChoice] { liveReady ? live?.activeMutations ?? [] : [] }
-    var liveMutationChoices: [DeadCellsLiveChoice] { liveReady ? live?.mutationChoices ?? [] : [] }
+    var liveMutationChoices: [DeadCellsLiveChoice] { liveReady ? live?.availableMutations ?? [] : [] }
     var mutationRemovalIssue: TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
         if let issue = unavailableReason(.liveMutation) { return issue }
@@ -71,8 +71,7 @@ extension DeadCellsModel {
     var mutationAdditionIssue: TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
         if let issue = unavailableReason(.liveMutation) { return issue }
-        guard liveMutationChoices.contains(where: { $0.id == selectedMutationToAdd }),
-              !liveMutations.contains(where: { $0.id == selectedMutationToAdd }) else {
+        guard liveMutationChoices.contains(where: { $0.id == selectedMutationToAdd }) else {
             return .init(key: "deadcells.status.selectMutation")
         }
         return nil
@@ -279,6 +278,26 @@ extension DeadCellsModel {
               let generation = livePermanentRunes?.profileGeneration, let runID = live?.runId else { return }
         send(.liveCompleteCollector(runID: runID, profileGeneration: generation, menuID: selection.menuID, id: selection.id),
              operation: DeadCellsWorkbench.collectorProgress.titleKey)
+    }
+
+    struct ProgressionOwner: Hashable {
+        let run: UInt64
+        let profile: Int?
+    }
+
+    var progressionOwner: ProgressionOwner {
+        ProgressionOwner(run: runGeneration, profile: livePermanentRunes?.profileGeneration)
+    }
+
+    struct WardrobeOwner: Hashable {
+        let progression: ProgressionOwner
+        let witness: DeadCellsLiveObservation.WardrobeWitness?
+        let menu: Int?
+    }
+
+    func wardrobeOwner(_ kind: DeadCellsWardrobeKind) -> WardrobeOwner {
+        WardrobeOwner(progression: progressionOwner,
+                      witness: live?.wardrobeWitness, menu: wardrobeSelection(for: kind)?.menuID)
     }
 
     func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
