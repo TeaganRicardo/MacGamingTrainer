@@ -1,6 +1,32 @@
 import Foundation
 
 extension HadesLuaValue {
+    static func typedNumber(_ value: Any?) throws -> Double {
+        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
+                                  "Expected a Lua number or its eight IEEE-754 bytes.")
+        guard let typed = value as? [String: Any], typed["luaType"] as? String == "number" else { throw invalid }
+        let amount: Double
+        if typed["encoding"] as? String == "ieee754" {
+            guard let hex = typed["value"] as? String, hex.utf8.count == 16,
+                  hex.allSatisfy(\.isHexDigit), let bits = UInt64(hex, radix: 16) else { throw invalid }
+            amount = Double(bitPattern: bits.byteSwapped)
+        } else {
+            guard typed["encoding"] == nil || typed["encoding"] is NSNull, saveBool(typed["value"]) == nil,
+                  let number = typed["value"] as? NSNumber, let exact = Double(exactly: number),
+                  exact.isFinite else { throw invalid }
+            amount = exact
+        }
+        return amount
+    }
+
+    /// Indices come from the same document's validated physical value path.
+    fileprivate mutating func replaceNumber(at indices: ArraySlice<Int>, bits: UInt64) {
+        guard let index = indices.first else { self = .number(bits: bits); return }
+        guard case .table(let count, var entries) = self else { preconditionFailure("Expected a validated table") }
+        entries[index].value.replaceNumber(at: indices.dropFirst(), bits: bits)
+        self = .table(arrayCount: count, entries: entries)
+    }
+
     var kind: String {
         switch self {
         case .none: return "nil"
@@ -57,7 +83,7 @@ struct HadesLuaBrowser {
 
     private var prefix: String { "p:\(generation):" }
 
-    private func resolve(_ id: String) throws -> (item: HadesLuaValue, path: [String], keys: [String], isKey: Bool) {
+    private func resolve(_ id: String) throws -> (item: HadesLuaValue, path: [String], keys: [String], tokens: [Int]) {
         let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
                                   "Missing or stale physical Lua occurrence.")
         guard id.hasPrefix(prefix) else { throw invalid }
@@ -71,21 +97,52 @@ struct HadesLuaBrowser {
         guard document.values.indices.contains(root) else { throw invalid }
         var item = document.values[root]
         var ancestors = [prefix + String(root)]
-        var keys = [String](), isKey = false
+        var keys = [String](), tokens = [root]
         for component in path.dropFirst() {
             let token = try index(component)
             guard case .table(_, let entries) = item, entries.indices.contains(token / 2) else { throw invalid }
             let entry = entries[token / 2]
             keys.append(entry.key.display)
-            isKey = token.isMultiple(of: 2)
-            item = isKey ? entry.key : entry.value
+            tokens.append(token)
+            item = token.isMultiple(of: 2) ? entry.key : entry.value
             ancestors.append(ancestors.last! + "/\(token)")
         }
-        return (item, ancestors, keys, isKey)
+        return (item, ancestors, keys, tokens)
+    }
+
+    // Restrict writes to the two numeric Hero fields with no header projection
+    // or overlap with GameState balances. A key may itself hold a nested table.
+    private static func heroField(_ keys: [String], tokens: [Int]) -> Bool {
+        tokens.count == 4 && tokens[0] == 0 && tokens[1] % 2 == 1 && tokens[2] % 2 == 1 &&
+        keys.starts(with: ["CurrentRun", "Hero"]) && (keys[2] == "Health" || keys[2] == "MaxHealth")
+    }
+
+    static func heroMetadata(_ language: String) -> SaveObject {
+        let zh = language == "zh-CN"
+        return ["group": zh ? "扎格列欧斯" : "Zagreus",
+                "owner": zh ? "当前挑战 › 扎格列欧斯" : "Current run › Zagreus",
+                "operations": ["set"], "hasChildren": false,
+                "warning": zh ? "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。"
+                              : "The complete gameplay impact is unknown. This writes the selected type and physical occurrence."]
+    }
+
+    func replacingHeroNumber(_ id: String, with value: Any?) throws -> HadesSaveDocument {
+        let occurrence = try resolve(id)
+        let tokens = occurrence.tokens
+        guard occurrence.path.last == id, Self.heroField(occurrence.keys, tokens: tokens),
+              tokens.last! % 2 == 1, case .number = occurrence.item else {
+            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
+                              "Select an existing numeric Hero value.")
+        }
+        let number = try HadesLuaValue.typedNumber(value)
+        var draft = document
+        draft.values[0].replaceNumber(at: tokens.dropFirst().map { $0 / 2 }[...], bits: number.bitPattern)
+        return draft
     }
 
     private func row(_ item: HadesLuaValue, id: String, keys: [String], groupID: String,
-                     key: Bool, full: Bool) -> [String: Any] {
+                     tokens: [Int], full: Bool) -> [String: Any] {
+        let key = tokens.count > 1 && tokens.last!.isMultiple(of: 2)
         let table = item.kind == "table", zh = language == "zh-CN"
         let name = keys.last ?? (zh ? "保存的全局状态" : "Saved globals")
         let group = keys.dropLast().last ?? (zh ? "全局状态" : "Global state")
@@ -96,20 +153,30 @@ struct HadesLuaBrowser {
             "englishName": keys.last ?? "Saved globals", "groupId": groupID, "group": group,
             "ownerId": groupID, "owner": keys.dropLast().joined(separator: " › "),
         ]
+        if Self.heroField(keys, tokens: tokens), key || item.kind == "number" {
+            let health = name == "Health"
+            let english = health ? "Life" : "Maximum life"
+            let title = zh ? (health ? "生命值" : "生命上限") : english
+            result.merge(Self.heroMetadata(language)) { _, value in value }
+            result["name"] = title + (key ? (zh ? " · 键" : " · key") : "")
+            result["englishName"] = english
+            result["editable"] = !key
+            if key { result["operations"] = [String]() }
+        }
         if full || !table { result["typedValue"] = item.typed }
         return result
     }
 
-    func detail(_ id: String) throws -> [String: Any] {
-        let (item, path, keys, key) = try resolve(id)
+    func detail(_ id: String, full: Bool = true) throws -> [String: Any] {
+        let (item, path, keys, tokens) = try resolve(id)
         let group = path.dropLast().last ?? "root:" + path[0].dropFirst(prefix.count)
-        return row(item, id: path.last!, keys: keys, groupID: group, key: key, full: true)
+        return row(item, id: path.last!, keys: keys, groupID: group, tokens: tokens, full: full)
     }
 
     /// Both rows belong to the value owner, even when the requested offset
     /// falls on its key or the page limit is odd. Only expand the selected page.
     func children(_ id: String, offset: Int, limit: Int) throws -> [String: Any] {
-        let (node, ancestors, keys, _) = try resolve(id)
+        let (node, ancestors, keys, tokens) = try resolve(id)
         guard case .table(_, let entries) = node, offset >= 0, (1...200).contains(limit) else {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery", "Invalid table or page.")
         }
@@ -120,15 +187,21 @@ struct HadesLuaBrowser {
         for i in entries.indices.dropFirst(start / 2).prefix((limit + 1) / 2) {
             let owner = base + "/\(2 * i + 1)"
             let entry = entries[i]
-            let name = entry.key.display
-            for (element, path) in [(entry.value, owner), (entry.key, base + "/\(2 * i)")] {
-                var output = row(element, id: path, keys: keys + [name], groupID: base, key: path != owner, full: false)
+            var name = entry.key.display
+            for (element, token) in [(entry.value, 2 * i + 1), (entry.key, 2 * i)] {
+                var output = row(element, id: base + "/\(token)", keys: keys + [entry.key.display],
+                                 groupID: base, tokens: tokens + [token], full: false)
+                if token % 2 == 1 { name = output["name"] as! String }
                 output["ownerId"] = owner
                 output["owner"] = name + " · \(i + 1)"
                 rows.append(output)
             }
         }
-        let crumbs = zip(ancestors, ["Lua"] + keys).map { ["id": $0, "name": $1] }
+        var titles = keys
+        if keys == ["CurrentRun", "Hero"] {
+            titles = language == "zh-CN" ? ["当前挑战", "扎格列欧斯"] : ["Current run", "Zagreus"]
+        }
+        let crumbs = zip(ancestors, ["Lua"] + titles).map { ["id": $0, "name": $1] }
         return ["parentId": id, "breadcrumbs": crumbs, "rows": rows, "total": total,
                 "baselineGeneration": generation, "offset": start, "limit": rows.count, "nextOffset": start + rows.count]
     }
