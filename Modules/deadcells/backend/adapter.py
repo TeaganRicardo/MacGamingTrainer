@@ -409,12 +409,12 @@ class DeadCellsAdapter(GameAdapter):
         keys = {'action', 'runId', 'sceneId'}
         if action == 'exit':
             keys.add('id')
-        if action not in ('reveal', 'exit') or keys != params.keys():
+        if action not in ('reveal', 'teleporters', 'exit') or keys != params.keys():
             raise _invalid_value()
         observed = self.live.require_observed_run(params['runId'])
         if type(scene) is not int or observed['encounter']['sceneId'] != scene:
             raise AdapterError('stale_scene', 'deadcells.live.staleScene')
-        if action == 'reveal':
+        if action != 'exit':
             return self.live.encounter(action, scene)
         identifier = params['id']
         if identifier not in {row['id'] for row in self._exit_choices(observed)}:

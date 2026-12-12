@@ -352,8 +352,11 @@ final class DeadCellsModel: TrainerHostModel {
         if action == "exit" {
             guard let exitID, liveExits.contains(where: { $0.id == exitID }) else { return }
         }
-        let title = action == "exit" ? DeadCellsCheats.teleportToExit.label.rawKey
-            : DeadCellsCheats.revealMap.label.rawKey
+        let title = switch action {
+        case "exit": DeadCellsCheats.teleportToExit.label.rawKey
+        case "teleporters": DeadCellsCheats.activateTeleporters.label.rawKey
+        default: DeadCellsCheats.revealMap.label.rawKey
+        }
         send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title)
     }
 
@@ -371,7 +374,7 @@ final class DeadCellsModel: TrainerHostModel {
         case "refreshShop", "restockShop":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             return unavailableReason(id == "refreshShop" ? .liveRefreshShop : .liveRestockShop)
-        case "revealMap", "teleportToExit":
+        case "revealMap", "activateTeleporters", "teleportToExit":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             if let issue = unavailableReason(.liveEncounter) { return issue }
             if id == "teleportToExit", effectiveLiveExit == nil {
@@ -397,6 +400,7 @@ final class DeadCellsModel: TrainerHostModel {
         case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsCheats.clearMalaise.label.rawKey)
         case "freezeTimer": toggleFreezeTimer()
         case "revealMap": performLiveEncounter("reveal")
+        case "activateTeleporters": performLiveEncounter("teleporters")
         case "refreshShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
             send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.refreshShop.label.rawKey)
@@ -761,10 +765,10 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freeMovement, .noSkillCooldowns, .noKnockback,
+        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,
              .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
             toggleLiveFeature(action.rawValue)
-        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .activateTeleporters, .refreshShop,
              .teleportToExit, .restockShop:
             performRunShortcut(action.rawValue)
         }

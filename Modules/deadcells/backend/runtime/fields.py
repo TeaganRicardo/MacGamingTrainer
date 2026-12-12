@@ -113,6 +113,7 @@ FIELDS = (
     RuntimeField('combat', 'damageMultiplier', 'number', 0.25, 3),
     integer('resources', 'cellsMultiplier', CELL_DROP_MULTIPLIER_MAX, 1),
     *(integer('world', name, 100, -1) for name in LOOT_CHANCES),
+    RuntimeField('world', 'ignoreDoorConditions', 'boolean'),
 )
 
 _EFFECT_OPERATIONS = {
@@ -135,6 +136,7 @@ _EFFECT_OPERATIONS = {
     'equipmentDropChance': 156,
     'extraFoodDropChance': 157,
     'extraGemDropChance': 158,
+    'ignoreDoorConditions': 159,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
@@ -161,6 +163,7 @@ REMOVE_MUTATION = 103
 ADD_AFFIX = 104
 REMOVE_AFFIX = 105
 REVEAL_MAP = 106
+ACTIVATE_TELEPORTERS = 160
 SPAWN_ENEMY = 107
 TAKE_EXIT = 108
 AFFIX_OPTIONS = 109

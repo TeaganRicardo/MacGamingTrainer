@@ -63,6 +63,7 @@ from .fields import (
     REPLY_SECONDS,
     REQUEST_HEADER,
     RESET_MUTATIONS,
+    ACTIVATE_TELEPORTERS,
     REVEAL_MAP,
     SESSION_PLACEHOLDER,
     SET_GEAR_LEVEL,
@@ -645,7 +646,13 @@ class DeadCellsLiveSession:
 
     def encounter(self, action, scene, identifier=None, elite=False):
         self._require_ready()
-        operation = {"reveal": REVEAL_MAP, "spawn": SPAWN_ENEMY, "clear": CLEAR_ROOM, "exit": TAKE_EXIT}[action]
+        operation = {
+            "reveal": REVEAL_MAP,
+            "teleporters": ACTIVATE_TELEPORTERS,
+            "spawn": SPAWN_ENEMY,
+            "clear": CLEAR_ROOM,
+            "exit": TAKE_EXIT,
+        }[action]
         state, detail = self._attempt(operation, int(elite), identifier.encode("ascii") if identifier else b"", scene)
         if action == "spawn":
             enemy, observed_elite = detail.split(",")
@@ -654,6 +661,8 @@ class DeadCellsLiveSession:
             state["exitReached"] = detail
         elif action == "clear":
             state["clearedEnemies"] = int(detail)
+        elif action == "teleporters":
+            state["activatedTeleporters"] = int(detail)
         elif not state["encounter"]["mapRevealed"]:
             raise _error("action_unavailable", "actionUnavailable")
         return state

@@ -337,7 +337,7 @@ extension DeadCellsModel {
             return dropChanceUnavailableReason(function.id)
         }
         switch function.id {
-        case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
+        case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop",
              "teleportToExit", "restockShop":
             return runActionUnavailableReason(function.id)
         case "health": return liveValueUnavailableReason("life")

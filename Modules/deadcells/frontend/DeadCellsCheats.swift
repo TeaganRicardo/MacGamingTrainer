@@ -41,6 +41,7 @@ enum DeadCellsCheats {
     static let oneHitKills = setting("oneHitKills", .bolt, help: "deadcells.feature.oneHitKills.help")
     static let noKnockback = setting("noKnockback", .stand, help: "deadcells.feature.noKnockback.help")
     static let freeMovement = setting("freeMovement", .move)
+    static let ignoreDoorConditions = setting("ignoreDoorConditions", .unlock)
     static let equipmentDropChance = setting("equipmentDropChance", .armor, kind: .value,
         label: "deadcells.field.equipmentDropChance", help: "deadcells.equipmentDropChance.help")
     static let extraFoodDropChance = setting("extraFoodDropChance", .fish, kind: .value,
@@ -57,6 +58,7 @@ enum DeadCellsCheats {
     static let clearMalaise = action("clearMalaise", .clean, .liveSet)
     static let addScroll = action("addScroll", .addScroll, .liveAddScroll, help: true)
     static let revealMap = action("revealMap", .map, .liveEncounter)
+    static let activateTeleporters = action("activateTeleporters", .portal, .liveEncounter)
     static let refreshShop = action("refreshShop", .refresh, .liveRefreshShop, help: true)
     static let teleportToExit = action("teleportToExit", .skip, .liveEncounter)
     static let restockShop = action("restockShop", .box, .liveRestockShop, help: true)
@@ -69,11 +71,11 @@ enum DeadCellsCheats {
         invincibility, infiniteHealth, noSkillCooldowns, infiniteAmmo, rapidFire,
         invisible, infiniteGold, infiniteCells, noMalaise, freezeTimer,
     ]
-    static let runToggles = [infiniteFlasks, unlimitedJumps, oneHitKills, noKnockback, freeMovement]
+    static let runToggles = [infiniteFlasks, unlimitedJumps, oneHitKills, noKnockback, freeMovement, ignoreDoorConditions]
     static let expandedSettings = [damageMultiplier, cellsMultiplier, movementSpeed]
     static let runSettings = [equipmentDropChance, extraFoodDropChance, extraGemDropChance, blueprintDropChance]
     static let runActions = [
-        refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, refreshShop, teleportToExit, restockShop,
+        refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, activateTeleporters, refreshShop, teleportToExit, restockShop,
     ]
     static let catalog = TrainerCheatCatalog(
         definitions: commonToggles + runToggles + runSettings + expandedSettings + [gameSpeed] + runActions

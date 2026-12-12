@@ -169,6 +169,15 @@ guard let movementShortcut = model.runShortcutText("freeMovement"),
       movementShortcut != model.runShortcutText("noKnockback") else { fail("Free Movement is missing its own Run Actions shortcut") }
 model.toggleLiveFeature("freeMovement")
 wait("Free Movement prelaunch choice was not acknowledged") { model.liveTogglePresentation("freeMovement") == desiredOnly && !model.busy }
+guard let doorShortcut = model.runShortcutText("ignoreDoorConditions"),
+      let portalShortcut = model.runShortcutText("activateTeleporters"),
+      doorShortcut != movementShortcut, portalShortcut != model.runShortcutText("revealMap") else {
+    fail("Traversal shortcuts are missing or overlap")
+}
+model.toggleLiveFeature("ignoreDoorConditions")
+wait("Door setting was not staged independently") {
+    model.liveTogglePresentation("ignoreDoorConditions") == desiredOnly && !model.busy
+}
 model.toggleFreezeTimer()
 wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
 
@@ -230,7 +239,7 @@ model.saveProfile("Speedrun") { saved = $0 }
 wait("the profile was not saved") { saved == true && model.profiles.map(\.name) == ["Speedrun"] }
 let savedSpeedDown = model.shortcutText(.decreaseGameSpeed)
 let changedSpeedDown = HotkeyChord(
-    keyCode: 3, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F"
+    keyCode: 3, modifiers: HotkeyChord.commandModifier | HotkeyChord.shiftModifier, keyLabel: "F"
 )
 if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { fail("the shortcut was not set") }
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }

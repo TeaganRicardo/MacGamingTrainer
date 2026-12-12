@@ -89,7 +89,7 @@ def execute(ops, start, regs, globals_, calls):
             regs[fields["dst"]] = regs[fields["value"]]
         elif op.op == "Incr":
             regs[fields["dst"]] += 1
-        elif op.op in ("Mov", "ToDyn", "SafeCast", "Neg", "ToSFloat"):
+        elif op.op in ("Mov", "UnsafeCast", "ToDyn", "SafeCast", "Neg", "ToSFloat"):
             value = regs[fields["src"]]
             regs[fields["dst"]] = -value if op.op == "Neg" else value
         elif op.op in ("Add", "Sub", "Mul", "SDiv", "And", "Shl",):
@@ -98,7 +98,9 @@ def execute(ops, start, regs, globals_, calls):
                 "Add": lambda: a + b, "Sub": lambda: a - b, "Mul": lambda: a * b,
                 "SDiv": lambda: a / b, "And": lambda: a & b, "Shl": lambda: a << b,
             }[op.op]()
-        elif op.op in ("Call1", "Call2",):
+        elif op.op == "Ret":
+            return
+        elif op.op in ("Call1", "Call2", "Call3"):
             args = [regs[fields[f"arg{i}"]] for i in range(int(op.op[-1]))]
             regs[fields["dst"]] = calls[fields["fun"]](*args)
         elif op.op in ("JAlways",):

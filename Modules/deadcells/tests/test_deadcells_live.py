@@ -26,7 +26,7 @@ from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
+    ACTIVATE_TELEPORTERS, TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, CELL_DROP_BONUS_SHIFT, DROP_CHANCES, LOOT_CHANCES,
@@ -188,8 +188,9 @@ class GameFixture:
                     for field in ("movementSpeed", "damageMultiplier"):
                         if operation == EDITABLE[field][0]:
                             self.preferences[field] = str(value / 100)
-                    if operation == EDITABLE["freeMovement"][0]:
-                        self.preferences["freeMovement"] = str(bool(value)).lower()
+                    for field in ("freeMovement", "ignoreDoorConditions"):
+                        if operation == EDITABLE[field][0]:
+                            self.preferences[field] = str(bool(value)).lower()
                     if operation == IMMUNE_MALAISE:
                         if self.confirm_immunity:
                             self.immune_malaise = bool(value)
@@ -323,6 +324,9 @@ class GameFixture:
                                 self.shop_uses -= 1
                                 self.shop_focus = "none"  # Native activation clears focus.
                                 outcome, detail = "ok", f"{before},{self.shop_uses}"
+                    elif operation == ACTIVATE_TELEPORTERS:
+                        assert not payload
+                        outcome, detail = ("ok", "2") if target == self.scene else ("stale_scene", "-")
                     elif operation == TAKE_EXIT:
                         outcome = "stale_scene"
                         if target == self.scene:
@@ -1376,7 +1380,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter._live = session
             adapter._live_catalog = {}
             adapter.desired = dict(DESIRED_DEFAULTS)
-            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"):
+            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions"):
                 adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
             adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
             adapter.dispatch("set_desired", {"feature": "movementSpeed", "value": 1.75}, None)
@@ -1387,7 +1391,7 @@ class DeadCellsLiveTests(unittest.TestCase):
                 adapter.dispatch("set_desired", {"feature": field, "value": value}, None)
             adapter.dispatch("set_desired", {"feature": "cellsMultiplier", "value": 20}, None)
             self.assertEqual(game.operations, [])
-            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"}
+            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions"}
             state = adapter._dispatch_live("live_state", {})["live"]
             observed = {row["id"]: row["value"] for row in state["rows"]}
             self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
@@ -1430,6 +1434,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             disabled = session.disable_effects()
             cleared = {row["id"]: row["value"] for row in disabled["rows"]}
             self.assertIs(cleared["freeMovement"], False)
+            self.assertIs(cleared["ignoreDoorConditions"], False)
             self.assertEqual(cleared["movementSpeed"], 1.0)
             self.assertEqual(cleared["damageMultiplier"], 1.0)
             self.assertEqual(cleared["cellsMultiplier"], 1)
@@ -1791,6 +1796,9 @@ class DeadCellsLiveTests(unittest.TestCase):
             session.directory = root
             session.process = GameFixture(root)
             scene = session.state()["encounter"]["sceneId"]
+            portals = session.encounter("teleporters", scene)
+            assert portals["activatedTeleporters"] == 2
+            assert portals["encounter"]["sceneId"] == scene
             receipt = session.encounter("exit", scene, "T_Courtyard")
             assert receipt["encounter"]["levelId"] == "PrisonStart"
             assert receipt["exitReached"] == "T_Courtyard"
@@ -1804,6 +1812,9 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError) as changed:
                 session.encounter("exit", scene, "T_Courtyard")
             assert changed.exception.code == "stale_scene"
+            with self.assertRaises(AdapterError) as stale:
+                session.encounter("teleporters", scene)
+            assert stale.exception.code == "stale_scene"
             assert session.state()["encounter"]["levelId"] == "T_Courtyard"
 
     def test_missing_affix_choices_reply_does_not_block_changes(self):

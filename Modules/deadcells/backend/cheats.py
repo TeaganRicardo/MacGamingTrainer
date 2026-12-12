@@ -53,6 +53,7 @@ DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
         _toggle('oneHitKills', '一击必杀', 'One-Hit Kills'),
         _toggle('noKnockback', '无击退', 'No Knockback'),
         _toggle('freeMovement', '自由移动', 'Free Movement'),
+        _toggle('ignoreDoorConditions', '无视开门条件', 'Ignore Door Conditions'),
         _value('equipmentDropChance', '装备掉落率', 'Equipment Drop Chance', -1),
         _value('extraFoodDropChance', '额外食物掉落率', 'Extra Food Drop Chance', -1),
         _value('extraGemDropChance', '额外宝石掉落率', 'Extra Gem Drop Chance', -1),
@@ -66,6 +67,9 @@ DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
         _action('clearMalaise', '清除疫病', 'Clear Malaise', 'live_set', field='heroInfection', value=0),
         _action('addScroll', '威力卷轴', 'Scroll of Power', 'live_add_scroll'),
         _action('revealMap', '显示全地图', 'Reveal the Map', 'live_encounter', action='reveal'),
+        _action(
+            'activateTeleporters', '激活所有传送门', 'Activate All Teleporters', 'live_encounter', action='teleporters'
+        ),
         _action('refreshShop', '刷新商店', 'Refresh the Shop', 'live_refresh_shop'),
         _action('teleportToExit', '传送出口', 'Teleport to Exit', 'live_encounter', action='exit'),
         _action('restockShop', '商店补货', 'Restock the Shop', 'live_restock_shop'),

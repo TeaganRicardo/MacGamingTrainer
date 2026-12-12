@@ -33,13 +33,14 @@ from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
 from one_hit import ENTITY_APPLY_ATTACK, install_one_hit_guard
 from shop_restock import restock_shop
+from traversal import activate_teleporters, install_door_conditions, move_to_exit
 from weapon_hit_damage import install_weapon_hit_damage
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
+    ACTIVATE_TELEPORTERS, ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, AFFIX_OPTIONS, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
@@ -81,6 +82,7 @@ class LiveUpdate:
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
         self.free_movement = self.new_global(7)
+        self.ignore_door_conditions = self.new_global(7)
         self.multiplier_slots = {name: self.new_global(3) for name in PREFERENCE_MULTIPLIERS}
         self.invincible = self.new_global(7)
         self.no_skill_cooldown = self.new_global(7)
@@ -97,6 +99,7 @@ class LiveUpdate:
         self.enemy_cell_bonus = self.new_global(3)
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
+            "ignoreDoorConditions": self.ignore_door_conditions,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
             "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
             "infiniteAmmo": self.infinite_ammo, "infiniteGold": self.free_shop_purchases,
@@ -1108,63 +1111,28 @@ class LiveUpdate:
         self.jump_to(unavailable, len(self.instructions))
         return self.as_string(available)
 
-    def move_to_exit(self, hero, stage, identifier, outcome, detail):
-        # Match a physical Exit owned by this scene, not a catalog destination
-        # alone. Sublevel/trigger-only links are not doorways.
-        self.emit("Mov", dst=outcome, src=self.literal("exit_unavailable"))
-        entities = self.get(stage, "entities")
-        end = [self.emit("JNull", reg=entities, offset=0)]
-        index, length, storage = self.constant(0), self.get(entities, "length"), self.get(entities, "array")
-        exit_class = self.read_global(2614, "en.inter.$Exit")
-        start = self.emit("Label")
-        end.append(self.emit("JSGte", a=index, b=length, offset=0))
-        element, door = self.register(9), self.register("en.inter.Exit")
-        self.emit("GetArray", dst=element, array=storage, index=index)
-        advance = [self.emit("JFalse", cond=self.call(6007, element, exit_class), offset=0)]  # Std.is
-        self.emit("UnsafeCast", dst=door, src=element)
-        advance.extend((
-            self.emit("JTrue", cond=self.get(door, "destroyed"), offset=0),
-            self.emit("JNotEq", a=self.get(door, "_level"), b=stage, offset=0),
-            self.emit("JNotEq", a=self.get(door, "destLevel"), b=identifier, offset=0),
-        ))
-        # Target sprite coordinates are the stock floor anchor; interactY
-        # is higher (center of the prompt), unsuitable for standing.
-        x, y = self.get(door, "cx"), self.get(door, "cy")
-        advance.append(self.emit("JFalse", cond=self.call(815, hero, x, y), offset=0))  # Entity.isPositionEmpty
-        self.call(2014, hero, self.call(747, door), self.call(748, door))  # Hero.setPosPixel
-        zero = self.register(6)
-        self.emit("Float", dst=zero, ptr=1)
-        self.set(hero, "dx", zero)
-        self.set(hero, "dy", zero)
-        self.emit("Mov", dst=detail, src=identifier)
-        self.emit("Mov", dst=outcome, src=self.literal("ok"))
-        end.append(self.emit("JAlways", offset=0))
-        for jump in advance:
-            self.jump_to(jump, len(self.instructions))
-        self.emit("Incr", dst=index)
-        self.jump_to(self.emit("JAlways", offset=0), start)
-        for jump in end:
-            self.jump_to(jump, len(self.instructions))
-
     def edit_encounter(self, operation, identifier, game, hero, stage, map_data, argument, expected, outcome, detail):
         scene = self.get(stage, "uniqId")
         cinematic = self.call(664, game)  # Game.hasCinematic
         end = []
-        for action in (REVEAL_MAP, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP, RESTOCK_SHOP):
+        for action in (REVEAL_MAP, ACTIVATE_TELEPORTERS, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP, RESTOCK_SHOP):
             other = self.emit("JNotEq", a=operation, b=self.constant(action), offset=0)
             self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
             end.append(self.emit("JNotEq", a=scene, b=expected, offset=0))
             self.emit("Mov", dst=outcome, src=self.literal("blocked"))
             end.append(self.emit("JTrue", cond=cinematic, offset=0))
             end.append(self.emit("JSGte", a=self.constant(0), b=self.get(hero, "life"), offset=0))
-            if action == REVEAL_MAP:
+            if action in (REVEAL_MAP, ACTIVATE_TELEPORTERS):
                 hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
                 end.append(self.emit("JNull", reg=hud, offset=0))
                 minimap = self.get(hud, "minimap")
                 end.append(self.emit("JNull", reg=minimap, offset=0))
                 end.append(self.emit("JNull", reg=self.get(minimap, "fow"), offset=0))
-                self.call(3317, minimap)
-                self.set(hero, "assistMapRevealed", self.boolean_from(self.constant(1)))
+                if action == REVEAL_MAP:
+                    self.call(3317, minimap)
+                    self.set(hero, "assistMapRevealed", self.boolean_from(self.constant(1)))
+                else:
+                    self.emit("Mov", dst=detail, src=activate_teleporters(self, stage))
             elif action == SPAWN_ENEMY:
                 end.append(self.emit("JNull", reg=identifier, offset=0))
                 life_tier = self.get(map_data, "mobLifeTier")
@@ -1196,7 +1164,7 @@ class LiveUpdate:
                 end.append(self.emit("JNotNull", reg=self.get(game, "training"), offset=0))
                 end.append(self.emit("JNotNull", reg=self.get(game, "bossRush"), offset=0))
                 end.append(self.emit("JTrue", cond=self.get(stage, "isSubLevel"), offset=0))
-                self.move_to_exit(hero, stage, identifier, outcome, detail)
+                move_to_exit(self, hero, stage, identifier, outcome, detail)
                 end.append(self.emit("JAlways", offset=0))
                 self.jump_to(other, len(self.instructions))
                 continue
@@ -1657,6 +1625,7 @@ def recipe(source: bytes) -> list[list]:
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
     function_indices.append(install_enemy_cell_drops(code, update.encode, update.enemy_cell_bonus))
+    function_indices.extend(install_door_conditions(code, update.encode, update.ignore_door_conditions))
     function_indices.extend(install_free_movement(
         code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
     ))
