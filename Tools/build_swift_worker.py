@@ -20,7 +20,7 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True) -> None:
     if not adapter.is_dir():
         raise ValueError(f"{game_id} has no Swift worker")
     runtime = ROOT / "Sources/Core/Runtime"
-    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift"]
+    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
     for directory in (ROOT / "Sources/Backend", adapter):
         sources.extend(path for path in runtime_source_files(ROOT, directory) if path.suffix == ".swift")
     metadata = json.dumps(manifest.runtime.public_metadata(), ensure_ascii=False)

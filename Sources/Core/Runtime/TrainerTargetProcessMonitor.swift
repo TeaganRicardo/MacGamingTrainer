@@ -185,7 +185,7 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         return text.split(whereSeparator: { $0.isNewline }).compactMap { line in
             guard let value = Int32(String(line)) else { return nil }
             let pid = pid_t(value)
-            guard let path = processExecutablePath(for: pid),
+            guard let path = TrainerTargetExecutable.path(for: pid),
                   matchesExecutablePath(path) else {
                 return nil
             }
@@ -193,28 +193,8 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         }
     }
 
-    private func processExecutablePath(for pid: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: 1024)
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
-        return String(cString: buffer)
-    }
-
     private func matchesExecutablePath(_ path: String) -> Bool {
-        guard !executablePathSuffix.isEmpty else { return false }
-        let executable = URL(fileURLWithPath: path).standardizedFileURL
-        guard executable.path.hasSuffix("/" + executablePathSuffix) else { return false }
-        let macOS = executable.deletingLastPathComponent()
-        let contents = macOS.deletingLastPathComponent()
-        let bundle = contents.deletingLastPathComponent()
-        guard !bundleIdentifier.isEmpty,
-              macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents",
-              bundle.pathExtension == "app",
-              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
-              let info = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
-              let identifier = info["CFBundleIdentifier"] as? String,
-              !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
-        return identifier.trimmingCharacters(in: .whitespacesAndNewlines) == bundleIdentifier
+        TrainerTargetExecutable(path).matches(suffix: executablePathSuffix, bundleID: bundleIdentifier)
     }
 
     private func currentRunningApplication() -> NSRunningApplication? {

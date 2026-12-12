@@ -44,6 +44,22 @@ ReferenceFixtureAdapter.state_for_error = lambda self: getattr(self, "current_er
 SWIFT_PROBES = r"""
         currentError = nil
         switch params["probe"] as? String {
+        case "lease", "lose-mutation":
+            let root = URL(fileURLWithPath: params["root"] as! String)
+            let file = root.appendingPathComponent("owner.lock")
+            lease = open(file.path, O_RDWR | O_CREAT, 0o600)
+            precondition(lease >= 0 && flock(lease, LOCK_EX | LOCK_NB) == 0)
+            closeMarker = root.appendingPathComponent("closed")
+            let journal = RuntimeRecoveryJournal(path: root.appendingPathComponent("test-receipts.json"),
+                                                 codec: JournalFormat.receipts(version: 4))
+            let lifetime = ProcessLifetime(pid: 1234, identity: "stable")
+            if params["probe"] as? String == "lose-mutation" {
+                _ = try journal.begin(lifetime, method: command, requestID: requestID)
+                kill(getpid(), SIGKILL)
+                fatalError("unreachable")
+            }
+            let pending = try journal.describe(observing: lifetime)
+            return WorkerReply(["pending": pending as Any])
         case "exit": exit(7)
         case "hold": sleep(30)
         case "echo": return WorkerReply(["echo": params["text"]!])
@@ -180,6 +196,64 @@ let args = CommandLine.arguments
 let python = try exercise(args[1], args[2], python: true)
 let swift = try exercise(args[3], args[4], python: false)
 precondition(python == swift, "Reference replies diverged")
+// A Python-authored profile survives a Swift edit, then the old worker reads
+// that same file back without losing shortcut metadata or a Unicode name.
+let original = Context(args[1], args[2], python: true)
+let native = Context(args[3], args[4], python: false)
+let name = "测试档案"
+let chords: [String: Any] = ["_layoutVersion": 2, "toggleFeature": [
+    "keyCode": 18, "modifiers": 6144, "keyLabel": "1"
+]]
+try original.start()
+original.send("p1", "set_enabled", ["value": true])
+original.send("p2", "save_profile", ["name": name, "shortcuts": chords])
+wait { original.messages.count == 2 }
+precondition(original.messages.last?["ok"] as? Bool == true)
+original.stop()
+try native.start()
+native.send("s1", "load_profile", ["name": name])
+native.send("s2", "disable_all")
+native.send("s3", "save_profile", ["name": name])
+native.send("s4", "diagnostics")
+wait { native.messages.count == 4 }
+let loaded = native.messages[0]["result"] as! [String: Any]
+precondition(loaded["enabled"] as? Bool == true && loaded["shortcuts"] as? NSDictionary == chords as NSDictionary)
+precondition(native.messages[2]["ok"] as? Bool == true)
+let report = (native.messages[3]["result"] as! [String: Any])["diagnostics"] as! [String: Any]
+let checks = report["checks"] as! [[String: Any]]
+precondition(checks.last?["detailArguments"] as? [String] == ["1"])
+native.stop()
+try original.start()
+original.send("p3", "load_profile", ["name": name])
+original.send("p4", "delete_profile", ["name": name])
+wait { original.messages.count == 4 }
+let rollback = original.messages[2]["result"] as! [String: Any]
+precondition(rollback["enabled"] as? Bool == false && rollback["shortcuts"] as? NSDictionary == chords as NSDictionary)
+precondition(original.messages.last?["ok"] as? Bool == true)
+original.stop()
+// SIGTERM must reach adapter.close on an ordinary Host stop. An abrupt
+// death must release the OS lease while leaving the in-flight record intact.
+let scratch = URL(fileURLWithPath: args[5])
+let marker = scratch.appendingPathComponent("closed")
+let worker = Context(args[3], args[4], python: false)
+try worker.start()
+worker.send("normal", "status", ["probe": "lease", "root": scratch.path])
+wait { worker.messages.count == 1 }
+worker.stop()
+precondition(worker.status == 0 && FileManager.default.fileExists(atPath: marker.path))
+try FileManager.default.removeItem(at: marker)
+try worker.start()
+worker.send("lost", "set_gold", ["probe": "lose-mutation", "root": scratch.path])
+wait { worker.status != nil }
+precondition(worker.status == SIGKILL && !FileManager.default.fileExists(atPath: marker.path))
+try worker.start()
+worker.send("observe", "status", ["probe": "lease", "root": scratch.path])
+wait { worker.messages.count == 2 }
+let status = worker.messages[1]["result"] as! [String: Any]
+let receipt = status["pending"] as! [String: Any]
+precondition(receipt["outcome"] as? String == "unknown" && receipt["requestId"] as? String == "lost")
+worker.stop()
+precondition(worker.status == 0 && FileManager.default.fileExists(atPath: marker.path))
 print("reference_swift_worker_ok")
 ''')
 
@@ -190,7 +264,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     with (module / "backend/adapter.py").open("a") as adapter:
         adapter.write(PYTHON_PROBES)
     adapter = module / "worker/ReferenceWorker.swift"
-    source = adapter.read_text()
+    source = adapter.read_text().replace("func close() {", """
+    private var lease: Int32 = -1
+    private var closeMarker: URL?
+    func close() {
+        if let closeMarker {
+            try! Data("closed".utf8).write(to: closeMarker, options: .withoutOverwriting)
+            Darwin.close(lease)
+        }
+    """)
     start = source.index("{", source.index("func dispatch(")) + 1
     source = source[:start] + SWIFT_PROBES + source[start:]
     adapter.write_text(source.rstrip()[:-1] + """
@@ -210,7 +292,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main],
                        output=host, swiftc=shutil.which("swiftc"), cwd=ROOT)
     launch_fixture([str(host), FixtureWorker(sys.executable), str(checkout / "Backend/core/server.py"),
-                    FixtureWorker(str(worker)), str(manifest)], env=env, check=True,
+                    FixtureWorker(str(worker)), str(manifest), str(root)], env=env, check=True,
                    journey="native.reference_swift_worker", budgets=JOURNEY_BUDGETS)
 
     # Controls a real Host won't send. A rejected line must leave the next request intact.
