@@ -403,16 +403,28 @@ check(model.selectedMutationToRemove == nil && model.selectedMutationToAdd == ni
 model.applyBackendPayload(["live": nextRun])
 checkMutations(false)
 
-func refreshProfile(_ status: [String: Any]) throws {
+func refreshProfile(_ status: [String: Any], after step: String) throws {
+    // A mounted picker does not imply the Host can accept Refresh. A busy
+    // request lane drops the gesture rather than queuing a second read.
+    wait("Refresh was unavailable after \(step)") {
+        let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+        return card.backendAvailable && card.refreshEnabled && model.liveReady
+            && model.unavailableReason(.liveState) == nil
+    }
     let statusRead = folder.appendingPathComponent("profile-status-read")
     if FileManager.default.fileExists(atPath: statusRead.path) {
         try FileManager.default.removeItem(at: statusRead)
     }
     try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("profile-status.json"))
-    model.refreshFromHost()
-    wait("ordinary refresh did not consume the new native status") {
-        FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).onRefresh()
+    check(model.busy && model.backendStatus.operation.key == "host.refreshStatus",
+          "the enabled card did not start Refresh after \(step)")
+    wait("the worker did not read the profile status after \(step)") {
+        FileManager.default.fileExists(atPath: statusRead.path)
     }
+    wait("Refresh did not settle after \(step)") { !model.busy }
+    check(model.liveReady && model.backendStatus.errorCode == nil,
+          "the profile status failed after \(step)")
 }
 
 // Load once from the native menu, choose non-default gear and outfit, and
@@ -442,7 +454,7 @@ let discoveryChoices = [
 ]
 try JSONSerialization.data(withJSONObject: discoveryChoices)
     .write(to: folder.appendingPathComponent("discovery-choices.json"))
-try refreshProfile(discoveryStatus)
+try refreshProfile(discoveryStatus, after: "entering Progression")
 wait("the discovery menu never became available") { discoveryMenu(gearRow)?.isEnabled == true }
 retainedChoice(discoveryMenu(gearRow)!, "$load")()
 wait("the two discovery menus shared the wrong category") {
@@ -455,7 +467,7 @@ retainedChoice(discoveryMenu(outfitRow)!, "GuillainThief")()
 wait("the native discovery selections never changed") {
     chosenBlueprint(gearRow) == "Ice Shield" && chosenBlueprint(outfitRow) == "Robber"
 }
-try refreshProfile(discoveryStatus)
+try refreshProfile(discoveryStatus, after: "selecting gear and outfit")
 wait("refresh discarded an explicit discovery selection") {
     chosenBlueprint(gearRow) == "Ice Shield" && chosenBlueprint(outfitRow) == "Robber"
         && discoveryButton(gearRow)?.enabled == true
@@ -466,7 +478,7 @@ wait("gear discovery did not remove only the shield") {
         && chosenBlueprint(outfitRow) == "Robber"
 }
 selectShield()  // A retired item must not become a latent selection.
-try refreshProfile(discoveryStatus)
+try refreshProfile(discoveryStatus, after: "discovering gear")
 wait("refresh resurrected gear or discarded the outfit") {
     discoveryMenu(gearRow)?.numberOfItems == 2 && chosenBlueprint(outfitRow) == "Robber"
         && discoveryButton(outfitRow)?.enabled == true
@@ -503,7 +515,7 @@ model.applyBackendPayload(["live": discoveryStatus.merging(["runId": 14]) { _, n
 check(model.liveDiscoveryChoices == nil, "the next run inherited a discovery list")
 showDiscovery(discoveryChoices, profile: 41)
 showDiscovery([], profile: 41)
-try refreshProfile(discoveryStatus)
+try refreshProfile(discoveryStatus, after: "clearing the list")
 wait("an empty discovery list was treated as a missing update") {
     model.liveDiscoveryChoices?.isEmpty == true && discoveryButton(gearRow)?.enabled == false
         && discoveryButton(outfitRow)?.enabled == false
@@ -570,7 +582,7 @@ for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
     wait("the native \(kind) popup did not display the explicitly loaded choice") {
         wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
     }
-    try refreshProfile(status)
+    try refreshProfile(status, after: "loading \(kind)")
     check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true,
           "\(kind) lost loaded choices after a successful refresh of the exact same selector")
     let mismatches: [[String: Any]] = [
