@@ -23,15 +23,18 @@ _COUNT_GATE = (
 def observe_extra_jumps(update, game, inventory, run):
     """AirJump.canUse computes a cap. blackboard.airJumps counts jumps already spent."""
     result = update.register(3)
+    overridden = update.register(7)
     encoded = update.read_global(update.jump_limit, 3)
     native = [
         update.emit("JEq", a=encoded, b=update.constant(0), offset=0),
         update.emit("JNotEq", a=run, b=update.read_global(update.jump_run, 3), offset=0),
     ]
+    update.emit("Bool", dst=overridden, value=True)
     update.emit("Sub", dst=result, a=encoded, b=update.constant(1))
     done = [update.emit("JAlways", offset=0)]
     for jump in native:
         update.jump_to(jump, len(update.instructions))
+    update.emit("Bool", dst=overridden, value=False)
     # Use the same game modifier and equipped-affix priority as the stock gate.
     for method, owner, key, kind, count in (
         (633, game, 11417, 115, 4),
@@ -46,7 +49,7 @@ def observe_extra_jumps(update, game, inventory, run):
     update.emit("Mov", dst=result, src=update.constant(1))
     for jump in done:
         update.jump_to(jump, len(update.instructions))
-    return result
+    return result, overridden
 
 
 def patch_air_jump(code, enabled_global: int, limit_global: int, run_global: int, encode) -> int:

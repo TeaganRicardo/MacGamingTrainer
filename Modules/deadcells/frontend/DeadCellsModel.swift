@@ -98,6 +98,7 @@ final class DeadCellsModel: TrainerHostModel {
         case value(String, Double)
         case ammo(Int, slot: String, token: Int)
         case multiplier(DeadCellsLocalMultiplier, Double)
+        case cellsMultiplier(Int)
     }
     private var refreshEdit: ValueEdit?
 
@@ -110,6 +111,7 @@ final class DeadCellsModel: TrainerHostModel {
         case let .value(field, value): setLiveValue(field, value: value)
         case let .ammo(value, slot, token): setLiveAmmo(value, slot: slot, token: token)
         case let .multiplier(field, value): setLocalMultiplier(field, value)
+        case let .cellsMultiplier(value): setCellsMultiplier(value)
         }
     }
 

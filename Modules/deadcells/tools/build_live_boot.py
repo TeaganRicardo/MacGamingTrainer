@@ -1378,7 +1378,10 @@ class LiveUpdate:
 
         separator = self.literal(" ")
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
-        progression = {
+        jump_cap, jump_override = observe_extra_jumps(self, game, inventory, run)
+        derived = {
+            "extraJumps": jump_cap,
+            "extraJumpsOverridden": jump_override,
             **permanent_runes,
             "bossStemCells": self.call(222, user),  # User.br_numGot, not the active difficulty.
             "recyclingLevel": self.call(5567, profile),  # ItemMetaManager.getRecycleCount
@@ -1388,10 +1391,10 @@ class LiveUpdate:
         for tier, quality in enumerate(("Plus", "PlusPlus", "S"), start=1):
             cells = self.register(3)
             self.emit("ToInt", dst=cells, src=self.call(5578, profile, self.constant(tier)))
-            progression[f"forgeInvested{quality}"] = cells
+            derived[f"forgeInvested{quality}"] = cells
         for field in FIELDS:
-            if field.name in progression:
-                observed = self.as_string(progression[field.name])
+            if field.name in derived:
+                observed = self.as_string(derived[field.name])
             elif field.name == "heroInfection":
                 observed = self.literal("-")
                 disabled = self.emit("JFalse", cond=has_infection, offset=0)
@@ -1399,8 +1402,6 @@ class LiveUpdate:
                 self.jump_to(disabled, len(self.instructions))
             elif field.name in SCROLL_ITEMS:
                 observed = self.as_string(self.base_tier(inventory, self.literal(SCROLL_ITEMS[field.name])))
-            elif field.name == "extraJumps":
-                observed = self.as_string(observe_extra_jumps(self, game, inventory, run))
             elif field.name == "scrollFragments":
                 # Hero.applyItemPickEffect counts QuarterUp inventory items to open the native scroll picker.
                 observed = self.as_string(self.call(448, inventory, self.literal("QuarterUp")))

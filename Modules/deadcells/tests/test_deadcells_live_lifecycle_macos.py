@@ -46,6 +46,7 @@ effects = {
 cleared = {
     "lifeLock": False, "stopGameTime": False, "gameSpeed": 1, "movementSpeed": 1, "damageMultiplier": 1, "blueprintDropChance": -1,
     "invincible": False, "unlimitedJumps": False, "noMalaise": False, "cellsMultiplier": 1,
+    "extraJumps": 2, "extraJumpsOverridden": False,
     "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
@@ -131,6 +132,8 @@ class LifecycleFixture(DeadCellsAdapter):
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
+            if params["field"] == "extraJumps":
+                effects["extraJumpsOverridden"] = True
         elif command == "live_affix":
             expected = ["FireDamage", "Pierce"][len(added)]
             assert params == {"runId": 12, "action": "add", "slot": "weapon1", "token": 2, "id": expected}
@@ -531,6 +534,15 @@ if mode == "clean" || mode == "unknown" {
 
         model.setInfiniteHealth(true)
         wait("the fixture should acknowledge Life Lock") { !model.busy && model.infiniteHealthEnabled }
+        model.setInfiniteHealth(false)
+        wait("native jumps alone should not need cleanup") {
+            !model.busy && model.live?.hasActiveEffects == false && model.liveValue("extraJumps") == 2
+        }
+        model.setLiveValue("extraJumps", value: 5)
+        wait("the finite jump override alone should trigger cleanup at termination") {
+            !model.busy && model.liveValue("extraJumps") == 5
+                && model.live?.hasActiveEffects == true && model.live?.effectsCleared == false
+        }
     }
 }
 
@@ -544,7 +556,8 @@ case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
     expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix", "live_affix",
-                "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
+                "live_disable", "live_set", "live_set", "live_set", "live_disable",
+                "live_set", "live_set", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]
 }
@@ -627,7 +640,7 @@ def main() -> None:
                 ]
                 assert sets == [
                     {"field": field, "value": True} for field in ("invincible", "unlimitedJumps", "noMalaise", "lifeLock")
-                ], sets
+                ] + [{"field": "lifeLock", "value": False}, {"field": "extraJumps", "value": 5}], sets
             if mode != "unknown":
                 records = [
                     json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()

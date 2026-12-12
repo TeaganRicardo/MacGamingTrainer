@@ -219,12 +219,12 @@ struct DeadCellsValuesSection: View {
                 guard input.changed else { return input.text }
                 let current = String(model.cellsMultiplier)
                 guard generation == model.editGeneration,
-                      model.cellsMultiplierUnavailableReason == nil else { return current }
+                      model.cellsMultiplierUnavailableReason == nil || model.canKeepLiveDraft else { return current }
                 let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let value = raw.isEmpty ? 1 : Int(raw), model.cellsMultiplierRange.contains(value) else {
                     return input.rejected(message: text("deadcells.error.cellsMultiplierRange"))
                 }
-                model.setCellsMultiplier(value)
+                model.commitValueEdit(.cellsMultiplier(value))
                 return String(model.cellsMultiplier)
             }
         )

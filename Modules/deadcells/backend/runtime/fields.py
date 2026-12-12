@@ -74,6 +74,8 @@ RUNE_STATE = (
     *(RuntimeField('progression', f'{rune}.{key}', 'boolean') for rune in PERMANENT_RUNES for key in RUNE_STATUS_KEYS),
 )
 
+JUMP_OVERRIDE = RuntimeField('world', 'extraJumpsOverridden', 'boolean')
+
 # Ordering and numerical bounds are part of the existing versioned overlay.
 FIELDS = (
     integer('resources', 'money', 99_999_999),
@@ -116,6 +118,7 @@ FIELDS = (
     RuntimeField('world', 'ignoreDoorConditions', 'boolean'),
     integer('world', 'extraJumps', 99),
     RuntimeField('world', 'revealHidden', 'boolean'),
+    JUMP_OVERRIDE,
 )
 
 _EFFECT_OPERATIONS = {
@@ -145,7 +148,7 @@ _EFFECT_OPERATIONS = {
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)
-    if field not in (*PROGRESSION_FIELDS, *RUNE_STATE)
+    if field not in (*PROGRESSION_FIELDS, *RUNE_STATE, JUMP_OVERRIDE)
     and field.name
     not in {
         'maxLife',
@@ -219,7 +222,9 @@ DISCOVERABLE_OUTFIT_BLUEPRINTS = (
     "PrisonerSkeleton",
 )
 DISCOVERABLE_BLUEPRINTS = DISCOVERABLE_GEAR_BLUEPRINTS + DISCOVERABLE_OUTFIT_BLUEPRINTS
-PREFERENCE_FLAGS = tuple(field.name for field in FIELDS if field.kind == 'boolean' and field not in RUNE_STATE)
+PREFERENCE_FLAGS = tuple(
+    field.name for field in FIELDS if field.kind == 'boolean' and field not in (*RUNE_STATE, JUMP_OVERRIDE)
+)
 # APPLY_PREFERENCES argument: low toggle bits, 7-bit Blueprint chance, 5-bit cell bonus.
 BLUEPRINT_CHANCE_SHIFT = len(PREFERENCE_FLAGS)
 CELL_DROP_BONUS_SHIFT = BLUEPRINT_CHANCE_SHIFT + DROP_CHANCE_BITS

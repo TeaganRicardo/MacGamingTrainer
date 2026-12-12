@@ -53,6 +53,8 @@ class Reading(Builder):
         return key in owner
 
     def emit(self, opcode, **args):
+        if opcode == "Bool":
+            return super().emit("Mov", dst=args["dst"], src=self.constant(args["value"]))
         if opcode == "Sub":
             value = self.registers[args["a"]] - self.registers[args["b"]]
             return super().emit("Mov", dst=args["dst"], src=self.constant(value))
@@ -65,13 +67,13 @@ if __name__ == "__main__":
     for native, override, same_run in product(range(1, 5), (-1, 0, 1, 5, 99), (True, False)):
         fixture = Reading(None, None, None)
         fixture.encoded = override + 1
-        limit = observe_extra_jumps(
+        limit, overridden = observe_extra_jumps(
             fixture, fixture.constant({11417} if native == 4 else set()),
             fixture.constant({16180, 16181} if native >= 3 else {16181} if native == 2 else set()),
             fixture.constant(100 if same_run else 99),
         )
         expected = override if same_run and override >= 0 else native
-        assert fixture.run(limit) == (expected,)
+        assert fixture.run(limit, overridden) == (expected, same_run and override >= 0)
         for count, enabled, veto in product((*range(7), 98, 99), (False, True), (False, True)):
             assert admitted(patched, count, native, enabled, override, same_run, veto) == (
                 not veto and (enabled or count < expected)

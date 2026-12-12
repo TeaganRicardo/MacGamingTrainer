@@ -348,6 +348,12 @@ try commitDuringRefresh("3", primaryAmmo)
 try FileManager.default.removeItem(at: hold)
 wait("Refresh did not replace the magazine") { !model.busy && field(primaryAmmo)?.stringValue == "1" }
 check(writes().count == beforeRefreshEdits + 2, "a replacement magazine inherited its predecessor's edit")
+let cellsMultiplierLabel = localization.string("deadcells.field.cellsMultiplier")
+try commitDuringRefresh("5", cellsMultiplierLabel)
+try FileManager.default.removeItem(at: hold)
+wait("Refresh dropped the committed Cells multiplier") {
+    !model.busy && model.cellsMultiplier == 5 && writes().count == beforeRefreshEdits + 3
+}
 let writeCountBeforeMultipliers = writes().count
 // Keep the submitted multiplier visible while an old observation is in
 // flight. An invalid draft must never put the error on a valid readback.
@@ -799,7 +805,7 @@ def main() -> None:
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
         rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5,
                 "brutalityTier": 11, "tacticTier": 2, "survivalTier": 3,
-                "damageMultiplier": 2.0, "movementSpeed": 1.0,
+                "damageMultiplier": 2.0, "movementSpeed": 1.0, "cellsMultiplier": 1,
                 "blueprintDropChance": 20, "equipmentDropChance": -1, "extraFoodDropChance": 0, "extraGemDropChance": 95}
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
