@@ -76,13 +76,40 @@ final class Hades2SnapshotReader {
             }
             return row
         }
-        let row = try decode(first)
-        guard row["__trainerStatusPage"] != nil else { return row }
-        let bytes = try Hades2ResidentObservation.readPages(
-            first: row, resultLimit: source.resultLimit, deadline: .now.advanced(by: source.pageTimeout),
-            acknowledge: source.acknowledge,
-            readNext: { offset in try decode(self.source.page(offset: offset, catalogGeneration: catalogGeneration)) })
-        return try decode(bytes)
+        // An intermediate ACK transfers ownership before requesting the next page.
+        // If either call fails, there is no final receipt to release or retry.
+        var pending = true
+        let result = Result { () throws -> Object in
+            let row = try decode(first)
+            guard row["__trainerStatusPage"] != nil else { return row }
+            let bytes = try Hades2ResidentObservation.readPages(
+                first: row, resultLimit: source.resultLimit, deadline: .now.advanced(by: source.pageTimeout),
+                acknowledge: {
+                    pending = false
+                    try release()
+                }, readNext: { offset in
+                    let data = try self.source.page(offset: offset, catalogGeneration: catalogGeneration)
+                    pending = true
+                    return try decode(data)
+                })
+            return try decode(bytes)
+        }
+        // A malformed catalog is disposable. Status keeps its receipt until validation.
+        if catalogGeneration != nil && pending { try release() }
+        return try result.get()
+    }
+
+    private func release() throws {
+        do {
+            try source.acknowledge()
+        } catch {
+            observation.invalidate()
+            text.revalidate()
+            let failure = WorkerFailure("restart_required", "hades2.error.commandResultConnectionLost",
+                                        diagnostic: String(describing: error))
+            connectionError = failure
+            throw failure
+        }
     }
 
     private func scoped(_ payload: Object) -> WorkerReply {
@@ -108,21 +135,13 @@ final class Hades2SnapshotReader {
                 throw Hades2ResidentObservation.Failure("Unresolved action receipt")
             }
         } catch {
+            if let connectionError { throw connectionError }
             // As in the Python resident session, never release an unverified final receipt.
             source.tainted = true
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
                                 diagnostic: "游戏调用结果不明，未自动重试；请检查游戏并重启。")
         }
-        do {
-            try source.acknowledge()
-        } catch {
-            observation.invalidate()
-            text.revalidate()
-            let failure = WorkerFailure("restart_required", "hades2.error.commandResultConnectionLost",
-                                        diagnostic: String(describing: error))
-            connectionError = failure
-            throw failure
-        }
+        try release()
         var capabilities = state["capabilities"] as? Object ?? [:]
         capabilities["hotBackup"] = true
         capabilities["hotRestore"] = false
@@ -134,23 +153,18 @@ final class Hades2SnapshotReader {
     }
 
     func catalog(_ generation: String) throws -> WorkerReply? {
+        if let connectionError { throw connectionError }
         guard !source.tainted, observation.matches(generation) else { return nil }
         let raw = try source.catalog(generation: generation)
-        // Even a discarded catalog releases its last page. Transport and local
-        // resource failures still surface; only malformed/stale snapshots are empty.
-        let result = Result { () throws -> WorkerReply? in
-            let row: Object
-            do {
-                row = try snapshot(raw, catalogGeneration: generation)
-            } catch is Hades2ResidentObservation.Failure {
-                return nil
-            } catch CocoaError.propertyListReadCorrupt {
-                return nil
-            }
-            guard observation.acceptsCatalog(row, requested: generation) else { return nil }
-            return scoped(try localization.localize(row))
+        let row: Object
+        do {
+            row = try snapshot(raw, catalogGeneration: generation)
+        } catch is Hades2ResidentObservation.Failure {
+            return nil
+        } catch CocoaError.propertyListReadCorrupt {
+            return nil
         }
-        try source.acknowledge()
-        return try result.get()
+        guard observation.acceptsCatalog(row, requested: generation) else { return nil }
+        return scoped(try localization.localize(row))
     }
 }

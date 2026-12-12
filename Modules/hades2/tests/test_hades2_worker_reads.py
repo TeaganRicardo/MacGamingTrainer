@@ -153,6 +153,24 @@ def run(root, mode):
     return json.loads((root / (mode + ".json")).read_bytes())
 
 
+def failed_page_release(root):
+    # The old Python finally block acknowledges twice; only the first error is authoritative.
+    source = root / "transcript.json"
+    data = json.loads(source.read_bytes())
+    frames = data["frames"]
+    index = next(i for i, (key, value) in enumerate(frames) if key == "catalog:A")
+    data["frames"] = frames[:index + 1] + [["ack", "lost non-final ACK"]]
+    source.write_text(json.dumps(data))
+    requests = root / "requests.json"
+    rows = json.loads(requests.read_bytes())[:4]
+    rows.append({"id": "after-loss", "command": "status", "params": {}})
+    requests.write_text(json.dumps(rows))
+    replies = run(root, "swift")
+    error = replies[3]["error"]
+    assert error["code"] == "restart_required" and error["diagnostic"] == "lost non-final ACK"
+    assert replies[4]["error"] == error
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-h2-reads-") as directory:
         root = Path(directory)
@@ -170,4 +188,5 @@ if __name__ == "__main__":
         assert all(actual[i]["error"]["code"] == "outcome_unknown" for i in (15, 17))
         assert actual[18]["error"]["code"] == "restart_required"
         assert actual[19]["error"] == actual[18]["error"]
+        failed_page_release(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
