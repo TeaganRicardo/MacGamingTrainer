@@ -208,6 +208,29 @@ model.selectedMutationToRemove = "owned"
 model.selectedMutationToAdd = "new"
 checkMutations(true)
 
+type("123", into: field(goldLabel)!)
+model.refreshFromHost()
+wait("same-run refresh did not settle") { !model.busy }
+check(field(goldLabel)?.currentEditor()?.string == "123", "refresh replaced a focused Gold draft")
+checkMutations(true)
+(field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+finish()
+wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
+check(writes().count == 2, "cancelling Gold wrote to the worker")
+
+let oldProfile = model.editGeneration
+let composing = focus(field(goldLabel)!)
+composing.setMarkedText("555", selectedRange: NSRange(location: 3, length: 0),
+                        replacementRange: NSRange(location: 0, length: (composing.string as NSString).length))
+check(composing.hasMarkedText(), "fixture did not start IME composition")
+model.loadProfile("fixture")
+wait("profile replacement kept the previous Gold editor") {
+    model.editGeneration != oldProfile && !model.busy && field(goldLabel)?.currentEditor() == nil
+        && field(goldLabel)?.stringValue == "25"
+}
+checkMutations(true)
+check(writes().count == 2, "profile replacement committed marked input")
+
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
 model.applyBackendPayload(["live": nextRun])

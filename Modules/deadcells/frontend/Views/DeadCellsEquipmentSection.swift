@@ -9,7 +9,7 @@ struct DeadCellsEquipmentSection: View {
     var body: some View {
         let section = DeadCellsWorkbenchSection.equipment
         let item = model.selectedLiveEquipment
-        let target = item.map { EquippedTarget(run: model.liveEquipmentGeneration, slot: $0.slot, token: $0.token) }
+        let target = item.map { EquippedTarget(run: model.runGeneration, slot: $0.slot, token: $0.token) }
         TrainerSection(title: text(section.titleKey), icon: section.icon) {
             VStack(spacing: 1) {
                 equippedSlot
@@ -26,9 +26,9 @@ struct DeadCellsEquipmentSection: View {
             replacementPanel(item)
             VStack(spacing: 1) {
                 DeadCellsWardrobeRow(model: model, kind: .outfit)
-                    .id(model.wardrobeSelection(for: .outfit)?.menuID)
+                    .id(model.wardrobeOwner(.outfit))
                 DeadCellsWardrobeRow(model: model, kind: .head)
-                    .id(model.wardrobeSelection(for: .head)?.menuID)
+                    .id(model.wardrobeOwner(.head))
             }
             .trainerGroupedRows()
         }
@@ -36,7 +36,7 @@ struct DeadCellsEquipmentSection: View {
     }
 
     private struct EquippedTarget: Hashable {
-        let run: Int?
+        let run: UInt64
         let slot: String
         let token: Int
     }
@@ -64,6 +64,7 @@ struct DeadCellsEquipmentSection: View {
     }
 
     private var equippedSlot: some View {
+        let generation = model.runGeneration
         let title = text("deadcells.feature.equipment.equippedSlot")
         return TrainerLabeledControlRow(
             title: title, icon: TrainerSemanticIcon.Section.inventory, tint: theme.accent, emphasized: true
@@ -81,14 +82,16 @@ struct DeadCellsEquipmentSection: View {
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.equipment.equippedSlot"
-            ) { model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: $0) }
+            ) { id in
+                if generation == model.runGeneration { model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: id) }
+            }
             .trainerPicker(.rowValue)
         }
     }
 
     private func replacementPanel(_ item: DeadCellsLiveEquipment?) -> some View {
         let function = DeadCellsWorkbench.acquireEquipment
-        let target = item.map { EquippedTarget(run: model.liveEquipmentGeneration, slot: $0.slot, token: $0.token) }
+        let target = item.map { EquippedTarget(run: model.runGeneration, slot: $0.slot, token: $0.token) }
         return TrainerAcquisitionPanel(
             title: text(function.titleKey), icon: function.icon, search: $model.equipmentSearch,
             searchPlaceholder: text("deadcells.feature.acquireEquipment.search"),
@@ -106,6 +109,7 @@ struct DeadCellsEquipmentSection: View {
         _ function: TrainerCheatDefinition, command: DeadCellsCommand, item: DeadCellsLiveEquipment?,
         action: @escaping (DeadCellsLiveEquipment) -> Void
     ) -> some View {
+        let generation = model.runGeneration
         let reason = model.equipmentUnavailableReason(command, item: item)
         let title = function.label.resolve(using: localization)
         let help = reason.map { localization.string($0) } ?? function.help?.resolve(using: localization) ?? ""
@@ -115,7 +119,7 @@ struct DeadCellsEquipmentSection: View {
             TrainerSecondaryActionButton(title: text(function.label.rawKey + ".action"),
                                          enabled: reason == nil, helpText: help,
                                          accessibilityLabel: title) {
-                if let item { action(item) }
+                if generation == model.runGeneration, let item { action(item) }
             }
             .accessibilityIdentifier("deadcells.\(function.id).action")
         }
@@ -136,6 +140,7 @@ private struct DeadCellsWardrobeRow: View {
         let function = kind.function
         let title = localization.string(function.titleKey)
         let availability = model.wardrobeUnavailable(kind)
+        let owner = model.wardrobeOwner(kind)
         let wardrobe = model.wardrobeSelection(for: kind)
         let choices = wardrobe?.choices ?? []
         let selected = choices.first { $0.id == selection }
@@ -158,6 +163,7 @@ private struct DeadCellsWardrobeRow: View {
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
+                guard owner == model.wardrobeOwner(kind) else { return }
                 if id == Self.loadID { model.loadWardrobe(kind) } else { selection = id }
             }
             .trainerPicker(.rowAction, state: availability == nil ? .interactive : .unavailable)
@@ -165,7 +171,7 @@ private struct DeadCellsWardrobeRow: View {
                 title: localization.string(function.titleKey + ".action"),
                 enabled: canWear, helpText: help, accessibilityLabel: title
             ) {
-                if let selected { model.wearWardrobeChoice(selected.id, kind: kind) }
+                if owner == model.wardrobeOwner(kind), let selected { model.wearWardrobeChoice(selected.id, kind: kind) }
             }
         }
     }
@@ -183,6 +189,7 @@ private struct DeadCellsGearQualityRow: View {
     @State private var draft: Int?
 
     var body: some View {
+        let generation = model.runGeneration
         let function = DeadCellsWorkbench.quality
         let title = localization.string(function.titleKey)
         let reason = model.equipmentUnavailableReason(.liveGearQuality, item: item)
@@ -209,7 +216,7 @@ private struct DeadCellsGearQualityRow: View {
                 enabled: reason == nil && selected != item?.quality, helpText: help,
                 accessibilityLabel: title
             ) {
-                if let item, let selected { model.setLiveGearQuality(selected, item: item) }
+                if generation == model.runGeneration, let item, let selected { model.setLiveGearQuality(selected, item: item) }
                 draft = nil
             }
             .accessibilityIdentifier("deadcells.quality.action")
@@ -227,6 +234,7 @@ private struct DeadCellsGearLevelRow: View {
     @State private var draft: String?
 
     var body: some View {
+        let generation = model.runGeneration
         let function = DeadCellsWorkbench.gearLevel
         let reason = model.equipmentUnavailableReason(.liveGearLevel, item: item)
         let help = reason.map { localization.string($0) } ?? ""
@@ -253,7 +261,7 @@ private struct DeadCellsGearLevelRow: View {
                 enabled: editable && editedLevel != nil,
                 helpText: help, accessibilityLabel: localization.string(function.titleKey)
             ) {
-                guard let item, let level = editedLevel else { return }
+                guard generation == model.runGeneration, let item, let level = editedLevel else { return }
                 model.setLiveGearLevel(level, item: item)
                 draft = nil
             }
@@ -310,6 +318,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
     @State private var quality = 0
 
     var body: some View {
+        let generation = model.runGeneration
         let workbench = DeadCellsWorkbench.self
         let available = item.map(model.liveReplacementChoices) ?? []
         let choices = matching(available)
@@ -359,7 +368,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
                         accessibilityLabel: text(workbench.acquireEquipment.titleKey),
                         role: .destructive
                     ) {
-                        guard let item, let level, let chosen, matching(model.liveReplacementChoices(for: item))
+                        guard generation == model.runGeneration, let item, let level, let chosen, matching(model.liveReplacementChoices(for: item))
                             .contains(where: { $0.id == chosen.id }) else { return }
                         model.replaceLiveEquipment(chosen.id, level: level, quality: quality, item: item)
                     }
@@ -466,6 +475,7 @@ private struct DeadCellsEquipmentModifierRow: View {
     @State private var selection: String?
 
     var body: some View {
+        let generation = model.runGeneration
         let function = DeadCellsWorkbench.setModifier
         let reason = model.equipmentUnavailableReason(.liveAffix, item: item)
         let help = reason.map { localization.string($0) } ?? ""
@@ -489,6 +499,7 @@ private struct DeadCellsEquipmentModifierRow: View {
                 accessibilityLabel: localization.string("deadcells.feature.modifier"),
                 accessibilityIdentifier: "deadcells.setModifier.choice"
             ) { id in
+                guard generation == model.runGeneration else { return }
                 if id == Self.loadID {
                     if let item { model.requestLiveAffixChoices(for: item) }
                 } else {
@@ -505,7 +516,7 @@ private struct DeadCellsEquipmentModifierRow: View {
                 accessibilityLabel: localization.string(function.titleKey),
                 role: selected?.action == "remove" ? .destructive : nil
             ) {
-                if let item, let selected { model.performLiveAffix(selected.action, id: selected.choice.id, item: item) }
+                if generation == model.runGeneration, let item, let selected { model.performLiveAffix(selected.action, id: selected.choice.id, item: item) }
             }
             .accessibilityIdentifier("deadcells.setModifier.action")
         }
