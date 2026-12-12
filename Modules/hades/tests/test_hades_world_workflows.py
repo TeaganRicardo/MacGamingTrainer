@@ -149,6 +149,17 @@ local leaveCalls = 0
 function LeaveRoom(run, door)
   assert(run == CurrentRun and (door == firstDoor or door == secondDoor) and door.Room)
   leaveCalls = leaveCalls + 1
+  if run.CurrentRoom.SkipLoadNextMap then return end
+  if door.chooseOnDeparture then
+    -- RoomManager.LeaveRoom clears the offered exits before choosing the
+    -- encounter, while CurrentRoom still points to the room being left.
+    OfferedExitDoors = {}
+    if door.chooseOnDeparture == "fault" then error("departure failed") end
+    assert(ChooseEncounter(run, clone(door.Room)).Name == "NativeDefault",
+      "a retained same-name room inherited the departure")
+    door.Room.Encounter = ChooseEncounter(run, door.Room)
+    RecordEncounter(run, door.Room.Encounter)
+  end
   run.CurrentRoom = door.Room
   return door.Room
 end
@@ -686,6 +697,10 @@ assert(nextDoorAfterCreation ~= selectedStory,
   "one run-scoped named occurrence replaced multiple generated exits")
 storyRoom.RoomSetName = "Tartarus"
 AssignRoomToExitDoor(firstDoor, storyRoom)
+originalRoom.SkipLoadNextMap = true
+AttemptUseDoor(firstDoor)
+assert(world().occurrence ~= nil, "an aborted departure consumed the story request")
+originalRoom.SkipLoadNextMap = nil
 local storyEntered = AttemptUseDoor(firstDoor)
 assert(storyEntered == storyRoom and world().occurrence == nil,
   "named room occurrence did not consume at native LeaveRoom commitment")
@@ -777,6 +792,31 @@ assert(namedThanatos.Name == "ThanatosTartarus" and world().occurrence ~= nil,
 RecordEncounter(CurrentRun, namedThanatos)
 assert(recordedEncounter == "ThanatosTartarus" and world().occurrence == nil,
   "named encounter did not consume at RecordEncounter commitment")
+
+runtime.apply_world_occurrence({
+  roomId = originalRoomId, targetID = "npc:Thanatos", requestId = "thanatos-departure",
+})
+firstDoor.chooseOnDeparture = "fault"
+fails("departure failed", function() AttemptUseDoor(firstDoor) end)
+assert(ChooseEncounter(CurrentRun, firstRoom).Name == "NativeDefault",
+  "failed departure retained the retired room")
+OfferedExitDoors[100] = firstDoor
+firstDoor.chooseOnDeparture = true
+assert(AttemptUseDoor(firstDoor) == firstRoom)
+assert(recordedEncounter == "ThanatosTartarus" and world().occurrence == nil,
+  "native departure lost the requested Thanatos encounter after retiring the offered exits: " .. recordedEncounter)
+CurrentRun.CurrentRoom = originalRoom
+firstDoor.chooseOnDeparture = nil
+firstDoor.Room.Encounter = nil
+OfferedExitDoors = { [100] = firstDoor, [101] = secondDoor }
+
+-- Elysium's legal pool contains the introduction separately from
+-- EncounterSets.ThanatosEncounters. A natural first meeting also fulfills it.
+runtime.apply_world_occurrence({
+  roomId = originalRoomId, targetID = "npc:Thanatos", requestId = "thanatos-intro",
+})
+RecordEncounter(CurrentRun, { Name = "ThanatosElysiumIntro" })
+assert(world().occurrence == nil, "Thanatos introduction did not settle the request")
 
 EncounterData.NativeDefault.forced = true
 runtime.apply_world_occurrence({

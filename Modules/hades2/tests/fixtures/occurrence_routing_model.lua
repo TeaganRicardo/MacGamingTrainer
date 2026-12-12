@@ -322,11 +322,16 @@ local nativeDoUnlockRoomExits = DoUnlockRoomExits
 -- Game-owned room admission. An exit being displayed in
 -- MapState.OfferedExitDoors is still a choice; entering it calls StartRoom.
 StartRoom = function(run, room)
-  assert(run == CurrentRun and type(room) == "table")
-  run.CurrentRoom = room
+  assert(run == CurrentRun and run.CurrentRoom == room)
+  if room.pausePresentation then coroutine.yield("presenting") end
   return room
 end
 local nativeStartRoom = StartRoom
+local function enterRoom(run, room)
+  -- RoomLogic starts the room after the new owner has been assigned.
+  run.CurrentRoom = room
+  return StartRoom(run, room)
+end
 -- Preserve the old next-room reward's separate native selection path so
 -- shared StartRoom-hook ownership can be tested in both installation orders.
 IsRoomRewardEligible = function(run, room, reward, previously, args)
@@ -356,7 +361,7 @@ nativeLeaveCalls = 0
 LeaveRoom = function(run, door)
   assert(run == CurrentRun and type(door) == "table" and door.Room)
   nativeLeaveCalls = nativeLeaveCalls + 1
-  return StartRoom(run, door.Room)
+  return enterRoom(run, door.Room)
 end
 local nativeLeaveRoom = LeaveRoom
 
