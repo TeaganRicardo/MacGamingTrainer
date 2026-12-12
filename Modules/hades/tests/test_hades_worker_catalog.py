@@ -2,6 +2,8 @@
 
 import json
 import os
+import plistlib
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +15,7 @@ from build_swift_worker import build_worker
 from core.adapter import GameAdapterContext
 from core.protocol import JsonlRequestRouter
 from games.hades.adapter import HadesAdapter
+from games.hades import config
 from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import default_preferences, PREFERENCE_SCHEMA_VERSION
 from module_support import load_manifest
@@ -64,11 +67,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     process.stop()
     while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
     precondition(exited)
-    try JSONSerialization.data(withJSONObject: replies).write(to: URL(fileURLWithPath: args[4]))
+    let result: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier, "replies": replies]
+    try JSONSerialization.data(withJSONObject: result).write(to: URL(fileURLWithPath: args[4]))
     """))
     host = root / "host"
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
-    def run(index, batch, preferences=None, journal=None):
+    # The Host can double as a selected, incompatible synthetic process. A
+    # unique filename and path keep the probe independent of all real games.
+    fixture = root / "module.json"
+    metadata = json.loads(manifest.source_path.read_text())
+    process = "mgt" + root.name[-8:]
+    suffix = f"Hades/Game.macOS.app/Contents/MacOS/{process}"
+    metadata["targetApplication"].update(processName=process, executablePathSuffix=suffix)
+    fixture.write_text(json.dumps(metadata))
+    (root / "backend").mkdir()
+    for name in ("catalog.json", "resource_catalog.json", "world_catalog.json"):
+        shutil.copyfile(manifest.source_path.parent / "backend" / name, root / "backend" / name)
+
+    def run(index, batch, preferences=None, journal=None, *, installed=False, selected=False):
         home = root / str(index)
         context = GameAdapterContext.from_manifest(manifest, home=home)
         context.data_dir.mkdir(parents=True)
@@ -77,6 +93,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             marker.write_text(json.dumps(journal))
         if preferences is not None:
             (context.data_dir / "preferences.json").write_text(json.dumps(preferences))
+        launcher = host
+        if installed:
+            apps = home / "Library/Application Support/Steam/steamapps"
+            exe = apps / "common" / suffix
+            exe.parent.mkdir(parents=True)
+            shutil.copy2(host, exe)
+            bundle = exe.parents[2]
+            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": process}))
+            text = bundle / "Contents/Resources/Content/buildinfo.txt"
+            text.parent.mkdir(parents=True)
+            text.write_text("\n  synthetic-build  \n")
+            (apps / f"appmanifest_{config.STEAM_APP_ID}.acf").write_text('AppState { buildid "synthetic" }')
+            if selected:
+                launcher = exe
         adapter = HadesAdapter(context, runtime=object(), locate_process=lambda: None,
                                recovery=HadesRecoveryJournal(marker))
         router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
@@ -91,14 +121,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         inputs, output = home / "requests", home / "replies"
         inputs.write_text(json.dumps(batch))
         launch_fixture(
-            [str(host), FixtureWorker(str(binary)), str(manifest.source_path), str(inputs), str(output)],
+            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
             check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
         )
         assert snapshot() == before
-        replies = json.loads(output.read_text())
-        for request, actual in zip(batch, replies, strict=True):
-            with patch("logging.exception"):
+        host_result = json.loads(output.read_text())
+        if selected:
+            adapter.locate_process = lambda: (host_result["pid"], str(launcher))
+        for request, actual in zip(batch, host_result["replies"], strict=True):
+            with patch("logging.exception"), patch.object(config, "HOME", home), patch.object(config, "GAME_EXECUTABLE_NAME", process):
                 expected = router.handle(request)
             assert actual == expected, (index, request, actual, expected)
 
@@ -114,11 +146,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         "Future": {"schemaVersion": PREFERENCE_SCHEMA_VERSION + 1},
         "Invalid": {"schemaVersion": PREFERENCE_SCHEMA_VERSION, "features": dict(current, gameSpeed=True)},
     }
+    previous = dict(current)
+    for version, omitted in [
+        (5, ["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier", "resourceMultiplier", "resourceLocks"]),
+        (4, ["fishingChance", "chaosGateChance"]),
+        (3, ["boonForceLegendary", "boonForceDuo"]),
+    ]:
+        previous = {key: value for key, value in previous.items() if key not in omitted}
+        records[str(version)] = {"schemaVersion": version, "features": previous}
+    aliases = {"infiniteHealth": "fullHealth", "infiniteMoney": "moneyNoDecrease",
+               "infiniteRerolls": "rerollsNoDecrease", "forceEnableRerolls": "forceRerolls"}
+    records["2"] = {"schemaVersion": 2, "features": {aliases.get(key, key): val for key, val in previous.items()}}
     unknown = {"pid": 77, "identity": "synthetic", "method": "set_feature"}
     confirmed = dict(unknown, schemaVersion=2, outcome="confirmed", receipt={"requestId": "a", "value": None})
-    read = [requests[-1], {"id": "bad", "command": "catalog", "params": {"query": None}}]
+    read = [requests[-1], {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
+            {"id": "status", "command": "status"}, {"id": "reload", "command": "reload_preferences"},
+            {"id": "bad", "command": "catalog", "params": {"query": None}}]
     run(1, read, records["Current"], confirmed)
     run(2, read, records["旧版"], unknown)
     run(3, read, records["Invalid"], {"schemaVersion": 99})
     run(4, read, records["Future"])
-    print(f"Hades Swift worker: {len(requests)} catalog/hello/receipt comparisons and four offline profiles match")
+    for version in range(2, 6):
+        run(version + 3, read, records[str(version)], installed=True)
+    run(9, read, records["Current"], installed=True, selected=True)
+    print(f"Hades Swift worker: {len(requests) + 9 * len(read)} full Host receipt comparisons match")
