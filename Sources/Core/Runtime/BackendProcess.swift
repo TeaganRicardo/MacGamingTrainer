@@ -591,34 +591,23 @@ final class BackendProcess {
     }
 }
 
-private final class BackendFileSession {
-    let directory: URL
-    let inlineBytes: Int
-    private let descriptor: Int32
+private final class BackendFileSession: BackendFileChannel {
     private let cancellationLock = NSLock()
     private var cancelled = false
 
     init(inlineBytes: Int) throws {
-        self.inlineBytes = inlineBytes
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-ipc-" + UUID().uuidString, isDirectory: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-ipc-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
-        descriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
-            try? FileManager.default.removeItem(at: directory)
-            throw Self.posixError()
-        }
         do {
+            try super.init(directory: directory, inlineBytes: inlineBytes)
             let configuration = try JSONSerialization.data(withJSONObject: ["version": 1, "inlineBytes": inlineBytes, "hostPID": getpid()])
             try configuration.write(to: directory.appendingPathComponent("session.json"), options: .atomic)
         } catch {
-            close(descriptor)
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
     }
-
-    deinit { close(descriptor) }
 
     func removeFiles() { try? FileManager.default.removeItem(at: directory) }
 
@@ -633,12 +622,6 @@ private final class BackendFileSession {
         defer { cancellationLock.unlock() }
         return cancelled
     }
-
-    static func failure(_ message: String) -> NSError {
-        NSError(domain: "BackendProcess", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
-    }
-
-    private static func posixError() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 
     /// Cancellation also releases a writer when a descendant retains stdin.
     /// The original handle closes on its writer queue after this loop exits.
@@ -691,69 +674,5 @@ private final class BackendFileSession {
                 }
             }
         }
-    }
-
-    func encode(_ object: [String: Any]) throws -> Data {
-        guard JSONSerialization.isValidJSONObject(object) else {
-            throw Self.failure("后端请求包含无法编码的 JSON 值。")
-        }
-        let payload = try JSONSerialization.data(withJSONObject: object)
-        if payload.count + 1 <= inlineBytes {
-            var data = payload
-            data.append(10)
-            return data
-        }
-        let name = "payload-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() + ".json"
-        let temporary = "." + name
-        let file = openat(descriptor, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard file >= 0 else { throw Self.posixError() }
-        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
-        defer {
-            try? handle.close()
-            _ = unlinkat(descriptor, temporary, 0)
-        }
-        try handle.write(contentsOf: payload)
-        try handle.close()
-        guard renameat(descriptor, temporary, descriptor, name) == 0 else { throw Self.posixError() }
-        do {
-            var control = try JSONSerialization.data(withJSONObject: [
-                "id": object["id"]!, "type": "mgt.file", "file": name, "bytes": payload.count,
-            ])
-            control.append(10)
-            return control
-        } catch {
-            _ = unlinkat(descriptor, name, 0)
-            throw error
-        }
-    }
-
-    func decode(_ envelope: [String: Any]) throws -> [String: Any] {
-        guard envelope["type"] as? String == "mgt.file" else { return envelope }
-        guard Set(envelope.keys) == ["id", "type", "file", "bytes"],
-              let id = envelope["id"] as? String, !id.isEmpty, id.count <= 128,
-              let name = envelope["file"] as? String,
-              name.range(of: "^payload-[0-9a-f]{32}\\.json$", options: .regularExpression) != nil,
-              let bytes = envelope["bytes"] as? Int, bytes >= inlineBytes else {
-            throw Self.failure("私有消息描述无效。")
-        }
-        let file = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard file >= 0 else { throw Self.posixError() }
-        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
-        defer {
-            try? handle.close()
-            _ = unlinkat(descriptor, name, 0)
-        }
-        var metadata = stat()
-        guard fstat(file, &metadata) == 0 else { throw Self.posixError() }
-        guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
-            throw Self.failure("私有消息文件类型或长度无效。")
-        }
-        let payload = try handle.readToEnd() ?? Data()
-        guard payload.count == bytes,
-              let object = try TrainerJSON.object(with: payload) as? [String: Any],
-              object["id"] as? String == id else {
-            throw Self.failure("私有消息内容或请求标识无效。")
-        }
-        return object
     }
 }

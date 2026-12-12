@@ -1,0 +1,260 @@
+"""Drive the same Reference journeys over both production Host pipes."""
+
+MGT_PLATFORM = "macos"
+
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+from core_journey_budgets import JOURNEY_BUDGETS
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from reference_module_project import MODULE_ID, create_project, tool
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Exercise unusual receipts and abrupt exits without adding test commands to
+# either module contract. Only the disposable fixture copies receive probes.
+PYTHON_PROBES = r"""
+_dispatch = ReferenceFixtureAdapter.dispatch
+def dispatch(self, command, params, request_id):
+    mode = params.get("probe")
+    self.current_error = None
+    if mode == "exit":
+        import os
+        os._exit(7)
+    if mode == "hold":
+        import time
+        time.sleep(30)
+    if mode == "echo":
+        return {"echo": params["text"]}
+    if mode == "unknown":
+        _dispatch(self, command, params, request_id)
+        self.current_error = ScopedReply({"gold": self.gold}, {"kind": "process", "pid": 42})
+        raise AdapterError("outcome_unknown", "host.backend.error.outcomeUnknown")
+    return _dispatch(self, command, params, request_id)
+
+ReferenceFixtureAdapter.dispatch = dispatch
+ReferenceFixtureAdapter.state_for_error = lambda self: getattr(self, "current_error", None)
+"""
+
+SWIFT_PROBES = r"""
+        currentError = nil
+        switch params["probe"] as? String {
+        case "exit": exit(7)
+        case "hold": sleep(30)
+        case "echo": return WorkerReply(["echo": params["text"]!])
+        case "unknown":
+            _ = try dispatch(command, params: ["value": params["value"]!], requestID: requestID)
+            currentError = WorkerReply(["gold": gold], target: ["kind": "process", "pid": 42])
+            throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
+        default: break
+        }
+"""
+
+HOST = r'''
+import Foundation
+
+func wait(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(6)
+    while !condition() && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    }
+    precondition(condition(), "missing Host callback")
+}
+
+final class Context {
+    let worker: BackendProcess
+    let entry: URL
+    var messages: [[String: Any]] = []
+    var status: Int32?
+
+    init(_ path: String, _ entry: String, python: Bool) {
+        worker = BackendProcess(executableURL: URL(fileURLWithPath: path),
+                                argumentsPrefix: python ? ["-I", "-B", "-u"] : [])
+        self.entry = URL(fileURLWithPath: entry)
+    }
+
+    func start() throws {
+        status = nil
+        try worker.start(scriptURL: entry, gameID: "reference_fixture",
+            onMessage: { self.messages.append($0) }, onProtocolError: { fatalError($0) },
+            onStderr: { _ in }, onTermination: { self.status = $0 })
+    }
+
+    func send(_ id: String, _ command: String, _ params: [String: Any] = [:]) {
+        worker.send(["id": id, "command": command, "params": params]) { error in
+            precondition(error == nil, "Host write failed")
+        }
+    }
+
+    func stop() {
+        worker.stop()
+        wait { self.status != nil }
+    }
+}
+
+@MainActor
+func exercise(_ executable: String, _ entry: String, python: Bool) throws -> Data {
+    let a = Context(executable, entry, python: python)
+    let b = Context(executable, entry, python: python)
+    try a.start()
+    try b.start()
+    let payload = String(repeating: "合法\n", count: 27000)
+    a.send("1", "hello")
+    a.send("2", "status")
+    a.send("3", "set_gold", ["value": 5])
+    a.send("4", "connect")
+    a.send("5", "set_gold", ["value": 123])
+    a.send("6", "set_gold", ["value": 456])
+    a.send("5", "set_gold", ["value": 123])
+    a.send("5", "set_gold", ["value": 321])
+    a.send("7", "status")
+    a.send("8", "set_enabled", ["value": true])
+    a.send("9", "diagnostics")
+    a.send("10", "fail")
+    a.send("11", "set_gold", ["value": true])
+    a.send("12", "status", ["probe": "echo", "text": payload])
+    a.send("13", "disable_all")
+    a.send("14", "set_gold", ["value": 72, "probe": "unknown"])
+    a.send("15", "status")
+    a.send("16", "disconnect")
+    wait { a.messages.count == 18 }
+    let m = a.messages
+    func code(_ index: Int) -> String? { (m[index]["error"] as? [String: Any])?["code"] as? String }
+    func result(_ index: Int) -> [String: Any] { m[index]["result"] as! [String: Any] }
+    precondition(code(2) == "not_connected" && result(6)["gold"] as? Int == 123)
+    precondition(code(7) == "duplicate_conflict" && result(8)["gold"] as? Int == 456)
+    precondition(code(11) == "reference_failure" && code(12) == "invalid_value")
+    precondition(result(13)["echo"] as? String == payload)
+    precondition(code(15) == "outcome_unknown" && result(16)["gold"] as? Int == 72)
+    precondition((m[15]["targetScope"] as? [String: Any])?["pid"] as? Int == 42)
+    a.send("17", "status", ["probe": "exit"])
+    wait { a.status != nil }
+    precondition(a.status == 7)
+    try a.start()
+    a.send("18", "connect")
+    wait { a.messages.count == 19 }
+    precondition((a.messages.last?["result"] as? [String: Any])?["gold"] as? Int == 0)
+    a.send("19", "status", ["probe": "hold"])
+    a.send("20", "connect")
+    b.send("21", "status")
+    wait { b.messages.count == 1 }
+    precondition((b.messages[0]["result"] as? [String: Any])?["connected"] as? Bool == false)
+    a.stop()
+    precondition(a.messages.count == 19)
+    b.send("22", "connect")
+    wait { b.messages.count == 2 }
+    b.stop()
+
+    // Now enter through the production session. An uncertain mutation retires
+    // the already queued write, but status must still observe the first effect.
+    let session = TrainerBackendSession(client: BackendClient(process: a.worker))
+    let descriptor = GameModuleDescriptor(id: "reference_fixture",
+        expectedHostProtocolVersion: m[0]["protocolVersion"] as! Int,
+        expectedModuleProtocolVersion: m[0]["moduleProtocolVersion"] as! Int)
+    try session.start(descriptor: descriptor, backendScriptURL: a.entry, applyPayload: { _ in },
+                      resetGameState: {}, log: { _ in }, targetPresence: { (true, 42) })
+    var outcomes: [Bool] = []
+    var observed: Int?
+    session.send("connect", operation: "connect", completion: { outcomes.append($0) })
+    session.send("set_gold", params: ["probe": "unknown", "value": 77], operation: "first",
+                 completion: { outcomes.append($0) })
+    session.send("set_gold", params: ["value": 99], operation: "queued",
+                 started: { fatalError("dispatched after uncertain write") }, completion: { outcomes.append($0) })
+    session.send("status", operation: "observe", requiresTrustedTarget: false,
+                 reply: { observed = $0.result?["gold"] as? Int }, completion: { outcomes.append($0) })
+    wait { outcomes.count == 4 }
+    precondition(outcomes == [true, false, false, true] && observed == 77)
+    precondition(session.currentStatus.requiresTargetRestart)
+    session.stop()
+    wait { !session.isStarted }
+    return try JSONSerialization.data(withJSONObject: a.messages + b.messages, options: .sortedKeys)
+}
+
+''' + main_actor_entrypoint(r'''
+let args = CommandLine.arguments
+let python = try exercise(args[1], args[2], python: true)
+let swift = try exercise(args[3], args[4], python: false)
+precondition(python == swift, "Reference replies diverged")
+print("reference_swift_worker_ok")
+''')
+
+with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
+    root = Path(directory)
+    checkout = root / "project"
+    module = create_project(checkout)
+    with (module / "backend/adapter.py").open("a") as adapter:
+        adapter.write(PYTHON_PROBES)
+    adapter = module / "worker/ReferenceWorker.swift"
+    source = adapter.read_text()
+    start = source.index("{", source.index("func dispatch(")) + 1
+    source = source[:start] + SWIFT_PROBES + source[start:]
+    adapter.write_text(source.rstrip()[:-1] + """
+    private var currentError: WorkerReply?
+    func stateForError() -> WorkerReply? { currentError }
+}
+""")
+    worker = root / "SwiftWorker"
+    tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
+    home = root / "home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+    manifest = module / "module.json"
+    host = root / "host"
+    main = root / "main.swift"
+    main.write_text(HOST)
+    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main],
+                       output=host, swiftc=shutil.which("swiftc"), cwd=ROOT)
+    launch_fixture([str(host), FixtureWorker(sys.executable), str(checkout / "Backend/core/server.py"),
+                    FixtureWorker(str(worker)), str(manifest)], env=env, check=True,
+                   journey="native.reference_swift_worker", budgets=JOURNEY_BUDGETS)
+
+    # Controls a real Host won't send. A rejected line must leave the next request intact.
+    session = root / "session"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+    env["MGT_JSONL_SESSION_V1"] = str(session)
+    raw = root / "controls"
+    def frame(identity, data):
+        data = data.ljust(4500)
+        name = "payload-" + identity.zfill(32) + ".json"
+        (session / name).write_bytes(data)
+        return json.dumps(dict(type="mgt.file", id=identity, file=name, bytes=len(data))).encode() + b"\n"
+
+    raw.write_bytes(b'garbage\n' + b'x' * 40000 + b'\n'
+                    b'{"id":"bad","type":"mgt.file","file":"other","bytes":4096}\n'
+                    b'{"id":"bad-params","command":"status","params":false}\n'
+                    b'{"id":"ok","command":"connect"}\n'
+                    b'{"id":"number","command":"set_gold","params":{"value":1.0}}\n'
+                    b'{"id":"number","command":"set_gold","params":{"value":1}}\n'
+                    b'{"id":"comma","command":"set_gold","params":{"value":456, }}\n'
+                    b'{"id":"outer","command":"set_enabled","params":{"value":true},}\n'
+                    b'{"id":"list","command":"set_enabled","params":{"value":[true,\t]}}\n'
+                    + frame("10", b'{"id":"10","command":"set_gold","params":{"value":123,\r }}')
+                    + b'{"id":"after","command":"status","params":{"note":"\\\", }"}}\n'
+                    b'{"id":"zero","command":"set_gold","params":{"value":-0}}\n'
+                    b'{"id":"later","command":"set_gold","params":{"value":17}}\n'
+                    + frame("14", b'{"id":"14","command":"set_gold","params":{"value":-0}}')
+                    + b'{"id":"last","command":"set_gold","params":{"value":42}}\n'
+                    b'{"id":"zero","command":"set_gold","params":{"value":0}}\n'
+                    b'{"id":"14","command":"set_gold","params":{"value":0}}\n'
+                    b'{"id":"end","command":"status"}\n')
+    with raw.open("rb") as stdin:
+        result = launch_fixture([str(worker), str(manifest), "--game", MODULE_ID], env=env,
+                                stdin=stdin, capture_output=True, check=True,
+                                journey="native.reference_swift_worker_controls", budgets=JOURNEY_BUDGETS)
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [row["id"] for row in rows[:7]] == [None, None, "bad", "bad-params", "ok", "number", "number"]
+    assert all(row["error"]["code"] == "invalid_request" for row in rows[:4])
+    assert rows[5]["error"]["code"] == "invalid_value"
+    assert rows[6]["error"]["code"] == "duplicate_conflict"
+    assert all(row["error"]["code"] == "invalid_request" for row in rows[7:11])
+    assert [row["id"] for row in rows[7:11]] == [None, None, None, "10"]
+    assert rows[11]["result"] == {"connected": True, "enabled": False, "gold": 0}
+    assert [row["result"]["gold"] for row in rows[12:]] == [0, 17, 0, 42, 0, 0, 42]
+    assert rows[12] == rows[16] and rows[14] == rows[17]
+    assert not list(session.glob("payload-*.json"))

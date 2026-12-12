@@ -20,41 +20,6 @@ public struct TrainerTextToken: Hashable {
     }
 }
 
-struct BackendProtocolExpectation {
-    let gameID: String
-    let hostProtocolVersion: Int
-    let moduleProtocolVersion: Int
-}
-
-package struct BackendFailure: Equatable {
-    package let code: String
-    package let presentation: String
-    let diagnostic: String?
-    package let recoveryPath: String?
-    /// Optional positional arguments for a presentation key. A game module
-    /// sends the bare key and the values it needs; Core carries them without
-    /// knowing the wording, and the owning module renders the sentence.
-    package let presentationArguments: [String]
-    package var outcomeUnknown = false
-}
-
-enum BackendTargetScope {
-    case independent, observation, process(Int?)
-
-    init(evidence: [String: Any]?) {
-        switch evidence?["kind"] as? String {
-        case "independent": self = .independent
-        case "process": self = .process(evidence?["pid"] as? Int)
-        default: self = .observation
-        }
-    }
-
-    var isProcess: Bool {
-        if case .process = self { return true }
-        return false
-    }
-}
-
 package struct BackendReply {
     let requestID: String
     let command: String

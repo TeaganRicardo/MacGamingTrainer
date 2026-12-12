@@ -99,7 +99,7 @@ def _flag_property(signature: str, matching: list[str], total: int, value: bool)
     ]
 
 
-def render_commands(game_id: str) -> str:
+def render_commands(game_id: str, *, worker: bool = False) -> str:
     manifest = load_manifest(game_id)
     if manifest.command_contract is None:
         raise ManifestError(f"Game module {game_id!r} does not declare commandContract.")
@@ -111,9 +111,9 @@ def render_commands(game_id: str) -> str:
     lines = [
         f"// Generated from {module_ref}. Do not edit.",
         "import Foundation",
-        "import TrainerCore",
+        *([] if worker else ["import TrainerCore"]),
         "",
-        f"enum {spec.enum_name}: String, TrainerCommandContract {{",
+        f"enum {spec.enum_name}: String" + (" {" if worker else ", TrainerCommandContract {"),
     ]
     for row in rows:
         lines.append(f'    case {swift_case(row["name"])} = "{row["name"]}"')
