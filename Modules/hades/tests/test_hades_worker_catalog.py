@@ -2,8 +2,10 @@
 
 import json
 import os
+import platform
 import plistlib
 import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -169,4 +171,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     for version in range(2, 6):
         run(version + 3, read, records[str(version)], installed=True)
     run(9, read, records["Current"], installed=True, selected=True)
-    print(f"Hades Swift worker: {len(requests) + 9 * len(read)} full Host receipt comparisons match")
+
+    # On Apple Silicon exercise a universal file without launching Rosetta.
+    # The native Host still runs; the inert Intel slice supplies the expected UUID.
+    if platform.machine() == "arm64":
+        intel, universal = root / "intel", root / "universal"
+        subprocess.run(["xcrun", "clang", "-arch", "x86_64", "-x", "c", "-", "-o", str(intel)],
+                       input=b"int main(void) { return 1; }", check=True)
+        subprocess.run(["xcrun", "lipo", "-create", str(host), str(intel), "-output", str(universal)], check=True)
+        host = universal
+    uuid = config.executable_uuid(host)
+    assert uuid
+    metadata["supportedBuild"]["uuid"] = uuid
+    fixture.write_text(json.dumps(metadata))
+    with patch.dict(config.SUPPORTED_BUILD, uuid=uuid):
+        run(10, read, records["Current"], installed=True, selected=True)
+    print(f"Hades Swift worker: {len(requests) + 10 * len(read)} full Host receipt comparisons match")
