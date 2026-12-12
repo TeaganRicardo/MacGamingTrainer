@@ -1,7 +1,8 @@
 import Foundation
 
 enum WorkerConfiguration {
-    static let identity = BackendProtocolExpectation(gameID: "hades", hostProtocolVersion: 6, moduleProtocolVersion: Int(CommandLine.arguments[5])!)
+    static let identity = BackendProtocolExpectation(gameID: "hades", hostProtocolVersion: Int(CommandLine.arguments[6])!,
+                                                     moduleProtocolVersion: Int(CommandLine.arguments[5])!)
     static let backendVersion = "fixture"
     static let gameJSON = "{}"
 }

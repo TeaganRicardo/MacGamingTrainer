@@ -32,20 +32,30 @@ final class HadesMailboxClock {
             }
             guard let peer = try endpoint.ping() else { throw MailboxFailure.notSent(ENOENT) }
             guard !peer.tainted else { throw MailboxFailure.restartRequired }
-            try journal.prepare(lifetime)
-            box = try CommandMailbox(endpoint)
-        } catch {
-            throw Self.failure(error)
+        } catch { throw Self.transportFailure(error) }
+        do { try journal.prepare(lifetime) }
+        catch { throw Self.recoveryFailure(error) }
+        do { box = try CommandMailbox(endpoint) }
+        catch { throw Self.transportFailure(error) }
+    }
+
+    private static func recoveryFailure(_ error: Error) -> WorkerFailure {
+        switch error {
+        case RecoveryFailure.confirmed:
+            return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
+        case RecoveryFailure.lifetime, RecoveryFailure.unknown:
+            return WorkerFailure("restart_required", "hades.error.restartRequired")
+        default:
+            return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
         }
     }
 
-    private static func failure(_ error: Error) -> WorkerFailure {
+    /// Core wraps lost mutating receipts as .unknown. Bare socket failures
+    /// here belong to a read or lease setup, not to journal I/O.
+    private static func transportFailure(_ error: Error) -> WorkerFailure {
         switch error {
         case let failure as WorkerFailure: return failure
-        case RecoveryFailure.confirmed:
-            return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
-        case RecoveryFailure.lifetime, RecoveryFailure.unknown,
-             MailboxFailure.restartRequired, MailboxFailure.unacknowledged:
+        case MailboxFailure.restartRequired, MailboxFailure.unacknowledged:
             return WorkerFailure("restart_required", "hades.error.restartRequired")
         case MailboxFailure.unknown(let detail):
             return WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown", diagnostic: detail)
@@ -53,10 +63,13 @@ final class HadesMailboxClock {
             return WorkerFailure("not_connected", "hades.error.notConnected")
         case MailboxFailure.rejected(let status, let reason) where status == MGT_RDV_WAITING:
             return WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady", diagnostic: reason)
-        case is MailboxFailure:
+        case let socket as POSIXError where socket.code != .ECONNRESET:
+            return WorkerFailure("not_connected", "hades.error.notConnected", diagnostic: String(describing: socket))
+        case is MailboxFailure, is POSIXError:
+            // RendezvousSocket reports a truncated response (EOF) as ECONNRESET.
             return WorkerFailure("incompatible", "hades.error.unsupportedBuild")
         default:
-            return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
+            return WorkerFailure("operation_failed", "host.backend.error.operationFailed", diagnostic: String(describing: error))
         }
     }
 
@@ -66,7 +79,7 @@ final class HadesMailboxClock {
 
     func setSpeed(_ value: Double) throws -> Double {
         guard (0...10).contains(value) else { throw WorkerFailure("invalid_value", "hades.error.invalidValue") }
-        return try perform(value == 1 ? .reset : .set, method: "time_warp.set_speed", value: Float(value))
+        return try perform(value == 1 ? .reset : .set, method: "time_warp.set_speed", value: value == 0 ? 0 : Float(value))
     }
 
     func disconnect() throws -> Double? {
@@ -118,7 +131,7 @@ final class HadesMailboxClock {
     private func perform(_ operation: Operation, method: String, value: Float = 1) throws -> Double {
         let pending: RecoveryRequest
         do { pending = try journal.begin(lifetime, method: method) }
-        catch { throw Self.failure(error) }
+        catch { throw Self.recoveryFailure(error) }
         let payload = operation == .set ? withUnsafeBytes(of: value) { Data($0) } : Data()
         func send() throws -> (MailboxReply, MailboxTicket?) {
             try box.control(.init(operation.rawValue, payload: payload), mutating: operation != .current) {
@@ -138,7 +151,7 @@ final class HadesMailboxClock {
                 (reply, ticket) = try send()
             }
         } catch {
-            let failure = Self.failure(error)
+            let failure = Self.transportFailure(error)
             switch failure.code {
             case "not_connected", "incompatible", "runtime_not_ready", "invalid_value":
                 try finish(pending)
