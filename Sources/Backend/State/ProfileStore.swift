@@ -84,9 +84,9 @@ struct ProfileStore {
         return root.appendingPathComponent(String(hex.prefix(slugLength)) + ".json")
     }
 
-    private var writerLock: URL { root.appendingPathComponent(".profiles.lock") }
+    var writerLock: URL { root.appendingPathComponent(".profiles.lock") }
 
-    private func newer(_ raw: Fields) throws -> (key: String, version: Int)? {
+    func newer(_ raw: Fields) throws -> (key: String, version: Int)? {
         let version = try BackendFiles.schemaVersion(raw)
         if version > versions.upperBound { return ("newerSchemaVersion", version) }
         if let payloadVersion, let nested = BackendFiles.integer(raw[payloadVersion.key]), nested > payloadVersion.current {
@@ -136,7 +136,7 @@ struct ProfileStore {
         do {
             let raw = try BackendFiles.json(data)
             let id = url.deletingPathExtension().lastPathComponent
-            if listing, let future = try newer(raw) {
+            if listing, let future = try newer(raw), try !OpaqueProfile.isLink(url) {
                 let updated = raw["updatedAt"] as? String ?? ""
                 let display = (try? Self.name(raw["name"])) ?? id
                 let valid = updated.unicodeScalars.count <= 128 && !updated.unicodeScalars.contains {
@@ -208,15 +208,20 @@ struct ProfileStore {
         }
         try BackendFiles.withLock(at: writerLock) {
             let previous = try BackendFiles.read(url)
+            var keepOpaqueShortcuts = false
             if let previous, let existing = try editable(previous)["shortcuts"] as? Fields,
                existing[ProfileShortcuts.marker] != nil {
                 let incoming = ProfileShortcuts.version(fields["shortcuts"] as? Fields ?? [:])
                 let canReplace = ProfileShortcuts.version(existing).map { $0 <= (incoming ?? 0) } ?? false
                 if !canReplace {
-                    fields["shortcuts"] = existing
+                    keepOpaqueShortcuts = true
+                    fields["shortcuts"] = NSNull()
                 }
             }
-            let bytes = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+            var bytes = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+            if let previous, keepOpaqueShortcuts {
+                bytes = try OpaqueProfile.preservingShortcuts(from: previous, in: bytes)
+            }
             try BackendFiles.write(bytes, to: url) {
                 guard try BackendFiles.read(url) == previous else { throw BackendStorageError.fileChanged }
             }

@@ -2,6 +2,7 @@
 
 MGT_PLATFORM = "macos"
 
+from base64 import b64decode
 import json
 import os
 from pathlib import Path
@@ -138,7 +139,7 @@ for invalid in ["true", "1.0", "-1", "null", #""1""#] {
 let store = ProfileStore(root: path("profiles"), versions: 1...2, payloadKey: "settings",
                          slugLength: 24, payloadVersion: ("stateVersion", 2)) { payload, _ in payload }
 let rows = try store.list()
-try require(rows.count == 4)
+try require(rows.count == 5)
 try require(rows.contains { $0["newerPayloadVersion"] as? String == "3" })
 let legacyName = "Cafe\u{301}"
 let record = try store.load(legacyName)
@@ -149,6 +150,16 @@ _ = try store.save("Café", payload: ["value": 20])
 do { _ = try store.delete("future"); fatalError("deleted nested future profile") }
 catch BackendStorageError.unsupportedVersion(3) {}
 _ = try store.save("malformed", payload: ["value": 30], shortcuts: ["_layoutVersion": 2])
+let opaque = store.path("opaque").deletingPathExtension().lastPathComponent
+let exported = try store.manageNewer(action: "export", identifier: opaque)
+try require(Data(base64Encoded: exported["profileBytes"] as! String) == Data(contentsOf: store.path("opaque")))
+_ = try store.manageNewer(action: "copy", identifier: opaque, name: "archive")
+do { _ = try store.manageNewer(action: "copy", identifier: opaque, name: "Café"); fatalError("clobbered profile") }
+catch let error as NSError { try require(error.code == EEXIST) }
+_ = try store.manageNewer(action: "copy", identifier: opaque, name: "remove")
+let remove = store.path("remove").deletingPathExtension().lastPathComponent
+_ = try store.manageNewer(action: "delete", identifier: remove)
+try require(!FileManager.default.fileExists(atPath: store.path("remove").path))
 print("swift_backend_state_ok")
 '''
 
@@ -199,6 +210,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         elif index == 3:
             raw.update(stateVersion=3)
         path.write_text(json.dumps(raw))
+    opaque = (b'{\r\n  "schemaVersion": 77, "name": "opaque", "other": [true, "comma, \\" quote", '
+              b'{"precise": 4.1234567890123456789, "name":"Nested"}]\r\n}\r\n')
+    store.path("opaque").write_bytes(opaque)
+    old_shortcuts = json.dumps(shortcuts).encode()
+    old_record = store.path("Cafe\u0301")
+    opaque_shortcuts = old_shortcuts.replace(b'"future": 4', b'"future": 4.0000000000000000001')
+    old_record.write_bytes(old_record.read_bytes().replace(old_shortcuts, opaque_shortcuts))
     main = root / "main.swift"
     main.write_text(HARNESS)
     binary = root / "StateProbe"
@@ -220,3 +238,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     assert store.load("Cafe\u0301")["settings"] == {"value": 10}
     assert json.loads(store.path("Cafe\u0301").read_bytes())["shortcuts"] == shortcuts
     assert json.loads(store.path("malformed").read_bytes())["shortcuts"] == {**shortcuts, "_layoutVersion": True}
+
+    assert opaque_shortcuts in old_record.read_bytes()
+    assert store.path("opaque").read_bytes() == opaque
+    copy_id = store.path("archive").stem
+    assert b64decode(store.manage_newer("export", copy_id)["profileBytes"]) == opaque.replace(b'"opaque"', b'"archive"')
