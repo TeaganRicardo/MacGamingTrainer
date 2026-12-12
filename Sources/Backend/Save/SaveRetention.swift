@@ -1,0 +1,136 @@
+import Foundation
+
+private struct BackupPolicy {
+    let maxCount: Int
+    let maxBytes: Int
+    let valid: Bool
+
+    var fields: SaveObject { ["maxCount": maxCount, "maxBytes": maxBytes] }
+
+    init(valid: Bool) {
+        self.valid = valid
+        maxCount = 20
+        maxBytes = 256 * 1024 * 1024
+    }
+
+    init(_ fields: SaveObject) throws {
+        guard let count = BackendFiles.integer(fields["maxCount"]), (1...10000).contains(count),
+              let bytes = BackendFiles.integer(fields["maxBytes"]), (1...9_007_199_254_740_991).contains(bytes) else {
+            throw SaveFailure.request("Invalid automatic backup limits.")
+        }
+        valid = true
+        maxCount = count
+        maxBytes = bytes
+    }
+
+    func exceeded(_ count: Int, _ bytes: Int) -> Bool { count > maxCount || bytes > maxBytes }
+}
+
+private func eligible(_ row: SaveObject) -> Bool {
+    row["valid"] as? Bool == true && row["origin"] as? String == "automaticPreEdit"
+        && row["retentionEligible"] as? Bool == true && row["protected"] as? Bool == false
+}
+
+extension CoreSaveService {
+    private var policyURL: URL { saveRoot.appendingPathComponent("automatic-backup-policy.json") }
+
+    private func policy() -> BackupPolicy {
+        do {
+            guard let info = try saveStat(policyURL) else { return BackupPolicy(valid: true) }
+            guard info.saveKind == S_IFREG else { return BackupPolicy(valid: false) }
+            let value = try BackendFiles.json(SaveDirectory(root: saveRoot).read(policyURL.lastPathComponent))
+            guard try BackendFiles.schemaVersion(value) == 1 else { return BackupPolicy(valid: false) }
+            return try BackupPolicy(value)
+        } catch {
+            return BackupPolicy(valid: false)
+        }
+    }
+
+    func configureRetention(_ params: SaveObject) throws -> SaveObject {
+        let policy = try BackupPolicy(params)
+        _ = try ensureStorage(create: true)
+        var document = policy.fields
+        document["schemaVersion"] = 1
+        try writeSaveJSON(document, at: policyURL) {
+            guard let info = try saveStat(self.policyURL) else { return }
+            guard info.saveKind == S_IFREG else { throw SaveFailure.invalid("Unsafe backup policy.") }
+            let raw = try SaveDirectory(root: self.saveRoot).read(self.policyURL.lastPathComponent)
+            // Explicit configuration may repair malformed settings but never downwrites a future version.
+            if let prior = try? BackendFiles.json(raw), let schema = prior["schemaVersion"] as? NSNumber,
+               schema.doubleValue > 1 { throw SaveFailure.invalid("Newer backup policy.") }
+        }
+        retentionWarning = ""
+        return policy.fields
+    }
+
+    func retentionState(rows: [SaveObject], recovery: [URL]) -> SaveObject {
+        let policy = policy()
+        var usage = [String: Int]()
+        func record(_ prefix: String, _ group: [SaveObject]) {
+            usage[prefix + "Count"] = group.count
+            usage[prefix + "Bytes"] = group.compactMap { $0["storageBytes"] as? Int }.reduce(0, +)
+        }
+        let automatic = rows.filter(eligible)
+        record("snapshot", rows)
+        record("automatic", automatic)
+        record("protected", rows.filter { $0["origin"] as? String == "automaticPreEdit" && !eligible($0) })
+        record("manual", rows.filter { ["manual", "preRestore"].contains($0["origin"] as? String ?? "") })
+        record("unclassified", rows.filter { $0["origin"] as? String == "unclassified" })
+        usage["unknownSnapshotSizes"] = rows.filter { $0["storageBytes"] is NSNull }.count
+        let known = recovery.compactMap(SaveSnapshot.storageBytes)
+        usage["recoveryBytes"] = known.reduce(0, +)
+        usage["recoveryCount"] = recovery.count
+        usage["unknownRecoverySizes"] = recovery.count - known.count
+        var retention = policy.fields
+        retention["minimumCount"] = 1
+        retention["policyValid"] = policy.valid
+        retention["overBudget"] = policy.exceeded(automatic.count, usage["automaticBytes"]!)
+        retention["usageComplete"] = automatic.allSatisfy { $0["storageBytes"] is Int }
+        retention["warning"] = policy.valid ? retentionWarning : "policy_invalid"
+        return ["retention": retention, "storageUsage": usage]
+    }
+
+    // Only a verified edit allows eviction. Neither a maintenance failure nor a
+    // pending recovery can turn a committed edit back into a failed operation.
+    func afterSuccessfulEdit(_ id: String) -> SaveObject {
+        var deleted = [String]()
+        retentionWarning = ""
+        do {
+            _ = try updateSnapshot(id) { manifest in
+                guard manifest["origin"] as? String == "automaticPreEdit" else {
+                    throw SaveFailure.invalid("Wrong checkpoint origin.")
+                }
+                manifest["retentionEligible"] = true
+            }
+            let policy = policy()
+            let staged = try stagedState()
+            let rows = try snapshotRows().filter(eligible)
+            let sizes = rows.compactMap { $0["storageBytes"] as? Int }
+            if !policy.valid { retentionWarning = "policy_invalid" }
+            else if try staged.pending?["indeterminate"] as? Bool == true || !unresolved().isEmpty {
+                retentionWarning = "recovery_pending"
+            } else if sizes.count != rows.count { retentionWarning = "usage_unavailable" }
+            else if !rows.contains(where: { $0["id"] as? String == id }) { retentionWarning = "cleanup_failed" }
+            else {
+                func order(_ row: SaveObject) -> (UInt64, String) {
+                    (UInt64(row["createdAtNs"] as! String) ?? 0, row["id"] as! String)
+                }
+                var count = rows.count, bytes = sizes.reduce(0, +)
+                for row in rows.sorted(by: { order($0) < order($1) }) {
+                    guard count > 1, policy.exceeded(count, bytes) else { break }
+                    let old = row["id"] as! String
+                    if old == id || staged.ids.contains(old) { continue }
+                    guard try eligible(snapshot(old).row) else { continue }
+                    _ = try deleteSnapshot(old)
+                    deleted.append(old)
+                    count -= 1
+                    bytes -= row["storageBytes"] as! Int
+                }
+            }
+        } catch {
+            retentionWarning = "cleanup_failed"
+            NSLog("Save backup maintenance failed: %@", String(describing: error))
+        }
+        return ["deletedIds": deleted, "warning": retentionWarning]
+    }
+}

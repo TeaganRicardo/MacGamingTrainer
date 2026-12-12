@@ -193,6 +193,13 @@ func exercise(_ executable: String, _ entry: String, python: Bool) throws -> Dat
 
 ''' + main_actor_entrypoint(r'''
 let args = CommandLine.arguments
+if args.count == 7 {
+    let old = Context(args[1], args[2], python: true)
+    let new = Context(args[3], args[4], python: false)
+    let reverse = args[5] == "swift"
+    try exerciseSaves(reverse ? new : old, reverse ? old : new, directory: URL(fileURLWithPath: args[6]))
+    return
+}
 let python = try exercise(args[1], args[2], python: true)
 let swift = try exercise(args[3], args[4], python: false)
 precondition(python == swift, "Reference replies diverged")
@@ -289,11 +296,43 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     host = root / "host"
     main = root / "main.swift"
     main.write_text(HOST)
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main],
+    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main, ROOT / "tests/fixtures/reference_fixture/WorkerSaveJourney.swift"],
                        output=host, swiftc=shutil.which("swiftc"), cwd=ROOT)
     launch_fixture([str(host), FixtureWorker(sys.executable), str(checkout / "Backend/core/server.py"),
                     FixtureWorker(str(worker)), str(manifest), str(root)], env=env, check=True,
                    journey="native.reference_swift_worker", budgets=JOURNEY_BUDGETS)
+
+    # Opposite directions on disjoint disposable trees. Each worker reads
+    # checkpoints made by its peer, then migrates back to the initial worker.
+    from test_reference_module_save_editor import ORIGINAL
+    spec = json.loads(manifest.read_text())
+    spec["saveManagement"]["roots"].append(
+        {"id": "mirror", "path": "~/ReferenceFixture/Mirror", "include": ["Slot1.json"]}
+    )
+    manifest.write_text(json.dumps(spec))
+    replies = []
+    for order in ("python", "swift"):
+        isolated = root / order
+        for name in ("Saves", "Mirror"):
+            slot = isolated / "ReferenceFixture" / name / "Slot1.json"
+            slot.parent.mkdir(parents=True)
+            slot.write_bytes(ORIGINAL)
+        launch_fixture([str(host), FixtureWorker(sys.executable), str(checkout / "Backend/core/server.py"),
+                        FixtureWorker(str(worker)), str(manifest), order, str(isolated)],
+                       env=dict(env, HOME=str(isolated), CFFIXED_USER_HOME=str(isolated)), check=True,
+                       journey="native.reference_worker_saves", budgets={"native.reference_worker_saves": 30.0})
+        # Retain equality relationships across every occurrence of generated IDs.
+        identities = {}
+        def normalized(row):
+            for key in ("workspaceId", "baselineGeneration", "previousSnapshotId", "snapshotId"):
+                value = row.get(key)
+                if value:
+                    row[key] = identities.setdefault(value, len(identities))
+            row.pop("diagnostic", None)
+            return row
+        ordered = json.dumps(json.loads((isolated / "responses.json").read_text()), sort_keys=True)
+        replies.append(json.loads(ordered, object_hook=normalized))
+    assert replies[0] == replies[1], [(a, b) for a, b in zip(*replies) if a != b]
 
     # Controls a real Host won't send. A rejected line must leave the next request intact.
     session = root / "session"

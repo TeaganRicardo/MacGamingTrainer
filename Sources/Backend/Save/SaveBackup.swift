@@ -1,0 +1,200 @@
+import Darwin
+import Foundation
+
+func saveNonce() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+
+func saveTime(_ date: Date = Date(), format: String = "yyyy-MM-dd'T'HH:mm:ss") -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = format
+    return formatter.string(from: date)
+}
+
+func writeSaveJSON(_ object: SaveObject, at url: URL, beforeReplace: () throws -> Void = {}) throws {
+    var data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    data.append(10)
+    try BackendFiles.write(data, to: url, beforeReplace: beforeReplace)
+}
+
+extension SaveDirectory {
+    // For an edit the bytes are new, but Finder tags, permissions and ordinary
+    // flags belong to the displaced file. Restore also preserves timestamps.
+    @discardableResult
+    func stage(_ name: String, metadataFrom source: SaveFile, bytes: Data? = nil,
+               captureDigest: Bool = false) throws -> String? {
+        let parent = try source.directory()
+        let input = try parent.openFile(source.url.lastPathComponent)
+        let digest = try stage(name, from: input, bytes: bytes, captureDigest: captureDigest)
+        try parent.verify()
+        return digest
+    }
+
+    func stage(_ name: String, from input: FileHandle, bytes: Data? = nil,
+               captureDigest: Bool) throws -> String? {
+        let inputFD = input.fileDescriptor
+        var meta = stat()
+        guard fstat(inputFD, &meta) == 0 else { throw savePOSIXError() }
+        // A rotating sibling can disappear from the directory between the
+        // digest and copy. Both operations must refer to one open version.
+        let digest = captureDigest ? try saveDigest(input) : nil
+        if captureDigest { try input.seek(toOffset: 0) }
+        let dest = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard dest >= 0 else { throw savePOSIXError() }
+        let output = FileHandle(fileDescriptor: dest, closeOnDealloc: true)
+        if let bytes { try output.write(contentsOf: bytes) }
+        let flags = copyfile_flags_t(COPYFILE_XATTR | (bytes == nil ? COPYFILE_DATA : 0))
+        guard fcopyfile(inputFD, dest, nil, flags) == 0,
+              fchmod(dest, meta.st_mode & 0o7777) == 0 else { throw savePOSIXError() }
+        let locking = UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND)
+        if meta.st_flags & ~locking != 0, fchflags(dest, meta.st_flags & ~locking) != 0 {
+            throw savePOSIXError()
+        }
+        if bytes == nil, futimens(dest, [meta.st_atimespec, meta.st_mtimespec]) != 0 { throw savePOSIXError() }
+        try output.synchronize()
+        try output.close()
+        try input.close()
+        try verify()
+        return digest
+    }
+}
+
+struct SaveCapture {
+    let files: [SaveFile]
+    let hashes: [SaveKey: String]
+
+    init(at root: URL, files: [SaveFile], owned: Set<SaveKey>? = nil, refresh: () throws -> [SaveFile]) throws {
+        let copies = root.appendingPathComponent("files", isDirectory: true)
+        var hashes = [SaveKey: String]()
+        var rows = [SaveFile]()
+        for file in files {
+            let key = file.key
+            let mustMatch = owned?.contains(key) ?? true
+            let target = SaveFile(key: key, url: copies.appendingPathComponent(key.rootID + "/" + key.relativePath))
+            let parent = try target.directory(create: true)
+            let name = target.url.lastPathComponent
+            do {
+                for attempt in 1...3 {
+                    let expected = try parent.stage(name, metadataFrom: file, captureDigest: true)
+                    let copied = try parent.digest(name).hash
+                    if copied == expected {
+                        hashes[key] = copied
+                        rows.append(target)
+                        break
+                    }
+                    guard !mustMatch, attempt < 3 else { throw SaveFailure.busy("Save changed while copying.") }
+                    guard unlinkat(parent.fd, name, 0) == 0 else { throw savePOSIXError() }
+                }
+            } catch POSIXError.ENOENT where !mustMatch {
+                // An unowned rotating file may vanish between discovery and open.
+                if unlinkat(parent.fd, name, 0) != 0, errno != ENOENT { throw savePOSIXError() }
+            }
+        }
+        try Self.verify(hashes: hashes, files: refresh(), owned: owned)
+        self.files = rows
+        self.hashes = hashes
+    }
+
+    static func verify(hashes: [SaveKey: String], files: [SaveFile], owned: Set<SaveKey>?) throws {
+        let relevant = files.filter { owned?.contains($0.key) ?? true }
+        let keys = Set(hashes.keys.filter { owned?.contains($0) ?? true })
+        guard Set(relevant.map(\.key)) == keys else { throw SaveFailure.busy("Save membership changed.") }
+        for file in relevant where try file.digest() != hashes[file.key] {
+            throw SaveFailure.busy("Save data changed.")
+        }
+    }
+}
+
+extension CoreSaveService {
+    func backup(name: String? = nil) throws -> SaveSnapshot {
+        let hot = try running()
+        if hot && !spec.hotBackup { throw SaveFailure.busy("Live backup is disabled.") }
+        for attempt in 0...3 {
+            do {
+                return try createSnapshot(hot: hot, origin: "manual", name: name) { try self.resolve() }
+            } catch let error as SaveFailure where hot && error.code == "save_busy" && attempt < 3 {
+                Thread.sleep(forTimeInterval: 0.08 * Double(attempt + 1))
+            }
+        }
+        throw SaveFailure.busy("Save did not become stable.")
+    }
+
+    func createSnapshot(hot: Bool, origin: String, name: String? = nil,
+                        resolve: () throws -> [SaveFile]) throws -> SaveSnapshot {
+        let current = try resolve()
+        guard !current.isEmpty else { throw SaveFailure.missing("No saves were found.") }
+        let explicit = try name.map { try SaveSnapshot.displayName($0) }
+        let now = Date()
+        let created = saveTime(now)
+        let id = "snap-" + saveTime(now, format: "yyyyMMdd-HHmmss") + "-" + String(saveNonce().prefix(8))
+        let stamp = created.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: ":", with: "-")
+        var label = stamp, warning = "", details = [String](), localized = SaveObject()
+        do {
+            if let names = try provider.describeSnapshot(files: current, createdAt: created) {
+                if let value = names["defaultName"], !(value is NSNull) { label = try SaveSnapshot.displayName(value) }
+                details = try SaveSnapshot.details(names["nameDetails"])
+                localized = try SaveSnapshot.localized(names["localizedPresentation"])
+            }
+        } catch {
+            label = stamp
+            details = []
+            localized = [:]
+            warning = "provider_invalid"
+        }
+        _ = try ensureStorage(create: true)
+        _ = try saveDirectory(snapshots, create: true)
+        let stage = snapshots.appendingPathComponent(".snapshot-" + saveNonce(), isDirectory: true)
+        guard mkdir(stage.path, 0o700) == 0 else { throw savePOSIXError() }
+        var published = false
+        defer {
+            if !published {
+                do { try FileManager.default.removeItem(at: stage) }
+                catch { NSLog("Save snapshot staging cleanup failed: %@", error.localizedDescription) }
+            }
+        }
+        let capture = try SaveCapture(at: stage, files: current, refresh: resolve)
+        let entries = try capture.files.map { file -> SaveObject in
+            guard let info = try saveStat(file.url) else { throw SaveFailure.invalid("Snapshot member disappeared.") }
+            var row: SaveObject = file.key.identity
+            row["sha256"] = capture.hashes[file.key]
+            row["size"] = info.st_size
+            return row
+        }
+        let ts = clock_gettime_nsec_np(CLOCK_REALTIME)
+        let manifest: SaveObject = [
+            "schemaVersion": 1, "snapshotId": id, "gameId": gameID, "origin": origin,
+            "createdAt": created, "createdAtNs": String(ts), "hot": hot,
+            "protected": origin != "automaticPreEdit" || explicit != nil, "retentionEligible": false,
+            "displayName": explicit ?? label, "automaticName": explicit == nil && !localized.isEmpty,
+            "nameDetails": details, "localizedPresentation": localized, "namingWarning": warning,
+            "files": entries
+        ]
+        try writeSaveJSON(manifest, at: stage.appendingPathComponent("manifest.json"))
+        let destination = snapshots.appendingPathComponent(id)
+        guard renamex_np(stage.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw savePOSIXError() }
+        published = true
+        BackendFiles.syncDirectory(snapshots)
+        return try snapshot(id)
+    }
+
+    func updateSnapshot(_ id: String, edit: (inout SaveObject) throws -> Void) throws -> SaveObject {
+        var item = try snapshot(id)
+        try edit(&item.manifest)
+        try writeSaveJSON(item.manifest, at: item.directory.appendingPathComponent("manifest.json"))
+        return item.row
+    }
+
+    func inventoryFolder(_ id: String) throws -> URL {
+        guard SaveKey.component(id), id.hasPrefix("snap-") else { throw SaveFailure.request("Invalid snapshot ID.") }
+        guard let folder = try inventory().first(where: { $0.lastPathComponent == id }) else {
+            throw SaveFailure.missing("Snapshot does not exist.")
+        }
+        return folder
+    }
+
+    func deleteSnapshot(_ id: String) throws -> SaveObject {
+        let directory = try inventoryFolder(id)
+        let path = directory.savePhysicalPath
+        try FileManager.default.removeItem(at: directory)
+        return ["deleted": true, "id": id, "path": path]
+    }
+}
