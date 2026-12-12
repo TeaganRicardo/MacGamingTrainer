@@ -1755,10 +1755,13 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
             if effect["id"] in gift_owners:
                 grouped[gift_owners[effect["id"]]].append(effect)
                 continue
+            # Multiple claims can add to one physical counter. Match that
+            # counter by ID; a single claim cannot reproduce the combined sum.
+            reward_counter = save_quest_rewards.is_counter_effect(effect)
             contributors = [
                 entry_id
                 for entry_id, rows in solo.items()
-                if effect["id"] in rows and self._same_linked_effect(effect, rows[effect["id"]])
+                if effect["id"] in rows and (reward_counter or self._same_linked_effect(effect, rows[effect["id"]]))
             ]
             # A combination-only effect has no single originating action.
             # Attribute it to the last staged action that completed the current

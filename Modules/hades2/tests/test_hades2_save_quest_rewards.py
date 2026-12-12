@@ -98,6 +98,33 @@ class QuestRewardTests(SaveTransactionFixture):
         self.assertEqual(saved["CurrentRun"]["ResourcesGained"]["MetaCurrency"], 7)
         self.assertIsNone(saved["GameState"].get("UnviewedLastResourceGained"))
 
+    def test_shared_reward_totals_follow_the_last_claim_for_that_resource(self):
+        dora, moros = "questClaim:QuestHelpDora", "questClaim:QuestUnlockMoros"
+        fish = "questClaim:QuestCatchFish"
+        # Let both resources update the last-reward field. Claims execute in
+        # lexical order, so Fish is applied before the two GiftPoints claims.
+        policy = self.scripts / "ResourceData.lua"
+        policy.write_text(policy.read_text().replace("IgnoreAsLastResourceGained = true",
+                                                      "IgnoreAsLastResourceGained = false"))
+        for first, last in ((dora, moros), (moros, dora)):
+            with self.subTest(last=last):
+                work = self.open()
+                for claim in (first, last, fish):
+                    work.stage(claim, "set", True)
+                review = work.stage("playerStat:TotalTime", "set", 44)
+                rows = {tuple(row["path"]): (action["id"], row["after"])
+                        for action in review["actions"] for row in action["effects"]}
+                self.assertEqual(len(rows), review["effectCount"])
+                self.assertEqual(rows["GameState", "Resources", "GiftPoints"], (last, 28))
+                self.assertEqual(rows["GameState", "LifetimeResourcesGained", "GiftPoints"], (last, 108))
+                self.assertEqual(rows["CurrentRun", "ResourcesGained", "GiftPoints"], (last, 12))
+                self.assertEqual(rows["GameState", "Resources", "MetaCurrency"], (fish, 7))
+                self.assertEqual(rows["GameState", "QuestsCompleted", "QuestUnlockMoros"], (moros, True))
+                self.assertEqual(rows["GameState", "UnviewedLastResourceGained"], (last, "GiftPoints"))
+                remaining = work.unstage(last)
+                self.assertEqual([action["id"] for action in remaining["actions"] for row in action["effects"]
+                                  if row["path"] == ["GameState", "Resources", "GiftPoints"]], [first])
+
     def test_explicit_overlaps_including_source_equal_values_are_rejected(self):
         self.work.stage("questClaim:QuestHelpDora", "set", True)
         for identifier, operation, value in (
