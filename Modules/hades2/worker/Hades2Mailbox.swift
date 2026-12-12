@@ -1,0 +1,163 @@
+import Darwin
+import Foundation
+import MGTMailboxClient
+
+/// A value change belongs to the generation from which it was chosen.
+struct Hades2ResourceChange {
+    let resource: String
+    let amount: Int
+    let requestID: String
+    let generation: String
+
+    func receipt(from state: [String: Any]) throws -> [String: Any] {
+        guard let action = state["lastAction"] as? [String: Any],
+              (state["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+              (action["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+              action["command"] as? String == "set_resource",
+              let outcome = state["actionOutcome"] as? String, action["outcome"] as? String == outcome,
+              ["completed", "failed"].contains(outcome),
+              (state["applied"] as? NSNumber) === (outcome == "completed" ? kCFBooleanTrue : kCFBooleanFalse)
+        else { throw Hades2ResidentObservation.Failure("Unverified set_resource receipt") }
+        return ["lastAction": action, "requestId": requestID, "actionOutcome": outcome, "applied": outcome == "completed"]
+    }
+}
+
+/// A verified, already-bound resident. Discovery and installation are not reader responsibilities.
+/// Core owns the lease and sequence; this layer holds exactly the ticket awaiting decoded acceptance.
+final class Hades2Mailbox: Hades2ResidentSource {
+    private let endpoint: MailboxEndpoint
+    private let lifetime: ProcessLifetime
+    private let journal: RuntimeRecoveryJournal
+    private let mailbox: CommandMailbox
+    private let timeout: TimeInterval
+    private var ticket: MailboxTicket?
+    private var mutation: RecoveryRequest?
+    var pid: Int { Int(lifetime.pid) }
+    var tainted: Bool {
+        get { mailbox.tainted }
+        set { if newValue { mailbox.poison() } }
+    }
+    let resultLimit = Int(MGTClientResultCapacity)
+    var pageTimeout: Duration { .seconds(timeout) }
+
+    init(endpoint: MailboxEndpoint, lifetime: ProcessLifetime, journal: RuntimeRecoveryJournal,
+         timeout: TimeInterval = 2) throws {
+        guard endpoint.pid == lifetime.pid, endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
+        self.endpoint = endpoint
+        self.lifetime = lifetime
+        self.journal = journal
+        self.timeout = timeout
+        mailbox = try CommandMailbox(endpoint)
+    }
+
+    // An opaque string in a Lua 5.2 literal must preserve the exact UTF-8 bytes, including controls.
+    private func literal(_ value: String) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        var bytes: [UInt8] = [34]
+        for byte in value.utf8 {
+            if byte >= 32 && byte != 34 && byte != 92 { bytes.append(byte) }
+            else { bytes += [92, 120, digits[Int(byte >> 4)], digits[Int(byte & 15)]] }
+        }
+        bytes.append(34)
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private func execute(_ source: String) throws -> Data {
+        let reply: MailboxCommandReply
+        do {
+            reply = try mailbox.execute(source, timeout: timeout) { status, detail in
+                if detail.contains("MGT_OUTCOME_UNKNOWN:") { return .unknown(detail) }
+                if status == -1000 || detail == "Hades II generation changed" {
+                    return .refusal(WorkerFailure("resident_generation_missing", "Lua runtime generation changed before command execution"))
+                }
+                return .refusal(WorkerFailure("lua_error", detail.isEmpty ? "hades2.error.luaFailed" : detail))
+            }
+        } catch MailboxFailure.notStarted(let lost) {
+            throw WorkerFailure(lost ? "disconnected" : "waiting", "hades2.error.commandNotExecuted")
+        } catch MailboxFailure.invalidRequest {
+            throw WorkerFailure("invalid_request", "hades2.error.featureCodeTooLong")
+        } catch MailboxFailure.unacknowledged {
+            throw WorkerFailure("mailbox_unacknowledged", "hades2.error.commandConnectionUnavailable")
+        } catch MailboxFailure.rejected(_, let detail) {
+            throw WorkerFailure("mailbox_unavailable", "hades2.error.commandConnectionUnavailable", diagnostic: detail)
+        } catch MailboxFailure.notSent {
+            throw WorkerFailure("disconnected", "hades2.error.notAttached")
+        } catch MailboxFailure.unknown(let detail) {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+        } catch MailboxFailure.restartRequired {
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        }
+        ticket = reply.ticket
+        guard endpoint.isCurrent() else {
+            mailbox.poison()
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        }
+        return Data(reply.text.utf8)
+    }
+
+    func status(acknowledgedRevision revision: Int?) throws -> Data {
+        let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let observe = "__MacGamingTrainerV1.observe(\"status\",{includeCatalogs=false},\"\(nonce)\",\(revision.map(String.init) ?? "nil"))"
+        return try execute("return __MacGamingTrainerV1.encodeStatus(\(observe),\(resultLimit))")
+    }
+
+    func catalog(generation: String) throws -> Data {
+        try execute("return __MacGamingTrainerV1.encodeCatalogSnapshot(\(literal(generation)),\(resultLimit))")
+    }
+
+    func page(offset: Int, catalogGeneration: String?) throws -> Data {
+        let call = catalogGeneration.map { "readCatalogPage(\(literal($0)),\(offset),\(resultLimit))" }
+            ?? "readStatusPage(\(offset),\(resultLimit))"
+        return try execute("return __MacGamingTrainerV1." + call)
+    }
+
+    func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
+        guard !mailbox.tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        let command = """
+        local m=__MacGamingTrainerV1
+        if not m or m.traitInventoryGeneration~=\(literal(change.generation)) then error("Hades II generation changed",0) end
+        local tray=type(ActiveScreens)=="table" and ActiveScreens.TraitTrayScreen or nil
+        if tray then
+          if type(thread)~="function" or type(TraitTrayScreenClose)~="function" then
+            return m.encodeObservation({__trainerTraitTrayHandoff="unsupported"})
+          end
+          if not tray.Closing then thread(TraitTrayScreenClose,tray) end
+          return m.encodeObservation({__trainerTraitTrayHandoff="closing"})
+        end
+        return m.encodeObservation(m.observe("set_resource",
+          {resource=\(literal(change.resource)),amount=\(change.amount),requestId=\(literal(change.requestID)),includeCatalogs=false},
+          \(literal(change.generation)),\(acknowledgedRevision)))
+        """
+        let request: RecoveryRequest
+        do { request = try journal.begin(lifetime, method: "set_resource", requestID: change.requestID) }
+        catch RecoveryFailure.unknown, RecoveryFailure.confirmed {
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        }
+        do {
+            let data = try execute(command)
+            mutation = request
+            return data
+        } catch {
+            // Core proves refusal or cancellation before claim. A lost/ambiguous result remains durable.
+            if !mailbox.tainted, try !journal.finish(request) { throw RecoveryFailure.lifetime }
+            throw error
+        }
+    }
+
+    func acknowledge(_ receipt: [String: Any]?) throws {
+        guard let ticket else { throw MailboxFailure.unacknowledged }
+        self.ticket = nil
+        guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
+        if let mutation {
+            guard let receipt, try journal.finish(mutation, outcome: .confirmed, receipt: receipt) else {
+                throw RecoveryFailure.lifetime
+            }
+        }
+        try mailbox.acknowledge(ticket)
+        if let mutation {
+            guard try journal.finish(mutation) else { throw RecoveryFailure.lifetime }
+            self.mutation = nil
+        }
+    }
+}

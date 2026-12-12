@@ -21,6 +21,7 @@ struct Hades2ResidentObservation {
         return Int(exactly: n)
     }
 
+    mutating func discardRevision() { revision = nil }
     mutating func invalidate() { self = Self() }
 
     /// Localize only fresh domains. A rejected revision must not advance the acknowledged baseline.
