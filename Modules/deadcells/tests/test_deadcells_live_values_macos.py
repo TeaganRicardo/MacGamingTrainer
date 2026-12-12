@@ -27,6 +27,12 @@ folder = Path(__file__).parent
 state = json.loads((folder / "run.json").read_text())
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "live_state" and (folder / "hold-refresh").exists():
+        (folder / "refresh-started").touch()
+        deadline = time.monotonic() + 6
+        while (folder / "hold-refresh").exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert not (folder / "hold-refresh").exists(), "Host never released the status read"
     if request["command"] == "live_set":
         params = request["params"]
         with (folder / "writes.jsonl").open("a") as sink:
@@ -208,6 +214,38 @@ model.selectedMutationToRemove = "owned"
 model.selectedMutationToAdd = "new"
 checkMutations(true)
 
+let readGate = folder.appendingPathComponent("hold-refresh")
+try Data().write(to: readGate)
+type("123", into: field(goldLabel)!)
+model.refreshFromHost()
+wait("the worker never started the held read") {
+    model.busy && FileManager.default.fileExists(atPath: folder.appendingPathComponent("refresh-started").path)
+}
+wait("a status read never disabled the other live fields") { field(currentLabel)?.isEnabled == false }
+check(field(goldLabel)?.currentEditor()?.string == "123", "an outstanding read retired the focused editor")
+model.setLiveValue("money", value: 321)
+try FileManager.default.removeItem(at: readGate)
+wait("same-run refresh did not settle") { !model.busy }
+check(field(goldLabel)?.currentEditor()?.string == "123", "refresh replaced a focused Gold draft")
+checkMutations(true)
+(field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+finish()
+wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
+check(writes().count == 2, "cancelling Gold wrote to the worker")
+
+let oldProfile = model.editGeneration
+let composing = focus(field(goldLabel)!)
+composing.setMarkedText("555", selectedRange: NSRange(location: 3, length: 0),
+                        replacementRange: NSRange(location: 0, length: (composing.string as NSString).length))
+check(composing.hasMarkedText(), "fixture did not start IME composition")
+model.loadProfile("fixture")
+wait("profile replacement kept the previous Gold editor") {
+    model.editGeneration != oldProfile && !model.busy && field(goldLabel)?.currentEditor() == nil
+        && field(goldLabel)?.stringValue == "25"
+}
+checkMutations(true)
+check(writes().count == 2, "profile replacement committed marked input")
+
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
 model.applyBackendPayload(["live": nextRun])
@@ -230,13 +268,33 @@ let wardrobeNames = [
     "outfit": ["SkinBase": "Default Outfit", "SkinRed": "Red Outfit"],
     "head": ["BaseFlame": "Classic Head", "BobbyFlame": "Bobby Head"],
 ]
-func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
+func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
         (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popups)
     }
-    wardrobeHost.layoutSubtreeIfNeeded()
-    return popups(wardrobeHost).first { $0.identifier?.rawValue == identifier }
+    root.layoutSubtreeIfNeeded()
+    return popups(root).first { $0.identifier?.rawValue == identifier }
 }
+func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
+    popup(in: wardrobeHost, identifier)
+}
+
+// AppKit can deliver a menu action after the view has updated. Keep the old
+// target alive so this exercises its callback, not just menu teardown.
+func retainedChoice(_ menu: NSPopUpButton, _ id: String) -> () -> Void {
+    guard let item = menu.itemArray.first(where: { $0.representedObject as? String == id }),
+          item.isEnabled, let action = item.action, let target = item.target else { fatalError("missing menu action") }
+    return { check(NSApp.sendAction(action, to: target, from: item), "menu callback was not delivered") }
+}
+let slotID = "deadcells.equipment.equippedSlot"
+wait("missing equipped slot picker") { equipmentPopup(slotID) != nil }
+let oldSlot = equipmentPopup(slotID)!
+let selectOldSlot = retainedChoice(oldSlot, "weapon1")
+model.applyBackendPayload(["live": wardrobeBase.merging(["runId": 14]) { _, new in new }])
+wait("the slot picker kept its previous run") { equipmentPopup(slotID).map { $0 !== oldSlot } == true }
+selectOldSlot()
+check(model.selectedEquipmentSlot == nil, "a retired slot picker selected gear in another run")
+model.applyBackendPayload(["live": wardrobeBase])
 func wardrobeView(_ kind: String) -> NSPopUpButton? {
     let component = kind == "outfit" ? "Outfit" : "Head"
     return equipmentPopup("deadcells.wear\(component).choice")
@@ -351,6 +409,32 @@ model.selectedEquipmentSlot = .backpack
 wait("an empty backpack unexpectedly allows replacement quality or a replacement write") {
     equipmentPopup(qualityPickerID)?.isEnabled == false && replaceButton()?.enabled == false
 }
+// A destination can occur in both scenes. Its ID alone does not identify the owner.
+let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = actionsHost
+func showScene(_ scene: Int) {
+    let state = wardrobeBase.merging([
+        "encounter": ["sceneId": scene], "exitChoices": [["id": "Shared", "title": "Shared"]]
+    ]) { _, new in new }
+    model.applyBackendPayload(["live": state])
+}
+func exitMenu() -> NSPopUpButton? { popup(in: actionsHost, "deadcells.teleportToExit.exit") }
+showScene(10)
+wait("missing live exit picker") { exitMenu()?.isEnabled == true }
+let originalMenu = exitMenu()!
+let selectOldExit = retainedChoice(originalMenu, "Shared")
+selectOldExit()
+showScene(10)
+check(model.canPerformRunAction("teleportToExit"), "same-scene refresh lost the exit")
+showScene(11)
+wait("the exit picker kept its previous scene") { exitMenu().map { $0 !== originalMenu && $0.isEnabled } == true }
+selectOldExit()
+check(model.selectedLiveExitID == nil && !model.canPerformRunAction("teleportToExit"),
+      "a retired menu enabled the exit shortcut in a different scene")
+retainedChoice(exitMenu()!, "Shared")()
+check(model.canPerformRunAction("teleportToExit"), "the new menu could not select its own exit")
+
 _ = loadWardrobe("head", 63)
 model.wearWardrobeChoice("BobbyFlame", kind: .head)
 check(model.wardrobeSelection(for: .head) == nil, "the Head wear dispatch retained old choices")

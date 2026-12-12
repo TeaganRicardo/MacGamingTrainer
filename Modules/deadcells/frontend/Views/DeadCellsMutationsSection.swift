@@ -9,7 +9,7 @@ struct DeadCellsMutationsSection: View {
         let section = DeadCellsWorkbenchSection.mutations
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             DeadCellsMutationControls(model: model)
-                .id(model.liveMutationGeneration)
+                .id(model.runGeneration)
                 .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
@@ -32,6 +32,7 @@ private struct DeadCellsMutationControls: View {
 
     var body: some View {
         let workbench = DeadCellsWorkbench.self
+        let generation = model.runGeneration
         let current = ordered(model.liveMutations)
         let activeIDs = Set(current.map(\.id))
         let candidates = ordered(model.liveMutationChoices.filter { !activeIDs.contains($0.id) })
@@ -59,7 +60,9 @@ private struct DeadCellsMutationControls: View {
                     selectedID: removal?.id,
                     labelKey: workbench.removeMutation.titleKey,
                     identifier: "deadcells.\(DeadCellsWorkbench.removeMutation.id).mutation"
-                ) { model.selectedMutationToRemove = $0 }
+                ) { id in
+                    if generation == model.runGeneration { model.selectedMutationToRemove = id }
+                }
                 TrainerShortcutBadgeSlot(text: nil)
                 TrainerSecondaryActionButton(
                     title: text(workbench.removeMutation.titleKey + ".action"),
@@ -68,7 +71,7 @@ private struct DeadCellsMutationControls: View {
                     accessibilityLabel: text(workbench.removeMutation.titleKey),
                     role: .destructive
                 ) {
-                    if let removal { model.performLiveMutation("remove", id: removal.id) }
+                    if generation == model.runGeneration, let removal { model.performLiveMutation("remove", id: removal.id) }
                 }
                 .accessibilityIdentifier("deadcells.removeMutation.action")
             }
@@ -84,7 +87,7 @@ private struct DeadCellsMutationControls: View {
                     helpText: model.mutationResetIssue.map { localization.string($0) } ?? localization.string("deadcells.feature.resetMutations.help"),
                     accessibilityLabel: localization.string(workbench.resetMutations.titleKey)
                 ) {
-                    model.resetLiveMutations()
+                    if generation == model.runGeneration { model.resetLiveMutations() }
                 }
             }
             TrainerDualPickerActionRow(
@@ -106,6 +109,7 @@ private struct DeadCellsMutationControls: View {
                     accessibilityLabel: text("deadcells.feature.acquireMutation.group"),
                     accessibilityIdentifier: "deadcells.acquireMutation.first"
                 ) { id in
+                    guard generation == model.runGeneration else { return }
                     selectedGroup = Group(rawValue: id)
                     model.selectedMutationToAdd = nil
                 }
@@ -117,7 +121,9 @@ private struct DeadCellsMutationControls: View {
                     labelKey: "deadcells.feature.acquireMutation.mutation",
                     identifier: "deadcells.\(DeadCellsWorkbench.acquireMutation.id).second",
                     role: .layoutAllocated
-                ) { model.selectedMutationToAdd = $0 }
+                ) { id in
+                    if generation == model.runGeneration { model.selectedMutationToAdd = id }
+                }
             } shortcut: {
                 TrainerShortcutBadgeSlot(text: nil)
             } action: {
@@ -127,16 +133,10 @@ private struct DeadCellsMutationControls: View {
                     helpText: model.mutationAdditionIssue.map { localization.string($0) } ?? "",
                     accessibilityLabel: text(workbench.acquireMutation.titleKey)
                 ) {
-                    if let addition { model.performLiveMutation("add", id: addition.id) }
+                    if generation == model.runGeneration, let addition { model.performLiveMutation("add", id: addition.id) }
                 }
                 .accessibilityIdentifier("deadcells.acquireMutation.action")
             }
-        }
-        .onChange(of: current.map(\.id)) { _, ids in
-            if let selectedRemoveID = model.selectedMutationToRemove, !ids.contains(selectedRemoveID) { model.selectedMutationToRemove = nil }
-        }
-        .onChange(of: available.map(\.id)) { _, ids in
-            if let selectedAddID = model.selectedMutationToAdd, !ids.contains(selectedAddID) { model.selectedMutationToAdd = nil }
         }
     }
 

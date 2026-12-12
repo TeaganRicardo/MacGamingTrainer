@@ -281,6 +281,26 @@ extension DeadCellsModel {
              operation: DeadCellsWorkbench.collectorProgress.titleKey)
     }
 
+    struct ProgressionOwner: Hashable {
+        let run: UInt64
+        let profile: Int?
+    }
+
+    var progressionOwner: ProgressionOwner {
+        ProgressionOwner(run: runGeneration, profile: livePermanentRunes?.profileGeneration)
+    }
+
+    struct WardrobeOwner: Hashable {
+        let progression: ProgressionOwner
+        let witness: DeadCellsLiveObservation.WardrobeWitness?
+        let menu: Int?
+    }
+
+    func wardrobeOwner(_ kind: DeadCellsWardrobeKind) -> WardrobeOwner {
+        WardrobeOwner(progression: progressionOwner,
+                      witness: live?.wardrobeWitness, menu: wardrobeSelection(for: kind)?.menuID)
+    }
+
     func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
         guard liveReady else { return nil }
         return switch kind {

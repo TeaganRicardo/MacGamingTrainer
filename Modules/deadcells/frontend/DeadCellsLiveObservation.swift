@@ -54,7 +54,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     private(set) var compatibleAffixes: DeadCellsLiveCompatibleAffixes?
     private let exitChoices: [DeadCellsLiveExit]?
     let permanentRunes: PermanentRunes?
-    private let wardrobeWitness: WardrobeWitness?
+    let wardrobeWitness: WardrobeWitness?
     private(set) var outfitSelection: WardrobeSelection?
     private(set) var headSelection: WardrobeSelection?
     let collectorSelection: CollectorSelection?
@@ -81,7 +81,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         var display: String { "\(current) / \(capacity)" }
     }
 
-    private struct WardrobeWitness: Decodable, Equatable {
+    struct WardrobeWitness: Decodable, Hashable {
         let kind: DeadCellsWardrobeKind
         let menuID: Int
         let outfitID: String

@@ -22,6 +22,15 @@ struct DeadCellsRunActionsSection: View {
         .trainerSectionTarget(section.id)
     }
 
+    private struct ExitOwner: Hashable {
+        let run: UInt64
+        let scene: Int?
+    }
+
+    private var exitOwner: ExitOwner {
+        ExitOwner(run: model.runGeneration, scene: model.live?.encounter?.sceneId)
+    }
+
     @ViewBuilder
     private func liveActionRow(_ cheat: TrainerCheatDefinition) -> some View {
         let issue = model.runActionUnavailableReason(cheat.id)
@@ -29,19 +38,25 @@ struct DeadCellsRunActionsSection: View {
         let help = issue.map { localization.string($0) } ?? cheat.help?.resolve(using: localization) ?? ""
         let tint = issue == nil ? theme.accent : theme.inactive
         let badge = TrainerShortcutBadgeSlot(text: model.runShortcutText(cheat.id))
+        let isExit = cheat.id == DeadCellsCheats.teleportToExit.id
+        let owner = exitOwner
         let button = TrainerSecondaryActionButton(
             title: localization.string(cheat.label.rawKey + ".action"),
             enabled: issue == nil, helpText: help, accessibilityLabel: title
-        ) { model.performRunShortcut(cheat.id) }
+        ) {
+            guard !isExit || owner == exitOwner else { return }
+            model.performRunShortcut(cheat.id)
+        }
         .accessibilityIdentifier("deadcells.\(cheat.id).action")
 
-        if cheat.id == DeadCellsCheats.teleportToExit.id {
+        if isExit {
             TrainerLabeledControlRow(title: title, icon: cheat.icon, tint: tint, emphasized: false,
                                      helpText: help, layout: .pickerAction) {
-                exitPicker
+                exitPicker(owner: owner)
                 badge
                 button
             }
+            .id(owner)
         } else {
             TrainerCheatOneShotRow(definition: cheat, tint: tint) {
                 badge
@@ -51,7 +66,7 @@ struct DeadCellsRunActionsSection: View {
         }
     }
 
-    private var exitPicker: some View {
+    private func exitPicker(owner: ExitOwner) -> some View {
         let exits = model.liveExits
         let selection = model.selectedLiveExitID
         let selected = exits.first { $0.id == selection }
@@ -64,6 +79,7 @@ struct DeadCellsRunActionsSection: View {
             accessibilityLabel: localization.string("deadcells.feature.teleportToExit.exit"),
             accessibilityIdentifier: "deadcells.teleportToExit.exit"
         ) { id in
+            guard owner == exitOwner, model.liveExits.contains(where: { $0.id == id }) else { return }
             model.selectedLiveExitID = id
         }
         .trainerPicker(.rowAction, state: exits.isEmpty ? .unavailable : .interactive)
