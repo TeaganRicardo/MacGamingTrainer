@@ -25,6 +25,37 @@ import Foundation
             try service.replace([key: value(number)], expectedPaths: [key: file.physicalPath], verify: verify)
         }
         let action = CommandLine.arguments[2]
+        if action == "claim" || action == "indeterminate" {
+            hot = false
+            let result = try service.applyStaged(expected: nil)
+            precondition(result["applied"] as? Bool == (action == "claim"))
+            if action == "indeterminate" { precondition(result["indeterminate"] as? Bool == true) }
+            return
+        }
+        if action == "tamper" {
+            let rows = try service.snapshotRows()
+            let item = rows.first { $0["name"] as? String == "手动" }!
+            precondition(item["valid"] as? Bool == false)
+            do { _ = try service.restore(item["id"] as! String, preserve: true); fatalError("tampered snapshot") }
+            catch let failure as SaveFailure { precondition(failure.code == "snapshot_invalid") }
+            return
+        }
+        if action == "interrupted" {
+            // Remove the disposable holding entry just before rollback. The
+            // transaction must retain both the new live bytes and the backup.
+            do {
+                _ = try replace(81) {
+                    let paths = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                    let retained = paths.first { $0.lastPathComponent.hasPrefix(".trainer-hot-save-") }!
+                    try FileManager.default.removeItem(at: retained)
+                    throw FailedVerification()
+                }
+                fatalError("rollback should have failed")
+            } catch let failure as SaveFailure {
+                precondition(failure.code == "rollback_failed" && failure.recoveryPath != nil)
+            }
+            return
+        }
         if action == "killed" {
             // Terminate after the exchange and before acknowledgement. This is
             // a separate process; the next worker must honor the physical marker.
@@ -52,11 +83,21 @@ import Foundation
         try value(2).write(to: other)
         try value(3).write(to: extra)
         guard chmod(file.url.path, 0o640) == 0 else { throw savePOSIXError() }
+        let attribute = "com.macgamingtrainer.fixture"
+        var tag: UInt32 = 0x12345678
+        guard setxattr(file.url.path, attribute, &tag, 4, 0, 0) == 0 else { throw savePOSIXError() }
+        func checkTag() throws {
+            var actual: UInt32 = 0
+            guard getxattr(file.url.path, attribute, &actual, 4, 0, 0) == 4, actual == tag else {
+                throw SaveFailure.restore("binary metadata lost")
+            }
+        }
         let manual = try service.backup(name: "手动")
         try require(manual.files.count == 3, "multi-file capture")
         try require(manual.manifest["hot"] as? Bool == true, "hot backup")
         _ = try service.configureRetention(["maxCount": 1, "maxBytes": 1_000_000])
         let first = try replace(11)
+        try checkTag()
         let firstID = first["previousSnapshotId"] as! String
         try require(service.read(key, snapshotID: firstID) == value(1), "first checkpoint")
         try require(try saveStat(file.url)!.st_mode & 0o777 == 0o640, "mode")
@@ -85,6 +126,18 @@ import Foundation
         try require(try Data(contentsOf: newer) == value(55), "failed restore removed member")
         try require(try file.data() == value(13), "failed restore changed live bytes")
         try require(try Data(contentsOf: other) == value(44), "failed restore changed sibling")
+        // Fail after exchanging the first member, before the second
+        // member can be installed. The entire original set must survive.
+        let late = manual.files.first { $0.key.relativePath == "Slot2.json" }!
+        let original = try late.data()
+        try value(99).write(to: late.url)
+        do {
+            _ = try service.transact(snapshot: manual, hot: true)
+            fatalError("accepted changed source")
+        } catch let failure as SaveFailure { precondition(failure.code == "restore_failed") }
+        try original.write(to: late.url)
+        try require(try file.data() == value(13), "failed second exchange did not restore first")
+        try require(try Data(contentsOf: other) == value(44), "failed second exchange touched second")
         let staged = try service.restore(manual.id, preserve: true)
         precondition(staged["staged"] as? Bool == true)
         hot = false
@@ -95,6 +148,7 @@ import Foundation
         try require(try Data(contentsOf: extra) == value(3), "restore missing member")
         try require(try Data(contentsOf: other) == value(2), "restore sibling")
         try require(service.recoveryFolders().isEmpty, "completed rollback residue")
+        try checkTag()
         print("save-transaction-ok")
     }
 }
