@@ -177,7 +177,7 @@ struct Hades2ResourcesSection: View {
             .trainerGroupedRows()
             TrainerResourceEditor(
                 title: text("hades2.resource.materials"),
-                icon: TrainerSemanticIcon.Concept.item,
+                icon: .crystal,
                 search: $search,
                 selection: $selectedMaterial,
                 amount: draft(.material),

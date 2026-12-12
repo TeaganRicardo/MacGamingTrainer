@@ -66,7 +66,7 @@ package struct TrainerCurrentIssuesEntry: View {
         Group {
             if !issues.isEmpty {
                 Button(action: onShowDetails) {
-                    Label(localization.localized("host.feedback.currentIssues"), systemImage: TrainerSemanticIcon.Tool.currentIssues)
+                    Label(localization.localized("host.feedback.currentIssues"), trainerIcon: TrainerSemanticIcon.Tool.currentIssues)
                         .font(.callout)
                 }
                 .popover(isPresented: Binding(

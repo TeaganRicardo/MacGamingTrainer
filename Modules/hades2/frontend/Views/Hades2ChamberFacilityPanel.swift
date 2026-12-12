@@ -32,7 +32,7 @@ struct Hades2ChamberFacilityPanel: View {
         let help = text(model.selectedFacility?.reason ?? "hades2.facility.help")
         TrainerLabeledControlRow(
             title: text("hades2.facility.title"),
-            icon: TrainerSemanticIcon.Action.generate,
+            icon: ShortcutAction.generateChamberFacility.icon,
             tint: model.canGenerateFacility ? theme.accent : theme.inactive,
             emphasized: false,
             helpText: help,

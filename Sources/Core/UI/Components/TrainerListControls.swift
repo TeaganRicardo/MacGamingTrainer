@@ -37,15 +37,15 @@ package struct TrainerSectionButton: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let title: String
     let detail: String?
-    let systemImage: String
+    let icon: TrainerSemanticIcon
     let selected: Bool
     let action: () -> Void
 
-    package init(title: String, detail: String? = nil, systemImage: String, selected: Bool = false,
+    package init(title: String, detail: String? = nil, icon: TrainerSemanticIcon, selected: Bool = false,
          action: @escaping () -> Void) {
         self.title = title
         self.detail = detail
-        self.systemImage = systemImage
+        self.icon = icon
         self.selected = selected
         self.action = action
     }
@@ -53,7 +53,7 @@ package struct TrainerSectionButton: View {
     package var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: systemImage).frame(width: 20)
+                TrainerGlyph(icon).frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }

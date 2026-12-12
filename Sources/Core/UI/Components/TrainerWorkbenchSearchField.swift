@@ -14,7 +14,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     let search: (String) -> [Entry]
     let title: (Entry) -> String
     let detail: (Entry) -> String
-    let icon: (Entry) -> String
+    let icon: (Entry) -> TrainerSemanticIcon
     let isAvailable: (Entry) -> Bool
     let canNavigate: (Entry) -> Bool
     let unavailableReason: (Entry) -> String?
@@ -28,7 +28,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         search: @escaping (String) -> [Entry],
         title: @escaping (Entry) -> String,
         detail: @escaping (Entry) -> String,
-        icon: @escaping (Entry) -> String,
+        icon: @escaping (Entry) -> TrainerSemanticIcon,
         isAvailable: @escaping (Entry) -> Bool = { _ in true },
         canNavigate: ((Entry) -> Bool)? = nil,
         unavailableReason: @escaping (Entry) -> String? = { _ in nil },
@@ -85,7 +85,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @ViewBuilder
     private func resultButton(_ entry: Entry, revealsUnavailableAction: Bool) -> some View {
         let button = TrainerSectionButton(
-            title: title(entry), detail: rowDetail(entry), systemImage: icon(entry)
+            title: title(entry), detail: rowDetail(entry), icon: icon(entry)
         ) { locate(entry) }
         if revealsUnavailableAction {
             button

@@ -10,9 +10,9 @@ enum ReferenceFixtureShortcutAction: String, CaseIterable {
         "referenceFixture.shortcut.\(rawValue)"
     }
 
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch self {
-        case .toggleFeature: TrainerSemanticIcon.Concept.controls
+        case .toggleFeature: ReferenceFixtureCheats.sampleFeature.icon
         case .disableAll: TrainerSemanticIcon.Tool.disableAll
         }
     }

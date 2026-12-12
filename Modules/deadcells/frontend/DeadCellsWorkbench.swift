@@ -1,41 +1,11 @@
 import Foundation
 import TrainerCore
 
-/// Module-specific icons. Shared visual roles come from Core.
-enum DeadCellsIcon {
-    static let flask = "flask.fill"
-    static let scroll = "scroll.fill"
-    static let curse = "xmark.seal.fill"
-    static let malaise = "allergens"
-    static let ammo = "target"
-    static let invisible = "eye.slash.fill"
-    static let noKnockback = "figure.stand"
-    static let jumps = "arrow.up.to.line"
-    static let freeMovement = "move.3d"
-    static let freezeTimer = "pause.circle.fill"
-    static let map = "map.fill"
-    static let shop = "cart.fill"
-    static let teleportToExit = "forward.end.fill"
-    static let mutation = "atom"
-    static let removeMutation = "minus.circle.fill"
-    static let reset = "arrow.triangle.2.circlepath"
-    static let legendary = "crown.fill"
-    static let reforge = "arrow.3.trianglepath"
-    static let modifier = "wand.and.stars"
-    static let outfit = "tshirt.fill"
-    static let head = "person.crop.circle.fill"
-    static let progression = "lock.open.fill"
-    static let blueprint = "doc.text.fill"
-    static let rune = "seal.fill"
-    static let forge = "hammer.fill"
-    static let collector = "hourglass"
-}
-
 /// Search destinations for game-specific editors, observations and catalog controls.
 struct DeadCellsDestination: Identifiable {
     let id: String
     let titleKey: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let section: DeadCellsWorkbenchSection
     var detailKey: String?
 }
@@ -43,11 +13,11 @@ struct DeadCellsDestination: Identifiable {
 enum DeadCellsWorkbench {
     typealias Function = DeadCellsDestination
 
-    private static func value(_ id: String, _ key: String, _ icon: String) -> Function {
+    private static func value(_ id: String, _ key: String, _ icon: TrainerSemanticIcon) -> Function {
         Function(id: id, titleKey: key, icon: icon, section: .values)
     }
 
-    private static func editor(_ id: String, _ section: DeadCellsWorkbenchSection, _ icon: String) -> Function {
+    private static func editor(_ id: String, _ section: DeadCellsWorkbenchSection, _ icon: TrainerSemanticIcon) -> Function {
         Function(id: id, titleKey: "deadcells.feature.\(id)", icon: icon, section: section)
     }
 
@@ -58,52 +28,52 @@ enum DeadCellsWorkbench {
 
     // MARK: Values. The first four are always visible; the rest sit under Expand.
 
-    static let health = value("health", "deadcells.vital.health", TrainerSemanticIcon.Concept.vitality)
-    static let cells = value("cells", "deadcells.metric.cells", TrainerSemanticIcon.Concept.item)
-    static let gold = value("gold", "deadcells.metric.gold", TrainerSemanticIcon.Concept.currency)
-    static let flasks = value("flasks", "deadcells.metric.flasks", DeadCellsIcon.flask)
-    static let brutality = value("brutality", "deadcells.stat.brutality", TrainerSemanticIcon.Concept.impact)
-    static let tactics = value("tactics", "deadcells.stat.tactics", TrainerSemanticIcon.Concept.precision)
-    static let survival = value("survival", "deadcells.stat.survival", TrainerSemanticIcon.Concept.defense)
-    static let curse = value("curse", "deadcells.metric.curse", DeadCellsIcon.curse)
-    static let malaise = value("malaise", "deadcells.metric.malaise", DeadCellsIcon.malaise)
-    static let ammo = value("ammo", "deadcells.metric.ammo", DeadCellsIcon.ammo)
-    static let scrollFragments = value("scrollFragments", "deadcells.field.scrollFragments", DeadCellsIcon.scroll)
-    static let levelTime = value("levelTime", "deadcells.metric.levelTime", TrainerSemanticIcon.Concept.timer)
-    static let areaKills = value("areaKills", "deadcells.field.areaKills", TrainerSemanticIcon.Concept.impact)
+    static let health = value("health", "deadcells.vital.health", .heart)
+    static let cells = value("cells", "deadcells.metric.cells", .cell)
+    static let gold = value("gold", "deadcells.metric.gold", .coin)
+    static let flasks = value("flasks", "deadcells.metric.flasks", .flask)
+    static let brutality = value("brutality", "deadcells.stat.brutality", .claws)
+    static let tactics = value("tactics", "deadcells.stat.tactics", .fork)
+    static let survival = value("survival", "deadcells.stat.survival", .leafShield)
+    static let curse = value("curse", "deadcells.metric.curse", .mask)
+    static let malaise = value("malaise", "deadcells.metric.malaise", .microbe)
+    static let ammo = value("ammo", "deadcells.metric.ammo", .charges)
+    static let scrollFragments = value("scrollFragments", "deadcells.field.scrollFragments", .scroll)
+    static let levelTime = value("levelTime", "deadcells.metric.levelTime", .timer)
+    static let areaKills = value("areaKills", "deadcells.field.areaKills", .skull)
     /// Read-only: difficulty is chosen before a run.
     static let activeBossCells = value("activeBossCells", "deadcells.field.activeBossCells",
-                                       TrainerSemanticIcon.Concept.level)
+                                       .activeCell)
     // MARK: Mutations.
 
-    static let acquireMutation = editor("acquireMutation", .mutations, DeadCellsIcon.mutation)
-    static let removeMutation = editor("removeMutation", .mutations, DeadCellsIcon.removeMutation)
+    static let acquireMutation = editor("acquireMutation", .mutations, .branches)
+    static let removeMutation = editor("removeMutation", .mutations, .prune)
     static let resetMutations = destination(DeadCellsCheats.resetMutations, .mutations)
 
     // MARK: Equipment: tune what is equipped, generate new gear, wear cosmetics.
 
-    static let gearLevel = editor("gearLevel", .equipment, TrainerSemanticIcon.Concept.level)
-    static let quality = editor("quality", .equipment, TrainerSemanticIcon.Concept.quality)
+    static let gearLevel = editor("gearLevel", .equipment, .level)
+    static let quality = editor("quality", .equipment, .gem)
     static let makeLegendary = destination(DeadCellsCheats.makeLegendary, .equipment)
     static let reforge = destination(DeadCellsCheats.reforge, .equipment)
-    static let setModifier = editor("setModifier", .equipment, DeadCellsIcon.modifier)
-    static let acquireEquipment = editor("acquireEquipment", .equipment, TrainerSemanticIcon.Action.acquire)
-    static let wearOutfit = editor("wearOutfit", .equipment, DeadCellsIcon.outfit)
-    static let wearHead = editor("wearHead", .equipment, DeadCellsIcon.head)
+    static let setModifier = editor("setModifier", .equipment, .hexStar)
+    static let acquireEquipment = editor("acquireEquipment", .equipment, .exchange)
+    static let wearOutfit = editor("wearOutfit", .equipment, .outfit)
+    static let wearHead = editor("wearHead", .equipment, .head)
 
     // MARK: Permanent progress
 
     static let bossStemCells = Function(id: "bossStemCells", titleKey: "deadcells.metric.bossStemCells",
-                                        icon: TrainerSemanticIcon.Concept.level, section: .progression)
+                                        icon: .diamondCell, section: .progression)
     static let forgeLevel = Function(id: "forgeLevel", titleKey: "deadcells.metric.forgeLevel",
-                                     icon: DeadCellsIcon.forge, section: .progression)
+                                     icon: .anvil, section: .progression)
     static let recyclingLevel = Function(id: "recyclingLevel", titleKey: "deadcells.metric.recyclingLevel",
-                                         icon: DeadCellsIcon.reset, section: .progression)
+                                         icon: .recycle, section: .progression)
     static let goldReservesLevel = Function(id: "goldReservesLevel", titleKey: "deadcells.metric.goldReservesLevel",
-                                            icon: TrainerSemanticIcon.Concept.currency, section: .progression)
-    static let unlockBlueprint = editor("unlockBlueprint", .progression, DeadCellsIcon.blueprint)
-    static let unlockRune = editor("unlockRune", .progression, DeadCellsIcon.rune)
-    static let unlockOutfit = editor("unlockOutfit", .progression, DeadCellsIcon.outfit)
+                                            icon: .chest, section: .progression)
+    static let unlockBlueprint = editor("unlockBlueprint", .progression, .documentStar)
+    static let unlockRune = editor("unlockRune", .progression, .tablet)
+    static let unlockOutfit = editor("unlockOutfit", .progression, .pattern)
     static let collectorProgress = destination(DeadCellsCheats.collectorProgress, .progression)
 
     // MARK: Groups, in page order.

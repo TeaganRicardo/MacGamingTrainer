@@ -178,7 +178,7 @@ struct DeadCellsValuesSection: View {
     private func ammoCard(_ slot: String, titleKey: String) -> some View {
         let ammo = model.liveReady ? model.live?.ammunition?[slot] : nil
         return TrainerCounterMetricCard(
-            title: text(titleKey), icon: DeadCellsIcon.ammo, tint: theme.metricTint(.reach),
+            title: text(titleKey), icon: DeadCellsWorkbench.ammo.icon, tint: theme.metricTint(.reach),
             text: .constant(ammo?.display ?? ""), focus: $focusedField, focusValue: .ammo(titleKey),
             detail: nil, editable: false, observed: ammo != nil
         )
