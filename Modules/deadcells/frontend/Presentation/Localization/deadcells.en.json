@@ -14,6 +14,7 @@
     "deadcells.shortcut.increaseGameSpeed": "Increase Game Speed",
     "deadcells.status.connectionUnavailable": "Launch Dead Cells from the trainer and start a run.",
     "deadcells.status.backendBusy": "Wait for the backend to finish the current operation.",
+    "deadcells.op.itemDescriptions": "Read official item descriptions",
     "deadcells.status.updatingGameSpeed": "Updating Game Speed",
     "deadcells.manage.profiles": "Custom Profiles",
     "deadcells.manage.diagnostics": "Run Diagnostics",

@@ -11,6 +11,8 @@ import TrainerCore
 final class DeadCellsModel: TrainerHostModel {
     private var target: TrainerTargetObservation
     private(set) var live: DeadCellsLiveObservation?
+    private var officialItemDescriptions: [String: [String: String]]?
+    @ObservationIgnored private var descriptionReadLifecycle: UUID?
     private var launching = false
     private var detached = false
     private enum ConnectionChange { case detach(pid: Int32), reconnect(pid: Int32) }
@@ -244,6 +246,26 @@ final class DeadCellsModel: TrainerHostModel {
 
     func backendDidStart() { refreshFromHost() }
 
+    private func loadOfficialItemDescriptionsIfMissing() {
+        let lifecycle = backendSession.lifecycleID
+        guard officialItemDescriptions == nil, descriptionReadLifecycle != lifecycle else { return }
+        descriptionReadLifecycle = lifecycle
+        backendSession.send(DeadCellsCommand.itemDescriptionCatalog, connected: false,
+                            operation: "deadcells.op.itemDescriptions", announceSuccess: false,
+                            reply: { [weak self] reply in
+            guard let self, self.backendSession.lifecycleID == lifecycle, reply.success,
+                  let descriptions = reply.result?["itemDescriptions"] as? [String: [String: String]],
+                  !descriptions.isEmpty else { return }
+            self.officialItemDescriptions = descriptions
+        }, completion: { [weak self] _ in
+            if self?.descriptionReadLifecycle == lifecycle { self?.descriptionReadLifecycle = nil }
+        })
+    }
+
+    func officialItemDescription(_ itemID: String, language: TrainerPresentationLanguage) -> String? {
+        officialItemDescriptions?[itemID]?[language.rawValue]
+    }
+
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation
         stopStartupProbe()
@@ -271,8 +293,9 @@ final class DeadCellsModel: TrainerHostModel {
         }
         guard unavailableReason(request.command) == nil else { return }
         refreshingLiveState = request.command == .liveState
-        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] _ in
+        send(request, operation: "host.refreshStatus", announceSuccess: false, completion: { [weak self] success in
             self?.refreshingLiveState = false
+            if success { self?.loadOfficialItemDescriptionsIfMissing() }
         })
     }
 
@@ -284,7 +307,10 @@ final class DeadCellsModel: TrainerHostModel {
         send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
             guard let self else { return }
             self.launching = false
-            if success, self.live?.phase == .waiting { self.startStartupProbe() }
+            if success {
+                self.loadOfficialItemDescriptionsIfMissing()
+                if self.live?.phase == .waiting { self.startStartupProbe() }
+            }
         })
     }
 

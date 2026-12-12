@@ -131,7 +131,8 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
                           enabled: reason == nil, selected: false)
                 ] + available.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
-                          enabled: reason == nil, selected: choice.id == selected?.id)
+                          enabled: reason == nil, selected: choice.id == selected?.id,
+                          toolTip: model.officialItemDescription(choice.id, language: localization.language))
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
@@ -178,7 +179,8 @@ private struct DeadCellsRuneGrantRow: View {
                 entries: choices.compactMap { rune in
                     guard let choice = rune.choice else { return nil }
                     return .item(id: rune.id, label: TrainerPopupLabel(primary: choiceTitle(choice)),
-                                 enabled: true, selected: rune.id == selected?.id)
+                                 enabled: true, selected: rune.id == selected?.id,
+                                 toolTip: model.officialItemDescription(choice.id, language: localization.language))
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.unlockRune.choice"

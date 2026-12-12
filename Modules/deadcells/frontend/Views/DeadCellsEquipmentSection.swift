@@ -72,12 +72,13 @@ struct DeadCellsEquipmentSection: View {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: slotTitle),
                 entries: DeadCellsEquipmentSlot.allCases.map { slot in
-                    let equipped = model.equippedItem(in: slot).map { " · " + itemName($0) }
+                    let equipped = model.equippedItem(in: slot)
                     return .item(
                         id: slot.rawValue,
-                        label: TrainerPopupLabel(primary: text(slot.titleKey), mutedSuffixes: equipped.map { [$0] } ?? []),
+                        label: TrainerPopupLabel(primary: text(slot.titleKey), mutedSuffixes: equipped.map { [" · " + itemName($0)] } ?? []),
                         enabled: true,
-                        selected: slot == model.selectedEquipmentSlot
+                        selected: slot == model.selectedEquipmentSlot,
+                        toolTip: equipped.flatMap { model.officialItemDescription($0.itemId, language: localization.language) }
                     )
                 },
                 accessibilityLabel: title,
@@ -159,7 +160,8 @@ private struct DeadCellsWardrobeRow: View {
                           enabled: availability == nil, selected: false)
                 ] + choices.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
-                          enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID))
+                          enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID),
+                          toolTip: model.officialItemDescription(choice.id, language: localization.language))
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
@@ -414,7 +416,9 @@ private struct DeadCellsEquipmentReplacementRows: View {
         TrainerNestedPopupButton(
             title: TrainerPopupLabel(primary: chosen.map(name) ?? text("deadcells.feature.acquireEquipment.chooseItem")),
             entries: choices.map { choice in
-                .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)), enabled: true, selected: choice.id == selection)
+                .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)), enabled: true,
+                      selected: choice.id == selection,
+                      toolTip: model.officialItemDescription(choice.id, language: localization.language))
             },
             accessibilityLabel: text("deadcells.feature.acquireEquipment.item"),
             accessibilityIdentifier: "deadcells.acquireEquipment.item"
