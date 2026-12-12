@@ -1,0 +1,185 @@
+import Foundation
+
+/// A read projection over a pinned document. Filtering and paging are presentation only;
+/// physical field IDs, not display names or positions, remain the mutation identities.
+extension Hades2SaveCodec {
+    static let projectedDomains = ["entities", "playerStats", "resources", "overview", "discover"]
+    private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
+                                           "ambiguous", "unsupported", "unknown"]
+
+    func project(_ document: Hades2SaveDocument, params: SaveObject,
+                 pendingCount: Int, language: String) throws -> SaveObject {
+        guard let domain = params["domain"] as? String,
+              Self.projectedDomains.contains(domain),
+              let scope = (params["scope"] ?? "all") as? String,
+              ["records", "resources", "all"].contains(scope),
+              let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty,
+              let filter = (params["stateFilter"] ?? "all") as? String,
+              filter == "all" || (domain == "discover" && Self.discoveryFilters.contains(filter)),
+              let search = (params["search"] ?? "") as? String, search.unicodeScalars.count <= 256,
+              let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
+              let limit = BackendFiles.integer(params["limit"] ?? 100), (1...200).contains(limit) else {
+            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
+        }
+        var page: SaveObject = ["domain": domain, "offset": offset, "limit": limit]
+        let needle = search.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let zh = language == "zh-CN"
+        if domain != "discover" { page["nativeEvidenceUnavailable"] = false }
+        var items: [SaveObject]
+        if domain == "overview" {
+            items = try overview(document.gameState(), pending: pendingCount, zh: zh)
+        } else {
+            items = try rows(document, language: language).map { raw in
+                var row = raw
+                row["mutationKinds"] = row.removeValue(forKey: "operations")
+                row["displayValue"] = nil
+                row["ownerId"] = nil
+                return row
+            }
+        }
+        if domain == "entities" {
+            if scope != "all" {
+                let selected = scope == "records" ? "playerStats" : "resources"
+                items.removeAll { $0["domain"] as? String != selected }
+            }
+            if scope != "resources" {
+                items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
+            }
+            page["scope"] = scope
+            let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit)
+            page["entities"] = entities
+            page["total"] = total
+            page["hasMore"] = offset < total && total - offset > limit
+            return page
+        }
+        if domain == "discover" {
+            items = try discover(items, state: document.gameState(), search: needle, filter: filter, zh: zh)
+        } else {
+            items.removeAll { row in
+                row["domain"] as? String != domain || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
+                    (row[$0] as! String).lowercased().contains(needle)
+                })
+            }
+        }
+        page["items"] = items.dropFirst(offset).prefix(limit).map { item in
+            var row = item
+            row["chineseName"] = nil
+            return row
+        }
+        page["total"] = items.count
+        return page
+    }
+
+    static func group(_ rows: [SaveObject], search: String, offset: Int, limit: Int) -> (Int, [SaveObject]) {
+        let words = search.split(whereSeparator: \.isWhitespace)
+        let groups = Dictionary(grouping: rows) { row in
+            (row["entityId"] as? String) ?? "entry:" + (row["id"] as! String)
+        }
+        var ranked = [(Int, String, String)]()
+        for (key, entries) in groups {
+            let title = (entries[0]["entityName"] ?? entries[0]["name"]) as! String
+            let primary = title.lowercased()
+            var rank = 4
+            if words.isEmpty {
+                // Keep a whole recorded run even when every measure is zero.
+                // Other identities need a populated balance, statistic or objective.
+                guard entries.contains(where: { row in
+                    if row["domain"] as? String == "history" { return true }
+                    let visible = row["editable"] as? Bool == true || row["domain"] as? String == "progression"
+                    return visible && ((row["value"] as? NSNumber)?.doubleValue ?? 0) != 0
+                }) else { continue }
+            } else {
+                var terms = [key.lowercased(), primary]
+                for field in entries {
+                    for name in ["name", "id", "rawId", "englishName", "chineseName", "group", "hostName"] {
+                        if let text = field[name] as? String { terms.append(text.lowercased()) }
+                    }
+                    terms += (field["_search"] as? [String] ?? []).map { $0.lowercased() }
+                }
+                guard words.allSatisfy({ word in terms.contains { $0.contains(word) } }) else { continue }
+                rank = primary == search ? 0 : primary.hasPrefix(search) ? 1 : primary.contains(search) ? 2
+                    : terms.contains { $0.hasPrefix(search) } ? 3 : 4
+            }
+            ranked.append((rank, primary, key))
+        }
+        let selected: [SaveObject] = ranked.sorted(by: <).dropFirst(offset).prefix(limit).map { _, _, key in
+            let entries = groups[key]!
+            let title = entries[0]["entityName"] ?? entries[0]["name"]!
+            let fields = entries.map { item in
+                var row = item
+                row["chineseName"] = nil
+                row["_search"] = nil
+                return row
+            }
+            return ["id": key, "name": title, "items": fields]
+        }
+        return (ranked.count, selected)
+    }
+
+    private func overview(_ state: LuaValue, pending: Int, zh: Bool) throws -> [SaveObject] {
+        let known = Set(Self.resourceIDs)
+        let resources = try state.child("Resources")?.entries.filter { entry in
+            guard let key = entry.key.text, known.contains(key), case .number(let bits) = entry.value else { return false }
+            let value = Double(bitPattern: bits)
+            return value.isFinite && value.rounded() == value
+        }.count ?? 0
+        let dialogue = try state.child("TextLinesRecord")?.entries.filter { entry in
+            if case .boolean(true) = entry.value { return true }
+            return false
+        }.count ?? 0
+        let flags = try state.child("Flags")?.entries.count ?? 0
+        let measures = [
+            ("resources", "已记录资源种类", "Recorded resource types", resources, ["GameState", "Resources"]),
+            ("dialogue", "已记录对话", "Recorded dialogue entries", dialogue, ["GameState", "TextLinesRecord"]),
+            ("flags", "已存储标志", "Stored flags", flags, ["GameState", "Flags"]),
+            ("pending", "待提交修改", "Staged changes", pending, []),
+        ]
+        return measures.map { key, chinese, english, count, path in
+            ["id": "overview:" + key, "domain": "overview", "rawId": key, "path": path,
+             "name": zh ? chinese : english, "englishName": english, "value": count, "valueType": "integer",
+             "editable": false, "mutationKinds": [String](), "readOnlyReason": zh
+                ? "这是根据下层记录计算的汇总；请修改对应记录。"
+                : "This summary is calculated from underlying records; edit those records directly."]
+        }
+    }
+
+    /// Discovery in this diagnostic worker is confined to the scalar catalog.
+    /// Raw, narrative and other domain-specific paths stay in the Python workspace.
+    private func discover(_ rows: [SaveObject], state: LuaValue, search: String,
+                          filter: String, zh: Bool) throws -> [SaveObject] {
+        let rank = ["observed": 0, "absent": 1, "ambiguous": 2]
+        let messages = [
+            "editable": ("已记录，并且原生所有权已验证，可安全编辑。", "Observed with verified native ownership; supported for editing."),
+            "editableAbsent": ("原生已知项目当前未记录；其所有权已验证，可通过受支持操作写入。",
+                "Native-known state is absent; its verified owner supports the advertised edit."),
+            "ambiguousOwner": ("存档中存在重复或歧义所有权；仅允许只读检查。", "Duplicate or ambiguous save ownership is read-only."),
+            "unsupportedOwner": ("原生身份已知，但当前存档中的所有者或值不符合受支持结构；仅允许只读检查。",
+                "The native identity is known, but its saved owner or value is outside the supported structure; it remains read-only."),
+        ]
+        var matches = [SaveObject]()
+        for var row in rows {
+            if !search.isEmpty && !["name", "rawId", "englishName", "chineseName"].contains(where: {
+                (row[$0] as? String)?.lowercased().contains(search) == true
+            }) { continue }
+            let owner: String
+            if let blocked = row["ownerState"] as? String { owner = blocked }
+            else if let present = row["beforePresent"] as? Bool { owner = present ? "observed" : "absent" }
+            else { owner = try state.child(row["rawId"] as! String) == nil ? "absent" : "observed" }
+            let editable = row["editable"] as! Bool
+            if filter == "all" {
+                if search.isEmpty && owner != "observed" { continue }
+            } else if filter != owner && filter != (editable ? "editable" : "readOnly") { continue }
+            let code = row["blockReasonCode"] as? String ?? (owner == "observed" ? "editable" : "editableAbsent")
+            let label = messages[code]!
+            row["state"] = owner
+            row["reasonCode"] = code
+            row["reason"] = zh ? label.0 : label.1
+            matches.append(row)
+        }
+        func key(_ row: SaveObject) -> (Int, Int, String, String) {
+            (rank[row["state"] as! String] ?? 4, row["editable"] as! Bool ? 0 : 1,
+             (row["name"] as! String).lowercased(), (row["rawId"] as! String).lowercased())
+        }
+        return matches.sorted { key($0) < key($1) }
+    }
+}

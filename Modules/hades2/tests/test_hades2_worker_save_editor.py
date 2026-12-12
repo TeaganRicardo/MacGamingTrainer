@@ -21,7 +21,7 @@ from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_lua
 from games.hades2.save_native_ids import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2.save_workspace import Hades2SaveWorkspace
-from hades2_save import document
+from hades2_save import document, table
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
@@ -81,6 +81,12 @@ request("bad-fraction", "save_editor_stage", a, set("TotalRequiredEnemyKills", 1
 request("bad-int", "save_editor_stage", a, set("TotalRequiredEnemyKills", 9007199254740992), failure: true)
 request("bad-negative", "save_editor_stage", a, set("TotalTime", -1), failure: true)
 request("third", "save_editor_stage", a, set("TotalRequiredEnemyKills", 9007199254740991))
+let overview: Object = ["domain": "overview", "language": "en"]
+request("summary", "save_editor_query", a, overview)
+request("peer-summary", "save_editor_query", b, overview)
+request("bad-filter", "save_editor_query", a, ["domain": "discover", "stateFilter": "future"], failure: true)
+request("summary-cross", "save_editor_query",
+    ["workspaceId": a["workspaceId"]!, "baselineGeneration": b["baselineGeneration"]!], overview, failure: true)
 request("review", "save_editor_review", a, ["language": "en"])
 request("unstage", "save_editor_unstage", a, ["entryId": "playerStat:TotalRequiredEnemyKills"])
 request("restage", "save_editor_stage", a, set("TotalRequiredEnemyKills", 12))
@@ -97,6 +103,7 @@ try Data(contentsOf: target).write(to: root.appendingPathComponent("installed.sa
 request("stale", "save_editor_query", a, ["domain": "playerStats"], failure: true)
 request("stale-apply", "save_editor_apply", a, [:], failure: true)
 request("clean", "save_editor_review", result, ["language": "en"])
+request("summary-clean", "save_editor_query", result, overview)
 request("peer", "save_editor_review", b, ["language": "en"])
 request("peer-untargeted", "save_editor_apply", b, [:], failure: true)
 request("close", "save_editor_close", b)
@@ -107,6 +114,8 @@ func resource(_ name: String, _ value: Any) -> Object {
 let empty = request("empty", "save_editor_open", [:], ["source": key(7), "target": key(7)])
 let emptyPath = root.appendingPathComponent("saves/Profile7.sav")
 let initial = try Data(contentsOf: emptyPath)
+request("missing-balance", "save_editor_query", empty, ["domain": "discover", "search": "灰烬",
+    "stateFilter": "absent", "language": "en"])
 request("balances", "save_editor_query", empty, ["domain": "resources", "limit": 200, "language": "en"])
 request("localized", "save_editor_query", empty, ["domain": "entities", "scope": "resources",
     "language": "en", "search": "灰烬"])
@@ -133,6 +142,19 @@ request("sibling-balance", "save_editor_stage", mixed, resource("TrashPoints", 4
 request("sibling-apply", "save_editor_apply", mixed)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile8.sav")).write(
     to: root.appendingPathComponent("mixed-edited.sav"))
+let records = request("records", "save_editor_open", [:], ["source": key(9)])
+// Changing the underlying file must not change the open document or its generation.
+try newer.write(to: root.appendingPathComponent("saves/Profile9.sav"), options: .atomic)
+let pages = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("pages.json"))) as! [Object]
+for (i, query) in pages.enumerated() {
+    request("page-\(i)", "save_editor_query", records, query)
+}
+for id in ["objective:UseSurfaceDoor", "history:run:1:GameplayTime"] {
+    request(id, "save_editor_stage", records, ["entryId": id, "operation": "set", "value": 1], failure: true)
+}
+request("records-clean", "save_editor_review", records)
+request("records-close", "save_editor_close", records)
+request("closed-query", "save_editor_query", records, pages[0], failure: true)
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -156,6 +178,34 @@ def build(root):
     (root / "module.json").write_text(json.dumps(manifest))
 
 
+def record_queries():
+    for language in ("en", "zh-CN"):
+        for search, offset, limit in [("", 0, 100), ("Run", 1, 1), ("Objective", 0, 100),
+                                      ("Future", 0, 5), ("月辉", 0, 5), ("Fishing", 0, 5)]:
+            yield dict(domain="entities", scope="records", language=language, search=search, offset=offset, limit=limit)
+
+
+def check_records(answers, editor):
+    def fields(page):
+        # History/objective ownership stays read-only in the diagnostic worker.
+        keys = ("id", "name", "englishName", "value", "valueType", "path", "ownerState", "choices", "choiceNames")
+        return [(entity["id"], entity["name"], [tuple(row.get(key) for key in keys) for row in entity["items"]])
+                for entity in page["entities"]]
+
+    for i, query in enumerate(record_queries()):
+        actual, expected = answers[f"page-{i}"], editor.query(**query)
+        assert actual["baselineGeneration"] == answers["records"]["baselineGeneration"]
+        assert (actual["total"], actual["hasMore"]) == (expected["total"], expected["hasMore"])
+        assert fields(actual) == fields(expected), query
+        if query["search"] == "月辉":
+            assert actual["total"] > 0
+        for entity in actual["entities"]:
+            for row in entity["items"]:
+                if row["domain"] in ("history", "progression"):
+                    assert not row["editable"] and row["mutationKinds"] == []
+    assert answers["records-clean"]["count"] == 0
+
+
 def exercise(root):
     saves = root / "saves"
     saves.mkdir()
@@ -163,7 +213,9 @@ def exercise(root):
     for language, name in [("en", "Ashes"), ("zh-CN", "灰烬")]:
         location = game / "Contents/Resources/Content/Game/Text" / language
         location.mkdir(parents=True)
-        (location / "HelpText.sjson").write_text(f'{{ Id = "MetaCurrency" DisplayName = "{name}" }}')
+        boon = "Moonlight" if language == "en" else "月辉"
+        (location / "HelpText.sjson").write_text(
+            f'{{ Id = "MetaCurrency" DisplayName = "{name}" }}\n{{ Id = "KnownBoon" DisplayName = "{boon}" }}')
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
@@ -183,6 +235,15 @@ def exercise(root):
         ("TrashPoints", 1), ("Money", 100),
     ])
     (saves / "Profile8.sav").write_bytes(mixed.to_bytes())
+    records = Hades2SaveDocument.from_bytes(document(90, "history"))
+    state = records.lua_state["GameState"]
+    state["RunHistory"] = table({8: table({"RunResult": 999}), 1: table({
+        "GameplayTime": 0.5, "RunResult": 2, "TraitCache": table({"FutureTrait": 1, "KnownBoon": 2})})})
+    state["FishCaught"] = False
+    state["LifetimeTraitStats"] = table({"KnownBoon": LuaTable(0, 2, [("UseCount", 5), ("UseCount", 7)])})
+    state["ObjectivesCompleted"] = table({"UseSurfaceDoor": 3, "FutureObjective": 4})
+    (saves / "Profile9.sav").write_bytes(records.to_bytes())
+    (root / "pages.json").write_text(json.dumps(list(record_queries())))
     (root / "newer.sav").write_bytes(document(900, "newer"))
     initial = {file.name: file.read_bytes() for file in saves.iterdir()}
     spec = SaveManagementSpec((SaveRootSpec("main", str(saves), ("Profile*.sav", "activeProfile", "saveinfo")),),
@@ -196,6 +257,8 @@ def exercise(root):
     expected = Hades2SaveWorkspace.open(service, snapshot_id=snapshot, game_path=game)
     source = {"rootId": "main", "relativePath": "Profile7.sav"}
     resources = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
+    records_source = {"rootId": "main", "relativePath": "Profile9.sav"}
+    history = Hades2SaveWorkspace.open(service, source=records_source, game_path=game)
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
     watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],
@@ -217,6 +280,10 @@ def exercise(root):
     expected.stage("playerStat:GameplayTime", "set", 20.125)
     expected.stage("playerStat:TotalRequiredEnemyKills", "set", 9007199254740991)
     assert answers["review"]["actions"] == expected.review()["actions"]
+    assert answers["summary"]["items"] == expected.query(domain="overview", language="en")["items"]
+    assert answers["peer-summary"]["items"][-1]["value"] == 1
+    assert answers["summary-clean"]["items"][-1]["value"] == 0
+    check_records(answers, history)
     expected.stage("playerStat:TotalRequiredEnemyKills", "set", 12)
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
@@ -237,6 +304,8 @@ def exercise(root):
     balances = [row for row in rows if row["domain"] == "resources"]
     assert {row["rawId"] for row in balances} == RESOURCE_IDS
     assert answers["balances"]["items"] == balances
+    assert answers["missing-balance"]["items"] == resources.query(
+        domain="discover", stateFilter="absent", search="灰烬", language="en")["items"]
     assert answers["localized"]["entities"] == resources.query(
         domain="entities", scope="resources", language="en", search="灰烬")["entities"]
     assert answers["localized"]["entities"][0]["name"] == "Ashes"

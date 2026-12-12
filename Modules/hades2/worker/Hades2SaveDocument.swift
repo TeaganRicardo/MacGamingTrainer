@@ -60,12 +60,22 @@ private struct LuaReader {
 
 /// These are ordered physical entries, not a Swift dictionary. Neither Lua strings
 /// nor number payloads are normalized; duplicates remain distinct on disk.
-private enum LuaValue {
+enum LuaValue {
     typealias Entry = (key: LuaValue, value: LuaValue)
     case null, boolean(Bool), number(bits: UInt64), string(Data)
     case table(array: Int, entries: [Entry])
 
-    func append(to data: inout Data) {
+    var text: String? {
+        guard case .string(let data) = self else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    var entries: [Entry] {
+        guard case .table(_, let entries) = self else { return [] }
+        return entries
+    }
+
+    fileprivate func append(to data: inout Data) {
         switch self {
         case .null: data.append(UInt8(ascii: "-"))
         case .boolean(let value): data.append(value ? UInt8(ascii: "1") : UInt8(ascii: "0"))
@@ -104,7 +114,7 @@ private enum LuaValue {
         return try index(key, in: entries).map { entries[$0].value }
     }
 
-    func number(_ path: ArraySlice<String>) throws -> Double? {
+    fileprivate func number(_ path: ArraySlice<String>) throws -> Double? {
         guard let key = path.first else {
             guard case .number(let bits) = self else { throw Lookup.unsupported }
             return Double(bitPattern: bits)
@@ -116,7 +126,7 @@ private enum LuaValue {
         return try value.number(path.dropFirst())
     }
 
-    mutating func setNumber(_ number: Double, path: ArraySlice<String>, createParent: Bool) throws {
+    fileprivate mutating func setNumber(_ number: Double, path: ArraySlice<String>, createParent: Bool) throws {
         guard let key = path.first else {
             guard case .number = self else { throw Lookup.unsupported }
             self = .number(bits: number.bitPattern)
@@ -167,12 +177,17 @@ struct Hades2SaveDocument {
         }
     }
 
+    func gameState() throws -> LuaValue {
+        guard let state = try values[0].child("GameState"), case .table = state else { throw Lookup.unsupported }
+        return state
+    }
+
     func number(path: [String]) throws -> Double? { try values[0].number(path[...]) }
 
     /// Resolve each physical owner once for the entire catalog. Absence, a
     /// typed value and duplicate occurrences have different edit semantics.
     func resourceBalances() throws -> [String: Result<Double, Lookup>] {
-        guard let state = try values[0].child("GameState") else { throw Lookup.unsupported }
+        let state = try gameState()
         guard let owner = try state.child("Resources") else { return [:] }
         if case .null = owner { return [:] }
         guard case .table(_, let entries) = owner else { throw Lookup.unsupported }
