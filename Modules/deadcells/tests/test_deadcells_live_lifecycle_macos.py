@@ -1,0 +1,427 @@
+"""Exercise Dead Cells' launch-owned lifecycle and repeated player actions through the Host."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+MGT_PLATFORM = "macos"
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests"))
+
+from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
+
+
+WORKER = r"""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+root = Path(os.environ["MGT_DEADCELLS_FIXTURE_REPO"])
+sys.path.insert(0, str(root / "Backend"))
+from core.adapter import AdapterError, GameAdapterContext
+from core.module_manifest import GameModuleManifest
+from core.protocol import JsonlRequestRouter
+from core.reply_target import ScopedReply
+from games.deadcells.adapter import DeadCellsAdapter
+from games.deadcells.runtime.fields import FIELDS
+from games.deadcells.runtime.session import _observation
+
+home = Path.home()
+pid = 1234
+effects = {
+    "lifeLock": True, "stopGameTime": True, "gameSpeed": 0.25, "movementSpeed": 1.75, "damageMultiplier": 2.5, "blueprintDropChance": 20,
+    "cellsMultiplier": 4,
+}
+cleared = {
+    "lifeLock": False, "stopGameTime": False, "gameSpeed": 1, "movementSpeed": 1, "damageMultiplier": 1, "blueprintDropChance": -1,
+    "invincible": False, "unlimitedJumps": False, "noMalaise": False, "cellsMultiplier": 1,
+}
+mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
+scroll_count = 0
+collector_purchased = False
+
+
+def ready(adapter, *, affix_options=False):
+    # Use the historic gameplay asset's receipt format, not a second frontend wire model.
+    rows = [
+        "-" if field.name == "heroInfection" else
+        str(effects[field.name]).lower() if field.name in effects else
+        "false" if field.kind == "boolean" else "7"
+        for field in FIELDS
+    ]
+    token = (home / "equipment-token").read_text(encoding="ascii") if (home / "equipment-token").exists() else "2"
+    collector = "-"
+    if (home / "collector-open").exists():
+        collector = "66,QuickSword,20,0,true,false" if collector_purchased else "66,QuickSword,20,3,false,true"
+    receipt = [
+        "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-:-", "-", "-", "-", "3:Amulet:5:-:-:-", "-", "false", collector, "-",
+    ]
+    observed, _, _ = _observation(receipt)
+    if affix_options:
+        observed["affixOptions"] = {"slot": "weapon1", "token": int(token), "ids": ["FireDamage"]}
+    return adapter._live_payload({"phase": "ready", "pid": pid, **observed})
+
+
+class LifecycleFixture(DeadCellsAdapter):
+    def dispatch(self, command, params, request_id):
+        if command == "live_launch":
+            (home / "native.pid").write_text(str(pid), encoding="ascii")
+            return ScopedReply(
+                {"live": {"phase": "waiting", "pid": pid, "rows": []}, "connected": False},
+                {"kind": "independent"},
+            )
+        if command == "live_disable":
+            if mode == "unknown":
+                raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
+            effects.update(cleared)
+        elif command == "live_add_scroll":
+            global scroll_count
+            scroll_count += 1
+            trace = home / "scroll-requests.jsonl"
+            with trace.open("a", encoding="ascii") as stream:
+                stream.write(json.dumps({"id": request_id, "params": params}) + "\n")
+            # Hold the receipt while the player tries to use more scrolls.
+            if scroll_count == 1:
+                release = home / "release-scroll"
+                deadline = time.monotonic() + 8
+                while not release.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert release.exists(), "Host fixture did not release the first scroll receipt"
+                if mode == "scroll-unknown":
+                    raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
+        elif command == "live_complete_collector":
+            global collector_purchased
+            assert not collector_purchased and (home / "collector-open").exists()
+            assert params == {"runId": 12, "profileGeneration": 7, "menuID": 66, "id": "QuickSword"}
+            collector_purchased = True
+        elif command == "live_set":
+            with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
+                stream.write(json.dumps(params) + "\n")
+            effects[params["field"]] = params["value"]
+        elif command == "live_affix" and params["action"] == "options":
+            return ready(self, affix_options=True)
+        elif command == "live_state" and params == {"readOnly": True}:
+            effects["gameSpeed"] = 0.5
+        elif command == "live_state" and (home / "miss-one-status").exists():
+            (home / "miss-one-status").unlink()
+            return ScopedReply(
+                {"live": {"phase": "stale", "pid": pid, "runId": 12, "rows": []}, "connected": True},
+                {"kind": "process", "pid": pid},
+            )
+        elif command != "live_state":
+            return super().dispatch(command, params, request_id)
+        return ready(self)
+
+
+manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layout="source")
+adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
+adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword", "names": {}}}
+adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": "Fire damage", "category": "common"}}
+router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["command"].startswith("live_"):
+        with (home / "live-requests.log").open("a", encoding="ascii") as trace:
+            suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
+            trace.write(request["command"] + suffix + "\n")
+    print(router.handle_encoded(request), flush=True)
+"""
+
+
+JOURNEY = r"""
+func wait(_ predicateDescription: String, _ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(8)
+    while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(condition(), predicateDescription)
+}
+
+let env = ProcessInfo.processInfo.environment
+let home = URL(fileURLWithPath: env["HOME"]!)
+let trace = home.appendingPathComponent("live-requests.log")
+func requests() -> [String] {
+    ((try? String(contentsOf: trace, encoding: .ascii)) ?? "").split(separator: "\n").map(String.init)
+}
+NSApplication.shared.setActivationPolicy(.accessory)
+let monitor = TrainerTargetProcessMonitor(snapshot: {
+    // An unbundled executable publishes no NSWorkspace launch notice. Only
+    // a Host presence refresh can read this later process observation.
+    let file = home.appendingPathComponent("native.pid")
+    let identifier = (try? String(contentsOf: file, encoding: .ascii)).flatMap(Int32.init)
+    return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: 0, processIdentifier: identifier)
+})
+let session = TrainerBackendSession(client: BackendClient(
+    process: BackendProcess(executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: ["-u"])
+))
+let context = TrainerGameContext<DeadCellsGameModule>(
+    session: session, backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
+    logSink: TrainerLogSink(url: home.appendingPathComponent("host.log")),
+    targetMonitor: monitor, makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults()) }
+)
+let model = context.model
+let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimitedJumps"), ("noMalaise", "noMalaise")]
+wait("backend should be available") { model.hostActionsEnabled }
+precondition(!monitor.isRunning && !model.connected && model.collectorUnavailable != nil)
+model.completeCollectorBlueprint()
+for (feature, _) in liveToggles {
+    precondition(model.liveToggleUnavailableReason(feature) == nil)
+    precondition(!model.liveTogglePresentation(feature).canActivate)
+    precondition(model.liveTogglePresentation(feature).canEditDesired)
+}
+context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+wait("the Host should admit the launch-owned process and read one ready state") { model.liveReady }
+precondition(monitor.targetObservation.processIdentifier == 1234)
+precondition(requests().first == "live_launch" && requests().contains("live_state"))
+precondition(model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
+
+try Data().write(to: home.appendingPathComponent("miss-one-status"))
+model.refreshFromHost()
+wait("a missed read reports delayed status") {
+    !model.busy && model.hostCurrentIssues.first?.text.key == "deadcells.live.observationDelayed"
+}
+precondition(model.liveReady && model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
+model.refreshFromHost()
+wait("a complete read clears the delayed status") { !model.busy && model.hostCurrentIssues.isEmpty }
+precondition(model.liveReady && model.infiniteHealthEnabled && model.freezeTimerPresentation.active && model.gameSpeed == 0.25)
+
+func checkReadOnlyAfterUnknown() {
+    precondition(model.backendStatus.requiresTargetRestart && model.connected)
+    precondition(model.statusTitle.key == "deadcells.status.readOnly")
+    precondition(model.infiniteHealthEnabled && model.gameSpeed == 0.25)
+    precondition(!model.featurePresentation(DeadCellsCheats.infiniteHealth).canEditDesired)
+    precondition(model.liveValueUnavailableReason("money")?.key == "host.backend.admission.targetRestartRequired")
+    precondition(!model.canPerformRunAction("addScroll"))
+    let before = requests()
+    model.toggle(DeadCellsCheats.infiniteHealth)
+    model.setLiveValue("money", value: 123)
+    model.performRunShortcut("addScroll")
+    model.disableAll()
+    precondition(!model.busy && requests() == before)
+    model.refreshFromHost()
+    wait("Refresh reads verified status without reopening mutations") {
+        !model.busy && model.gameSpeed == 0.5 && requests().last == "live_state:readOnly"
+    }
+    precondition(model.connected && model.backendStatus.requiresTargetRestart)
+    precondition(model.infiniteHealthEnabled && model.hostCurrentIssues.map(\.id).contains("deadcells.restartRequired"))
+    precondition(!model.canPerformRunAction("addScroll"))
+}
+
+let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
+if mode == "clean" {
+    precondition(model.liveCollectorSelection == nil && model.collectorUnavailable != nil)
+    try Data().write(to: home.appendingPathComponent("collector-open"))
+    model.refreshFromHost()
+    wait("Collector status should show the selected discovered row and no purchase") {
+        !model.busy && model.liveCollectorSelection?.investedCells == 3
+            && model.liveCollectorSelection?.unlocked == false && model.collectorUnavailable == nil
+    }
+    model.completeCollectorBlueprint()
+    wait("Collector purchase should be reported by the current native receipt") {
+        !model.busy && model.liveCollectorSelection?.unlocked == true
+            && model.collectorUnavailable?.key == "deadcells.feature.collectorProgress.unlocked"
+    }
+    model.completeCollectorBlueprint()
+}
+if mode != "unknown" {
+    precondition(model.runShortcutText("addScroll") == "⌃⌥O")
+    precondition(model.canPerformRunAction("addScroll"))
+    model.performRunShortcut("addScroll")
+    precondition(!model.canPerformRunAction("addScroll"))
+    model.performRunShortcut("addScroll")
+    model.performRunShortcut("addScroll")
+    wait("only one scroll request should reach the game") {
+        model.busy && requests().filter { $0 == "live_add_scroll" }.count == 1
+    }
+    if mode == "scroll-replaced" {
+        try "4321".write(to: home.appendingPathComponent("native.pid"), atomically: true, encoding: .ascii)
+        monitor.refresh()
+        precondition(!model.liveReady && monitor.targetObservation.processIdentifier == 4321)
+    }
+    try Data().write(to: home.appendingPathComponent("release-scroll"))
+    wait("the scroll request lane should settle") { !model.busy }
+    if mode == "scroll-unknown" {
+        checkReadOnlyAfterUnknown()
+    } else if mode == "clean" {
+        precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 1)
+    }
+}
+
+if mode == "clean" {
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    let search = DeadCellsGameModule.workbenchSearch(model: model)!
+    let actions: [(String, DeadCellsCommand)] = [
+        ("gearLevel", .liveGearLevel), ("quality", .liveGearQuality),
+        ("setModifier", .liveAffix), ("reforge", .liveReforge),
+    ]
+    func checkGearAvailability(_ action: (String, DeadCellsCommand), reason key: String?) {
+        let reason = model.equipmentUnavailableReason(action.1, item: model.selectedLiveEquipment)
+        let result = search.search("", localization).first { $0.id == "deadcells.search.\(action.0)" }!
+        precondition(reason?.key == key, "wrong gear control availability for \(action.0): \(String(describing: reason))")
+        precondition(result.isAvailable == (key == nil) && result.canNavigate)
+        precondition(result.unavailableReason == reason.map { localization.string($0) })
+    }
+    model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: "not-a-slot")
+    for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.chooseSlot") }
+    model.selectedEquipmentSlot = .backpack
+    for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.emptySlot") }
+    let equipped = model.liveEquipment[0]
+    let before = requests()
+    model.setLiveGearLevel(5, item: equipped)
+    model.reforgeLiveEquipment(equipped)
+    precondition(!model.busy && requests() == before, "empty backpack retargeted a gear action")
+
+    model.selectedEquipmentSlot = .amulet
+    checkGearAvailability(actions[0], reason: nil)
+    checkGearAvailability(actions[1], reason: "deadcells.feature.equipment.amuletQualityUnavailable")
+    checkGearAvailability(actions[2], reason: nil)
+    checkGearAvailability(actions[3], reason: "deadcells.feature.equipment.amuletReforgeUnavailable")
+    model.selectedEquipmentSlot = .primary
+    for action in actions { checkGearAvailability(action, reason: nil) }
+    model.requestLiveAffixChoices(for: equipped)
+    wait("the options receipt should populate the equipped item's modifier menu") {
+        !model.busy && model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"]
+    }
+
+    model.refreshFromHost()
+    wait("ordinary status should finish") { !model.busy }
+    precondition(model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"],
+                 "ordinary status dropped compatible options for the unchanged equipped item")
+
+    try "77".write(to: home.appendingPathComponent("equipment-token"), atomically: true, encoding: .ascii)
+    model.refreshFromHost()
+    wait("a new item in the same slot should be observed") {
+        !model.busy && model.liveEquipment.first?.token == 77
+    }
+    precondition(model.live?.compatibleAffixes == nil, "options carried over to a different equipped item")
+}
+
+if mode == "clean" || mode == "unknown" {
+    model.disconnectFromHost()
+    if mode == "unknown" {
+        wait("an unknown reset must close the target trust gate") {
+            model.backendStatus.requiresTargetRestart && !model.busy
+        }
+        checkReadOnlyAfterUnknown()
+    } else {
+        wait("disconnect must settle after a real clear receipt") { !model.liveReady && !model.busy }
+        precondition(model.live?.effectsCleared == true)
+        let reads = requests()
+        model.refreshFromHost()
+        wait("detached refresh should finish without reconnecting") { !model.busy }
+        precondition(requests() == reads && !model.liveReady)
+        model.connectFromHost(reason: .manual)
+        wait("manual reconnect should observe, not reapply, effects") { model.liveReady && !model.busy }
+        precondition(model.live?.effectsCleared == true && requests().last == "live_state")
+
+        // Read the real fixture receipt, then turn on the three live-only controls.
+        for (feature, field) in liveToggles {
+            precondition(model.liveTogglePresentation(feature).canActivate)
+            precondition(model.live?.flag(field) == false)
+            model.toggleLiveFeature(feature)
+            precondition(!model.liveTogglePresentation(feature).active, "an unacknowledged toggle looked active")
+            wait("the fixture should acknowledge " + field) {
+                !model.busy && model.live?.flag(field) == true && model.liveTogglePresentation(feature).active
+            }
+        }
+        precondition(model.live?.hasActiveEffects == true && model.live?.effectsCleared == false)
+        model.disableAll()
+        wait("Disable All should reset all three live-only toggles and leave the game connected") {
+            !model.busy && model.liveReady && model.live?.effectsCleared == true && liveToggles.allSatisfy { pair in
+                model.live?.flag(pair.1) == false && !model.liveTogglePresentation(pair.0).active
+            }
+        }
+
+        model.setInfiniteHealth(true)
+        wait("the fixture should acknowledge Life Lock") { !model.busy && model.infiniteHealthEnabled }
+    }
+}
+
+context.beginTermination()
+var terminated = false
+context.prepareForTermination { terminated = true }
+wait("trainer shutdown should finish after the owned worker settles") { terminated }
+let expected: [String]
+switch mode {
+case "unknown":
+    expected = ["live_launch", "live_disable"]
+case "clean":
+    expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix",
+                "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
+default:
+    expected = ["live_launch", "live_add_scroll"]
+}
+precondition(requests().filter { !$0.hasPrefix("live_state") } == expected, "unexpected game mutations: \(requests())")
+print("deadcells_live_lifecycle_fixture_ok")
+"""
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="mgt-deadcells-lifecycle-") as directory:
+        temp = Path(directory).resolve()
+        harness = temp / "Harness.swift"
+        worker = temp / "worker.py"
+        binary = temp / "deadcells-lifecycle"
+        harness.write_text("import AppKit\nimport Foundation\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
+        worker.write_text(WORKER, encoding="utf-8")
+        compile_swift_test(
+            games=("deadcells",),
+            harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", harness],
+            output=binary,
+            cwd=temp,
+        )
+        for mode in ("clean", "unknown", "scroll-unknown", "scroll-replaced"):
+            home = temp / mode
+            home.mkdir()
+            result = launch_fixture(
+                [str(binary), FixtureWorker(sys.executable), str(worker)],
+                journey=f"deadcells.live_lifecycle.{mode}",
+                provisional=True,
+                diagnostics=[
+                    home / "host.log", home / "live-requests.log", home / "scroll-requests.jsonl",
+                    home / "set-requests.jsonl",
+                ],
+                cwd=temp,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "CFFIXED_USER_HOME": str(home),
+                    "TMPDIR": str(home),
+                    "MGT_DEADCELLS_FIXTURE_MODE": mode,
+                    "MGT_DEADCELLS_FIXTURE_REPO": str(ROOT),
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                },
+                text=True,
+                capture_output=True,
+            )
+            log = home / "host.log"
+            assert result.returncode == 0 and "deadcells_live_lifecycle_fixture_ok" in result.stdout, (
+                mode,
+                result.stdout,
+                result.stderr,
+                log.read_text(encoding="utf-8") if log.exists() else "",
+            )
+            if mode == "clean":
+                sets = [
+                    json.loads(row) for row in (home / "set-requests.jsonl").read_text(encoding="ascii").splitlines()
+                ]
+                assert sets == [
+                    {"field": field, "value": True} for field in ("invincible", "unlimitedJumps", "noMalaise", "lifeLock")
+                ], sets
+            if mode != "unknown":
+                records = [
+                    json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()
+                ]
+                assert len(records) == 1 and records[0]["params"] == {"runId": 12}, records
+    print("deadcells_live_lifecycle_test_ok")
+
+
+if __name__ == "__main__":
+    main()

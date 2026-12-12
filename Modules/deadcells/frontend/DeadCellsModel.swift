@@ -1,0 +1,951 @@
+import Foundation
+import Observation
+import TrainerCore
+
+/// Observation tracks each stored property a view reads, so a change redraws
+/// only the views that read it. The Host tracks only the `TrainerHostModel`
+/// requirements. Mark bookkeeping that no view shows `@ObservationIgnored`.
+///
+/// Desired flags drive prelaunch controls. Native receipts alone drive live state.
+@Observable
+final class DeadCellsModel: TrainerHostModel {
+    private var target: TrainerTargetObservation
+    private(set) var live: DeadCellsLiveObservation?
+    private var launching = false
+    private var detached = false
+    private enum ConnectionChange { case detach(pid: Int32), reconnect(pid: Int32) }
+    @ObservationIgnored private var connectionChange: ConnectionChange?
+    private var terminationTarget: TrainerTargetObservation?
+    private var runtimeIssue: TrainerTextToken?
+    @ObservationIgnored private var startupProbe: Task<Void, Never>?
+    var selectedLiveExitID: String?
+    var selectedMutationToAdd: String?
+    var selectedMutationToRemove: String?
+
+    private(set) var editGeneration: UInt64 = 0
+    var liveReady: Bool { !detached && hasReadyOwnedRun }
+
+    private var hasReadyOwnedRun: Bool {
+        guard let live, live.phase == .ready, let pid = live.pid, live.runId != nil,
+              target.isRunning else { return false }
+        return target.processIdentifier.map { $0 == pid } ?? true
+    }
+    var connected: Bool { liveReady }
+    var liveExits: [DeadCellsLiveExit] { liveReady ? live?.exits ?? [] : [] }
+    private var gameRunning: Bool { target.isRunning || live?.pid != nil }
+    /// What the backend last reported.
+    private(set) var infiniteHealth = false
+    private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
+    private var desiredBlueprintDropChance = -1
+    private var desiredMultipliers: [DeadCellsLocalMultiplier: Double] = [:]
+    private var desiredCellsMultiplier = 1
+    /// Queued desired edits; each request settles only its own entry.
+    private var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
+    private var desiredToggles: [String: Bool] = [:]
+    private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
+    private var pendingGameSpeed: TrainerDesiredIntents<Double>?
+    private var pendingMultipliers: [DeadCellsLocalMultiplier: TrainerDesiredIntents<Double>] = [:]
+    private var pendingCellsMultiplier: TrainerDesiredIntents<Int>?
+    private var pendingBlueprintDropChance: TrainerDesiredIntents<Int>?
+    private(set) var profiles: [TrainerProfileEntry] = []
+    private(set) var diagnostics: [TrainerDiagnosticCheck] = []
+    private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
+    private(set) var profileShortcutWarning: TrainerTextToken?
+    /// The session's status for views that show busy state or errors.
+    private(set) var backendStatus: TrainerBackendStatus
+    /// The admission part of the status, which controls read so that request
+    /// churn does not redraw them.
+    private(set) var admission: TrainerBackendAdmission
+    var searchQuery = ""
+    var numericControlsExpanded = false
+    var equipmentSearch = ""
+    var selectedEquipmentSlot: DeadCellsEquipmentSlot?
+    var shortcutSettingsPresented = false
+    var profilesPresented = false
+    var diagnosticsPresented = false
+
+    private let services: TrainerModuleServices
+    @ObservationIgnored private var statusObserver: UUID?
+    private var shortcuts: DeadCellsShortcutStore
+    @ObservationIgnored private lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
+        self?.shortcutRegistrationFailure = failure
+    }) { [weak self] action in
+        self?.performShortcut(action)
+    }
+
+    private var backendSession: TrainerBackendSession { services.session }
+    var feedbackCenter: TrainerFeedbackCenter { services.feedback }
+    var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
+    var busy: Bool { backendStatus.busy }
+
+    var statusTitle: TrainerTextToken {
+        if liveReady {
+            return .init(key: admission.requiresTargetRestart ? "deadcells.status.readOnly" : "host.connected")
+        }
+        if launching { return .init(key: "deadcells.status.launching") }
+        if live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
+        return .init(key: "host.disconnected")
+    }
+
+    var connectionDetailText: TrainerTextToken {
+        if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
+        if launching || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
+        if liveReady { return .init(key: "host.connected") }
+        if detached { return .init(key: "host.disconnected") }
+        if gameRunning { return .init(key: "deadcells.status.externalGame") }
+        return .init(key: "deadcells.status.connectionUnavailable")
+    }
+
+    var hostCurrentIssues: [TrainerCurrentIssue] {
+        var issues: [TrainerCurrentIssue] = []
+        if admission.requiresTargetRestart {
+            issues.append(.init(id: "deadcells.restartRequired", text: connectionDetailText,
+                                title: .init(key: "deadcells.status.readOnly")))
+        }
+        if let runtimeIssue {
+            issues.append(.init(id: "deadcells.runtime", text: runtimeIssue, title: .init(key: "host.refreshStatus")))
+        }
+        return issues
+    }
+
+    var connectionMode: TrainerHostConnectionMode { .launchOwned }
+    var launchActionFromHost: (@MainActor () -> Void)? { launchGame }
+    var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        let launchTitle = TrainerTextToken(key: "host.launchGame")
+        if admission.requiresTargetRestart {
+            return .unavailable(title: launchTitle, reason: connectionDetailText)
+        }
+        if liveReady {
+            return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil,
+                           perform: disconnectFromHost)
+        }
+        if detached {
+            return .action(title: .init(key: "host.connectGame"), enabled: unavailableReason(.liveState) == nil,
+                           perform: { self.connectFromHost(reason: .manual) })
+        }
+        if launching || live?.pid != nil {
+            return .action(title: statusTitle, enabled: false)
+        }
+        if gameRunning {
+            return .unavailable(title: launchTitle, reason: .init(key: "deadcells.status.exitBeforeLaunch"))
+        }
+        return .action(title: launchTitle, enabled: unavailableReason(.liveLaunch) == nil, perform: launchGame)
+    }
+    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
+    var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
+
+    var backendActionUnavailableKey: String? {
+        if !backendStatus.backendAvailable { return "host.backend.error.unavailable" }
+        if !backendStatus.protocolCompatible { return "host.backend.error.protocolMismatch" }
+        if busy || launching || terminationTarget != nil { return "deadcells.status.backendBusy" }
+        return nil
+    }
+
+    /// Core answers from the command contract for the backend, target
+    /// ownership and an unknown outcome. The module adds its own request lane.
+    /// A control, its shortcut and its search result all read this.
+    func unavailableReason(_ command: DeadCellsCommand) -> TrainerTextToken? {
+        admission.issue(for: command, connected: connected)
+            ?? (busy ? TrainerTextToken(key: "deadcells.status.backendBusy") : nil)
+    }
+
+    /// A desired edit queues behind requests in flight, so only Core's answer
+    /// holds it back.
+    var desiredUnavailableReason: TrainerTextToken? {
+        if liveReady { return unavailableReason(.liveSet) }
+        return admission.issue(for: DeadCellsCommand.setDesired, connected: false)
+    }
+
+    var liveValueUnavailableReason: TrainerTextToken {
+        liveReady ? .init(key: "deadcells.status.notAvailableInRun") : connectionDetailText
+    }
+
+    /// Live controls reflect native readback. Before a run, the same rows
+    /// edit the player's stored desired settings without marking them active.
+    var infiniteHealthEnabled: Bool {
+        liveReady ? live?.flag("lifeLock") == true : pendingInfiniteHealth?.visible ?? infiniteHealth
+    }
+    var gameSpeedRange: ClosedRange<Double> { DeadCellsGameSpeed.range }
+    var gameSpeed: Double {
+        liveReady ? liveValue("gameSpeed") ?? DeadCellsGameSpeed.defaultValue
+            : pendingGameSpeed?.visible ?? acknowledgedGameSpeed
+    }
+
+    func gameSpeedText(_ value: Double) -> String {
+        let tenths = value * 10
+        if abs(tenths.rounded() - tenths) > 0.0001 {
+            return String(format: "%.2f", value)
+        }
+        return DeadCellsGameSpeed.text(value)
+    }
+
+    private func normalizedMultiplier(_ value: Double) -> Double {
+        (value * 100).rounded() / 100
+    }
+
+    init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
+        self.services = services
+        self.shortcuts = DeadCellsShortcutStore(defaults: defaults)
+        target = services.targetObservation
+        backendStatus = services.backendStatus
+        admission = services.backendStatus.admission
+        statusObserver = services.session.observeStatus { [weak self] _, current in
+            guard let self else { return }
+            self.backendStatus = current
+            if self.admission != current.admission { self.admission = current.admission }
+            if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
+        }
+        installShortcuts()
+    }
+
+    isolated deinit {
+        startupProbe?.cancel()
+        if let statusObserver { services.session.removeStatusObserver(statusObserver) }
+    }
+
+    func connectFromHost(reason: TrainerHostConnectReason) {
+        guard reason == .manual, detached, hostActionsEnabled, !admission.requiresTargetRestart,
+              let pid = live?.pid, unavailableReason(.liveState) == nil else { return }
+        connectionChange = .reconnect(pid: pid)
+        send(.liveState, operation: "host.connectGame", announceSuccess: false,
+             completion: { [weak self] _ in self?.connectionChange = nil })
+    }
+
+    func disconnectFromHost() {
+        guard liveReady, hostActionsEnabled, let pid = live?.pid, unavailableReason(.liveDisable) == nil else { return }
+        connectionChange = .detach(pid: pid)
+        clearWardrobeChoices()
+        send(.liveDisable, operation: "host.disconnectGame", announceSuccess: false,
+             completion: { [weak self] _ in self?.connectionChange = nil })
+    }
+
+    func backendDidStart() { refreshFromHost() }
+
+    func beginTerminationFromHost() {
+        terminationTarget = services.targetObservation
+        stopStartupProbe()
+    }
+
+    func prepareForTermination(completion: @escaping () -> Void) {
+        guard hasReadyOwnedRun, live?.hasActiveEffects == true,
+              services.targetObservation == (terminationTarget ?? target),
+              admission.issue(for: DeadCellsCommand.liveDisable, connected: true) == nil else {
+            completion()
+            return
+        }
+        // Core has drained admitted requests; send one reset to the same
+        // owned process and wait for its receipt. Never stop the game itself.
+        send(.liveDisable, operation: "host.disableAll", announceSuccess: false,
+             completion: { _ in completion() })
+    }
+
+    func refreshFromHost() {
+        guard hostActionsEnabled else { return }
+        let request: DeadCellsRequest = if !detached && live?.pid != nil {
+            admission.requiresTargetRestart ? .liveReadOnlyState : .liveState
+        } else {
+            .status
+        }
+        guard unavailableReason(request.command) == nil else { return }
+        send(request, operation: "host.refreshStatus", announceSuccess: false)
+    }
+
+    private func launchGame() {
+        guard hostActionsEnabled, !gameRunning, !admission.requiresTargetRestart,
+              unavailableReason(.liveLaunch) == nil else { return }
+        launching = true
+        runtimeIssue = nil
+        send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
+            guard let self else { return }
+            self.launching = false
+            if success, self.live?.phase == .waiting { self.startStartupProbe() }
+        })
+    }
+
+    func hostDidBecomeActive() {
+        if !detached, live?.pid != nil { refreshFromHost() }
+    }
+
+    private func startStartupProbe() {
+        stopStartupProbe()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        startupProbe = Task { @MainActor [weak self] in
+            while !Task.isCancelled && ContinuousClock.now < deadline {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
+                guard let self, self.live?.phase == .waiting, let pid = self.live?.pid,
+                      !self.admission.requiresTargetRestart else { break }
+                // A launch-owned executable need not have an NSWorkspace
+                // application record. Let Core's existing PID/path probe admit it.
+                if self.target.processIdentifier != pid { self.services.refreshTargetPresence() }
+                guard self.live?.pid == pid else { break }
+                if self.unavailableReason(.liveState) == nil {
+                    self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false)
+                }
+            }
+        }
+    }
+
+    private func stopStartupProbe() {
+        startupProbe?.cancel()
+        startupProbe = nil
+    }
+
+    // MARK: Observed gameplay
+
+    func liveValue(_ field: String) -> Double? {
+        liveReady ? live?.value(field) : nil
+    }
+
+    func liveValueUnavailableReason(_ field: String) -> TrainerTextToken? {
+        guard liveValue(field) != nil else { return liveValueUnavailableReason }
+        return unavailableReason(.liveSet)
+    }
+
+    func setLiveValue(_ field: String, value: Double) {
+        guard value.isFinite, !["brutalityTier", "tacticTier", "survivalTier"].contains(field),
+              liveValueUnavailableReason(field) == nil else { return }
+        if let integer = Int(exactly: value) {
+            setLive(field, value: integer, operation: "host.refreshStatus")
+        } else {
+            setLive(field, value: value, operation: "host.refreshStatus")
+        }
+    }
+
+    private func setLive(
+        _ field: String, value: Any, operation: String, announceSuccess: Bool = true,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard liveReady, unavailableReason(.liveSet) == nil else { completion?(false); return }
+        send(.liveSet(field: field, value: value), operation: operation, announceSuccess: announceSuccess,
+             completion: completion)
+    }
+
+    func performLiveEncounter(_ action: String, exitID: String? = nil) {
+        guard liveReady, unavailableReason(.liveEncounter) == nil,
+              let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
+        if action == "exit" {
+            guard let exitID, liveExits.contains(where: { $0.id == exitID }) else { return }
+        }
+        let title = action == "exit" ? DeadCellsCheats.teleportToExit.label.rawKey
+            : DeadCellsCheats.revealMap.label.rawKey
+        send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title)
+    }
+
+    func runActionUnavailableReason(_ id: String) -> TrainerTextToken? {
+        switch id {
+        case "refillFlasks":
+            guard liveValue("healings") != nil else { return liveValueUnavailableReason }
+            return unavailableReason(.liveRefillFlasks)
+        case "addScroll":
+            guard liveReady else { return liveValueUnavailableReason }
+            return unavailableReason(.liveAddScroll)
+        case "liftCurse": return liveValueUnavailableReason("curseCounter")
+        case "clearMalaise": return liveValueUnavailableReason("heroInfection")
+        case "freezeTimer": return freezeTimerUnavailableReason
+        case "refreshShop", "restockShop":
+            guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
+            return unavailableReason(id == "refreshShop" ? .liveRefreshShop : .liveRestockShop)
+        case "revealMap", "teleportToExit":
+            guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
+            if let issue = unavailableReason(.liveEncounter) { return issue }
+            if id == "teleportToExit", !liveExits.contains(where: { $0.id == selectedLiveExitID }) {
+                return .init(key: "deadcells.status.noExitSelected")
+            }
+            return nil
+        default: return .init(key: "deadcells.live.actionUnavailable")
+        }
+    }
+
+    func canPerformRunAction(_ id: String) -> Bool { runActionUnavailableReason(id) == nil }
+
+    func performRunShortcut(_ id: String) {
+        guard canPerformRunAction(id) else { return }
+        switch id {
+        case "refillFlasks":
+            guard let runID = live?.runId else { return }
+            send(.liveRefillFlasks(runID: runID), operation: DeadCellsCheats.refillFlasks.label.rawKey)
+        case "addScroll":
+            guard let runID = live?.runId else { return }
+            send(.liveAddScroll(runID: runID), operation: DeadCellsCheats.addScroll.label.rawKey)
+        case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsCheats.liftCurse.label.rawKey)
+        case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsCheats.clearMalaise.label.rawKey)
+        case "freezeTimer": toggleFreezeTimer()
+        case "revealMap": performLiveEncounter("reveal")
+        case "refreshShop":
+            guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
+            send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.refreshShop.label.rawKey)
+        case "restockShop":
+            guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
+            send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.restockShop.label.rawKey)
+        case "teleportToExit": performLiveEncounter("exit", exitID: selectedLiveExitID)
+        default: break
+        }
+    }
+
+    private func nativeToggleField(_ id: String) -> String {
+        switch id {
+        case "invincibility": "invincible"
+        case "infiniteFlasks": "unlimitedFlasks"
+        case "freezeTimer": "stopGameTime"
+        default: id
+        }
+    }
+
+    func liveToggleUnavailableReason(_ id: String) -> TrainerTextToken? {
+        if !liveReady { return desiredUnavailableReason }
+        return live?.flag(nativeToggleField(id)) != nil ? unavailableReason(.liveSet) : liveValueUnavailableReason
+    }
+
+    private func desiredToggle(_ field: String) -> Bool {
+        pendingToggles[field]?.visible ?? desiredToggles[field] ?? false
+    }
+
+    func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
+        let field = nativeToggleField(id)
+        let issue = liveToggleUnavailableReason(id)
+        let armed = liveReady ? live?.flag(field) == true : desiredToggle(field)
+        let itemIDs: [String] = switch id {
+        case "rapidFire": ["LongBow", "CloseCombatBow", "FrostBow", "MarkBow", "MagicBow", "AlchemicGun"]
+        case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"]
+        default: []
+        }
+        let equipped = itemIDs.isEmpty || liveEquipment.contains {
+            ($0.slot == "weapon1" || $0.slot == "weapon2") && itemIDs.contains($0.itemId)
+        }
+        return .init(enabled: armed, supported: true, connected: liveReady, active: liveReady && armed && equipped,
+                     dormant: liveReady && armed && !equipped, activationPending: false, canActivate: liveReady && issue == nil,
+                     canEditDesired: issue == nil, unavailableReason: issue)
+    }
+
+    func toggleLiveFeature(_ id: String) {
+        let field = nativeToggleField(id)
+        guard liveToggleUnavailableReason(id) == nil,
+              let function = DeadCellsCheats.catalog.definition(id: id), function.kind == .toggle else { return }
+        if liveReady, let state = live?.flag(field) {
+            setLive(field, value: !state, operation: function.label.rawKey)
+            return
+        }
+        let value = !desiredToggle(field)
+        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        var intents = pendingToggles[field] ?? .init(acknowledged: desiredToggles[field] ?? false)
+        intents.enqueue(entry)
+        pendingToggles[field] = intents
+        send(.setDesiredToggle(field: field, value: value), operation: function.label.rawKey, completion: { [weak self] _ in
+            guard let self, var current = self.pendingToggles[field], current.settle(entry.id) else { return }
+            self.pendingToggles[field] = current.pending.isEmpty ? nil : current
+        })
+    }
+
+    private var freezeTimerUnavailableReason: TrainerTextToken? { liveToggleUnavailableReason("freezeTimer") }
+    var freezeTimerPresentation: TrainerFeaturePresentation { liveTogglePresentation("freezeTimer") }
+    func toggleFreezeTimer() { toggleLiveFeature("freezeTimer") }
+
+    // MARK: Desired settings
+
+    func setInfiniteHealth(_ value: Bool) {
+        if liveReady {
+            setLive("lifeLock", value: value, operation: value ? "host.feature.enable" : "host.feature.disable")
+            return
+        }
+        // Queue first: a request refused before it is sent settles here too.
+        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        var intents = pendingInfiniteHealth ?? .init(acknowledged: infiniteHealth)
+        intents.enqueue(entry)
+        pendingInfiniteHealth = intents
+        send(
+            .setInfiniteHealth(value),
+            operation: value ? "host.feature.enable" : "host.feature.disable",
+            completion: { [weak self] _ in
+                // The reply has been applied; only this request's entry retires.
+                guard let self, var intents = self.pendingInfiniteHealth, intents.settle(entry.id) else { return }
+                self.pendingInfiniteHealth = intents.pending.isEmpty ? nil : intents
+            }
+        )
+    }
+
+    @discardableResult
+    func setGameSpeed(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) -> Bool {
+        guard desiredUnavailableReason == nil, gameSpeedRange.contains(rawValue) else { return false }
+        let value = normalizedMultiplier(rawValue)
+        guard abs(gameSpeed - value) >= 0.0001 else { return false }
+        if liveReady {
+            setLive("gameSpeed", value: value, operation: "deadcells.status.updatingGameSpeed",
+                    announceSuccess: false, completion: completion)
+            return true
+        }
+        let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
+        var intents = pendingGameSpeed ?? .init(acknowledged: acknowledgedGameSpeed)
+        intents.enqueue(entry)
+        pendingGameSpeed = intents
+        send(
+            .setGameSpeed(value),
+            operation: "deadcells.status.updatingGameSpeed",
+            announceSuccess: false,
+            completion: { [weak self] success in
+                if let self, var intents = self.pendingGameSpeed, intents.settle(entry.id) {
+                    self.pendingGameSpeed = intents.pending.isEmpty ? nil : intents
+                }
+                completion?(success)
+            }
+        )
+        return true
+    }
+
+    func localMultiplier(_ field: DeadCellsLocalMultiplier) -> Double {
+        liveReady ? liveValue(field.rawValue) ?? 1.0 : pendingMultipliers[field]?.visible ?? desiredMultipliers[field] ?? 1.0
+    }
+
+    func localMultiplierUnavailableReason(_ field: DeadCellsLocalMultiplier) -> TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason(field.rawValue) : desiredUnavailableReason
+    }
+
+    func setLocalMultiplier(_ field: DeadCellsLocalMultiplier, _ rawValue: Double) {
+        guard DeadCellsLocalMultiplier.range.contains(rawValue), localMultiplierUnavailableReason(field) == nil else {
+            return
+        }
+        let value = normalizedMultiplier(rawValue)
+        guard value != localMultiplier(field) else { return }
+        let operation = "deadcells.feature.\(field.rawValue)"
+        if liveReady {
+            setLive(field.rawValue, value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
+        var intents = pendingMultipliers[field] ?? .init(acknowledged: desiredMultipliers[field] ?? 1.0)
+        intents.enqueue(entry)
+        pendingMultipliers[field] = intents
+        send(.setLocalMultiplier(field, value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingMultipliers[field], current.settle(entry.id) else { return }
+            self.pendingMultipliers[field] = current.pending.isEmpty ? nil : current
+        })
+    }
+
+    var cellsMultiplier: Int {
+        liveReady ? (liveValue("cellsMultiplier").flatMap(Int.init(exactly:)) ?? 1)
+            : pendingCellsMultiplier?.visible ?? desiredCellsMultiplier
+    }
+
+    var cellsMultiplierRange: ClosedRange<Int> { 1 ... 20 }
+
+    var cellsMultiplierUnavailableReason: TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason("cellsMultiplier") : desiredUnavailableReason
+    }
+
+    func setCellsMultiplier(_ value: Int) {
+        guard cellsMultiplierRange.contains(value), value != cellsMultiplier, cellsMultiplierUnavailableReason == nil else {
+            return
+        }
+        let operation = "deadcells.field.cellsMultiplier"
+        if liveReady {
+            setLive("cellsMultiplier", value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let entry = TrainerDesiredIntents<Int>.Entry(id: UUID(), value: value)
+        var intents = pendingCellsMultiplier ?? .init(acknowledged: desiredCellsMultiplier)
+        intents.enqueue(entry)
+        pendingCellsMultiplier = intents
+        send(.setCellsMultiplier(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingCellsMultiplier, current.settle(entry.id) else { return }
+            self.pendingCellsMultiplier = current.pending.isEmpty ? nil : current
+        })
+    }
+
+    var blueprintDropChance: Int {
+        liveReady ? (liveValue("blueprintDropChance").flatMap(Int.init(exactly:)) ?? -1)
+            : pendingBlueprintDropChance?.visible ?? desiredBlueprintDropChance
+    }
+
+    func setBlueprintDropChance(_ value: Int) {
+        guard (-1...100).contains(value), value != blueprintDropChance, desiredUnavailableReason == nil else { return }
+        let operation = "deadcells.field.blueprintDropChance"
+        if liveReady {
+            setLive("blueprintDropChance", value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let entry = TrainerDesiredIntents<Int>.Entry(id: UUID(), value: value)
+        var intents = pendingBlueprintDropChance ?? .init(acknowledged: desiredBlueprintDropChance)
+        intents.enqueue(entry)
+        pendingBlueprintDropChance = intents
+        send(.setBlueprintDropChance(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            guard let self, var current = self.pendingBlueprintDropChance, current.settle(entry.id) else { return }
+            self.pendingBlueprintDropChance = current.pending.isEmpty ? nil : current
+        })
+    }
+
+    /// Validates a finished Game Speed field edit once; no keystroke commits.
+    func gameSpeedCompletion(
+        _ completion: TrainerTextField.Completion,
+        localization: TrainerLocalizationStore
+    ) -> String {
+        guard completion.changed else { return completion.text }
+        let current = gameSpeedText(gameSpeed)
+        if let reason = desiredUnavailableReason {
+            return completion.rejected(message: localization.string(reason), restoring: current)
+        }
+        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(raw), gameSpeedRange.contains(value) else {
+            let message = liveReady ? "deadcells.error.liveGameSpeedRange" : "deadcells.error.gameSpeedRange"
+            return completion.rejected(message: localization.string(message), restoring: current)
+        }
+        setGameSpeed(value)
+        return gameSpeedText(gameSpeed)
+    }
+
+    func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
+        if cheat.kind == .toggle && cheat.id != DeadCellsCheats.infiniteHealth.id {
+            return liveTogglePresentation(cheat.id)
+        }
+        let supported = cheat.id == DeadCellsCheats.infiniteHealth.id
+        let unavailableReason = desiredUnavailableReason
+        return TrainerFeaturePresentation(
+            enabled: supported && infiniteHealthEnabled,
+            supported: supported,
+            connected: connected,
+            active: supported && liveReady && live?.flag("lifeLock") == true,
+            dormant: false,
+            activationPending: supported && !liveReady && pendingInfiniteHealth != nil,
+            canActivate: connected,
+            canEditDesired: unavailableReason == nil,
+            unavailableReason: unavailableReason
+        )
+    }
+
+    func toggle(_ cheat: TrainerCheatDefinition) {
+        guard cheat.kind == .toggle else { return }
+        if cheat.id == DeadCellsCheats.infiniteHealth.id {
+            setInfiniteHealth(!infiniteHealthEnabled)
+        } else {
+            toggleLiveFeature(cheat.id)
+        }
+    }
+
+    func disableAll() {
+        let request: DeadCellsRequest = liveReady ? .liveResetAll : .disableAll
+        guard unavailableReason(request.command) == nil else { return }
+        send(request, operation: "host.disableAll")
+    }
+
+    func makeSettingsEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
+        TrainerSaveEditorModel.makeWindow(
+            session: backendSession, snapshotID: snapshotID, titleKey: "deadcells.saveEditor.title"
+        )
+    }
+
+    // MARK: Profiles and diagnostics
+
+    func listProfiles() {
+        send(.listProfiles, operation: "deadcells.manage.profiles", announceSuccess: false)
+    }
+
+    func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
+        send(
+            .saveProfile(name: name, shortcuts: shortcuts.payload()),
+            operation: "deadcells.profile.saveCurrent",
+            completion: completion
+        )
+    }
+
+    func loadProfile(_ name: String) {
+        guard unavailableReason(.loadProfile) == nil else { return }
+        profileShortcutWarning = nil
+        send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
+            guard success, let self else { return }
+            self.editGeneration &+= 1
+            if self.liveReady { self.refreshFromHost() }
+        })
+    }
+
+    func deleteProfile(_ name: String) {
+        send(.deleteProfile(name: name), operation: "host.delete")
+    }
+
+    func clearProfileShortcutWarning() {
+        profileShortcutWarning = nil
+    }
+
+    func runDiagnostics() {
+        send(.diagnostics, operation: "deadcells.manage.diagnostics", announceSuccess: false)
+    }
+
+    func openDiagnostics() {
+        guard hostActionsEnabled else { return }
+        diagnosticsPresented = true
+        runDiagnostics()
+    }
+
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
+        send(
+            .diagnostics,
+            operation: "deadcells.diagnostics.export",
+            announceSuccess: false,
+            reply: { [weak self] reply in
+                self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+                                                     saveHandler: saveHandler)
+            }
+        )
+    }
+
+    // MARK: Shortcuts
+
+    func shortcutText(_ action: DeadCellsShortcutAction) -> String {
+        shortcuts.chord(action).displayText
+    }
+
+    func runShortcutText(_ id: String) -> String? {
+        DeadCellsShortcutAction(rawValue: id).map { shortcutText($0) }
+    }
+
+    @discardableResult
+    func setShortcut(_ action: DeadCellsShortcutAction, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
+        switch shortcuts.set(action, chord: chord) {
+        case .applied:
+            installShortcuts()
+            return .applied
+        case .conflict(let conflict):
+            return .conflict(actionID: conflict.rawValue)
+        case .storageUnavailable:
+            return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
+        }
+    }
+
+    func resetShortcuts() {
+        guard shortcuts.reset() else { return }
+        installShortcuts()
+    }
+
+    var shortcutEditingUnavailableKey: String? {
+        shortcuts.canEdit ? nil : "host.hotkeys.layoutUnavailable"
+    }
+
+    private func installShortcuts() {
+        hotkeys.register(
+            DeadCellsShortcutStore.orderedActions.map {
+                HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0))
+            }
+        )
+    }
+
+    private func performShortcut(_ rawValue: String) {
+        guard !shortcutSettingsPresented, let action = DeadCellsShortcutAction(rawValue: rawValue) else {
+            return
+        }
+        switch action {
+        case .infiniteHealth:
+            guard desiredUnavailableReason == nil else { return }
+            setInfiniteHealth(!infiniteHealthEnabled)
+        case .decreaseGameSpeed, .increaseGameSpeed:
+            let delta = action == .decreaseGameSpeed ? -DeadCellsGameSpeed.step : DeadCellsGameSpeed.step
+            let range = gameSpeedRange
+            setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
+        case .disableAll:
+            disableAll()
+        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freeMovement, .noSkillCooldowns, .noKnockback,
+             .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
+            toggleLiveFeature(action.rawValue)
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
+             .teleportToExit, .restockShop:
+            performRunShortcut(action.rawValue)
+        }
+    }
+
+    // MARK: Backend replies
+
+    func send(
+        _ request: DeadCellsRequest,
+        operation: String,
+        announceSuccess: Bool = true,
+        reply: ((BackendReply) -> Void)? = nil,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        switch request {
+        case .liveWearOutfit, .liveWearHead: clearWardrobeChoices()
+        default: break
+        }
+        backendSession.send(
+            request.command,
+            connected: connected,
+            params: request.params,
+            operation: operation,
+            announceSuccess: announceSuccess,
+            reply: reply,
+            completion: completion
+        )
+    }
+
+    /// A retired target's reply only contributes process-independent metadata.
+    func applyStaleBackendPayload(_ payload: [String: Any]) {
+        applyProfileMetadata(payload)
+    }
+
+    private func applyProfileMetadata(_ payload: [String: Any]) {
+        if let rows = payload["profiles"],
+           let data = try? JSONSerialization.data(withJSONObject: rows),
+           let decoded = try? JSONDecoder().decode([TrainerProfileEntry].self, from: data)
+        {
+            profiles = decoded
+        }
+        if let profileShortcuts = payload["shortcuts"] as? [String: Any] {
+            switch shortcuts.applyProfile(profileShortcuts) {
+            case .applied:
+                profileShortcutWarning = nil
+                installShortcuts()
+            case .unsupportedLayoutVersion(let version):
+                profileShortcutWarning = TrainerTextToken(
+                    key: "deadcells.error.profileShortcutLayoutUnsupported",
+                    arguments: [String(version)]
+                )
+            case .invalidLayoutVersion:
+                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
+            case .storageUnavailable:
+                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
+            }
+        }
+    }
+
+    func applyBackendPayload(_ payload: [String: Any]) {
+        applyProfileMetadata(payload)
+        if let observation = payload["live"] {
+            installLiveObservation(observation)
+        }
+        if let report = payload["diagnostics"] as? [String: Any],
+           let checks = report["checks"] as? [[String: Any]]
+        {
+            diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+        }
+        if let desired = payload["desired"] as? [String: Any] {
+            if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
+                desiredBlueprintDropChance = chance
+            }
+            for field in DeadCellsLocalMultiplier.allCases {
+                if let value = (desired[field.rawValue] as? NSNumber)?.doubleValue, value != desiredMultipliers[field] {
+                    desiredMultipliers[field] = value
+                }
+            }
+            if let cells = desired["cellsMultiplier"] as? Int, cells != desiredCellsMultiplier {
+                desiredCellsMultiplier = cells
+            }
+            let toggles = desired.compactMapValues { $0 as? Bool }
+            if desiredToggles != toggles { desiredToggles = toggles }
+            if let value = desired[DeadCellsCheats.infiniteHealth.id] as? Bool, value != infiniteHealth {
+                infiniteHealth = value
+            }
+            if let value = (desired[DeadCellsCheats.gameSpeed.id] as? NSNumber)?.doubleValue,
+               value != acknowledgedGameSpeed
+            {
+                acknowledgedGameSpeed = value
+            }
+        }
+    }
+
+    private func installLiveObservation(_ raw: Any) {
+        do {
+            let data = try JSONSerialization.data(withJSONObject: raw, options: [.fragmentsAllowed])
+            var observation = try JSONDecoder().decode(DeadCellsLiveObservation.self, from: data)
+            if let monitoredPID = target.processIdentifier, let observedPID = observation.pid,
+               monitoredPID != observedPID { return }
+            if observation.phase == .stale {
+                guard let live, live.phase == .ready, observation.pid == live.pid,
+                      observation.runId == live.runId else { return }
+                clearWardrobeChoices()
+                runtimeIssue = .init(key: "deadcells.live.observationDelayed")
+                return
+            }
+            runtimeIssue = nil
+            if observation.phase == .stopped {
+                clearLiveObservation()
+                return
+            }
+            if observation.phase == .ready, target.isRunning {
+                switch connectionChange {
+                case .detach(let pid) where pid == observation.pid:
+                    if observation.effectsCleared {
+                        if !detached { editGeneration &+= 1 }
+                        detached = true
+                        selectedLiveExitID = nil
+                    } else {
+                        runtimeIssue = .init(key: "deadcells.live.actionUnavailable")
+                    }
+                case .reconnect(let pid) where pid == observation.pid:
+                    if detached { editGeneration &+= 1 }
+                    detached = false
+                default: break
+                }
+            }
+            if observation.phase != .waiting { stopStartupProbe() }
+            if live?.pid != observation.pid || live?.runId != observation.runId {
+                editGeneration &+= 1
+            }
+            if live?.pid != observation.pid || live?.runId != observation.runId
+                || live?.encounter?.sceneId != observation.encounter?.sceneId
+                || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
+                selectedLiveExitID = nil
+            }
+            if !detached, let live { observation.retainAffixChoices(from: live) }
+            if detached || !wardrobeOwnershipConfirmed {
+                observation.clearWardrobeChoices()
+            } else if let live {
+                observation.retainWardrobeChoices(from: live)
+            }
+            if detached || live?.pid != observation.pid || live?.runId != observation.runId || observation.phase != .ready {
+                selectedMutationToAdd = nil
+                selectedMutationToRemove = nil
+            }
+            if live != observation { live = observation }
+        } catch {
+            clearLiveObservation()
+            runtimeIssue = .init(key: "host.backend.error.protocolError")
+        }
+    }
+
+    private var wardrobeOwnershipConfirmed: Bool {
+        admission.backendAvailable && admission.protocolCompatible
+            && admission.targetOwnershipIssue == nil && !admission.requiresTargetRestart
+    }
+
+    private func clearWardrobeChoices() {
+        guard var current = live, current.outfitSelection != nil || current.headSelection != nil else { return }
+        current.clearWardrobeChoices()
+        live = current
+    }
+
+    private func clearLiveObservation() {
+        stopStartupProbe()
+        if live != nil { editGeneration &+= 1 }
+        live = nil
+        selectedMutationToAdd = nil
+        selectedMutationToRemove = nil
+        detached = false
+        connectionChange = nil
+        selectedLiveExitID = nil
+        runtimeIssue = nil
+    }
+
+    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        target = observation
+        diagnostics = []
+        if !observation.isRunning || (observation.processIdentifier != nil && live?.pid != observation.processIdentifier) {
+            clearLiveObservation()
+        }
+    }
+
+    func backendWillRestart() { clearLiveObservation() }
+
+    func backendDidStop() {
+        launching = false
+        clearLiveObservation()
+        diagnostics = []
+        // The stopped backend's desired settings and queued requests are gone.
+        infiniteHealth = false
+        acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
+        pendingInfiniteHealth = nil
+        pendingGameSpeed = nil
+        pendingMultipliers = [:]
+        desiredMultipliers = [:]
+        pendingCellsMultiplier = nil
+        desiredCellsMultiplier = 1
+        pendingBlueprintDropChance = nil
+        desiredBlueprintDropChance = -1
+        pendingToggles = [:]
+        desiredToggles = [:]
+    }
+}
