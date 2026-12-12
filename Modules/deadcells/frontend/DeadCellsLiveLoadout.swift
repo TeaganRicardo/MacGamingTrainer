@@ -29,6 +29,7 @@ struct DeadCellsLiveEquipment: Decodable, Equatable {
     let quality: Int
     let legendary: Bool
     let canMakeLegendary: Bool
+    let ranged: Bool
     let affixes: [DeadCellsLiveChoice]
     let inactiveAffixes: [DeadCellsLiveChoice]
 }

@@ -118,6 +118,7 @@ def read_live_catalog(path: Path) -> dict:
             "exits": tuple(link["level"] for link in row.get("nextLevels", ())),
         }
     items, mutations, equipment, legendary_candidates = {}, {}, {}, set()
+    ranged_weapons = set()
     for row in rows.get("item", ()):
         identifier, label = row.get("id"), row.get("name")
         if not isinstance(identifier, str) or not isinstance(label, str) or not label:
@@ -125,6 +126,8 @@ def read_live_catalog(path: Path) -> dict:
         items[identifier] = _choice(identifier, label, names)
         group = row.get("group")
         tags = {tag.get("tag") for tag in row.get("tags", ())}
+        if group == 5 and "Ranged" in tags:
+            ranged_weapons.add(identifier)
         if (
             group in range(7)
             and row.get("droppable") is True
@@ -165,6 +168,7 @@ def read_live_catalog(path: Path) -> dict:
         "equipment": equipment,
         "heads": heads,
         "legendaryCandidates": legendary_candidates,
+        "rangedWeapons": ranged_weapons,
     }
 
 

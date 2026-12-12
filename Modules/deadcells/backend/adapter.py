@@ -474,6 +474,7 @@ class DeadCellsAdapter(GameAdapter):
             'quality': item['affixes'].count('QualityUp'),
             'legendary': 'Legendary' in item['affixes'],
             'canMakeLegendary': self._legendary_candidate(item),
+            'ranged': item['itemId'] in self._live_catalog.get('rangedWeapons', ()),
             'affixes': self._affix_choices(item['affixes']),
             'inactiveAffixes': self._affix_choices(item['inactiveAffixes']),
         }

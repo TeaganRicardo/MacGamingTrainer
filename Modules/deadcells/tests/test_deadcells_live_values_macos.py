@@ -418,11 +418,23 @@ for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
 }
 func gear(_ id: String, name: String, token: Int, quality: Int) -> [String: Any] {
     ["itemId": id, "title": name, "names": ["en": name], "token": token, "slot": "weapon1",
-     "level": 7, "quality": quality, "legendary": false, "canMakeLegendary": true,
+     "level": 7, "quality": quality, "legendary": false, "canMakeLegendary": true, "ranged": false,
      "affixes": [], "inactiveAffixes": []]
 }
 let initialGear = gear("QuickSword", name: "Balanced Blade", token: 17, quality: 1)
 let nextGear = gear("AssaultShield", name: "Assault Shield", token: 18, quality: 2)
+var rapidGear = gear("SonicCrossbow", name: "Sonic Carbine", token: 19, quality: 1)
+rapidGear["ranged"] = true
+for (slot, active) in [("weapon1", true), ("weapon2", true), ("backpack", false)] {
+    rapidGear["slot"] = slot
+    let rangedState = wardrobeBase.merging([
+        "equipment": [rapidGear], "rows": [["id": "rapidFire", "value": true]]
+    ]) { _, value in value }
+    model.applyBackendPayload(["live": rangedState])
+    let presentation = model.liveTogglePresentation("rapidFire")
+    check(presentation.active == active && presentation.dormant != active,
+          "Rapid Fire ignored the ranged tag or slot")
+}
 let replacementState = wardrobeBase.merging([
     "equipment": [initialGear],
     "replacementChoices": [["id": "AssaultShield", "title": "Assault Shield", "category": "weapon"]]

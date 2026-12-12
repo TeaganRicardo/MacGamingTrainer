@@ -430,13 +430,10 @@ final class DeadCellsModel: TrainerHostModel {
         let field = nativeToggleField(id)
         let issue = liveToggleUnavailableReason(id)
         let observed = liveReady && live?.flag(field) == true
-        let itemIDs: [String] = switch id {
-        case "rapidFire": ["LongBow", "CloseCombatBow", "FrostBow", "MarkBow", "MagicBow", "AlchemicGun"]
-        case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"]
-        default: []
-        }
-        let equipped = itemIDs.isEmpty || liveEquipment.contains {
-            ($0.slot == "weapon1" || $0.slot == "weapon2") && itemIDs.contains($0.itemId)
+        let equipped = id != "rapidFire" && id != "infiniteAmmo" || liveEquipment.contains { item in
+            guard item.slot == "weapon1" || item.slot == "weapon2" else { return false }
+            if id == "rapidFire" { return item.ranged }
+            return ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"].contains(item.itemId)
         }
         return .init(
             acknowledged: liveReady ? observed : desiredToggles[field] ?? false,

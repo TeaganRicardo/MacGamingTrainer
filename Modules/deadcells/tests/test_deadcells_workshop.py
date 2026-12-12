@@ -12,10 +12,22 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.workshop.archive import Pak, WorkshopError, workshop_pak  # noqa: E402
 from games.deadcells.workshop import catalog, export  # noqa: E402
-from games.deadcells.workshop.live_catalog import discoverable_blueprint_ids  # noqa: E402
+from games.deadcells.workshop.live_catalog import discoverable_blueprint_ids, read_live_catalog  # noqa: E402
 
 
 class DeadCellsWorkshopTests(unittest.TestCase):
+    def test_ranged_equipment_excludes_skill_and_reload_actions(self):
+        rows = [
+            {"id": "SonicCrossbow", "group": 5, "name": "Carbine", "tags": [{"tag": "Ranged"}]},
+            {"id": "CrossBowOffHand", "group": 5, "name": "Reload"},
+            {"id": "FireTurret", "group": 3, "name": "Turret", "tags": [{"tag": "Ranged"}]},
+        ]
+        data = {"sheets": [{"name": "item", "lines": rows}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "res.pak"
+            archive.write_bytes(workshop_pak("data.cdb", json.dumps(data).encode()))
+            assert read_live_catalog(archive)["rangedWeapons"] == {"SonicCrossbow"}
+
     def test_export_selects_gameplay_fields_and_never_writes_the_source(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

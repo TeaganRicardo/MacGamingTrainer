@@ -21,7 +21,7 @@ from blueprint_drop import install_blueprint_drop
 from equipment_drop import install_equipment_drop
 from food_drop import install_food_drop
 from extra_gem_drop import install_extra_gem_drop
-from bow_recovery import install_bow_recovery
+from rapid_fire import install_rapid_fire
 from enemy_cell_drops import install_enemy_cell_drops
 from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_guards
 from equipment_legendary import emit_legendary_conversion
@@ -88,7 +88,7 @@ class LiveUpdate:
         self.one_hit_kills = self.new_global(7)
         self.unlimited_flasks = self.new_global(7)
         self.invisible = self.new_global(7)
-        self.bow_recovery = self.new_global(7)
+        self.rapid_fire = self.new_global(7)
         self.infinite_ammo = self.new_global(7)
         self.free_cell_investments = self.new_global(7)
         self.collector_completion = self.new_global(self.types["tool.ItemProgress"])
@@ -98,7 +98,7 @@ class LiveUpdate:
         self.feature_flags = {
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
-            "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
+            "invisible": self.invisible, "rapidFire": self.rapid_fire, "infiniteCells": self.free_cell_investments,
             "infiniteAmmo": self.infinite_ammo, "infiniteGold": self.free_shop_purchases,
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
@@ -1663,7 +1663,7 @@ def recipe(source: bytes) -> list[list]:
     function_indices.append(install_weapon_hit_damage(
         code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
     ))
-    function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
+    function_indices.extend(install_rapid_fire(code, update.encode, update.rapid_fire))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))
     chances = update.drop_chances
     function_indices.extend(install_blueprint_drop(code, update.encode, chances["blueprintDropChance"], tIndex))
