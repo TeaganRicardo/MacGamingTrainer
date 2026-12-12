@@ -50,6 +50,8 @@ package final class TrainerModuleServices: ObservableObject {
     package let logSink: TrainerLogSink
     package let feedback: TrainerFeedbackCenter
     package let diagnostics: TrainerDiagnosticsService
+    /// Take one observation through the Host's process monitor on demand.
+    package let refreshTargetPresence: @MainActor () -> Void
     @Published package internal(set) var targetObservation: TrainerTargetObservation
     @Published package private(set) var backendStatus: TrainerBackendStatus
     package let backendStatusTransitions = PassthroughSubject<
@@ -60,7 +62,8 @@ package final class TrainerModuleServices: ObservableObject {
     init(descriptor: GameModuleDescriptor, session: TrainerBackendSession,
          logSink: TrainerLogSink, targetObservation: TrainerTargetObservation,
          feedback: TrainerFeedbackCenter? = nil,
-         diagnostics: TrainerDiagnosticsService? = nil) {
+         diagnostics: TrainerDiagnosticsService? = nil,
+         refreshTargetPresence: @escaping @MainActor () -> Void = {}) {
         let resolvedFeedback = feedback ?? TrainerFeedbackCenter(initialStatus: session.currentStatus)
         let resolvedDiagnostics = diagnostics ?? TrainerDiagnosticsService(
             descriptor: descriptor, session: session, logSink: logSink, feedback: resolvedFeedback
@@ -70,6 +73,7 @@ package final class TrainerModuleServices: ObservableObject {
         self.logSink = logSink
         self.feedback = resolvedFeedback
         self.diagnostics = resolvedDiagnostics
+        self.refreshTargetPresence = refreshTargetPresence
         self.targetObservation = targetObservation
         self._backendStatus = Published(initialValue: session.currentStatus)
         self.statusObserver = session.observeStatus { [weak self] previous, current in

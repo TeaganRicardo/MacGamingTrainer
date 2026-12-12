@@ -130,7 +130,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         services = TrainerModuleServices(
             descriptor: descriptor, session: session,
             logSink: logSink ?? TrainerLogSink(gameID: descriptor.id),
-            targetObservation: monitor.targetObservation
+            targetObservation: monitor.targetObservation,
+            refreshTargetPresence: monitor.refresh
         )
         model = (makeModel ?? Module.makeModel)(services)
         services.feedback.setIssueProvider(observing: model) { [weak model, weak session] in

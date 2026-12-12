@@ -1,6 +1,6 @@
 # Working on MacGamingTrainer
 
-MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II and Hades). Each game gets live cheats and a Save Editor. This is the only development guide. Each game keeps its own research, coverage data, incident records and supported-build evidence in its module's `evidence/` folder; `docs/` holds only shared platform documentation.
+MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II, Hades and Dead Cells). Each game gets live cheats and a Save Editor. This is the only development guide. Each game keeps its own research, coverage data, incident records and supported-build evidence in its module's `evidence/` folder; `docs/` holds only shared platform documentation.
 
 ## Where things live
 

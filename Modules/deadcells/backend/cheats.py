@@ -1,0 +1,75 @@
+"""Standard controls. Native preference names stay stable across saved profiles."""
+
+from core.cheats import CheatBackendAction, CheatCatalog, CheatDefinition, CheatLabel
+
+from .command_contract import COMMAND_SPECS
+
+
+def _toggle(key: str, zh: str, en: str, feature: str | None = None) -> CheatDefinition:
+    return CheatDefinition(
+        key,
+        'toggle',
+        CheatLabel(zh, en),
+        CheatBackendAction('set_desired', {'feature': feature or key}, 'value'),
+        shortcut_id=key,
+        default_value=False,
+    )
+
+
+def _value(key: str, zh: str, en: str, default: float) -> CheatDefinition:
+    return CheatDefinition(
+        key,
+        'value',
+        CheatLabel(zh, en),
+        CheatBackendAction('set_desired', {'feature': key}, 'value'),
+        default_value=default,
+    )
+
+
+def _action(key: str, zh: str, en: str, command: str, *, shortcut: bool = True, **params: object) -> CheatDefinition:
+    return CheatDefinition(
+        key,
+        'one_shot',
+        CheatLabel(zh, en),
+        CheatBackendAction(command, params),
+        shortcut_id=key if shortcut else None,
+    )
+
+
+DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
+    (
+        _toggle('invincibility', '无敌模式', 'Invincibility', 'invincible'),
+        _toggle('infiniteHealth', '无限生命', 'Infinite Health'),
+        _toggle('noSkillCooldowns', '技能无冷却', 'No Skill Cooldowns'),
+        _toggle('infiniteAmmo', '无限弹药', 'Infinite Ammo'),
+        _toggle('rapidFire', '快速射击', 'Rapid Fire'),
+        _toggle('invisible', '隐身', 'Invisible'),
+        _toggle('infiniteGold', '无限金币', 'Infinite Gold'),
+        _toggle('infiniteCells', '无限细胞', 'Infinite Cells'),
+        _toggle('noMalaise', '免疫疫病', 'No Malaise'),
+        _toggle('freezeTimer', '冻结计时', 'Freeze Timer', 'stopGameTime'),
+        _toggle('infiniteFlasks', '无限生命药瓶', 'Infinite Health Flask', 'unlimitedFlasks'),
+        _toggle('unlimitedJumps', '无限跳跃', 'Unlimited Jumps'),
+        _toggle('oneHitKills', '一击必杀', 'One-Hit Kills'),
+        _toggle('noKnockback', '无击退', 'No Knockback'),
+        _toggle('freeMovement', '自由移动', 'Free Movement'),
+        _value('blueprintDropChance', '蓝图掉落率', 'Blueprint Drop Chance', -1),
+        _value('damageMultiplier', '武器命中伤害', 'Weapon Hit Damage', 1.0),
+        _value('cellsMultiplier', '敌人掉落细胞倍率', 'Enemy Cell Drops', 1),
+        _value('movementSpeed', '移动速度', 'Movement Speed', 1.0),
+        _value('gameSpeed', '游戏速度', 'Game Speed', 1.0),
+        _action('refillFlasks', '补满生命药瓶', 'Refill Health Flask', 'live_refill_flasks'),
+        _action('liftCurse', '解除诅咒', 'Lift Curse', 'live_set', field='curseCounter', value=0),
+        _action('clearMalaise', '清除疫病', 'Clear Malaise', 'live_set', field='heroInfection', value=0),
+        _action('addScroll', '威力卷轴', 'Scroll of Power', 'live_add_scroll'),
+        _action('revealMap', '显示全地图', 'Reveal the Map', 'live_encounter', action='reveal'),
+        _action('refreshShop', '刷新商店', 'Refresh the Shop', 'live_refresh_shop'),
+        _action('teleportToExit', '传送出口', 'Teleport to Exit', 'live_encounter', action='exit'),
+        _action('restockShop', '商店补货', 'Restock the Shop', 'live_restock_shop'),
+        _action('resetMutations', '重置变异', 'Reset Mutations', 'live_reset_mutations', shortcut=False),
+        _action('makeLegendary', '变为传奇', 'Make Legendary', 'live_make_legendary', shortcut=False),
+        _action('reforge', '重铸额外特性', 'Reforge Modifiers', 'live_reforge', shortcut=False),
+        _action('collectorProgress', '收藏家蓝图', 'Collector Blueprint', 'live_complete_collector', shortcut=False),
+    )
+)
+DEAD_CELLS_CHEAT_CATALOG.validate_commands(COMMAND_SPECS)

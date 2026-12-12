@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "deadcells",
+  "displayName": "Dead Cells",
+  "protocolVersion": 1,
+  "backend": {
+    "sourceDirectory": "backend",
+    "adapter": "games.deadcells.adapter:DeadCellsAdapter"
+  },
+  "commandContract": {
+    "metadata": "games.deadcells.command_contract:command_metadata",
+    "enumName": "DeadCellsCommand",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "frontend": {
+    "sourceDirectory": "frontend",
+    "swiftModule": "DeadCells",
+    "moduleType": "DeadCellsGameModule",
+    "minimumMacOS": "26.0"
+  },
+  "steamAppId": "588650",
+  "buildRequirements": {
+    "lldbPython": false,
+    "debuggerEntitlement": false
+  },
+  "targetApplication": {
+    "processName": "deadcells",
+    "bundleIdentifier": "",
+    "executablePathSuffix": "Dead Cells/deadcells"
+  },
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "local",
+        "path": "~/Library/Application Support/Steam/steamapps/common/Dead Cells/save",
+        "include": [
+          "user_*.dat",
+          "customGameData_*.json",
+          "dc_options.json"
+        ]
+      },
+      {
+        "id": "steam",
+        "path": "~/Library/Application Support/Steam/userdata",
+        "include": [
+          "*/588650/remote/user_*.dat",
+          "*/588650/remote/customGameData_*.json",
+          "*/588650/remote/dc_options.json"
+        ]
+      }
+    ],
+    "provider": "games.deadcells.save_provider:DeadCellsSaveProvider",
+    "hotBackup": true,
+    "restorePolicy": "hotPreferred",
+    "stagedRestore": true
+  },
+  "appResources": [
+    {
+      "source": "frontend/Presentation/Localization/deadcells.zh-CN.json",
+      "destination": "deadcells.zh-CN.json"
+    },
+    {
+      "source": "frontend/Presentation/Localization/deadcells.en.json",
+      "destination": "deadcells.en.json"
+    },
+    {
+      "source": "frontend/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
+    }
+  ],
+  "supportedBuild": {
+    "architecture": "x86_64",
+    "contentBuildInfo": "20260616",
+    "steamBuildID": "23762174",
+    "uuid": "69A2D36C-E89D-3670-865A-5BF8FB158DA9",
+    "originalExecutableSHA256": "438709fd5f8614507d0b6f9f6512b990e0c0f182ece280491fa04fe331448de3",
+    "referenceDirectory": "evidence/20260616-23762174"
+  }
+}

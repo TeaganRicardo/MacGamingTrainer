@@ -1,0 +1,21 @@
+{
+  "Achievement_ID": [[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[]],
+  "CollisionMode": [[],[],[],[],[],[],[],[]],
+  "Direction": [[],[],[],[]],
+  "LinkType": [[],[],[],[],[],[],[],[]],
+  "LootType": [[{"type":"Int"}],[{"type":"Int"}],[],[],[{"type":"String"}],[{"type":"Serializable","name":"tool.InventItem"}],[{"type":"Serializable","name":"tool.InventItem"},{"type":"String"}],[],[{"type":"Float"}],[{"type":"Int"}],[{"type":"Int"}],[{"type":"Bool"}]],
+  "NpcId": [[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[]],
+  "Triggerability": [[],[],[]],
+  "UserFlag": [[],[]],
+  "achievements.EAchievement": [[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[]],
+  "level.GameplayMod": [[],[],[],[],[],[],[],[],[],[],[],[]],
+  "level.LoreEvent": [[],[{"type":"String"}],[{"type":"String"},{"type":"Bool"}],[{"type":"String"},{"type":"Null","payload":{"type":"Int"}},{"type":"Bool"}],[{"type":"Serializable","name":"tool.InventItem"}],[{"type":"Int"}],[],[{"type":"String"}],[{"type":"String"},{"type":"Float"},{"type":"Bool"},{"type":"Bool"}],[],[],[{"type":"Float"}],[{"type":"String"}]],
+  "level.MerchantType": [[],[],[],[],[]],
+  "level.RoomFlag": [[],[],[],[],[],[],[],[],[],[],[],[]],
+  "level.RoomLinkType": [[],[],[]],
+  "level.RoomLoot": [[{"type":"Int"},{"type":"Int"},{"type":"Int"}],[{"type":"Int"},{"type":"Int"},{"type":"Serializable","name":"tool.InventItem"},{"type":"Bool"}],[{"type":"Int"},{"type":"Int"},{"type":"String"},{"type":"Serializable","name":"tool.InventItem"}],[{"type":"Array","payload":{"type":"Serializable","name":"tool.InventItem"}},{"type":"Bool"}],[{"type":"Serializable","name":"tool.InventItem"}],[{"type":"Serializable","name":"tool.InventItem"},{"type":"String"}],[{"type":"Int"},{"type":"Int"},{"type":"Int"},{"type":"Serializable","name":"tool.InventItem"}],[{"type":"Int"}],[{"type":"Serializable","name":"tool.InventItem"},{"type":"Int"},{"type":"Int"}]],
+  "level.ZDoorContentClue": [[],[],[],[],[],[]],
+  "level.ZDoorType": [[{"type":"Int"}],[{"type":"Int"}],[{"type":"Float"}],[],[],[],[],[],[]],
+  "tool.HeadMode": [[],[],[],[],[{"type":"Int"},{"type":"Int"}],[{"type":"Int"},{"type":"Int"}]],
+  "tool.InventItemKind": [[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}],[{"type":"String"}]]
+}

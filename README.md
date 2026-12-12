@@ -1,6 +1,10 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App includes **Hades II** and a **Hades** module, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App includes **Hades II**, **Hades**, and **Dead Cells**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+
+## Dead Cells
+
+Launch Dead Cells from the trainer and enter a run for live controls. A game started outside the trainer cannot be attached. Before launch you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
 
 ## Build
 
@@ -9,7 +13,7 @@ Requirements:
 - the macOS version declared by `minimumMacOS` in `app.json`;
 - the full Xcode toolchain for the game-owned LLDB Python paths;
 - Lua 5.2 for checking the bundled runtime scripts;
-- Rosetta for the Intel macOS edition of Hades on Apple Silicon.
+- Rosetta for the Intel macOS editions of Hades and Dead Cells on Apple Silicon.
 
 Build the unified App with:
 
