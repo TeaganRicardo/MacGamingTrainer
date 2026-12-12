@@ -1,0 +1,115 @@
+# Isolated LLDB worker: attach-only pilot (#1369)
+
+**Decision:** use a separate Python-disabled build of the optimized LLDB for
+native debugger work. Keep both shipping bindings until consumer parity.
+Removing the plugin alone failed: the original C++ control mapped
+`libpython3.15.dylib` on both architectures despite an empty Python search
+environment and a debugger archive containing no Python package.
+
+LLDB's `source/API/SystemInitializerFull.cpp` calls the runtime loader during
+initialization, before the worker can select `script-lang none`. The loader
+in `source/Host/common/PythonRuntimeLoader.cpp` can open the build machine's
+interpreter library directly. It leaves no ordinary Mach-O link to Python.
+
+## Reproduce
+
+Use a signed Apple Silicon App with the [provisioned debugger](../../../Modules/hades/evidence/1263-rosetta-cache/README.md),
+its matching CMake build tree and patched sources, Xcode and Rosetta. The
+driver and original control use Python. Build a second `liblldb` in a clean
+directory using the same patched source tree, dependency prefixes, deployment
+target and compiler as the first build. For example, with the variables in the
+provisioning instructions:
+
+```sh
+cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$NATIVE_BUILD" \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:[^=]*=//p' "$LLDB_BUILD/CMakeCache.txt")" \
+  -DLLVM_DIR="$DEPS/llvm/lib/cmake/llvm" -DClang_DIR="$DEPS/llvm/lib/cmake/clang" \
+  -DCMAKE_PREFIX_PATH="$DEPS/zstd;$DEPS/z3;$DEPS/xz" \
+  -DLLVM_LINK_LLVM_DYLIB=ON -DCLANG_LINK_CLANG_DYLIB=ON \
+  -DLLDB_ENABLE_PYTHON=OFF -DLLDB_ENABLE_SWIG=OFF -DLLDB_ENABLE_DYNAMIC_SCRIPTINTERPRETERS=OFF \
+  -DLLDB_ENABLE_BOUNDS_SAFETY_RUNTIME=OFF -DLLDB_INCLUDE_TESTS=OFF \
+  -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LUA=OFF
+cmake --build "$NATIVE_BUILD" --target liblldb --parallel 2
+python3.15 -B tests/fixtures/lldb_worker/measure.py "$APP" "$LLDB_BUILD" --samples 1 > control.jsonl
+python3.15 -B tests/fixtures/lldb_worker/measure.py "$APP" "$LLDB_BUILD" \
+  --native-build "$NATIVE_BUILD" --samples 4 > samples.jsonl
+```
+
+Both runs verify the App and original library's build UUID. Only the second
+substitutes the relocated and re-signed library, retaining the packaged LLVM,
+Clang, compression and solver dependencies. The driver zips the signed probe
+and libraries, deletes the staging copy and extracts to another path. It checks
+signatures, SHA-256 identities, dependency paths, runpaths and undefined
+CPython symbols. The local digest preflight rejects absent files and swapped
+worker/library identities before launch.
+
+The probe calls `InitializeWithErrorHandling` and checks its own mapped images
+at initialization, after debugger creation, during each attach and after each
+detach. The Python-disabled candidate rejects the runtime loader symbol and
+any observed Python mapping. The driver sets scratch homes and passes no
+Python environment to either route.
+
+Each worker starts its own signed heartbeat child. It receives only an
+expected image UUID, never a PID. It checks the child PID, UUID and architecture,
+detaches, reconnects to the same process and then rejects a deliberately wrong
+UUID. Each result requires six subsequent heartbeats. One extra C++ worker per
+architecture is killed **after release**. The supervisor then starts fresh
+workers, alternating between C++ and the App's Python binding.
+
+## Measurements
+
+Apple Silicon, macOS 27.0.1, Xcode 27.2. Four fresh processes per cell, medians
+in milliseconds except peak worker RSS (MiB). Ready is spawn to the worker
+greeting. Cold and warm time the SB attach call with a new target on the
+first and second request. Gap is the largest target-side interval around the
+first request (10 ms nominal). Shutdown runs from input EOF to worker exit.
+The same framework-linked fixture and LLDB settings are used within each
+architecture. Eager symbols are enabled on arm64, disabled on Rosetta.
+Neither side prewarms or loads a game helper.
+
+| Fixture | Binding | Ready | Cold | Gap | Warm | Shutdown | Peak RSS |
+|---|---|---:|---:|---:|---:|---:|---:|
+| arm64, 467 images | Python | 171.5 | 555.8 | 549.9 | 126.6 | 27.2 | 1053.2 |
+| arm64, 467 images | C++ / Python off | 61.0 | 524.6 | 522.1 | 131.5 | 17.4 | 995.5 |
+| Rosetta, 427 images | Python | 164.5 | 507.2 | 504.7 | 428.4 | 18.7 | 166.4 |
+| Rosetta, 427 images | C++ / Python off | 62.7 | 496.6 | 494.9 | 433.8 | 8.9 | 106.0 |
+
+The new C++ worker ran without a mapped Python image on both architectures.
+Its debugger subtree was 295,756,665 bytes including the 48,336-byte probe,
+versus 300,486,237 bytes originally. Its ZIP was 92,502,797 bytes. The App's
+Python runtime itself is outside that comparison. The binding-only C++
+control measured earlier with the original LLDB had median cold times of
+546 ms (arm64) and 496 ms (Rosetta), with Python still loaded. The evidence
+supports a worker startup and RSS reduction, not a real-game Connect-to-ready
+claim. Attach performance stays with #1238 and #1263.
+
+## What still depends on Python
+
+- The original binding's native extension is a symlink to the dynamic Python
+  script plugin (141 undefined CPython entries on this build). The six
+  remaining debugger libraries had none, yet the original LLDB still loaded
+  Python dynamically. The pilot omits the plugin and Python package and uses
+  the separate Python-disabled library. Retain the original toolchain for
+  consumers that still use the Python binding.
+- The packaged `lldb-argdumper` still references the build machine's absolute
+  LLVM/Clang paths and an absolute RPATH. It is not needed to attach to an
+  existing child. Before supporting LLDB launch, relocate and re-sign it and
+  prove launch from a moved build. This pilot does not remove it from the App.
+- Both Hades manifests request `lldbPython`. The build checks Xcode Python,
+  packaging stages an optional local debugger inside the Python tree, and
+  verification expects Python sources. Ordinary CI and Release invoke the
+  same build without provisioning that optional toolchain. Ship a single
+  provenance-checked debugger payload independent of Python before cutover;
+  compare the extracted local, CI and release artifacts. The active Xcode
+  debugserver and Rosetta remain system dependencies.
+
+## Consumer parity still needed
+
+| Boundary | Existing behavior that must survive |
+|---|---|
+| Host and sidecar | Keep the Swift Host IPC separate from the debugger. The current bounded JSONL sidecar matches request IDs and carries state with results or errors; malformed or lost replies are terminal. The probe's UUID lines are test input only. |
+| Identity and recovery | Bind a session to the exact process lifetime and supported image. Exercise replacement, stale responses, failed release and a crash during an operation. A worker restart alone cannot clear unknown outcomes, replay a mutation or retire pending cleanup. |
+| Hades | The actual entry is the time-warp worker extending the game worker. Preserve bootstrap, matching receipt acknowledgement, speed reset on disconnect, EOF cleanup and tainted-process handling in the game adapter. |
+| Hades II | Preserve the transport handshake, prewarm cancellation, bootstrap, separate time-warp calls and explicit cleanup state including pending resume. Keep initial attach loss distinct from an uncertain command. |
+| Ordinary commands | Use the direct mailbox after bootstrap. Compare the adapters independently before a default switch. Test switching back between sessions with a pending receipt, not just the clean-session binding alternation above. |
