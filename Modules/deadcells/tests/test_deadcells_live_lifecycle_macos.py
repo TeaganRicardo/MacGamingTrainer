@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from unittest.mock import patch
 
 root = Path(os.environ["MGT_DEADCELLS_FIXTURE_REPO"])
 sys.path.insert(0, str(root / "Backend"))
@@ -33,6 +34,8 @@ from core.reply_target import ScopedReply
 from games.deadcells.adapter import DeadCellsAdapter
 from games.deadcells.runtime.fields import FIELDS
 from games.deadcells.runtime.session import _observation
+sys.path.insert(0, str(root / "Modules/deadcells/tests"))
+from test_deadcells_live import GameFixture
 
 home = Path.home()
 pid = 1234
@@ -46,6 +49,7 @@ cleared = {
     "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
+native_fixture = mode.startswith("held-")
 scroll_count = 0
 collector_purchased = False
 
@@ -74,6 +78,22 @@ def ready(adapter, *, affix_options=False):
 
 class LifecycleFixture(DeadCellsAdapter):
     def dispatch(self, command, params, request_id):
+        if native_fixture:
+            # Replace only launch and the game process. The real adapter,
+            # mailbox and readback verification run through the Host.
+            if command == "live_launch":
+                game_dir = home / "native-mailbox"
+                game_dir.mkdir()
+                game = GameFixture(game_dir)
+                game.preferences["gameSpeed"] = "1"
+                self.live.process = game
+                self.live.directory = game_dir
+                (home / "native.pid").write_text(str(game.pid), encoding="ascii")
+                with patch.object(self.live, "launch", return_value=self.live._waiting()), patch(
+                    "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
+                ):
+                    return super().dispatch(command, params, request_id)
+            return super().dispatch(command, params, request_id)
         if command == "live_launch":
             (home / "native.pid").write_text(str(pid), encoding="ascii")
             return ScopedReply(
@@ -143,7 +163,17 @@ for line in sys.stdin:
         with (home / "live-requests.log").open("a", encoding="ascii") as trace:
             suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
             trace.write(request["command"] + suffix + "\n")
-    print(router.handle_encoded(request), flush=True)
+    encoded = router.handle_encoded(request)
+    if mode.startswith("held-") and request["command"] in ("disable_all", "load_profile"):
+        desired = json.loads(encoded)["result"]["desired"]
+        assert desired == adapter.desired and desired["infiniteHealth"] is False
+        with (home / "committed.jsonl").open("a", encoding="ascii") as trace:
+            trace.write(json.dumps(desired) + "\n")
+        deadline = time.monotonic() + 8
+        while not (home / "release-settings").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert (home / "release-settings").exists()
+    print(encoded, flush=True)
 """
 
 
@@ -186,7 +216,65 @@ for (feature, _) in liveToggles {
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
 }
-if env["MGT_DEADCELLS_FIXTURE_MODE"] == "clean" {
+let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
+if mode.hasPrefix("held-") {
+    let profile = mode == "held-profile"
+    let newer = mode == "held-newer"
+    let movement = profile ? 1.25 : 1.0
+    let speed = newer ? 1.5 : 1.0
+    if profile {
+        model.setLocalMultiplier(.movementSpeed, movement)
+        wait("stage a distinct profile with Life Lock off") { !model.busy && model.localMultiplier(.movementSpeed) == movement }
+        var saved = false
+        model.saveProfile("Off") { saved = $0 }
+        wait("save profile") { saved && !model.busy }
+    }
+    model.setInfiniteHealth(true)
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge settings before reset") { !model.busy && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75 }
+
+    if profile { model.loadProfile("Off") } else { model.disableAll() }
+    wait("worker committed before the Host received its receipt") {
+        model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("committed.jsonl").path)
+    }
+    precondition(model.infiniteHealthEnabled)
+    if newer {
+        precondition(model.setGameSpeed(speed))
+        precondition(model.gameSpeed == speed && model.acknowledgedGameSpeed == 1)
+    }
+    let pidFile = home.appendingPathComponent("native.pid")
+    try "4321".write(to: pidFile, atomically: true, encoding: .ascii)
+    monitor.refresh()
+    try Data().write(to: home.appendingPathComponent("release-settings"))
+    wait("receipt and any later queued edit settled") { !model.busy && !model.infiniteHealth && model.acknowledgedGameSpeed == speed }
+    func checkOffline() {
+        precondition(model.live == nil && !model.connected && !model.infiniteHealthEnabled)
+        precondition(model.localMultiplier(.movementSpeed) == movement && model.gameSpeed == speed)
+    }
+    checkOffline()
+    let original = session.lifecycleID
+    context.restartBackend()
+    wait("replace worker after observation changed") { session.lifecycleID != original && model.hostActionsEnabled }
+    model.refreshFromHost()
+    wait("read replacement worker settings") { !model.busy }
+    checkOffline()
+    precondition(requests().isEmpty)
+    try FileManager.default.removeItem(at: pidFile)
+    monitor.refresh()
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("next eligible run sees only confirmed settings") {
+        model.liveReady && !model.busy && !model.infiniteHealthEnabled && model.localMultiplier(.movementSpeed) == movement
+            && model.gameSpeed == speed
+    }
+    precondition(monitor.targetObservation.processIdentifier == 1234)
+    context.beginTermination()
+    var done = false
+    context.prepareForTermination { done = true }
+    wait("terminate held settings fixture") { done }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
+if mode == "clean" {
     model.setInfiniteHealth(true)
     model.setLocalMultiplier(.movementSpeed, 1.75)
     wait("worker acknowledged prelaunch preferences") {
@@ -260,7 +348,6 @@ func checkReadOnlyAfterUnknown() {
     precondition(!model.canPerformRunAction("addScroll"))
 }
 
-let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 if mode == "clean" {
     precondition(model.liveCollectorSelection == nil && model.collectorUnavailable != nil)
     try Data().write(to: home.appendingPathComponent("collector-open"))
@@ -307,6 +394,8 @@ if mode != "unknown" {
         model.refreshFromHost()
         wait("read-only refresh after worker replacement") { !model.busy }
         precondition(model.backendStatus.requiresTargetRestart && requests() == before)
+    } else if mode == "scroll-replaced" {
+        precondition(model.live == nil && !model.connected, "stale live receipt attached to the replacement")
     } else if mode == "clean" {
         precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 1)
     }
@@ -435,7 +524,7 @@ def main() -> None:
             output=binary,
             cwd=temp,
         )
-        for mode in ("clean", "unknown", "scroll-unknown", "scroll-replaced"):
+        for mode in ("clean", "unknown", "scroll-unknown", "scroll-replaced", "held-reset", "held-profile", "held-newer"):
             home = temp / mode
             home.mkdir()
             result = launch_fixture(
@@ -466,6 +555,11 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode.startswith("held-"):
+                committed, = [json.loads(line) for line in (home / "committed.jsonl").read_text().splitlines()]
+                restored, = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
+                assert restored == {**committed, "gameSpeed": 1.5 if mode == "held-newer" else 1}
+                continue
             if mode == "clean":
                 assert (home / "lost.log").read_text().splitlines() == ["lost"]
                 restored = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
