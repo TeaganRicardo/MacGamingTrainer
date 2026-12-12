@@ -21,6 +21,7 @@ protocol Hades2ResidentSource: AnyObject {
 final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
     private var reader: Hades2SnapshotReader?
+    private let saves: WorkerSave<Hades2SaveCodec>?
     private var previous: Object?
 
     // Keep the published snapshot by value. Untouched collections share the resident's
@@ -48,11 +49,16 @@ final class Hades2Worker: WorkerAdapter {
 
     func replyReplayed() { previous = nil }
 
-    init(reader: Hades2SnapshotReader?) {
+    init(reader: Hades2SnapshotReader?, saves: WorkerSave<Hades2SaveCodec>? = nil) {
+        self.saves = saves
         self.reader = reader
     }
 
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
+        if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+            replyReplayed()
+            return WorkerReply(try saves.hades2(command, params: params))
+        }
         switch SelectedWorkerCommand(rawValue: command) {
         case .status:
             guard let reader else {
@@ -82,7 +88,11 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
-    func close() { reader = nil; previous = nil }
+    func close() {
+        reader = nil
+        previous = nil
+        saves?.editor.close()
+    }
 }
 
 /// This is the resident projection before durable settings, recovery and Time Warp overlays.
