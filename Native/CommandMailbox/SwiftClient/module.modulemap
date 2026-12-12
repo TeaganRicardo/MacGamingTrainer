@@ -1,0 +1,4 @@
+module MGTMailboxClient {
+    header "MailboxClient.h"
+    export *
+}

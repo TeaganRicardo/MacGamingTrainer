@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
+import os
+import struct
+import uuid
 import select
 from pathlib import Path
 import shutil
@@ -18,6 +22,7 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from reference_module_project import MODULE_ID, create_project, tool  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 from core.adapter import AdapterError  # noqa: E402
@@ -28,6 +33,7 @@ from core.mailbox_rendezvous import (  # noqa: E402
     MGT_RDV_RESTART_REQUIRED,
     MailboxRendezvousClient,
     RendezvousMismatchError,
+    RendezvousProtocolError,
     parse_uuid_bytes,
     pid_alive,
 )
@@ -85,6 +91,7 @@ _LIB_SOURCE = f"""
 
 #define MGT_MAILBOX_IMAGE_NAME "RdvStandIn"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_SUPPORTED_GAME_UUID_BYTES {GAME_UUID_BYTES}
 
 typedef struct {{
@@ -105,6 +112,31 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     size_t len = request->length < 4096 ? request->length : 4096;
     memcpy(source, request->source, len);
     source[len] = 0;
+    static int mutations;
+    if (strcmp(source, "mutation") == 0 || strcmp(source, "count") == 0) {{
+        if (strcmp(source, "mutation") == 0) mutations++;
+        char count[16];
+        int length = snprintf(count, sizeof(count), "%d", mutations);
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, count, (size_t)length, started);
+        return;
+    }}
+    if (strcmp(source, "exit") == 0) _exit(0);
+    if (strcmp(source, "late") == 0) {{
+        /* A completion after the client has definitely abandoned its claim. */
+        for (int i = 0; i < 2500 && !mgt_mailbox_flags(lease->slot); ++i) usleep(1000);
+    }}
+    if (strcmp(source, "refuse") == 0) {{
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, -1000, "stale", 5, started);
+        return;
+    }}
+    if (strcmp(source, "malformed") == 0) {{
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 1, "bad", 3, started);
+        return;
+    }}
+    if (strcmp(source, "invalid_utf8") == 0) {{
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "\\xff", 1, started);
+        return;
+    }}
     if (strcmp(source, "trigger_unknown") == 0) {{
         const char *msg = "UNKNOWN:simulated";
         finishRequest(lease, request, MGT_MAILBOX_ERROR, 1, msg, strlen(msg), started);
@@ -113,10 +145,44 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     char reply[4096];
     int n = snprintf(reply, sizeof(reply), "echo:%s", source);
     finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, (size_t)n, started);
+    if (strcmp(source, "pause") == 0) {{
+        /* Let the producer cancel the next request before another pump. */
+        for (int i = 0; i < 2500 && atomic_load(&lease->slot->completed_count) == request->sequence
+             && !mgt_mailbox_flags(lease->slot); ++i) usleep(1000);
+    }}
+}}
+
+/* Model a deferred-ack control and a verified immediate control on the same
+ * owned fixture. The client supplies the wire encoding, not Core. */
+static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_t *payload,
+                                       uint32_t length, uint32_t *value, double *number,
+                                       char *diag, size_t capacity) {{
+    (void)flags; (void)diag; (void)capacity;
+    static double speed = 1;
+    static uint32_t receipt;
+    if (op == 5) _exit(0);
+    if (op == 4) {{
+        uint32_t accepted;
+        if (length != sizeof(accepted)) return -1;
+        memcpy(&accepted, payload, sizeof(accepted));
+        if (!receipt || accepted != receipt) return -1;
+        receipt = 0;
+    }} else if (receipt) return -1;
+    else if (op == 2 && length == sizeof(float)) {{
+        float next;
+        memcpy(&next, payload, sizeof(next));
+        speed = next;
+        *value = receipt = 42;
+    }} else if (op == 2 && length == 24) {{
+        memcpy(&speed, payload, sizeof(speed));
+    }} else if (op == 3) speed = 1;
+    else if (op != 1) return -1;
+    *number = speed;
+    return 0;
 }}
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {{
-    return status == 2;
+    return status == -1000;
 }}
 
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
@@ -135,7 +201,7 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     }}
     MailboxLease candidate = {{ slot, (void *)0x1, hi, lo }};
     installing = 1;
-    return mgtMailboxFinishInstallWithWake(&candidate, wake_fd, 0);
+    return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, 0, producer_pid);
 }}
 
 #include "MailboxRendezvous.h"
@@ -322,6 +388,146 @@ def exercise_arch(dylib_path: Path, host_bin: Path, *, arch: str):
 
 
 
+@contextmanager
+def owned_host(dylib, host, arch, directory, name):
+    path = directory / f"{name}.sock"
+    command = [str(host), str(dylib), str(path)]
+    if arch == "x86_64":
+        command = ["arch", "-x86_64", *command]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            wait_for_socket(path, proc)
+            (directory / f"mgt-r-test-{proc.pid}.sock").symlink_to(path.name)
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=3)
+
+
+def report_samples(arch, language, data):
+    print(f"mailbox_client arch={arch} language={language} idle_cpu_us/100ms={data.pop('idle_us')[0]}", flush=True)
+    for label, samples in sorted(data.items()):
+        p95 = sorted(samples)[int(len(samples) * .95) - 1]
+        print(f"  {label} n={len(samples)} p50_ms={statistics.median(samples) / 1e6:.4f} "
+              f"p95_ms={p95 / 1e6:.4f}", flush=True)
+
+
+def exercise_worker(worker, directory, mode, target, dylib, arch, other=None):
+    session = directory / f"session-{mode}"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=1048576, hostPID=os.getpid())))
+    env = dict(os.environ, MGT_MAILBOX_RENDEZVOUS_DIR=str(directory), MGT_JSONL_SESSION_V1=str(session))
+    params = dict(pid=target.pid, helper=str(dylib), uuid=str(uuid.UUID(bytes=GAME_UUID_RAW)), arch=arch)
+    if other:
+        params["other"] = other.pid
+    commands = [mode, "mutation", "mutation", "count"] if other else [mode]
+    lines = [json.dumps(dict(id=name, command=name, params=params)) for name in commands]
+    output = subprocess.check_output(worker, input="\n".join(lines) + "\n", env=env, text=True)
+    if mode == "worker_loss":
+        assert not output
+        return
+    replies = [json.loads(row) for row in output.splitlines()]
+    assert len(replies) == len(commands) and all(reply["ok"] for reply in replies), replies
+    if other:
+        assert replies[1] == replies[2]
+        assert [reply["result"]["count"] for reply in replies[1:]] == ["1", "1", "1"]
+        report_samples(arch, "swift", replies[0]["result"])
+
+
+def compare_clients(dylib, host, worker, arch):
+    # Each implementation receives its own disposable consumer. Exercise
+    # deferred acknowledgements on Intel and immediate readback on arm64.
+    deferred = arch == "x86_64"
+    helper_uuid = parse_uuid_bytes(macho_slice_uuid(
+        dylib, target_cputype=CPU_TYPE_X86_64 if deferred else CPU_TYPE_ARM64,
+        require_filetype=MH_DYLIB, dashed=False,
+    ))
+    for mode in ("normal", "late", "malformed", "invalid_utf8", "exit", "worker_loss", "lost_control"):
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-diff-") as tmp_dir:
+            directory = Path(tmp_dir)
+            with owned_host(dylib, host, arch, directory, "python") as target:
+                pid = target.pid
+                client = MailboxRendezvousClient(directory / "python.sock", pid, dylib_uuid_bytes=helper_uuid,
+                                                game_uuid_bytes=GAME_UUID_RAW)
+                def open_slot(expected=MGT_RDV_OK):
+                    box = StandInMailbox(dylib, pid, alive=lambda: target.poll() is None)
+                    status, diagnostic = client.install_slot(box)
+                    assert status == expected, (status, diagnostic)
+                    return box
+
+                box = open_slot()
+                try:
+                    if mode == "normal":
+                        with TestCase().assertRaises(AdapterError) as refusal:
+                            box.execute("refuse")
+                        assert refusal.exception.code == "refusal"
+                        def control(operation, payload=b""):
+                            reply = client.control(operation, payload, hi=box.generation_hi, lo=box.generation_lo)
+                            assert reply.status == 0
+                            return reply
+
+                        speed = control(2, struct.pack("<f", 2) if deferred else struct.pack("<d16s", 2, bytes(16)))
+                        assert speed.f64_value == 2
+                        if deferred:
+                            control(4, struct.pack("<I", speed.u32_value))
+                        assert control(3).f64_value == 1
+                        assert box.execute("pause") == "echo:pause"
+                        box.acknowledge()
+                        with TestCase().assertRaises(AdapterError) as cancelled:
+                            box.execute("cancelled", timeout_seconds=0.01)
+                        assert cancelled.exception.code == "waiting"
+                        assert box.execute("resumed") == "echo:resumed"
+                        box.acknowledge()
+                        idle = time.process_time_ns()
+                        time.sleep(.1)
+                        idle_us = (time.process_time_ns() - idle) // 1000
+                        box.close()
+                        data = {"idle_us": [idle_us], "reconnect": [],
+                                "total": [], "queue": [], "execution": [], "client": []}
+                        for _ in range(20):
+                            start = time.monotonic_ns()
+                            assert client.ping().ready
+                            box = open_slot()
+                            assert box.execute("first") == "echo:first"
+                            box.acknowledge()
+                            data["reconnect"].append(time.monotonic_ns() - start)
+                            for _ in range(10):
+                                assert box.execute("direct") == "echo:direct"
+                                box.acknowledge()
+                                for label, key in (("total", "roundTrip"), ("queue", "queue"),
+                                                   ("execution", "execution"), ("client", "overhead")):
+                                    data[label].append(int(box.last_profile[key + "Seconds"] * 1e9))
+                            box.close()
+                        report_samples(arch, "python", data)
+                    elif mode == "worker_loss":
+                        assert box.execute("mutation") == "1"  # close without ACK
+                    elif mode == "lost_control":
+                        with TestCase().assertRaises((OSError, RendezvousProtocolError)):
+                            client.control(5, hi=box.generation_hi, lo=box.generation_lo)
+                    else:
+                        with TestCase().assertRaises(AdapterError) as failed:
+                            box.execute(mode, timeout_seconds=.5)
+                        assert failed.exception.code == "outcome_unknown" and box.tainted
+                        with TestCase().assertRaises(AdapterError) as retry:
+                            box.execute("must-not-replay")
+                        assert retry.exception.code == "restart_required"
+                finally:
+                    box.close()
+                if mode not in ("normal", "exit", "lost_control"):
+                    open_slot(MGT_RDV_RESTART_REQUIRED).close()
+
+            with owned_host(dylib, host, arch, directory, "swift") as target:
+                if mode == "normal":
+                    (directory / f"mgt-r-test-{os.getpid()}.sock").symlink_to("swift.sock")
+                    with owned_host(dylib, host, arch, directory, "other") as other:
+                        exercise_worker(worker, directory, mode, target, dylib, arch, other)
+                else:
+                    exercise_worker(worker, directory, mode, target, dylib, arch)
+                    if mode not in ("exit", "lost_control"):
+                        exercise_worker(worker, directory, "reconnect", target, dylib, arch)
+
+
 if __name__ == "__main__" and sys.argv[1:] != ["--fixture"]:
     launch_fixture([sys.executable, __file__, "--fixture"],
                    journey="core.mailbox_rendezvous", provisional=True)
@@ -349,7 +555,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
 
     universal_lib = tmp / "libTestRdv.dylib"
     subprocess.run(["xcrun", "lipo", "-create", *map(str, slices.values()), "-output", str(universal_lib)], check=True)
+    # Use the worker's real build, router, JSONL transport and replay window.
+    # Only the isolated copy gets the test adapter; no production test commands.
+    checkout = tmp / "checkout"
+    module = create_project(checkout)
+    shutil.copy2(ROOT / "tests/fixtures/swift/MailboxClient.swift", module / "worker/ReferenceWorker.swift")
+    swift = tmp / "swift-client"
+    tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", swift)
+    worker = [swift, module / "module.json", "--game", MODULE_ID]
     for arch, host in hosts.items():
         exercise_arch(universal_lib, host, arch=arch)
+        compare_clients(universal_lib, host, worker, arch)
 
 print("mailbox_rendezvous_macos_ok")
