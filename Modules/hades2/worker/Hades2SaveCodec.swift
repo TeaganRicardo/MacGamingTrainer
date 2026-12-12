@@ -1,6 +1,6 @@
 import Foundation
 
-/// Scalar GameState statistics and supported persistent inventory balances.
+/// Scalar statistics, persistent inventory balances and stored gift quantities.
 /// A confirmed inventory edit may create Resources, never a missing GameState.
 struct Hades2SaveCodec: SaveEditorCodec {
     var text: Hades2InstalledText?
@@ -20,7 +20,7 @@ struct Hades2SaveCodec: SaveEditorCodec {
         Field(name: "TotalTime", english: "Total Run Time (seconds)", chinese: "累计运行时间（秒）", integer: false),
         Field(name: "TotalRequiredEnemyKills", english: "Required Enemy Kills", chinese: "关卡必要敌人击杀数", integer: true),
     ] + resourceIDs.map { Field(name: $0, english: $0, chinese: $0, integer: true, resource: true) }
-    private static let maxInteger = 9_007_199_254_740_991
+    static let maxInteger = 9_007_199_254_740_991
 
     static func identity(_ path: String) -> (profile: String, variant: String)? {
         let name = (path as NSString).lastPathComponent
@@ -44,11 +44,47 @@ struct Hades2SaveCodec: SaveEditorCodec {
     func sources(_ files: [SaveFile]) -> [SaveObject] { inventory(files, sources: true) }
     func targets(_ files: [SaveFile]) -> [SaveObject] { inventory(files, sources: false) }
     func defaultSource(_ files: [SaveFile]) -> SaveKey? { Hades2SaveProvider.defaultSource(files) }
-    func decode(_ bytes: Data) throws -> Hades2SaveDocument { try Hades2SaveDocument(bytes) }
-    func encode(_ document: Hades2SaveDocument) throws -> Data { try document.encoded() }
 
-    func domains(_ document: Hades2SaveDocument, language: String) -> [SaveObject] {
+    // Only a transient candidate holds pending gifts. Normalization decodes
+    // a fresh baseline, so a later Apply cannot apply the same deltas twice.
+    struct Document {
+        var file: Hades2SaveDocument
+        var gifts = [Hades2SaveGift.Change]()
+    }
+
+    func decode(_ bytes: Data) throws -> Document { try Document(file: Hades2SaveDocument(bytes)) }
+
+    func encode(_ document: Document) throws -> Data {
+        var file = document.file
+        // Python inserts missing totals in canonical intent order, independent of click order.
+        let sorted = document.gifts.sorted { $0.field.id.utf8.lexicographicallyPrecedes($1.field.id.utf8) }
+        for change in sorted {
+            try file.setNumber(Double(change.amount), path: change.field.path)
+        }
+        for total in try Hades2SaveGift.totals(sorted) {
+            try file.setNumber(Double(total.after), path: total.path, createParent: true)
+        }
+        return try file.encoded()
+    }
+
+    func domains(_ document: Document, language: String) -> [SaveObject] {
         [["id": "playerStats"], ["id": "resources"]]
+    }
+
+    func stagedRows(_ document: Document, entryIDs: [String], generation: String,
+                    language: String) throws -> [SaveObject] {
+        var entries = try entryIDs.contains { !$0.hasPrefix("gift:") } ? rows(document, language: language) : []
+        for id in entryIDs where id.hasPrefix("gift:") {
+            // Unknown and ambiguous IDs have no semantic edit authority.
+            if let gift = try? Hades2SaveGift(id, in: document.file) {
+                entries.append(gift.row(text, language: language))
+            }
+        }
+        return entries
+    }
+
+    func rows(_ document: Document, language: String) throws -> [SaveObject] {
+        try rows(document.file, language: language)
     }
 
     func rows(_ document: Hades2SaveDocument, language: String) throws -> [SaveObject] {
@@ -92,7 +128,16 @@ struct Hades2SaveCodec: SaveEditorCodec {
         }
     }
 
-    func edit(_ draft: inout Hades2SaveDocument, entryID: String, operation: String, value: Any?) throws {
+    func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+        if entryID.hasPrefix("gift:") {
+            guard operation == "set", let field = try? Hades2SaveGift(entryID, in: draft.file),
+                  let input = value as? NSNumber, saveBool(value) == nil,
+                  let amount = Hades2SaveGift.count(input.doubleValue) else {
+                throw SaveFailure.value("Expected an existing gift and an exact nonnegative Lua integer count.")
+            }
+            draft.gifts.append(.init(field: field, amount: amount))
+            return
+        }
         guard operation == "set", let field = Self.fields.first(where: { $0.id == entryID }),
               let input = value as? NSNumber, saveBool(value) == nil,
               input.doubleValue.isFinite, input.doubleValue >= 0,
@@ -100,6 +145,6 @@ struct Hades2SaveCodec: SaveEditorCodec {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.invalidMutation",
                               "Expected a finite nonnegative statistic or an exact Lua integer count.")
         }
-        try draft.setNumber(input.doubleValue, path: field.path, createParent: field.resource)
+        try draft.file.setNumber(input.doubleValue, path: field.path, createParent: field.resource)
     }
 }
