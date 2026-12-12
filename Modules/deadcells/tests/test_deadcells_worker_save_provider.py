@@ -80,6 +80,22 @@ for doc in [optionsDoc,slotDoc,customDoc] {
 let savedOptions = try run("query", archived)
 let archivedRows = savedOptions["rows"] as! [SaveObject]
 precondition(archivedRows.first { $0["id"] as? String == "assist.revealMap" }?["value"] as? Bool == false)
+// Force a failed readback after install, not a refusal before writing.
+// Core must restore the selected member byte-for-byte and keep its siblings.
+let captured = try store.resolve().map { ($0, try $0.data()) }
+let selected = captured.first { $0.0.key.identity == options }!.0
+let replacement = Data(#"{"showModsUI":false}"#.utf8)
+try expect("restore_failed") {
+    try store.replace([selected.key: replacement], expectedPaths: [selected.key: selected.physicalPath]) {
+        let installed = try selected.data()
+        precondition(installed == replacement)
+        throw SaveFailure.restore("fixture verification fault")
+    }
+}
+for (file, original) in captured {
+    let restored = try file.data()
+    precondition(restored == original)
+}
 // Eight documents total across all formats. Pin the first; touch the second;
 // the ninth open must evict the third, leaving the pinned draft intact.
 editor.close()
@@ -186,4 +202,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-member-") as temporary:
     assert json.loads((fixture / "customGameData_1_customPreset_3.json").read_bytes()) == {
         "startingMoney": 42, "legendary": True, "unknown": 99,
     }
-    print("Dead Cells Swift Save: 15 members, 6 bilingual queries, 3 hot applies, target rules and mixed MRU")
+    print("Dead Cells Swift Save: 15 members, 6 bilingual queries, 3 hot applies, failed-verify rollback, target rules and mixed MRU")
