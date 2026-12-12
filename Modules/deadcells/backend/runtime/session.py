@@ -436,6 +436,8 @@ class DeadCellsLiveSession:
             ordinal = DISCOVERABLE_BLUEPRINTS.index(identifier)
         state, detail = self._attempt(DISCOVER_BLUEPRINT, ordinal, b"", profile_generation)
         if identifier is None:
+            if state["permanentRunes"]["profileGeneration"] != profile_generation:
+                raise _error("stale_profile", "staleProfile")
             choices = _identifiers(detail)
             if any(key not in DISCOVERABLE_BLUEPRINTS for key in choices):
                 raise _error("runtime_unavailable", "waitingForRun")
@@ -708,9 +710,21 @@ class DeadCellsLiveSession:
                         # status request; only this mismatch permits "-" here.
                         if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
                             raise ValueError("Unrecognized action receipt")
+                    observation["pid"] = self.process.pid
+                    reply = {"phase": "ready", **observation}
+                    # Status is sparse: keep the last explicit discovery list for
+                    # dispatch without claiming the game just enumerated it again.
+                    previous = self.observed
+                    if (
+                        "blueprintDiscovery" in previous
+                        and previous["pid"] == observation["pid"]
+                        and previous["runId"] == observation["runId"]
+                        and previous["permanentRunes"]["profileGeneration"]
+                        == observation["permanentRunes"]["profileGeneration"]
+                    ):
+                        observation.setdefault("blueprintDiscovery", previous["blueprintDiscovery"])
                     self.run_id = observation["runId"]
                     self.observed = observation
-                    reply = {"phase": "ready", "pid": self.process.pid, **observation}
                     if run_changed:
                         raise LiveTargetChanged(reply, "stale_run", "staleRun")
                     if include_result:

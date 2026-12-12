@@ -1537,6 +1537,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             read = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
             assert read["blueprintDiscovery"]["choices"] == [{"id": "IceShield", "title": "Ice Shield"}]
             assert not game.blueprint_actions and game.held_blueprints == {"Whip"}
+            adapter.preferences_pending = False
+            adapter._dispatch_live("live_state", {})
             with self.assertRaises(AdapterError):
                 adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "QuestOutfit"})
             with self.assertRaises(AdapterError):
@@ -1549,6 +1551,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError) as refusal:
                 session.discover_blueprint(12, 41, "IceShield")
             assert refusal.exception.code == "blocked" and game.blueprint_actions == ["IceShield"]
+            assert game.operations.count((DISCOVER_BLUEPRINT, -1)) == 1
 
     def test_outfit_discovery_and_collector_purchase_are_distinct_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1568,8 +1571,16 @@ class DeadCellsLiveTests(unittest.TestCase):
             params = {"runId": 12, "profileGeneration": 41}
             listed = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
             assert outfit in listed["blueprintDiscovery"]["choices"]
-            adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "GuillainThief"})
-            assert game.discovered_ids == {"GuillainThief"} and not game.collector_purchased
+            adapter._dispatch_live("live_state", {"readOnly": True})
+            discovered = adapter._dispatch_live("live_blueprint_discovery", {
+                **params, "action": "discover", "id": "GuillainThief",
+            })["live"]
+            assert [choice["id"] for choice in discovered["blueprintDiscovery"]["choices"]] == ["IceShield"]
+            adapter._dispatch_live("live_state", {"readOnly": True})
+            assert session.observed["blueprintDiscovery"]["choiceIDs"] == ["IceShield"]
+            assert game.operations.count((DISCOVER_BLUEPRINT, -1)) == 1
+            assert game.blueprint_actions == ["GuillainThief"] and game.discovered_ids == {"GuillainThief"}
+            assert not game.collector_purchased
             assert game.collector_actions == [] and game.current_outfit == "SkinBase"
 
             game.collector_menu = 66
@@ -1583,6 +1594,39 @@ class DeadCellsLiveTests(unittest.TestCase):
             })["live"]
             assert purchase["collectorSelection"]["unlocked"]
             assert game.collector_actions == ["GuillainThief"] and game.current_outfit == "SkinBase"
+
+    def test_discovery_replaces_the_list_and_retires_it_on_owner_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            session = live.DeadCellsLiveSession(None, path)
+            session.directory = path
+            session.process = game = GameFixture(path)
+            session.state()
+            for field in ("pid", "run_id", "profile_generation"):
+                session.discover_blueprint(game.run_id, game.profile_generation)
+                setattr(game, field, getattr(game, field) + 1)
+                session.state()
+                with self.assertRaises(AdapterError) as stale:
+                    session.discover_blueprint(game.run_id, game.profile_generation, "IceShield")
+                assert stale.exception.code == "blocked" and not game.blueprint_actions
+
+            owner = (game.run_id, game.profile_generation)
+            session.discover_blueprint(*owner)
+            game.held_blueprints.update(game.discoverable_ids)
+            session.state()
+            # The native handler still checks current eligibility, even when
+            # the previously loaded ID was valid at the time of the read.
+            with self.assertRaises(AdapterError) as ineligible:
+                session.discover_blueprint(*owner, "IceShield")
+            assert ineligible.exception.code == "blocked" and not game.blueprint_actions
+            assert game.operations[-1] == (DISCOVER_BLUEPRINT, DISCOVERABLE_BLUEPRINTS.index("IceShield"))
+            assert session.discover_blueprint(*owner)["blueprintDiscovery"]["choiceIDs"] == []
+            game.held_blueprints.clear()
+            session.state()
+            with self.assertRaises(AdapterError) as removed:
+                session.discover_blueprint(*owner, "Whip")
+            assert removed.exception.code == "blocked" and not game.blueprint_actions
+            assert game.operations[-1] == (0, 0)
 
     def test_blueprint_discovery_revalidates_profile_and_never_retries_uncertain_outcome(self):
         with tempfile.TemporaryDirectory() as directory:

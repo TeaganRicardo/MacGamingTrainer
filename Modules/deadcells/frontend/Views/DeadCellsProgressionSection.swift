@@ -116,9 +116,9 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
         let owner = model.progressionOwner
         let title = localization.string(function.titleKey)
         let reason = model.blueprintDiscoveryUnavailable
-        let choices = model.liveDiscoveryChoices?.filter { $0.category == category }
+        let choices = categoryChoices
         let available = choices ?? []
-        let selected = available.first { $0.id == selection } ?? available.first
+        let selected = selectedChoice(in: available)
         let help = localization.string(reason?.key ?? function.titleKey + (choices?.isEmpty == true ? ".empty" : ".help"))
         TrainerLabeledControlRow(
             title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
@@ -137,17 +137,35 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
-                guard owner == model.progressionOwner else { return }
-                if id == "$load" { model.loadDiscoverableBlueprints(function) } else { selection = id }
+                guard owner == model.progressionOwner, model.blueprintDiscoveryUnavailable == nil else { return }
+                if id == "$load" {
+                    model.loadDiscoverableBlueprints(function)
+                } else if categoryChoices?.contains(where: { $0.id == id }) == true {
+                    selection = id
+                }
             }
             .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: reason == nil && selected != nil, helpText: help, accessibilityLabel: title
             ) {
-                if owner == model.progressionOwner, let selected { model.discoverBlueprint(selected, as: function) }
+                guard owner == model.progressionOwner, let selected,
+                      selected == selectedChoice(in: categoryChoices ?? []) else { return }
+                model.discoverBlueprint(selected, as: function)
             }
+            .accessibilityIdentifier("deadcells.\(function.id).action")
         }
+        .onChange(of: available.map(\.id)) { _, ids in
+            if let selection, !ids.contains(selection) { self.selection = nil }
+        }
+    }
+
+    private var categoryChoices: [DeadCellsLiveChoice]? {
+        model.liveDiscoveryChoices?.filter { $0.category == category }
+    }
+
+    private func selectedChoice(in choices: [DeadCellsLiveChoice]) -> DeadCellsLiveChoice? {
+        choices.first { $0.id == selection } ?? choices.first
     }
 
     private func name(_ choice: DeadCellsLiveChoice) -> String {

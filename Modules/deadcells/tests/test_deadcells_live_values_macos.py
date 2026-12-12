@@ -78,9 +78,20 @@ for line in sys.stdin:
         while not (folder / "spawn-reply.json").exists() and time.monotonic() < deadline:
             time.sleep(0.005)
         state = json.loads((folder / "spawn-reply.json").read_text())
-    if (folder / "wardrobe-status.json").exists() and request["command"] == "live_state":
-        state = json.loads((folder / "wardrobe-status.json").read_text())
-        (folder / "wardrobe-status-read").touch()
+    if request["command"] == "live_blueprint_discovery":
+        params = request["params"]
+        with (folder / "discovery-requests.jsonl").open("a") as sink:
+            sink.write(json.dumps(params) + "\n")
+        state = json.loads((folder / "profile-status.json").read_text())
+        if params["action"] == "options":
+            choices = json.loads((folder / "discovery-choices.json").read_text())
+        else:
+            assert params["action"] == "discover" and any(item["id"] == params["id"] for item in choices)
+            choices = [item for item in choices if item["id"] != params["id"]]
+        state["blueprintDiscovery"] = {"choices": choices}
+    if (folder / "profile-status.json").exists() and request["command"] == "live_state":
+        state = json.loads((folder / "profile-status.json").read_text())
+        (folder / "profile-status-read").touch()
     print(json.dumps({
         "type": "result", "id": request["id"], "protocolVersion": 6,
         "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
@@ -392,6 +403,120 @@ check(model.selectedMutationToRemove == nil && model.selectedMutationToAdd == ni
 model.applyBackendPayload(["live": nextRun])
 checkMutations(false)
 
+func refreshProfile(_ status: [String: Any]) throws {
+    let statusRead = folder.appendingPathComponent("profile-status-read")
+    if FileManager.default.fileExists(atPath: statusRead.path) {
+        try FileManager.default.removeItem(at: statusRead)
+    }
+    try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("profile-status.json"))
+    model.refreshFromHost()
+    wait("ordinary refresh did not consume the new native status") {
+        FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
+    }
+}
+
+// Load once from the native menu, choose non-default gear and outfit, and
+// exercise both Discover buttons after the Host reads a sparse status.
+let discoveryHost = NSHostingView(rootView: DeadCellsProgressionSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = discoveryHost
+let gearRow = "unlockBlueprint", outfitRow = "unlockOutfit"
+func discoveryMenu(_ row: String) -> NSPopUpButton? {
+    popup(in: discoveryHost, "deadcells.\(row).choice")
+}
+func discoveryButton(_ row: String) -> NativeAccessibilityControl? {
+    discoveryHost.layoutSubtreeIfNeeded()
+    return nativeAccessibilityControls(discoveryHost).first { $0.identifier == "deadcells.\(row).action" }
+}
+func chosenBlueprint(_ row: String) -> String? {
+    discoveryMenu(row)?.accessibilityValue() as? String
+}
+let discoveryStatus = (nextRun as! [String: Any]).merging([
+    "permanentRunes": ["profileGeneration": 41, "grants": []] as [String: Any],
+]) { _, new in new }
+let discoveryChoices = [
+    ["id": "Whip", "title": "Whip", "category": "gear"],
+    ["id": "IceShield", "title": "Ice Shield", "category": "gear"],
+    ["id": "PrisonerSkeleton", "title": "Skeleton", "category": "outfit"],
+    ["id": "GuillainThief", "title": "Robber", "category": "outfit"],
+]
+try JSONSerialization.data(withJSONObject: discoveryChoices)
+    .write(to: folder.appendingPathComponent("discovery-choices.json"))
+try refreshProfile(discoveryStatus)
+wait("the discovery menu never became available") { discoveryMenu(gearRow)?.isEnabled == true }
+retainedChoice(discoveryMenu(gearRow)!, "$load")()
+wait("the two discovery menus shared the wrong category") {
+    !model.busy && chosenBlueprint(gearRow) == "Whip" && chosenBlueprint(outfitRow) == "Skeleton"
+        && discoveryMenu(gearRow)?.numberOfItems == 3 && discoveryMenu(outfitRow)?.numberOfItems == 3
+}
+let selectShield = retainedChoice(discoveryMenu(gearRow)!, "IceShield")
+selectShield()
+retainedChoice(discoveryMenu(outfitRow)!, "GuillainThief")()
+wait("the native discovery selections never changed") {
+    chosenBlueprint(gearRow) == "Ice Shield" && chosenBlueprint(outfitRow) == "Robber"
+}
+try refreshProfile(discoveryStatus)
+wait("refresh discarded an explicit discovery selection") {
+    chosenBlueprint(gearRow) == "Ice Shield" && chosenBlueprint(outfitRow) == "Robber"
+        && discoveryButton(gearRow)?.enabled == true
+}
+check(discoveryButton(gearRow)?.press() == true, "the gear discovery action did not dispatch")
+wait("gear discovery did not remove only the shield") {
+    !model.busy && discoveryMenu(gearRow)?.numberOfItems == 2 && chosenBlueprint(gearRow) == "Whip"
+        && chosenBlueprint(outfitRow) == "Robber"
+}
+selectShield()  // A retired item must not become a latent selection.
+try refreshProfile(discoveryStatus)
+wait("refresh resurrected gear or discarded the outfit") {
+    discoveryMenu(gearRow)?.numberOfItems == 2 && chosenBlueprint(outfitRow) == "Robber"
+        && discoveryButton(outfitRow)?.enabled == true
+}
+check(discoveryButton(outfitRow)?.press() == true, "the outfit discovery action did not dispatch")
+wait("the outfit receipt retained the discovered outfit") {
+    !model.busy && discoveryMenu(outfitRow)?.numberOfItems == 2 && chosenBlueprint(outfitRow) == "Skeleton"
+}
+func showDiscovery(_ choices: [[String: String]], profile: Int) {
+    var state = discoveryStatus
+    state["permanentRunes"] = ["profileGeneration": profile, "grants": []] as [String: Any]
+    state["blueprintDiscovery"] = ["choices": choices]
+    model.applyBackendPayload(["live": state])
+}
+showDiscovery(discoveryChoices, profile: 41)
+wait("a removed item became selected again when it reappeared") {
+    discoveryMenu(gearRow)?.numberOfItems == 3 && chosenBlueprint(gearRow) == "Whip"
+        && chosenBlueprint(outfitRow) == "Skeleton"
+}
+let oldDiscovery = discoveryMenu(gearRow)!
+let retiredLoad = retainedChoice(oldDiscovery, "$load")
+let retiredDiscover = discoveryButton(gearRow)!
+showDiscovery(discoveryChoices, profile: 42)
+_ = retiredDiscover.press()
+retiredLoad()
+selectShield()
+wait("the old profile's menu survived a profile change") {
+    discoveryMenu(gearRow).map { $0 !== oldDiscovery } == true && chosenBlueprint(gearRow) == "Whip"
+}
+model.applyBackendPayload(["live": discoveryStatus])
+check(model.liveDiscoveryChoices == nil, "the new profile inherited an old discovery list")
+showDiscovery(discoveryChoices, profile: 41)
+model.applyBackendPayload(["live": discoveryStatus.merging(["runId": 14]) { _, new in new }])
+check(model.liveDiscoveryChoices == nil, "the next run inherited a discovery list")
+showDiscovery(discoveryChoices, profile: 41)
+showDiscovery([], profile: 41)
+try refreshProfile(discoveryStatus)
+wait("an empty discovery list was treated as a missing update") {
+    model.liveDiscoveryChoices?.isEmpty == true && discoveryButton(gearRow)?.enabled == false
+        && discoveryButton(outfitRow)?.enabled == false
+}
+let discoveryLog = try String(contentsOf: folder.appendingPathComponent("discovery-requests.jsonl"), encoding: .utf8)
+let discoveryRequests = try discoveryLog.split(separator: "\n").map {
+    try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+}
+check(discoveryRequests.compactMap { $0["action"] as? String } == ["options", "discover", "discover"]
+      && discoveryRequests.compactMap { $0["id"] as? String } == ["IceShield", "GuillainThief"]
+      && discoveryRequests.allSatisfy { $0["runId"] as? Int == 13 && $0["profileGeneration"] as? Int == 41 },
+      "the native actions reloaded, retried or dispatched to the wrong discovery owner")
+
 // The equipment section renders loaded wardrobe options from its current
 // observation; a read refresh alone must not close a still-attested picker.
 let wardrobeHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
@@ -445,15 +570,7 @@ for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
     wait("the native \(kind) popup did not display the explicitly loaded choice") {
         wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
     }
-    let statusRead = folder.appendingPathComponent("wardrobe-status-read")
-    if FileManager.default.fileExists(atPath: statusRead.path) {
-        try FileManager.default.removeItem(at: statusRead)
-    }
-    try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("wardrobe-status.json"))
-    model.refreshFromHost()
-    wait("ordinary refresh did not consume the new native status") {
-        FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
-    }
+    try refreshProfile(status)
     check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true,
           "\(kind) lost loaded choices after a successful refresh of the exact same selector")
     let mismatches: [[String: Any]] = [

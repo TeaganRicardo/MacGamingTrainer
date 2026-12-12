@@ -211,7 +211,7 @@ final class DeadCellsModel: TrainerHostModel {
             guard let self else { return }
             self.backendStatus = current
             if self.admission != current.admission { self.admission = current.admission }
-            if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
+            if !self.profileOwnershipConfirmed { self.clearProfileChoices() }
             // Automatic replacement starts a client without calling backendDidStart.
             // Seed its offline settings before any refresh can return fresh defaults.
             if !previous.backendAvailable, current.backendAvailable, self.terminationTarget == nil,
@@ -239,7 +239,7 @@ final class DeadCellsModel: TrainerHostModel {
     func disconnectFromHost() {
         guard liveReady, hostActionsEnabled, let pid = live?.pid, unavailableReason(.liveDisable) == nil else { return }
         connectionChange = .detach(pid: pid)
-        clearWardrobeChoices()
+        clearProfileChoices()
         send(.liveDisable, operation: "host.disconnectGame", announceSuccess: false,
              completion: { [weak self] _ in self?.connectionChange = nil })
     }
@@ -806,7 +806,7 @@ final class DeadCellsModel: TrainerHostModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         switch request {
-        case .liveWearOutfit, .liveWearHead: clearWardrobeChoices()
+        case .liveWearOutfit, .liveWearHead: live?.clearWardrobeChoices()
         default: break
         }
         backendSession.send(
@@ -897,7 +897,7 @@ final class DeadCellsModel: TrainerHostModel {
             if observation.phase == .stale {
                 guard let live, live.phase == .ready, observation.pid == live.pid,
                       observation.runId == live.runId else { return }
-                clearWardrobeChoices()
+                clearProfileChoices()
                 runtimeIssue = .init(key: "deadcells.live.observationDelayed")
                 return
             }
@@ -933,10 +933,10 @@ final class DeadCellsModel: TrainerHostModel {
                 selectedLiveExitID = nil
             }
             if !detached, let live { observation.retainAffixChoices(from: live) }
-            if detached || !wardrobeOwnershipConfirmed {
-                observation.clearWardrobeChoices()
+            if detached || !profileOwnershipConfirmed {
+                observation.clearProfileChoices()
             } else if let live {
-                observation.retainWardrobeChoices(from: live)
+                observation.retainProfileChoices(from: live)
             }
             if detached || runChanged || observation.phase != .ready {
                 selectedMutationToAdd = nil
@@ -957,14 +957,15 @@ final class DeadCellsModel: TrainerHostModel {
         }
     }
 
-    private var wardrobeOwnershipConfirmed: Bool {
+    private var profileOwnershipConfirmed: Bool {
         admission.backendAvailable && admission.protocolCompatible
             && admission.targetOwnershipIssue == nil && !admission.requiresTargetRestart
     }
 
-    private func clearWardrobeChoices() {
-        guard var current = live, current.outfitSelection != nil || current.headSelection != nil else { return }
-        current.clearWardrobeChoices()
+    private func clearProfileChoices() {
+        guard var current = live,
+              current.blueprintDiscovery != nil || current.outfitSelection != nil || current.headSelection != nil else { return }
+        current.clearProfileChoices()
         live = current
     }
 

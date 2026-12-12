@@ -58,7 +58,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
     private(set) var outfitSelection: WardrobeSelection?
     private(set) var headSelection: WardrobeSelection?
     let collectorSelection: CollectorSelection?
-    let blueprintDiscovery: BlueprintDiscovery?
+    private(set) var blueprintDiscovery: BlueprintDiscovery?
 
     var availableMutations: [DeadCellsLiveChoice] {
         let activeIDs = Set((activeMutations ?? []).map(\.id))
@@ -122,11 +122,16 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         compatibleAffixes = loaded
     }
 
-    mutating func retainWardrobeChoices(from previous: Self) {
+    mutating func retainProfileChoices(from previous: Self) {
         guard phase == .ready, previous.phase == .ready,
               let pid, pid == previous.pid, let runId, runId == previous.runId,
-              let profile = permanentRunes?.profileGeneration, profile == previous.permanentRunes?.profileGeneration,
-              let witness = wardrobeWitness, witness == previous.wardrobeWitness else { return }
+              let profile = permanentRunes?.profileGeneration,
+              profile == previous.permanentRunes?.profileGeneration else { return }
+        // Discovery is profile-owned, not tied to an open wardrobe or Collector.
+        // A present list, including an empty one, always replaces the old one.
+        if blueprintDiscovery == nil { blueprintDiscovery = previous.blueprintDiscovery }
+
+        guard let witness = wardrobeWitness, witness == previous.wardrobeWitness else { return }
         switch witness.kind {
         case .outfit:
             if outfitSelection == nil, let loaded = previous.outfitSelection,
@@ -139,6 +144,11 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
                 headSelection = loaded
             }
         }
+    }
+
+    mutating func clearProfileChoices() {
+        blueprintDiscovery = nil
+        clearWardrobeChoices()
     }
 
     mutating func clearWardrobeChoices() {
