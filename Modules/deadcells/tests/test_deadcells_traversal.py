@@ -106,15 +106,33 @@ class TraversalTests(unittest.TestCase):
         door = Object({25: 1, 91: False, 144: True, 146: True})
         button = Object({130: door})
         opened = []
-        calls = {6007: lambda target, kind: target is kind, 6944: lambda *args: opened.append(args)}
+        elevator = Object({25: 1, 91: False, 144: True, 146: True})
+        dispatches = []
+        calls = {
+            6007: lambda target, kind: target is kind or (target is elevator and kind is door),
+            6944: lambda *args: opened.append(args),
+            23285: lambda *args: dispatches.append(args),
+        }
+        classes = {1405: door, 7129: button, 6020: elevator}
         for enabled, target, expected in (
             (False, door, False), (True, object(), False), (True, door, True), (True, button, True),
         ):
             door.fields[144] = True
             opened.clear()
-            execute(stock.ops[:-1], 23, {0: hero, 1: False, 3: target}, {0: enabled, 1405: door, 7129: button}, calls)
+            execute(stock.ops[:-1], 23, {0: hero, 1: False, 3: target}, {0: enabled, **classes}, calls)
             self.assertEqual(opened, [(door, hero, False)] if expected else [])
             self.assertEqual(door.fields[144], not expected)
+
+        # Resolve the stock virtual call to ElevatorDoor.onActivate. With
+        # the lift away it must still summon it; when docked it owns passage.
+        stock.ops[-1] = encode("Call3", {"dst": 2, "fun": 23285, "arg0": 3, "arg1": 0, "arg2": 1})
+        for enabled in (False, True):
+            opened.clear()
+            dispatches.clear()
+            execute(stock.ops, 23, {0: hero, 1: False, 3: elevator}, {0: enabled, **classes}, calls)
+            self.assertEqual(dispatches, [(elevator, hero, False)])
+            self.assertFalse(opened)
+            self.assertTrue(elevator.fields[144])
 
 
 if __name__ == "__main__":

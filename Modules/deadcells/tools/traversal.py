@@ -84,6 +84,9 @@ def _physical_doors(function, encode, enabled):
     block.mark("open")
     block.jump("JTrue", "done", cond=block.field(7, door, 91))  # destroyed
     block.jump("JNotEq", "done", a=block.field(134, door, 25), b=block.field(134, 0, 25))
+    # ElevatorDoor.onActivate calls the lift. Its own fixedUpdate only
+    # keeps the gate open while the platform is docked.
+    block.jump("JTrue", "stock", cond=block.call(7, 6007, door, block.global_(2745, 6020)))
     block.jump("JFalse", "stock", cond=block.field(7, door, 146))  # _closed
     unlocked = block.reg(7)
     block.emit("Bool", dst=unlocked, value=False)
