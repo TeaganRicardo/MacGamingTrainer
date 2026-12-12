@@ -98,6 +98,47 @@ class GiftTransactionTests(SaveTransactionFixture):
         self.work.apply()
         self.assertEqual(Hades2SaveDocument.load(self.path).lua_state["GameState"]["GiftResourceRecord"]["GiftPoints"], 3)
 
+    def test_combined_totals_follow_the_last_contributor_per_resource(self):
+        hecate = "gift:Hecate:GiftPoints"
+        odysseus = "gift:Odysseus:GiftPoints"
+        future = "gift:Hecate:FutureGift"
+        self.work.stage(hecate, "set", 12)
+        self.work.stage(odysseus, "set", 1)
+        self.work.stage(future, "set", 5)
+        self.work.stage("playerStat:TotalTime", "set", 44)
+
+        def effects_by_action():
+            return {action["id"]: [(row["id"], row["before"], row["after"]) for row in action["effects"]]
+                    for action in self.work.review()["actions"]}
+
+        self.assertEqual(effects_by_action(), {
+            hecate: [], odysseus: [("linked:giftTotal:GiftPoints", 11, 14)],
+            future: [("linked:giftTotal:FutureGift", 2, 5)], "playerStat:TotalTime": [],
+        })
+        self.work.stage(hecate, "set", 10)
+        self.assertEqual(effects_by_action()[odysseus], [("linked:giftTotal:GiftPoints", 11, 12)])
+        self.work.unstage(odysseus)
+        self.assertEqual(effects_by_action()[hecate], [("linked:giftTotal:GiftPoints", 11, 14)])
+
+    def test_review_validates_the_combined_total_without_replaying_isolated_deltas(self):
+        self.state["GiftResourceRecord"]["GiftPoints"] = 3
+        self.write(); self.work = self.open()
+        original = self.path.read_bytes()
+        self.work.stage("gift:Odysseus:GiftPoints", "set", 12)  # +9
+        review = self.work.stage("gift:Hecate:GiftPoints", "set", 0)  # -7, invalid alone
+        self.assertEqual((review["actionCount"], review["effectCount"]), (2, 1))
+        self.assertEqual([(action["id"], row["before"], row["after"])
+                          for action in review["actions"] for row in action["effects"]],
+                         [("gift:Hecate:GiftPoints", 3, 5)])
+        with self.assertRaises(ValueError):
+            self.work.unstage("gift:Odysseus:GiftPoints")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.work.apply()
+        saved = Hades2SaveDocument.load(self.path).lua_state["GameState"]
+        self.assertEqual(saved["GiftResourceRecord"]["GiftPoints"], 5)
+        self.assertEqual(saved["GiftRecord"]["Hecate"]["GiftPoints"], 0)
+        self.assertEqual(saved["GiftRecord"]["Odysseus"]["GiftPoints"], 12)
+
     def test_ambiguity_is_scoped_to_actual_required_owner(self):
         self.state["GiftRecord"]["Hecate"] = table([("GiftPoints", 7), ("GiftPoints", 9), ("FutureGift", 2)])
         self.write(); self.work = self.open()
