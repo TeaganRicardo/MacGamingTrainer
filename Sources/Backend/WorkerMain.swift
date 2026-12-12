@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(Darwin)
 import Darwin
 #else
@@ -13,7 +14,15 @@ private struct SessionConfiguration: Decodable {
 
 @main
 enum WorkerMain {
+    // BackendProcess.stop closes stdin and sends SIGTERM concurrently. Keep
+    // adapter cleanup on the serial request thread, never inside the handler.
+    private static let stopping = Atomic(false)
+
     static func main() {
+        stopping.store(false, ordering: .relaxed)
+        signal(SIGTERM) { _ in
+            if !WorkerMain.stopping.exchange(true, ordering: .relaxed) { _ = close(STDIN_FILENO) }
+        }
         do {
             try run()
         } catch {
@@ -70,6 +79,7 @@ enum WorkerMain {
             } catch {
                 response = try router.errorReply(id, .invalid(error.localizedDescription))
             }
+            if stopping.load(ordering: .relaxed) { return }
             try FileHandle.standardOutput.write(contentsOf: channel.frame(response, id: id))
         }
 
@@ -78,8 +88,9 @@ enum WorkerMain {
         var bytes = [UInt8](repeating: 0, count: 8192)
         var line = Data()
         var oversized = false
-        while true {
+        while !stopping.load(ordering: .relaxed) {
             let count = read(STDIN_FILENO, &bytes, bytes.count)
+            if stopping.load(ordering: .relaxed) { return }
             if count < 0 {
                 if errno == EINTR { continue }
                 throw BackendFileChannel.posixError()
@@ -94,6 +105,7 @@ enum WorkerMain {
                 if line.count + end - offset > channel.inlineBytes { oversized = true }
                 if !oversized { line.append(contentsOf: bytes[offset..<end]) }
                 if bytes[end - 1] == 10 {
+                    if stopping.load(ordering: .relaxed) { return }
                     try accept(line, oversized: oversized)
                     line.removeAll(keepingCapacity: true)
                     oversized = false
