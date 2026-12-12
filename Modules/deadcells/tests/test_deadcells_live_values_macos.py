@@ -79,7 +79,9 @@ let folder = URL(fileURLWithPath: arguments[3])
 let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
 localization.language = .en
 let monitor = TrainerTargetProcessMonitor(snapshot: {
-    TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 4242)
+    // The fixture starts with an already-running target. A launch event would
+    // queue an extra Host refresh that can race the explicit wardrobe reads.
+    TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 4242)
 })
 let session = TrainerBackendSession(client: BackendClient(process:
     BackendProcess(executableURL: URL(fileURLWithPath: arguments[1]), argumentsPrefix: ["-u"])))
