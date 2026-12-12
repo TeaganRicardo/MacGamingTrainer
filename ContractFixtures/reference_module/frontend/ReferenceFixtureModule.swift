@@ -80,7 +80,9 @@ enum ReferenceFixtureWorkbenchSection: String, CaseIterable {
 }
 
 struct ReferenceFixtureShortcutStore {
-    static let orderedActions: [ReferenceFixtureShortcutAction] = [.toggleFeature, .disableAll]
+    static let orderedActions = ReferenceFixtureCheats.catalog.definitions.compactMap { definition in
+        definition.shortcutID.map { ReferenceFixtureShortcutAction(rawValue: $0)! }
+    } + [.disableAll]
     private var core: TrainerShortcutStore<ReferenceFixtureShortcutAction>
 
     static func defaultLayout() -> [ReferenceFixtureShortcutAction: HotkeyChord] {
