@@ -60,6 +60,27 @@ def test_reference_module_command_contract_codegen_parity() -> None:
         )
         assert out.read_bytes() == checked_in.read_bytes(), "reference_fixture command contract drifted"
         check_command_budget_audit(MODULE_ID, root=project)
+        verify_command_swift_flags(
+            "ReferenceFixture",
+            [checked_in],
+            """
+var status = TrainerBackendStatus()
+func refusal(_ command: ReferenceFixtureCommand) -> String? {
+    status.admissionIssue(for: command, connected: true)?.key
+}
+precondition(refusal(.status) == "host.backend.error.unavailable")
+status.backendAvailable = true
+status.protocolCompatible = false
+precondition(refusal(.status) == "host.backend.error.protocolMismatch")
+status.protocolCompatible = true
+status.requiresTargetRestart = true
+precondition(refusal(.status) == nil && refusal(.diagnostics) == nil)
+precondition(refusal(.setGold) == "host.backend.admission.targetRestartRequired")
+status.requiresTargetRestart = false
+status.targetOwnershipIssue = TrainerTextToken(key: "host.liveSession.unavailable")
+precondition(refusal(.setGold) == "host.liveSession.unavailable")
+""",
+        )
 
 
 def test_small_timeout_values_preserved() -> None:
