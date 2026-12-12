@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from contextlib import closing
 import io
 import json
 from pathlib import Path
@@ -21,6 +22,7 @@ for entry in (str(TOOLS), str(BACKEND)):
 
 from core.module_manifest import GameModuleManifest  # noqa: E402
 from core.registry import create_adapter, discover_manifests  # noqa: E402
+from core.structured_save_edit import SaveEditorWorkspaceRegistry  # noqa: E402
 from module_inventory import discover_module_manifests, find_module_manifest  # noqa: E402
 from module_support import load_manifest, normalized_manifest  # noqa: E402
 from product_support import load_selection  # noqa: E402
@@ -228,9 +230,24 @@ def check_command_contract_codegen(game_id: str, *, root: Path = ROOT) -> None:
 
 
 def check_command_budget_audit(game_id: str, *, root: Path = ROOT) -> None:
+    with tempfile.TemporaryDirectory(prefix=f"mgt-{game_id}-commands-") as home:
+        with closing(create_adapter(game_id, root / "Modules", home=Path(home))) as adapter:
+            has_editor = adapter.save_workspaces is not None
+
     cmd_contract = __import__(f"games.{game_id}.command_contract", fromlist=["command_budget_audit"])
     rows = cmd_contract.command_budget_audit()
     assert rows, game_id
+    if has_editor:
+        # Codegen and the budget table can agree even when both omit a route.
+        required = {name for name in SaveEditorWorkspaceRegistry.STANDARD_COMMANDS if name.startswith("save_editor_")}
+        metadata = {row["name"]: row for row in cmd_contract.command_metadata()}
+        budgets = {row["name"]: row["timeoutSeconds"] for row in rows}
+        assert required <= metadata.keys(), (game_id, sorted(required - metadata.keys()))
+        for name in required:
+            command = metadata[name]
+            assert command["requiresTrustedTarget"] is False, (game_id, name)
+            assert command["requiresTargetOwnership"] is False, (game_id, name)
+            assert command["timeoutSeconds"] == budgets.get(name), (game_id, name)
     for row in rows:
         outer = float(row["timeoutSeconds"])
         inner = float(row["worstCaseInnerSeconds"])
