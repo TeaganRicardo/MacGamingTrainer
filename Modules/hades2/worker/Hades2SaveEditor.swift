@@ -36,7 +36,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let path = source["relativePath"]!
             result["profile"] = Hades2SaveCodec.identity(path)!.profile
             result["relativePath"] = path
-            result["domains"] = ["entities", "playerStats"]
+            result["domains"] = ["entities", "playerStats", "resources"]
             result["pendingCount"] = (result.removeValue(forKey: "review") as! SaveObject)["count"]
             return result
         case "save_editor_query", "save_editor_stage", "save_editor_unstage", "save_editor_cancel",
@@ -46,28 +46,31 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
         }
 
-        // This slice owns only three stable scalar paths. One read gives their
-        // original typed values (the generic review's before/after are display text).
-        let request = input.filter { ["workspaceId", "language"].contains($0.key) }
+        // Read the bounded inventory and statistics together; Core's review
+        // carries display strings rather than the original typed values.
+        var request = input.filter { ["workspaceId", "language"].contains($0.key) }
+        request["limit"] = 200
         let original = try dispatch("save_editor_query", params: request)
         guard let baseline = original["baselineGeneration"] as? String,
               input["baselineGeneration"] as? String == baseline else {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
         }
+        var aliases = [String: String]()
         let rows = (original["rows"] as! [SaveObject]).map { raw in
             var row = raw
+            aliases[raw["id"] as! String] = row.removeValue(forKey: "chineseName") as? String
             row["mutationKinds"] = row.removeValue(forKey: "operations")
             for field in ["displayValue", "ownerId", "baselineGeneration"] { row[field] = nil }
             return row
         }
         if command == "save_editor_query" {
-            var result = try statPage(rows, input)
+            var result = try scalarPage(rows, input, aliases: aliases)
             result["baselineGeneration"] = baseline
             return result
         }
         if command == "save_editor_apply" {
             // Local, unsubmitted text drafts never enter Core's staged batch.
-            // Setting a stat cannot retire or re-index any other stat path.
+            // Named scalar writes preserve all other scalar paths.
             guard let drafts = (input.removeValue(forKey: "draftEntryIds") ?? [String]()) as? [String],
                   drafts.allSatisfy({ !$0.isEmpty }) else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
@@ -87,6 +90,10 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             var change: SaveObject = ["id": id, "domain": row["domain"]!, "rawId": row["rawId"]!,
                 "operation": action["operation"]!, "before": row["value"]!, "after": action["value"]!]
             changes.append(change)
+            if let present = row["beforePresent"] {
+                change["beforePresent"] = present
+                change["afterPresent"] = true
+            }
             change["entryId"] = id
             change["entityId"] = "entry:" + id
             change["entityName"] = row["name"]
@@ -106,10 +113,10 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 "actions": actions, "effectCount": 0]
     }
 
-    private func statPage(_ rows: [SaveObject], _ params: SaveObject) throws -> SaveObject {
-        guard let domain = params["domain"] as? String, ["playerStats", "entities"].contains(domain),
+    private func scalarPage(_ rows: [SaveObject], _ params: SaveObject, aliases: [String: String]) throws -> SaveObject {
+        guard let domain = params["domain"] as? String, ["playerStats", "entities", "resources"].contains(domain),
               let scope = (params["scope"] ?? "all") as? String,
-              domain == "playerStats" || ["records", "all"].contains(scope),
+              ["records", "resources", "all"].contains(scope),
               let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty,
               (params["stateFilter"] ?? "all") as? String == "all",
               let search = (params["search"] ?? "") as? String, search.unicodeScalars.count <= 256,
@@ -119,9 +126,10 @@ extension WorkerSave where Codec == Hades2SaveCodec {
         }
         let needle = search.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         var page: SaveObject = ["domain": domain, "offset": offset, "limit": limit, "nativeEvidenceUnavailable": false]
-        if domain == "playerStats" {
+        if domain != "entities" {
             let matches = rows.filter { row in
-                needle.isEmpty || ["rawId", "name", "englishName"].contains {
+                guard row["domain"] as? String == domain else { return false }
+                return needle.isEmpty || ["rawId", "name", "englishName"].contains {
                     (row[$0] as! String).lowercased().contains(needle)
                 }
             }
@@ -130,14 +138,16 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             return page
         }
 
-        // Each statistic is one entity; zero/unavailable rows are searchable
+        // Each scalar is one entity; zero/unavailable rows are searchable
         // but do not appear in an unfiltered browse.
         let words = needle.split(whereSeparator: \.isWhitespace)
         var matches = [(Int, String, SaveObject)]()
         for row in rows {
             let id = row["id"] as! String, title = row["name"] as! String
-            let field = Hades2SaveCodec.stats.first { $0.id == id }!
-            let terms = [id, "entry:" + id, field.name, field.english, field.chinese].map { $0.lowercased() }
+            let owner = row["domain"] as? String == "resources" ? "resources" : "records"
+            if scope != "all" && scope != owner { continue }
+            let terms = [id, "entry:" + id, row["rawId"] as! String, row["englishName"] as! String,
+                         aliases[id]!].map { $0.lowercased() }
             if words.isEmpty {
                 guard let value = row["value"] as? NSNumber, value.doubleValue != 0 else { continue }
             } else if !words.allSatisfy({ word in terms.contains { $0.contains(word) } }) { continue }

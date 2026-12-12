@@ -18,6 +18,7 @@ from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
 from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
+from games.hades2.save_native_ids import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2.save_workspace import Hades2SaveWorkspace
 from hades2_save import document
@@ -100,6 +101,38 @@ request("peer", "save_editor_review", b, ["language": "en"])
 request("peer-untargeted", "save_editor_apply", b, [:], failure: true)
 request("close", "save_editor_close", b)
 request("expired", "save_editor_review", b, [:], failure: true)
+func resource(_ name: String, _ value: Any) -> Object {
+    ["entryId": "resource:" + name, "operation": "set", "value": value, "language": "en"]
+}
+let empty = request("empty", "save_editor_open", [:], ["source": key(7), "target": key(7)])
+let emptyPath = root.appendingPathComponent("saves/Profile7.sav")
+let initial = try Data(contentsOf: emptyPath)
+request("balances", "save_editor_query", empty, ["domain": "resources", "limit": 200, "language": "en"])
+request("localized", "save_editor_query", empty, ["domain": "entities", "scope": "resources",
+    "language": "en", "search": "灰烬"])
+request("create", "save_editor_stage", empty, resource("MetaCurrency", 0))
+request("undo", "save_editor_unstage", empty, ["entryId": "resource:MetaCurrency"])
+let unchanged = try Data(contentsOf: emptyPath)
+precondition(unchanged == initial)
+request("recreate", "save_editor_stage", empty, resource("MetaCurrency", 0))
+request("late", "save_editor_stage", empty, resource("WeaponPointsRare", 7))
+request("run-only", "save_editor_stage", empty, resource("Money", 11), failure: true)
+request("boolean", "save_editor_stage", empty, resource("GiftPoints", true), failure: true)
+request("fraction", "save_editor_stage", empty, resource("GiftPoints", 0.5), failure: true)
+request("overflow", "save_editor_stage", empty, resource("GiftPoints", 9007199254740992), failure: true)
+let published = request("publish", "save_editor_apply", empty, ["draftEntryIds": ["resource:GiftPoints"]])
+request("repeat", "save_editor_stage", published, resource("MetaCurrency", 0))
+request("change", "save_editor_stage", published, resource("WeaponPointsRare", 11))
+request("publish-again", "save_editor_apply", published)
+try Data(contentsOf: emptyPath).write(to: root.appendingPathComponent("empty-edited.sav"))
+let mixed = request("mixed", "save_editor_open", [:], ["source": key(8), "target": key(8)])
+request("duplicate-balance", "save_editor_stage", mixed, resource("MetaCurrency", 1), failure: true)
+request("typed-balance", "save_editor_stage", mixed, resource("GiftPoints", 1), failure: true)
+request("future", "save_editor_stage", mixed, resource("Future", 1), failure: true)
+request("sibling-balance", "save_editor_stage", mixed, resource("TrashPoints", 4))
+request("sibling-apply", "save_editor_apply", mixed)
+try Data(contentsOf: root.appendingPathComponent("saves/Profile8.sav")).write(
+    to: root.appendingPathComponent("mixed-edited.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -127,6 +160,10 @@ def exercise(root):
     saves = root / "saves"
     saves.mkdir()
     game = root / "Fixture.app"
+    for language, name in [("en", "Ashes"), ("zh-CN", "灰烬")]:
+        location = game / "Contents/Resources/Content/Game/Text" / language
+        location.mkdir(parents=True)
+        (location / "HelpText.sjson").write_text(f'{{ Id = "MetaCurrency" DisplayName = "{name}" }}')
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
@@ -137,6 +174,15 @@ def exercise(root):
     (saves / "Profile4.v.sav").write_bytes(b"marker")
     (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
     (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile2")
+    empty = Hades2SaveDocument.from_bytes(document(70, "missing owner"))
+    del empty.lua_state["GameState"]["Resources"]
+    (saves / "Profile7.sav").write_bytes(empty.to_bytes())
+    mixed = Hades2SaveDocument.from_bytes(document(80, "mixed owner"))
+    mixed.lua_state["GameState"]["Resources"] = LuaTable(0, 6, [
+        ("MetaCurrency", 3), ("MetaCurrency", 4), ("GiftPoints", "later schema"), ("Future", "\udcff"),
+        ("TrashPoints", 1), ("Money", 100),
+    ])
+    (saves / "Profile8.sav").write_bytes(mixed.to_bytes())
     (root / "newer.sav").write_bytes(document(900, "newer"))
     initial = {file.name: file.read_bytes() for file in saves.iterdir()}
     spec = SaveManagementSpec((SaveRootSpec("main", str(saves), ("Profile*.sav", "activeProfile", "saveinfo")),),
@@ -148,6 +194,8 @@ def exercise(root):
     (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile1")
     (saves / "Profile2.sav").write_bytes(document(200, "after-backup"))
     expected = Hades2SaveWorkspace.open(service, snapshot_id=snapshot, game_path=game)
+    source = {"rootId": "main", "relativePath": "Profile7.sav"}
+    resources = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
     watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],
@@ -185,6 +233,26 @@ def exercise(root):
     original.lua_state["GameState"]["TotalRequiredEnemyKills"] = 12
     assert actual.header == original.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(original.lua_values)
+    rows = resources.query(domain="resources", language="en", limit=200)["items"]
+    balances = [row for row in rows if row["domain"] == "resources"]
+    assert {row["rawId"] for row in balances} == RESOURCE_IDS
+    assert answers["balances"]["items"] == balances
+    assert answers["localized"]["entities"] == resources.query(
+        domain="entities", scope="resources", language="en", search="灰烬")["entities"]
+    assert answers["localized"]["entities"][0]["name"] == "Ashes"
+    resources.stage("resource:MetaCurrency", "set", 0)
+    assert answers["create"]["actions"] == resources.review()["actions"]
+    assert answers["undo"]["actions"] == [] and answers["repeat"]["actions"] == []
+    resources.stage("resource:WeaponPointsRare", "set", 7)
+    assert answers["late"]["actions"] == resources.review()["actions"]
+    assert answers["publish"]["continuousDraftEntryIds"] == ["resource:GiftPoints"]
+    assert answers["change"]["actions"][0]["beforePresent"] and answers["change"]["actions"][0]["before"] == 7
+    empty.lua_state["GameState"]["Resources"] = LuaTable(0, 2, [("MetaCurrency", 0), ("WeaponPointsRare", 11)])
+    mixed.lua_state["GameState"]["Resources"]["TrashPoints"] = 4
+    for name, reference in [("empty", empty), ("mixed", mixed)]:
+        edited = Hades2SaveDocument.load(root / f"{name}-edited.sav")
+        assert edited.header == reference.header
+        assert _encode_luabins(edited.lua_values) == _encode_luabins(reference.lua_values)
     assert answers["restore"]["operation"]["restored"] and answers["restore"]["operation"]["hot"]
     assert {file.name: file.read_bytes() for file in saves.iterdir()} == initial
     assert all(row["valid"] for row in service.list_state()["snapshots"])

@@ -99,32 +99,42 @@ private enum LuaValue {
         return found
     }
 
+    func child(_ key: String) throws -> LuaValue? {
+        guard case .table(_, let entries) = self else { throw Lookup.unsupported }
+        return try index(key, in: entries).map { entries[$0].value }
+    }
+
     func number(_ path: ArraySlice<String>) throws -> Double? {
         guard let key = path.first else {
             guard case .number(let bits) = self else { throw Lookup.unsupported }
             return Double(bitPattern: bits)
         }
-        guard case .table(_, let entries) = self else { throw Lookup.unsupported }
-        guard let i = try index(key, in: entries) else {
+        guard let value = try child(key) else {
             guard path.count == 1 else { throw Lookup.unsupported }
             return nil
         }
-        return try entries[i].value.number(path.dropFirst())
+        return try value.number(path.dropFirst())
     }
 
-    mutating func setNumber(_ number: Double, path: ArraySlice<String>) throws {
+    mutating func setNumber(_ number: Double, path: ArraySlice<String>, createParent: Bool) throws {
         guard let key = path.first else {
             guard case .number = self else { throw Lookup.unsupported }
             self = .number(bits: number.bitPattern)
             return
         }
         guard case .table(let array, var entries) = self else { throw Lookup.unsupported }
-        if let i = try index(key, in: entries) {
-            try entries[i].value.setNumber(number, path: path.dropFirst())
-        } else {
-            guard path.count == 1 else { throw Lookup.unsupported }
-            entries.append((.string(Data(key.utf8)), .number(bits: number.bitPattern)))
+        let i = try index(key, in: entries)
+        var value = i.map { entries[$0].value } ?? .null
+        if createParent, path.count == 2, case .null = value {
+            value = .table(array: 0, entries: [])
         }
+        if i == nil, path.count == 1 {
+            value = .number(bits: number.bitPattern)
+        } else {
+            try value.setNumber(number, path: path.dropFirst(), createParent: createParent)
+        }
+        if let i { entries[i].value = value }
+        else { entries.append((.string(Data(key.utf8)), value)) }
         self = .table(array: array, entries: entries)
     }
 }
@@ -159,8 +169,25 @@ struct Hades2SaveDocument {
 
     func number(path: [String]) throws -> Double? { try values[0].number(path[...]) }
 
-    mutating func setNumber(_ number: Double, path: [String]) throws {
-        try values[0].setNumber(number, path: path[...])
+    /// Resolve each physical owner once for the entire catalog. Absence, a
+    /// typed value and duplicate occurrences have different edit semantics.
+    func resourceBalances() throws -> [String: Result<Double, Lookup>] {
+        guard let state = try values[0].child("GameState") else { throw Lookup.unsupported }
+        guard let owner = try state.child("Resources") else { return [:] }
+        if case .null = owner { return [:] }
+        guard case .table(_, let entries) = owner else { throw Lookup.unsupported }
+        var balances = [String: Result<Double, Lookup>]()
+        for (key, value) in entries {
+            guard case .string(let bytes) = key, let id = String(data: bytes, encoding: .ascii) else { continue }
+            if balances[id] != nil { balances[id] = .failure(.ambiguous) }
+            else if case .number(let bits) = value { balances[id] = .success(Double(bitPattern: bits)) }
+            else { balances[id] = .failure(.unsupported) }
+        }
+        return balances
+    }
+
+    mutating func setNumber(_ number: Double, path: [String], createParent: Bool = false) throws {
+        try values[0].setNumber(number, path: path[...], createParent: createParent)
     }
 
     func encoded() throws -> Data {
