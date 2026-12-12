@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
 from hades_save import Entries, RawNumber, build_save, environment, root_state, sized
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
+from hades_save_browse import check_browse
 
 
 def check_save_worker(root, manifest, host, binary, fixture, suffix):
@@ -104,6 +105,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     missing, = compare(request("absent_slot"))
     assert missing["result"]["defaultSource"] is None
     check_resource_editor(home, saves, router.save_service, request, run)
+    check_browse(home, saves, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)
     (backup_path / "files/main/activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
