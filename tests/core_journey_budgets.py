@@ -14,6 +14,8 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "native.core_generic_save_editor": 45.0,
     "native.reference_module_save_editor": 30.0,
     "native.trainer_tool_windows": 20.0,
+    "native.reference_swift_worker": 30.0,
+    "native.reference_swift_worker_controls": 10.0,
     "reference_fixture.suffix_identity": 30.0,
     "native.reference_fixture_session_integration": 45.0,
     "multi_game.context_state": 90.0,
