@@ -4,6 +4,7 @@ import SwiftUI
 package struct TrainerSaveEditorView: View {
     @StateObject private var model: TrainerSaveEditorModel
     private let titleKey: String
+    private let domainIcons: [String: TrainerSemanticIcon]
 
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -13,7 +14,9 @@ package struct TrainerSaveEditorView: View {
 
     @State private var confirmingRead = false
 
-    package init(model: TrainerSaveEditorModel, titleKey: String = "host.saveEditor.title") {
+    package init(model: TrainerSaveEditorModel, titleKey: String = "host.saveEditor.title",
+                 domainIcons: [String: TrainerSemanticIcon] = [:]) {
+        self.domainIcons = domainIcons
         _model = StateObject(wrappedValue: model)
         self.titleKey = titleKey
     }
@@ -217,7 +220,7 @@ package struct TrainerSaveEditorView: View {
             Button {
                 model.query(offset: model.offset)
             } label: {
-                Image(systemName: TrainerSemanticIcon.Concept.refresh)
+                TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
             .disabled(model.workspaceID == nil || model.hasWorkspaceLock)
@@ -260,7 +263,7 @@ package struct TrainerSaveEditorView: View {
             emptyPrompt: text("host.saveEditor.empty")
         ) {
             let domainTitle = model.selectedDomain?.title ?? text("host.saveEditor.domain")
-            let domainIcon = model.selectedDomain?.icon ?? TrainerSemanticIcon.Section.inventory
+            let domainIcon = model.selectedDomain.flatMap { domainIcons[$0.id] } ?? TrainerSemanticIcon.Section.inventory
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
                     TrainerSection(title: domainTitle, icon: domainIcon) {
@@ -350,7 +353,7 @@ package struct TrainerSaveEditorView: View {
                                     Button {
                                         model.unstage(action.id, baseline: baseline)
                                     } label: {
-                                        Image(systemName: TrainerSemanticIcon.Action.remove)
+                                        TrainerGlyph(.trash)
                                     }
                                     .buttonStyle(.borderless)
                                     .help(text("host.saveEditor.remove"))
@@ -446,7 +449,7 @@ private struct TrainerSaveEditorFieldRow: View {
         VStack(alignment: .leading, spacing: 4) {
             TrainerLabeledControlRow(
                 title: row.name,
-                icon: TrainerSemanticIcon.Action.rename,
+                icon: .edit,
                 tint: theme.accent,
                 emphasized: pending != nil,
                 helpText: warningHelp
@@ -735,7 +738,7 @@ private struct TrainerSaveJSONSheet: View {
     private var action: TrainerSaveEditorReview.Action? { model.review.actions.first { $0.id == row.id } }
 
     var body: some View {
-        TrainerSheetScaffold(title: row.name, icon: TrainerSemanticIcon.Action.edit, width: 700) {
+        TrainerSheetScaffold(title: row.name, icon: .edit, width: 700) {
             if !row.owner.isEmpty {
                 Text(row.owner + " · " + row.group)
                     .font(.caption)

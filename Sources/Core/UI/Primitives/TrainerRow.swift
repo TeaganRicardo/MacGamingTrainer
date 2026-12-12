@@ -32,28 +32,20 @@ package struct TrainerRow<Content: View>: View {
 package struct TrainerIconLabel: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let glyph: TrainerGlyph
+    let icon: TrainerSemanticIcon
     let tint: Color?
     let emphasized: Bool
 
-    package init(title: String, icon: String, tint: Color? = nil, emphasized: Bool = false) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, emphasized: Bool = false) {
         self.title = title
-        self.glyph = .system(icon)
-        self.tint = tint
-        self.emphasized = emphasized
-    }
-
-    package init(title: String, glyph: TrainerGlyph, tint: Color? = nil, emphasized: Bool = false) {
-        self.title = title
-        self.glyph = glyph
+        self.icon = icon
         self.tint = tint
         self.emphasized = emphasized
     }
 
     package var body: some View {
         HStack(spacing: theme.rowIconSpacing) {
-            glyph
-                .font(.title3)
+            TrainerGlyph(icon, size: .row)
                 .foregroundStyle(tint ?? theme.accent)
                 .frame(width: theme.rowGlyphSize, height: theme.rowGlyphSize)
                 .frame(width: theme.rowIconSize, height: theme.rowIconSize)
@@ -74,7 +66,7 @@ package enum TrainerLabeledControlLayout: Equatable {
 package struct TrainerLabeledControlRow<Controls: View>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let glyph: TrainerGlyph
+    let icon: TrainerSemanticIcon
     let tint: Color
     let emphasized: Bool
     let opacity: Double
@@ -82,26 +74,12 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
     let layout: TrainerLabeledControlLayout
     let controls: Controls
 
-    package init(title: String, icon: String, tint: Color, emphasized: Bool,
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, emphasized: Bool,
          opacity: Double = 1, helpText: String = "",
          layout: TrainerLabeledControlLayout = .natural,
          @ViewBuilder controls: () -> Controls) {
         self.title = title
-        self.glyph = .system(icon)
-        self.tint = tint
-        self.emphasized = emphasized
-        self.opacity = opacity
-        self.helpText = helpText
-        self.layout = layout
-        self.controls = controls()
-    }
-
-    package init(title: String, glyph: TrainerGlyph, tint: Color, emphasized: Bool,
-         opacity: Double = 1, helpText: String = "",
-         layout: TrainerLabeledControlLayout = .natural,
-         @ViewBuilder controls: () -> Controls) {
-        self.title = title
-        self.glyph = glyph
+        self.icon = icon
         self.tint = tint
         self.emphasized = emphasized
         self.opacity = opacity
@@ -124,7 +102,7 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
                     minimumIntermediateWidth: theme.shortcutBadgeMinimumWidth,
                     minimumActionWidth: theme.compactActionWidth
                 ) {
-                    TrainerIconLabel(title: title, glyph: glyph, tint: tint, emphasized: emphasized)
+                    TrainerIconLabel(title: title, icon: icon, tint: tint, emphasized: emphasized)
                         .frame(width: theme.pickerActionLabelWidth, alignment: .leading)
                         .help(helpText)
                     controls
@@ -132,7 +110,7 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: theme.rowContentSpacing) {
-                    TrainerIconLabel(title: title, glyph: glyph, tint: tint, emphasized: emphasized)
+                    TrainerIconLabel(title: title, icon: icon, tint: tint, emphasized: emphasized)
                         .help(helpText)
                     Spacer(minLength: 8)
                     controls

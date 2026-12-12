@@ -19,21 +19,21 @@ struct Hades2SaveEditorResultSection: Identifiable {
     let entities: [Hades2SaveEditorEntity]
 
     var titleKey: String { "hades2.saveEditor.group." + id }
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch id {
-        case "characters": return "person.2.fill"
-        case "quests": return "list.bullet.clipboard"
+        case "characters": return .people
+        case "quests": return .checklist
         case "resources": return TrainerSemanticIcon.Section.inventory
-        case "arcana": return "rectangle.stack.fill"
-        case "weapons": return "bolt.shield.fill"
-        case "tools": return "hammer.fill"
-        case "familiars": return "pawprint.fill"
+        case "arcana": return .layers
+        case "weapons": return .armor
+        case "tools": return .hammer
+        case "familiars": return .paw
         case "runs": return TrainerSemanticIcon.Tool.saveHistory
-        case "statistics": return "chart.bar.fill"
-        case "objectives": return TrainerSemanticIcon.Feedback.success
-        case "world": return "building.2.fill"
+        case "statistics": return .chart
+        case "objectives": return .success
+        case "world": return .pavilion
         case "advanced": return TrainerSemanticIcon.Tool.profiles
-        default: return "text.book.closed.fill"
+        default: return .book
         }
     }
 }

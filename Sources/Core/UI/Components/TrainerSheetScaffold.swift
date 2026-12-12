@@ -6,7 +6,7 @@ import SwiftUI
 package struct TrainerSheetScaffold<HeaderActions: View, Content: View, Footer: View>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String?
+    let icon: TrainerSemanticIcon?
     let width: CGFloat
     let minimumWidth: CGFloat
     let headerActions: HeaderActions
@@ -15,7 +15,7 @@ package struct TrainerSheetScaffold<HeaderActions: View, Content: View, Footer: 
 
     package init(
         title: String,
-        icon: String? = nil,
+        icon: TrainerSemanticIcon? = nil,
         width: CGFloat,
         minimumWidth: CGFloat? = nil,
         @ViewBuilder headerActions: () -> HeaderActions,
@@ -35,7 +35,7 @@ package struct TrainerSheetScaffold<HeaderActions: View, Content: View, Footer: 
         VStack(alignment: .leading, spacing: theme.sheetSpacing) {
             TrainerSheetHeaderLayout(spacing: theme.compactControlSpacing) {
                 if let icon {
-                    Label(title, systemImage: icon).font(.title2.bold())
+                    Label(title, trainerIcon: icon).font(.title2.bold())
                 } else {
                     Text(title).font(.title2.bold())
                 }

@@ -123,7 +123,7 @@ package enum TrainerHostConnectReason: Equatable {
 package struct TrainerWorkbenchSectionItem: Identifiable {
     package let id: String
     package let titleKey: String
-    package let icon: String
+    package let icon: TrainerSemanticIcon
     package var separatedFromPrevious: Bool
     package var keyboardShortcut: KeyboardShortcut?
     package var onSelect: (@MainActor () -> Void)?
@@ -131,7 +131,7 @@ package struct TrainerWorkbenchSectionItem: Identifiable {
     package init(
         id: String,
         titleKey: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         separatedFromPrevious: Bool = false,
         keyboardShortcut: KeyboardShortcut? = nil,
         onSelect: (@MainActor () -> Void)? = nil
@@ -150,7 +150,7 @@ package struct TrainerWorkbenchSearchCatalog {
         package let id: String
         package let title: String
         package let detail: String
-        package let icon: String
+        package let icon: TrainerSemanticIcon
         package let sectionID: String
         package let isAvailable: Bool
         /// A disabled action can still have a section the user can reveal.
@@ -162,7 +162,7 @@ package struct TrainerWorkbenchSearchCatalog {
             id: String,
             title: String,
             detail: String,
-            icon: String,
+            icon: TrainerSemanticIcon,
             sectionID: String,
             isAvailable: Bool = true,
             canNavigate: Bool? = nil,

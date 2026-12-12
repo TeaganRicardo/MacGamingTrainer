@@ -156,7 +156,7 @@ package struct TrainerFeatureControlState {
 
 struct TrainerFeatureToggleRow: View {
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let state: TrainerFeatureControlState
     /// What the feature does. It belongs to the label: help on the whole row
     /// would replace the switch's own phase help.
@@ -164,7 +164,7 @@ struct TrainerFeatureToggleRow: View {
     let shortcutText: String?
     let action: () -> Void
 
-    init(title: String, icon: String, state: TrainerFeatureControlState, helpText: String = "", shortcutText: String?, action: @escaping () -> Void) {
+    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, helpText: String = "", shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
@@ -192,7 +192,7 @@ struct TrainerFeatureToggleRow: View {
 struct TrainerFeatureMultiplierRow: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let state: TrainerFeatureControlState
     @Binding var text: String
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
@@ -200,7 +200,7 @@ struct TrainerFeatureMultiplierRow: View {
     let shortcutText: String?
     let action: () -> Void
 
-    init(title: String, icon: String, state: TrainerFeatureControlState, text: Binding<String>, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
+    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, text: Binding<String>, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
