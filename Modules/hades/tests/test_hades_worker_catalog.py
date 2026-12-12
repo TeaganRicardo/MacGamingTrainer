@@ -2,6 +2,10 @@
 
 import json
 import os
+import platform
+import plistlib
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +17,9 @@ from build_swift_worker import build_worker
 from core.adapter import GameAdapterContext
 from core.protocol import JsonlRequestRouter
 from games.hades.adapter import HadesAdapter
+from games.hades import config
+from games.hades.recovery import HadesRecoveryJournal
+from games.hades.schema import default_preferences, PREFERENCE_SCHEMA_VERSION
 from module_support import load_manifest
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
@@ -36,13 +43,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     binary = root / "worker"
     build_worker("hades", binary, optimize=False)
     manifest = load_manifest("hades").runtime
-    context = GameAdapterContext.from_manifest(manifest, home=root)
-    router = JsonlRequestRouter(HadesAdapter(context, runtime=object(), locate_process=lambda: None),
-                                save_data_root=root / "save", target_running_probe=lambda: False)
     requests = [{"id": "hi", "command": "hello", "params": {}}]
     requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
     requests.append(requests[1])  # A replay gets a distinct consumable frame.
     requests.append({"id": "0", "command": "catalog", "params": {"language": "en"}})
+    requests.append({"id": "profiles", "command": "list_profiles", "params": {}})
     source = root / "main.swift"
     source.write_text("import Foundation\n" + main_actor_entrypoint(r"""
     let args = CommandLine.arguments
@@ -64,22 +69,121 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     process.stop()
     while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
     precondition(exited)
-    try JSONSerialization.data(withJSONObject: replies).write(to: URL(fileURLWithPath: args[4]))
+    let result: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier, "replies": replies]
+    try JSONSerialization.data(withJSONObject: result).write(to: URL(fileURLWithPath: args[4]))
     """))
     host = root / "host"
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
-    (root / "requests").write_text(json.dumps(requests))
-    launch_fixture(
-        [str(host), FixtureWorker(str(binary)), str(manifest.source_path), str(root / "requests"), str(root / "replies")],
-        check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
-        env=dict(os.environ, HOME=temporary, CFFIXED_USER_HOME=temporary),
-    )
-    replies = json.loads((root / "replies").read_text())
-    for request, actual in zip(requests, replies, strict=True):
-        with patch("logging.exception"):  # Invalid queries intentionally exercise typed errors.
-            expected = router.handle(request)
-        if expected["ok"]:
-            assert actual == expected, request
-        else:
-            assert not actual["ok"] and actual["error"] == expected["error"], (request, actual["error"])
-    print(f"Hades Swift worker: {len(requests)} catalog/hello/receipt comparisons match")
+    # The Host can double as a selected, incompatible synthetic process. A
+    # unique filename and path keep the probe independent of all real games.
+    fixture = root / "module.json"
+    metadata = json.loads(manifest.source_path.read_text())
+    process = "mgt" + root.name[-8:]
+    suffix = f"Hades/Game.macOS.app/Contents/MacOS/{process}"
+    metadata["targetApplication"].update(processName=process, executablePathSuffix=suffix)
+    fixture.write_text(json.dumps(metadata))
+    (root / "backend").mkdir()
+    for name in ("catalog.json", "resource_catalog.json", "world_catalog.json"):
+        shutil.copyfile(manifest.source_path.parent / "backend" / name, root / "backend" / name)
+
+    def run(index, batch, preferences=None, journal=None, *, installed=False, selected=False):
+        home = root / str(index)
+        context = GameAdapterContext.from_manifest(manifest, home=home)
+        context.data_dir.mkdir(parents=True)
+        marker = context.data_dir / "runtime-request.json"
+        if journal is not None:
+            marker.write_text(json.dumps(journal))
+        if preferences is not None:
+            (context.data_dir / "preferences.json").write_text(json.dumps(preferences))
+        launcher = host
+        if installed:
+            apps = home / "Library/Application Support/Steam/steamapps"
+            exe = apps / "common" / suffix
+            exe.parent.mkdir(parents=True)
+            shutil.copy2(host, exe)
+            bundle = exe.parents[2]
+            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": process}))
+            text = bundle / "Contents/Resources/Content/buildinfo.txt"
+            text.parent.mkdir(parents=True)
+            text.write_text("\n  synthetic-build  \n")
+            (apps / f"appmanifest_{config.STEAM_APP_ID}.acf").write_text('AppState { buildid "synthetic" }')
+            if selected:
+                launcher = exe
+        adapter = HadesAdapter(context, runtime=object(), locate_process=lambda: None,
+                               recovery=HadesRecoveryJournal(marker))
+        router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
+        if preferences:
+            adapter.profiles.root.mkdir()
+            for name, fields in records.items():
+                document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
+                adapter.profiles.path(name).write_text(json.dumps(document))
+        def snapshot():
+            return {p: p.read_bytes() for p in context.data_dir.rglob("*.json")}
+        before = snapshot()
+        inputs, output = home / "requests", home / "replies"
+        inputs.write_text(json.dumps(batch))
+        launch_fixture(
+            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
+            check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
+            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
+        )
+        assert snapshot() == before
+        host_result = json.loads(output.read_text())
+        if selected:
+            adapter.locate_process = lambda: (host_result["pid"], str(launcher))
+        for request, actual in zip(batch, host_result["replies"], strict=True):
+            with patch("logging.exception"), patch.object(config, "HOME", home), patch.object(config, "GAME_EXECUTABLE_NAME", process):
+                expected = router.handle(request)
+            assert actual == expected, (index, request, actual, expected)
+
+    run(0, requests)
+    current = default_preferences()
+    current.update(healthLock={"current": 8, "max": 10}, rerollsLock=0, resourceLocks={"Gems": 4},
+                   gameSpeed=1.25, boonForceLegendary=True, fishingChance=0, chaosGateChance=12.5)
+    legacy = dict(invincibility=True, moneyNoDecrease=True, rerollsNoDecrease=False, fullGodGauge=False,
+                  damageMultiplier=2, moveSpeedMultiplier=3, attackSpeedMultiplier=4, dashBonus=5)
+    records = {
+        "Current": {"schemaVersion": PREFERENCE_SCHEMA_VERSION, "features": current, "shortcuts": {"_layoutVersion": 1}},
+        "旧版": {"schemaVersion": 1, "features": legacy},
+        "Future": {"schemaVersion": PREFERENCE_SCHEMA_VERSION + 1},
+        "Invalid": {"schemaVersion": PREFERENCE_SCHEMA_VERSION, "features": dict(current, gameSpeed=True)},
+    }
+    previous = dict(current)
+    for version, omitted in [
+        (5, ["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier", "resourceMultiplier", "resourceLocks"]),
+        (4, ["fishingChance", "chaosGateChance"]),
+        (3, ["boonForceLegendary", "boonForceDuo"]),
+    ]:
+        previous = {key: value for key, value in previous.items() if key not in omitted}
+        records[str(version)] = {"schemaVersion": version, "features": previous}
+    aliases = {"infiniteHealth": "fullHealth", "infiniteMoney": "moneyNoDecrease",
+               "infiniteRerolls": "rerollsNoDecrease", "forceEnableRerolls": "forceRerolls"}
+    records["2"] = {"schemaVersion": 2, "features": {aliases.get(key, key): val for key, val in previous.items()}}
+    unknown = {"pid": 77, "identity": "synthetic", "method": "set_feature"}
+    confirmed = dict(unknown, schemaVersion=2, outcome="confirmed", receipt={"requestId": "a", "value": None})
+    read = [requests[-1], {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
+            {"id": "status", "command": "status"}, {"id": "reload", "command": "reload_preferences"},
+            {"id": "bad", "command": "catalog", "params": {"query": None}}]
+    run(1, read, records["Current"], confirmed)
+    run(2, read, records["旧版"], unknown)
+    run(3, read, records["Invalid"], {"schemaVersion": 99})
+    run(4, read, records["Future"])
+    for version in range(2, 6):
+        run(version + 3, read, records[str(version)], installed=True)
+    run(9, read, records["Current"], installed=True, selected=True)
+
+    # On Apple Silicon exercise a universal file without launching Rosetta.
+    # The native Host still runs; the inert Intel slice supplies the expected UUID.
+    if platform.machine() == "arm64":
+        intel, universal = root / "intel", root / "universal"
+        subprocess.run(["xcrun", "clang", "-arch", "x86_64", "-x", "c", "-", "-o", str(intel)],
+                       input=b"int main(void) { return 1; }", check=True)
+        subprocess.run(["xcrun", "lipo", "-create", str(host), str(intel), "-output", str(universal)], check=True)
+        host = universal
+    uuid = config.executable_uuid(host)
+    assert uuid
+    metadata["supportedBuild"]["uuid"] = uuid
+    fixture.write_text(json.dumps(metadata))
+    with patch.dict(config.SUPPORTED_BUILD, uuid=uuid):
+        run(10, read, records["Current"], installed=True, selected=True)
+    print(f"Hades Swift worker: {len(requests) + 10 * len(read)} full Host receipt comparisons match")
