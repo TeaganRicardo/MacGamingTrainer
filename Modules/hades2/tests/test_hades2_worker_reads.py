@@ -1,0 +1,173 @@
+"""Replay the same read-only Hades II journey through the two real Host pipes."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from unittest.mock import patch
+
+MGT_PLATFORM = "macos"
+ROOT = Path(__file__).resolve().parents[3]
+MODULE = ROOT / "Modules/hades2"
+FIXTURES = MODULE / "tests/fixtures"
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests")]
+import build_swift_worker
+from build_inputs import runtime_source_files
+from games.hades2 import config, operation_budgets
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+
+HOST = r"""
+let args = CommandLine.arguments
+let base = URL(fileURLWithPath: args[3])
+let input = try Data(contentsOf: base.appendingPathComponent("requests.json"))
+let requests = try JSONSerialization.jsonObject(with: input) as! [[String: Any]]
+let python = args[4] == "python"
+let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]),
+                             argumentsPrefix: python ? ["-I", "-B", "-u"] : [])
+var replies = [[String: Any]]()
+var exited = false
+try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
+    onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
+    onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
+for request in requests { process.send(request) { error in precondition(error == nil) } }
+let deadline = Date().addingTimeInterval(20)
+while replies.count < requests.count && !exited && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+}
+precondition(replies.count == requests.count, "Missing reply: \(replies.count) of \(requests.count)")
+process.stop()
+while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+precondition(exited)
+try JSONSerialization.data(withJSONObject: replies).write(to: base.appendingPathComponent(args[4] + ".json"))
+"""
+
+
+def build(root, optimize=False):
+    def files(checkout, directory):
+        for path in runtime_source_files(checkout, directory):
+            yield FIXTURES / "Hades2RecordedReads.swift" if path.name == "Hades2WorkerEntry.swift" else path
+
+    with patch.object(build_swift_worker, "runtime_source_files", files):
+        build_swift_worker.build_worker("hades2", root / "worker", optimize=optimize)
+    main = root / "main.swift"
+    main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
+    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    shutil.copyfile(MODULE / "module.json", root / "module.json")
+    shutil.copyfile(config.supported_reference_path("ui_terminology.json"), root / "ui_terminology.json")
+
+
+def fixture(root):
+    for lang, title in (("en", "Root"), ("zh-CN", "树根")):
+        directory = root / "Fixture.app/Contents/Resources/Content/Game/Text" / lang
+        directory.mkdir(parents=True)
+        (directory / "HelpText.sjson").write_text(
+            f'Id="Leaf" InheritFrom="Root" Id="Root" DisplayName="{title}" Description="{title} 🌱"'
+        )
+    limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES
+    frames, requests = [], []
+
+    def request(command, **params):
+        requests.append({"id": str(len(requests)), "command": command, "params": params})
+
+    def reply(key, data, *, stale=False, ack=True):
+        raw = json.dumps(data, ensure_ascii=False)
+        total = len(raw.encode())
+        if total <= limit:
+            frames.append([key, raw])
+        else:
+            offset = 0
+            generation = key.split(":")[1] if key.startswith("catalog:") else ""
+            for start in range(0, len(raw), limit // 6):
+                fragment = raw[start:start + limit // 6]
+                if offset:
+                    frames.append(["ack", ""])
+                    key = f"page:{generation}:{offset}"
+                    if stale:
+                        frames.append([key, '{"catalogUnavailable":true}'])
+                        break
+                page = {"__trainerStatusPage": fragment, "offset": offset, "totalBytes": total}
+                frames.append([key, json.dumps(page, ensure_ascii=False)])
+                offset += len(fragment.encode())
+        if ack:
+            frames.append(["ack", ""])
+
+    def observation(generation, revision, **fields):
+        retained = fields.pop("retained", [])
+        return dict(fields, scene="run", status="ready",
+                    __trainerObservation=dict(generation=generation, revision=revision, retained=retained))
+
+    a, b = "A", "B"
+    rewards = [{"kind": "trait", "trait": "Leaf", "group": "exact"}]
+    catalog = dict(catalogGeneration=a, rewards=rewards, boons=[], occurrenceTargets=[], nativeRarityOrder=[])
+    rows = dict(resources=[{"id": "Leaf", "count": 12}], currentRunTraits=[{"name": "Leaf"}], elements=[])
+    large = "月🌙" * (limit // 6)
+    request("hello")
+    request("catalog", generation=a)
+    request("status")
+    reply("status:0", observation(a, 1, **rows, pageText=large, pid=1))
+    request("catalog", generation=a)
+    reply("catalog:A", dict(catalog, pageText=large, pid=1))
+    requests.append(requests[-1])
+    requests.append(dict(requests[-1], params={"generation": b}))
+    request("status")
+    reply("status:1", observation(a, 2, money=4, retained=list(rows)))
+    request("catalog", generation=a)
+    reply("catalog:A", dict(catalog, pageText=large), stale=True)
+    request("catalog", generation=a)
+    reply("catalog:A", dict(catalog, rewards=None))
+    request("catalog", generation=a)
+    reply("catalog:A", dict(catalog, catalogGeneration=b))
+    request("catalog", generation=a)
+    reply("catalog:A", catalog)
+    request("status")
+    reply("status:2", observation(b, 1, **rows, capabilities={"hotRestore": True}))
+    request("catalog", generation=a)
+    request("catalog", generation=b)
+    reply("catalog:B", dict(catalog, catalogGeneration=b))
+    request("catalog", generation=b)
+    frames.extend([["catalog:B", '{"catalogGeneration":"B",}'], ["ack", ""]])
+    request("status")
+    reply("status:1", observation(b, 1, **rows), ack=False)  # Stale revision: do not ACK or retry.
+    request("catalog", generation=b)
+    request("status")  # Explicit read after a tainted receipt; no silent reissue.
+    reply("status:1", observation(b, 2, **rows, lastAction={"outcome": "outcome_unknown"}), ack=False)
+    request("status")
+    reply("status:2", observation(b, 3, **rows), ack=False)
+    frames.append(["ack", "fixture release failed"])
+    request("status")  # Lost release: surface the same connection error without a resident call.
+    transcript = dict(pid=4242, resultLimit=limit, seconds=operation_budgets.LUA_EXPRESSION_TIMEOUT_SECONDS,
+                      frames=frames)
+    (root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False))
+    (root / "requests.json").write_text(json.dumps(requests))
+
+
+def run(root, mode):
+    worker, entry = ((sys.executable, FIXTURES / "hades2_recorded_reads.py")
+                     if mode == "python" else (root / "worker", root / "module.json"))
+    launch_fixture([str(root / "host"), FixtureWorker(str(worker)), str(entry), str(root), mode],
+                   env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
+                   journey="hades2.worker_reads." + mode, provisional=True, check=True, capture_output=True)
+    return json.loads((root / (mode + ".json")).read_bytes())
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mgt-h2-reads-") as directory:
+        root = Path(directory)
+        build(root)
+        fixture(root)
+        expected, actual = run(root, "python"), run(root, "swift")
+        for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
+            assert left == right, (index, str(left)[:250], str(right)[:250])
+        assert actual[2]["targetScope"] == {"kind": "process", "pid": 4242}
+        assert actual[2]["result"]["resources"][0]["officialDescription"]["en"]["text"] == "Root 🌱"
+        assert actual[3] == actual[4] and actual[5]["error"]["code"] == "duplicate_conflict"
+        assert actual[6]["result"]["resources"] == actual[2]["result"]["resources"]
+        assert all(actual[i]["result"] == {} for i in (1, 7, 8, 9, 12, 14, 16))
+        assert actual[13]["result"]["catalogGeneration"] == "B"
+        assert all(actual[i]["error"]["code"] == "outcome_unknown" for i in (15, 17))
+        assert actual[18]["error"]["code"] == "restart_required"
+        assert actual[19]["error"] == actual[18]["error"]
+        print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
