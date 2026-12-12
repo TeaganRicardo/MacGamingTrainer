@@ -33,6 +33,7 @@ enum DeadCellsRequest {
     case deleteProfile(name: String)
     case diagnostics
     case liveLaunch, liveState, liveReadOnlyState, liveDisable, liveResetAll
+    case liveApplyPreferences(pid: Int32, runID: Int)
     case liveSet(field: String, value: Any)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
@@ -71,6 +72,7 @@ enum DeadCellsRequest {
         case .liveLaunch: .liveLaunch
         case .liveState, .liveReadOnlyState: .liveState
         case .liveDisable, .liveResetAll: .liveDisable
+        case .liveApplyPreferences: .liveApplyPreferences
         case .liveSet: .liveSet
         case .liveEncounter: .liveEncounter
         case .workshopCatalog: .workshopCatalog
@@ -105,6 +107,8 @@ enum DeadCellsRequest {
             return ["feature": field, "value": value]
         case .liveResetAll:
             return ["resetDesired": true]
+        case .liveApplyPreferences(let pid, let runID):
+            return ["pid": pid, "runId": runID]
         case .liveReadOnlyState:
             return ["readOnly": true]
         case .setDropChance(let field, let value):
