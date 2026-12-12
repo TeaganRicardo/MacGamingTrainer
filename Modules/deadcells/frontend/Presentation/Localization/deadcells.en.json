@@ -346,7 +346,7 @@
     "deadcells.status.waiting": "Continue into a run to connect.",
     "deadcells.status.externalGame": "Dead Cells was opened outside the trainer.",
     "deadcells.status.exitBeforeLaunch": "Quit the current game, then launch it from the trainer.",
-    "deadcells.status.noExitSelected": "Choose an exit first.",
+    "deadcells.status.noExitAvailable": "No exit is available here.",
     "deadcells.status.readOnly": "Read-only",
     "deadcells.status.notAvailableInRun": "Unavailable in this run.",
     "deadcells.error.liveGameSpeedRange": "Enter a speed from 0.25 to 3.",

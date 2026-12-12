@@ -346,7 +346,7 @@
     "deadcells.status.waiting": "进入一局游戏即可连接。",
     "deadcells.status.externalGame": "《死亡细胞》由修改器外部启动。",
     "deadcells.status.exitBeforeLaunch": "退出当前游戏，再从修改器启动。",
-    "deadcells.status.noExitSelected": "请先选择出口。",
+    "deadcells.status.noExitAvailable": "这里没有可用出口。",
     "deadcells.status.readOnly": "只读",
     "deadcells.status.notAvailableInRun": "当前局内不可用。",
     "deadcells.error.liveGameSpeedRange": "请输入 0.25 到 3 之间的速度。",

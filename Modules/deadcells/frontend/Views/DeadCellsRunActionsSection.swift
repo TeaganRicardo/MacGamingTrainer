@@ -68,8 +68,8 @@ struct DeadCellsRunActionsSection: View {
 
     private func exitPicker(owner: ExitOwner) -> some View {
         let exits = model.liveExits
-        let selection = model.selectedLiveExitID
-        let selected = exits.first { $0.id == selection }
+        let selected = model.effectiveLiveExit
+        let selection = selected?.id
         let selectedTitle = selected.flatMap { $0.names?[localization.language.rawValue] } ?? selected?.title
         return TrainerNestedPopupButton(
             title: TrainerPopupLabel(primary: selectedTitle ?? "—"),

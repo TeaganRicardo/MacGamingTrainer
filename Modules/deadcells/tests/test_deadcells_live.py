@@ -322,7 +322,10 @@ class GameFixture:
                     elif operation == TAKE_EXIT:
                         outcome = "stale_scene"
                         if target == self.scene:
-                            outcome, detail = "ok", identifier
+                            if identifier == "T_Courtyard":
+                                outcome, detail = "ok", identifier
+                            else:
+                                outcome = "exit_unavailable"
                 rune_fields = {
                     f"{rune}.{key}": active
                     for rune in PERMANENT_RUNES
@@ -1764,7 +1767,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert enabled(session.disable_effects()) is False
 
 
-    def test_travel_is_acknowledged_before_the_new_scene_is_observed(self):
+    def test_exit_repositioning_keeps_the_current_scene(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
@@ -1773,7 +1776,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             scene = session.state()["encounter"]["sceneId"]
             receipt = session.encounter("exit", scene, "T_Courtyard")
             assert receipt["encounter"]["levelId"] == "PrisonStart"
-            assert receipt["travelTo"] == "T_Courtyard"
+            assert receipt["exitReached"] == "T_Courtyard"
+            assert receipt["encounter"]["sceneId"] == scene
+            with self.assertRaises(AdapterError) as missing:
+                session.encounter("exit", scene, "T_NoPhysicalDoor")
+            assert missing.exception.code == "exit_unavailable"
+            assert session.state()["encounter"]["sceneId"] == scene
             session.process.scene += 1
             session.process.biome = "T_Courtyard"
             with self.assertRaises(AdapterError) as changed:
