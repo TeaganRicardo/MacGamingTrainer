@@ -1,9 +1,12 @@
-// Opt-in SB API feasibility fixture. The only debug target is our own child.
+// Opt-in SB API feasibility fixture. Only the suite-owned heartbeat is eligible.
 #include <lldb/API/LLDB.h>
 #include <lldb/Host/Config.h>
+#include <libproc.h>
 #include <mach-o/dyld.h>
 
 #include <chrono>
+#include <cstdlib>
+#include <limits.h>
 #include <iostream>
 #include <signal.h>
 #include <spawn.h>
@@ -36,7 +39,22 @@ static bool pythonMapped(const char *phase) {
     return found;
 }
 
-static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch) {
+// The survival supervisor needs its own target to outlive this worker.
+// Accept no PID: require the exact sibling executable in the private run directory.
+static pid_t supervisedHeartbeat() {
+    char expected[PATH_MAX];
+    if (!realpath("./heartbeat", expected)) return 0;
+    pid_t children[8]{};
+    if (getppid() == 1 || proc_listchildpids(getppid(), children, sizeof(children)) <= 0) return 0;
+    for (auto pid : children) {
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        if (pid > 0 && pid != getpid() && proc_pidpath(pid, path, sizeof(path)) > 0 &&
+            std::string_view(path) == expected) return pid;
+    }
+    return 0;
+}
+
+static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch, bool supervised) {
     debugger.SetAsync(true);
     std::vector<std::string> settings = {
         "symbols.enable-external-lookup false",
@@ -76,6 +94,13 @@ static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch)
                      uuid && expected == uuid && triple && std::string(triple).starts_with(arch + "-");
         const auto modules = target.GetNumModules();
         const auto during = pythonMapped("attached");
+        if (supervised && match && process.GetState() == lldb::eStateStopped) {
+            std::cout << "stopped " << child << std::endl;
+            std::string action;
+            match = std::getline(std::cin, action) && action == "release";
+        } else if (supervised) {
+            match = false;
+        }
         auto release = process.Detach();
         const auto after = pythonMapped("detached");
         if (!LLDB_ENABLE_PYTHON && (during || after)) return 1;
@@ -92,7 +117,8 @@ static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch)
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    bool supervised = argc == 3 && std::string_view(argv[2]) == "--supervised";
+    if (argc != 2 && !supervised) return 2;
     std::istringstream description(lldb::SBDebugger::GetVersionString());
     std::string name, label, version;
     description >> name >> label >> version;
@@ -108,14 +134,21 @@ int main(int argc, char **argv) {
     const auto mapped = pythonMapped("initialized");
     if (!LLDB_ENABLE_PYTHON && mapped) return 1;
     pid_t child;
-    char path[] = "./heartbeat";
-    char *args[] = {path, nullptr};
-    if (posix_spawn(&child, path, nullptr, nullptr, args, environ)) return 1;
+    if (supervised) {
+        child = supervisedHeartbeat();
+        if (!child) return 1;
+    } else {
+        char path[] = "./heartbeat";
+        char *args[] = {path, nullptr};
+        if (posix_spawn(&child, path, nullptr, nullptr, args, environ)) return 1;
+    }
     auto debugger = lldb::SBDebugger::Create(false);
-    int result = run(debugger, child, argv[1]);
+    int result = run(debugger, child, argv[1], supervised);
     lldb::SBDebugger::Destroy(debugger);
     lldb::SBDebugger::Terminate();
-    kill(child, SIGTERM);
-    waitpid(child, nullptr, 0);
+    if (!supervised) {
+        kill(child, SIGTERM);
+        waitpid(child, nullptr, 0);
+    }
     return result;
 }
