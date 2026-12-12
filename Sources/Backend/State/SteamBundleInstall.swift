@@ -1,0 +1,184 @@
+import Foundation
+
+/// An explicit process selection wins. Otherwise prefer the library advertising
+/// this app, then the first complete bundle. A fallback path is not proof that
+/// the game is installed; the adapter inspects the selected build.
+struct SteamBundleInstall {
+    let bundle: URL
+    let executable: URL
+    let manifest: URL
+
+    static func metadata(at url: URL) -> [String: Any] {
+        let parsed = SteamKeyValues.read(url)
+        return (parsed["appstate"]?.section ?? parsed).dictionary
+    }
+
+    static func resolve(
+        home: URL, appID: String, directory: String, appName: String, executableName: String,
+        bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil
+    ) -> Self {
+        let root = home.appendingPathComponent("Library/Application Support/Steam")
+        let filename = "appmanifest_\(appID).acf"
+        let primary = root.appendingPathComponent("steamapps/" + filename)
+
+        func install(_ acf: URL, _ folder: String) -> Self {
+            let app = acf.deletingLastPathComponent().appendingPathComponent("common/\(folder)/\(appName)")
+            return Self(bundle: app, executable: app.appendingPathComponent("Contents/MacOS/" + executableName),
+                        manifest: acf)
+        }
+        func installFolder(_ acf: URL) -> String {
+            guard let folder = (metadata(at: acf)["installdir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !folder.isEmpty else { return directory }
+            return folder
+        }
+        func manifests() -> [URL] {
+            libraries(root: root, appID: appID).flatMap { library in
+                ["steamapps", "SteamApps"].map { library.appendingPathComponent($0 + "/" + filename) }
+            }
+        }
+        func manifest(for app: URL) -> URL {
+            var parent = app.deletingLastPathComponent()
+            while true {
+                let direct = parent.appendingPathComponent(filename)
+                if isFile(direct) { return direct }
+                if parent.path == "/" { break }
+                parent.deleteLastPathComponent()
+            }
+            let folder = app.deletingLastPathComponent()
+            for ancestor in [folder, folder.deletingLastPathComponent()] where ancestor.lastPathComponent == "common" {
+                return ancestor.deletingLastPathComponent().appendingPathComponent(filename)
+            }
+            for acf in manifests() where isFile(acf) {
+                let candidate = install(acf, installFolder(acf))
+                if candidate.bundle.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path { return acf }
+            }
+            return primary
+        }
+
+        if let app = selectedBundle {
+            return Self(bundle: app, executable: app.appendingPathComponent("Contents/MacOS/" + executableName),
+                        manifest: manifest(for: app))
+        }
+        if let executable = selectedExecutable {
+            let macOS = executable.deletingLastPathComponent()
+            let contents = macOS.deletingLastPathComponent()
+            if macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents" {
+                let app = contents.deletingLastPathComponent()
+                return Self(bundle: app, executable: executable, manifest: manifest(for: app))
+            }
+        }
+        var fallback: Self?
+        for acf in manifests() {
+            let folder = installFolder(acf)
+            for name in folder == directory ? [directory] : [folder, directory] {
+                let candidate = install(acf, name)
+                if candidate.matches(executableName: executableName, bundleID: bundleID) { return candidate }
+            }
+            if fallback == nil, isFile(acf) { fallback = install(acf, folder) }
+        }
+        return fallback ?? install(primary, directory)
+    }
+
+    private static func isFile(_ url: URL) -> Bool {
+        (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private func matches(executableName: String, bundleID: String?) -> Bool {
+        let plist = bundle.appendingPathComponent("Contents/Info.plist")
+        guard (try? bundle.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+              (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              (try? plist.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              info["CFBundleExecutable"] as? String == executableName else { return false }
+        if let id = bundleID, !id.isEmpty { return info["CFBundleIdentifier"] as? String == id }
+        return true
+    }
+
+    private static func libraries(root: URL, appID: String) -> [URL] {
+        var preferred = [URL](), other = [URL]()
+        for path in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+            let parsed = SteamKeyValues.read(root.appendingPathComponent(path))
+            let section = parsed["libraryfolders"]?.section ?? parsed
+            for key in section.keys {
+                let record = section[key]?.section
+                let raw = record?["path"]?.text ?? (key.allSatisfy(\.isNumber) ? section[key]?.text : nil)
+                guard let path = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { continue }
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                if record?["apps"]?.section?[appID] != nil { preferred.append(url) }
+                else { other.append(url) }
+            }
+            if !preferred.isEmpty || !other.isEmpty { break }
+        }
+        var seen = Set<String>()
+        return (preferred + other + [root]).filter { seen.insert($0.path).inserted }
+    }
+}
+
+/// Valve KeyValues has quoted and bare words, line comments, escaped paths,
+/// case-insensitive keys and ordered library entries. Preserve that order.
+private struct SteamKeyValues {
+    enum Value {
+        case string(String), object(SteamKeyValues)
+        var text: String? { if case .string(let value) = self { return value }; return nil }
+        var section: SteamKeyValues? { if case .object(let value) = self { return value }; return nil }
+    }
+
+    private(set) var keys = [String]()
+    private var fields = [String: Value]()
+    subscript(key: String) -> Value? { fields[key] }
+    var dictionary: [String: Any] {
+        fields.mapValues { value in
+            switch value {
+            case .string(let text): return text
+            case .object(let nested): return nested.dictionary
+            }
+        }
+    }
+
+    static func read(_ url: URL) -> Self {
+        guard let bytes = try? Data(contentsOf: url) else { return Self() }
+        var chars = String(decoding: bytes, as: UTF8.self).unicodeScalars[...]
+        func next() -> String? {
+            while let ch = chars.first {
+                if ch.properties.isWhitespace { chars.removeFirst(); continue }
+                if ch == "/", chars.dropFirst().first == "/" {
+                    chars = chars.drop(while: { $0 != "\n" })
+                    continue
+                }
+                if ch == "{" || ch == "}" { chars.removeFirst(); return String(ch) }
+                if ch == "\"" {
+                    chars.removeFirst()
+                    var result = ""
+                    while let item = chars.popFirst(), item != "\"" {
+                        if item == "\\", let escaped = chars.popFirst() {
+                            switch escaped {
+                            case "n": result += "\n"
+                            case "r": result += "\r"
+                            case "t": result += "\t"
+                            default: result.unicodeScalars.append(escaped)
+                            }
+                        } else { result.unicodeScalars.append(item) }
+                    }
+                    return result
+                }
+                let word = chars.prefix { !$0.properties.isWhitespace && $0 != "{" && $0 != "}" && $0 != "\"" }
+                chars = chars[word.endIndex...]
+                return String(word)
+            }
+            return nil
+        }
+        func object() -> Self {
+            var result = Self()
+            while let token = next(), token != "}" {
+                if token == "{" { continue }
+                guard let raw = next(), raw != "}" else { break }
+                let key = token.lowercased()
+                if result.fields[key] == nil { result.keys.append(key) }
+                result.fields[key] = raw == "{" ? .object(object()) : .string(raw)
+            }
+            return result
+        }
+        return object()
+    }
+}
