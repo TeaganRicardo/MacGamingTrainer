@@ -41,6 +41,12 @@ enum DeadCellsCheats {
     static let oneHitKills = setting("oneHitKills", .bolt, help: "deadcells.feature.oneHitKills.help")
     static let noKnockback = setting("noKnockback", .stand, help: "deadcells.feature.noKnockback.help")
     static let freeMovement = setting("freeMovement", .move)
+    static let equipmentDropChance = setting("equipmentDropChance", .armor, kind: .value,
+        label: "deadcells.field.equipmentDropChance", help: "deadcells.equipmentDropChance.help")
+    static let extraFoodDropChance = setting("extraFoodDropChance", .fish, kind: .value,
+        label: "deadcells.field.extraFoodDropChance", help: "deadcells.extraFoodDropChance.help")
+    static let extraGemDropChance = setting("extraGemDropChance", .dropCrystal, kind: .value,
+        label: "deadcells.field.extraGemDropChance", help: "deadcells.extraGemDropChance.help")
     static let blueprintDropChance = setting("blueprintDropChance", .documentDrop, kind: .value, label: "deadcells.field.blueprintDropChance", help: "deadcells.blueprintChance.help")
     static let damageMultiplier = setting("damageMultiplier", .hit, kind: .value, help: "deadcells.damageMultiplier.help")
     static let cellsMultiplier = setting("cellsMultiplier", .cells, kind: .value, label: "deadcells.field.cellsMultiplier", help: "deadcells.cellsMultiplier.help")
@@ -65,7 +71,7 @@ enum DeadCellsCheats {
     ]
     static let runToggles = [infiniteFlasks, unlimitedJumps, oneHitKills, noKnockback, freeMovement]
     static let expandedSettings = [damageMultiplier, cellsMultiplier, movementSpeed]
-    static let runSettings = [blueprintDropChance]
+    static let runSettings = [equipmentDropChance, extraFoodDropChance, extraGemDropChance, blueprintDropChance]
     static let runActions = [
         refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, refreshShop, teleportToExit, restockShop,
     ]

@@ -33,6 +33,8 @@ from .fields import (
     COLLECTOR_COMPLETE,
     DECIMAL_SCALE,
     DISABLE_EFFECTS,
+    DROP_CHANCE_BITS,
+    LOOT_CHANCES,
     DISCOVERABLE_BLUEPRINTS,
     DISCOVER_BLUEPRINT,
     EDITABLE,
@@ -383,11 +385,13 @@ class DeadCellsLiveSession:
         packed_multipliers = sum(
             value << (slot * PREFERENCE_MULTIPLIER_BITS) for slot, value in enumerate(multipliers.values())
         )
-        state, _ = self._attempt(APPLY_PREFERENCES, packed, b"", packed_multipliers)
+        loot = sum((fields[name] + 1) << (slot * DROP_CHANCE_BITS) for slot, name in enumerate(LOOT_CHANCES))
+        state, _ = self._attempt(APPLY_PREFERENCES, packed, _INT32.pack(loot), packed_multipliers)
         actual = {row["id"]: row["value"] for row in state["rows"]}
         if (
             actual["blueprintDropChance"] != chance
             or actual["cellsMultiplier"] != cell_drops
+            or any(actual[name] != fields[name] for name in LOOT_CHANCES)
             or any(round(actual[name] * DECIMAL_SCALE) != value for name, value in multipliers.items())
             or any(actual[name] is not fields[name] for name in PREFERENCE_FLAGS)
         ):

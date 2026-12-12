@@ -45,7 +45,7 @@ final class DeadCellsModel: TrainerHostModel {
     /// What the backend last reported.
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
-    private var desiredBlueprintDropChance = -1
+    private var desiredDropChances: [String: Int] = [:]
     private var desiredMultipliers: [DeadCellsLocalMultiplier: Double] = [:]
     private var desiredCellsMultiplier = 1
     /// Queued desired edits; each request settles only its own entry.
@@ -55,7 +55,7 @@ final class DeadCellsModel: TrainerHostModel {
     private var pendingGameSpeed: TrainerDesiredIntents<Double>?
     private var pendingMultipliers: [DeadCellsLocalMultiplier: TrainerDesiredIntents<Double>] = [:]
     private var pendingCellsMultiplier: TrainerDesiredIntents<Int>?
-    private var pendingBlueprintDropChance: TrainerDesiredIntents<Int>?
+    private var pendingDropChances: [String: TrainerDesiredIntents<Int>] = [:]
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -567,23 +567,27 @@ final class DeadCellsModel: TrainerHostModel {
         })
     }
 
-    var blueprintDropChance: Int {
-        liveReady ? (liveValue("blueprintDropChance").flatMap(Int.init(exactly:)) ?? -1)
-            : pendingBlueprintDropChance?.visible ?? desiredBlueprintDropChance
+    func dropChance(_ field: String) -> Int {
+        liveReady ? (liveValue(field).flatMap(Int.init(exactly:)) ?? -1)
+            : pendingDropChances[field]?.visible ?? desiredDropChances[field] ?? -1
     }
 
-    func setBlueprintDropChance(_ value: Int) {
-        guard (-1...100).contains(value), value != blueprintDropChance, desiredUnavailableReason == nil else { return }
-        let operation = "deadcells.field.blueprintDropChance"
+    func dropChanceUnavailableReason(_ field: String) -> TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason(field) : desiredUnavailableReason
+    }
+
+    func setDropChance(_ field: String, _ value: Int) {
+        guard (-1...100).contains(value), value != dropChance(field), dropChanceUnavailableReason(field) == nil else { return }
+        let operation = "deadcells.field.\(field)"
         if liveReady {
-            setLive("blueprintDropChance", value: value, operation: operation, announceSuccess: false)
+            setLive(field, value: value, operation: operation, announceSuccess: false)
             return
         }
         let requestID = TrainerDesiredIntents.enqueue(
-            value, in: &pendingBlueprintDropChance, acknowledged: desiredBlueprintDropChance
+            value, in: &pendingDropChances[field], acknowledged: desiredDropChances[field] ?? -1
         )
-        send(.setBlueprintDropChance(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
-            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingBlueprintDropChance) }
+        send(.setDropChance(field: field, value: value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingDropChances[field]) }
         })
     }
 
@@ -832,8 +836,10 @@ final class DeadCellsModel: TrainerHostModel {
         }
         if let desired = payload["desired"] as? [String: Any] {
             acknowledgedSettings = desired
-            if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
-                desiredBlueprintDropChance = chance
+            for field in DeadCellsCheats.runSettings {
+                if let chance = desired[field.id] as? Int, chance != desiredDropChances[field.id] {
+                    desiredDropChances[field.id] = chance
+                }
             }
             for field in DeadCellsLocalMultiplier.allCases {
                 if let value = (desired[field.rawValue] as? NSNumber)?.doubleValue, value != desiredMultipliers[field] {
@@ -968,7 +974,7 @@ final class DeadCellsModel: TrainerHostModel {
         pendingGameSpeed = nil
         pendingMultipliers = [:]
         pendingCellsMultiplier = nil
-        pendingBlueprintDropChance = nil
+        pendingDropChances = [:]
         pendingToggles = [:]
     }
 }
