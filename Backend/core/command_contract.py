@@ -89,6 +89,7 @@ def save_editor_command_specs(
     operation_inner: float,
     default_timeout: float,
     default_inner: float = 0.0,
+    close_timeout: Optional[float] = None,
     reply_kind: str = "independent",
     validators: Optional[Mapping[str, Callable[[Any], Any]]] = None,
     invokers: Optional[Mapping[str, Callable[[Any, Any], Any]]] = None,
@@ -107,7 +108,7 @@ def save_editor_command_specs(
         ("save_editor_review", default_timeout, default_inner),
         ("save_editor_cancel", default_timeout, default_inner),
         ("save_editor_apply", operation_timeout, operation_inner),
-        ("save_editor_close", default_timeout, default_inner),
+        ("save_editor_close", default_timeout if close_timeout is None else close_timeout, default_inner),
     )
     return tuple(
         command_spec(
