@@ -71,6 +71,7 @@ def grouping(rewards):
 
 
 committed = json.loads((ROOT / 'Modules/hades/backend/world_catalog.json').read_text())
+assert generated['rewardOrder'] == committed['rewardOrder'] == list(committed['rewards'])
 assert grouping(generated['rewards'].values()) == grouping(committed['rewards'].values())
 assert generated['rewards']['TrialUpgrade']['sectionNames'] == {
     'zh-CN': 'zh-CN:NPC_Chaos_01', 'en': 'en:NPC_Chaos_01'}

@@ -103,7 +103,7 @@ def generate(content):
             descriptions[key] = {language: value for language, value in localized_descriptions.items() if value}
     paths.extend(content / 'Scripts' / name for name in SCRIPTS)
     return {
-        'schemaVersion': 1, 'rewards': rewards,
+        'schemaVersion': 1, 'rewards': rewards, 'rewardOrder': list(rewards),
         'terms': {key: names(identifier) for key, identifier in TERMS.items()},
         'descriptions': descriptions,
         'sourceEvidence': {
