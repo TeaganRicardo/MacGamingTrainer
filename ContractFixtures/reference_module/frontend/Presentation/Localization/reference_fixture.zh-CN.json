@@ -45,6 +45,10 @@
     "referenceFixture.metric.profilesDetail": "当前观测",
     "referenceFixture.search.placeholder": "搜索功能…",
     "referenceFixture.search.empty": "未找到匹配的功能。",
-    "referenceFixture.action.backendBusy": "请等待后端完成当前操作。"
+    "referenceFixture.action.backendBusy": "请等待后端完成当前操作。",
+    "referenceFixture.metric.gold": "金币",
+    "referenceFixture.feature.goldPreset": "设置金币",
+    "referenceFixture.feature.current": "当前值",
+    "referenceFixture.error.goldRange": "请输入 0 到 9999 之间的整数。"
   }
 }

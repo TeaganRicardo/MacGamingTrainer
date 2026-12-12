@@ -400,17 +400,23 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
             assert save_list["ok"] is True, save_list
             assert save_list["result"]["snapshots"] == []
 
+            assert request("offline-edit", "set_gold", {"value": 100})["ok"] is False
             connect = request("connect", "connect")
             assert connect["ok"] is True
-            assert connect["result"] == {"connected": True, "enabled": False}
+            assert connect["result"] == {"connected": True, "enabled": False, "gold": 0}
+            updated = request("edit", "set_gold", {"value": 100})
+            assert updated["ok"] and updated["result"]["gold"] == 100
+            for index, invalid in enumerate((True, -1, 10000, 1.5, "100")):
+                assert request(f"invalid-{index}", "set_gold", {"value": invalid})["ok"] is False
+            assert request("after-invalid", "status")["result"]["gold"] == 100
 
             enabled = request("enable", "set_enabled", {"value": True})
             assert enabled["ok"] is True
-            assert enabled["result"] == {"connected": True, "enabled": True}
+            assert enabled["result"] == {"connected": True, "enabled": True, "gold": 100}
 
             disabled = request("disable", "disable_all")
             assert disabled["ok"] is True
-            assert disabled["result"] == {"connected": True, "enabled": False}
+            assert disabled["result"] == {"connected": True, "enabled": False, "gold": 100}
 
             profiles = request("profiles-list", "list_profiles")
             assert profiles["ok"] is True
@@ -450,7 +456,7 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
 
             status = request("status", "status")
             assert status["ok"] is True
-            assert status["result"] == {"connected": True, "enabled": False}
+            assert status["result"] == {"connected": True, "enabled": False, "gold": 100}
         finally:
             proc.terminate()
             try:
