@@ -125,6 +125,13 @@ class DeadCellsAdapter(GameAdapter):
     def _state_payload(self, **extra):
         return ScopedReply({'connected': False, 'desired': dict(self.desired), **extra}, {'kind': 'observation'})
 
+    def _commit_desired(self, settings, **metadata):
+        # These receipts describe only the worker's committed settings. A
+        # detached observation would retire them when the monitor changes.
+        self.desired = dict(settings)
+        self.preferences_pending = True
+        return ScopedReply({'desired': dict(self.desired), **metadata}, {'kind': 'independent'})
+
     def dispatch(self, command, params, request_id):
         self._live_error_state = None
         if command == 'status':
@@ -140,26 +147,21 @@ class DeadCellsAdapter(GameAdapter):
             feature = params.get('feature')
             if feature not in DESIRED_DEFAULTS:
                 raise _invalid_value()
-            self.desired[feature] = desired_value(feature, params.get('value'))
-            self.preferences_pending = True
-            return self._state_payload()
+            value = desired_value(feature, params.get('value'))
+            return self._commit_desired({**self.desired, feature: value})
         if command == 'disable_all':
-            self.desired = dict(DESIRED_DEFAULTS)
-            self.preferences_pending = True
-            return self._state_payload()
+            return self._commit_desired(DESIRED_DEFAULTS)
         if command == 'list_profiles':
             return {'profiles': self.profiles.list()}
         if command == 'save_profile':
             return {'profiles': self.profiles.save(params.get('name'), dict(self.desired), params.get('shortcuts'))}
         if command == 'load_profile':
             record = self.profiles.load(params.get('name'))
-            self.desired = dict(record['features'])
-            self.preferences_pending = True
             shortcuts = record['shortcuts']
             if isinstance(shortcuts, dict):
                 # Saved profiles may name a shortcut by an alias the catalog has since renamed.
                 shortcuts = DEAD_CELLS_CHEAT_CATALOG.migrate_shortcut_payload(shortcuts)
-            return self._state_payload(shortcuts=shortcuts, profiles=self.profiles.list())
+            return self._commit_desired(record['features'], shortcuts=shortcuts, profiles=self.profiles.list())
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
