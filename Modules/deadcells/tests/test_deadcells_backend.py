@@ -48,6 +48,12 @@ def error_key(reply: dict) -> str:
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
     home = Path(td)
 
+    descriptions, bad_descriptions = run(home, ("item_description_catalog", {}),
+                                         ("item_description_catalog", {"unexpected": True}))
+    assert descriptions["result"] == {"itemDescriptions": {}}
+    assert descriptions["targetScope"] == {"kind": "independent"}
+    assert error_key(bad_descriptions) == "deadcells.error.invalidCommand"
+
     # Nothing is observed: status reports no connection and only the desired settings.
     status, health_on, speed, after = run(
         home,

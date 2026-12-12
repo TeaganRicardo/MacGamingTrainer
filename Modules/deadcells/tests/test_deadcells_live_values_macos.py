@@ -27,6 +27,30 @@ folder = Path(__file__).parent
 state = json.loads((folder / "run.json").read_text())
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "item_description_catalog":
+        assert request["params"] == {}
+        with (folder / "description-reads").open("a") as trace:
+            trace.write("catalog\n")
+        descriptions = {
+            "new": {"en": "Mutation effect.\n\nSecond paragraph.", "zh-CN": "变异效果。\n\n第二段。"},
+            "AssaultShield": {"en": "Weapon effect.", "zh-CN": "武器效果。"},
+        } if (folder / "archive-installed").exists() else {}
+        print(json.dumps({
+            "type": "result", "id": request["id"], "protocolVersion": 6,
+            "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+            "result": {"itemDescriptions": descriptions}, "targetScope": {"kind": "independent"},
+        }), flush=True)
+        continue
+    fail_refresh = folder / "fail-refresh"
+    if request["command"] == "live_state" and fail_refresh.exists():
+        fail_refresh.unlink()
+        print(json.dumps({
+            "type": "result", "id": request["id"], "protocolVersion": 6,
+            "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": False,
+            "error": {"code": "live_io_error", "presentation": "deadcells.live.ioError"},
+            "targetScope": {"kind": "process", "pid": state["pid"]},
+        }), flush=True)
+        continue
     if request["command"] == "live_state" and (folder / "hold-refresh").exists():
         (folder / "refresh-started").touch()
         deadline = time.monotonic() + 6
@@ -97,6 +121,25 @@ let context = TrainerGameContext<DeadCellsGameModule>(
 )
 let model = context.model
 wait("synthetic run never became ready") { model.liveReady && !model.busy }
+let readTrace = folder.appendingPathComponent("description-reads")
+func descriptionReads() -> Int {
+    (try? String(contentsOf: readTrace, encoding: .utf8).split(separator: "\n").count) ?? 0
+}
+check(descriptionReads() == 1 && model.officialItemDescription("new", language: .en) == nil,
+      "the absent archive produced a tooltip or kept reloading")
+try Data().write(to: folder.appendingPathComponent("archive-installed"))
+try Data().write(to: folder.appendingPathComponent("fail-refresh"))
+model.refreshFromHost()
+wait("failed Refresh Status did not settle") { !model.busy }
+check(model.backendStatus.errorCode == "live_io_error" && descriptionReads() == 1,
+      "background catalog loading erased the Refresh Status failure")
+model.refreshFromHost()
+wait("Refresh Status after installation did not load the mutation description") {
+    !model.busy && model.officialItemDescription("new", language: .en) == "Mutation effect.\n\nSecond paragraph."
+}
+model.refreshFromHost()
+wait("a second Refresh Status did not settle") { !model.busy }
+check(descriptionReads() == 2, "Refresh Status re-read a valid catalog")
 model.numericControlsExpanded = true
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 850),
                       styleMask: [.titled], backing: .buffered, defer: false)
@@ -319,6 +362,21 @@ let addID = "deadcells.acquireMutation.second"
 wait("missing mutation menus") {
     popup(in: mutationsHost, removeID) != nil && popup(in: mutationsHost, addID) != nil
 }
+func choiceHelp(_ menu: NSPopUpButton?, _ id: String) -> String? {
+    menu?.itemArray.first { $0.representedObject as? String == id }?.accessibilityHelp()
+}
+wait("the native mutation menu never received its official English text") {
+    choiceHelp(popup(in: mutationsHost, addID), "new") == "Mutation effect.\n\nSecond paragraph."
+}
+check(choiceHelp(popup(in: mutationsHost, removeID), "owned") == nil,
+      "a choice with no official description borrowed another choice's help")
+check(popup(in: mutationsHost, addID)?.itemTitles.contains("New") == true,
+      "the official description changed the visible title")
+localization.language = .zhCN
+wait("the openable mutation menu did not switch the exact leaf to Chinese") {
+    choiceHelp(popup(in: mutationsHost, addID), "new") == "变异效果。\n\n第二段。"
+}
+localization.language = .en
 let selectRemove = retainedChoice(popup(in: mutationsHost, removeID)!, "owned")
 let selectAdd = retainedChoice(popup(in: mutationsHost, addID)!, "new")
 selectRemove()
@@ -439,7 +497,21 @@ func selectPopup(_ popup: String, value: String) {
 wait("the New Quality picker did not mount as unavailable before choosing a replacement") {
     equipmentPopup(itemPickerID)?.isEnabled == true && equipmentPopup(qualityPickerID)?.isEnabled == false
 }
+check(choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "Weapon effect.",
+      "the equipment menu leaf lost the official English text")
+localization.language = .zhCN
+wait("the equipment menu did not switch the exact leaf to Chinese") {
+    choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "武器效果。"
+}
+localization.language = .en
+wait("the equipment menu did not switch back to English") {
+    choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "Weapon effect."
+}
 selectPopup(itemPickerID, value: "AssaultShield")
+wait("the selected item tooltip did not reach the closed popup") {
+    equipmentPopup(itemPickerID)?.accessibilityHelp() == "Weapon effect."
+}
+check(descriptionReads() == 2, "menu render and locale changes re-read the catalog")
 wait("the new quality picker did not activate with exactly four ordinary grades") {
     equipmentPopup(qualityPickerID)?.isEnabled == true
         && equipmentPopup(qualityPickerID)?.itemTitles == ["Normal", "+", "++", "S"]

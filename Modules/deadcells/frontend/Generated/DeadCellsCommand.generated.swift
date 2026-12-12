@@ -14,6 +14,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case diagnostics = "diagnostics"
     case exportWorkshop = "export_workshop"
     case workshopCatalog = "workshop_catalog"
+    case itemDescriptionCatalog = "item_description_catalog"
     case liveLaunch = "live_launch"
     case liveState = "live_state"
     case liveSet = "live_set"
@@ -84,7 +85,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .liveLaunch, .liveState, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
+        case .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .itemDescriptionCatalog, .liveLaunch, .liveState, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
         default: return true
         }
     }

@@ -158,7 +158,8 @@ private struct DeadCellsMutationControls: View {
                     id: mutation.id,
                     label: TrainerPopupLabel(primary: name(mutation)),
                     enabled: true,
-                    selected: mutation.id == selectedID
+                    selected: mutation.id == selectedID,
+                    toolTip: model.officialItemDescription(mutation.id, language: localization.language)
                 )
             },
             accessibilityLabel: text(labelKey),
