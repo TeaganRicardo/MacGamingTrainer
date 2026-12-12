@@ -153,7 +153,7 @@ final class DeadCellsModel: TrainerHostModel {
     var launchActionFromHost: (@MainActor () -> Void)? { launchGame }
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         let launchTitle = TrainerTextToken(key: "host.launchGame")
-        if admission.requiresTargetRestart {
+        if admission.requiresTargetRestart && gameRunning {
             return .unavailable(title: launchTitle, reason: connectionDetailText)
         }
         if liveReady {
@@ -331,8 +331,14 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     private func launchGame() {
-        guard hostActionsEnabled, !gameRunning, !admission.requiresTargetRestart,
-              unavailableReason(.liveLaunch) == nil else { return }
+        // An owned launch starts a process; it never writes to the old one.
+        // Recheck a missing observation before asking the worker, which also
+        // refuses launch if a matching game is running. Neither clears trust.
+        guard hostActionsEnabled, !gameRunning, unavailableReason(.liveLaunch) == nil else { return }
+        if admission.requiresTargetRestart {
+            services.refreshTargetPresence()
+            guard !gameRunning else { return }
+        }
         launching = true
         runtimeIssue = nil
         send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
@@ -355,12 +361,14 @@ final class DeadCellsModel: TrainerHostModel {
         startupProbe = Task { @MainActor [weak self] in
             while !Task.isCancelled && ContinuousClock.now < deadline {
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
-                guard let self, self.live?.phase == .waiting, let pid = self.live?.pid,
-                      !self.admission.requiresTargetRestart else { break }
+                guard let self, self.live?.phase == .waiting, let pid = self.live?.pid else { break }
                 // A launch-owned executable need not have an NSWorkspace
                 // application record. Let Core's existing PID/path probe admit it.
                 if self.target.processIdentifier != pid { self.services.refreshTargetPresence() }
                 guard self.live?.pid == pid else { break }
+                // Only Core's fresh lifetime evidence, not the waiting receipt
+                // or a worker restart, can release the old process's lock.
+                guard self.target.processIdentifier == pid, !self.admission.requiresTargetRestart else { continue }
                 if self.unavailableReason(.liveState) == nil {
                     self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false)
                 }
