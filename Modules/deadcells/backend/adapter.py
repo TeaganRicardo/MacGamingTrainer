@@ -377,6 +377,12 @@ class DeadCellsAdapter(GameAdapter):
             state['mutationChoices'] = [item for item in known_mutations.values() if item['canAdd']]
             state['activeMutations'] = [known_mutations[key] for key in state['mutations'] if key in known_mutations]
             state['equipment'] = [self._decorate_equipment(item) for item in state['loadout']]
+            compatible_ids = dict.fromkeys(
+                identifier for item in state['equipment'] for identifier in item['compatibleAffixes']
+            )
+            state['compatibleAffixChoices'] = {
+                choice['id']: choice for choice in self._affix_choices(compatible_ids)
+            }
             if progression := state.get('permanentRunes'):
                 item_choices = self._live_catalog.get('items', {})
                 for rune in progression['grants']:
@@ -500,7 +506,6 @@ class DeadCellsAdapter(GameAdapter):
             'ranged': item['itemId'] in self._live_catalog.get('rangedWeapons', ()),
             'affixes': self._affix_choices(item['affixes']),
             'inactiveAffixes': self._affix_choices(item['inactiveAffixes']),
-            'compatibleAffixes': self._affix_choices(item['compatibleAffixes']),
         }
 
     def _live_affix(self, params):

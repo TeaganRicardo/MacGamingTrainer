@@ -1093,6 +1093,40 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert removed["loadout"][0]["compatibleAffixes"] == ["Pierce"]
             assert session.process.operations[-3:] == [(ADD_AFFIX, 0), (ADD_AFFIX, 0), (REMOVE_AFFIX, 0)]
 
+    def test_compatible_affix_descriptors_appear_once_and_keep_per_slot_order(self):
+        context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {})
+        adapter = DeadCellsAdapter(context)
+        choices = {
+            key: {"id": key, "title": "Fixture Affix " + key, "category": "common",
+                  "names": {"en": "Fixture effect " * 9 + key, "zh-CN": "测试词条效果" * 10 + key}}
+            for key in (f"Affix{ordinal}" for ordinal in range(60))
+        }
+        adapter._live_catalog["affixes"] = choices
+        orders = [list(choices)[start:start + 35][::direction] for start, direction in enumerate((1, -1, 1, -1, 1))]
+        loadout = [
+            {"slot": slot, "token": 2, "itemId": "FixtureItem", "level": 3, "affixes": [],
+             "inactiveAffixes": [], "compatibleAffixes": order}
+            for slot, order in zip(("weapon1", "weapon2", "skill1", "skill2", "amulet"), orders)
+        ]
+        reply = adapter._live_payload({
+            "phase": "ready", "pid": 1234, "runId": 12, "encounter": {"levelId": "PrisonStart"},
+            "mutations": [], "ownedDlc": [], "loadout": loadout,
+        })["live"]
+        table = reply["compatibleAffixChoices"]
+        self.assertEqual(set(table), {key for order in orders for key in order})
+        for item, order in zip(reply["equipment"], orders):
+            self.assertEqual([table[key] for key in item["compatibleAffixes"]], [choices[key] for key in order])
+        repeated = {**reply, "equipment": [
+            {**item, "compatibleAffixes": [table[key] for key in item["compatibleAffixes"]]}
+            for item in reply["equipment"]
+        ]}
+        del repeated["compatibleAffixChoices"]
+
+        def encoded_bytes(value):
+            return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+        self.assertLess(encoded_bytes(reply), encoded_bytes(repeated) // 2)
+
     def test_ground_equipment_is_one_scene_bound_preset_independent_of_loadout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

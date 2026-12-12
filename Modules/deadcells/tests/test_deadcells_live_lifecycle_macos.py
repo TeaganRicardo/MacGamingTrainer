@@ -152,7 +152,8 @@ manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layou
 adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
 adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword", "names": {}}}
 adapter._live_catalog["affixes"] = {
-    key: {"id": key, "title": key, "category": "common"} for key in ("FireDamage", "Pierce")
+    key: {"id": key, "title": key, "names": {"en": "Fixture " + key, "zh-CN": "测试 " + key}, "category": "common"}
+    for key in ("FireDamage", "Pierce")
 }
 router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:
@@ -463,10 +464,14 @@ if mode == "clean" {
     model.selectedEquipmentSlot = .primary
     for action in actions { checkGearAvailability(action, reason: nil) }
     let start = requests().count
-    precondition(equipped.compatibleAffixes?.map(\.id) == ["FireDamage"])
+    func compatibleChoices() -> [DeadCellsLiveChoice]? {
+        model.selectedLiveEquipment.flatMap(model.compatibleLiveAffixes(for:))
+    }
+    precondition(compatibleChoices()?.map(\.id) == ["FireDamage"])
+    precondition(compatibleChoices()?.first?.names?["zh-CN"] == "测试 FireDamage")
     model.performLiveAffix("add", id: "FireDamage", item: equipped)
     wait("first edit should publish fresh choices") {
-        !model.busy && model.selectedLiveEquipment?.compatibleAffixes?.map(\.id) == ["Pierce"]
+        !model.busy && compatibleChoices()?.map(\.id) == ["Pierce"]
     }
     let next = model.selectedLiveEquipment!
     precondition(next.affixes.map(\.id) == ["FireDamage"])
@@ -474,7 +479,7 @@ if mode == "clean" {
     wait("second edit should update the same item") {
         !model.busy && model.selectedLiveEquipment?.affixes.map(\.id) == ["FireDamage", "Pierce"]
     }
-    precondition(model.selectedLiveEquipment?.compatibleAffixes?.isEmpty == true)
+    precondition(compatibleChoices()?.isEmpty == true)
     precondition(Array(requests().dropFirst(start)) == ["live_affix", "live_affix"])
 
     try "77".write(to: home.appendingPathComponent("equipment-token"), atomically: true, encoding: .ascii)
@@ -482,7 +487,7 @@ if mode == "clean" {
     wait("a new item in the same slot should be observed") {
         !model.busy && model.liveEquipment.first?.token == 77
     }
-    precondition(model.selectedLiveEquipment?.compatibleAffixes?.map(\.id) == ["Pierce"])
+    precondition(compatibleChoices()?.map(\.id) == ["Pierce"])
     let afterSwap = requests()
     model.performLiveAffix("add", id: "Pierce", item: next)
     precondition(!model.busy && requests() == afterSwap, "old modifier callback reached another item")

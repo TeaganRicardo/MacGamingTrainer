@@ -486,7 +486,7 @@ private struct DeadCellsEquipmentModifierRow: View {
         let function = DeadCellsWorkbench.setModifier
         let reason = model.equipmentUnavailableReason(.liveAffix, item: item)
         let help = reason.map { localization.string($0) } ?? ""
-        let compatible = item?.compatibleAffixes ?? []
+        let compatible = item.flatMap(model.compatibleLiveAffixes(for:)) ?? []
         let current = currentOptions
         let currentIDs = Set(current.map { $0.choice.id })
         let additions = ordered(compatible.filter { !currentIDs.contains($0.id) }.map {

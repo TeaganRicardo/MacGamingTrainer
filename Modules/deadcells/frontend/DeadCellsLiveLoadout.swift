@@ -21,7 +21,7 @@ struct DeadCellsLiveEquipment: Decodable, Equatable {
     let ranged: Bool
     let affixes: [DeadCellsLiveChoice]
     let inactiveAffixes: [DeadCellsLiveChoice]
-    let compatibleAffixes: [DeadCellsLiveChoice]?
+    let compatibleAffixes: [String]?
 }
 
 enum DeadCellsWardrobeKind: String, Decodable {
@@ -114,13 +114,17 @@ extension DeadCellsModel {
             if item.legendary { return .init(key: "deadcells.feature.equipment.alreadyLegendary") }
             if !item.canMakeLegendary { return .init(key: "deadcells.feature.equipment.legendaryUnavailable") }
         case .liveAffix:
-            if item.compatibleAffixes?.isEmpty == true,
+            if compatibleLiveAffixes(for: item)?.isEmpty == true,
                !(item.affixes + item.inactiveAffixes).contains(where: { $0.category != "traits" }) {
                 return .init(key: "deadcells.feature.equipment.noEditableModifiers")
             }
         default: break
         }
         return nil
+    }
+
+    func compatibleLiveAffixes(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice]? {
+        item.compatibleAffixes?.compactMap { live?.compatibleAffixChoices?[$0] }
     }
 
     func performLiveAffix(_ action: String, id: String, item: DeadCellsLiveEquipment) {
