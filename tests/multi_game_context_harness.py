@@ -467,64 +467,61 @@ def run_context_journey(*, state_only=True):
             (module / "module.json").write_text(json.dumps(manifest))
             frontend_dir = module / "frontend"
             (frontend_dir / "Localization").mkdir(parents=True)
-            (frontend_dir / "Generated").mkdir(parents=True)
             for language in ("zh-CN", "en"):
                 raw_table = (FIXTURE / f"frontend/Presentation/Localization/reference_fixture.{language}.json").read_text(encoding="utf-8")
                 table = json.loads(raw_table.replace("referenceFixture.", word.lower() + "Fixture."))
                 (frontend_dir / "Localization" / f"{name}.{language}.json").write_text(
                     json.dumps(table, ensure_ascii=False), encoding="utf-8"
                 )
-            generated_cmd = (FIXTURE / "frontend/Generated/ReferenceFixtureCommand.generated.swift").read_text(encoding="utf-8")
-            (frontend_dir / "Generated" / f"{word}FixtureCommand.generated.swift").write_text(
-                generated_cmd.replace("ReferenceFixture", word + "Fixture").replace("reference_fixture", name),
-                encoding="utf-8",
-            )
-            source = frontend_dir / (word + "Module.swift")
-            fixture_source = (
-                (FIXTURE / "frontend/ReferenceFixtureModule.swift")
-                .read_text()
-                .replace("referenceFixture.", word.lower() + "Fixture.")
-                .replace("reference_fixture.", f"{name}.")
-                .replace("ReferenceFixture", word + "Fixture")
-                .replace(
-                    f"struct {word}FixtureGameModule: TrainerGameModule {{",
-                    f"struct {word}FixtureGameModule: TrainerGameModule {{\n"
-                    f'    static let quitResetSettingsPaths = ["{name}/preferences.json"]\n',
+            frontend = FIXTURE / "frontend"
+            for original in sorted(frontend.rglob("*.swift")):
+                relative = original.relative_to(frontend)
+                source = frontend_dir / relative.with_name(relative.name.replace("ReferenceFixture", word + "Fixture"))
+                source.parent.mkdir(parents=True, exist_ok=True)
+                fixture_source = (
+                    original.read_text()
+                    .replace("referenceFixture.", word.lower() + "Fixture.")
+                    .replace("reference_fixture", name)
+                    .replace("ReferenceFixture", word + "Fixture")
+                    .replace(
+                        f"struct {word}FixtureGameModule: TrainerGameModule {{",
+                        f"struct {word}FixtureGameModule: TrainerGameModule {{\n"
+                        f'    static let quitResetSettingsPaths = ["{name}/preferences.json"]\n',
+                    )
+                    .replace(
+                        "        guard !connected, hostActionsEnabled else { return }\n"
+                        "        send(.connect, operation: \"host.connectGame\")",
+                        "        guard !connected, hostActionsEnabled else { return }\n"
+                        "        connectReasons.append(reason)\n"
+                        "        if backendStatus.backendProtocolVersion == nil { connectsBeforeReady += 1 }\n"
+                        "        send(.connect, operation: \"host.connectGame\")",
+                    )
+                    .replace(
+                        "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n",
+                        "    var stalePayloads = 0\n"
+                        "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n        stalePayloads += 1\n",
+                    )
+                    .replace(
+                        "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {",
+                        "    var targetLifetimes: [TrainerTargetObservation] = []\n"
+                        "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {\n"
+                        "        targetLifetimes.append(observation)",
+                    )
+                    .replace(
+                        "    func setEnabled(_ value: Bool)",
+                        "    var connectReasons: [TrainerHostConnectReason] = []\n    var connectsBeforeReady = 0\n"
+                        "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
+                        "    var resetSettingsOnQuit = false\n"
+                        "    func finishPostponedTermination() {\n        let done = pendingTermination\n"
+                        "        pendingTermination = nil\n        done?()\n    }\n"
+                        "    func prepareForTermination(completion: @escaping () -> Void) {\n"
+                        "        if postponeTermination { pendingTermination = completion; return }\n"
+                        "        guard resetSettingsOnQuit, backendSession.isRunning else { completion(); return }\n"
+                        "        send(.disableAll, operation: \"host.disableAll\", completion: { _ in completion() })\n    }\n"
+                        "    func setEnabled(_ value: Bool)",
+                    )
                 )
-                .replace(
-                    "        guard !connected, hostActionsEnabled else { return }\n"
-                    "        send(.connect, operation: \"host.connectGame\")",
-                    "        guard !connected, hostActionsEnabled else { return }\n"
-                    "        connectReasons.append(reason)\n"
-                    "        if backendStatus.backendProtocolVersion == nil { connectsBeforeReady += 1 }\n"
-                    "        send(.connect, operation: \"host.connectGame\")",
-                )
-                .replace(
-                    "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n",
-                    "    var stalePayloads = 0\n"
-                    "    func applyStaleBackendPayload(_ payload: [String: Any]) {\n        stalePayloads += 1\n",
-                )
-                .replace(
-                    "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) { diagnostics = [] }",
-                    "    var targetLifetimes: [TrainerTargetObservation] = []\n"
-                    "    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {\n"
-                    "        diagnostics = []\n        targetLifetimes.append(observation)\n    }",
-                )
-                .replace(
-                    "    func setEnabled(_ value: Bool)",
-                    "    var connectReasons: [TrainerHostConnectReason] = []\n    var connectsBeforeReady = 0\n"
-                    "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
-                    "    var resetSettingsOnQuit = false\n"
-                    "    func finishPostponedTermination() {\n        let done = pendingTermination\n"
-                    "        pendingTermination = nil\n        done?()\n    }\n"
-                    "    func prepareForTermination(completion: @escaping () -> Void) {\n"
-                    "        if postponeTermination { pendingTermination = completion; return }\n"
-                    "        guard resetSettingsOnQuit, backendSession.isRunning else { completion(); return }\n"
-                    "        send(.disableAll, operation: \"host.disableAll\", completion: { _ in completion() })\n    }\n"
-                    "    func setEnabled(_ value: Bool)",
-                )
-            )
-            source.write_text(fixture_source)
+                source.write_text(fixture_source)
             modules.append(name)
         product = json.loads((ROOT / "app.json").read_text())
         product["modules"] = modules

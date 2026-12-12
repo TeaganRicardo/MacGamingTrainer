@@ -25,6 +25,13 @@ def create_project(checkout: Path) -> Path:
     return module
 
 
+def swift_source(module: Path, declaration: str) -> Path:
+    """Find the unique owner of an instrumentation point in the copied module."""
+    matches = [path for path in (module / "frontend").rglob("*.swift") if declaration in path.read_text()]
+    assert len(matches) == 1, (declaration, matches)
+    return matches[0]
+
+
 def tool(checkout: Path, name: str, *arguments: str | Path, check: bool = True) -> subprocess.CompletedProcess[str]:
     completed = subprocess.run(
         [sys.executable, "-B", checkout / "Tools" / name, *arguments],

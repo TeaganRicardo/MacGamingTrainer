@@ -45,6 +45,10 @@
     "referenceFixture.metric.profilesDetail": "Observed",
     "referenceFixture.search.placeholder": "Search functions…",
     "referenceFixture.search.empty": "No matching functions.",
-    "referenceFixture.action.backendBusy": "Wait for the backend to finish the current operation."
+    "referenceFixture.action.backendBusy": "Wait for the backend to finish the current operation.",
+    "referenceFixture.metric.gold": "Gold",
+    "referenceFixture.feature.goldPreset": "Set Gold",
+    "referenceFixture.feature.current": "Current",
+    "referenceFixture.error.goldRange": "Enter a whole number from 0 to 9999."
   }
 }

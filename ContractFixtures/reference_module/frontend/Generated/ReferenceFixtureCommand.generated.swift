@@ -7,6 +7,7 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
     case connect = "connect"
     case disconnect = "disconnect"
     case setEnabled = "set_enabled"
+    case setGold = "set_gold"
     case disableAll = "disable_all"
     case listProfiles = "list_profiles"
     case saveProfile = "save_profile"

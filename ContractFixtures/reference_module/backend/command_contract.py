@@ -39,6 +39,7 @@ _COMMAND_SPECS = (
     _spec('connect'),
     _spec('disconnect'),
     _spec('set_enabled', offline=True),
+    _spec('set_gold'),
     _spec('disable_all', offline=True),
     _spec('list_profiles', trusted=False),
     _spec('save_profile', trusted=False),
