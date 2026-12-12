@@ -80,6 +80,7 @@ _ATTEMPT_ERRORS = {
     "stale_profile": "staleProfile",
     "stale_scene": "staleScene",
     "blocked": "actionUnavailable",
+    "exit_unavailable": "exitUnavailable",
     "scroll_unavailable": "scrollUnavailable",
     "shop_unavailable": "shopUnavailable",
     "shop_restock_unavailable": "shopRestockUnavailable",
@@ -646,7 +647,7 @@ class DeadCellsLiveSession:
             enemy, observed_elite = detail.split(",")
             state["spawnedEnemy"] = {"id": enemy, "elite": observed_elite == "true"}
         elif action == "exit":
-            state["travelTo"] = detail
+            state["exitReached"] = detail
         elif action == "clear":
             state["clearedEnemies"] = int(detail)
         elif not state["encounter"]["mapRevealed"]:

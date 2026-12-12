@@ -44,6 +44,10 @@ for line in sys.stdin:
         row = next(row for row in state["rows"] if row["id"] == params["field"])
         if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
             row["value"] = params["value"]
+    if request["command"] == "live_encounter":
+        with (folder / "exit-requests.jsonl").open("a") as sink:
+            sink.write(json.dumps(request["params"]) + "\n")
+        state = json.loads((folder / "exit-scene.json").read_text())
     if request["command"] == "live_replace_equipment":
         (folder / "replace-request.json").write_text(json.dumps(request["params"]))
         deadline = time.monotonic() + 6
@@ -108,9 +112,9 @@ let currentLabel = localization.localized("host.input.currentValue", arguments: 
 let goldLabel = localization.string("deadcells.metric.gold")
 let malaiseLabel = localization.string("deadcells.metric.malaise")
 let blueprintTitle = localization.string("deadcells.field.blueprintDropChance")
-func blueprintField() -> NSTextField? {
-    host.layoutSubtreeIfNeeded()
-    return fields(host).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
+func blueprintField(in view: NSView) -> NSTextField? {
+    view.layoutSubtreeIfNeeded()
+    return fields(view).first { $0.accessibilityLabel()?.hasPrefix(blueprintTitle) == true }
 }
 let primaryAmmo = localization.string("deadcells.metric.ammo.primary")
 let secondaryAmmo = localization.string("deadcells.metric.ammo.secondary")
@@ -190,14 +194,30 @@ wait("Gold readback never reached the field") {
     model.liveValue("money") == 25 && !model.busy && field(goldLabel)?.stringValue == "25"
 }
 
-wait("Blueprint chance is missing from the expanded Values") { blueprintField()?.stringValue == "20" }
-type("50", into: blueprintField()!)
+check(blueprintField(in: host) == nil, "Blueprint chance is still in expanded Values")
+model.numericControlsExpanded = false
+let blueprintSearch = DeadCellsGameModule.workbenchSearch(model: model)!.search(blueprintTitle, localization)
+    .filter { $0.id == "deadcells.search.blueprintDropChance" }
+check(blueprintSearch.count == 1 && blueprintSearch[0].sectionID == DeadCellsWorkbenchSection.runActions.id
+        && blueprintSearch[0].isAvailable && blueprintSearch[0].canNavigate,
+      "Blueprint chance must have one available Run Actions search result")
+blueprintSearch[0].onNavigate()
+check(!model.numericControlsExpanded, "Blueprint search unexpectedly expanded Values")
+let runHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = runHost
+wait("Blueprint chance is missing from Run Actions") { blueprintField(in: runHost)?.stringValue == "20" }
+check(blueprintField(in: runHost)?.placeholderString == "Default", "Wrong native probability placeholder")
+type("50", into: blueprintField(in: runHost)!)
 finish()
 wait("Blueprint request did not settle") { writes().count == 2 && !model.busy }
 check(writes()[1]["field"] as? String == "blueprintDropChance" && writes()[1]["value"] as? Int == 50,
       "Blueprint chance wrote a different field or value")
-check(model.blueprintDropChance == 20 && blueprintField()?.stringValue == "20",
+check(model.blueprintDropChance == 20 && blueprintField(in: runHost)?.stringValue == "20",
       "Blueprint chance retained an unacknowledged edit")
+window.contentView = host
+model.numericControlsExpanded = true
+wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
 
 let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
 func checkMutations(_ available: Bool) {
@@ -442,27 +462,58 @@ wait("an empty backpack unexpectedly allows replacement quality or a replacement
 let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
     .environmentObject(localization).trainerTheme(.standard))
 window.contentView = actionsHost
-func showScene(_ scene: Int) {
+func showScene(_ scene: Int, first: String) throws {
     let state = wardrobeBase.merging([
-        "encounter": ["sceneId": scene], "exitChoices": [["id": "Shared", "title": "Shared"]]
+        "encounter": ["sceneId": scene],
+        "exitChoices": [["id": first, "title": first], ["id": "Shared", "title": "Shared"]],
     ]) { _, new in new }
+    try JSONSerialization.data(withJSONObject: state).write(to: folder.appendingPathComponent("exit-scene.json"))
     model.applyBackendPayload(["live": state])
 }
 func exitMenu() -> NSPopUpButton? { popup(in: actionsHost, "deadcells.teleportToExit.exit") }
-showScene(10)
-wait("missing live exit picker") { exitMenu()?.isEnabled == true }
+func exitButton() -> NativeAccessibilityControl? {
+    actionsHost.layoutSubtreeIfNeeded()
+    return nativeAccessibilityControls(actionsHost).first { $0.identifier == "deadcells.teleportToExit.action" }
+}
+func exitRequests() -> [[String: Any]] {
+    let url = folder.appendingPathComponent("exit-requests.jsonl")
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    return text.split(separator: "\n").map {
+        try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+    }
+}
+try showScene(10, first: "Old First")
+wait("missing live exit picker or default-enabled action") {
+    exitMenu()?.isEnabled == true && exitButton()?.enabled == true
+}
+check(model.selectedLiveExitID == nil && model.effectiveLiveExit?.id == "Old First",
+      "the first choice did not become the default")
 let originalMenu = exitMenu()!
+let originalButton = exitButton()!
 let selectOldExit = retainedChoice(originalMenu, "Shared")
 selectOldExit()
-showScene(10)
-check(model.canPerformRunAction("teleportToExit"), "same-scene refresh lost the exit")
-showScene(11)
-wait("the exit picker kept its previous scene") { exitMenu().map { $0 !== originalMenu && $0.isEnabled } == true }
+try showScene(10, first: "Old First")
+check(model.selectedLiveExitID == "Shared" && model.effectiveLiveExit?.id == "Shared",
+      "same-scene refresh lost the explicit exit")
+try showScene(11, first: "New First")
+_ = originalButton.press()
 selectOldExit()
-check(model.selectedLiveExitID == nil && !model.canPerformRunAction("teleportToExit"),
-      "a retired menu enabled the exit shortcut in a different scene")
+wait("the exit picker kept its previous scene") { exitMenu().map { $0 !== originalMenu && $0.isEnabled } == true }
+check(model.selectedLiveExitID == nil && model.effectiveLiveExit?.id == "New First"
+        && model.canPerformRunAction("teleportToExit"),
+      "the retired menu overrode the new scene's first exit")
+check(!model.busy && exitRequests().isEmpty, "a retired button sent an exit request in another scene")
+model.performRunShortcut("teleportToExit")
+wait("the fresh shortcut never reached the new scene") { exitRequests().count == 1 && !model.busy }
+check(exitRequests()[0]["id"] as? String == "New First" && exitRequests()[0]["sceneId"] as? Int == 11
+        && exitRequests()[0]["runId"] as? Int == 13,
+      "the fresh shortcut ignored the new scene's default exit or owner")
 retainedChoice(exitMenu()!, "Shared")()
-check(model.canPerformRunAction("teleportToExit"), "the new menu could not select its own exit")
+check(model.effectiveLiveExit?.id == "Shared", "explicit selection did not override the default")
+check(exitButton()?.press() == true, "the fresh exit button did not dispatch")
+wait("the fresh button did not send the explicit exit") { exitRequests().count == 2 && !model.busy }
+check(exitRequests()[1]["id"] as? String == "Shared" && exitRequests()[1]["sceneId"] as? Int == 11,
+      "the fresh button did not use the explicit selection")
 
 _ = loadWardrobe("head", 63)
 model.wearWardrobeChoice("BobbyFlame", kind: .head)
