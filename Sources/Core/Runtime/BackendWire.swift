@@ -1,0 +1,134 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+struct BackendProtocolExpectation {
+    let gameID: String
+    let hostProtocolVersion: Int
+    let moduleProtocolVersion: Int
+}
+
+package struct BackendFailure: Equatable {
+    package let code: String
+    package let presentation: String
+    let diagnostic: String?
+    package let recoveryPath: String?
+    /// Optional positional arguments for a presentation key. A game module
+    /// sends the bare key and the values it needs; Core carries them without
+    /// knowing the wording, and the owning module renders the sentence.
+    package let presentationArguments: [String]
+    package var outcomeUnknown = false
+}
+
+enum BackendTargetScope {
+    case independent, observation, process(Int?)
+
+    init(evidence: [String: Any]?) {
+        switch evidence?["kind"] as? String {
+        case "independent": self = .independent
+        case "process": self = .process(evidence?["pid"] as? Int)
+        default: self = .observation
+        }
+    }
+
+    var isProcess: Bool {
+        if case .process = self { return true }
+        return false
+    }
+}
+
+/// The Host creates the private directory. The selected worker opens that same
+/// directory. Both endpoints use identical atomic publication and consumption.
+class BackendFileChannel {
+    let directory: URL
+    let inlineBytes: Int
+    private let descriptor: Int32
+
+    init(directory: URL, inlineBytes: Int) throws {
+        self.directory = directory
+        self.inlineBytes = inlineBytes
+        descriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw Self.posixError() }
+    }
+
+    deinit { close(descriptor) }
+
+    static func failure(_ message: String) -> NSError {
+        NSError(domain: "BackendProcess", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    static func posixError() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+
+    func encode(_ object: [String: Any]) throws -> Data {
+        guard JSONSerialization.isValidJSONObject(object) else {
+            throw Self.failure("后端请求包含无法编码的 JSON 值。")
+        }
+        let payload = try JSONSerialization.data(withJSONObject: object)
+        return try frame(payload, id: object["id"] as? String)
+    }
+
+    /// Duplicate replies reuse their frozen JSON, never a consumed payload file.
+    func frame(_ payload: Data, id: String?) throws -> Data {
+        if payload.count + 1 <= inlineBytes {
+            var data = payload
+            data.append(10)
+            return data
+        }
+        guard let id else { throw Self.failure("Missing payload ID.") }
+        let name = "payload-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() + ".json"
+        let temporary = "." + name
+        let file = openat(descriptor, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw Self.posixError() }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        defer {
+            try? handle.close()
+            _ = unlinkat(descriptor, temporary, 0)
+        }
+        try handle.write(contentsOf: payload)
+        try handle.close()
+        guard renameat(descriptor, temporary, descriptor, name) == 0 else { throw Self.posixError() }
+        do {
+            var control = try JSONSerialization.data(withJSONObject: [
+                "id": id, "type": "mgt.file", "file": name, "bytes": payload.count,
+            ])
+            control.append(10)
+            return control
+        } catch {
+            _ = unlinkat(descriptor, name, 0)
+            throw error
+        }
+    }
+
+    func decode(_ envelope: [String: Any]) throws -> [String: Any] {
+        guard envelope["type"] as? String == "mgt.file" else { return envelope }
+        guard Set(envelope.keys) == ["id", "type", "file", "bytes"],
+              let id = envelope["id"] as? String, !id.isEmpty, id.unicodeScalars.count <= 128,
+              let name = envelope["file"] as? String,
+              name.range(of: "^payload-[0-9a-f]{32}\\.json$", options: .regularExpression) != nil,
+              let bytes = envelope["bytes"] as? Int, bytes >= inlineBytes else {
+            throw Self.failure("私有消息描述无效。")
+        }
+        let file = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else { throw Self.posixError() }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        defer {
+            try? handle.close()
+            _ = unlinkat(descriptor, name, 0)
+        }
+        var metadata = stat()
+        guard fstat(file, &metadata) == 0 else { throw Self.posixError() }
+        guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
+            throw Self.failure("私有消息文件类型或长度无效。")
+        }
+        let payload = try handle.readToEnd() ?? Data()
+        guard payload.count == bytes,
+              let object = try TrainerJSON.object(with: payload) as? [String: Any],
+              let actual = object["id"] as? String, actual.utf8.elementsEqual(id.utf8) else {
+            throw Self.failure("私有消息内容或请求标识无效。")
+        }
+        return object
+    }
+}

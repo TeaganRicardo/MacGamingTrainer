@@ -201,6 +201,7 @@ extension BackendProcess {
                 SWIFT_CORE_MODULE,
                 [
                     ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+                    ROOT / "Sources/Core/Runtime/BackendWire.swift",
                     instrumented,
                 ],
                 private=True,

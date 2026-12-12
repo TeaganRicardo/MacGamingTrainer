@@ -1,0 +1,105 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+private struct SessionConfiguration: Decodable {
+    let version: Int
+    let inlineBytes: Int
+    let hostPID: Int32
+}
+
+@main
+enum WorkerMain {
+    static func main() {
+        do {
+            try run()
+        } catch {
+            fputs("Worker failed: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    private static func run() throws {
+        let args = CommandLine.arguments
+        let env = ProcessInfo.processInfo.environment
+        let identity = WorkerConfiguration.identity
+        guard args.count == 4, args[2] == "--game", args[3] == identity.gameID,
+              let home = env["HOME"], let directory = env["MGT_JSONL_SESSION_V1"] else {
+            throw WorkerFailure.invalid("Worker expects its module manifest, --game and a Host session.")
+        }
+        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: WorkerConfiguration.manifestURL))
+        guard let module = manifest as? [String: Any], module["id"] as? String == identity.gameID,
+              module["protocolVersion"] as? Int == identity.moduleProtocolVersion else {
+            throw WorkerFailure.invalid("Selected module does not match the worker.")
+        }
+        let root = URL(fileURLWithPath: directory, isDirectory: true)
+        let config = try JSONDecoder().decode(SessionConfiguration.self,
+            from: Data(contentsOf: root.appendingPathComponent("session.json")))
+        guard config.version == 1, (4096...1_048_576).contains(config.inlineBytes), config.hostPID == getppid() else {
+            throw WorkerFailure.invalid("Invalid private JSONL session configuration.")
+        }
+        let channel = try BackendFileChannel(directory: root, inlineBytes: config.inlineBytes)
+        defer {
+            if getppid() != config.hostPID, root.lastPathComponent.hasPrefix("mgt-ipc-") {
+                try? FileManager.default.removeItem(at: root)
+            }
+        }
+        let dataDirectory = URL(fileURLWithPath: home, isDirectory: true)
+            .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
+            .appendingPathComponent(identity.gameID, isDirectory: true)
+        let adapter = try SelectedWorkerAdapter(dataDirectory: dataDirectory)
+        defer { adapter.close() }
+        let router = try WorkerRouter(adapter: adapter)
+        try serve(channel, router)
+    }
+
+    private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter) throws {
+        func accept(_ line: Data, oversized: Bool) throws {
+            var id: String?
+            let response: Data
+            do {
+                guard !oversized else { throw WorkerFailure.invalid("请求过长。") }
+                let envelope = try TrainerJSON.object(with: line) as? [String: Any] ?? [:]
+                id = WorkerRouter.validID(envelope["id"])
+                response = try router.route(channel.decode(envelope))
+            } catch let failure as WorkerFailure {
+                response = try router.errorReply(id, failure)
+            } catch {
+                response = try router.errorReply(id, .invalid(error.localizedDescription))
+            }
+            try FileHandle.standardOutput.write(contentsOf: channel.frame(response, id: id))
+        }
+
+        // Drain an overlong control as a single error, without buffering the
+        // remainder or consuming the next line. Large valid messages use files.
+        var bytes = [UInt8](repeating: 0, count: 8192)
+        var line = Data()
+        var oversized = false
+        while true {
+            let count = read(STDIN_FILENO, &bytes, bytes.count)
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw BackendFileChannel.posixError()
+            }
+            if count == 0 {
+                if !line.isEmpty || oversized { try accept(line, oversized: oversized) }
+                return
+            }
+            var offset = 0
+            while offset < count {
+                let end = bytes[offset..<count].firstIndex(of: 10).map { $0 + 1 } ?? count
+                if line.count + end - offset > channel.inlineBytes { oversized = true }
+                if !oversized { line.append(contentsOf: bytes[offset..<end]) }
+                if bytes[end - 1] == 10 {
+                    try accept(line, oversized: oversized)
+                    line.removeAll(keepingCapacity: true)
+                    oversized = false
+                }
+                offset = end
+            }
+        }
+    }
+}

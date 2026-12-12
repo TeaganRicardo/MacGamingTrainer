@@ -13,7 +13,7 @@ MODULE_ID = "reference_fixture"
 
 
 def create_project(checkout: Path) -> Path:
-    for relative in ("Backend/core", "Sources/Core", "Tools", "Native", "Resources"):
+    for relative in ("Backend/core", "Sources/Core", "Sources/Backend", "Tools", "Native", "Resources"):
         shutil.copytree(ROOT / relative, checkout / relative, ignore=shutil.ignore_patterns("__pycache__"))
     for relative in ("Backend/games/__init__.py", "Sources/App.swift", "Info.plist", "build.sh"):
         target = checkout / relative
