@@ -24,13 +24,13 @@ from core.protocol import JsonlRequestRouter  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
+    ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, REMOVE_AFFIX, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, SPAWN_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
+    ACTIVATE_TELEPORTERS, TAKE_EXIT, SET_GEAR_LEVEL, SPAWN_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, CELL_DROP_BONUS_SHIFT, DROP_CHANCES, LOOT_CHANCES,
-    MAKE_LEGENDARY,
+    MAKE_LEGENDARY, SET_AMMO,
 )
 
 
@@ -44,6 +44,7 @@ class GameFixture:
         self.operations = []
         self.preferences = {}
         self.confirm_preferences = True
+        self.drop_preferences_receipt = False
         self.packed_multipliers = None
         self.malaise = "-"
         self.immune_malaise = False
@@ -67,6 +68,7 @@ class GameFixture:
         self.apply_money = False
         self.money_limit = 99_999_999
         self.tiers = dict.fromkeys(SCROLL_ITEMS, 1)
+        self.timer = 7.0
         self.scroll_open = False
         self.can_open_scroll = True
         self.flasks = 1
@@ -78,7 +80,7 @@ class GameFixture:
         self.invisibility_armed = False
         self.flask_capacity = 3
         self.heal_skill = True
-        self.shop_focus = "none"
+        self.shop_present = False
         self.shop_uses = 2
         self.shop_price = 3
         self.gear = {0: ["QuickSword", 2, 2], 5: ["BeginnerBow", 3, 3]}
@@ -87,19 +89,15 @@ class GameFixture:
         self.equipment = {}
         self.spawn_outcome = "ok"
         self.spawn_receipt = None
-        self.outfit_menu = None
+        self.appearance_generation = 61
         self.current_outfit = "SkinBase"
-        self.wearable_outfits = ("SkinBase", "SkinRed")
         self.outfit_calls = []
         self.confirm_outfit = True
-        self.head_menu = None
         self.current_head = "BaseFlame"
-        self.wearable_heads = ("BaseFlame", "BobbyFlame")
         self.head_calls = []
         self.legendary_calls = []
         self.legendary_receipt = None
         self.confirm_head = True
-        self.frontmost_wardrobe = None
         self.collector_menu = None
         self.collector_item = "QuickSword"
         self.collector_cost = 20
@@ -136,9 +134,11 @@ class GameFixture:
                 identifier = "" if operation in (SET_GEAR_LEVEL, SPAWN_EQUIPMENT, APPLY_PREFERENCES) else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
-                    if operation == DISCOVER_BLUEPRINT:
+                    if operation in (0, DISCOVER_BLUEPRINT):
                         choices = self.discoverable_ids - self.discovered_ids - self.held_blueprints
-                        if target != self.profile_generation:
+                        if operation == 0:
+                            detail = "-" + "".join("," + row for row in sorted(choices))
+                        elif target != self.profile_generation:
                             outcome = "stale_profile"
                         elif value == -1:
                             outcome, detail = "ok", "-" + "".join("," + row for row in sorted(choices))
@@ -162,6 +162,23 @@ class GameFixture:
                                 self.collector_purchased = True
                                 self.collector_invested = 0
                             outcome, detail = "ok", identifier
+                    for stat in self.tiers:
+                        if operation == EDITABLE[stat][0]:
+                            self.tiers[stat] = value
+                    if operation == EDITABLE["scrollFragments"][0]:
+                        self.run_counters["scrollFragments"] = value
+                    if operation == EDITABLE["gameTimeS"][0]:
+                        self.timer = value / 100
+                    if operation in SET_AMMO.values():
+                        slot = list(SET_AMMO.values()).index(operation)
+                        fields = self.equipment[slot].split(":")
+                        outcome = "stale_item"
+                        if int(fields[0]) == target:
+                            capacity = int(fields[5].split(",")[1])
+                            if 0 <= value <= capacity:
+                                fields[5] = f"{value},{capacity}"
+                                self.equipment[slot] = ":".join(fields)
+                                outcome = "ok"
                     if operation == EDITABLE["money"][0] and self.apply_money:
                         self.money = min(value, self.money_limit)
                     if operation == APPLY_PREFERENCES:
@@ -178,9 +195,13 @@ class GameFixture:
                         loot, = struct.unpack("<i", payload)
                         for slot, field in enumerate(LOOT_CHANCES):
                             self.preferences[field] = str(((loot >> (7 * slot)) & 127) - 1)
+                        if self.drop_preferences_receipt:
+                            return None
                         if not self.confirm_preferences:
                             self.preferences["movementSpeed"] = "1.0"
                         outcome = "ok"
+                    if operation == EDITABLE["extraJumps"][0]:
+                        self.run_counters["extraJumps"] = value
                     if operation == EDITABLE["cellsMultiplier"][0]:
                         self.preferences["cellsMultiplier"] = str(value)
                     for field in DROP_CHANCES:
@@ -189,8 +210,9 @@ class GameFixture:
                     for field in ("movementSpeed", "damageMultiplier"):
                         if operation == EDITABLE[field][0]:
                             self.preferences[field] = str(value / 100)
-                    if operation == EDITABLE["freeMovement"][0]:
-                        self.preferences["freeMovement"] = str(bool(value)).lower()
+                    for field in ("freeMovement", "ignoreDoorConditions", "revealHidden"):
+                        if operation == EDITABLE[field][0]:
+                            self.preferences[field] = str(bool(value)).lower()
                     if operation == IMMUNE_MALAISE:
                         if self.confirm_immunity:
                             self.immune_malaise = bool(value)
@@ -238,14 +260,14 @@ class GameFixture:
                     elif operation == REMOVE_MUTATION:
                         self.mutations.remove(identifier)
                         outcome = "ok"
-                    elif operation in (ADD_AFFIX, AFFIX_OPTIONS):
+                    elif operation in (ADD_AFFIX, REMOVE_AFFIX):
                         outcome = "stale_item"
                         if target == self.token:
                             outcome = "ok"
                             if operation == ADD_AFFIX:
                                 self.affixes.append(identifier)
                             else:
-                                detail = "-,FireDamage"
+                                self.affixes.remove(identifier)
                     elif operation == SPAWN_EQUIPMENT:
                         quality, = struct.unpack_from("<i", payload)
                         identifier = payload[4:].decode("ascii")
@@ -283,44 +305,30 @@ class GameFixture:
                             outcome = "stale_scene"
                         else:
                             outcome, detail = self.restock_result
-                    elif operation == OUTFIT:
-                        outcome = "outfit_unavailable"
-                        if self.outfit_menu is not None:
-                            if value == 0:
-                                outcome = "ok"
-                                detail = ",".join((str(self.outfit_menu), self.current_outfit, *self.wearable_outfits))
-                            elif target != self.outfit_menu:
-                                outcome = "stale_scene"
-                            elif identifier in self.wearable_outfits:
-                                self.outfit_calls.append((requested_run, target, identifier))
-                                self.outfit_menu = None
-                                if self.confirm_outfit:
-                                    self.current_outfit = identifier
-                                outcome, detail = "ok", f"0,{self.current_outfit}"
-                    elif operation == HEAD:
-                        outcome = "head_unavailable"
-                        if self.head_menu is not None:
-                            if value == 0:
-                                outcome = "ok"
-                                detail = ",".join((str(self.head_menu), self.current_head, *self.wearable_heads))
-                            elif target != self.head_menu:
-                                outcome = "stale_scene"
-                            elif identifier in self.wearable_heads and identifier != self.current_head:
-                                self.head_calls.append((requested_run, target, identifier))
-                                self.head_menu = None
-                                if self.confirm_head:
-                                    self.current_head = identifier
-                                outcome, detail = "ok", f"0,{self.current_head}"
+                    elif operation in (OUTFIT, HEAD):
+                        outfit = operation == OUTFIT
+                        outcome = "outfit_unavailable" if outfit else "head_unavailable"
+                        if target == self.appearance_generation:
+                            calls = self.outfit_calls if outfit else self.head_calls
+                            calls.append((requested_run, target, identifier))
+                            if outfit and self.confirm_outfit:
+                                self.current_outfit = identifier
+                            if not outfit and self.confirm_head:
+                                self.current_head = identifier
+                            self.appearance_generation += 1
+                            outcome = "ok"
                     elif operation == REFRESH_SHOP:
                         outcome = "stale_scene"
                         if target == self.scene:
                             outcome = "shop_unavailable"
-                            if self.shop_focus == "reroll" and self.shop_uses > 0 and self.money >= self.shop_price:
+                            if self.shop_present and self.shop_uses > 0 and self.money >= self.shop_price:
                                 before = self.shop_uses
                                 self.money -= self.shop_price
                                 self.shop_uses -= 1
-                                self.shop_focus = "none"  # Native activation clears focus.
                                 outcome, detail = "ok", f"{before},{self.shop_uses}"
+                    elif operation == ACTIVATE_TELEPORTERS:
+                        assert not payload
+                        outcome, detail = ("ok", "2") if target == self.scene else ("stale_scene", "-")
                     elif operation == TAKE_EXIT:
                         outcome = "stale_scene"
                         if target == self.scene:
@@ -343,6 +351,7 @@ class GameFixture:
                     self.malaise if field.name == "heroInfection" else
                     str(self.immune_malaise).lower() if field.name == "noMalaise" else
                     str(self.money) if field.name == "money" else
+                    str(self.timer) if field.name == "gameTimeS" else
                     str(self.tiers[field.name]) if field.name in self.tiers else
                     str(self.progression[field.name]) if field.name in self.progression else
                     str(self.run_counters[field.name]) if field.name in self.run_counters else
@@ -356,8 +365,9 @@ class GameFixture:
                     ("false" if field.kind == "boolean" else "7")
                     for field in FIELDS
                 ]
+                compatible = ["FireDamage", "Pierce", "-"][len(self.affixes)]
                 current = (
-                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-:-"
+                    f"{self.token}:{self.gear[0][0]}:{self.gear[0][2]}:-{''.join(',' + affix for affix in self.affixes)}:-:-:{compatible}"
                     if 0 in self.gear else "-"
                 )
                 backpack = f"{self.gear[5][1]}:{self.gear[5][0]}:{self.gear[5][2]}:-:-:-" if 5 in self.gear else "-"
@@ -366,11 +376,7 @@ class GameFixture:
                     str(self.collector_purchased).lower(),
                     str(not self.collector_purchased and self.collector_unlocked_prerequisite).lower(),
                 ))
-                wardrobe = "-"
-                if self.frontmost_wardrobe == "outfit" and self.outfit_menu and self.current_outfit in self.wearable_outfits:
-                    wardrobe = f"outfit,{self.outfit_menu},{self.current_outfit},{self.current_head}"
-                elif self.frontmost_wardrobe == "head" and self.head_menu and self.current_head in self.wearable_heads:
-                    wardrobe = f"head,{self.head_menu},{self.current_outfit},{self.current_head}"
+                wardrobe = f"{self.appearance_generation},{self.current_outfit},{self.current_head}"
                 receipt = " ".join([
                     str(sequence), str(self.run_id), *observations, spawned, spawned_level, outcome, detail,
                     self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
@@ -379,7 +385,7 @@ class GameFixture:
                     *(self.equipment.get(index, initial) for index, initial in enumerate(
                         (current, "-", "-", "-", "-", backpack)
                     )),
-                    "true" if self.shop_focus == "reroll" and self.shop_uses > 0 else "false", collector, wardrobe,
+                    "true" if self.shop_present and self.shop_uses > 0 else "false", collector, wardrobe,
                 ])
                 (self.directory / "response").write_text(receipt, encoding="ascii")
         return None
@@ -496,7 +502,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             opened = session.add_scroll()
             self.assertEqual(
                 {row["id"]: (row["value"], row["editable"]) for row in opened["rows"] if row["id"] in SCROLL_ITEMS},
-                dict.fromkeys(SCROLL_ITEMS, (1, False)),
+                dict.fromkeys(SCROLL_ITEMS, (1, True)),
             )
             self.assertTrue(game.scroll_open)
 
@@ -556,7 +562,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             game.finish_stock_flask()
             self.assertEqual(charges_and_flag(session.state()), (0, False))
 
-    def test_shop_uses_only_native_focus_scene_and_cost_and_confirms_final_use(self):
+    def test_shop_requires_an_area_device_and_preserves_cost_and_final_use(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             session = live.DeadCellsLiveSession(None, path)
@@ -564,15 +570,13 @@ class DeadCellsLiveTests(unittest.TestCase):
             game = GameFixture(path)
             session.process = game
             self.assertFalse(session.state()["encounter"]["shopRerollAvailable"])
-            for focus in ("none", "shop_item"):
-                game.shop_focus = focus
-                with self.assertRaises(AdapterError) as error:
-                    session.refresh_shop(game.scene)
-                self.assertEqual(error.exception.code, "shop_unavailable")
+            with self.assertRaises(AdapterError) as error:
+                session.refresh_shop(game.scene)
+            self.assertEqual(error.exception.code, "shop_unavailable")
             self.assertEqual(game.shop_uses, 2)
             self.assertEqual(game.money, 7)
 
-            game.shop_focus = "reroll"
+            game.shop_present = True
             self.assertTrue(session.state()["encounter"]["shopRerollAvailable"])
             with self.assertRaises(AdapterError) as error:
                 session.refresh_shop(game.scene - 1)
@@ -586,12 +590,12 @@ class DeadCellsLiveTests(unittest.TestCase):
 
             game.money = 7
             self.assertEqual(session.refresh_shop(game.scene)["shopReroll"], {"previousUses": 2, "remainingUses": 1})
-            game.shop_focus = "reroll"
+            game.shop_present = True
             last = session.refresh_shop(game.scene)
             self.assertEqual(last["shopReroll"], {"previousUses": 1, "remainingUses": 0})
             self.assertFalse(last["encounter"]["shopRerollAvailable"])
             self.assertEqual(game.money, 1)
-            game.shop_focus = "reroll"
+            game.shop_present = True
             with self.assertRaises(AdapterError) as error:
                 session.refresh_shop(game.scene)
             self.assertEqual(error.exception.code, "shop_unavailable")
@@ -614,7 +618,7 @@ class DeadCellsLiveTests(unittest.TestCase):
                 game.scene += 1
                 if run_change:
                     game.run_id += 1
-                game.shop_focus = "reroll"
+                game.shop_present = True
                 stale = {"id": "stale", "command": "live_refresh_shop", "params": before}
                 with patch.object(live, "REPLY_SECONDS", 0.05), self.assertLogs(level="ERROR"):
                     refused = router.handle(stale)
@@ -661,173 +665,70 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(unknown.exception.code, "outcome_unknown")
             self.assertTrue(session.uncertain)
 
-    def test_status_wardrobe_witness_carries_identity_only_and_clears_when_native_menu_closes(self):
+    def test_temporary_wardrobe_uses_catalog_not_unlocked_items_and_refreshes_both_choices(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
+            context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=path)
+            adapter = DeadCellsAdapter(context)
+            adapter._live = session = live.DeadCellsLiveSession(None, path)
             session.directory = path
-            game = GameFixture(path)
-            session.process = game
-            self.assertIsNone(session.state()["wardrobeWitness"])
-            game.head_menu, game.frontmost_wardrobe = 61, "head"
-            observed = session.state()
-            self.assertEqual(observed["wardrobeWitness"], {
-                "kind": "head", "menuID": 61, "outfitID": "SkinBase", "headID": "BaseFlame",
-            })
-            self.assertNotIn("headSelection", observed)
-            game.current_outfit = "SkinRed"
-            self.assertEqual(session.state()["wardrobeWitness"]["outfitID"], "SkinRed")
-            game.current_head = "Unowned"
-            self.assertIsNone(session.state()["wardrobeWitness"])
-            game.current_head, game.frontmost_wardrobe = "BaseFlame", "confirmation"
-            self.assertIsNone(session.state()["wardrobeWitness"])
-            game.frontmost_wardrobe = "head"
-            changed = session.wardrobe("BobbyFlame", 61, head=True)
-            self.assertIsNone(changed["wardrobeWitness"])
-            self.assertEqual(changed["headSelection"]["choiceIDs"], [])
-            with self.assertRaises(live.LiveTargetChanged) as closed:
-                session.wardrobe(head=True)
-            self.assertEqual(closed.exception.code, "head_unavailable")
-            self.assertIsNone(closed.exception.state["wardrobeWitness"])
+            session.process = game = GameFixture(path)
+            items = {
+                key: {"id": key, "title": key, "names": {"en": key}, "dlc": None}
+                for key in ("SkinBase", "SkinLocked", "SkinDLC", "BaseFlame", "BobbyFlame", "HeadDLC")
+            }
+            items["SkinDLC"]["dlc"] = "FatalFalls"
+            items["HeadDLC"]["dlc"] = "Purple"
+            adapter._live_catalog = {
+                "items": items,
+                "outfits": {
+                    key: {**items[key], "head": True, "onlyDefaultHead": key == "SkinLocked", "incompatibleHeads": set()}
+                    for key in ("SkinBase", "SkinLocked", "SkinDLC")
+                },
+                "heads": {key: items[key] for key in ("BaseFlame", "BobbyFlame", "HeadDLC")},
+            }
+            first = adapter._dispatch_live("live_state", {})["live"]
+            self.assertEqual([i["id"] for i in first["outfitSelection"]["choices"]], ["SkinBase", "SkinLocked"])
+            self.assertEqual([i["id"] for i in first["headSelection"]["choices"]], ["BaseFlame", "BobbyFlame"])
+            compact = adapter._dispatch_live("live_state", {})["live"]
+            self.assertNotIn("headSelection", compact)
+            self.assertEqual(compact["wardrobeWitness"], first["wardrobeWitness"])
+            adapter._dispatch_live("live_disable", {})
+            reconnected = adapter._dispatch_live("live_state", {})["live"]
+            self.assertEqual(reconnected["outfitSelection"], first["outfitSelection"])
+            params = {"runId": game.run_id, "generation": 61}
+            for command, choice in (("live_head", "HeadDLC"), ("live_outfit", "SkinDLC"), ("live_head", "SkinLocked")):
+                with self.assertRaises(AdapterError):
+                    adapter._dispatch_live(command, {**params, "id": choice})
+            self.assertFalse(game.head_calls or game.outfit_calls)
+            changed = adapter._dispatch_live("live_outfit", {**params, "id": "SkinLocked"})["live"]
+            self.assertEqual(changed["outfitSelection"]["currentID"], "SkinLocked")
+            self.assertEqual([i["id"] for i in changed["headSelection"]["choices"]], ["BaseFlame"])
+            with self.assertRaises(AdapterError):
+                adapter._dispatch_live("live_head", {**params, "generation": 62, "id": "BobbyFlame"})
+            adapter._dispatch_live("live_outfit", {**params, "generation": 62, "id": "SkinBase"})
+            changed = adapter._dispatch_live("live_head", {**params, "generation": 63, "id": "BobbyFlame"})["live"]
+            self.assertEqual(changed["headSelection"]["currentID"], "BobbyFlame")
+            self.assertEqual([i["id"] for i in changed["outfitSelection"]["choices"]], ["SkinBase"])
+            game.appearance_generation += 1
+            with self.assertRaises(live.LiveTargetChanged):
+                adapter._dispatch_live("live_head", {**params, "generation": 64, "id": "BaseFlame"})
+            self.assertEqual(game.head_calls, [(game.run_id, 63, "BobbyFlame")])
 
-    def test_outfit_command_uses_current_menu_identity_and_authoritative_owned_choices(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
-            session.directory = path
-            game = GameFixture(path)
-            session.process = game
-            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
-            adapter._live = session
-            adapter.desired = dict(DESIRED_DEFAULTS)
-            adapter._live_catalog = {"items": {
-                key: {"id": key, "title": title, "names": {"en": title, "zh-CN": localized}}
-                for key, title, localized in (
-                    ("SkinBase", "Default", "默认"),
-                    ("SkinRed", "Red Outfit", "红色装束"),
-                    ("SkinLocked", "Locked Outfit", "未解锁装束"),
-                )
-            }}
-            run = session.state()["runId"]
-            options = {"runId": run, "action": "options"}
-            with self.assertRaises(AdapterError) as unavailable:
-                adapter._dispatch_live("live_outfit", options)
-            self.assertEqual(unavailable.exception.code, "outfit_unavailable")
-            game.outfit_menu = 60
-            choice = adapter._dispatch_live("live_outfit", options)["live"]["outfitSelection"]
-            self.assertEqual(choice["menuID"], 60)
-            self.assertEqual(choice["currentID"], "SkinBase")
-            self.assertEqual(choice["current"]["names"]["zh-CN"], "默认")
-            self.assertEqual([(row["id"], row["names"]["zh-CN"]) for row in choice["choices"]],
-                             [("SkinBase", "默认"), ("SkinRed", "红色装束")])
-            wear = {"runId": run, "action": "wear", "menuID": 60, "id": "SkinRed"}
-            game.outfit_menu = 61  # Close and reopen in the same run.
-            with self.assertRaises(AdapterError) as stale:
-                adapter._dispatch_live("live_outfit", wear)
-            self.assertEqual(stale.exception.code, "stale_scene")
-            with self.assertRaises(AdapterError) as locked:
-                adapter._dispatch_live("live_outfit", {**wear, "menuID": 61, "id": "SkinLocked"})
-            self.assertEqual(locked.exception.code, "outfit_unavailable")
-            self.assertEqual(game.outfit_calls, [])
-            selected = adapter._dispatch_live("live_outfit", {**wear, "menuID": 61})["live"]["outfitSelection"]
-            self.assertIsNone(selected["menuID"])
-            self.assertEqual(selected["currentID"], "SkinRed")
-            self.assertEqual(selected["current"]["title"], "Red Outfit")
-            self.assertEqual(selected["choices"], [])
-            self.assertEqual(game.outfit_calls, [(run, 61, "SkinRed")])
-            self.assertIsNone(game.outfit_menu)
-
-    def test_outfit_list_timeout_is_read_only_but_mismatched_wear_is_uncertain(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
-            session.directory = path
-            game = GameFixture(path)
-            session.process = game
-            run = session.state()["runId"]
-            game.accepting = False
-            with patch.object(live, "REPLY_SECONDS", 0.04), self.assertRaises(AdapterError) as timeout:
-                session.wardrobe()
-            self.assertEqual(timeout.exception.code, "runtime_unavailable")
-            self.assertFalse(session.uncertain)
-            self.assertEqual(session.run_id, run)
-            game.accepting = True
-            game.confirm_outfit = False
-            game.outfit_menu = 61
-            with self.assertRaises(AdapterError) as wrong:
-                session.wardrobe("SkinRed", 61)
-            self.assertEqual(wrong.exception.code, "outcome_unknown")
-            self.assertTrue(session.uncertain)
-            self.assertEqual(game.outfit_calls, [(run, 61, "SkinRed")])
-
-    def test_head_wear_needs_an_owned_compatible_choice_in_the_exact_live_selector(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
-            session.directory = path
-            game = GameFixture(path)
-            session.process = game
-            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
-            adapter._live = session
-            adapter.desired = dict(DESIRED_DEFAULTS)
-            adapter._live_catalog = {"heads": {
-                key: {"id": key, "title": title, "names": {"en": title, "zh-CN": localized}}
-                for key, title, localized in (
-                    ("BaseFlame", "Base flame", "默认火焰"),
-                    ("BobbyFlame", "Bobby flame", "波比火焰"),
-                    ("ConciergeFlame", "Concierge flame", "看守者火焰"),
-                    ("CellHead", "Cell", "细胞"),
-                )
-            }, "items": {"SkinRed": {"title": "Red Outfit"}}}
-            run = session.state()["runId"]
-            options = {"runId": run, "action": "options"}
-            game.outfit_menu = 60  # An outfit menu cannot be used to wear a head.
-            with self.assertRaises(AdapterError) as unavailable:
-                adapter._dispatch_live("live_head", options)
-            self.assertEqual(unavailable.exception.code, "head_unavailable")
-            game.head_menu = 61
-            selection = adapter._dispatch_live("live_head", options)["live"]["headSelection"]
-            self.assertEqual((selection["menuID"], selection["currentID"]), (61, "BaseFlame"))
-            self.assertEqual([(row["id"], row["names"]["zh-CN"]) for row in selection["choices"]],
-                             [("BaseFlame", "默认火焰"), ("BobbyFlame", "波比火焰")])
-            wear = {"runId": run, "action": "wear", "menuID": 61, "id": "BobbyFlame"}
-            game.head_menu = 62  # New menu in the same run.
-            with self.assertRaises(AdapterError) as stale:
-                adapter._dispatch_live("live_head", wear)
-            self.assertEqual(stale.exception.code, "stale_scene")
-            for identifier in ("ConciergeFlame", "CellHead", "SkinRed", "BaseFlame"):
-                with self.subTest(identifier=identifier), self.assertRaises(AdapterError) as forbidden:
-                    adapter._dispatch_live("live_head", {**wear, "menuID": 62, "id": identifier})
-                self.assertEqual(forbidden.exception.code, "head_unavailable")
-            self.assertEqual(game.head_calls, [])
-            result = adapter._dispatch_live("live_head", {**wear, "menuID": 62})["live"]["headSelection"]
-            self.assertEqual((result["menuID"], result["currentID"], result["choices"]), (None, "BobbyFlame", []))
-            self.assertEqual(result["current"]["title"], "Bobby flame")
-            self.assertEqual(game.head_calls, [(run, 62, "BobbyFlame")])
-            self.assertEqual(game.current_outfit, "SkinBase")
-
-    def test_head_query_timeout_stays_ready_but_wrong_wear_receipt_invalidates_run(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
-            session.directory = path
-            game = GameFixture(path)
-            session.process = game
-            run = session.state()["runId"]
-            game.accepting = False
-            with patch.object(live, "REPLY_SECONDS", 0.04), self.assertRaises(AdapterError) as timeout:
-                session.wardrobe(head=True)
-            self.assertEqual(timeout.exception.code, "runtime_unavailable")
-            self.assertFalse(session.uncertain)
-            self.assertEqual(session.run_id, run)
-            game.accepting = True
-            game.confirm_head = False
-            game.head_menu = 61
-            with self.assertRaises(AdapterError) as unknown:
-                session.wardrobe("BobbyFlame", 61, head=True)
-            self.assertEqual(unknown.exception.code, "outcome_unknown")
-            self.assertTrue(session.uncertain)
-            self.assertEqual(game.head_calls, [(run, 61, "BobbyFlame")])
+    def test_wardrobe_wrong_readback_is_not_retried(self):
+        for head, item in ((True, "BobbyFlame"), (False, "SkinRed")):
+            with self.subTest(item=item), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                session = live.DeadCellsLiveSession(None, path)
+                session.directory = path
+                session.process = game = GameFixture(path)
+                session.state()
+                game.confirm_head = game.confirm_outfit = False
+                with self.assertRaises(AdapterError) as wrong:
+                    session.wardrobe(item, 61, head=head)
+                self.assertEqual(wrong.exception.code, "outcome_unknown")
+                self.assertTrue(session.uncertain)
+                self.assertEqual(game.head_calls + game.outfit_calls, [(game.run_id, 61, item)])
 
     def test_legendary_requires_exact_slot_and_a_full_readback_of_same_level(self):
         for receipt in (
@@ -1176,9 +1077,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert session.mutation("add", "P_CDR_Kill")["mutations"] == ["P_CDR_Kill"]
             assert session.mutation("remove", "P_CDR_Kill")["mutations"] == []
             item = initial["loadout"][0]
-            choices = session.affix("options", item["slot"], item["token"], choices=["FireDamage", "Pierce"])
-            assert choices["affixOptions"] == {"slot": "weapon1", "token": 2, "ids": ["FireDamage"]}
-
+            assert item["compatibleAffixes"] == ["FireDamage"]
             session.process.token += 1
             with self.assertRaises(AdapterError) as changed:
                 session.affix("add", item["slot"], item["token"], "FireDamage")
@@ -1186,6 +1085,47 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert session.process.affixes == []
             current = session.affix("add", item["slot"], session.process.token, "FireDamage")
             assert current["loadout"][0]["affixes"] == ["FireDamage"]
+            assert current["loadout"][0]["compatibleAffixes"] == ["Pierce"]
+            second = session.affix("add", item["slot"], session.process.token, "Pierce")
+            assert second["loadout"][0]["affixes"] == ["FireDamage", "Pierce"]
+            assert second["loadout"][0]["compatibleAffixes"] == []
+            removed = session.affix("remove", item["slot"], session.process.token, "Pierce")
+            assert removed["loadout"][0]["compatibleAffixes"] == ["Pierce"]
+            assert session.process.operations[-3:] == [(ADD_AFFIX, 0), (ADD_AFFIX, 0), (REMOVE_AFFIX, 0)]
+
+    def test_compatible_affix_descriptors_appear_once_and_keep_per_slot_order(self):
+        context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {})
+        adapter = DeadCellsAdapter(context)
+        choices = {
+            key: {"id": key, "title": "Fixture Affix " + key, "category": "common",
+                  "names": {"en": "Fixture effect " * 9 + key, "zh-CN": "测试词条效果" * 10 + key}}
+            for key in (f"Affix{ordinal}" for ordinal in range(60))
+        }
+        adapter._live_catalog["affixes"] = choices
+        orders = [list(choices)[start:start + 35][::direction] for start, direction in enumerate((1, -1, 1, -1, 1))]
+        loadout = [
+            {"slot": slot, "token": 2, "itemId": "FixtureItem", "level": 3, "affixes": [],
+             "inactiveAffixes": [], "compatibleAffixes": order}
+            for slot, order in zip(("weapon1", "weapon2", "skill1", "skill2", "amulet"), orders)
+        ]
+        reply = adapter._live_payload({
+            "phase": "ready", "pid": 1234, "runId": 12, "encounter": {"levelId": "PrisonStart"},
+            "mutations": [], "ownedDlc": [], "loadout": loadout,
+        })["live"]
+        table = reply["compatibleAffixChoices"]
+        self.assertEqual(set(table), {key for order in orders for key in order})
+        for item, order in zip(reply["equipment"], orders):
+            self.assertEqual([table[key] for key in item["compatibleAffixes"]], [choices[key] for key in order])
+        repeated = {**reply, "equipment": [
+            {**item, "compatibleAffixes": [table[key] for key in item["compatibleAffixes"]]}
+            for item in reply["equipment"]
+        ]}
+        del repeated["compatibleAffixChoices"]
+
+        def encoded_bytes(value):
+            return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+        self.assertLess(encoded_bytes(reply), encoded_bytes(repeated) // 2)
 
     def test_ground_equipment_is_one_scene_bound_preset_independent_of_loadout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1308,8 +1248,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertIsNone(session.run_id)
 
     def test_recovered_settings_wait_for_owned_ready_state_and_verify_once(self):
-        for confirm in (True, False):
-            with self.subTest(confirm=confirm), tempfile.TemporaryDirectory() as directory:
+        for outcome in ("success", "mismatch", "lost"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
                 context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=path)
                 adapter = DeadCellsAdapter(context)
@@ -1319,7 +1259,8 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session = adapter.live
                 session.directory = path
                 game = GameFixture(path)
-                game.confirm_preferences = confirm
+                game.confirm_preferences = outcome != "mismatch"
+                game.drop_preferences_receipt = outcome == "lost"
                 session.process = game
                 with patch.object(session, "launch", return_value=session._waiting()), patch(
                     "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
@@ -1328,19 +1269,40 @@ class DeadCellsLiveTests(unittest.TestCase):
                 self.assertEqual(game.operations, [])
                 with self.assertRaises(AdapterError):
                     adapter.dispatch("restore_desired", DESIRED_DEFAULTS, None)
-                adapter.dispatch("live_state", {"readOnly": True}, None)
-                self.assertEqual(game.operations, [(0, 0)])
-                if confirm:
-                    state = adapter.dispatch("live_state", {}, None)["live"]
+                owner = {"pid": game.pid, "runId": game.run_id}
+                with self.assertRaises(AdapterError):
+                    adapter.dispatch("live_apply_preferences", owner, None)  # No ready observation yet.
+                read = adapter.dispatch("live_state", {"readOnly": True}, None)
+                self.assertNotIn("preferencesPending", read["live"])
+                for _ in range(2):
+                    ready = adapter.dispatch("live_state", {}, None)
+                    self.assertTrue(ready["live"]["preferencesPending"])
+                    self.assertEqual(ready.target, {"kind": "process", "pid": game.pid})
+                for wrong in ({"pid": 4321}, {"runId": 13}):
+                    with self.assertRaises(AdapterError) as stale:
+                        adapter.dispatch("live_apply_preferences", {**owner, **wrong}, None)
+                    self.assertEqual(stale.exception.code, "stale_run")
+                self.assertEqual(game.operations, [(0, 0)] * 3)
+                if outcome == "success":
+                    state = adapter.dispatch("live_apply_preferences", owner, None)["live"]
                     self.assertIs(live._observed_value(state, "lifeLock"), True)
                     self.assertEqual(live._observed_value(state, "movementSpeed"), 1.75)
+                    self.assertFalse(adapter.preferences_pending)
                 else:
-                    with self.assertRaises(AdapterError) as mismatch:
-                        adapter.dispatch("live_state", {}, None)
-                    self.assertEqual(mismatch.exception.code, "outcome_unknown")
+                    with patch.object(live, "REPLY_SECONDS", 0.05), self.assertRaises(AdapterError) as unknown:
+                        adapter.dispatch("live_apply_preferences", owner, None)
+                    self.assertEqual(unknown.exception.code, "outcome_unknown")
                     self.assertTrue(session.uncertain)
-                adapter.dispatch("live_state", {}, None)
-                self.assertEqual([op for op, _ in game.operations], [0, 0, APPLY_PREFERENCES, 0])
+                # A late read can show the write took effect without clearing the latch.
+                for _ in range(2):
+                    observed = adapter.dispatch("live_state", {}, None)["live"]
+                    self.assertNotIn("preferencesPending", observed)
+                    self.assertEqual(live._observed_value(observed, "movementSpeed"),
+                                     1 if outcome == "mismatch" else 1.75)
+                with self.assertRaises(AdapterError):
+                    adapter.dispatch("live_apply_preferences", owner, None)
+                self.assertEqual(session.uncertain, outcome != "success")
+                self.assertEqual([op for op, _ in game.operations], [0, 0, 0, APPLY_PREFERENCES, 0, 0])
 
     def test_prelaunch_preferences_replay_in_one_request_and_leave_action_values_alone(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1353,7 +1315,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter._live = session
             adapter._live_catalog = {}
             adapter.desired = dict(DESIRED_DEFAULTS)
-            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"):
+            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions", "revealHidden"):
                 adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
             adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
             adapter.dispatch("set_desired", {"feature": "movementSpeed", "value": 1.75}, None)
@@ -1364,8 +1326,10 @@ class DeadCellsLiveTests(unittest.TestCase):
                 adapter.dispatch("set_desired", {"feature": field, "value": value}, None)
             adapter.dispatch("set_desired", {"feature": "cellsMultiplier", "value": 20}, None)
             self.assertEqual(game.operations, [])
-            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"}
-            state = adapter._dispatch_live("live_state", {})["live"]
+            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions", "revealHidden"}
+            ready = adapter._dispatch_live("live_state", {})["live"]
+            self.assertTrue(ready["preferencesPending"])
+            state = adapter._dispatch_live("live_apply_preferences", {"pid": ready["pid"], "runId": ready["runId"]})["live"]
             observed = {row["id"]: row["value"] for row in state["rows"]}
             self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
             self.assertEqual(observed["gameSpeed"], 0.25)
@@ -1378,10 +1342,11 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(observed["money"], 7)
             adapter._dispatch_live("live_state", {})
             self.assertEqual([operation for operation, _ in game.operations], [0, APPLY_PREFERENCES, 0])
-            for enabled in (False, True):
-                reply = session.change("freeMovement", enabled)
-                self.assertIs(next(row["value"] for row in reply["rows"] if row["id"] == "freeMovement"), enabled)
-                self.assertEqual(game.operations[-1], (144, int(enabled)))
+            for field, opcode in (("freeMovement", 144), ("ignoreDoorConditions", 159), ("revealHidden", 170)):
+                for enabled in (False, True):
+                    reply = session.change(field, enabled)
+                    self.assertIs(live._observed_value(reply, field), enabled)
+                    self.assertEqual(game.operations[-1], (opcode, int(enabled)))
             changed = session.change("movementSpeed", 2.25)
             self.assertEqual(game.operations[-1], (153, 225))
             changed_values = {row["id"]: row["value"] for row in changed["rows"]}
@@ -1391,6 +1356,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(game.operations[-1], (154, 75))
             observed = {row["id"]: row["value"] for row in damage["rows"]}
             self.assertEqual((observed["movementSpeed"], observed["damageMultiplier"]), (2.25, 0.75))
+            for cap in (0, 5, 99):
+                self.assertEqual(live._observed_value(session.change("extraJumps", cap), "extraJumps"), cap)
+                self.assertEqual(game.operations[-1], (169, cap))
+            for invalid in (-1, 100, 1.5, True):
+                with self.assertRaises(ValueError):
+                    session.change("extraJumps", invalid)
             for invalid in (0, 21, 1.5, True):
                 with self.assertRaises(ValueError):
                     session.change("cellsMultiplier", invalid)
@@ -1407,6 +1378,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             disabled = session.disable_effects()
             cleared = {row["id"]: row["value"] for row in disabled["rows"]}
             self.assertIs(cleared["freeMovement"], False)
+            self.assertIs(cleared["ignoreDoorConditions"], False)
+            self.assertIs(cleared["revealHidden"], False)
             self.assertEqual(cleared["movementSpeed"], 1.0)
             self.assertEqual(cleared["damageMultiplier"], 1.0)
             self.assertEqual(cleared["cellsMultiplier"], 1)
@@ -1534,11 +1507,11 @@ class DeadCellsLiveTests(unittest.TestCase):
             params = {"runId": 12, "profileGeneration": 41}
             game.held_blueprints.add("Whip")
             before = [row.copy() for row in session.observed["rows"]]
-            read = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
+            read = adapter._dispatch_live("live_state", {"readOnly": True})["live"]
+            after = session.mutation("add", "P_CDR_Kill")
+            assert after["blueprintDiscovery"]["choiceIDs"] == ["IceShield"]
             assert read["blueprintDiscovery"]["choices"] == [{"id": "IceShield", "title": "Ice Shield"}]
             assert not game.blueprint_actions and game.held_blueprints == {"Whip"}
-            adapter.preferences_pending = False
-            adapter._dispatch_live("live_state", {})
             with self.assertRaises(AdapterError):
                 adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "QuestOutfit"})
             with self.assertRaises(AdapterError):
@@ -1551,7 +1524,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError) as refusal:
                 session.discover_blueprint(12, 41, "IceShield")
             assert refusal.exception.code == "blocked" and game.blueprint_actions == ["IceShield"]
-            assert game.operations.count((DISCOVER_BLUEPRINT, -1)) == 1
+            assert (DISCOVER_BLUEPRINT, -1) not in game.operations
 
     def test_outfit_discovery_and_collector_purchase_are_distinct_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1571,17 +1544,23 @@ class DeadCellsLiveTests(unittest.TestCase):
             params = {"runId": 12, "profileGeneration": 41}
             listed = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
             assert outfit in listed["blueprintDiscovery"]["choices"]
-            adapter._dispatch_live("live_state", {"readOnly": True})
+            adapter.preferences_pending = False
+            refreshed = adapter._dispatch_live("live_state", {})["live"]
+            assert refreshed["blueprintDiscovery"] == listed["blueprintDiscovery"]
             discovered = adapter._dispatch_live("live_blueprint_discovery", {
                 **params, "action": "discover", "id": "GuillainThief",
             })["live"]
             assert [choice["id"] for choice in discovered["blueprintDiscovery"]["choices"]] == ["IceShield"]
-            adapter._dispatch_live("live_state", {"readOnly": True})
-            assert session.observed["blueprintDiscovery"]["choiceIDs"] == ["IceShield"]
             assert game.operations.count((DISCOVER_BLUEPRINT, -1)) == 1
-            assert game.blueprint_actions == ["GuillainThief"] and game.discovered_ids == {"GuillainThief"}
-            assert not game.collector_purchased
+            assert game.blueprint_actions == ["GuillainThief"]
+            assert game.discovered_ids == {"GuillainThief"} and not game.collector_purchased
             assert game.collector_actions == [] and game.current_outfit == "SkinBase"
+
+            game.held_blueprints.add("IceShield")
+            assert adapter._dispatch_live("live_state", {})["live"]["blueprintDiscovery"]["choices"] == []
+            with self.assertRaises(AdapterError) as stale:
+                session.discover_blueprint(12, 41, "IceShield")
+            assert stale.exception.code == "blocked" and game.operations[-1] == (0, 0)
 
             game.collector_menu = 66
             game.collector_item = "GuillainThief"
@@ -1594,39 +1573,6 @@ class DeadCellsLiveTests(unittest.TestCase):
             })["live"]
             assert purchase["collectorSelection"]["unlocked"]
             assert game.collector_actions == ["GuillainThief"] and game.current_outfit == "SkinBase"
-
-    def test_discovery_replaces_the_list_and_retires_it_on_owner_change(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
-            session.directory = path
-            session.process = game = GameFixture(path)
-            session.state()
-            for field in ("pid", "run_id", "profile_generation"):
-                session.discover_blueprint(game.run_id, game.profile_generation)
-                setattr(game, field, getattr(game, field) + 1)
-                session.state()
-                with self.assertRaises(AdapterError) as stale:
-                    session.discover_blueprint(game.run_id, game.profile_generation, "IceShield")
-                assert stale.exception.code == "blocked" and not game.blueprint_actions
-
-            owner = (game.run_id, game.profile_generation)
-            session.discover_blueprint(*owner)
-            game.held_blueprints.update(game.discoverable_ids)
-            session.state()
-            # The native handler still checks current eligibility, even when
-            # the previously loaded ID was valid at the time of the read.
-            with self.assertRaises(AdapterError) as ineligible:
-                session.discover_blueprint(*owner, "IceShield")
-            assert ineligible.exception.code == "blocked" and not game.blueprint_actions
-            assert game.operations[-1] == (DISCOVER_BLUEPRINT, DISCOVERABLE_BLUEPRINTS.index("IceShield"))
-            assert session.discover_blueprint(*owner)["blueprintDiscovery"]["choiceIDs"] == []
-            game.held_blueprints.clear()
-            session.state()
-            with self.assertRaises(AdapterError) as removed:
-                session.discover_blueprint(*owner, "Whip")
-            assert removed.exception.code == "blocked" and not game.blueprint_actions
-            assert game.operations[-1] == (0, 0)
 
     def test_blueprint_discovery_revalidates_profile_and_never_retries_uncertain_outcome(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1743,11 +1689,11 @@ class DeadCellsLiveTests(unittest.TestCase):
 
             initial = session.state()
             assert initial["ammunition"] == {
-                "weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 2, "capacity": 27},
+                "weapon1": {"current": 0, "capacity": 6, "token": 2}, "weapon2": {"current": 2, "capacity": 27, "token": 3},
             }
             game.equipment[1] = "3:BulletBlade:4:-:-:0,27"
             fired = session.state()
-            assert fired["ammunition"]["weapon2"] == {"current": 0, "capacity": 27}
+            assert fired["ammunition"]["weapon2"] == {"current": 0, "capacity": 27, "token": 3}
             assert fired["loadout"] == initial["loadout"]
             game.equipment[0] = "4:QuickSword:5:-:-:-"
             game.run_id += 1
@@ -1755,7 +1701,26 @@ class DeadCellsLiveTests(unittest.TestCase):
             assert session.state()["ammunition"] == {}
             assert game.operations == [(0, 0)] * 3
 
-    def test_run_counters_report_stock_fragments_and_active_difficulty_read_only(self):
+    def test_main_slot_ammo_edit_is_bound_to_the_displayed_magazine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = live.DeadCellsLiveSession(None, root)
+            session.directory = root
+            session.process = game = GameFixture(root)
+            game.equipment.update({0: "2:MagicBow:5:-:-:0,6", 1: "3:BulletBlade:4:-:-:2,27"})
+            session.state()
+            edited = session.set_ammunition(12, "weapon1", 2, 5)
+            assert edited["ammunition"]["weapon1"]["current"] == 5
+            assert edited["ammunition"]["weapon2"]["current"] == 2
+            with self.assertRaises(ValueError):
+                session.set_ammunition(12, "weapon2", 3, 28)
+            game.equipment[1] = "4:MagicBow:6:-:-:2,6"
+            with self.assertRaises(live.LiveTargetChanged) as swapped:
+                session.set_ammunition(12, "weapon2", 3, 5)
+            assert swapped.exception.state["ammunition"]["weapon2"] == {"token": 4, "current": 2, "capacity": 6}
+            assert game.operations == [(0, 0), (SET_AMMO["weapon1"], 5), (SET_AMMO["weapon2"], 5)]
+
+    def test_run_values_edit_tiers_time_and_fragments_but_not_active_difficulty(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
@@ -1767,19 +1732,24 @@ class DeadCellsLiveTests(unittest.TestCase):
                 return {name: (rows[name]["value"], rows[name]["editable"]) for name in
                         ("scrollFragments", "activeBossCells", "bossStemCells")}
 
-            assert counters() == {"scrollFragments": (3, False), "activeBossCells": (2, False),
+            assert counters() == {"scrollFragments": (3, True), "activeBossCells": (2, False),
                                   "bossStemCells": (4, False)}
 
             game.run_counters["scrollFragments"] = 0  # Native fourth pickup consumes the fragment inventory.
-            assert counters()["scrollFragments"] == (0, False)
+            assert counters()["scrollFragments"] == (0, True)
             game.run_id += 1
             game.run_counters["activeBossCells"] = 0
-            assert counters() == {"scrollFragments": (0, False), "activeBossCells": (0, False),
+            assert counters() == {"scrollFragments": (0, True), "activeBossCells": (0, False),
                                   "bossStemCells": (4, False)}
-            for field in game.run_counters:
+            for name, value in (("activeBossCells", 1), ("scrollFragments", 4), ("tacticTier", 0)):
                 with self.assertRaises(ValueError):
-                    session.change(field, 1)
+                    session.change(name, value)
             assert game.operations == [(0, 0)] * 3
+            for name, value in (("scrollFragments", 3), ("gameTimeS", 1.25), ("brutalityTier", 14),
+                                ("tacticTier", 7), ("survivalTier", 3), ("brutalityTier", 2)):
+                reply = session.change(name, value)
+                assert next(row["value"] for row in reply["rows"] if row["id"] == name) == value
+            assert game.tiers == {"brutalityTier": 2, "tacticTier": 7, "survivalTier": 3}
 
     def test_one_hit_flag_has_readback_and_disable_all(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1812,6 +1782,9 @@ class DeadCellsLiveTests(unittest.TestCase):
             session.directory = root
             session.process = GameFixture(root)
             scene = session.state()["encounter"]["sceneId"]
+            portals = session.encounter("teleporters", scene)
+            assert portals["activatedTeleporters"] == 2
+            assert portals["encounter"]["sceneId"] == scene
             receipt = session.encounter("exit", scene, "T_Courtyard")
             assert receipt["encounter"]["levelId"] == "PrisonStart"
             assert receipt["exitReached"] == "T_Courtyard"
@@ -1825,9 +1798,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError) as changed:
                 session.encounter("exit", scene, "T_Courtyard")
             assert changed.exception.code == "stale_scene"
+            with self.assertRaises(AdapterError) as stale:
+                session.encounter("teleporters", scene)
+            assert stale.exception.code == "stale_scene"
             assert session.state()["encounter"]["levelId"] == "T_Courtyard"
 
-    def test_missing_affix_choices_reply_does_not_block_changes(self):
+    def test_status_miss_retains_last_known_equipment_options(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
@@ -1838,9 +1814,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             game.accepting = False
             ticks = itertools.count(step=1.0)
             with patch.object(live.time, "monotonic", side_effect=lambda: next(ticks)), patch.object(live.time, "sleep"):
-                with self.assertRaises(AdapterError) as failed:
-                    session.affix("options", item["slot"], item["token"], choices=["FireDamage"])
-            assert failed.exception.code == "runtime_unavailable"
+                assert session.state()["phase"] == "stale"
+            assert session.observed["loadout"][0]["compatibleAffixes"] == ["FireDamage"]
             game.accepting = True
             assert session.affix("add", item["slot"], item["token"], "FireDamage")["loadout"][0]["affixes"] == [
                 "FireDamage"
@@ -1852,7 +1827,7 @@ if __name__ == "__main__":
         mailbox = Path(sys.argv[2])
         game = GameFixture(mailbox)
         game.apply_money = True
-        game.shop_focus = "reroll"
+        game.shop_present = True
         (mailbox / "fixture-ready").touch()
         while True:
             game.poll()

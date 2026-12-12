@@ -12,10 +12,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
-from games.deadcells.adapter import DESIRED_DEFAULTS as DEFAULTS  # noqa: E402
+from core.adapter import AdapterError, GameAdapterContext  # noqa: E402
+from games.deadcells.adapter import DESIRED_DEFAULTS as DEFAULTS, DeadCellsAdapter  # noqa: E402
 
 
 def run(home: Path, *requests: tuple[str, dict]) -> list[dict]:
@@ -62,6 +64,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
         ("set_desired", {"feature": "gameSpeed", "value": 2.5}),
         ("status", {}),
     )
+    assert status["targetScope"] == after["targetScope"] == {"kind": "observation"}
     assert status["result"] == {"connected": False, "desired": DEFAULTS}, status
     assert health_on["result"]["desired"]["infiniteHealth"] is True
     assert speed["result"]["desired"] == {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}
@@ -124,10 +127,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
         ("load_profile", {"name": "Speedrun"}),
     )[3:]
     assert [row["name"] for row in saved["result"]["profiles"]] == ["Speedrun"]
+    # A committed worker edit contains no connection or live observation.
+    for receipt in (health_on, speed, cleared, loaded):
+        assert receipt["targetScope"] == {"kind": "independent"}
+        assert set(receipt["result"]) <= {"desired", "shortcuts", "profiles"}
     assert cleared["result"]["desired"] == DEFAULTS
     assert loaded["result"]["desired"] == {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True}
     (missing,) = run(home, ("load_profile", {"name": "Nope"}))
     assert error_key(missing) == "deadcells.error.profileNotFound"
+    # A profile can decode successfully but fail while loading its metadata.
+    # Its unconfirmed settings must not surface on a later status or launch.
+    adapter = DeadCellsAdapter(GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=home))
+    failure = AdapterError("profile_read_failed", "deadcells.error.profileReadFailed")
+    with patch.object(adapter.profiles, "list", side_effect=failure):
+        try:
+            adapter.dispatch("load_profile", {"name": "Speedrun"}, None)
+        except AdapterError as error:
+            assert error is failure
+        else:
+            raise AssertionError("failed profile read was reported as successful")
+    assert adapter.dispatch("status", {}, None)["desired"] == DEFAULTS and not adapter.preferences_pending
+
     deleted, listed = run(home, ("delete_profile", {"name": "Speedrun"}), ("list_profiles", {}))
     assert deleted["result"]["profiles"] == [] and listed["result"]["profiles"] == []
 

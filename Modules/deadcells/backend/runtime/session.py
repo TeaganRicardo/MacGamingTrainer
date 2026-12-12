@@ -28,7 +28,6 @@ from .fields import (
     CELL_DROP_BONUS_SHIFT,
     ADD_MUTATION,
     ADD_SCROLL,
-    AFFIX_OPTIONS,
     CLEAR_ROOM,
     COLLECTOR_COMPLETE,
     DECIMAL_SCALE,
@@ -62,8 +61,10 @@ from .fields import (
     REPLY_SECONDS,
     REQUEST_HEADER,
     RESET_MUTATIONS,
+    ACTIVATE_TELEPORTERS,
     REVEAL_MAP,
     SESSION_PLACEHOLDER,
+    SET_AMMO,
     SET_GEAR_LEVEL,
     SET_GEAR_QUALITY,
     SPAWN_ENEMY,
@@ -183,11 +184,11 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     ) = numbers[2 + len(FIELDS) :]
     wardrobe_witness = None
     if wardrobe != "-":
-        kind, native_menu, outfit, head = wardrobe.split(",")
-        menu_id = int(native_menu)
-        if kind not in ("outfit", "head") or not 0 < menu_id < 2**31 or not outfit or not head:
+        token, outfit, head = wardrobe.split(",")
+        generation = int(token)
+        if not 0 < generation < 2**31 or not outfit or not head:
             raise ValueError("Invalid wardrobe observation.")
-        wardrobe_witness = {"kind": kind, "menuID": menu_id, "outfitID": outfit, "headID": head}
+        wardrobe_witness = {"generation": generation, "outfitID": outfit, "headID": head}
     collector_selection = None
     if collector != "-":
         menu, blueprint, cost, invested, unlocked, available = collector.split(",")
@@ -207,10 +208,10 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     for slot, raw in zip(EQUIPMENT_SLOTS, equipment):
         if raw == "-":
             continue
-        token, identifier, gear_level, active, inactive, ammo = raw.split(":")
+        token, identifier, gear_level, active, inactive, ammo, *compatibility = raw.split(":")
         if ammo != "-":
             current, capacity = map(int, ammo.split(","))
-            ammunition[slot] = {"current": current, "capacity": capacity}
+            ammunition[slot] = {"current": current, "capacity": capacity, "token": int(token)}
         loadout.append(
             {
                 "slot": slot,
@@ -219,6 +220,7 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
                 "level": int(gear_level),
                 "affixes": _identifiers(active),
                 "inactiveAffixes": _identifiers(inactive),
+                "compatibleAffixes": _identifiers(compatibility[0]) if compatibility else [],
             }
         )
     return (
@@ -374,6 +376,21 @@ class DeadCellsLiveSession:
         result = self._request(index, argument)
         return _confirm_value(result, identifier, expected, before, decimal=decimal)
 
+    def set_ammunition(self, run_id, slot, token, value):
+        observed = self.require_observed_run(run_id)
+        magazine = observed["ammunition"].get(slot)
+        if not magazine or type(token) is not int or magazine["token"] != token:
+            raise _error("stale_item", "staleItem")
+        if type(value) is not int or not 0 <= value <= magazine["capacity"]:
+            raise ValueError("Ammunition exceeds the current magazine.")
+        state, _ = self._attempt(SET_AMMO[slot], value, b"", token)
+        actual = state["ammunition"].get(slot)
+        if not actual or actual["token"] != token:
+            raise LiveTargetChanged(state, "stale_item", "staleItem")
+        if actual["current"] != value:
+            raise LiveTargetChanged(state, "blocked", "actionUnavailable")
+        return state
+
     def apply_preferences(self, fields):
         self._require_ready()
         mask = sum(1 << bit for bit, name in enumerate(PREFERENCE_FLAGS) if fields[name])
@@ -436,8 +453,6 @@ class DeadCellsLiveSession:
             ordinal = DISCOVERABLE_BLUEPRINTS.index(identifier)
         state, detail = self._attempt(DISCOVER_BLUEPRINT, ordinal, b"", profile_generation)
         if identifier is None:
-            if state["permanentRunes"]["profileGeneration"] != profile_generation:
-                raise _error("stale_profile", "staleProfile")
             choices = _identifiers(detail)
             if any(key not in DISCOVERABLE_BLUEPRINTS for key in choices):
                 raise _error("runtime_unavailable", "waitingForRun")
@@ -599,14 +614,9 @@ class DeadCellsLiveSession:
             self._unknown_outcome()
         return state
 
-    def affix(self, action, slot, token, identifier=None, choices=()):
+    def affix(self, action, slot, token, identifier):
         self._require_ready()
         slot_index = EQUIPMENT_SLOTS.index(slot)
-        if action == "options":
-            payload = b"".join(_INT32.pack(len(candidate)) + candidate.encode("ascii") for candidate in choices)
-            state, detail = self._attempt(AFFIX_OPTIONS, slot_index, payload, token)
-            state["affixOptions"] = {"slot": slot, "token": token, "ids": _identifiers(detail)}
-            return state
         operation = {"add": ADD_AFFIX, "remove": REMOVE_AFFIX}[action]
         previous = next(
             (item for item in self.observed["loadout"] if item["slot"] == slot and item["token"] == token), None
@@ -616,8 +626,8 @@ class DeadCellsLiveSession:
         previous_count = (previous["affixes"] + previous["inactiveAffixes"]).count(identifier)
         state, _ = self._attempt(operation, slot_index, identifier.encode("ascii"), token)
         observed = next((item for item in state["loadout"] if item["slot"] == slot and item["token"] == token), None)
-        if observed is None:
-            raise _error("stale_item", "staleItem")
+        if observed is None or observed["itemId"] != previous["itemId"]:
+            raise LiveTargetChanged(state, "stale_item", "staleItem")
         count = (observed["affixes"] + observed["inactiveAffixes"]).count(identifier)
         if (action == "add" and count <= previous_count) or (action == "remove" and count >= previous_count):
             raise _error("action_unavailable", "actionUnavailable")
@@ -625,7 +635,13 @@ class DeadCellsLiveSession:
 
     def encounter(self, action, scene, identifier=None, elite=False):
         self._require_ready()
-        operation = {"reveal": REVEAL_MAP, "spawn": SPAWN_ENEMY, "clear": CLEAR_ROOM, "exit": TAKE_EXIT}[action]
+        operation = {
+            "reveal": REVEAL_MAP,
+            "teleporters": ACTIVATE_TELEPORTERS,
+            "spawn": SPAWN_ENEMY,
+            "clear": CLEAR_ROOM,
+            "exit": TAKE_EXIT,
+        }[action]
         state, detail = self._attempt(operation, int(elite), identifier.encode("ascii") if identifier else b"", scene)
         if action == "spawn":
             enemy, observed_elite = detail.split(",")
@@ -634,29 +650,18 @@ class DeadCellsLiveSession:
             state["exitReached"] = detail
         elif action == "clear":
             state["clearedEnemies"] = int(detail)
+        elif action == "teleporters":
+            state["activatedTeleporters"] = int(detail)
         elif not state["encounter"]["mapRevealed"]:
             raise _error("action_unavailable", "actionUnavailable")
         return state
 
-    def wardrobe(self, identifier=None, menu_id=0, *, head=False):
+    def wardrobe(self, identifier, generation, *, head=False):
         self._require_ready()
-        options = identifier is None
-        operation = HEAD if head else OUTFIT
-        state, detail = self._attempt(
-            operation, int(not options), b"" if options else identifier.encode("ascii"), menu_id
-        )
-        menu, _, rest = detail.partition(",")
-        current, _, choices = rest.partition(",")
-        if options:
-            if not menu.isdecimal() or not 0 < int(menu) < 2**31 or not current:
-                raise _error("runtime_unavailable", "waitingForRun")
-        elif menu != "0" or current != identifier or choices:
+        state, _ = self._attempt(HEAD if head else OUTFIT, 1, identifier.encode("ascii"), generation)
+        witness = state["wardrobeWitness"]
+        if not witness or witness["headID" if head else "outfitID"] != identifier:
             self._unknown_outcome()
-        state["headSelection" if head else "outfitSelection"] = {
-            "menuID": int(menu) if options else None,
-            "currentID": current,
-            "choiceIDs": _identifiers(choices),
-        }
         return state
 
     def _attempt(self, operation, value, payload, target=0):
@@ -664,7 +669,7 @@ class DeadCellsLiveSession:
         outcome, detail = reply.pop("result")
         if outcome == "outcome_unknown":
             self._unknown_outcome()
-        if outcome in ("stale_scene", "outfit_unavailable", "head_unavailable"):
+        if outcome in ("stale_scene", "stale_item", "outfit_unavailable", "head_unavailable"):
             raise LiveTargetChanged(reply, outcome, _ATTEMPT_ERRORS[outcome])
         if outcome != "ok":
             raise _error(outcome, _ATTEMPT_ERRORS[outcome])
@@ -688,13 +693,7 @@ class DeadCellsLiveSession:
         pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        query = (
-            operation == AFFIX_OPTIONS
-            or operation in (OUTFIT, HEAD)
-            and value == 0
-            or operation == DISCOVER_BLUEPRINT
-            and value == -1
-        )
+        query = operation == DISCOVER_BLUEPRINT and value == -1
         changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:
@@ -710,21 +709,18 @@ class DeadCellsLiveSession:
                         # status request; only this mismatch permits "-" here.
                         if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
                             raise ValueError("Unrecognized action receipt")
-                    observation["pid"] = self.process.pid
-                    reply = {"phase": "ready", **observation}
-                    # Status is sparse: keep the last explicit discovery list for
-                    # dispatch without claiming the game just enumerated it again.
-                    previous = self.observed
-                    if (
-                        "blueprintDiscovery" in previous
-                        and previous["pid"] == observation["pid"]
-                        and previous["runId"] == observation["runId"]
-                        and previous["permanentRunes"]["profileGeneration"]
+                    if not operation or run_changed:
+                        observation["blueprintDiscovery"] = {"choiceIDs": _identifiers(detail)}
+                    elif (
+                        self.observed
+                        and self.observed["permanentRunes"]["profileGeneration"]
                         == observation["permanentRunes"]["profileGeneration"]
+                        and "blueprintDiscovery" in self.observed
                     ):
-                        observation.setdefault("blueprintDiscovery", previous["blueprintDiscovery"])
+                        observation["blueprintDiscovery"] = self.observed["blueprintDiscovery"]
                     self.run_id = observation["runId"]
                     self.observed = observation
+                    reply = {"phase": "ready", "pid": self.process.pid, **observation}
                     if run_changed:
                         raise LiveTargetChanged(reply, "stale_run", "staleRun")
                     if include_result:

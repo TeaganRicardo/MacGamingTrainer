@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from core.adapter import AdapterError
 from core.mailbox_rendezvous import MGT_RDV_OK
+from core.process_time_warp import ProcessTimeWarpController
 from core.protocol import JsonlRequestRouter
 from core.sidecar import SidecarTerminalError
 from core.target_probe import AmbiguousTargetError, LocatedTarget
@@ -22,7 +23,9 @@ from games.hades2.adapter import Hades2Adapter, ProcessLifetime
 from games.hades2 import transport_client
 from games.hades2.resident_session import ResidentConnectionError
 from games.hades2.preferences import Hades2PreferenceStore
+from games.hades2.schema import TOGGLES
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
+from hades2_resident_session_fakes import FakeResidentSession
 
 
 def observation(**changes):
@@ -546,6 +549,117 @@ class DurableRecoveryTests(unittest.TestCase):
         with self.assertRaises(AdapterError):
             self.adapter(transport).observe_runtime()
         self.assertEqual(transport.calls, [])
+
+    def test_unbound_speed_keeps_connected_status_and_cold_restore_usable(self):
+        target = LocatedTarget(4242, Path('/synthetic/game'), Path('/synthetic'))
+        toggle = ('set_feature', {'feature': 'invincibility', 'value': True})
+
+        def resident_reply(resident, call):
+            if call['kind'] == 'reconcile':
+                self.assertEqual(call['batch'], [toggle])
+                resident.payload['desiredFeatures']['invincibility'] = True
+                resident.payload['activeFeatures']['invincibility'] = True
+
+        def backend():
+            defaults = Hades2PreferenceStore.defaults()
+            payload = observation(
+                runtimeDiagnostics={}, desiredFeatures={key: defaults[key] for key in TOGGLES},
+                damageMultiplier=defaults['damageMultiplier'], moneyMultiplier=defaults['moneyMultiplier'],
+                resourceMultiplier=defaults['resourceMultiplier'], boonRarity=defaults['boonRarity'],
+            )
+            resident = FakeResidentSession(payload=payload, handler=resident_reply, pid=None)
+            speed = FakeTimeWarpController()
+            speed.set_speed = Mock(side_effect=ProcessTimeWarpController._install_error(-3))
+            adapter = Hades2Adapter(
+                context=self.context, resident_session=resident, time_warp_controller=speed,
+                identity=lambda pid: 'birth-A',
+            )
+            return adapter, resident, speed
+
+        def assert_pending(state):
+            self.assertTrue(state['connected'])
+            self.assertEqual(state['status'], 'ready')
+            self.assertIsNone(state['recovery'])
+            self.assertEqual(state['gameSpeed'], 2.5)
+            self.assertFalse(state['activeFeatures']['gameSpeed'])
+            self.assertEqual(state['runtimeDiagnostics']['gameSpeedAppliedValue'], 1.0)
+            self.assertEqual(state['featureErrorPresentations']['gameSpeed'], {
+                'presentation': 'host.timeWarp.error.unsupportedImports', 'arguments': [],
+            })
+
+        with (
+            patch('games.hades2.adapter.locate_target', return_value=target),
+            patch('games.hades2.adapter.preparation.compatibility',
+                  return_value={'version': 'test', 'steam_build': 'fixture'}),
+        ):
+            adapter, resident, speed = backend()
+            resident.payload['capabilities']['setFeature'] = False
+            state = dict(adapter.dispatch('connect', {}, 'connect'))
+            state.update(adapter.dispatch('set_desired', {'feature': 'gameSpeed', 'value': 2.5}, 'speed'))
+            assert_pending(state)
+            speed.set_speed.assert_called_once_with(2.5)
+            adapter.dispatch('set_desired', {'feature': 'invincibility', 'value': True}, 'toggle')
+            resident.payload['capabilities']['setFeature'] = True
+            refreshed = adapter.dispatch('status', {}, 'refresh')
+            assert_pending(refreshed)
+            self.assertTrue(refreshed['activeFeatures']['invincibility'])
+            self.assertTrue(adapter.preference_dirty)
+
+            # A fresh backend restores both settings from disk, not the prior
+            # session's optimistic public state or its cached speed error.
+            restored, resident, speed = backend()
+            connected = dict(restored.dispatch('connect', {}, 'cold'))
+            assert_pending(connected)
+            speed.set_speed.assert_called_once_with(2.5)
+            self.assertTrue(connected['activeFeatures']['invincibility'])
+            self.assertTrue(restored.preference_dirty)
+            connected.update(restored.dispatch('set_desired', {'feature': 'gameSpeed', 'value': 1.0}, 'reset'))
+            self.assertNotIn('gameSpeed', connected['featureErrorPresentations'])
+            self.assertEqual(connected['gameSpeed'], 1.0)
+            self.assertTrue(connected['activeFeatures']['invincibility'])
+            self.assertTrue(restored.preferences['invincibility'])
+            self.assertEqual(speed.calls, [('reset', 1.0)])
+            restored.dispatch('status', {}, 'after-reset')
+            self.assertFalse(restored.preference_dirty)
+            speed.set_speed.assert_called_once_with(2.5)
+
+    def test_uncertain_speed_restore_never_crosses_the_lua_mutation_boundary(self):
+        for failure in ('partial', 'unknown', 'tainted', 'lost'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
+                context = hades2_adapter_context(temporary)
+                Hades2PreferenceStore(context.data_dir / 'desired-state.json').save(
+                    {'gameSpeed': 2.5, 'invincibility': True},
+                )
+                transport = FixtureTransport()
+                adapter = Hades2Adapter(context=context, transport=transport, identity=lambda pid: 'birth-A')
+
+                def fail_install(value):
+                    if failure == 'partial':
+                        raise ProcessTimeWarpController._install_error(-7)
+                    if failure == 'unknown':
+                        raise AdapterError('outcome_unknown', 'hades2.error.outcomeUnknownGeneric')
+                    if failure == 'tainted':
+                        transport.tainted = True
+                    else:
+                        transport.pid = None
+                    raise ProcessTimeWarpController._install_error(-3)
+
+                transport.speed.set_speed = Mock(side_effect=fail_install)
+                with self.assertRaises(AdapterError) as raised:
+                    adapter.dispatch('status', {}, 'refresh')
+                self.assertEqual(len(transport.calls), 1, 'Lua replay ran after losing native target trust')
+                transport.speed.set_speed.assert_called_once_with(2.5)
+                if failure == 'lost':
+                    self.assertEqual(raised.exception.code, 'disconnected')
+                    self.assertFalse(adapter.state['connected'])
+                    continue
+                self.assertIsNotNone(adapter.state['recovery'])
+                restarted = FixtureTransport()
+                restored = Hades2Adapter(context=context, transport=restarted, identity=lambda pid: 'birth-A')
+                with self.assertRaises(AdapterError):
+                    restored.dispatch('status', {}, 'retry')
+                self.assertEqual(restarted.calls, [])
+                self.assertEqual(restarted.speed.calls, [])
 
     def test_time_warp_unknown_survives_backend_restart(self):
         transport = FixtureTransport()

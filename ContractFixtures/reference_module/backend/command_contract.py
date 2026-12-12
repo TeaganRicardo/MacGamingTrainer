@@ -10,11 +10,11 @@ from core.command_contract import (
     save_editor_command_specs,
 )
 
-# Outer budgets for the backend audit. Core's Save Editor sends its own
-# timeouts (open 35 s, most requests 30 s); the workspace runs on local files,
-# so no inner game budget applies.
+# Mirror Core's Save Editor request budgets for the backend audit. The
+# workspace runs on local files, so no inner game budget applies.
 SAVE_EDITOR_OPEN_TIMEOUT_SECONDS = 35.0
 SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS = 30.0
+SAVE_EDITOR_CLOSE_TIMEOUT_SECONDS = 10.0
 
 
 def _spec(
@@ -35,7 +35,7 @@ def _spec(
 
 
 _COMMAND_SPECS = (
-    _spec('status'),
+    _spec('status', trusted=False),
     _spec('connect'),
     _spec('disconnect'),
     _spec('set_enabled', offline=True),
@@ -53,6 +53,7 @@ _COMMAND_SPECS = (
         operation_timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
         operation_inner=0.0,
         default_timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
+        close_timeout=SAVE_EDITOR_CLOSE_TIMEOUT_SECONDS,
     ),
 )
 

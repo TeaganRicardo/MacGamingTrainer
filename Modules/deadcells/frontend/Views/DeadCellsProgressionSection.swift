@@ -129,10 +129,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
         ) {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: selected.map(name) ?? "—"),
-                entries: [
-                    .item(id: "$load", label: TrainerPopupLabel(primary: localization.string(function.titleKey + ".load")),
-                          enabled: reason == nil, selected: false)
-                ] + available.map { choice in
+                entries: available.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
                           enabled: reason == nil, selected: choice.id == selected?.id,
                           toolTip: model.officialItemDescription(choice.id, language: localization.language))
@@ -140,14 +137,11 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
-                guard owner == model.progressionOwner, model.blueprintDiscoveryUnavailable == nil else { return }
-                if id == "$load" {
-                    model.loadDiscoverableBlueprints(function)
-                } else if categoryChoices?.contains(where: { $0.id == id }) == true {
-                    selection = id
-                }
+                guard owner == model.progressionOwner, model.blueprintDiscoveryUnavailable == nil,
+                      categoryChoices?.contains(where: { $0.id == id }) == true else { return }
+                selection = id
             }
-            .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
+            .trainerPicker(.rowAction, state: reason == nil && !available.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: reason == nil && selected != nil, helpText: help, accessibilityLabel: title
