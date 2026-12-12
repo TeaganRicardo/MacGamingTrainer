@@ -35,7 +35,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             let management = ReferenceFixtureWorkbenchSection.management
             // Search destinations share availability with their controls.
             let goldIssue = model.goldUnavailableReason
-            func goldResult(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection)
+            @MainActor func goldResult(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection)
                 -> TrainerWorkbenchSearchCatalog.Result {
                 .init(id: "referenceFixture.search." + id, title: localization.string(title),
                       detail: localization.string(section.titleKey), icon: TrainerSemanticIcon.Concept.currency,
