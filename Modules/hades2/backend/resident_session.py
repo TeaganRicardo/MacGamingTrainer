@@ -23,7 +23,7 @@ from core.resident_source import resident_source
 from .catalog import localize_catalog
 from .config import LUA_TRANSPORT_RESULT_LIMIT_BYTES
 from .error_presentation import Hades2ValueError
-from .localization import invalidate_display_names
+from .localization import revalidate_display_names
 from .operation_budgets import (
     LUA_EXPRESSION_TIMEOUT_SECONDS,
     REPLAY_EXPRESSION_TIMEOUT_SECONDS,
@@ -236,6 +236,7 @@ class Hades2ResidentSession:
 
     def detach(self):
         self._transport.detach()
+        self.invalidate_generation()
 
     def close(self):
         self._transport.close()
@@ -245,7 +246,7 @@ class Hades2ResidentSession:
         self._observation_generation = None
         self._observation_revision = None
         self._observation_collections = {}
-        invalidate_display_names()
+        revalidate_display_names()
 
     def status(self, params=None):
         return self._execute_status(params or {}, read_only=False)
@@ -528,7 +529,7 @@ class Hades2ResidentSession:
             raise ValueError("Resident observation revision did not advance")
         generation_reset = self._observation_generation is not None and not same_generation
         if not same_generation:
-            invalidate_display_names()
+            revalidate_display_names()
         if self._game_path is not None:
             payload = localize_catalog(payload, game_path=self._game_path)
         else:

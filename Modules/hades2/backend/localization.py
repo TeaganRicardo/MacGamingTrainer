@@ -4,6 +4,8 @@ Only text/resource discovery belongs here; trainer preparation and save restore
 do not depend on localization.
 """
 
+from dataclasses import dataclass
+import hashlib
 import re
 from pathlib import Path
 
@@ -11,16 +13,22 @@ from .config import GAME_APP
 
 _DEFAULT_GAME_APP = GAME_APP
 _OFFICIAL_TEXT_CACHE = {}
-_OFFICIAL_DESCRIPTION_CACHE = {}
 _RESOLVED_GAME_APP = None
 
 
 def invalidate_display_names():
-    """A new resident/source generation must resolve installed text afresh."""
+    """Forget the selected installation and its text."""
     global _RESOLVED_GAME_APP
     _RESOLVED_GAME_APP = None
     _OFFICIAL_TEXT_CACHE.clear()
-    _OFFICIAL_DESCRIPTION_CACHE.clear()
+
+
+def revalidate_display_names():
+    """A resident reset retires live data, but only requires rechecking installed text."""
+    global _RESOLVED_GAME_APP
+    _RESOLVED_GAME_APP = None
+    for cached in _OFFICIAL_TEXT_CACHE.values():
+        cached.needs_validation = True
 
 
 def _resolve_game_app(game_path=None):
@@ -181,14 +189,12 @@ def _garden_data_paths(game):
     )
 
 
-def _load_garden_seed_grow_times(paths):
-    path = next((candidate for candidate in paths if candidate.is_file()), None)
-    if path is None:
-        return {}
-    try:
-        source = path.read_text(encoding='utf-8-sig', errors='replace')
-    except OSError:
-        return {}
+def _decode_source(raw):
+    # Match Path.read_text's universal newlines before the display-name lexer.
+    return raw.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _garden_seed_grow_times(source):
     seeds = re.search(r'(?m)^\tSeeds\s*=\s*\{([\s\S]*?)^\t\}', source)
     if not seeds:
         return {}
@@ -211,19 +217,18 @@ def _source_signature(paths):
     for path in paths:
         try:
             stat = path.stat()
-            signature.append((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            signature.append((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
         except OSError:
             signature.append(None)
     return tuple(signature)
 
 
-class _DescriptionIndex:
-    def __init__(self, descriptions, inherited_from, names, raw_names, language, source_paths, garden_seed_grow_times):
-        self.source_paths = source_paths
-        self.source_signature = _source_signature(source_paths)
+class _InstalledTextIndex:
+    def __init__(self, descriptions, inherited_from, names, raw_names, language, garden_seed_grow_times):
+        self.display_names = names
         self.descriptions = descriptions
         self.inherited_from = inherited_from
-        self.names = {
+        self.keywords = {
             **names,
             **{
                 identifier: _clean_display_name(re.sub(r'\{!Icons\.Omega(?:_NoTooltip)?\}', 'Ω', value))
@@ -245,7 +250,7 @@ class _DescriptionIndex:
             seen.add(current)
             if current in self.descriptions:
                 description = _render_official_description(
-                    self.descriptions[current], self.names, self.language, self.garden_seed_grow_times
+                    self.descriptions[current], self.keywords, self.language, self.garden_seed_grow_times
                 )
                 if description is not None:
                     description['textId'] = current
@@ -255,36 +260,83 @@ class _DescriptionIndex:
         return description
 
 
-def _load_official_display_names(language, game):
+@dataclass
+class _CachedText:
+    index: _InstalledTextIndex
+    content_signature: tuple
+    watched: tuple
+    watch_signature: tuple
+    unreadable: tuple
+    needs_validation: bool = False
+
+
+def _source_bytes(path):
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _installed_text(language, game):
     cache_key = (str(game), language)
-    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
-    if index is not None and index.source_signature != _source_signature(index.source_paths):
-        _OFFICIAL_DESCRIPTION_CACHE.pop(cache_key, None)
-        _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
     cached = _OFFICIAL_TEXT_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    names = {}
+    # Keep the existing small per-lookup watch list. Enumerate and hash *all*
+    # inputs only on first use, a resident boundary, or a changed watched path.
+    if (
+        cached is not None
+        and not cached.needs_validation
+        and cached.watch_signature == _source_signature(cached.watched)
+        # Retry only failed inputs: a transient error may clear without a stat change.
+        and all(_source_bytes(path) is None for path in cached.unreadable)
+    ):
+        return cached.index
+    _OFFICIAL_TEXT_CACHE.pop(cache_key, None)
     if not game.exists():
-        return names
+        return None
     roots = [
         game / 'Contents/Resources/Content/Game/Text',
         game / 'Contents/Resources/Game/Text',
         game / 'Contents/Resources/Content/Text',
     ]
     garden_data_paths = _garden_data_paths(game)
-    source_paths = {game, *(root / language for root in roots), *garden_data_paths}
-    garden_seed_grow_times = _load_garden_seed_grow_times(garden_data_paths)
-    roots = [root for root in roots if root.exists()] or [game]
+    garden = next((path for path in garden_data_paths if path.is_file()), None)
     candidates = set()
     try:
-        for root in roots:
+        for root in [root for root in roots if root.exists()] or [game]:
             for path in root.rglob('*.sjson'):
                 if path.name.endswith(f'.{language}.sjson') or language in path.parts:
                     candidates.add(path)
-        files = sorted(candidates)
     except OSError:
-        files = []
+        return None
+    description_paths = {
+        path
+        for path in candidates
+        if any(path.name in (f'{family}.{language}.sjson', f'{family}.sjson') for family in _DESCRIPTION_FILES)
+    }
+    watched = (game, *roots, *(root / language for root in roots), *garden_data_paths, *description_paths)
+    quick_signature = _source_signature(watched)
+    if garden is not None:
+        candidates.add(garden)
+    sources = {path: raw for path in sorted(candidates) if (raw := _source_bytes(path)) is not None}
+    unreadable = tuple(candidates - sources.keys())
+    # Fingerprint the exact bytes the parser will consume, including name-only
+    # files used by inheritance, keywords and resource references in hover text.
+    signature = tuple((path, hashlib.sha256(raw).digest()) for path, raw in sources.items())
+    if cached is not None and cached.content_signature == signature:
+        index = cached.index
+    else:
+        garden_data = _decode_source(sources.pop(garden, b''))
+        index = _build_text_index(language, sources, description_paths, _garden_seed_grow_times(garden_data))
+    if index.display_names or index.descriptions or unreadable:
+        extra = tuple(path for path in unreadable if path not in watched)
+        _OFFICIAL_TEXT_CACHE[cache_key] = _CachedText(
+            index, signature, watched + extra, quick_signature + _source_signature(extra), unreadable
+        )
+    return index
+
+
+def _build_text_index(language, sources, description_paths, garden_seed_grow_times):
+    names = {}
     id_pattern = re.compile(r'\bId\s*=\s*"((?:\\.|[^"\\])*)"')
     display_pattern = re.compile(r'\bDisplayName\s*=\s*"((?:\\.|[^"\\])*)"')
     inherit_pattern = re.compile(r'\bInheritFrom\s*=\s*(?:\{\s*)?"((?:\\.|[^"\\])*)"')
@@ -294,16 +346,9 @@ def _load_official_display_names(language, game):
     description_parents = {}
     objectives = {}
     raw_names = {}
-    for path in files:
-        try:
-            text = path.read_text(encoding='utf-8-sig', errors='replace')
-        except OSError:
-            continue
-        allow_descriptions = any(
-            path.name in (f'{family}.{language}.sjson', f'{family}.sjson') for family in _DESCRIPTION_FILES
-        )
-        if allow_descriptions:
-            source_paths.add(path)
+    for path, raw in sources.items():
+        text = _decode_source(raw)
+        allow_descriptions = path in description_paths
         ids = list(id_pattern.finditer(text))
         for index, match in enumerate(ids):
             identifier = _sjson_unescape(match.group(1))
@@ -358,34 +403,18 @@ def _load_official_display_names(language, game):
         title = re.sub(r'\{\$Keywords\.([A-Za-z0-9_]+)\}', lambda match: names.get(match.group(1), ''), title)
         names[identifier] = _clean_display_name(title.replace('{!Icons.Omega}', 'Ω'))
 
-    if names or descriptions:
-        _OFFICIAL_TEXT_CACHE[cache_key] = names
-        _OFFICIAL_DESCRIPTION_CACHE[cache_key] = _DescriptionIndex(
-            descriptions,
-            description_parents,
-            names,
-            raw_names,
-            language,
-            tuple(sorted(source_paths)),
-            garden_seed_grow_times,
-        )
-    return names
+    return _InstalledTextIndex(descriptions, description_parents, names, raw_names, language, garden_seed_grow_times)
 
 
 def official_text(name_ids, description_ids, language='zh-CN', game_path=None):
     """Resolve names and descriptions from the same verified text index."""
-    language = str(language)
-    game = _resolve_game_app(game_path)
-    names = _load_official_display_names(language, game)
-    selected_names = {identifier: names[identifier] for identifier in name_ids if identifier in names}
-    cache_key = (str(game), language)
-    if not description_ids or cache_key not in _OFFICIAL_TEXT_CACHE:
-        return selected_names, {}
-    index = _OFFICIAL_DESCRIPTION_CACHE.get(cache_key)
+    index = _installed_text(str(language), _resolve_game_app(game_path))
     if index is None:
-        return selected_names, {}
+        return {}, {}
+    names = index.display_names
+    selected_names = {identifier: names[identifier] for identifier in name_ids if identifier in names}
     selected_descriptions = {
-        identifier: value for identifier in description_ids if (value := index.get(identifier)) is not None
+        identifier: value.copy() for identifier in description_ids if (value := index.get(identifier)) is not None
     }
     return selected_names, selected_descriptions
 
