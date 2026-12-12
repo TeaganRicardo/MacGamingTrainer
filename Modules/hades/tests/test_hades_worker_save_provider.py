@@ -12,6 +12,7 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 from core.save_resolution import ResolvedSaveFile, SaveProviderContext
 from games.hades.save_provider import HadesSaveProvider, editor_files
 from macos_fixture_policy import launch_fixture
+from hades_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
 
 HARNESS = r'''
@@ -59,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
         files = tuple(ResolvedSaveFile("main", name, case / name) for name in names)
         expected.append({"editor": editor_files(files), "snapshot": provider.describe_snapshot(files, created),
                          "members": [name for _, name in provider.resolve({"main": case}, files)]})
-    result = launch_fixture([binary, cases, created, *names], journey="hades_worker_save_provider",
-                            provisional=True, capture_output=True, check=True)
+    result = launch_fixture([binary, cases, created, *names], journey="hades.save_provider",
+                            budgets=JOURNEY_BUDGETS, capture_output=True, check=True)
     assert json.loads(result.stdout) == expected
     print(f"Hades Swift Save: {len(markers)} active-profile cases match")

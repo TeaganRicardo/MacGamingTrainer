@@ -19,6 +19,10 @@ struct HadesSaveProvider: SaveProvider {
         let source = try directory.openFile(file.url.lastPathComponent)
         let bytes = try source.read(upToCount: 72) ?? Data()
         try directory.verify()
+        return Self.activeSlot(bytes)
+    }
+
+    static func activeSlot(_ bytes: Data) -> String? {
         guard bytes.count >= 8, bytes.starts(with: "SGB1".utf8) else { return nil }
         let length = Int(UInt32(littleEndian: bytes.withUnsafeBytes {
             $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)
