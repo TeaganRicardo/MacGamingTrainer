@@ -46,12 +46,34 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
     let canWrite: () -> Bool
     let finalizePersistence: () -> Void
 
+    /// The first local layout keeps unversioned overrides at their existing keys.
+    /// Profile snapshots have an independent version and migration path.
+    package init(moduleID: String, defaults: UserDefaults, actionPrefix: String = "shortcut.") {
+        let key = "\(moduleID).shortcut.layoutVersion"
+        let currentVersion = 1
+        let canAccess = {
+            TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == currentVersion
+        }
+        self.init(
+            moduleID: moduleID,
+            defaults: defaults,
+            actionPrefix: actionPrefix,
+            canRead: canAccess,
+            canWrite: canAccess
+        )
+        // Commit the in-place migration before the store cleans up obsolete bindings.
+        if TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0 {
+            defaults.set(currentVersion, forKey: key)
+        }
+    }
+
+    /// Modules with historical layouts supply their own migration policy.
     package init(
         moduleID: String,
         defaults: UserDefaults,
         actionPrefix: String = "shortcut.",
-        canRead: @escaping () -> Bool = { true },
-        canWrite: @escaping () -> Bool = { true },
+        canRead: @escaping () -> Bool,
+        canWrite: @escaping () -> Bool,
         finalizePersistence: @escaping () -> Void = {}
     ) {
         precondition(!moduleID.isEmpty && !moduleID.contains("."), "moduleID must be a single module identifier")

@@ -69,7 +69,9 @@ precondition(sampleStore.applyProfile(["beta": alternate.payload]) == .applied)
 precondition(sampleStore.chord(.alpha) == custom && sampleStore.chord(.beta) == alternate)
 
 // Only a non-negative integer is a layout version; absent reads as 0.
-let gatedPrefs = InMemoryDefaults()
+// Two module namespaces can share the same defaults without sharing permissions.
+let gatedPrefs = samplePrefs
+precondition(samplePrefs.integer(forKey: "sample.shortcut.layoutVersion") == 1)
 let gatedVersionKey = "gated.shortcut.layoutVersion"
 precondition(TrainerHotkeyLayout.storedLayoutVersion(in: gatedPrefs, forKey: gatedVersionKey) == 0)
 let versionCases: [(Any, Int?)] = [
@@ -81,26 +83,51 @@ for (value, expected) in versionCases {
     precondition(TrainerHotkeyLayout.storedLayoutVersion(in: gatedPrefs, forKey: gatedVersionKey) == expected, "\(value)")
 }
 
-// A newer stored layout stays untouched, and no edit claims to apply.
-gatedPrefs.set(NSNumber(value: 2), forKey: gatedVersionKey)
-let futureChord = HotkeyChord(keyCode: 11, modifiers: HotkeyChord.commandModifier, keyLabel: "B")
-gatedPrefs.set(futureChord.payload, forKey: "gated.shortcut.alpha")
-let gatedReadable = {
-    TrainerHotkeyLayout.storedLayoutVersion(in: gatedPrefs, forKey: gatedVersionKey).map { $0 <= 1 } ?? false
+// The default policy protects both startup cleanup and subsequent edits.
+func openGatedStore() -> TrainerShortcutStore<SampleShortcutAction> {
+    TrainerShortcutStore(
+        orderedActions: SampleShortcutAction.allCases,
+        defaultLayout: sampleDefaultsLayout,
+        lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
+        storage: TrainerShortcutStorage(moduleID: "gated", defaults: gatedPrefs)
+    )
 }
-var gatedStore = TrainerShortcutStore<SampleShortcutAction>(
-    orderedActions: SampleShortcutAction.allCases,
-    defaultLayout: sampleDefaultsLayout,
-    lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
-    storage: TrainerShortcutStorage(moduleID: "gated", defaults: gatedPrefs, canRead: gatedReadable, canWrite: gatedReadable)
-)
-precondition(!gatedStore.canEdit && gatedStore.chord(.alpha) == sampleDefaultsLayout[.alpha]!)
-precondition(gatedStore.set(.alpha, chord: custom) == .storageUnavailable)
-precondition(!gatedStore.reset())
-precondition(gatedStore.applyProfile(["_layoutVersion": 1, "alpha": custom.payload]) == .storageUnavailable)
-precondition(gatedStore.chord(.alpha) == sampleDefaultsLayout[.alpha]!, "a refused edit changed the binding")
-precondition(HotkeyChord(payload: gatedPrefs.object(forKey: "gated.shortcut.alpha") as Any) == futureChord,
-             "a refused edit rewrote the newer layout")
+let bindingKey = "gated.shortcut.alpha"
+let lockedKey = "gated.shortcut.disableAll"
+gatedPrefs.set(alternate.payload, forKey: bindingKey)
+gatedPrefs.set(custom.payload, forKey: lockedKey)
+func layoutBytes() -> Data {
+    // Binary plist dictionary ordering varies on Linux. Compare every key,
+    // value and marker type in a deterministic order.
+    let bindings = [bindingKey, lockedKey].map { key -> [[Any]] in
+        let payload = gatedPrefs.object(forKey: key) as! [String: Any]
+        return payload.keys.sorted().map { [$0, payload[$0]!] }
+    }
+    let values: [Any] = [gatedPrefs.object(forKey: gatedVersionKey)!, bindings]
+    return try! PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+}
+for marker: Any in [true, false, 0.5, 1.0, "1", -1, 2] {
+    gatedPrefs.set(marker, forKey: gatedVersionKey)
+    let original = layoutBytes()
+    var store = openGatedStore()
+    precondition(!store.canEdit && store.chord(.alpha) == sampleDefaultsLayout[.alpha]!)
+    precondition(store.set(.alpha, chord: custom) == .storageUnavailable)
+    precondition(!store.reset())
+    precondition(store.applyProfile(sampleStore.payload()) == .storageUnavailable)
+    precondition(store.chord(.alpha) == sampleDefaultsLayout[.alpha]!)
+    precondition(layoutBytes() == original, "unreadable layout changed")
+    precondition(sampleStore.canEdit && sampleStore.chord(.alpha) == custom)
+}
+
+gatedPrefs.removeObject(forKey: gatedVersionKey)
+var migrated = openGatedStore()
+precondition(migrated.canEdit && migrated.chord(.alpha) == alternate)
+precondition(gatedPrefs.integer(forKey: gatedVersionKey) == 1)
+precondition(gatedPrefs.object(forKey: lockedKey) == nil)
+precondition(openGatedStore().chord(.alpha) == alternate)
+gatedPrefs.set(2, forKey: gatedVersionKey)
+precondition(!migrated.reset(), "the store cached permission across a version change")
+precondition(HotkeyChord(payload: gatedPrefs.object(forKey: bindingKey)!) == alternate)
 
 print("core_shortcut_semantics_ok")
 """
