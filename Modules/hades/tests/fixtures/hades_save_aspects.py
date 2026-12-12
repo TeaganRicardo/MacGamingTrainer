@@ -25,6 +25,10 @@ def check_aspects(home, saves, service, request, run):
     def stage(label, key, number):
         return edit(label, "stage", entryId=key, operation="set", value=save_values.typed(number))
 
+    def ieee(label, key, bits):
+        return edit(label, "stage", entryId=key, operation="set",
+                    value={"luaType": "number", "encoding": "ieee754", "value": bits})
+
     def compare(game, batch, *, apply=False):
         game["Opaque"] = Entries([("twice", 5), ("twice", 6), (True, b"\xff")])
         raw = build_save(state={"GameState": game}, extra=(RawNumber("010000000000f87f"), None))
@@ -132,8 +136,29 @@ def check_aspects(home, saves, service, request, run):
 
     recorded = {"LastWeaponUpgradeData": {"SwordWeapon": {"Index": 1}},
                 "LastInteractedWeaponUpgrade": {"ItemIndex": 1, "WeaponName": "SwordWeapon"}}
-    raw = edit("raw", "stage", entryId=rank, operation="set",
-               value={"luaType": "number", "encoding": "ieee754", "value": "0000000000000840"})
+    # An ordinary default withdraws a pending edit. A raw input of the same
+    # number can still materialize absent native fields, but never rewrites
+    # records that already have identical bits.
+    zero, one = "0000000000000000", "000000000000f03f"
+    missing = compare({}, [
+        ieee("raw-zero", rank, zero), stage("withdraw-zero", rank, 0),
+        ieee("raw-one", selector, one), stage("withdraw-one", selector, 1),
+        ieee("write-zero", rank, zero), ieee("write-one", selector, one),
+        stage("bad-rank", rank, 11), stage("bad-choice", selector, 4), edit("review", "review"),
+    ], apply=True)
+    assert missing["raw-zero"]["result"]["count"] == 1
+    assert missing["raw-one"]["result"]["effectCount"] == 3
+    assert missing["withdraw-zero"]["result"]["count"] == missing["withdraw-one"]["result"]["count"] == 0
+    assert missing["review"]["result"] == missing["write-one"]["result"]
+    assert missing["review"]["result"]["count"] == 2
+    partial = compare({"LastWeaponUpgradeData": {"SwordWeapon": {"Index": 1}}},
+                      [stage("plain", selector, 1), ieee("raw", selector, one)], apply=True)
+    assert partial["plain"]["result"]["count"] == 0 and partial["raw"]["result"]["effectCount"] == 2
+    present = compare({**recorded, "WeaponUnlocks": {"SwordWeapon": {2: 0}}},
+                      [ieee("zero", rank, zero), ieee("one", selector, one)])
+    assert present["zero"]["result"]["count"] == present["one"]["result"]["count"] == 0
+
+    raw = ieee("raw", rank, "0000000000000840")
     original = compare(recorded, [raw, stage("same", selector, 2), stage("withdraw", selector, 1)], apply=True)
     assert original["withdraw"]["result"]["count"] == 1
 

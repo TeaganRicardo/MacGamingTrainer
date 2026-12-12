@@ -76,6 +76,16 @@ struct HadesSaveAspects {
             if ids?.contains(selector) != false {
                 let english = data.names[weapon]!["en"]! + " · next-equip aspect"
                 var item = row(selector, zh ? group + " · 下次装备形态" : english, english, selected)
+                if ids != nil {
+                    // The displayed default is not necessarily stored. All
+                    // three linked fields must already agree for a raw no-op.
+                    let recent = state.child("LastInteractedWeaponUpgrade", missing: Self.empty)
+                    if case .number(let index) = last.child("Index", missing: .none),
+                       case .string(let name) = recent?.child("WeaponName", missing: .none),
+                       case .number(let slot) = recent?.child("ItemIndex", missing: .none) {
+                        item["beforePresent"] = name == Data(weapon.utf8) && slot == index
+                    } else { item["beforePresent"] = false }
+                }
                 item["choices"] = aspects.map { aspect -> SaveObject in
                     ["name": data.names[aspect.trait]![language]!,
                      "value": HadesLuaValue.number(bits: Double(aspect.index).bitPattern).typed,
@@ -93,6 +103,10 @@ struct HadesSaveAspects {
                       Double(bitPattern: bits).isFinite else { continue }
                 let names = data.names[aspect.trait]!
                 var item = row(id, names[language]!, names["en"]!, .number(bits: bits))
+                if ids != nil {
+                    if case .number = ranks.child(.index(aspect.index), missing: .none) { item["beforePresent"] = true }
+                    else { item["beforePresent"] = false }
+                }
                 item["constraints"] = ["min": 0, "max": aspect.maxRank, "integer": true] as SaveObject
                 rows.append(item)
             }

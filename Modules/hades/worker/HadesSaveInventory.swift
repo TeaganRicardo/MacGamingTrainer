@@ -92,8 +92,18 @@ extension WorkerSave where Codec == HadesSaveResources {
             return result
         }
         let reply: SaveObject
-        do { reply = try dispatch(command, params: input) }
-        catch let error as WorkerFailure where command == "save_editor_stage" &&
+        do {
+            let candidate = try dispatch(command, params: input)
+            // Stage checks conflicts and unlocks first. A plain default then
+            // withdraws this intent; raw IEEE input may materialize missing
+            // links despite the identical displayed number.
+            if command == "save_editor_stage", let id = input["entryId"] as? String, HadesSaveAspects.owns(id),
+               let actions = candidate["actions"] as? [SaveObject], actions.contains(where: { $0["id"] as? String == id }),
+               let value = input["value"] as? NSDictionary, value["encoding"] == nil,
+               try matchesAspectBaseline(id, value: value, params: input) {
+                reply = try dispatch("save_editor_unstage", params: input)
+            } else { reply = candidate }
+        } catch let error as WorkerFailure where command == "save_editor_stage" &&
                 error.presentation == "hades.saveEditor.error.overlappingActions" {
             // An unlock may already have moved the draft selector. Re-selecting
             // the original, fully recorded choice withdraws only the explicit
@@ -121,6 +131,14 @@ extension WorkerSave where Codec == HadesSaveResources {
         if output["review"] == nil { return projected }
         output["review"] = projected
         return output
+    }
+
+    private func matchesAspectBaseline(_ id: String, value: NSDictionary, params: SaveObject) throws -> Bool {
+        let row = try dispatch("save_editor_detail", params: params) { codec, document, generation, _ in
+            // This exact ID was admitted against this baseline by Stage.
+            try codec.stagedRows(document, entryIDs: [id], generation: generation, language: "en").first!
+        }
+        return value.isEqual(row["value"])
     }
 
     /// Only sources come from a backup. Targets always name live physical service.
