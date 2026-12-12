@@ -719,6 +719,15 @@ class DeadCellsLiveSession:
                         # status request; only this mismatch permits "-" here.
                         if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
                             raise ValueError("Unrecognized action receipt")
+                    if not operation or run_changed:
+                        observation["blueprintDiscovery"] = {"choiceIDs": _identifiers(detail)}
+                    elif (
+                        self.observed
+                        and self.observed["permanentRunes"]["profileGeneration"]
+                        == observation["permanentRunes"]["profileGeneration"]
+                        and "blueprintDiscovery" in self.observed
+                    ):
+                        observation["blueprintDiscovery"] = self.observed["blueprintDiscovery"]
                     self.run_id = observation["runId"]
                     self.observed = observation
                     reply = {"phase": "ready", "pid": self.process.pid, **observation}

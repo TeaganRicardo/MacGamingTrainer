@@ -226,13 +226,6 @@ extension DeadCellsModel {
         livePermanentRunes != nil ? unavailableReason(.liveBlueprintDiscovery) : liveValueUnavailableReason
     }
 
-    func loadDiscoverableBlueprints(_ function: DeadCellsDestination) {
-        guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
-              let generation = livePermanentRunes?.profileGeneration else { return }
-        send(.liveBlueprintDiscovery(runID: runID, profileGeneration: generation, id: nil),
-             operation: function.titleKey + ".load", announceSuccess: false)
-    }
-
     func discoverBlueprint(_ choice: DeadCellsLiveChoice, as function: DeadCellsDestination) {
         guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
               let generation = livePermanentRunes?.profileGeneration,

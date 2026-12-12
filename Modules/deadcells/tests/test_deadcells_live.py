@@ -135,9 +135,11 @@ class GameFixture:
                 identifier = "" if operation in (SET_GEAR_LEVEL, REPLACE_EQUIPMENT, APPLY_PREFERENCES) else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
-                    if operation == DISCOVER_BLUEPRINT:
+                    if operation in (0, DISCOVER_BLUEPRINT):
                         choices = self.discoverable_ids - self.discovered_ids - self.held_blueprints
-                        if target != self.profile_generation:
+                        if operation == 0:
+                            detail = "-" + "".join("," + row for row in sorted(choices))
+                        elif target != self.profile_generation:
                             outcome = "stale_profile"
                         elif value == -1:
                             outcome, detail = "ok", "-" + "".join("," + row for row in sorted(choices))
@@ -1563,7 +1565,9 @@ class DeadCellsLiveTests(unittest.TestCase):
             params = {"runId": 12, "profileGeneration": 41}
             game.held_blueprints.add("Whip")
             before = [row.copy() for row in session.observed["rows"]]
-            read = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
+            read = adapter._dispatch_live("live_state", {"readOnly": True})["live"]
+            after = session.mutation("add", "P_CDR_Kill")
+            assert after["blueprintDiscovery"]["choiceIDs"] == ["IceShield"]
             assert read["blueprintDiscovery"]["choices"] == [{"id": "IceShield", "title": "Ice Shield"}]
             assert not game.blueprint_actions and game.held_blueprints == {"Whip"}
             with self.assertRaises(AdapterError):
