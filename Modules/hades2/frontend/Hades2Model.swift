@@ -786,8 +786,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func hostDidBecomeActive() {
+        // The game can consume a one-shot without resetting its Lua runtime.
         guard connected,
-              status == "waiting",
+              status == "waiting" || worldOccurrence != nil,
               backendAvailable,
               !busy,
               !exiting, !terminationRequestedFromHost else { return }
