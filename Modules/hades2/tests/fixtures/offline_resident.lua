@@ -113,6 +113,7 @@ end
 local started = os.clock()
 dofile(runtimePath)
 local M = assert(__MacGamingTrainerV1)
+if arg[6] == "load" then return end -- The owned mailbox fixture pumps this state itself.
 local function upvalue(owner, key)
   for index = 1, math.huge do
     local name, value = debug.getupvalue(owner, index)
