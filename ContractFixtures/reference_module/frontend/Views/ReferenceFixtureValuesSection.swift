@@ -34,7 +34,7 @@ struct ReferenceFixtureValuesSection: View {
                             return input.rejected(message: localization.string("referenceFixture.error.goldRange"),
                                                   restoring: current)
                         }
-                        model.setGold(value, generation: generation)
+                        model.commitGoldEdit(value, generation: generation)
                         return current
                     },
                     editable: reason == nil || (focusedMetric == .gold && model.canKeepGoldDraft),

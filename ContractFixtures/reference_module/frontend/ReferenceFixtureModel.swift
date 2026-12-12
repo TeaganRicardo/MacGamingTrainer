@@ -11,6 +11,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     /// What the backend last reported.
     private(set) var enabled = false
     private(set) var gold: Int?
+    private var goldRefresh: TrainerRefreshEdit<Int>?
     private(set) var editGeneration: UInt64 = 0
     /// Queued toggles; each request settles only its own entry.
     private var pendingFeature: TrainerDesiredIntents<Bool>?
@@ -126,7 +127,20 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func backendDidStart() { refreshFromHost() }
 
     func refreshFromHost() {
-        send(.status, operation: "host.refreshStatus", announceSuccess: false)
+        let refresh = TrainerRefreshEdit<Int>()
+        send(.status, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
+            self?.goldRefresh = refresh
+        }, reply: { [weak self] reply in
+            guard let self, self.goldRefresh === refresh else { return }
+            refresh.finish(reply, generation: self.editGeneration, services: self.services) { value, result in
+                guard result["connected"] as? Bool == true, result["gold"] as? Int != nil,
+                      self.goldUnavailableReason == nil else { return false }
+                self.setGold(value, generation: self.editGeneration)
+                return true
+            }
+        }, completion: { [weak self] _ in
+            if self?.goldRefresh === refresh { self?.goldRefresh = nil }
+        })
     }
 
     var goldUnavailableReason: TrainerTextToken? {
@@ -135,8 +149,17 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     var canKeepGoldDraft: Bool {
-        connected && gold != nil && backendStatus.operation.key == "host.refreshStatus"
+        connected && gold != nil && goldRefresh != nil
             && backendStatus.admissionIssue(for: ReferenceFixtureCommand.setGold, connected: true) == nil
+    }
+
+    func commitGoldEdit(_ value: Int, generation: UInt64) {
+        guard generation == editGeneration, value != gold else { return }
+        if let goldRefresh, canKeepGoldDraft {
+            goldRefresh.hold(value, generation: generation)
+        } else {
+            setGold(value, generation: generation)
+        }
     }
 
     func setGold(_ value: Int, generation: UInt64) {
