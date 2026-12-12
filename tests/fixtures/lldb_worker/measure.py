@@ -58,7 +58,7 @@ def check_rejections(root, worker, library):
             raise AssertionError(f"preflight accepted {path}")
 
 
-def prepare(root, build, python):
+def prepare(root, build, python, native_build):
     source = python / runtime.APP_DIR
     runtime.validate(source)
     name, (_, original) = next((n, spec) for n, spec in runtime.LIBRARIES.items() if n.startswith("liblldb."))
@@ -66,6 +66,13 @@ def prepare(root, build, python):
     library = source / "lib" / name
     if image_id(library) != image_id(build / original):
         raise RuntimeError("App and LLDB build have different image UUIDs")
+    if native_build:
+        build = native_build.resolve()
+        other_sdk = (build / "CMakeCache.txt").read_text().split("CMAKE_HOME_DIRECTORY:INTERNAL=")[1].splitlines()[0]
+        if Path(other_sdk).resolve() != Path(sdk).resolve():
+            raise RuntimeError("native rebuild must use the original patched source tree")
+        if "#define LLDB_ENABLE_PYTHON 0" not in (build / "include/lldb/Host/Config.h").read_text():
+            raise RuntimeError("native rebuild has Python enabled")
     version = runtime.RUNTIME_ID.split("-")[1]
     if f'#define LLDB_VERSION_STRING "{version}"' not in (build / "include/lldb/Version/Version.inc").read_text():
         raise RuntimeError("wrong LLDB SDK")
@@ -76,6 +83,10 @@ def prepare(root, build, python):
         symlinks=True,
         ignore=shutil.ignore_patterns("liblldbPluginScriptInterpreterPython*", "python*", "lldb-argdumper"),
     )
+    library = stage / "lib" / name
+    if native_build:
+        library.unlink()
+        runtime.relocated_library(build / original, library)
     binary = stage / "bin/worker"
     command(
         "xcrun",
@@ -106,7 +117,11 @@ def prepare(root, build, python):
     moved = root / "extracted elsewhere"
     command("ditto", "-x", "-k", archive, moved)
     worker = moved / "bin/worker"
-    check_rejections(root, worker, moved / "lib" / name)
+    library = moved / "lib" / name
+    check_rejections(root, worker, library)
+    loader = "PythonRuntimeLoader" in output("nm", "-j", library)
+    if native_build and loader:
+        raise RuntimeError("rebuilt LLDB still contains PythonRuntimeLoader")
     for relative, sha in identities.items():
         path = moved / relative
         verify_artifact(path, sha)
@@ -127,6 +142,7 @@ def prepare(root, build, python):
             dict(
                 runtime=runtime.RUNTIME_ID,
                 lldbUUID=image_id(library),
+                pythonRuntimeLoader=loader,
                 lldbSHA256=digest(library),
                 pythonDebuggerBytes=size(source),
                 nativeDebuggerBytes=size(moved),
@@ -174,8 +190,10 @@ def trial(directory, arch, kind, argv, env, expected, *, interrupt=False):
         try:
             greeting = read(worker)
             ready = time.monotonic() - start
-            if greeting != ["ready"]:
+            if greeting not in (["ready", "0"], ["ready", "1"]):
                 raise RuntimeError(greeting)
+            if kind == "native" and greeting[1] != "0":
+                raise RuntimeError("native worker mapped Python")
             wait_for_beats(ticks, 6)
             rows = []
             for uuid in (expected, expected, "wrong-uuid"):
@@ -214,6 +232,7 @@ def trial(directory, arch, kind, argv, env, expected, *, interrupt=False):
                     dict(
                         arch=arch,
                         kind=kind,
+                        pythonMapped=greeting[1] == "1",
                         ready=ready,
                         shutdown=time.monotonic() - end,
                         cold=rows[0],
@@ -232,6 +251,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("build", type=Path)
+    parser.add_argument("--native-build", type=Path, help="Second build of the same sources with Python disabled")
     parser.add_argument("--samples", type=int, default=3)
     args = parser.parse_args()
     if args.samples < 1:
@@ -251,9 +271,9 @@ def main():
             TMPDIR=str(root),
             LLDB_DEBUGSERVER_PATH=str(server),
         )
-        worker = prepare(root, args.build.resolve(), python)
+        worker = prepare(root, args.build.resolve(), python, args.native_build)
         routes = [
-            ("native", [worker]),
+            ("native" if args.native_build else "cpp-control", [worker]),
             (
                 "python",
                 [
@@ -292,7 +312,7 @@ def main():
             expected = image_id(fixture)
             # A lost idle native worker must not take down the supervisor. Restart on
             # fresh processes and run the original binding in alternating order.
-            trial(directory, arch, "native", [worker], env, expected, interrupt=True)
+            trial(directory, arch, routes[0][0], [worker], env, expected, interrupt=True)
             for i in range(args.samples):
                 for kind, argv in routes if i % 2 == 0 else reversed(routes):
                     trial(directory, arch, kind, argv, env, expected)

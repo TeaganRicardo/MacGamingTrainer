@@ -1,5 +1,7 @@
 // Opt-in SB API feasibility fixture. The only debug target is our own child.
 #include <lldb/API/LLDB.h>
+#include <lldb/Host/Config.h>
+#include <mach-o/dyld.h>
 
 #include <chrono>
 #include <iostream>
@@ -7,13 +9,32 @@
 #include <spawn.h>
 #include <sstream>
 #include <string>
-#include <vector>
+#include <string_view>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 using Clock = std::chrono::steady_clock;
 extern char **environ;
+
+// A script-enabled LLDB may dlopen libpython during initialization even
+// without the Python package. Linked-library inspection alone misses it.
+static bool pythonMapped(const char *phase) {
+    bool found = false;
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const char *path = _dyld_get_image_name(i);
+        if (!path) continue;
+        std::string_view image(path);
+        auto name = image.substr(image.rfind('/') + 1);
+        if (name.starts_with("libpython") || name.starts_with("liblldbPluginScriptInterpreterPython") ||
+            name == "Python" || name == "Python3" || name.starts_with("_lldb.")) {
+            std::cerr << phase << ": " << name << '\n';
+            found = true;
+        }
+    }
+    return found;
+}
 
 static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch) {
     debugger.SetAsync(true);
@@ -33,7 +54,9 @@ static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch)
         }
     }
     auto listener = debugger.GetListener();
-    std::cout << "ready" << std::endl;
+    const auto mapped = pythonMapped("created");
+    if (!LLDB_ENABLE_PYTHON && mapped) return 1;
+    std::cout << "ready " << mapped << std::endl;
     std::string expected;
     while (std::getline(std::cin, expected)) {
         auto target = debugger.CreateTarget("");
@@ -52,7 +75,10 @@ static int run(lldb::SBDebugger &debugger, pid_t child, const std::string &arch)
         bool match = process.GetProcessID() == static_cast<lldb::pid_t>(child) &&
                      uuid && expected == uuid && triple && std::string(triple).starts_with(arch + "-");
         const auto modules = target.GetNumModules();
+        const auto during = pythonMapped("attached");
         auto release = process.Detach();
+        const auto after = pythonMapped("detached");
+        if (!LLDB_ENABLE_PYTHON && (during || after)) return 1;
         if (release.Fail() || !debugger.DeleteTarget(target)) {
             std::cerr << "release_failed\n";
             return 1;
@@ -74,11 +100,17 @@ int main(int argc, char **argv) {
         std::cerr << "toolchain_mismatch\n";
         return 1;
     }
+    auto init = lldb::SBDebugger::InitializeWithErrorHandling();
+    if (init.Fail()) {
+        std::cerr << "initialize_failed: " << init.GetCString() << '\n';
+        return 1;
+    }
+    const auto mapped = pythonMapped("initialized");
+    if (!LLDB_ENABLE_PYTHON && mapped) return 1;
     pid_t child;
     char path[] = "./heartbeat";
     char *args[] = {path, nullptr};
     if (posix_spawn(&child, path, nullptr, nullptr, args, environ)) return 1;
-    lldb::SBDebugger::Initialize();
     auto debugger = lldb::SBDebugger::Create(false);
     int result = run(debugger, child, argv[1]);
     lldb::SBDebugger::Destroy(debugger);

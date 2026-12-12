@@ -9,9 +9,11 @@ sys.path.insert(0, sys.argv[1])
 import lldb  # noqa: E402
 
 arch = sys.argv[2]
+init = lldb.SBDebugger.InitializeWithErrorHandling()
+if init.Fail():
+    raise RuntimeError(str(init))
 with subprocess.Popen(["./heartbeat"]) as child:
     try:
-        lldb.SBDebugger.Initialize()
         debugger = lldb.SBDebugger.Create(False)
         debugger.SetAsync(True)
         settings = [
@@ -29,7 +31,7 @@ with subprocess.Popen(["./heartbeat"]) as child:
             if not result.Succeeded():
                 raise RuntimeError(result.GetError())
         listener = debugger.GetListener()
-        print("ready", flush=True)
+        print("ready", int(sys.implementation.name == "cpython"), flush=True)
         for expected in sys.stdin:
             target = debugger.CreateTarget("")
             error = lldb.SBError()
