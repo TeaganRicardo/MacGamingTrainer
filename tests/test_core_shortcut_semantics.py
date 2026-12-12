@@ -97,7 +97,13 @@ let lockedKey = "gated.shortcut.disableAll"
 gatedPrefs.set(alternate.payload, forKey: bindingKey)
 gatedPrefs.set(custom.payload, forKey: lockedKey)
 func layoutBytes() -> Data {
-    let values = [gatedVersionKey, bindingKey, lockedKey].map { gatedPrefs.object(forKey: $0)! }
+    // Binary plist dictionary ordering varies on Linux. Compare every key,
+    // value and marker type in a deterministic order.
+    let bindings = [bindingKey, lockedKey].map { key -> [[Any]] in
+        let payload = gatedPrefs.object(forKey: key) as! [String: Any]
+        return payload.keys.sorted().map { [$0, payload[$0]!] }
+    }
+    let values: [Any] = [gatedPrefs.object(forKey: gatedVersionKey)!, bindings]
     return try! PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
 }
 for marker: Any in [true, false, 0.5, 1.0, "1", -1, 2] {
