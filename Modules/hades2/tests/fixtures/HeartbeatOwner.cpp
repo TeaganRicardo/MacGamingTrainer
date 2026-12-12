@@ -30,6 +30,15 @@ static std::optional<DebuggerOwner> heartbeat(const std::string &identity) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 4) return 2;
-    return runDebuggerWorker(argv[1], argv[2], argc == 4 ? heartbeat(argv[3]) : std::nullopt);
+    if (argc < 3 || argc > 5) return 2;
+    auto owner = argc >= 4 ? heartbeat(argv[3]) : std::nullopt;
+    std::optional<ResidentMailbox> mailbox;
+    if (owner && argc == 5) {
+        char directory[PATH_MAX];
+        if (!getcwd(directory, sizeof(directory))) return 2;
+        auto root = std::string(directory);
+        mailbox = ResidentMailbox{argv[3], root + "/mgt-r-test-" + std::to_string(owner->pid) + ".sock",
+                                  root + "/owned.dylib", argv[4]};
+    }
+    return runDebuggerWorker(argv[1], argv[2], std::move(owner), std::move(mailbox));
 }

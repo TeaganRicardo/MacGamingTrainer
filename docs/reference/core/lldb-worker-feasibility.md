@@ -184,6 +184,29 @@ attached, rejected the non-game image as incompatible and released it.
 The tiny fixture's three prewarmed LLDB attaches took 261, 72 and 88 ms
 in the recorded run. These times exclude game initialization.
 
+### Already-resident mailbox handoff
+
+Add `--handoff` to the fixture command, optionally alongside `--attach`.
+The signed heartbeat opens its own fixed test helper before its first tick.
+The Hades II v1 client calls `transport.bootstrap_mailbox` with the selected
+PID, Core process identity and socket path. The worker verifies the exact
+lifetime and executable, the mapped helper path, UUID and architecture, and
+the presence of the expected socket. It detaches and rechecks the lifetime
+before replying. Both attach methods reject floating-point PIDs, including
+integral values. A different owner or endpoint fails before attach. A
+wrong helper UUID, missing socket, or on-disk helper and socket without a
+mapped helper fails at the stop and releases the original heartbeat.
+
+The supervisor waits for the C++ worker to exit before starting the Swift
+Reference worker with the Core mailbox test adapter. Swift verifies the
+peer and both image identities. Two identical requests produce one mutation
+and a count of one. A second Swift process exits after receiving completion
+but before acknowledging it. The next process gets `restartRequired` on the
+same heartbeat; the complete consumer trace is `mutation:1`, `count:1`,
+`mutation:2`. The supervisor checks the original start and new ticks between
+sessions. This covers the resident path only; the fixture supplies no
+cold helper loader or product route.
+
 ### Consumer handoff
 
 - **Hades II** (`transport_client.py`, `lldb_worker.py`): the fixture exercises
@@ -192,7 +215,7 @@ in the recorded run. These times exclude game initialization.
   protocol version. Keep product selection unchanged until native query
   preparation, game symbol verification and all consumer operations work.
 - The remaining Hades II calls are
-  `transport.bootstrap_mailbox`, `transport.set_tainted`, `transport.execute`,
+  cold `transport.bootstrap_mailbox`, `transport.set_tainted`, `transport.execute`,
   `transport.acknowledge_result`, and `time_warp.{configure,current_speed,set_speed,reset}`.
   An initial lost attach can be retried only on an explicit later connection.
   Lost bootstrap, execute, set-speed or reset replies can mean unknown
