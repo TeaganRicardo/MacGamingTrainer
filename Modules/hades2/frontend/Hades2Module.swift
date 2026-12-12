@@ -147,12 +147,6 @@ private extension Hades2WorkbenchEntry {
             case .spawnSpecial:
                 return unavailable(model.canPerformSelectedSpecialReward,
                     reason: model.specialRewardOptions.isEmpty ? "hades2.spawn.noItems" : nil)
-            case .acquireExactBoon:
-                return unavailable(model.canAcquireSelectedExactBoon,
-                    reason: model.visibleExactBoon == nil ? "hades2.acquisition.chooseReward" : nil)
-            case .acquireChaosPair:
-                return unavailable(model.canAcquireSelectedChaosPair,
-                    reason: "hades2.error.chaosExactUnavailable")
             case .openSellTraits:
                 return model.openSellTraitsUnavailable.map { localization.string($0) }
             case .disableAll:
@@ -180,6 +174,11 @@ private extension Hades2WorkbenchEntry {
         }
 
         switch titleKey {
+        case "hades2.spawn.exactBoons":
+            return unavailable(model.canAcquireSelectedExactBoon,
+                reason: model.visibleExactBoon == nil ? "hades2.acquisition.chooseReward" : nil)
+        case "hades2.shortcut.acquireChaosPair":
+            return unavailable(model.canAcquireSelectedChaosPair, reason: "hades2.error.chaosExactUnavailable")
         case "hades2.vital.health": return unavailable(model.canSetVital("health"))
         case "hades2.vital.mana": return unavailable(model.canSetVital("mana"))
         case "hades2.vital.armor": return unavailable(model.canSetVital("armor"))

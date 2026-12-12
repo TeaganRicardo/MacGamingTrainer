@@ -179,7 +179,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         let v2Migrated = HadesShortcutStore(defaults: v2Defaults)
         check(v2Migrated.chord(.generateFishing) == customFishing,
               "v2 -> v4 migration dropped custom fishing binding")
-        check(v2Migrated.chord(.acquireChaosPair) == HadesShortcutStore.defaultLayout()[.acquireChaosPair],
+        check(v2Migrated.chord(.generateChaosGate) == HadesShortcutStore.defaultLayout()[.generateChaosGate],
               "v2 -> v5 migration did not reflow uncustomized action onto v5 default")
         check(v2Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == 5,
               "v2 -> v5 migration did not persist layoutVersion = 5")

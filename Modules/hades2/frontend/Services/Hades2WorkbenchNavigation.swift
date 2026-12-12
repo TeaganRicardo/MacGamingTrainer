@@ -94,6 +94,7 @@ struct Hades2WorkbenchEntry: Identifiable {
         var keys = [titleKey, section.titleKey]
         if let shortcut, shortcut.presentationKey != titleKey { keys.append(shortcut.presentationKey) }
         if shortcut == .decreaseGameSpeed { keys.append(ShortcutAction.increaseGameSpeed.presentationKey) }
+        if titleKey == "hades2.spawn.exactBoons" { keys.append("hades2.shortcut.acquireExactBoon") }
         if titleKey == "hades2.traits.remove" {
             keys += ["hades2.traits.removeAllMatching", "hades2.traits.temporary.cancel", "hades2.traits.chaos.cancelPair"]
         }
@@ -121,8 +122,6 @@ enum Hades2WorkbenchCatalog {
         .increaseGameSpeed,
         .boonRarityEnabled,
         .openSellTraits,
-        .acquireChaosPair,
-        .acquireExactBoon,
         .moneyMultiplierEnabled,
         .resourceMultiplierEnabled,
         .generateFlora,
@@ -169,6 +168,8 @@ enum Hades2WorkbenchCatalog {
                 ("hades2.feature.forceLegendary", Hades2CheatCatalog.definition(id: "forceLegendary")!.icon),
                 ("hades2.feature.forceDuo", Hades2CheatCatalog.definition(id: "forceDuo")!.icon),
                 ("hades2.rarity.minimum", Hades2CheatCatalog.definition(id: "boonRarityEnabled")!.icon),
+                ("hades2.spawn.exactBoons", Hades2CheatCatalog.definition(id: "acquireExactBoon")!.icon),
+                ("hades2.shortcut.acquireChaosPair", Hades2CheatCatalog.definition(id: "acquireChaosPair")!.icon),
                 ("hades2.section.elements", .spark),
             ]),
             (.resources, Hades2GatheringFamily.allCases.map { ($0.titleKey, $0.icon) } + [
@@ -214,7 +215,6 @@ enum Hades2WorkbenchCatalog {
         case .decreaseGameSpeed, .increaseGameSpeed: "hades2.gameSpeed.title"
         case .applyWorldExit: "hades2.worldActions.modifyExit"
         case .applyNextOccurrence: "hades2.occurrence.title"
-        case .acquireExactBoon: "hades2.spawn.exactBoons"
         case .generateChaosGate: "hades2.chaosGate.title"
         case .spawnOlympian: "hades2.spawn.olympianBoons"
         case .spawnPickup: "hades2.spawn.pickupRewards"
@@ -228,7 +228,7 @@ enum Hades2WorkbenchCatalog {
         case .invincibility, .infiniteHealth, .infiniteMana, .infiniteMoney, .infiniteRerolls,
              .forceEnableRerolls, .instantCastCooldown, .hexAlwaysReady, .infiniteAmmo, .autoMiniGames,
              .decreaseGameSpeed, .increaseGameSpeed: .common
-        case .boonRarityEnabled, .acquireChaosPair, .acquireExactBoon, .openSellTraits: .boons
+        case .boonRarityEnabled, .openSellTraits: .boons
         case .moneyMultiplierEnabled, .resourceMultiplierEnabled, .generateFlora, .generateMining,
              .generateDigging, .generateShades, .generateFishing, .matureGarden: .resources
         case .spawnOlympian, .spawnPickup, .spawnSpecial, .applyWorldExit, .applyNextOccurrence,

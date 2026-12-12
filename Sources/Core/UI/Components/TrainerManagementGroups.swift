@@ -62,15 +62,9 @@ package struct TrainerManagementAction: Identifiable {
 }
 
 package struct TrainerManagementGroup: Identifiable {
-    struct Row {
-        let actions: [TrainerManagementAction]
-        var note: String? = nil
-    }
-
     package let id: String
     let title: String
-    let rows: [Row]
-    var actions: [TrainerManagementAction] { rows.flatMap(\.actions) }
+    let actions: [TrainerManagementAction]
 }
 
 /// One common grouping for the page and app menu. Optional document actions
@@ -118,7 +112,6 @@ package struct TrainerManagementCatalog {
     package var saveEditor: TrainerManagementAction?
     package var saveManagement: TrainerManagementAction?
     package var additionalMaintenance: [TrainerManagementAction]
-    package var maintenanceNote: String?
 
     package init(
         titles: TrainerManagementCatalog.Titles = .init(),
@@ -132,8 +125,7 @@ package struct TrainerManagementCatalog {
         clearLogs: TrainerManagementAction? = nil,
         saveEditor: TrainerManagementAction? = nil,
         saveManagement: TrainerManagementAction? = nil,
-        additionalMaintenance: [TrainerManagementAction] = [],
-        maintenanceNote: String? = nil
+        additionalMaintenance: [TrainerManagementAction] = []
     ) {
         self.titles = titles
         self.refresh = refresh
@@ -147,7 +139,6 @@ package struct TrainerManagementCatalog {
         self.saveEditor = saveEditor
         self.saveManagement = saveManagement
         self.additionalMaintenance = additionalMaintenance
-        self.maintenanceNote = maintenanceNote
     }
 
     @MainActor
@@ -177,26 +168,15 @@ package struct TrainerManagementCatalog {
         var result: [TrainerManagementGroup] = []
         let dailyActions = [refresh, saveEditor, saveManagement, disableAll].compactMap { $0 }
         if !dailyActions.isEmpty {
-            result.append(.init(id: "daily", title: titles.daily ?? "", rows: [.init(actions: dailyActions)]))
+            result.append(.init(id: "daily", title: titles.daily ?? "", actions: dailyActions))
         }
         let settingsActions = [profiles, shortcuts].compactMap { $0 }
         if !settingsActions.isEmpty {
-            result.append(.init(id: "settings", title: titles.settings ?? "", rows: [.init(actions: settingsActions)]))
+            result.append(.init(id: "settings", title: titles.settings ?? "", actions: settingsActions))
         }
-        var maintenance: [TrainerManagementGroup.Row] = []
-        let primaryMaintenance = [log, diagnostics].compactMap { $0 }
-        if !primaryMaintenance.isEmpty {
-            maintenance.append(.init(actions: primaryMaintenance))
-        }
-        let secondaryMaintenance = [logHistory, clearLogs].compactMap { $0 }
-        if !secondaryMaintenance.isEmpty {
-            maintenance.append(.init(actions: secondaryMaintenance))
-        }
-        if !additionalMaintenance.isEmpty {
-            maintenance.append(.init(actions: additionalMaintenance, note: maintenanceNote))
-        }
+        let maintenance = [log, diagnostics, logHistory, clearLogs].compactMap { $0 } + additionalMaintenance
         if !maintenance.isEmpty {
-            result.append(.init(id: "maintenance", title: titles.maintenance ?? "", rows: maintenance))
+            result.append(.init(id: "maintenance", title: titles.maintenance ?? "", actions: maintenance))
         }
         return result
     }
@@ -238,21 +218,55 @@ package struct TrainerManagementGroups: View {
                     if !group.title.isEmpty {
                         Text(group.title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     }
-                    ForEach(group.rows.indices, id: \.self) { rowIndex in
-                        let row = group.rows[rowIndex]
-                        if let note = row.note {
-                            Text(note).font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                    if group.id == "maintenance" {
+                        TrainerMaintenanceActionLayout(spacing: theme.compactControlSpacing) {
+                            buttons(group.actions)
                         }
+                    } else {
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: theme.compactControlSpacing) { buttons(row.actions) }
-                            VStack(alignment: .leading, spacing: theme.compactControlSpacing) { buttons(row.actions) }
+                            HStack(spacing: theme.compactControlSpacing) { buttons(group.actions) }
+                            VStack(alignment: .leading, spacing: theme.compactControlSpacing) { buttons(group.actions) }
                         }
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Keep each button at its intrinsic width and wrap only where the next action will not fit.
+private struct TrainerMaintenanceActionLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rects = frames(wrappingAt: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: rects.map(\.maxX).max() ?? 0, height: rects.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(wrappingAt: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: .unspecified)
+        }
+    }
+
+    private func frames(wrappingAt width: CGFloat, subviews: Subviews) -> [CGRect] {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        return subviews.map { view in
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            return frame
+        }
     }
 }
 

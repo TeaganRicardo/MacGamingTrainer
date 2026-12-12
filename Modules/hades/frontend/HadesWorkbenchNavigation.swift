@@ -15,8 +15,6 @@ extension HadesShortcutAction {
         case .spawnOlympian: HadesCheatCatalog.definition(id: "spawnReward")!.icon
         case .spawnPickup: .dropCrystal
         case .spawnSpecial: .person
-        case .acquireChaosPair: .splitCircle
-        case .acquireExactBoon: .focus
         default: HadesCheatCatalog.definition(id: rawValue)!.icon
         }
     }
@@ -89,8 +87,10 @@ struct HadesWorkbenchEntry: Identifiable {
             return model.forcedRarityUnavailableReason
         case "hades.purgingPool":
             return model.shortcutUnavailableReason(.openSellTraits)
-        case "hades.chaosPair":
-            return model.shortcutUnavailableReason(.acquireChaosPair)
+        case "hades.chaosPair", "hades.shortcut.acquireChaosPair":
+            return model.acquisitionUnavailableReason(.chaos)
+        case "hades.shortcut.acquireExactBoon":
+            return model.acquisitionUnavailableReason(.exact)
         case "hades.setLevel", "hades.setRarity", "hades.remove", "hades.remainingUses", "hades.apply",
              "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect":
             return model.traitActionUnavailableReason
@@ -132,8 +132,6 @@ enum HadesWorkbenchCatalog {
         .increaseGameSpeed,
         .boonRarityEnabled,
         .openSellTraits,
-        .acquireChaosPair,
-        .acquireExactBoon,
         .moneyMultiplierEnabled,
         .resourceMultiplierEnabled,
         .generateFishing,
@@ -153,7 +151,7 @@ enum HadesWorkbenchCatalog {
 
     private static func section(for action: HadesShortcutAction) -> HadesWorkbenchSection {
         switch action {
-        case .boonRarityEnabled, .openSellTraits, .acquireChaosPair, .acquireExactBoon: .boons
+        case .boonRarityEnabled, .openSellTraits: .boons
         case .moneyMultiplierEnabled, .resourceMultiplierEnabled, .generateFishing: .resources
         case .applyWorldExit, .applyWorldOccurrence, .generateChamberObject,
              .generateChaosGate, .spawnOlympian, .spawnPickup, .spawnSpecial: .rooms
@@ -187,10 +185,12 @@ enum HadesWorkbenchCatalog {
                 ("hades.rarity.forceLegendary", HadesCheatCatalog.definition(id: "forceLegendary")!.icon),
                 ("hades.rarity.forceDuo", HadesCheatCatalog.definition(id: "forceDuo")!.icon),
                 ("hades.currentTraits", .controls),
+                ("hades.catalog", .focus),
+                ("hades.exactSource", .focus),
+                ("hades.selectTrait", .focus),
+                ("hades.shortcut.acquireExactBoon", .focus),
+                ("hades.shortcut.acquireChaosPair", .splitCircle),
                 ("hades.purgingPool", HadesCheatCatalog.definition(id: "openSellTraits")!.icon),
-                ("hades.catalog", HadesShortcutAction.acquireExactBoon.icon),
-                ("hades.exactSource", HadesShortcutAction.acquireExactBoon.icon),
-                ("hades.selectTrait", HadesShortcutAction.acquireExactBoon.icon),
                 ("hades.rarity", HadesCheatCatalog.definition(id: "boonRarityEnabled")!.icon),
                 ("hades.minimumRarity", HadesCheatCatalog.definition(id: "boonRarityEnabled")!.icon),
                 ("hades.level", .level),
@@ -198,7 +198,7 @@ enum HadesWorkbenchCatalog {
                 ("hades.setRarity", HadesCheatCatalog.definition(id: "boonRarityEnabled")!.icon),
                 ("hades.apply", .success),
                 ("hades.remove", .trash),
-                ("hades.chaosPair", HadesShortcutAction.acquireChaosPair.icon),
+                ("hades.chaosPair", .splitCircle),
                 ("hades.chaosBlessing", .spark),
                 ("hades.chaosCurse", .mask),
                 ("hades.remainingUses", .hourglass),

@@ -3,15 +3,14 @@
 `TrainerManagementCatalog` supplies the optional daily/settings/maintenance
 grouping used by `TrainerManagementGroups` (via `\.trainerManagementGroups`)
 and `TrainerManagementCommandMenu`. Core owns common Host labels, semantic
-icons, adaptive action rows and menu composition. Every slot and section title
-in `TrainerManagementCatalog` is optional, and empty rows or groups are
-omitted. `TrainerGameContext` resolves the shared Host log actions (`log`,
+icons and menu composition. The maintenance group wraps its ordered actions
+at the available width. Catalog slots and titles are optional; empty groups are omitted.
+`TrainerGameContext` resolves the shared Host log actions (`log`,
 `logHistory`, `clearLogs`) and optional `saveManagement` capability for both the
 management page and App menu, while module catalogs bind their own optional
 actions (`refresh`, `disableAll`, `profiles`, `shortcuts`, `diagnostics`,
-`saveEditor` and game-specific maintenance rows) and explanatory copy to their
-original model and retain live eligibility rules; each action rechecks
-eligibility when invoked.
+`saveEditor` and game-specific maintenance actions) to their original model.
+Each action rechecks live eligibility when invoked.
 
 The generated application menu still includes only the selected persistent game
 context and disappears during application termination. Both modules expose

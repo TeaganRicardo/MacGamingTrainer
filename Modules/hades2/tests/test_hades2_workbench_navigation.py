@@ -156,6 +156,13 @@ for key in ["hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.tr
                      "a visible non-shortcut function is absent from search: \(label)")
     }
 }
+for (id, key) in [("acquireExactBoon", "hades2.spawn.exactBoons"),
+                  ("acquireChaosPair", "hades2.shortcut.acquireChaosPair")] {
+    for label in resolve("hades2.shortcut." + id) + resolve(key) {
+        precondition(matches(label).contains { $0.titleKey == key && $0.shortcut == nil && $0.section == .boons })
+    }
+    precondition(Hades2CheatCatalog.definition(id: id)?.shortcutID == nil)
+}
 precondition(matches("无法匹配的功能").isEmpty)
 let entries = Hades2WorkbenchCatalog.entries
 for metric in Hades2ExpandedMetric.order {
@@ -192,7 +199,6 @@ for (action, titleKey) in [
     (ShortcutAction.decreaseGameSpeed, "hades2.gameSpeed.title"),
     (.applyWorldExit, "hades2.worldActions.modifyExit"),
     (.applyNextOccurrence, "hades2.occurrence.title"),
-    (.acquireExactBoon, "hades2.spawn.exactBoons"),
     (.generateChaosGate, "hades2.chaosGate.title"),
     (.spawnOlympian, "hades2.spawn.olympianBoons"),
     (.spawnPickup, "hades2.spawn.pickupRewards"),
