@@ -291,13 +291,11 @@ extension DeadCellsModel {
 
     struct WardrobeOwner: Hashable {
         let progression: ProgressionOwner
-        let witness: DeadCellsLiveObservation.WardrobeWitness?
-        let menu: Int?
+        let generation: Int?
     }
 
     func wardrobeOwner(_ kind: DeadCellsWardrobeKind) -> WardrobeOwner {
-        WardrobeOwner(progression: progressionOwner,
-                      witness: live?.wardrobeWitness, menu: wardrobeSelection(for: kind)?.menuID)
+        WardrobeOwner(progression: progressionOwner, generation: wardrobeSelection(for: kind)?.generation)
     }
 
     func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
@@ -312,22 +310,13 @@ extension DeadCellsModel {
         liveReady ? unavailableReason(kind.command) : liveValueUnavailableReason
     }
 
-    func loadWardrobe(_ kind: DeadCellsWardrobeKind) {
-        guard wardrobeUnavailable(kind) == nil, let runID = live?.runId else { return }
-        let request: DeadCellsRequest = switch kind {
-        case .outfit: .liveOutfitOptions(runID: runID)
-        case .head: .liveHeadOptions(runID: runID)
-        }
-        send(request, operation: kind.function.titleKey + ".load", announceSuccess: false)
-    }
-
     func wearWardrobeChoice(_ id: String, kind: DeadCellsWardrobeKind) {
         guard wardrobeUnavailable(kind) == nil, let runID = live?.runId, let selection = wardrobeSelection(for: kind),
-              let menuID = selection.menuID, id != selection.currentID,
+              id != selection.currentID,
               selection.choices.contains(where: { $0.id == id }) else { return }
         let request: DeadCellsRequest = switch kind {
-        case .outfit: .liveWearOutfit(runID: runID, menuID: menuID, id: id)
-        case .head: .liveWearHead(runID: runID, menuID: menuID, id: id)
+        case .outfit: .liveWearOutfit(runID: runID, generation: selection.generation, id: id)
+        case .head: .liveWearHead(runID: runID, generation: selection.generation, id: id)
         }
         send(request, operation: kind.function.titleKey)
     }

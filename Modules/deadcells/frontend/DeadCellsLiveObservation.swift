@@ -86,15 +86,14 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         var display: String { "\(current) / \(capacity)" }
     }
 
-    struct WardrobeWitness: Decodable, Hashable {
-        let kind: DeadCellsWardrobeKind
-        let menuID: Int
+    struct WardrobeWitness: Decodable, Equatable {
+        let generation: Int
         let outfitID: String
         let headID: String
     }
 
     struct WardrobeSelection: Decodable, Equatable {
-        let menuID: Int?
+        let generation: Int
         let currentID: String
         let current: DeadCellsLiveChoice?
         let choices: [DeadCellsLiveChoice]
@@ -127,18 +126,8 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
               let pid, pid == previous.pid, let runId, runId == previous.runId,
               let profile = permanentRunes?.profileGeneration, profile == previous.permanentRunes?.profileGeneration,
               let witness = wardrobeWitness, witness == previous.wardrobeWitness else { return }
-        switch witness.kind {
-        case .outfit:
-            if outfitSelection == nil, let loaded = previous.outfitSelection,
-               loaded.menuID == witness.menuID, loaded.currentID == witness.outfitID {
-                outfitSelection = loaded
-            }
-        case .head:
-            if headSelection == nil, let loaded = previous.headSelection,
-               loaded.menuID == witness.menuID, loaded.currentID == witness.headID {
-                headSelection = loaded
-            }
-        }
+        if outfitSelection == nil { outfitSelection = previous.outfitSelection }
+        if headSelection == nil { headSelection = previous.headSelection }
     }
 
     mutating func clearWardrobeChoices() {

@@ -150,7 +150,28 @@ def read_live_catalog(path: Path) -> dict:
         identifier, label, group = row.get("id"), row.get("desc"), row.get("group")
         if isinstance(identifier, str) and isinstance(label, str) and group in range(len(groups)):
             affixes[identifier] = _choice(identifier, label, names, groups[group], row.get("props"))
-    heads = {row["item"]: items[row["item"]] for row in rows.get("customHead", ()) if row.get("item") in items}
+    cosmetics = {
+        row["id"]: {**items[row["id"]], "dlc": row.get("dlc"), "group": row["group"]}
+        for row in rows.get("item", ())
+        if row.get("group") in (13, 14)
+        and row.get("id") in items
+        and not any(tag.get("tag") == "Deprecated" for tag in row.get("tags", ()))
+    }
+    outfits = {
+        row["item"]: {
+            **cosmetics[row["item"]],
+            "head": row["head"],
+            "onlyDefaultHead": row["onlyDefaultHead"],
+            "incompatibleHeads": {item["head"] for item in row["incompatibleHeads"]},
+        }
+        for row in rows.get("skin", ())
+        if row.get("group") == 1 and cosmetics.get(row.get("item"), {}).get("group") == 13
+    }
+    heads = {
+        row["item"]: cosmetics[row["item"]]
+        for row in rows.get("customHead", ())
+        if cosmetics.get(row.get("item"), {}).get("group") == 14
+    }
     discovery = discoverable_blueprint_ids(rows)
     return {
         "discoverableBlueprints": {
@@ -164,6 +185,7 @@ def read_live_catalog(path: Path) -> dict:
         "affixes": affixes,
         "equipment": equipment,
         "heads": heads,
+        "outfits": outfits,
         "legendaryCandidates": legendary_candidates,
     }
 
@@ -176,3 +198,28 @@ def exit_choices(levels: dict, level_id: str, owned_dlc: list[str]) -> list[dict
         if exit_level and (not exit_level["dlc"] or exit_level["dlc"] in owned_dlc):
             choices.append({k: exit_level[k] for k in ("id", "title", "names")})
     return choices
+
+
+def wardrobe_choices(catalog: dict, state: dict, *, head: bool) -> dict | None:
+    """Both selectors use the active graphics pair, never profile unlocks."""
+    witness = state.get("wardrobeWitness")
+    if not witness:
+        return None
+    outfit = catalog.get("outfits", {}).get(witness["outfitID"])
+    if not outfit or (head and not outfit["head"]):
+        return None
+    current = witness["headID" if head else "outfitID"]
+    choices = []
+    for item in catalog["heads" if head else "outfits"].values():
+        if item["dlc"] and item["dlc"] not in state["ownedDlc"]:
+            continue
+        body, flame = (outfit, item["id"]) if head else (item, witness["headID"])
+        if flame in body["incompatibleHeads"] or (body["onlyDefaultHead"] and flame != "BaseFlame"):
+            continue
+        choices.append({key: item[key] for key in ("id", "title", "names")})
+    return {
+        "generation": witness["generation"],
+        "currentID": current,
+        "current": catalog["items"].get(current),
+        "choices": choices,
+    }

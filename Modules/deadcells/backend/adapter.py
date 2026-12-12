@@ -84,6 +84,8 @@ def _profile_not_found(_name):
 
 
 class DeadCellsAdapter(GameAdapter):
+    _wardrobe_owner = None
+
     def __init__(self, context):
         super().__init__(context)
         self.desired = dict(DESIRED_DEFAULTS)
@@ -235,6 +237,7 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'live_launch' and not params:
             from .workshop.live_catalog import read_live_catalog
 
+            self._wardrobe_owner = None
             self._live_catalog = read_live_catalog(self.game_directory / 'res.pak')
             state = self.live.launch()
             self.preferences_pending = self.desired != DESIRED_DEFAULTS
@@ -295,6 +298,7 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_affix':
             state = self._live_affix(params)
         elif command in {'live_outfit', 'live_head'}:
+            self._wardrobe_owner = None
             state = self._live_wardrobe(params, head=command == 'live_head')
         elif command == 'live_make_legendary' and params.keys() == {'runId', 'slot', 'token'}:
             observed = self.live.require_observed_run(params['runId'])
@@ -356,7 +360,11 @@ class DeadCellsAdapter(GameAdapter):
             )
         else:
             raise _invalid_value()
-        return self._live_payload(state, independent=command == 'live_launch')
+        reply = self._live_payload(state, independent=command == 'live_launch')
+        if command == 'live_disable':
+            # Detach clears both pickers even when the same process stays alive.
+            self._wardrobe_owner = None
+        return reply
 
     def _live_payload(self, state, *, independent=False):
         ready = state['phase'] == 'ready'
@@ -387,11 +395,21 @@ class DeadCellsAdapter(GameAdapter):
             ]
             if options := state.get('affixOptions'):
                 state['compatibleAffixes'] = {**options, 'choices': self._affix_choices(options['ids'])}
-            for key, catalog_key in (('outfitSelection', 'items'), ('headSelection', 'heads')):
-                if selection := state.get(key):
-                    catalog = self._live_catalog.get(catalog_key, {})
-                    selection['current'] = catalog.get(selection['currentID'])
-                    selection['choices'] = [catalog[item] for item in selection.pop('choiceIDs') if item in catalog]
+            witness = state.get('wardrobeWitness')
+            owner = (
+                (state['pid'], state['runId'], state['permanentRunes']['profileGeneration'], witness, state['ownedDlc'])
+                if witness
+                else None
+            )
+            if owner and owner != self._wardrobe_owner:
+                from .workshop.live_catalog import wardrobe_choices
+
+                for key, head in (('outfitSelection', False), ('headSelection', True)):
+                    if selection := wardrobe_choices(self._live_catalog, state, head=head):
+                        state[key] = selection
+            self._wardrobe_owner = owner
+        else:
+            self._wardrobe_owner = None
         connected = ready or state['phase'] == 'stale'
         if connected:
             target = observation_target(state['pid'])
@@ -442,21 +460,25 @@ class DeadCellsAdapter(GameAdapter):
         return [choices[identifier] for identifier in ids if identifier in choices]
 
     def _live_wardrobe(self, params, *, head):
-        action = params.get('action')
-        keys = {'runId', 'action'} | ({'id', 'menuID'} if action == 'wear' else set())
-        if action not in ('options', 'wear') or params.keys() != keys:
+        from .workshop.live_catalog import wardrobe_choices
+
+        if params.keys() != {'runId', 'generation', 'id'}:
             raise _invalid_value()
-        self.live.require_observed_run(params['runId'])
-        if action == 'options':
-            return self.live.wardrobe(head=head)
-        identifier, menu_id = params['id'], params['menuID']
-        if not isinstance(identifier, str) or type(menu_id) is not int or not 0 < menu_id < 2**31:
+        observed = self.live.require_observed_run(params['runId'])
+        identifier, generation = params['id'], params['generation']
+        if not isinstance(identifier, str) or type(generation) is not int:
             raise _invalid_value()
-        if identifier not in self._live_catalog.get('heads' if head else 'items', {}):
+        selection = wardrobe_choices(self._live_catalog, observed, head=head)
+        if (
+            not selection
+            or selection['generation'] != generation
+            or identifier == selection['currentID']
+            or identifier not in {row['id'] for row in selection['choices']}
+        ):
             if head:
                 raise AdapterError('head_unavailable', 'deadcells.live.headUnavailable')
             raise AdapterError('outfit_unavailable', 'deadcells.live.outfitUnavailable')
-        return self.live.wardrobe(identifier, menu_id, head=head)
+        return self.live.wardrobe(identifier, generation, head=head)
 
     def _legendary_candidate(self, item):
         return (

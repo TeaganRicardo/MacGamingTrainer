@@ -184,11 +184,11 @@ def _observation(numbers: list[str]) -> tuple[dict[str, Any], str, str]:
     ) = numbers[2 + len(FIELDS) :]
     wardrobe_witness = None
     if wardrobe != "-":
-        kind, native_menu, outfit, head = wardrobe.split(",")
-        menu_id = int(native_menu)
-        if kind not in ("outfit", "head") or not 0 < menu_id < 2**31 or not outfit or not head:
+        token, outfit, head = wardrobe.split(",")
+        generation = int(token)
+        if not 0 < generation < 2**31 or not outfit or not head:
             raise ValueError("Invalid wardrobe observation.")
-        wardrobe_witness = {"kind": kind, "menuID": menu_id, "outfitID": outfit, "headID": head}
+        wardrobe_witness = {"generation": generation, "outfitID": outfit, "headID": head}
     collector_selection = None
     if collector != "-":
         menu, blueprint, cost, invested, unlocked, available = collector.split(",")
@@ -658,25 +658,12 @@ class DeadCellsLiveSession:
             raise _error("action_unavailable", "actionUnavailable")
         return state
 
-    def wardrobe(self, identifier=None, menu_id=0, *, head=False):
+    def wardrobe(self, identifier, generation, *, head=False):
         self._require_ready()
-        options = identifier is None
-        operation = HEAD if head else OUTFIT
-        state, detail = self._attempt(
-            operation, int(not options), b"" if options else identifier.encode("ascii"), menu_id
-        )
-        menu, _, rest = detail.partition(",")
-        current, _, choices = rest.partition(",")
-        if options:
-            if not menu.isdecimal() or not 0 < int(menu) < 2**31 or not current:
-                raise _error("runtime_unavailable", "waitingForRun")
-        elif menu != "0" or current != identifier or choices:
+        state, _ = self._attempt(HEAD if head else OUTFIT, 1, identifier.encode("ascii"), generation)
+        witness = state["wardrobeWitness"]
+        if not witness or witness["headID" if head else "outfitID"] != identifier:
             self._unknown_outcome()
-        state["headSelection" if head else "outfitSelection"] = {
-            "menuID": int(menu) if options else None,
-            "currentID": current,
-            "choiceIDs": _identifiers(choices),
-        }
         return state
 
     def _attempt(self, operation, value, payload, target=0):
@@ -708,13 +695,7 @@ class DeadCellsLiveSession:
         pending.write_bytes(REQUEST_HEADER.pack(self.sequence, operation, value, issued_run or 0, target) + payload)
         os.replace(pending, request)
         response = self.directory / "response"
-        query = (
-            operation == AFFIX_OPTIONS
-            or operation in (OUTFIT, HEAD)
-            and value == 0
-            or operation == DISCOVER_BLUEPRINT
-            and value == -1
-        )
+        query = operation == AFFIX_OPTIONS or operation == DISCOVER_BLUEPRINT and value == -1
         changes_game = operation != 0 and not query
         deadline = time.monotonic() + (REPLY_SECONDS if operation else STATE_REPLY_SECONDS)
         while time.monotonic() < deadline and self.process.poll() is None:

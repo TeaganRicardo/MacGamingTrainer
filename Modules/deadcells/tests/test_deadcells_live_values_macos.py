@@ -84,7 +84,7 @@ let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
 localization.language = .en
 let monitor = TrainerTargetProcessMonitor(snapshot: {
     // The fixture starts with an already-running target. A launch event would
-    // queue an extra Host refresh that can race the explicit wardrobe reads.
+    // queue an extra Host refresh that can race the wardrobe refresh.
     TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 4242)
 })
 let session = TrainerBackendSession(client: BackendClient(process:
@@ -334,7 +334,7 @@ check(model.selectedMutationToRemove == nil && model.selectedMutationToAdd == ni
 model.applyBackendPayload(["live": nextRun])
 checkMutations(false)
 
-// The equipment section renders loaded wardrobe options from its current
+// The equipment section renders both wardrobe options from its current
 // observation; a read refresh alone must not close a still-attested picker.
 let wardrobeHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
     .environmentObject(localization).trainerTheme(.standard))
@@ -361,59 +361,53 @@ func wardrobeView(_ kind: String) -> NSPopUpButton? {
     let component = kind == "outfit" ? "Outfit" : "Head"
     return equipmentPopup("deadcells.wear\(component).choice")
 }
-func wardrobeStatus(_ kind: String, menu: Int, outfit: String = "SkinBase", head: String = "BaseFlame",
-                    profile: Int = 41) -> [String: Any] {
-    wardrobeBase.merging([
-        "wardrobeWitness": ["kind": kind, "menuID": menu, "outfitID": outfit, "headID": head],
-        "permanentRunes": ["profileGeneration": profile, "grants": []]
-    ]) { _, receipt in receipt }
+func wardrobeStatus(_ generation: Int) -> [String: Any] {
+    var state = wardrobeBase
+    state["permanentRunes"] = ["profileGeneration": 41, "grants": []]
+    state["wardrobeWitness"] = ["generation": generation, "outfitID": "SkinBase", "headID": "BaseFlame"]
+    for kind in ["outfit", "head"] {
+        let current = kind == "outfit" ? "SkinBase" : "BaseFlame"
+        let choices = wardrobeNames[kind]!.sorted { $0.key < $1.key }.map { ["id": $0.key, "title": $0.value] }
+        state["\(kind)Selection"] = [
+            "generation": generation, "currentID": current, "current": choices.first { $0["id"] == current }!,
+            "choices": choices
+        ]
+    }
+    return state
 }
-func loadWardrobe(_ kind: String, _ menu: Int) -> [String: Any] {
-    var state = wardrobeStatus(kind, menu: menu)
-    let current = kind == "outfit" ? "SkinBase" : "BaseFlame"
-    let choices = wardrobeNames[kind]!.sorted { $0.key < $1.key }.map { ["id": $0.key, "title": $0.value] }
-    state["\(kind)Selection"] = [
-        "menuID": menu, "currentID": current, "current": choices.first { $0["id"] == current }!, "choices": choices
-    ]
-    model.applyBackendPayload(["live": state])
-    return wardrobeStatus(kind, menu: menu)
+let status = wardrobeStatus(61)
+model.applyBackendPayload(["live": status])
+wait("both wardrobe pickers should populate without a manual read") {
+    wardrobeView("outfit")?.itemTitles.contains("Red Outfit") == true
+        && wardrobeView("head")?.itemTitles.contains("Bobby Head") == true
+}
+let statusRead = folder.appendingPathComponent("wardrobe-status-read")
+var compact = status
+compact.removeValue(forKey: "outfitSelection")
+compact.removeValue(forKey: "headSelection")
+try JSONSerialization.data(withJSONObject: compact).write(to: folder.appendingPathComponent("wardrobe-status.json"))
+model.refreshFromHost()
+wait("ordinary refresh did not consume the new native status") {
+    FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
 }
 for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
-    let status = loadWardrobe(kind, 61)
-    wait("the native \(kind) popup did not display the explicitly loaded choice") {
-        wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
-    }
-    let statusRead = folder.appendingPathComponent("wardrobe-status-read")
-    if FileManager.default.fileExists(atPath: statusRead.path) {
-        try FileManager.default.removeItem(at: statusRead)
-    }
-    try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("wardrobe-status.json"))
-    model.refreshFromHost()
-    wait("ordinary refresh did not consume the new native status") {
-        FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
-    }
-    check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true,
-          "\(kind) lost loaded choices after a successful refresh of the exact same selector")
+    check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true, "same wearer lost its choices")
     let mismatches: [[String: Any]] = [
         wardrobeBase,
-        wardrobeStatus(kind, menu: 62),
-        wardrobeStatus(kind == "head" ? "outfit" : "head", menu: 61),
-        wardrobeStatus(kind, menu: 61, outfit: "SkinRed"),
-        wardrobeStatus(kind, menu: 61, head: "BobbyFlame"),
-        wardrobeStatus(kind, menu: 61, profile: 42),
-        status.merging(["runId": 14]) { _, new in new },
-        status.merging(["phase": "stale"]) { _, new in new },
+        compact.merging(["runId": 14]) { _, new in new },
+        compact.merging(["phase": "stale"]) { _, new in new },
+        compact.merging(["permanentRunes": ["profileGeneration": 42, "grants": []]]) { _, new in new },
+        compact.merging(["wardrobeWitness": ["generation": 62, "outfitID": "SkinRed", "headID": "BaseFlame"]]) { _, new in new },
     ]
     for mismatch in mismatches {
-        _ = loadWardrobe(kind, 61)
         model.applyBackendPayload(["live": mismatch])
-        wait("\(kind) kept choices after the native selector or its owner changed") {
+        wait("\(kind) kept choices after its owner changed") {
             wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false
         }
         model.applyBackendPayload(["live": status])
-        RunLoop.current.run(until: Date().addingTimeInterval(0.025))
-        check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == false,
-              "\(kind) repopulated discards without another read")
+        wait("\(kind) failed to repopulate from a fresh receipt") {
+            wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true
+        }
     }
 }
 func gear(_ id: String, name: String, token: Int, quality: Int) -> [String: Any] {
@@ -528,11 +522,11 @@ wait("the fresh button did not send the explicit exit") { exitRequests().count =
 check(exitRequests()[1]["id"] as? String == "Shared" && exitRequests()[1]["sceneId"] as? Int == 11,
       "the fresh button did not use the explicit selection")
 
-_ = loadWardrobe("head", 63)
+model.applyBackendPayload(["live": wardrobeStatus(63)])
 model.wearWardrobeChoice("BobbyFlame", kind: .head)
 check(model.wardrobeSelection(for: .head) == nil, "the Head wear dispatch retained old choices")
 wait("the Head wear request did not settle") { !model.busy }
-_ = loadWardrobe("outfit", 64)
+model.applyBackendPayload(["live": wardrobeStatus(64)])
 model.disconnectFromHost()
 check(model.wardrobeSelection(for: .outfit) == nil, "detach retained the old Outfit choices")
 wait("the detach request did not settle") { !model.busy }

@@ -47,10 +47,8 @@ enum DeadCellsRequest {
     case liveReplaceEquipment(runID: Int, slot: String, token: Int, id: String, level: Int, quality: Int)
     case liveMutation(action: String, runID: Int, id: String)
     case liveResetMutations(runID: Int)
-    case liveOutfitOptions(runID: Int)
-    case liveWearOutfit(runID: Int, menuID: Int, id: String)
-    case liveHeadOptions(runID: Int)
-    case liveWearHead(runID: Int, menuID: Int, id: String)
+    case liveWearOutfit(runID: Int, generation: Int, id: String)
+    case liveWearHead(runID: Int, generation: Int, id: String)
     case liveGrantRune(runID: Int, profileGeneration: Int, runeID: String)
     case liveCompleteCollector(runID: Int, profileGeneration: Int, menuID: Int, id: String)
     case liveBlueprintDiscovery(runID: Int, profileGeneration: Int, id: String?)
@@ -85,8 +83,8 @@ enum DeadCellsRequest {
         case .liveReplaceEquipment: .liveReplaceEquipment
         case .liveMutation: .liveMutation
         case .liveResetMutations: .liveResetMutations
-        case .liveOutfitOptions, .liveWearOutfit: .liveOutfit
-        case .liveHeadOptions, .liveWearHead: .liveHead
+        case .liveWearOutfit: .liveOutfit
+        case .liveWearHead: .liveHead
         case .liveGrantRune: .liveGrantRune
         case .liveCompleteCollector: .liveCompleteCollector
         case .liveBlueprintDiscovery: .liveBlueprintDiscovery
@@ -149,10 +147,8 @@ enum DeadCellsRequest {
             return ["runId": runID, "slot": slot, "token": token]
         case .liveResetMutations(let runID):
             return ["runId": runID]
-        case .liveOutfitOptions(let runID), .liveHeadOptions(let runID):
-            return ["runId": runID, "action": "options"]
-        case .liveWearOutfit(let runID, let menuID, let id), .liveWearHead(let runID, let menuID, let id):
-            return ["runId": runID, "action": "wear", "menuID": menuID, "id": id]
+        case .liveWearOutfit(let runID, let generation, let id), .liveWearHead(let runID, let generation, let id):
+            return ["runId": runID, "generation": generation, "id": id]
         case .liveGrantRune(let runID, let generation, let runeID):
             return ["runId": runID, "profileGeneration": generation, "runeId": runeID]
         case .liveBlueprintDiscovery(let runID, let generation, let id):

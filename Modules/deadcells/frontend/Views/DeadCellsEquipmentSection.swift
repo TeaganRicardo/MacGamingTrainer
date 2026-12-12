@@ -130,7 +130,6 @@ struct DeadCellsEquipmentSection: View {
 }
 
 private struct DeadCellsWardrobeRow: View {
-    private static let loadID = "loadWardrobe"
     let model: DeadCellsModel
     let kind: DeadCellsWardrobeKind
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -145,7 +144,7 @@ private struct DeadCellsWardrobeRow: View {
         let wardrobe = model.wardrobeSelection(for: kind)
         let choices = wardrobe?.choices ?? []
         let selected = choices.first { $0.id == selection }
-        let canWear = availability == nil && wardrobe?.menuID != nil && selected != nil
+        let canWear = availability == nil && selected != nil
             && selected?.id != wardrobe?.currentID
         let help = localization.string(availability?.key ?? function.titleKey + ".help")
         return TrainerLabeledControlRow(
@@ -154,10 +153,7 @@ private struct DeadCellsWardrobeRow: View {
         ) {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: (selected ?? wardrobe?.current).map(name) ?? "—"),
-                entries: [
-                    .item(id: Self.loadID, label: TrainerPopupLabel(primary: localization.string(function.titleKey + ".load")),
-                          enabled: availability == nil, selected: false)
-                ] + choices.map { choice in
+                entries: choices.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
                           enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID))
                 },
@@ -165,9 +161,9 @@ private struct DeadCellsWardrobeRow: View {
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
                 guard owner == model.wardrobeOwner(kind) else { return }
-                if id == Self.loadID { model.loadWardrobe(kind) } else { selection = id }
+                selection = id
             }
-            .trainerPicker(.rowAction, state: availability == nil ? .interactive : .unavailable)
+            .trainerPicker(.rowAction, state: availability == nil && !choices.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: canWear, helpText: help, accessibilityLabel: title
