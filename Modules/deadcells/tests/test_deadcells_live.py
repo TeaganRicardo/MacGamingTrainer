@@ -1524,6 +1524,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError) as refusal:
                 session.discover_blueprint(12, 41, "IceShield")
             assert refusal.exception.code == "blocked" and game.blueprint_actions == ["IceShield"]
+            assert (DISCOVER_BLUEPRINT, -1) not in game.operations
 
     def test_outfit_discovery_and_collector_purchase_are_distinct_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1543,9 +1544,23 @@ class DeadCellsLiveTests(unittest.TestCase):
             params = {"runId": 12, "profileGeneration": 41}
             listed = adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "options"})["live"]
             assert outfit in listed["blueprintDiscovery"]["choices"]
-            adapter._dispatch_live("live_blueprint_discovery", {**params, "action": "discover", "id": "GuillainThief"})
+            adapter.preferences_pending = False
+            refreshed = adapter._dispatch_live("live_state", {})["live"]
+            assert refreshed["blueprintDiscovery"] == listed["blueprintDiscovery"]
+            discovered = adapter._dispatch_live("live_blueprint_discovery", {
+                **params, "action": "discover", "id": "GuillainThief",
+            })["live"]
+            assert [choice["id"] for choice in discovered["blueprintDiscovery"]["choices"]] == ["IceShield"]
+            assert game.operations.count((DISCOVER_BLUEPRINT, -1)) == 1
+            assert game.blueprint_actions == ["GuillainThief"]
             assert game.discovered_ids == {"GuillainThief"} and not game.collector_purchased
             assert game.collector_actions == [] and game.current_outfit == "SkinBase"
+
+            game.held_blueprints.add("IceShield")
+            assert adapter._dispatch_live("live_state", {})["live"]["blueprintDiscovery"]["choices"] == []
+            with self.assertRaises(AdapterError) as stale:
+                session.discover_blueprint(12, 41, "IceShield")
+            assert stale.exception.code == "blocked" and game.operations[-1] == (0, 0)
 
             game.collector_menu = 66
             game.collector_item = "GuillainThief"

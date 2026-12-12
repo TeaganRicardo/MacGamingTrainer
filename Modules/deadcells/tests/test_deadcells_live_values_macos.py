@@ -88,9 +88,18 @@ for line in sys.stdin:
         while not (folder / "spawn-reply.json").exists() and time.monotonic() < deadline:
             time.sleep(0.005)
         state = json.loads((folder / "spawn-reply.json").read_text())
-    if (folder / "wardrobe-status.json").exists() and request["command"] == "live_state":
-        state = json.loads((folder / "wardrobe-status.json").read_text())
-        (folder / "wardrobe-status-read").touch()
+    if request["command"] == "live_blueprint_discovery":
+        params = request["params"]
+        with (folder / "discovery-requests.jsonl").open("a") as sink:
+            sink.write(json.dumps(params) + "\n")
+        assert params["action"] == "discover" and params["runId"] == state["runId"]
+        assert params["profileGeneration"] == state["permanentRunes"]["profileGeneration"]
+        choices = state["blueprintDiscovery"]["choices"]
+        assert any(item["id"] == params["id"] for item in choices)
+        state["blueprintDiscovery"]["choices"] = [item for item in choices if item["id"] != params["id"]]
+    if (folder / "profile-status.json").exists() and request["command"] == "live_state":
+        state = json.loads((folder / "profile-status.json").read_text())
+        (folder / "profile-status-read").touch()
     print(json.dumps({
         "type": "result", "id": request["id"], "protocolVersion": 6,
         "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
@@ -524,6 +533,131 @@ check(model.selectedMutationToRemove == nil && model.selectedMutationToAdd == ni
 model.applyBackendPayload(["live": nextRun])
 checkMutations(false)
 
+func refreshProfile(_ status: [String: Any], after step: String) throws {
+    // A mounted picker does not imply the Host can accept Refresh. A busy
+    // request lane drops the gesture rather than queuing a second read.
+    wait("Refresh was unavailable after \(step)") {
+        let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+        return card.backendAvailable && card.refreshEnabled && model.liveReady
+            && model.unavailableReason(.liveState) == nil
+    }
+    let statusRead = folder.appendingPathComponent("profile-status-read")
+    if FileManager.default.fileExists(atPath: statusRead.path) {
+        try FileManager.default.removeItem(at: statusRead)
+    }
+    try JSONSerialization.data(withJSONObject: status).write(to: folder.appendingPathComponent("profile-status.json"))
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).onRefresh()
+    check(model.busy && model.backendStatus.operation.key == "host.refreshStatus",
+          "the enabled card did not start Refresh after \(step)")
+    wait("the worker did not read the profile status after \(step)") {
+        FileManager.default.fileExists(atPath: statusRead.path)
+    }
+    wait("Refresh did not settle after \(step)") { !model.busy }
+    check(model.liveReady && model.backendStatus.errorCode == nil,
+          "the profile status failed after \(step)")
+}
+
+// The game supplies eligible discovery choices with every status; neither
+// picker should need a separate options request before or after Refresh.
+let discoveryHost = NSHostingView(rootView: DeadCellsProgressionSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+window.contentView = discoveryHost
+let gearRow = "unlockBlueprint", outfitRow = "unlockOutfit"
+func discoveryMenu(_ row: String) -> NSPopUpButton? {
+    popup(in: discoveryHost, "deadcells.\(row).choice")
+}
+func discoveryButton(_ row: String) -> NativeAccessibilityControl? {
+    discoveryHost.layoutSubtreeIfNeeded()
+    let controls = nativeAccessibilityControls(discoveryHost)
+    return controls.first { $0.identifier == "deadcells.\(row).action" }
+        ?? controls.first { $0.role == "AXButton" && $0.label == localization.string("deadcells.feature.\(row)") }
+}
+func chosenBlueprint(_ row: String) -> String? {
+    discoveryMenu(row)?.accessibilityValue() as? String
+}
+let discoveryChoices = [
+    ["id": "Whip", "title": "Whip", "category": "gear"],
+    ["id": "IceShield", "title": "Ice Shield", "category": "gear"],
+    ["id": "PrisonerSkeleton", "title": "Skeleton", "category": "outfit"],
+    ["id": "GuillainThief", "title": "Robber", "category": "outfit"],
+]
+func readDiscovery(_ choices: [[String: String]], profile: Int = 41, run: Int = 13) throws {
+    var state = nextRun as! [String: Any]
+    state["runId"] = run
+    state["permanentRunes"] = ["profileGeneration": profile, "grants": []] as [String: Any]
+    state["blueprintDiscovery"] = ["choices": choices]
+    try refreshProfile(state, after: "run \(run), profile \(profile), \(choices.count) choices")
+}
+try readDiscovery(discoveryChoices)
+wait("the two native discovery menus did not populate independently") {
+    discoveryMenu(gearRow)?.itemTitles == ["Whip", "Ice Shield"]
+        && discoveryMenu(outfitRow)?.itemTitles == ["Skeleton", "Robber"]
+}
+let selectShield = retainedChoice(discoveryMenu(gearRow)!, "IceShield")
+selectShield()
+retainedChoice(discoveryMenu(outfitRow)!, "GuillainThief")()
+wait("the native discovery selections never changed") {
+    chosenBlueprint(gearRow) == "Ice Shield" && chosenBlueprint(outfitRow) == "Robber"
+}
+let updatedChoices = discoveryChoices + [["id": "OilSword", "title": "Oil Sword", "category": "gear"]]
+try readDiscovery(updatedChoices)
+wait("Refresh discarded a valid selection or ignored a new choice") {
+    chosenBlueprint(gearRow) == "Ice Shield" && chosenBlueprint(outfitRow) == "Robber"
+        && discoveryMenu(gearRow)?.numberOfItems == 3 && discoveryButton(gearRow)?.enabled == true
+}
+check(discoveryButton(gearRow)?.press() == true, "the gear discovery action did not dispatch")
+wait("gear discovery did not remove only the shield") {
+    !model.busy && discoveryMenu(gearRow)?.itemTitles == ["Whip", "Oil Sword"]
+        && chosenBlueprint(outfitRow) == "Robber"
+}
+selectShield() // A retired menu item must not leave a latent selection.
+try readDiscovery(updatedChoices.filter { $0["id"] != "IceShield" })
+wait("Refresh discarded the outfit before discovery") {
+    chosenBlueprint(outfitRow) == "Robber" && discoveryButton(outfitRow)?.enabled == true
+}
+check(discoveryButton(outfitRow)?.press() == true, "the outfit discovery action did not dispatch")
+wait("the outfit receipt retained the discovered outfit") {
+    !model.busy && discoveryMenu(outfitRow)?.itemTitles == ["Skeleton"]
+}
+try readDiscovery(discoveryChoices)
+wait("a removed selection came back when its ID became eligible again") {
+    discoveryMenu(gearRow)?.itemTitles == ["Whip", "Ice Shield"] && chosenBlueprint(gearRow) == "Whip"
+        && discoveryMenu(outfitRow)?.numberOfItems == 2 && chosenBlueprint(outfitRow) == "Skeleton"
+}
+try readDiscovery([])
+check(model.liveDiscoveryChoices?.isEmpty == true, "an explicit empty list was not installed")
+for row in [gearRow, outfitRow] {
+    wait("\(row) did not retire an empty menu") {
+        discoveryMenu(row)?.numberOfItems == 0 && discoveryMenu(row)?.isEnabled == false
+    }
+    wait("\(row) Discover remained actionable with no eligible choice") { discoveryButton(row)?.enabled == false }
+}
+try readDiscovery(discoveryChoices)
+wait("the gear menu did not repopulate for the current profile") {
+    discoveryMenu(gearRow)?.numberOfItems == 2 && discoveryButton(gearRow)?.enabled == true
+}
+let oldDiscovery = discoveryMenu(gearRow)!
+let retiredDiscover = discoveryButton(gearRow)!
+try readDiscovery(discoveryChoices, profile: 42)
+_ = retiredDiscover.press()
+selectShield()
+wait("retired discovery callbacks selected an item in the new profile") {
+    discoveryMenu(gearRow).map { $0 !== oldDiscovery && $0.isEnabled } == true && chosenBlueprint(gearRow) == "Whip"
+}
+check(!model.busy && model.progressionOwner.profile == 42, "a retired discovery control sent a request")
+retainedChoice(discoveryMenu(gearRow)!, "IceShield")()
+wait("the current profile could not select a shield") { chosenBlueprint(gearRow) == "Ice Shield" }
+try readDiscovery(discoveryChoices, profile: 42, run: 14)
+wait("a new run inherited the previous selection") { chosenBlueprint(gearRow) == "Whip" }
+let discoveryLog = try String(contentsOf: folder.appendingPathComponent("discovery-requests.jsonl"), encoding: .utf8)
+let discoveryRequests = try discoveryLog.split(separator: "\n").map {
+    try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+}
+check(discoveryRequests.compactMap { $0["action"] as? String } == ["discover", "discover"]
+      && discoveryRequests.compactMap { $0["id"] as? String } == ["IceShield", "GuillainThief"]
+      && discoveryRequests.allSatisfy { $0["runId"] as? Int == 13 && $0["profileGeneration"] as? Int == 41 },
+      "the native actions reloaded, retried or dispatched to the wrong discovery owner")
+
 // The equipment section renders both wardrobe options from its current
 // observation; a read refresh alone must not close a still-attested picker.
 let wardrobeHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
@@ -575,15 +709,10 @@ wait("both wardrobe pickers should populate without a manual read") {
     wardrobeView("outfit")?.itemTitles.contains("Red Outfit") == true
         && wardrobeView("head")?.itemTitles.contains("Bobby Head") == true
 }
-let statusRead = folder.appendingPathComponent("wardrobe-status-read")
 var compact = status
 compact.removeValue(forKey: "outfitSelection")
 compact.removeValue(forKey: "headSelection")
-try JSONSerialization.data(withJSONObject: compact).write(to: folder.appendingPathComponent("wardrobe-status.json"))
-model.refreshFromHost()
-wait("ordinary refresh did not consume the new native status") {
-    FileManager.default.fileExists(atPath: statusRead.path) && !model.busy
-}
+try refreshProfile(compact, after: "loading wardrobe choices")
 for (kind, nativeChoice) in [("outfit", "Red Outfit"), ("head", "Bobby Head")] {
     check(wardrobeView(kind)?.itemTitles.contains(nativeChoice) == true, "same wearer lost its choices")
     let mismatches: [[String: Any]] = [
