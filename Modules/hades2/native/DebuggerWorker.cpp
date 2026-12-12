@@ -138,15 +138,18 @@ class DebuggerSession {
     }
 
     bool residentReady() {
-        auto image = target.FindModule(lldb::SBFileSpec(mailbox->helperPath.c_str()));
-        char path[PATH_MAX]{};
+        for (const auto &expected : mailbox->images) {
+            auto image = target.FindModule(lldb::SBFileSpec(expected.path.c_str()));
+            char path[PATH_MAX]{};
+            if (!matchesImage(image, expected.uuid) || !image.GetFileSpec().GetPath(path, sizeof(path)) ||
+                path != expected.path ||
+                image.GetObjectFileHeaderAddress().GetLoadAddress(target) == LLDB_INVALID_ADDRESS)
+                return false;
+        }
+        // The Swift client separately authenticates the live peer and mailbox UUIDs.
         struct stat socket{};
-        // The Swift client separately authenticates the live peer and both
-        // image UUIDs before installing a lease.
-        return matchesImage(image, mailbox->helperUUID) && image.GetFileSpec().GetPath(path, sizeof(path)) &&
-               path == mailbox->helperPath &&
-               image.GetObjectFileHeaderAddress().GetLoadAddress(target) != LLDB_INVALID_ADDRESS &&
-               lstat(mailbox->socketPath.c_str(), &socket) == 0 && S_ISSOCK(socket.st_mode);
+        return !mailbox->images.empty() && lstat(mailbox->socketPath.c_str(), &socket) == 0 &&
+               S_ISSOCK(socket.st_mode);
     }
 
     std::optional<Failure> release() {

@@ -11,6 +11,12 @@
 #endif
 
 int main(void) {
+#ifdef MGT_OWNED_SPEED
+    // Stage the signed Core helper in this child before the debugger starts.
+    if (!dlopen("../../../Backend/core/native/libMGTTimeWarp.dylib", RTLD_NOW | RTLD_LOCAL)) return 1;
+    FILE *clock = fopen("clock", "w");
+    if (!clock) return 1;
+#endif
 #ifdef MGT_OWNED_MAILBOX
     // The child itself opens its own signed extension before the first tick.
     void *helper = dlopen("./owned.dylib", RTLD_NOW | RTLD_LOCAL);
@@ -29,6 +35,12 @@ int main(void) {
 #endif
         if (fprintf(ticks, "%llu\n", (unsigned long long)clock_gettime_nsec_np(CLOCK_MONOTONIC)) < 0 ||
             fflush(ticks) != 0) return 1;
+#ifdef MGT_OWNED_SPEED
+        struct timespec game;
+        if (clock_gettime(CLOCK_MONOTONIC, &game) != 0 ||
+            fprintf(clock, "%llu %lld\n", (unsigned long long)clock_gettime_nsec_np(CLOCK_MONOTONIC),
+                    (long long)game.tv_sec * 1000000000LL + game.tv_nsec) < 0 || fflush(clock) != 0) return 1;
+#endif
         usleep(10000);
     }
     return fclose(ticks) != 0;

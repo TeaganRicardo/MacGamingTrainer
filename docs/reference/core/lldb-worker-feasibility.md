@@ -207,6 +207,36 @@ same heartbeat; the complete consumer trace is `mutation:1`, `count:1`,
 sessions. This covers the resident path only; the fixture supplies no
 cold helper loader or product route.
 
+### Hades II direct Time Warp
+
+```sh
+python3.15 -B Modules/hades2/tests/fixtures/speed_worker.py \
+  "$APP" "$LLDB_BUILD" --native-build "$NATIVE_BUILD"
+```
+
+The owned heartbeat opens the signed App's Core Time Warp helper and its
+own consumer before the first tick. The consumer uses the same control
+receiver as the game module. The C++ worker rejects a wrong Time Warp
+UUID, verifies both resident paths and images, detaches and exits before
+the supervisor starts the Swift client. The test adapter binds the
+heartbeat's actual executable and PID/start to a session. Each control
+checks the session and process start again.
+
+On the signed, relocated arm64 fixture, one lease carried seven controls
+from the same Swift worker. Each payload was a native Double and 16 UUID
+bytes. The observed monotonic clock ratios were 1× → 2× → 1×; both EOF
+after a second 2× set and explicit disconnect in a separate session reset
+to 1×. A repeated request ID produced one set. Wrong owner, absent socket,
+retired session and mismatched helper did not change the clock.
+
+Hades II returns control readback immediately, with no separate speed ACK.
+After either a mismatched readback or a response delayed past the socket
+deadline, the clock ran at 2×. Each consumer recorded exactly one set.
+The Swift journal retained the unknown mutation, blocked a fresh client
+on the same process and allowed a new heartbeat to start at 1×. This
+covers direct controls on an existing lease; the product adapter and
+cold bootstrap remain separate work.
+
 ### Consumer handoff
 
 - **Hades II** (`transport_client.py`, `lldb_worker.py`): the fixture exercises

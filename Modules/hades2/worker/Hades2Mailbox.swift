@@ -2,6 +2,21 @@ import Darwin
 import Foundation
 import MGTMailboxClient
 
+/// The source owns one attachment. Its replies are the same bytes that the resident returns,
+/// not new commands or opaque payloads tunneled through the Host.
+protocol Hades2ResidentSource: AnyObject {
+    var pid: Int { get }
+    var tainted: Bool { get set }
+    var resultLimit: Int { get }
+    var pageTimeout: Duration { get }
+
+    func status(acknowledgedRevision: Int?) throws -> Data
+    func catalog(generation: String) throws -> Data
+    func page(offset: Int, catalogGeneration: String?) throws -> Data
+    func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data
+    func acknowledge(_ receipt: [String: Any]?) throws
+}
+
 /// A value change belongs to the generation from which it was chosen.
 struct Hades2ResourceChange {
     let resource: String
@@ -30,6 +45,8 @@ final class Hades2Mailbox: Hades2ResidentSource {
     private let journal: RuntimeRecoveryJournal
     private let mailbox: CommandMailbox
     private let timeout: TimeInterval
+    private let speedHelper: UUID?
+    private var needsSpeedReset = false
     private var ticket: MailboxTicket?
     private var mutation: RecoveryRequest?
     var pid: Int { Int(lifetime.pid) }
@@ -41,12 +58,13 @@ final class Hades2Mailbox: Hades2ResidentSource {
     var pageTimeout: Duration { .seconds(timeout) }
 
     init(endpoint: MailboxEndpoint, lifetime: ProcessLifetime, journal: RuntimeRecoveryJournal,
-         timeout: TimeInterval = 2) throws {
+         timeout: TimeInterval = 2, speedHelper: UUID? = nil) throws {
         guard endpoint.pid == lifetime.pid, endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
         self.endpoint = endpoint
         self.lifetime = lifetime
         self.journal = journal
         self.timeout = timeout
+        self.speedHelper = speedHelper
         mailbox = try CommandMailbox(endpoint)
     }
 
@@ -159,5 +177,72 @@ final class Hades2Mailbox: Hades2ResidentSource {
             guard try journal.finish(mutation) else { throw RecoveryFailure.lifetime }
             self.mutation = nil
         }
+    }
+}
+
+extension Hades2Mailbox {
+    /// Controls share the resident lease. Unlike a Lua command or a Hades I
+    /// speed change, the Hades II response already includes the final readback.
+    func currentSpeed() throws -> Double {
+        try controlSpeed(.current, speed: 1)
+    }
+
+    func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
+        guard (0...10).contains(speed) else { throw WorkerFailure.invalid("Expected a speed between 0 and 10") }
+        return try controlSpeed(speed == 1 ? .reset : .set, speed: speed, requestID: requestID)
+    }
+
+    private func controlSpeed(_ operation: Hades2SpeedControl, speed: Double, requestID: String? = nil) throws -> Double {
+        guard let speedHelper else { throw WorkerFailure("incompatible", "hades2.error.commandConnectionUnavailable") }
+        guard !tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        let pending: RecoveryRequest?
+        do {
+            pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
+                                                                        requestID: requestID)
+        } catch RecoveryFailure.unknown, RecoveryFailure.confirmed {
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        }
+
+        let reply: MailboxReply
+        do {
+            (reply, _) = try mailbox.control(operation.request(speed, helper: speedHelper), mutating: pending != nil) {
+                operation.classify($0, expected: speed)
+            }
+        } catch {
+            if let pending, !tainted, try !journal.finish(pending) { throw RecoveryFailure.lifetime }
+            switch error {
+            case MailboxFailure.unknown(let detail):
+                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+            case MailboxFailure.restartRequired:
+                throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            case MailboxFailure.notSent, MailboxFailure.wrongPeer:
+                throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
+            default: throw error
+            }
+        }
+        guard endpoint.isCurrent() else {
+            if pending == nil { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+            mailbox.poison()
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        }
+        if let pending {
+            needsSpeedReset = operation == .set
+            let receipt: [String: Any] = ["actionOutcome": "completed", "gameSpeed": reply.number]
+            guard try journal.finish(pending, outcome: .confirmed, receipt: receipt),
+                  try journal.finish(pending) else { throw RecoveryFailure.lifetime }
+        }
+        return reply.number
+    }
+
+    func close() throws {
+        if needsSpeedReset && !tainted && endpoint.isCurrent() {
+            do { _ = try setSpeed(1) }
+            catch {
+                try mailbox.close()
+                throw error
+            }
+        }
+        try mailbox.close()
     }
 }
