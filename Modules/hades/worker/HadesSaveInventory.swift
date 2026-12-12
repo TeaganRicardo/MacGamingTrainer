@@ -5,7 +5,7 @@ extension WorkerSave where Codec == HadesSaveResources {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         if command == "save_editor_detail", let id = params["entryId"] as? String, id.hasPrefix("p:") {
             return try dispatch(command, params: params) { _, document, generation, _ in
-                let browser = HadesLuaBrowser(document: document, generation: generation,
+                let browser = HadesLuaBrowser(document: document.file, generation: generation,
                                               language: params["language"] as? String ?? "en")
                 return ["row": try browser.detail(id)]
             }
@@ -18,7 +18,7 @@ extension WorkerSave where Codec == HadesSaveResources {
                     throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery",
                                       "Select a physical table for direct browsing.")
                 }
-                let browser = HadesLuaBrowser(document: document, generation: generation,
+                let browser = HadesLuaBrowser(document: document.file, generation: generation,
                                               language: params["language"] as? String ?? "en")
                 var page = try browser.children(parent, offset: offset, limit: limit)
                 page["workspaceId"] = params["workspaceId"]
@@ -26,7 +26,31 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         var input = params
-        if command == "save_editor_query", input["domain"] == nil { input["domain"] = "resources" }
+        if command == "save_editor_query" {
+            if input["domain"] == nil { input["domain"] = "resources" }
+            if input["limit"] == nil { input["limit"] = 100 }
+            if input["domain"] as? String == "equipment", let text = input["query"] as? String, !text.isEmpty {
+                guard text.unicodeScalars.count <= 256,
+                      let offset = BackendFiles.integer(input["offset"] ?? 0), offset >= 0,
+                      let limit = BackendFiles.integer(input["limit"]), (1...200).contains(limit) else {
+                    throw WorkerFailure.invalid("Invalid search or page.")
+                }
+                // Core searches rows individually. For the six weapon groups
+                // a hit on one trait must include its selector and siblings.
+                input["query"] = ""
+                input["offset"] = 0
+                input["limit"] = 200
+                var page = try dispatch(command, params: input)
+                let result = try HadesSaveAspects.filtered(page["rows"] as! [SaveObject], query: text,
+                                                          offset: offset, limit: limit)
+                page["rows"] = result.rows
+                page["total"] = result.total
+                page["offset"] = result.start
+                page["limit"] = result.rows.count
+                page["nextOffset"] = result.start + result.rows.count
+                return HadesSaveResources.hostReply(page, language: input["language"] as? String ?? "en")
+            }
+        }
         if command == "save_editor_inventory" || command == "save_editor_open" {
             if let snapshot = params["snapshotId"], !(snapshot is NSNull || snapshot is String) {
                 throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.operationFailed",
@@ -46,15 +70,18 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         if command == "save_editor_apply" {
-            // Unsubmitted text stays in the Host. A balance edit cannot retire
-            // another catalog balance; retain only still-editable, unstaged IDs.
+            // Unsubmitted text stays in the Host. Retain only still-editable,
+            // unstaged semantic entries, including the final weapon group.
             guard let drafts = (input.removeValue(forKey: "draftEntryIds") ?? []) as? [String] else {
                 throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation")
             }
             var continuous = [String]()
             if !drafts.isEmpty {
                 let fields = input.filter { $0.key == "workspaceId" }
-                let rows = try dispatch("save_editor_query", params: fields)["rows"] as! [SaveObject]
+                let rows = try dispatch("save_editor_query", params: fields) { codec, document, generation, _ in
+                    let ids = drafts.filter { !$0.hasPrefix("p:") }
+                    return ["rows": try codec.stagedRows(document, entryIDs: ids, generation: generation, language: "en")]
+                }["rows"] as! [SaveObject]
                 let actions = try dispatch("save_editor_review", params: fields)["actions"] as! [SaveObject]
                 let available = Set(rows.compactMap { $0["id"] as? String })
                     .subtracting(actions.compactMap { $0["id"] as? String })
@@ -64,14 +91,32 @@ extension WorkerSave where Codec == HadesSaveResources {
             result["continuousDraftEntryIds"] = continuous
             return result
         }
-        let reply = try dispatch(command, params: input)
+        let reply: SaveObject
+        do { reply = try dispatch(command, params: input) }
+        catch let error as WorkerFailure where command == "save_editor_stage" &&
+                error.presentation == "hades.saveEditor.error.overlappingActions" {
+            // An unlock may already have moved the draft selector. Re-selecting
+            // the original, fully recorded choice withdraws only the explicit
+            // intent; it must not suppress the new rank’s implicit selection.
+            guard let id = input["entryId"] as? String, id.hasPrefix("aspectSelection:") else { throw error }
+            let baseline = try dispatch("save_editor_query", params: input) { _, document, _, _ in
+                ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
+            }
+            guard saveBool(baseline["unchanged"]) == true else { throw error }
+            reply = try dispatch("save_editor_unstage", params: input)
+        }
         let language = params["language"] as? String ?? "en"
         var output = HadesSaveResources.hostReply(reply, language: language)
         let review = output["review"] as? SaveObject ?? output
-        guard let actions = review["actions"] as? [SaveObject],
-              actions.contains(where: { ($0["id"] as! String).hasPrefix("mirror:") }) else { return output }
-        let projected = try dispatch("save_editor_query", params: input) { _, document, _, _ in
-            try HadesSaveMirror.project(review, baseline: document, language: language)
+        guard let actions = review["actions"] as? [SaveObject] else { return output }
+        let ids = actions.map { $0["id"] as! String }
+        let mirror = ids.contains { $0.hasPrefix("mirror:") }
+        let aspects = ids.contains(where: HadesSaveAspects.owns)
+        guard mirror || aspects else { return output }
+        let projected = try dispatch("save_editor_query", params: input) { codec, document, _, _ in
+            let paired = mirror ? try HadesSaveMirror.project(review, baseline: document.file, language: language) : review
+            if !aspects { return paired }
+            return try HadesSaveAspects(file: document.file, catalog: codec.catalog).project(paired, language: language)
         }
         if output["review"] == nil { return projected }
         output["review"] = projected

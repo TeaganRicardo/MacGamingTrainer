@@ -231,7 +231,8 @@ def generate(content):
         localized[language] = records
     names = {key: value for key, value in names.items() if len(value) == 2}
     scenes = extract_scenes(scene_paths, localized)
-    return {'schemaVersion': 1, 'mirrorRows': mirror, 'weapons': weapons, 'names': names, 'scenes': scenes, 'nativeIds': identities,
+    return {'schemaVersion': 1, 'mirrorRows': mirror, 'weaponOrder': list(weapons), 'weapons': weapons,
+            'names': names, 'scenes': scenes, 'nativeIds': identities,
             'sourceEvidence': {'method': 'Static native tables, displayed scene lines/choices and same-ID official bilingual text.',
                 'files': {str(path.relative_to(content)): hashlib.sha256(path.read_bytes()).hexdigest()
                           for path in files}}}
