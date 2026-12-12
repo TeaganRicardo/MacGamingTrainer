@@ -1,0 +1,354 @@
+import Foundation
+
+/// The module owns eligibility, the byte codec, row meanings and their warnings.
+/// Core owns document lifetimes, target selection, draft review and durable writes.
+protocol SaveEditorCodec {
+    associatedtype Document
+    var defaultTarget: Bool { get }
+    func sources(_ files: [SaveFile]) throws -> [SaveObject]
+    func targets(_ files: [SaveFile]) throws -> [SaveObject]
+    func defaultSource(_ files: [SaveFile]) throws -> SaveKey?
+    func decode(_ bytes: Data) throws -> Document
+    func encode(_ document: Document) throws -> Data
+    func domains(_ document: Document, language: String) throws -> [SaveObject]
+    func rows(_ document: Document, language: String) throws -> [SaveObject]
+    func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws
+    func validate(_ draft: Document) throws
+}
+
+extension SaveEditorCodec {
+    var defaultTarget: Bool { false }
+    func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
+    func validate(_ draft: Document) throws {}
+}
+
+extension SaveFailure {
+    static func editor(_ reason: String) -> Self {
+        Self("invalid_request", "host.backend.error.invalidRequest", reason)
+    }
+    static func value(_ reason: String) -> Self {
+        Self("invalid_request", "host.saveEditor.invalidValue", reason)
+    }
+}
+
+private extension SaveKey {
+    init?(row: SaveObject) {
+        guard let id = row["rootId"] as? String, let path = row["relativePath"] as? String else { return nil }
+        self.init(rootID: id, relativePath: path)
+    }
+
+    init(selection: Any?) throws {
+        guard let row = selection as? SaveObject, row.count == 2, let key = SaveKey(row: row), key.isValid else {
+            throw SaveFailure.editor("Select a single physical save.")
+        }
+        self = key
+    }
+}
+
+private struct SaveTarget {
+    let key: SaveKey
+    let path: String
+    var digest: String
+}
+
+private struct SaveEdit {
+    let id: String
+    let operation: String
+    let value: Any?
+}
+
+private final class SaveDocument<Codec: SaveEditorCodec> {
+    let id = saveNonce()
+    var generation = saveNonce()
+    let source: [String: String]
+    let sourceHash: String
+    var original: Codec.Document
+    var destination: SaveTarget?
+    var recovery = [String]()
+    var edits = [SaveEdit]()
+    var protected: Bool { !edits.isEmpty || !recovery.isEmpty }
+
+    init(source: SaveKey, snapshotID: String?, raw: Data, document: Codec.Document) {
+        var metadata = source.identity
+        metadata["kind"] = snapshotID == nil ? "currentFile" : "managedBackup"
+        metadata["snapshotId"] = snapshotID
+        self.source = metadata
+        sourceHash = saveHash(raw)
+        original = document
+    }
+
+    var identity: SaveObject {
+        ["workspaceId": id, "baselineGeneration": generation, "source": source, "sourceSHA256": sourceHash,
+         "target": destination?.key.identity as Any? ?? NSNull()]
+    }
+}
+
+final class CoreSaveEditor<Codec: SaveEditorCodec> {
+    private typealias Document = SaveDocument<Codec>
+    private let service: CoreSaveService
+    private let codec: Codec
+    // MRU at the end; at most eight documents, never evict an unsaved draft.
+    private var documents = [Document]()
+
+    init(service: CoreSaveService, codec: Codec) {
+        self.service = service
+        self.codec = codec
+    }
+
+    func close() { documents.removeAll() }
+
+    private func target(_ key: SaveKey) throws -> (SaveTarget, [String]) {
+        let files = try service.resolve()
+        guard try codec.targets(files).contains(where: { SaveKey(row: $0) == key }),
+              let file = files.first(where: { $0.key == key }) else {
+            throw SaveFailure.editor("Missing or unsupported save target.")
+        }
+        let selection = try SaveTarget(key: key, path: file.physicalPath, digest: file.digest())
+        return try (selection, service.unresolved(for: [key]).map(\.savePhysicalPath))
+    }
+
+    private func open(_ params: SaveObject, snapshotID: String?, language: String) throws -> SaveObject {
+        let evict = documents.firstIndex { !$0.protected }
+        guard documents.count < 8 || evict != nil else {
+            throw SaveFailure("workspace_limit", "host.save.error.workspaceLimit", "All eight workspaces are pinned.")
+        }
+        let files = try service.sourceFiles(snapshotID: snapshotID)
+        let key: SaveKey
+        if let raw = params["source"], !(raw is NSNull) { key = try SaveKey(selection: raw) }
+        else if let preferred = try codec.defaultSource(files) { key = preferred }
+        else { throw SaveFailure.editor("Choose a source file.") }
+        guard try codec.sources(files).contains(where: { SaveKey(row: $0) == key }) else {
+            throw SaveFailure.editor("Missing or unsupported source.")
+        }
+        let raw = try service.read(key, snapshotID: snapshotID)
+        let doc = try Document(source: key, snapshotID: snapshotID, raw: raw, document: codec.decode(raw))
+        if let selected = params["target"], !(selected is NSNull) {
+            (doc.destination, doc.recovery) = try target(SaveKey(selection: selected))
+        } else if codec.defaultTarget, try codec.targets(service.resolve()).contains(where: { SaveKey(row: $0) == key }) {
+            (doc.destination, doc.recovery) = try target(key)
+        }
+        let answer = try summary(doc, language)
+        if documents.count >= 8, let evict { documents.remove(at: evict) }
+        documents.append(doc)
+        return answer
+    }
+
+    private func summary(_ doc: Document, _ language: String) throws -> SaveObject {
+        var summary = doc.identity
+        summary["domains"] = try codec.domains(doc.original, language: language)
+        summary["review"] = try review(doc, language)
+        summary["recoveryPath"] = doc.recovery.count == 1 ? doc.recovery[0] as Any : NSNull()
+        summary["recoveryPaths"] = doc.recovery
+        summary["recoveryUnresolved"] = !doc.recovery.isEmpty
+        return summary
+    }
+
+    private func rows(_ doc: Document, _ language: String) throws -> [SaveObject] {
+        try codec.rows(doc.original, language: language).map { row in
+            var answer = row
+            answer["baselineGeneration"] = doc.generation
+            return answer
+        }
+    }
+
+    private func query(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
+        let domains = try codec.domains(doc.original, language: language)
+        let domain = params["domain"] as? String
+        let allowed = ["workspaceId", "baselineGeneration", "domain", "language", "query", "offset", "limit"]
+        guard Set(params.keys).isSubset(of: allowed),
+              params["domain"] == nil || params["domain"] is NSNull || domains.contains(where: { $0["id"] as? String == domain }),
+              let query = (params["query"] ?? "") as? String, query.unicodeScalars.count <= 256,
+              let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
+              let limit = BackendFiles.integer(params["limit"] ?? 40), (1...200).contains(limit) else {
+            throw SaveFailure.editor("Invalid search or page.")
+        }
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+        var owners = [String](), groups = [String: [SaveObject]]()
+        for row in try rows(doc, language) {
+            if let domain, row["domain"] as? String != domain { continue }
+            let text = ["id", "name", "englishName", "group", "owner", "displayValue"]
+                .compactMap { row[$0] as? String }.joined(separator: " ").lowercased()
+            guard words.allSatisfy({ text.contains($0) }) else { continue }
+            let owner = row["ownerId"] as? String ?? ""
+            if groups[owner] == nil { owners.append(owner) }
+            groups[owner, default: []].append(row)
+        }
+        var start = offset, count = 0, selected = [SaveObject]()
+        for owner in owners {
+            let group = groups[owner]!
+            if count + group.count > offset, selected.count < limit {
+                if selected.isEmpty { start = count }
+                selected += group
+            }
+            count += group.count
+        }
+        return ["workspaceId": doc.id, "baselineGeneration": doc.generation,
+                "domain": domain as Any? ?? NSNull(), "domains": domains, "rows": selected, "total": count,
+                "offset": start, "limit": selected.count, "nextOffset": start + selected.count]
+    }
+
+    private func candidate(_ doc: Document) throws -> (Codec.Document, Data) {
+        // Decode a separate value: a codec may use a mutable reference type.
+        var draft = try codec.decode(codec.encode(doc.original))
+        for edit in doc.edits {
+            try codec.edit(&draft, entryID: edit.id, operation: edit.operation, value: edit.value)
+        }
+        let bytes = try codec.encode(draft)
+        let normalized = try codec.decode(bytes)
+        guard try codec.encode(normalized) == bytes else { throw SaveFailure.value("Unstable save encoding.") }
+        return (normalized, bytes)
+    }
+
+    private func review(_ doc: Document, _ language: String, stagedSet id: String? = nil) throws -> SaveObject {
+        var output: SaveObject = ["baselineGeneration": doc.generation, "actions": [SaveObject](), "count": 0, "effectCount": 0]
+        if doc.edits.isEmpty { return output }
+        let (draft, _) = try candidate(doc)
+        let before = try rows(doc, language)
+        let after = try codec.rows(draft, language: language)
+        // Validate dependent edits together. A setter can also synchronize
+        // other copies, so only the selected field determines a no-op.
+        if let id, let old = before.first(where: { $0["id"] as? String == id })?["value"] as? NSObject,
+           let new = after.first(where: { $0["id"] as? String == id })?["value"],
+           saveBool(old) == saveBool(new), old.isEqual(new) {
+            doc.edits.removeAll { $0.id == id }
+            return try review(doc, language)
+        }
+        let actions = try doc.edits.map { edit -> SaveObject in
+            guard let old = before.first(where: { $0["id"] as? String == edit.id }),
+                  let new = after.first(where: { $0["id"] as? String == edit.id }) else {
+                throw SaveFailure.value("A staged entry disappeared.")
+            }
+            return ["id": edit.id, "name": old["name"]!, "before": old["displayValue"]!, "after": new["displayValue"]!,
+                    "operation": edit.operation, "valueType": old["valueType"]!, "value": new["value"] ?? NSNull(),
+                    "effects": [SaveObject]()]
+        }
+        output["actions"] = actions
+        output["count"] = actions.count
+        do { try codec.validate(draft) }
+        catch let error as SaveFailure {
+            output["validationError"] = ["presentation": error.presentation, "arguments": [String]()] as SaveObject
+        }
+        return output
+    }
+
+    private func apply(_ doc: Document, _ params: SaveObject) throws -> SaveObject {
+        guard let hot = saveBool(params["allowRunning"] ?? true) else { throw SaveFailure.editor("Invalid allowRunning.") }
+        guard let pending = (params["draftEntryIds"] ?? [String]()) as? [String], pending.isEmpty else {
+            throw SaveFailure.value("Confirm pending drafts first.")
+        }
+        guard !doc.edits.isEmpty else { throw SaveFailure.editor("No changes to apply.") }
+        let (draft, bytes) = try candidate(doc)
+        try codec.validate(draft)
+        guard doc.recovery.isEmpty else {
+            throw SaveFailure("rollback_failed", "host.save.error.rollbackFailed", "Unresolved save rollback.",
+                              recoveryPath: doc.recovery.joined(separator: "\n"))
+        }
+        guard var destination = doc.destination else { throw SaveFailure.editor("Choose a destination.") }
+        let hash = saveHash(bytes)
+        let result: SaveObject
+        do {
+            let key = destination.key
+            let file = try service.live(key)
+            if hash == destination.digest {
+                guard file.physicalPath == destination.path, try saveStat(file.url) != nil else {
+                    throw SaveFailure.changed("Selected save moved.")
+                }
+                if try file.digest() == hash { throw SaveFailure.editor("No changes to apply.") }
+            }
+            result = try service.replace([key: bytes], expectedPaths: [key: destination.path], allowRunning: hot) {
+                guard try self.codec.encode(self.codec.decode(file.data())) == bytes else {
+                    throw SaveFailure.restore("Installed data did not round-trip.")
+                }
+            }
+        } catch let error as SaveFailure {
+            if error.code == "save_target_changed" { doc.destination = nil }
+            if let recovery = error.recoveryPath { doc.recovery = [recovery] }
+            throw error
+        }
+        let count = doc.edits.count
+        destination.digest = hash
+        doc.destination = destination
+        doc.original = draft
+        doc.edits.removeAll()
+        doc.generation = saveNonce()
+        var output = result
+        output.merge(doc.identity) { _, current in current }
+        output["applied"] = true
+        output["verified"] = true
+        output["installedSHA256"] = hash
+        output["runtimeReloaded"] = false
+        output["relativePath"] = destination.key.relativePath
+        output["changeCount"] = count
+        return output
+    }
+
+    func dispatch(_ command: String, params: SaveObject) throws -> SaveObject {
+        guard let language = (params["language"] ?? "en") as? String, ["en", "zh-CN"].contains(language) else {
+            throw SaveFailure.editor("Invalid editor language.")
+        }
+        let snapshotID = params["snapshotId"] as? String
+        if let raw = params["snapshotId"], !(raw is NSNull), snapshotID == nil {
+            throw SaveFailure.editor("Invalid snapshot identity.")
+        }
+        if command == "save_editor_inventory" {
+            let files = try service.sourceFiles(snapshotID: snapshotID)
+            let sources = try codec.sources(files)
+            let preferred = try codec.defaultSource(files)
+            let available = sources.contains { SaveKey(row: $0) == preferred }
+            return ["sources": sources, "targets": try codec.targets(service.resolve()),
+                    "defaultSource": available ? preferred?.identity as Any? ?? NSNull() : NSNull()]
+        }
+        if command == "save_editor_open" { return try open(params, snapshotID: snapshotID, language: language) }
+        guard let id = params["workspaceId"] as? String, let index = documents.firstIndex(where: { $0.id == id }) else {
+            throw SaveFailure("invalid_request", "host.save.error.workspaceExpired", "Workspace is closed.")
+        }
+        let doc = documents[index]
+        if command == "save_editor_close" { documents.remove(at: index); return ["closed": true] }
+        if !["save_editor_query", "save_editor_detail", "save_editor_review"].contains(command),
+           params["baselineGeneration"] as? String != doc.generation {
+            throw SaveFailure("stale_baseline", "host.saveEditor.staleBaseline", "Stale baseline.")
+        }
+        documents.append(documents.remove(at: index))
+        switch command {
+        case "save_editor_target":
+            let selected = try target(SaveKey(selection: params["target"]))
+            let previous = (doc.destination, doc.recovery)
+            (doc.destination, doc.recovery) = selected
+            do { return try summary(doc, language) }
+            catch { (doc.destination, doc.recovery) = previous; throw error }
+        case "save_editor_query": return try query(doc, params, language)
+        case "save_editor_review": return try review(doc, language)
+        case "save_editor_detail":
+            guard let id = params["entryId"] as? String,
+                  let row = try rows(doc, language).first(where: { $0["id"] as? String == id }) else {
+                throw SaveFailure.value("Unknown entry.")
+            }
+            return ["row": row]
+        case "save_editor_apply": return try apply(doc, params)
+        case "save_editor_stage", "save_editor_unstage", "save_editor_cancel":
+            let previous = doc.edits
+            var stagedSet: String?
+            if command == "save_editor_cancel" { doc.edits.removeAll() }
+            else {
+                guard let id = params["entryId"] as? String, !id.isEmpty else { throw SaveFailure.value("Invalid entry.") }
+                if command == "save_editor_unstage" { doc.edits.removeAll { $0.id == id } }
+                else {
+                    guard let operation = params["operation"] as? String, ["set", "unset"].contains(operation) else {
+                        throw SaveFailure.editor("Unsupported edit.")
+                    }
+                    guard let row = try rows(doc, language).first(where: { $0["id"] as? String == id }),
+                          (row["operations"] as? [String])?.contains(operation) == true else {
+                        throw SaveFailure.value("Unknown or read-only entry.")
+                    }
+                    let update = SaveEdit(id: id, operation: operation, value: params["value"])
+                    if operation == "set" { stagedSet = id }
+                    if let i = doc.edits.firstIndex(where: { $0.id == id }) { doc.edits[i] = update }
+                    else { doc.edits.append(update) }
+                }
+            }
+            do { return try review(doc, language, stagedSet: stagedSet) }
+            catch { doc.edits = previous; throw error }
+        default: throw SaveFailure("unknown_command", "host.backend.error.invalidRequest", "Unknown Save Editor command.")
+        }
+    }
+}

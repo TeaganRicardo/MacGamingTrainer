@@ -8,9 +8,11 @@ final class ReferenceWorker: WorkerAdapter {
     private var gold = 0
     private var enabled = false
 
+    private let saves: WorkerSave<ReferenceSaveCodec>
     private let profiles: ReferenceProfiles
 
     init(dataDirectory: URL) throws {
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: ReferenceSaveCodec())
         profiles = ReferenceProfiles(dataDirectory: dataDirectory)
     }
 
@@ -23,6 +25,9 @@ final class ReferenceWorker: WorkerAdapter {
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
+        if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+            return WorkerReply(try saves.dispatch(command, params: params))
+        }
         switch SelectedWorkerCommand(rawValue: command) {
         case .status: break
         case .connect: connected = true
@@ -55,7 +60,7 @@ final class ReferenceWorker: WorkerAdapter {
         case nil: throw WorkerFailure.invalid("unknown reference-fixture command")
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                diagnostic: "This pilot does not provide save commands.")
+                                diagnostic: "Unknown Reference command.")
         }
         return observation()
     }
@@ -71,5 +76,8 @@ final class ReferenceWorker: WorkerAdapter {
         }
     }
 
-    func close() { connected = false }
+    func close() {
+        saves.editor.close()
+        connected = false
+    }
 }
