@@ -820,7 +820,7 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,
+        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,
              .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
             toggleLiveFeature(action.rawValue)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .activateTeleporters, .refreshShop,

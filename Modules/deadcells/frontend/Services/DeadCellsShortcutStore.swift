@@ -19,6 +19,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
     case infiniteFlasks
     case noMalaise
     case unlimitedJumps
+    case revealHidden
     case freeMovement
     case ignoreDoorConditions
     case refillFlasks

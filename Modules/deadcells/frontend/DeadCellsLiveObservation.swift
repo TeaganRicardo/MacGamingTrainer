@@ -147,7 +147,7 @@ struct DeadCellsLiveObservation: Decodable, Equatable {
         DeadCellsCheats.runSettings.contains { (value($0.id) ?? -1) >= 0 }
     }
 
-    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "freeMovement", "ignoreDoorConditions", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo"] }
+    private var additionalEffects: [String] { ["noMalaise", "unlimitedJumps", "revealHidden", "freeMovement", "ignoreDoorConditions", "invincible", "unlimitedFlasks", "noSkillCooldowns", "noKnockback", "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo"] }
 
     func value(_ id: String) -> Double? {
         guard case .number(let value) = rows.first(where: { $0.id == id })?.value else { return nil }

@@ -167,6 +167,10 @@ model.toggleLiveFeature("infiniteGold")
 wait("Infinite Gold prelaunch choice was not acknowledged") { model.liveTogglePresentation("infiniteGold") == desiredOnly && !model.busy }
 guard let movementShortcut = model.runShortcutText("freeMovement"),
       movementShortcut != model.runShortcutText("noKnockback") else { fail("Free Movement is missing its own Run Actions shortcut") }
+guard let revealShortcut = model.runShortcutText("revealHidden"),
+      revealShortcut != model.runShortcutText("unlimitedJumps") else { fail("Reveal Hidden needs its own shortcut") }
+model.toggleLiveFeature("revealHidden")
+wait("Reveal Hidden did not stage offline") { model.liveTogglePresentation("revealHidden") == desiredOnly && !model.busy }
 model.toggleLiveFeature("freeMovement")
 wait("Free Movement prelaunch choice was not acknowledged") { model.liveTogglePresentation("freeMovement") == desiredOnly && !model.busy }
 guard let doorShortcut = model.runShortcutText("ignoreDoorConditions"),

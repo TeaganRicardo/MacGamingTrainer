@@ -50,6 +50,7 @@ DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
         _toggle('freezeTimer', '冻结计时', 'Freeze Timer', 'stopGameTime'),
         _toggle('infiniteFlasks', '无限生命药瓶', 'Infinite Health Flask', 'unlimitedFlasks'),
         _toggle('unlimitedJumps', '无限跳跃', 'Unlimited Jumps'),
+        _toggle('revealHidden', '现形', 'Reveal Hidden'),
         _toggle('oneHitKills', '一击必杀', 'One-Hit Kills'),
         _toggle('noKnockback', '无击退', 'No Knockback'),
         _toggle('freeMovement', '自由移动', 'Free Movement'),

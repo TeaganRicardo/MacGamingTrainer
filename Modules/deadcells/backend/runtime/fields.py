@@ -115,6 +115,7 @@ FIELDS = (
     *(integer('world', name, 100, -1) for name in LOOT_CHANCES),
     RuntimeField('world', 'ignoreDoorConditions', 'boolean'),
     integer('world', 'extraJumps', 99),
+    RuntimeField('world', 'revealHidden', 'boolean'),
 )
 
 _EFFECT_OPERATIONS = {
@@ -139,6 +140,7 @@ _EFFECT_OPERATIONS = {
     'extraGemDropChance': 158,
     'ignoreDoorConditions': 159,
     'extraJumps': 169,
+    'revealHidden': 170,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)

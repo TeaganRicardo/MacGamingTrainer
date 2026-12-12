@@ -94,6 +94,8 @@
     "deadcells.feature.noKnockback": "无击退",
     "deadcells.feature.infiniteGold": "无限金币",
     "deadcells.feature.infiniteCells": "无限细胞",
+    "deadcells.feature.revealHidden": "现形",
+    "deadcells.feature.revealHidden.help": "显示隐形敌人，点亮藏有物品的墙壁和地面符文，标出隐藏通道。",
     "deadcells.feature.unlimitedJumps": "无限跳跃",
     "deadcells.feature.freeMovement": "自由移动",
     "deadcells.feature.ignoreDoorConditions": "无视开门条件",

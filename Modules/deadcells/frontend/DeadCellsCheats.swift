@@ -38,6 +38,7 @@ enum DeadCellsCheats {
     static let freezeTimer = setting("freezeTimer", .pause)
     static let infiniteFlasks = setting("infiniteFlasks", .flask)
     static let unlimitedJumps = setting("unlimitedJumps", .jump)
+    static let revealHidden = setting("revealHidden", .focus, help: "deadcells.feature.revealHidden.help")
     static let oneHitKills = setting("oneHitKills", .bolt, help: "deadcells.feature.oneHitKills.help")
     static let noKnockback = setting("noKnockback", .stand, help: "deadcells.feature.noKnockback.help")
     static let freeMovement = setting("freeMovement", .move)
@@ -71,7 +72,7 @@ enum DeadCellsCheats {
         invincibility, infiniteHealth, noSkillCooldowns, infiniteAmmo, rapidFire,
         invisible, infiniteGold, infiniteCells, noMalaise, freezeTimer,
     ]
-    static let runToggles = [infiniteFlasks, unlimitedJumps, oneHitKills, noKnockback, freeMovement, ignoreDoorConditions]
+    static let runToggles = [infiniteFlasks, unlimitedJumps, revealHidden, oneHitKills, noKnockback, freeMovement, ignoreDoorConditions]
     static let expandedSettings = [damageMultiplier, cellsMultiplier, movementSpeed]
     static let runSettings = [equipmentDropChance, extraFoodDropChance, extraGemDropChance, blueprintDropChance]
     static let runActions = [
