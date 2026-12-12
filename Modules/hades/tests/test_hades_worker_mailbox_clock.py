@@ -235,7 +235,7 @@ with tempfile.TemporaryDirectory(prefix="h1-clock-", dir="/tmp") as temp:
     backend = ROOT / "Sources/Backend"
     runtime = ROOT / "Sources/Core/Runtime"
     subprocess.run([
-        "swiftc", "-swift-version", "6", "-package-name", "MacGamingTrainer", "-parse-as-library",
+        "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library",
         "-I", ROOT / "Native/CommandMailbox/SwiftClient",
         runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift",
