@@ -34,6 +34,10 @@ final class DeadCellsModel: TrainerHostModel {
     }
     var connected: Bool { liveReady }
     var liveExits: [DeadCellsLiveExit] { liveReady ? live?.exits ?? [] : [] }
+    var effectiveLiveExit: DeadCellsLiveExit? {
+        let exits = liveExits
+        return exits.first { $0.id == selectedLiveExitID } ?? exits.first
+    }
     private var gameRunning: Bool { target.isRunning || live?.pid != nil }
     /// The worker reports a complete durable snapshot. Never rebuild it from
     /// visible controls: they may contain queued edits or one-shot values.
@@ -370,8 +374,8 @@ final class DeadCellsModel: TrainerHostModel {
         case "revealMap", "teleportToExit":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             if let issue = unavailableReason(.liveEncounter) { return issue }
-            if id == "teleportToExit", !liveExits.contains(where: { $0.id == selectedLiveExitID }) {
-                return .init(key: "deadcells.status.noExitSelected")
+            if id == "teleportToExit", effectiveLiveExit == nil {
+                return .init(key: "deadcells.status.noExitAvailable")
             }
             return nil
         default: return .init(key: "deadcells.live.actionUnavailable")
@@ -399,7 +403,7 @@ final class DeadCellsModel: TrainerHostModel {
         case "restockShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
             send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.restockShop.label.rawKey)
-        case "teleportToExit": performLiveEncounter("exit", exitID: selectedLiveExitID)
+        case "teleportToExit": performLiveEncounter("exit", exitID: effectiveLiveExit?.id)
         default: break
         }
     }

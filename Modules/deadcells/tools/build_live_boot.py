@@ -1105,6 +1105,44 @@ class LiveUpdate:
         self.jump_to(unavailable, len(self.instructions))
         return self.as_string(available)
 
+    def move_to_exit(self, hero, stage, identifier, outcome, detail):
+        # Match a physical Exit owned by this scene, not a catalog destination
+        # alone. Sublevel/trigger-only links are not doorways.
+        self.emit("Mov", dst=outcome, src=self.literal("exit_unavailable"))
+        entities = self.get(stage, "entities")
+        end = [self.emit("JNull", reg=entities, offset=0)]
+        index, length, storage = self.constant(0), self.get(entities, "length"), self.get(entities, "array")
+        exit_class = self.read_global(2614, "en.inter.$Exit")
+        start = self.emit("Label")
+        end.append(self.emit("JSGte", a=index, b=length, offset=0))
+        element, door = self.register(9), self.register("en.inter.Exit")
+        self.emit("GetArray", dst=element, array=storage, index=index)
+        advance = [self.emit("JFalse", cond=self.call(6007, element, exit_class), offset=0)]  # Std.is
+        self.emit("UnsafeCast", dst=door, src=element)
+        advance.extend((
+            self.emit("JTrue", cond=self.get(door, "destroyed"), offset=0),
+            self.emit("JNotEq", a=self.get(door, "_level"), b=stage, offset=0),
+            self.emit("JNotEq", a=self.get(door, "destLevel"), b=identifier, offset=0),
+        ))
+        # Target sprite coordinates are the stock floor anchor; interactY
+        # is higher (center of the prompt), unsuitable for standing.
+        x, y = self.get(door, "cx"), self.get(door, "cy")
+        advance.append(self.emit("JFalse", cond=self.call(815, hero, x, y), offset=0))  # Entity.isPositionEmpty
+        self.call(2014, hero, self.call(747, door), self.call(748, door))  # Hero.setPosPixel
+        zero = self.register(6)
+        self.emit("Float", dst=zero, ptr=1)
+        self.set(hero, "dx", zero)
+        self.set(hero, "dy", zero)
+        self.emit("Mov", dst=detail, src=identifier)
+        self.emit("Mov", dst=outcome, src=self.literal("ok"))
+        end.append(self.emit("JAlways", offset=0))
+        for jump in advance:
+            self.jump_to(jump, len(self.instructions))
+        self.emit("Incr", dst=index)
+        self.jump_to(self.emit("JAlways", offset=0), start)
+        for jump in end:
+            self.jump_to(jump, len(self.instructions))
+
     def edit_encounter(self, operation, identifier, game, hero, stage, map_data, argument, expected, outcome, detail):
         scene = self.get(stage, "uniqId")
         cinematic = self.call(664, game)  # Game.hasCinematic
@@ -1155,9 +1193,10 @@ class LiveUpdate:
                 end.append(self.emit("JNotNull", reg=self.get(game, "training"), offset=0))
                 end.append(self.emit("JNotNull", reg=self.get(game, "bossRush"), offset=0))
                 end.append(self.emit("JTrue", cond=self.get(stage, "isSubLevel"), offset=0))
-                transition = self.call(9907, identifier)  # LevelTransition.goto
-                end.append(self.emit("JNull", reg=transition, offset=0))
-                self.emit("Mov", dst=detail, src=self.get(transition, "mainId"))
+                self.move_to_exit(hero, stage, identifier, outcome, detail)
+                end.append(self.emit("JAlways", offset=0))
+                self.jump_to(other, len(self.instructions))
+                continue
             self.emit("Mov", dst=outcome, src=self.literal("ok"))
             end.append(self.emit("JAlways", offset=0))
             self.jump_to(other, len(self.instructions))

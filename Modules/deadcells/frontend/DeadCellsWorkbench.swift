@@ -83,7 +83,8 @@ enum DeadCellsWorkbench {
         brutality, tactics, survival, curse, malaise, ammo, scrollFragments, levelTime, areaKills, activeBossCells,
     ] + DeadCellsCheats.expandedSettings.map { destination($0, .values) }
     static let common = (DeadCellsCheats.commonToggles + [DeadCellsCheats.gameSpeed]).map { destination($0, .common) }
-    static let run = (DeadCellsCheats.runToggles + DeadCellsCheats.runActions).map { destination($0, .runActions) }
+    static let run = (DeadCellsCheats.runToggles + DeadCellsCheats.runActions + DeadCellsCheats.runSettings)
+        .map { destination($0, .runActions) }
     static let mutations = [removeMutation, resetMutations, acquireMutation]
     static let equipment = [
         gearLevel, quality, makeLegendary, reforge, setModifier, acquireEquipment, wearOutfit, wearHead,
