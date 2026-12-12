@@ -27,6 +27,19 @@ folder = Path(__file__).parent
 state = json.loads((folder / "run.json").read_text())
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "item_description_catalog":
+        assert request["params"] == {}
+        with (folder / "description-reads").open("a") as trace:
+            trace.write("catalog\n")
+        print(json.dumps({
+            "type": "result", "id": request["id"], "protocolVersion": 6,
+            "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+            "result": {"itemDescriptions": {
+                "new": {"en": "Mutation effect.\n\nSecond paragraph.", "zh-CN": "变异效果。\n\n第二段。"},
+                "AssaultShield": {"en": "Weapon effect.", "zh-CN": "武器效果。"},
+            }}, "targetScope": {"kind": "independent"},
+        }), flush=True)
+        continue
     if request["command"] == "live_state" and (folder / "hold-refresh").exists():
         (folder / "refresh-started").touch()
         deadline = time.monotonic() + 6
@@ -319,6 +332,21 @@ let addID = "deadcells.acquireMutation.second"
 wait("missing mutation menus") {
     popup(in: mutationsHost, removeID) != nil && popup(in: mutationsHost, addID) != nil
 }
+func choiceHelp(_ menu: NSPopUpButton?, _ id: String) -> String? {
+    menu?.itemArray.first { $0.representedObject as? String == id }?.accessibilityHelp()
+}
+wait("the native mutation menu never received its official English text") {
+    choiceHelp(popup(in: mutationsHost, addID), "new") == "Mutation effect.\n\nSecond paragraph."
+}
+check(choiceHelp(popup(in: mutationsHost, removeID), "owned") == nil,
+      "a choice with no official description borrowed another choice's help")
+check(popup(in: mutationsHost, addID)?.itemTitles.contains("New") == true,
+      "the official description changed the visible title")
+localization.language = .zhCN
+wait("the openable mutation menu did not switch the exact leaf to Chinese") {
+    choiceHelp(popup(in: mutationsHost, addID), "new") == "变异效果。\n\n第二段。"
+}
+localization.language = .en
 let selectRemove = retainedChoice(popup(in: mutationsHost, removeID)!, "owned")
 let selectAdd = retainedChoice(popup(in: mutationsHost, addID)!, "new")
 selectRemove()
@@ -439,7 +467,22 @@ func selectPopup(_ popup: String, value: String) {
 wait("the New Quality picker did not mount as unavailable before choosing a replacement") {
     equipmentPopup(itemPickerID)?.isEnabled == true && equipmentPopup(qualityPickerID)?.isEnabled == false
 }
+check(choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "Weapon effect.",
+      "the equipment menu leaf lost the official English text")
+localization.language = .zhCN
+wait("the equipment menu did not switch the exact leaf to Chinese") {
+    choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "武器效果。"
+}
+localization.language = .en
+wait("the equipment menu did not switch back to English") {
+    choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "Weapon effect."
+}
 selectPopup(itemPickerID, value: "AssaultShield")
+wait("the selected item tooltip did not reach the closed popup") {
+    equipmentPopup(itemPickerID)?.accessibilityHelp() == "Weapon effect."
+}
+let reads = try String(contentsOf: folder.appendingPathComponent("description-reads"), encoding: .utf8)
+check(reads.split(separator: "\n").count == 1, "menu render and locale changes re-read the catalog")
 wait("the new quality picker did not activate with exactly four ordinary grades") {
     equipmentPopup(qualityPickerID)?.isEnabled == true
         && equipmentPopup(qualityPickerID)?.itemTitles == ["Normal", "+", "++", "S"]
