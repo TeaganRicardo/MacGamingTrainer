@@ -129,7 +129,7 @@ package struct TrainerFeatureControlState {
     }
 }
 
-package struct TrainerFeatureToggleRow: View {
+struct TrainerFeatureToggleRow: View {
     let title: String
     let icon: String
     let state: TrainerFeatureControlState
@@ -139,7 +139,7 @@ package struct TrainerFeatureToggleRow: View {
     let shortcutText: String?
     let action: () -> Void
 
-    package init(title: String, icon: String, state: TrainerFeatureControlState, helpText: String = "", shortcutText: String?, action: @escaping () -> Void) {
+    init(title: String, icon: String, state: TrainerFeatureControlState, helpText: String = "", shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
@@ -148,7 +148,7 @@ package struct TrainerFeatureToggleRow: View {
         self.action = action
     }
 
-    package var body: some View {
+    var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity, helpText: helpText) {
             TrainerShortcutBadgeSlot(text: shortcutText)
@@ -164,7 +164,7 @@ package struct TrainerFeatureToggleRow: View {
     }
 }
 
-package struct TrainerFeatureMultiplierRow: View {
+struct TrainerFeatureMultiplierRow: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
     let icon: String
@@ -175,7 +175,7 @@ package struct TrainerFeatureMultiplierRow: View {
     let shortcutText: String?
     let action: () -> Void
 
-    package init(title: String, icon: String, state: TrainerFeatureControlState, text: Binding<String>, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
+    init(title: String, icon: String, state: TrainerFeatureControlState, text: Binding<String>, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
@@ -186,7 +186,7 @@ package struct TrainerFeatureMultiplierRow: View {
         self.action = action
     }
 
-    package var body: some View {
+    var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {

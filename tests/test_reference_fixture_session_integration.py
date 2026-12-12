@@ -1,6 +1,7 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
+from cheat_catalog_contract import catalog_contract
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 from reference_module_project import create_project, stage_project
@@ -430,6 +431,7 @@ let localizationContractPassed = MainActor.assumeIsolated {
         return false
     }
     let items = searchCatalog.search("", localization)
+    verifyCheatCatalog(searchIDs: items.map(\.id))
     guard items.map(\.id) == [
         "referenceFixture.search.profiles",
         "referenceFixture.search.sampleFeature",
@@ -758,7 +760,11 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
         )
 
     main_swift = project / "main.swift"
-    main_swift.write_text(harness + main_actor_entrypoint(journey), encoding="utf-8")
+    sys.path.insert(0, str(project / "Backend"))
+    from games.reference_fixture.cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
+
+    contract = catalog_contract(REFERENCE_FIXTURE_CHEAT_CATALOG, "ReferenceFixture", "referenceFixture", ["disableAll"])
+    main_swift.write_text(harness + contract + main_actor_entrypoint(journey), encoding="utf-8")
     binary = project / "reference_fixture_session_test"
 
     compile_swift_test(
