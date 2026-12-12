@@ -1,6 +1,7 @@
 """Hosted macOS outer watchdog budgets for Hades I native journeys."""
 
 JOURNEY_BUDGETS: dict[str, float] = {
+    "hades.worker_catalog": 30.0,
     "hades.interlock": 45.0,
     "hades.model_controls": 45.0,
     "hades.edit_transition": 30.0,
