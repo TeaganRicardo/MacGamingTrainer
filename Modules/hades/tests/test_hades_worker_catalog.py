@@ -24,6 +24,7 @@ from module_support import load_manifest
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_journey_budgets import JOURNEY_BUDGETS
+from hades_worker_saves import check_save_worker
 from unittest.mock import patch
 
 
@@ -171,6 +172,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     for version in range(2, 6):
         run(version + 3, read, records[str(version)], installed=True)
     run(9, read, records["Current"], installed=True, selected=True)
+    check_save_worker(root, manifest, host, binary, fixture, suffix)
 
     # On Apple Silicon exercise a universal file without launching Rosetta.
     # The native Host still runs; the inert Intel slice supplies the expected UUID.
