@@ -140,6 +140,9 @@ def fixtures():
     yield {"catalog": catalog, "requested": "A"}
     yield {"wire": {"connected": False}}
     yield observation("B", 3, ["elements"])
+    yield observation("é", 1, resources=[{"count": 4}])
+    yield observation("e\u0301", 2, ["resources"])
+    yield {"catalog": dict(catalog, catalogGeneration="e\u0301"), "requested": "é"}
 
     limit = resident.LUA_TRANSPORT_RESULT_LIMIT_BYTES
     pieces = ["月🌙" * (limit // 10), "火" * (limit // 6), "末尾"]

@@ -43,7 +43,7 @@ struct Hades2ResidentObservation {
               keys.allSatisfy({ Self.domains.contains($0) && payload[$0] == nil }) else {
             throw Failure("Invalid retained resident collection")
         }
-        let changed = generation != incoming
+        let changed = !matches(incoming)
         guard keys.allSatisfy({ !changed && collections[$0] != nil }) else {
             throw Failure("Resident collection baseline is unavailable")
         }
@@ -62,8 +62,13 @@ struct Hades2ResidentObservation {
         return (localized, reset)
     }
 
+    // Generations are opaque identities, not canonically equivalent display strings.
+    func matches(_ incoming: String) -> Bool {
+        generation?.utf8.elementsEqual(incoming.utf8) == true
+    }
+
     func acceptsCatalog(_ payload: Object, requested: String) -> Bool {
-        generation == requested && payload["catalogGeneration"] as? String == requested
+        matches(requested) && (payload["catalogGeneration"] as? String)?.utf8.elementsEqual(requested.utf8) == true
             && ["boons", "rewards", "nativeRarityOrder", "occurrenceTargets"].allSatisfy { payload[$0] is [Any] }
     }
 
