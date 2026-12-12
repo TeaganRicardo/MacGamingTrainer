@@ -26,6 +26,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         var input = params
+        if command == "save_editor_query", input["domain"] == nil { input["domain"] = "resources" }
         if command == "save_editor_inventory" || command == "save_editor_open" {
             if let snapshot = params["snapshotId"], !(snapshot is NSNull || snapshot is String) {
                 throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.operationFailed",
@@ -64,7 +65,17 @@ extension WorkerSave where Codec == HadesSaveResources {
             return result
         }
         let reply = try dispatch(command, params: input)
-        return HadesSaveResources.hostReply(reply, language: params["language"] as? String ?? "en")
+        let language = params["language"] as? String ?? "en"
+        var output = HadesSaveResources.hostReply(reply, language: language)
+        let review = output["review"] as? SaveObject ?? output
+        guard let actions = review["actions"] as? [SaveObject],
+              actions.contains(where: { ($0["id"] as! String).hasPrefix("mirror:") }) else { return output }
+        let projected = try dispatch("save_editor_query", params: input) { _, document, _, _ in
+            try HadesSaveMirror.project(review, baseline: document, language: language)
+        }
+        if output["review"] == nil { return projected }
+        output["review"] = projected
+        return output
     }
 
     /// Only sources come from a backup. Targets always name live physical service.
