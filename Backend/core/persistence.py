@@ -331,7 +331,11 @@ class VersionedDocumentStore:
         document = self._build_document(value, self.schema_version)
         payload = self._serialize(document)
         try:
-            atomic_write_text(self.path, payload, before_replace=self.protect_future_overwrite)
+            # The native worker locks the same stable inode on a handover.
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.with_name(self.path.name + ".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                atomic_write_text(self.path, payload, before_replace=self.protect_future_overwrite)
         except Exception as exc:
             mapped = self._write_error(exc)
             if mapped is exc:

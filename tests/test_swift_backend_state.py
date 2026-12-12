@@ -1,0 +1,222 @@
+"""Existing Python and Swift workers exchange the same disposable storage."""
+
+MGT_PLATFORM = "macos"
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from macos_fixture_policy import launch_fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "Backend"))
+
+from core.persistence import ProfileStore, VersionedDocumentStore, normalize_shortcut_map
+from core.runtime_recovery import ProcessLifetime, RecoveryDocument, RuntimeRecoveryJournal, process_identity
+
+
+class FixtureCodec:
+    """Synthetic module formats: an exclusive marker and a receipt list."""
+    def __init__(self, exclusive, version):
+        self.exclusive = exclusive
+        self.version = version
+
+    def encode(self, document):
+        raw = dict(pid=document.lifetime.pid, identity=document.lifetime.identity)
+        if self.exclusive:
+            raw.update(method=document.requests[0]["method"])
+        else:
+            raw.update(schemaVersion=self.version, requests=document.requests)
+        return json.dumps(raw)
+
+    def decode(self, raw):
+        if self.exclusive:
+            assert set(raw) == {"pid", "identity", "method"}
+            rows = [dict(id=raw["method"], method=raw["method"], requestId=None, outcome="unknown", receipt=None)]
+        else:
+            assert raw["schemaVersion"] == self.version
+            rows = raw["requests"]
+        return RecoveryDocument(ProcessLifetime(raw["pid"], raw["identity"]), rows)
+
+
+HARNESS = r'''
+import Foundation
+
+func require(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) throws {
+    if try !condition() { fatalError("state parity mismatch at line \(line)") }
+}
+let root = URL(fileURLWithPath: CommandLine.arguments[1])
+func path(_ file: String) -> URL { root.appendingPathComponent(file) }
+let inputs = try BackendFiles.json(Data(contentsOf: path("inputs.json")))
+let parent = ProcessLifetime.identify(getppid())
+try require(parent?.identity == inputs["identity"] as? String)
+let executable = TrainerTargetExecutable.path(for: getpid())!
+try require(executable.hasSuffix("/StateProbe"))
+let manifest = ["processName": "Sample", "bundleIdentifier": "org.example.Fixture"]
+let app = path("Sample.app/Contents/MacOS/Sample").path
+var probes = [Int32(12): app, 13: path("Decoy.app/Contents/MacOS/Sample").path]
+var start = "token-a"
+let probe = try BackendTargetProbe(targetApplication: manifest,
+    candidates: { probes.keys.map { .init(pid: $0, command: "Sample") } },
+    path: { probes[$0] }, identify: { ProcessLifetime(pid: $0, identity: start) })
+try require(try probe.isRunning())
+let target = try probe.locate { try require($0.executable.url.lastPathComponent == "Sample") }!
+try require(target.lifetime.pid == 12)
+probes[14] = app
+do { _ = try probe.locate { _ in }; fatalError("accepted two targets") } catch BackendTargetError.ambiguous {}
+probes[14] = nil
+do { _ = try probe.locate { _ in start = "other" }; fatalError("PID reused while verifying") }
+catch BackendTargetError.replaced {}
+let legacy = ProcessLifetime(pid: 12, identity: "Mon Dec  7 19:01:00 2026")
+try require(!target.lifetime.replaces(legacy))
+try require(ProcessLifetime(pid: 12, identity: "ps-utc-v1:Mon Dec  7 19:01:00 2026")
+    .same(ProcessLifetime(pid: 12, identity: "ps-utc-v1:Mon Dec 7 19:01:00 2026")))
+
+let single = RuntimeRecoveryJournal(path: path("single.json"),
+    codec: JournalFormat.singleRequest(version: inputs["single"] as! Int))
+let multi = RuntimeRecoveryJournal(path: path("multi.json"),
+    codec: JournalFormat.receipts(version: inputs["multi"] as! Int))
+for journal in [single, multi] {
+    let original = try Data(contentsOf: journal.path)
+    let session = RuntimeTargetSession<Bool, Int>(journal: journal, desired: true)
+    let owner = try session.bind(target)
+    try session.observe(37, for: owner, verifiedReady: true)
+    try require(!session.ready && session.observed == 37 && session.pending)
+    try session.restoreIfReady(owner, method: "settings") { _, _ in fatalError("unknown replay") }
+    do { _ = try session.begin(owner, method: "oneshot"); fatalError("replayed") }
+    catch RecoveryFailure.unknown {}
+    session.detach()
+    try require(try Data(contentsOf: journal.path) == original)
+    try require(try journal.describe()?["method"] as? String == "old-mutation")
+    let replacement = try probe.locate { _ in }!
+    let next = try session.bind(replacement)
+    try require(!FileManager.default.fileExists(atPath: journal.path.path))
+    do { try session.observe(99, for: owner, verifiedReady: true); fatalError("stale observer") }
+    catch RecoveryFailure.lifetime {}
+    try session.observe(3, for: next, verifiedReady: false)
+    try session.restoreIfReady(next, method: "settings") { _, _ in fatalError("early restore") }
+    try session.observe(4, for: next, verifiedReady: true)
+    var count = 0
+    try session.restoreIfReady(next, method: "settings") { desired, request in
+        try require(desired && session.pending && session.observed == 4)
+        try require(try journal.current(request, lifetime: next.lifetime))
+        count += 1
+    }
+    try session.restoreIfReady(next, method: "settings") { _, _ in fatalError("double restore") }
+    try require(!session.pending && session.observed == 4 && count == 1)
+    let confirmed = try session.begin(next, method: "known", requestID: "known-id")
+    try journal.finish(confirmed, outcome: .confirmed, receipt: ["requestId": "known-id"])
+    try require(try journal.describe()?["outcome"] as? String == "confirmed")
+    try journal.retireConfirmed(next.lifetime)
+    let interrupted = try journal.begin(next.lifetime, method: "swift-mutation", requestID: "new-id")
+    try require(try journal.current(interrupted, lifetime: next.lifetime))
+    // Exit without finishing. The Python reader must preserve the unknown.
+}
+let settings = VersionedDocumentStore(path: path("settings.json"), versions: 1...2)
+let old = try settings.load()!
+try require(old.version == 1 && old.document["enabled"] as? Bool == true)
+try settings.save(["enabled": false])
+let before = try Data(contentsOf: settings.path)
+do {
+    try BackendFiles.write(Data("oops".utf8), to: settings.path) { throw BackendStorageError.fileChanged }
+    fatalError("unexpected publication")
+} catch BackendStorageError.fileChanged {}
+try require(try Data(contentsOf: settings.path) == before)
+let future = VersionedDocumentStore(path: path("future.json"), versions: 1...2)
+do { try future.save([:]); fatalError("overwrote future preferences") }
+catch BackendStorageError.unsupportedVersion(3) {}
+let broken = VersionedDocumentStore(path: path("broken.json"), versions: 1...2, quarantineCorrupt: true)
+try require(try broken.load() == nil)
+for invalid in ["true", "1.0", "-1", "null", #""1""#] {
+    let document = try BackendFiles.json(Data("{\"schemaVersion\":\(invalid)}".utf8))
+    do { _ = try BackendFiles.schemaVersion(document); fatalError("accepted invalid schema") }
+    catch BackendStorageError.malformed {}
+}
+let store = ProfileStore(root: path("profiles"), versions: 1...2, payloadKey: "settings",
+                         slugLength: 24, payloadVersion: ("stateVersion", 2)) { payload, _ in payload }
+let rows = try store.list()
+try require(rows.count == 4)
+try require(rows.contains { $0["newerPayloadVersion"] as? String == "3" })
+let legacyName = "Cafe\u{301}"
+let record = try store.load(legacyName)
+try require((record["settings"] as? [String: Int])?["value"] == 1)
+try require((record["shortcuts"] as! NSDictionary) == (inputs["shortcuts"] as! NSDictionary))
+_ = try store.save(legacyName, payload: ["value": 10], shortcuts: ["_layoutVersion": 1])
+_ = try store.save("Café", payload: ["value": 20])
+do { _ = try store.delete("future"); fatalError("deleted nested future profile") }
+catch BackendStorageError.unsupportedVersion(3) {}
+_ = try store.save("malformed", payload: ["value": 30], shortcuts: ["_layoutVersion": 2])
+print("swift_backend_state_ok")
+'''
+
+with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
+    root = Path(directory)
+    for bundle, identifier in (("Sample", "org.example.Fixture"), ("Decoy", "other")):
+        contents = root / (bundle + ".app") / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        (contents / "MacOS/Sample").touch()
+        (contents / "Info.plist").write_text(
+            f"<plist><dict><key>CFBundleIdentifier</key><string>{identifier}</string></dict></plist>"
+        )
+    single = FixtureCodec(True, 5)
+    multi = FixtureCodec(False, 3)
+    first = RuntimeRecoveryJournal(root / "single.json", single, RuntimeError)
+    second = RuntimeRecoveryJournal(root / "multi.json", multi, RuntimeError)
+    lifetime = ProcessLifetime(12, "token-a")
+    first.begin(lifetime, "old-mutation")
+    second.begin(lifetime, "old-mutation", "old-id")
+    shortcuts = {
+        "_layoutVersion": 9,
+        "toggle": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"},
+        "futureRow": {"future": 4},
+        "invalid": {"keyCode": True, "modifiers": 0, "keyLabel": "no"},
+    }
+    (root / "inputs.json").write_text(json.dumps({
+        "identity": process_identity(os.getpid(), 2),
+        "single": single.version, "multi": multi.version, "shortcuts": normalize_shortcut_map(shortcuts),
+    }))
+    def settings(version):
+        return VersionedDocumentStore(root / "settings.json", schema_version=version,
+                                      defaults=dict, normalize=lambda raw, _: raw)
+    settings(1).save({"enabled": True})
+    (root / "broken.json").write_bytes(b"{broken")
+    future = b'{"schemaVersion":3,"opaque":1}'
+    (root / "future.json").write_bytes(future)
+    store = ProfileStore(root / "profiles", schema_version=2, compatibility_floor=1, slug_length=24,
+                         payload_key="settings", payload_version_key="stateVersion", payload_schema_version=2,
+                         normalize_payload=lambda payload, _: payload, prepare_save_payload=lambda payload: payload)
+    for index, name in enumerate(("Café", "Cafe\u0301", "malformed", "future")):
+        store.save(name, {"value": index})
+        path = store.path(name)
+        raw = json.loads(path.read_bytes())
+        if index == 1:
+            raw.update(shortcuts=shortcuts, schemaVersion=1)
+        elif index == 2:
+            raw.update(shortcuts={**shortcuts, "_layoutVersion": True})
+        elif index == 3:
+            raw.update(stateVersion=3)
+        path.write_text(json.dumps(raw))
+    main = root / "main.swift"
+    main.write_text(HARNESS)
+    binary = root / "StateProbe"
+    subprocess.run([
+        "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+        *sorted((ROOT / "Sources/Backend/State").glob("*.swift")), main, "-o", binary,
+    ], check=True, timeout=90)
+    launch_fixture([str(binary), str(root)], journey="native.swift_backend_state",
+                   budgets={"native.swift_backend_state": 15.0}, check=True)
+    for journal in (first, second):
+        assert journal.describe()["outcome"] == "unknown"
+        assert journal.describe()["method"] == "swift-mutation"
+        assert journal.describe(ProcessLifetime(12, "other")) is not None
+        assert journal.describe(ProcessLifetime(12, "replacement")) is None
+    assert settings(2).load() == {"enabled": False, "schemaVersion": 2}
+    assert (root / "future.json").read_bytes() == future
+    assert len(list(root.glob("broken.json.corrupt-*"))) == 1
+    assert store.load("Café")["settings"] == {"value": 20}
+    assert store.load("Cafe\u0301")["settings"] == {"value": 10}
+    assert json.loads(store.path("Cafe\u0301").read_bytes())["shortcuts"] == shortcuts
+    assert json.loads(store.path("malformed").read_bytes())["shortcuts"] == {**shortcuts, "_layoutVersion": True}

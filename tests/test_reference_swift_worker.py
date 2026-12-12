@@ -180,6 +180,41 @@ let args = CommandLine.arguments
 let python = try exercise(args[1], args[2], python: true)
 let swift = try exercise(args[3], args[4], python: false)
 precondition(python == swift, "Reference replies diverged")
+// A Python-authored profile survives a Swift edit, then the old worker reads
+// that same file back without losing shortcut metadata or a Unicode name.
+let original = Context(args[1], args[2], python: true)
+let native = Context(args[3], args[4], python: false)
+let name = "测试档案"
+let chords: [String: Any] = ["_layoutVersion": 2, "toggleFeature": [
+    "keyCode": 18, "modifiers": 6144, "keyLabel": "1"
+]]
+try original.start()
+original.send("p1", "set_enabled", ["value": true])
+original.send("p2", "save_profile", ["name": name, "shortcuts": chords])
+wait { original.messages.count == 2 }
+precondition(original.messages.last?["ok"] as? Bool == true)
+original.stop()
+try native.start()
+native.send("s1", "load_profile", ["name": name])
+native.send("s2", "disable_all")
+native.send("s3", "save_profile", ["name": name])
+native.send("s4", "diagnostics")
+wait { native.messages.count == 4 }
+let loaded = native.messages[0]["result"] as! [String: Any]
+precondition(loaded["enabled"] as? Bool == true && loaded["shortcuts"] as? NSDictionary == chords as NSDictionary)
+precondition(native.messages[2]["ok"] as? Bool == true)
+let report = (native.messages[3]["result"] as! [String: Any])["diagnostics"] as! [String: Any]
+let checks = report["checks"] as! [[String: Any]]
+precondition(checks.last?["detailArguments"] as? [String] == ["1"])
+native.stop()
+try original.start()
+original.send("p3", "load_profile", ["name": name])
+original.send("p4", "delete_profile", ["name": name])
+wait { original.messages.count == 4 }
+let rollback = original.messages[2]["result"] as! [String: Any]
+precondition(rollback["enabled"] as? Bool == false && rollback["shortcuts"] as? NSDictionary == chords as NSDictionary)
+precondition(original.messages.last?["ok"] as? Bool == true)
+original.stop()
 print("reference_swift_worker_ok")
 ''')
 
