@@ -4,7 +4,7 @@ typealias SelectedWorkerAdapter = HadesWorker
 
 /// Diagnostic worker. Shipping sessions still use the Python adapter.
 final class HadesWorker: WorkerAdapter {
-    let saves: CoreSaveService
+    private let saves: WorkerSave<HadesSaveResources>
     private let catalog: HadesCatalog
     private let profiles: ProfileStore
     private let preferencesPath: URL
@@ -14,9 +14,10 @@ final class HadesWorker: WorkerAdapter {
     private var preferences = HadesPreferences.defaults
 
     init(dataDirectory: URL) throws {
-        saves = try CoreSaveService(dataDirectory: dataDirectory, provider: HadesSaveProvider())
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         catalog = try HadesCatalog(directory: module.appendingPathComponent("backend"))
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog.resources),
+                               provider: HadesSaveProvider())
         profiles = HadesPreferences.profiles(in: dataDirectory.appendingPathComponent("profiles"))
         preferencesPath = dataDirectory.appendingPathComponent("preferences.json")
         recovery = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
@@ -37,8 +38,8 @@ final class HadesWorker: WorkerAdapter {
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
-        if command.hasPrefix("core.save.") || command == "save_editor_inventory" {
-            return try saveReply(command, params: params)
+        if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+            return WorkerReply(try saves.hades(command, params: params))
         }
         switch SelectedWorkerCommand(rawValue: command) {
         case .catalog: return WorkerReply(try catalog.reply(params))
@@ -68,5 +69,5 @@ final class HadesWorker: WorkerAdapter {
         last.reply(preferences: preferences, recovery: describeRecovery(), error: true)
     }
 
-    func close() {}
+    func close() { saves.editor.close() }
 }

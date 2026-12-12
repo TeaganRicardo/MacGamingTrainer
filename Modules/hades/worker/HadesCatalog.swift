@@ -4,7 +4,7 @@ import Foundation
 struct HadesCatalog {
     typealias Row = [String: Any]
     private let entries: [Row]
-    private let resources: [Row]
+    let resources: [Row]
     private let common: Row
     private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
 

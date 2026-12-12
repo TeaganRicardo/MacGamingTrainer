@@ -15,7 +15,9 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
-from hades_save import build_save, sized
+from hades_save import Entries, RawNumber, build_save, environment, root_state, sized
+from games.hades.save_document import HadesSaveDocument, encode_lua
+from games.hades.save_workspace import HadesSaveWorkspace
 
 
 def check_save_worker(root, manifest, host, binary, fixture, suffix):
@@ -101,6 +103,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile99"))
     missing, = compare(request("absent_slot"))
     assert missing["result"]["defaultSource"] is None
+    check_resource_editor(home, saves, router.save_service, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)
     (backup_path / "files/main/activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
@@ -109,3 +112,108 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     assert corrupt["error"]["code"] == "snapshot_invalid", corrupt
     assert invalid["error"]["code"] == "save_editor_invalid", invalid
     print("Hades Swift Save: real Host backup, replay, inventory, hot restore and checkpoint verified")
+
+
+def check_resource_editor(home, saves, service, request, run):
+    source = {"rootId": "main", "relativePath": "Profile1.sav"}
+    target = {"rootId": "main", "relativePath": "Profile2.sav"}
+    state = root_state()
+    state["GameState"]["UnknownFutureField"] = Entries([
+        ("duplicate", 1), ("duplicate", 2), (1, b"\xff\x00"), (True, RawNumber("010000000000f07f")),
+    ])
+    original = build_save(state=state, extra=(b"\x80", False, None))
+    (saves / "Profile1.sav").write_bytes(original)
+    (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile1"))
+    archived, = run(request("archive", "core.save.backup"))
+    sid = archived["result"]["operation"]["id"]
+    (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
+    (saves / "Profile1.sav").write_bytes(build_save(91))
+    before = {file: file.read_bytes() for file in saves.iterdir()}
+    destination = saves / "Profile2.sav"
+
+    def edit(op, **params):
+        return request(op, "save_editor_" + op, workspaceId="$open", **params)
+
+    def stage(label, resource, value):
+        return dict(edit("stage", baselineGeneration="$open", entryId="resource:" + resource,
+                         operation="set", value={"luaType": "number", "value": value}), id=label)
+
+    def ieee(label, raw):
+        req = stage(label, "Gems", raw)
+        req["params"]["value"]["encoding"] = "ieee754"
+        return req
+
+    drafts = ["resource:GiftPoints", "resource:MetaPoints", "p:old:0/3", "resource:NoSuchBalance"]
+    apply = edit("apply", baselineGeneration="$open", draftEntryIds=drafts)
+    batch = [
+        request("open", "save_editor_open", snapshotId=sid, target=target),
+        edit("query", language="zh-CN", domain="resources"),
+        edit("detail", entryId="resource:GiftPoints"),
+        stage("absent-zero", "Gems", 0), stage("same", "MetaPoints", 12),
+        stage("darkness", "MetaPoints", 33), stage("keys", "LockKeys", 9007199254740991),
+        ieee("malformed", "not-hex"), ieee("nonfinite", "000000000000f07f"),
+        ieee("create", "0000000000000080"), stage("negative", "MetaPoints", -1), stage("boolean", "MetaPoints", True),
+        stage("fraction", "MetaPoints", 1.5), stage("overflow", "MetaPoints", 9007199254740992),
+        stage("unknown", "UnknownFutureField", 10), edit("review", language="zh-CN"),
+        apply, apply, stage("stale", "MetaPoints", 88), edit("close"), dict(edit("review"), id="closed"),
+    ]
+    replies = run(*batch)
+    assert replies[-5] == replies[-4]  # same Apply ID, one write and one checkpoint
+    by_id = {r["id"]: r for r in replies}
+    for name in ("malformed", "nonfinite", "negative", "boolean", "fraction", "overflow", "unknown", "stale", "closed"):
+        assert not by_id[name]["ok"], by_id[name]
+    assert by_id["stale"]["error"]["code"] == "stale_baseline"
+    results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
+    opened = results["open"]
+    assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
+    assert opened["domains"] == ["resources"] and opened["target"] == target
+    baseline = opened["baselineGeneration"]
+    assert results["absent-zero"]["count"] == results["same"]["count"] == 0
+
+    # A different disposable root runs the original workspace. Never mix
+    # writers or use the Python editor to repair Swift output.
+    py_saves, py_service = environment(home / "oracle", running=True)
+    (py_saves / "Profile1.sav").write_bytes(original)
+    ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
+    def projected(rows):
+        return [dict(row, baselineGeneration=baseline) for row in rows if row["id"].startswith("resource:")]
+    assert results["query"]["rows"] == projected(ws.query(domain="resources", language="zh-CN")["rows"])
+    assert results["detail"]["row"] == dict(ws.detail("resource:GiftPoints")["row"], baselineGeneration=baseline)
+    for name in ("darkness", "keys", "create"):
+        params = next(req["params"] for req in batch if req["id"] == name)
+        review = ws.stage(params["entryId"], "set", params["value"], baseline_generation=ws.baseline_generation)
+        assert results[name] == dict(review, baselineGeneration=baseline), (results[name], review)
+    assert results["review"] == dict(ws.review("zh-CN"), baselineGeneration=baseline)
+    receipt = ws.apply(baseline_generation=ws.baseline_generation, draft_entry_ids=drafts)
+    assert receipt["verified"]
+    applied = results["apply"]
+    assert applied["continuousDraftEntryIds"] == receipt["continuousDraftEntryIds"] == ["resource:GiftPoints"]
+    assert applied["applied"] and applied["hot"] and applied["verified"] and applied["changeCount"] == 3
+    assert applied["baselineGeneration"] != baseline and opened["sourceSHA256"] == applied["sourceSHA256"]
+    previous = service.store.load_verified_snapshot(applied["previousSnapshotId"])
+    assert (previous["root"] / "files/main/Profile2.sav").read_bytes() == before[destination]
+    assert all(file.read_bytes() == raw for file, raw in before.items() if file != destination)
+    native = HadesSaveDocument.load(destination)
+    expected = HadesSaveDocument.load(py_saves / "Profile2.sav")
+    assert native.header == expected.header == HadesSaveDocument.from_bytes(original).header
+    assert encode_lua(native.lua_values) == encode_lua(expected.lua_values)
+    # Ambiguous physical owners must never select a convenient first occurrence.
+    ambiguous = root_state()
+    ambiguous["GameState"]["Resources"] = Entries([
+        ("MetaPoints", 9), ("MetaPoints", 11), ("LockKeys", False), ("GiftPoints", 8),
+    ])
+    for custom in (ambiguous, {"GameState": {"Resources": 9}}, {}):
+        raw = build_save(state=custom)
+        (saves / "Profile1.sav").write_bytes(raw)
+        (py_saves / "Profile1.sav").write_bytes(raw)
+        opened, page, preview = run(
+            request("open", "save_editor_open", source=source), edit("query", domain="resources"),
+            stage("preview", "MetaPoints", 17),
+        )
+        baseline = opened["result"]["baselineGeneration"]
+        ws = HadesSaveWorkspace.open(py_service, source=source)
+        assert opened["result"]["target"] is None
+        assert page["result"]["rows"] == projected(ws.query(domain="resources")["rows"])
+        assert preview["ok"] == (custom == {})
+        assert (saves / "Profile1.sav").read_bytes() == raw
+    print("Hades Swift Save: verified typed resource drafts, Python byte parity and hot Apply")
