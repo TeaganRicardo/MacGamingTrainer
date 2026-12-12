@@ -14,7 +14,7 @@ from pathlib import Path
 
 from crashlink import Bytecode
 from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
-from air_jump import patch_air_jump
+from air_jump import observe_extra_jumps, patch_air_jump
 from ammunition_observation import observe_ammunition
 from ammo_consume import install_ammo_guards
 from blueprint_drop import install_blueprint_drop
@@ -81,6 +81,8 @@ class LiveUpdate:
         self.health_lock = self.new_global(7)
         self.no_malaise = self.new_global(7)
         self.unlimited_jumps = self.new_global(7)
+        self.jump_limit = self.new_global(3)
+        self.jump_run = self.new_global(3)
         self.free_movement = self.new_global(7)
         self.ignore_door_conditions = self.new_global(7)
         self.multiplier_slots = {name: self.new_global(3) for name in PREFERENCE_MULTIPLIERS}
@@ -1328,6 +1330,12 @@ class LiveUpdate:
             self.call(1991, hero, value, self.constant(0))  # setLifeAndRally
         elif name == "curseCounter":
             self.change_curse(hero, value)
+        elif name == "extraJumps":
+            # Zero-valued global means native. A finite cap of zero is valid.
+            encoded = self.register(3)
+            self.emit("Add", dst=encoded, a=value, b=self.constant(1))
+            self.emit("SetGlobal", **{"global": self.jump_limit, "src": encoded})
+            self.emit("SetGlobal", **{"global": self.jump_run, "src": self.get(data, "curRunId")})
         elif name == "heroInfection":
             disabled = self.emit("JFalse", cond=has_infection, offset=0)
             self.call(1944, hero, self.decimal(value), self.none(1944, 2))  # Hero.setInfection
@@ -1372,6 +1380,7 @@ class LiveUpdate:
         for slot in self.drop_chances.values():
             self.emit("SetGlobal", **{"global": slot, "src": stock})
         self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": stock})
+        self.emit("SetGlobal", **{"global": self.jump_limit, "src": stock})
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
@@ -1564,6 +1573,8 @@ class LiveUpdate:
                 self.jump_to(disabled, len(self.instructions))
             elif field.name in SCROLL_ITEMS:
                 observed = self.as_string(self.base_tier(inventory, self.literal(SCROLL_ITEMS[field.name])))
+            elif field.name == "extraJumps":
+                observed = self.as_string(observe_extra_jumps(self, game, inventory, run))
             elif field.name == "scrollFragments":
                 # Hero.applyItemPickEffect counts QuarterUp inventory items to open the native scroll picker.
                 observed = self.as_string(self.call(448, inventory, self.literal("QuarterUp")))
@@ -1623,7 +1634,9 @@ def recipe(source: bytes) -> list[list]:
     update = LiveUpdate(code)
     update.install()
     update.install_flask_charge_guard()
-    function_indices.append(patch_air_jump(code, update.unlimited_jumps, update.encode))
+    function_indices.append(patch_air_jump(
+        code, update.unlimited_jumps, update.jump_limit, update.jump_run, update.encode,
+    ))
     function_indices.append(install_enemy_cell_drops(code, update.encode, update.enemy_cell_bonus))
     function_indices.extend(install_door_conditions(code, update.encode, update.ignore_door_conditions))
     function_indices.extend(install_free_movement(

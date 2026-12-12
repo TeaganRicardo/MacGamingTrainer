@@ -344,6 +344,7 @@ extension DeadCellsModel {
         case "cells": return liveValueUnavailableReason("cells")
         case "gold": return liveValueUnavailableReason("money")
         case "flasks": return liveValueUnavailableReason("healings")
+        case "extraJumps": return liveValueUnavailableReason("extraJumps")
         case "brutality": return liveValue("brutalityTier") == nil ? liveValueUnavailableReason : nil
         case "tactics": return liveValue("tacticTier") == nil ? liveValueUnavailableReason : nil
         case "survival": return liveValue("survivalTier") == nil ? liveValueUnavailableReason : nil

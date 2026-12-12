@@ -289,6 +289,7 @@
     "deadcells.field.freeMovement": "Free Movement",
     "deadcells.field.ignoreDoorConditions": "Ignore Door Conditions",
     "deadcells.field.areaKills": "Enemies Defeated in This Area",
+    "deadcells.field.extraJumps": "Extra Jumps",
     "deadcells.field.gameTimeS": "Run time in seconds",
     "deadcells.field.stopGameTime": "Freeze Run Timer",
     "deadcells.field.assistEnabled": "Enable Assist Mode",

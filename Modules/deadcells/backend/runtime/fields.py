@@ -114,6 +114,7 @@ FIELDS = (
     integer('resources', 'cellsMultiplier', CELL_DROP_MULTIPLIER_MAX, 1),
     *(integer('world', name, 100, -1) for name in LOOT_CHANCES),
     RuntimeField('world', 'ignoreDoorConditions', 'boolean'),
+    integer('world', 'extraJumps', 99),
 )
 
 _EFFECT_OPERATIONS = {
@@ -137,6 +138,7 @@ _EFFECT_OPERATIONS = {
     'extraFoodDropChance': 157,
     'extraGemDropChance': 158,
     'ignoreDoorConditions': 159,
+    'extraJumps': 169,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)

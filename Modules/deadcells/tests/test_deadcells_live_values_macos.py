@@ -119,6 +119,7 @@ func blueprintField(in view: NSView) -> NSTextField? {
 let primaryAmmo = localization.string("deadcells.metric.ammo.primary")
 let secondaryAmmo = localization.string("deadcells.metric.ammo.secondary")
 let fragmentsLabel = localization.string("deadcells.field.scrollFragments")
+let extraJumpsLabel = localization.string("deadcells.field.extraJumps")
 let bossCellsLabel = localization.string("deadcells.field.activeBossCells")
 
 func fields(_ view: NSView) -> [NSTextField] {
@@ -226,10 +227,19 @@ for (name, percent) in [("equipmentDropChance", 80), ("extraFoodDropChance", 25)
     finish()
     wait("Unacknowledged loot request for " + name) { !model.busy && model.dropChance(name) == percent }
 }
-let writeCountAfterDrops = writes().count
-check(writeCountAfterDrops == 5, "Expected a single request per loot field")
+check(writes().count == 5, "Expected a single request per loot field")
 window.contentView = host
 model.numericControlsExpanded = true
+wait("Extra Jumps did not show the editable cap") {
+    field(extraJumpsLabel)?.stringValue == "2" && field(extraJumpsLabel)?.isEditable == true
+}
+type("5", into: field(extraJumpsLabel)!)
+finish()
+wait("Extra Jumps failed to commit the configured cap") {
+    model.liveValue("extraJumps") == 5 && !model.busy && field(extraJumpsLabel)?.stringValue == "5"
+}
+let writeCountAfterJumps = writes().count
+check(writeCountAfterJumps == 6, "Expected one Extra Jumps write")
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
 
 let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
@@ -266,7 +276,7 @@ checkMutations(true)
 (field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
 finish()
 wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
-check(writes().count == writeCountAfterDrops, "cancelling Gold wrote to the worker")
+check(writes().count == writeCountAfterJumps, "cancelling Gold wrote to the worker")
 
 let oldProfile = model.editGeneration
 let composing = focus(field(goldLabel)!)
@@ -279,7 +289,7 @@ wait("profile replacement kept the previous Gold editor") {
         && field(goldLabel)?.stringValue == "25"
 }
 checkMutations(true)
-check(writes().count == writeCountAfterDrops, "profile replacement committed marked input")
+check(writes().count == writeCountAfterJumps, "profile replacement committed marked input")
 
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
@@ -291,7 +301,7 @@ wait("a new run inherited the old Gold draft") {
         && field(primaryAmmo)?.stringValue == "2 / 6" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
-check(writes().count == writeCountAfterDrops, "changing runs dispatched the abandoned Gold draft")
+check(writes().count == writeCountAfterJumps, "changing runs dispatched the abandoned Gold draft")
 
 func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
@@ -558,7 +568,7 @@ def main() -> None:
                 "ammunition": {"weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4}}
                 if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6}},
                 "rows": [{"id": field, "value": value} for field, value in (rows | {
-                    "money": money, "scrollFragments": 3 if run_id == 12 else 0,
+                    "money": money, "extraJumps": 2, "scrollFragments": 3 if run_id == 12 else 0,
                     "activeBossCells": 2 if run_id == 12 else 0,
                 }).items()],
             }

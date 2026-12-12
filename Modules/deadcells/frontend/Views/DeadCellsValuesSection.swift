@@ -5,14 +5,14 @@ import TrainerCore
 struct DeadCellsValuesSection: View {
     private enum LiveField: String, CaseIterable {
         case life, maxLife, cells, money, healings, brutalityTier, tacticTier, survivalTier
-        case curseCounter, heroInfection, gameTimeS, areaKills, scrollFragments, activeBossCells
+        case curseCounter, heroInfection, gameTimeS, areaKills, scrollFragments, activeBossCells, extraJumps
 
         var bounds: ClosedRange<Double>? {
             switch self {
             case .life: 1 ... 99_999_999
             case .cells, .curseCounter: 0 ... 99_999
             case .money: 0 ... 99_999_999
-            case .healings: 0 ... 99
+            case .healings, .extraJumps: 0 ... 99
             case .brutalityTier, .tacticTier, .survivalTier: nil
             case .heroInfection: 0 ... 500
             case .maxLife, .gameTimeS, .areaKills, .scrollFragments, .activeBossCells: nil
@@ -112,6 +112,7 @@ struct DeadCellsValuesSection: View {
         counterCard(workbench.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
         counterCard(workbench.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
         counterCard(workbench.activeBossCells, field: .activeBossCells, tint: theme.metricTint(.stability))
+        counterCard(workbench.extraJumps, field: .extraJumps, tint: theme.metricTint(.mobility))
         liveMultiplierCard(DeadCellsCheats.damageMultiplier, field: .damageMultiplier, tint: theme.metricTint(.impact))
         enemyCellDropsCard
         liveMultiplierCard(DeadCellsCheats.movementSpeed, field: .movementSpeed, tint: theme.metricTint(.mobility))

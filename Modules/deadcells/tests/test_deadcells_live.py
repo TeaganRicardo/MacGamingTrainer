@@ -180,6 +180,8 @@ class GameFixture:
                         if not self.confirm_preferences:
                             self.preferences["movementSpeed"] = "1.0"
                         outcome = "ok"
+                    if operation == EDITABLE["extraJumps"][0]:
+                        self.run_counters["extraJumps"] = value
                     if operation == EDITABLE["cellsMultiplier"][0]:
                         self.preferences["cellsMultiplier"] = str(value)
                     for field in DROP_CHANCES:
@@ -1418,6 +1420,12 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(game.operations[-1], (154, 75))
             observed = {row["id"]: row["value"] for row in damage["rows"]}
             self.assertEqual((observed["movementSpeed"], observed["damageMultiplier"]), (2.25, 0.75))
+            for cap in (0, 5, 99):
+                self.assertEqual(live._observed_value(session.change("extraJumps", cap), "extraJumps"), cap)
+                self.assertEqual(game.operations[-1], (169, cap))
+            for invalid in (-1, 100, 1.5, True):
+                with self.assertRaises(ValueError):
+                    session.change("extraJumps", invalid)
             for invalid in (0, 21, 1.5, True):
                 with self.assertRaises(ValueError):
                     session.change("cellsMultiplier", invalid)

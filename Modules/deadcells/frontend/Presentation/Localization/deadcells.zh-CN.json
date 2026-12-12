@@ -289,6 +289,7 @@
     "deadcells.field.freeMovement": "自由移动",
     "deadcells.field.ignoreDoorConditions": "无视开门条件",
     "deadcells.field.areaKills": "本区域击杀敌人数",
+    "deadcells.field.extraJumps": "额外跳跃次数",
     "deadcells.field.gameTimeS": "本局用时（秒）",
     "deadcells.field.stopGameTime": "冻结本局计时",
     "deadcells.field.assistEnabled": "开启辅助模式",
