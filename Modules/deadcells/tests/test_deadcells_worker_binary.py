@@ -1,4 +1,4 @@
-"""Swift binary slot codec against generated Python fixtures. No real game data or Save service."""
+"""Swift slot and settings codecs against generated Python fixtures. No real game data or Save service."""
 
 import hashlib
 import json
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 from games.deadcells.editor.binary import SlotCodec, hxbit  # noqa: E402
-from games.deadcells.editor.settings import SettingsFormatError  # noqa: E402
+from games.deadcells.editor.settings import SettingsCodec, SettingsFormatError  # noqa: E402
 from games.deadcells.editor.binary.save_container import SaveContainer, SaveFormatError  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
@@ -52,7 +52,26 @@ for (i, edits) in changes.enumerated() {
         reports.append(["error": error.description])
     }
 }
-FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: [observations, reports]))
+let fieldData = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[4]))
+let fields = try JSONDecoder().decode(DeadCellsSettings.Fields.self, from: fieldData)
+let requests = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("changes"))) as! [[Any]]
+var settings = [[String: Any]]()
+for (i, request) in requests.enumerated() {
+    let original = try Data(contentsOf: directory.appendingPathComponent("settings-\(i)"))
+    do {
+        let family: DeadCellsSettings.Family = request[0] as! Bool ? .options : .custom
+        let document = try DeadCellsSettings(original, family: family, fields: fields)
+        precondition(document.bytes == original)
+        let edits = request[1] as! [[Any]]
+        let result = try document.applying(edits.map { ($0[0] as! String, $0[1] as! NSNumber) })
+        let entries: [[Any]] = result.entries.map { [$0.id, $0.path, $0.field.kind.rawValue, $0.value] }
+        try result.bytes.write(to: directory.appendingPathComponent("result-\(i)"))
+        settings.append(["entries": entries])
+    } catch let error as DeadCellsSaveError {
+        settings.append(["error": error.description])
+    }
+}
+FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: [observations, reports, settings]))
 '''
 
 
@@ -143,6 +162,41 @@ inputs = [
     signed(1, b"xyz"), signed(1, zlib.compress(b"")), signed(1, zlib.compress(header)),
     signed(1, zlib.compress(header + b"abcd")), signed(1, zlib.compress(struct.pack("<I", 2**32 - 1))),
 ]
+options, custom = "dc_options.json", "customGameData_3_customPreset_12.json"
+editor = ROOT / "Modules/deadcells/backend/editor"
+fields = editor / "settings_fields.json"
+specs = json.loads(fields.read_bytes())
+assist = {row["name"]: False if row["kind"] == "boolean" else row["minimum"] for row in specs["assist"]}
+presets = {row["name"]: False if row["kind"] == "boolean" else row["minimum"] for row in specs["custom"]}
+option_data = json.dumps({
+    "assistMode": assist, "savedAssistMode": dict(reversed(list(assist.items()))),
+    "showModsUI": False, "startingMoney": 123,
+}).encode()
+custom_data = json.dumps({"showModsUI": True, **presets}).encode()
+opaque = rb'{"unknown":[{},1.2300,-0.0,9007199254740993,"\u4e2d,:\""], "showModsUI" : false}'
+changes = [
+    (options, option_data, {}), (custom, custom_data, {}),
+    (options, opaque, {"options.showModsUI": True}),
+    (options, option_data, {"assist.revealMap": True, "assistCurrent.enemyHealth": 0.75}),
+    (options, option_data, {"assist.gameContinue": 1.0}), (options, option_data, {"assist.enemyHealth": False}),
+    (options, option_data, {"assist.enemyHealth": 0.19}), (options, option_data, {"assist.gameContinue": 7}),
+    (custom, custom_data, {"custom.fixedSeed": 2**31}), (custom, custom_data, {"custom.fixedSeed": True}),
+    (custom, custom_data, {"custom.randomHead": 1}), (custom, custom_data, {"options.showModsUI": False}),
+    (options, b'{"assistMode": null, "enabled": true}', {}),
+    (options, b'{"savedAssistMode":{"enabled":1},"showModsUI":0}', {}),
+    (options, b'{"showModsUI":true,"extra": [{"a":1,"\\u0061":2}]}', {}),
+    *((options, malformed, {}) for malformed in (
+        b'[]', b'{', b'{"showModsUI":true,}', b'{"showModsUI":true,"other": [1, ]}',
+        b'{"showModsUI":true,"x":1e999}', b'{"showModsUI":true,"x":NaN}', b'{"showModsUI":true,"x":-Infinity}',
+        b'{"showModsUI":true,"x":01}', b'{"showModsUI":false,"showModsUI":true}',
+    )),
+]
+for domain, name in (("assist", "assist"), ("assistCurrent", "assist"), ("options", "options"), ("custom", "custom")):
+    path, raw = (custom, custom_data) if name == "custom" else (options, option_data)
+    for row in specs[name]:
+        value = True if row["kind"] == "boolean" else row["maximum"]
+        changes.append((path, raw, {domain + "." + row["name"]: value}))
+
 with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
     directory = Path(temporary)
     for i, payload in enumerate(inputs):
@@ -150,16 +204,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
     for i, (payload, _) in enumerate(cases):
         (directory / f"slot-{i}").write_bytes(payload)
     (directory / "edits").write_text(json.dumps([list(edits.items()) for _, edits in cases]))
+    for i, (_, raw, _) in enumerate(changes):
+        (directory / f"settings-{i}").write_bytes(raw)
+    (directory / "changes").write_text(json.dumps([[path == options, list(edits.items())] for path, _, edits in changes]))
     harness, binary = directory / "main.swift", directory / "codec"
     harness.write_text(HARNESS)
     compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
-        *(ROOT / f"Modules/deadcells/worker/Save/DeadCells{name}.swift" for name in ("SaveContainer", "HXS", "Slot")),
+        *(ROOT / f"Modules/deadcells/worker/Save/DeadCells{name}.swift" for name in ("SaveContainer", "HXS", "Slot", "Settings")),
+        ROOT / "Modules/deadcells/worker/DeadCellsJSON.swift",
         harness,
     ])
     layouts = ROOT / "Modules/deadcells/backend/editor/binary/enum_layouts.json"
-    response = launch_fixture([binary, directory, str(len(inputs)), layouts], journey="deadcells_swift_slot",
+    response = launch_fixture([binary, directory, str(len(inputs)), layouts, fields], journey="deadcells_swift_slot",
                               provisional=True, capture_output=True, check=True)
-    observed, reports = json.loads(response.stdout)
+    observed, reports, settings = json.loads(response.stdout)
     assert len(observed) == len(inputs)
     for i, payload in enumerate(inputs):
         try:
@@ -191,4 +249,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
         # Includes both checkpoint copies, opaque scene suffix and unknown chunks.
         assert SaveContainer.decode(output).chunks == candidate.container.chunks, i
     assert accepted == 12
-    print(f"Dead Cells: {len(inputs)} container and {len(cases)} HXS slot comparisons match Python")
+    assert len(settings) == len(changes)
+    for i, (path, payload, edits) in enumerate(changes):
+        try:
+            candidate = SettingsCodec(path).decode(payload).stage(edits)
+        except SettingsFormatError as error:
+            assert settings[i] == {"error": str(error)}, (i, error, settings[i])
+            assert not (directory / f"result-{i}").exists()
+            continue
+        entries = [[key, list(entry.path), entry.field.kind, entry.value] for key, entry in candidate.entries.items()]
+        assert settings[i] == {"entries": entries}, (i, settings[i], entries)
+        output = (directory / f"result-{i}").read_bytes()
+        assert json.loads(output) == json.loads(candidate.raw), i
+        if payload == opaque:
+            assert output == opaque.replace(b"false", b"true")
+    print(f"Dead Cells: {len(inputs)} container, {len(cases)} HXS slot and {len(changes)} settings comparisons match Python")
