@@ -35,7 +35,7 @@ def _spec(
 
 
 _COMMAND_SPECS = (
-    _spec('status'),
+    _spec('status', trusted=False),
     _spec('connect'),
     _spec('disconnect'),
     _spec('set_enabled', offline=True),
