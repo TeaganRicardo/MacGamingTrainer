@@ -124,7 +124,21 @@ for cheat in DeadCellsCheats.catalog.definitions where cheat.kind != .oneShot {
         fail("\(cheat.id) is not available in search")
     }
 }
+// Queue offline edits in a single turn, before any worker reply can be applied.
 model.setInfiniteHealth(true)
+model.setInfiniteHealth(false)
+model.setInfiniteHealth(true)
+model.setLocalMultiplier(.movementSpeed, 1.25)
+model.setLocalMultiplier(.movementSpeed, 1.5)
+model.setCellsMultiplier(4)
+let queuedHealth = TrainerFeaturePresentation(
+    enabled: true, supported: true, connected: false, active: false, dormant: false,
+    activationPending: true, canActivate: false, canEditDesired: true, unavailableReason: nil
+)
+guard !model.infiniteHealth, model.featurePresentation(DeadCellsCheats.infiniteHealth) == queuedHealth,
+      model.localMultiplier(.movementSpeed) == 1.5, model.cellsMultiplier == 4 else {
+    fail("queued edits were lost or prematurely acknowledged")
+}
 wait("Infinite Health was not acknowledged") { model.infiniteHealth && !model.busy }
 // Desired is not observed: the toggle shows the player's choice, never an active cheat.
 let health = model.featurePresentation(DeadCellsCheats.infiniteHealth)
@@ -133,6 +147,9 @@ let desiredOnly = TrainerFeaturePresentation(
     activationPending: false, canActivate: false, canEditDesired: true, unavailableReason: nil
 )
 if health != desiredOnly { fail("Infinite Health presentation is \(health)") }
+guard model.localMultiplier(.movementSpeed) == 1.5, model.cellsMultiplier == 4 else {
+    fail("settlement crossed settings")
+}
 
 model.toggleLiveFeature("infiniteGold")
 wait("Infinite Gold prelaunch choice was not acknowledged") { model.liveTogglePresentation("infiniteGold") == desiredOnly && !model.busy }
