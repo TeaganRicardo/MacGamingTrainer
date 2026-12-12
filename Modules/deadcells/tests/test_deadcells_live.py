@@ -44,6 +44,7 @@ class GameFixture:
         self.operations = []
         self.preferences = {}
         self.confirm_preferences = True
+        self.drop_preferences_receipt = False
         self.packed_multipliers = None
         self.malaise = "-"
         self.immune_malaise = False
@@ -178,6 +179,8 @@ class GameFixture:
                         loot, = struct.unpack("<i", payload)
                         for slot, field in enumerate(LOOT_CHANCES):
                             self.preferences[field] = str(((loot >> (7 * slot)) & 127) - 1)
+                        if self.drop_preferences_receipt:
+                            return None
                         if not self.confirm_preferences:
                             self.preferences["movementSpeed"] = "1.0"
                         outcome = "ok"
@@ -1308,8 +1311,8 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertIsNone(session.run_id)
 
     def test_recovered_settings_wait_for_owned_ready_state_and_verify_once(self):
-        for confirm in (True, False):
-            with self.subTest(confirm=confirm), tempfile.TemporaryDirectory() as directory:
+        for outcome in ("success", "mismatch", "lost"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
                 context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=path)
                 adapter = DeadCellsAdapter(context)
@@ -1319,7 +1322,8 @@ class DeadCellsLiveTests(unittest.TestCase):
                 session = adapter.live
                 session.directory = path
                 game = GameFixture(path)
-                game.confirm_preferences = confirm
+                game.confirm_preferences = outcome != "mismatch"
+                game.drop_preferences_receipt = outcome == "lost"
                 session.process = game
                 with patch.object(session, "launch", return_value=session._waiting()), patch(
                     "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
@@ -1328,19 +1332,40 @@ class DeadCellsLiveTests(unittest.TestCase):
                 self.assertEqual(game.operations, [])
                 with self.assertRaises(AdapterError):
                     adapter.dispatch("restore_desired", DESIRED_DEFAULTS, None)
-                adapter.dispatch("live_state", {"readOnly": True}, None)
-                self.assertEqual(game.operations, [(0, 0)])
-                if confirm:
-                    state = adapter.dispatch("live_state", {}, None)["live"]
+                owner = {"pid": game.pid, "runId": game.run_id}
+                with self.assertRaises(AdapterError):
+                    adapter.dispatch("live_apply_preferences", owner, None)  # No ready observation yet.
+                read = adapter.dispatch("live_state", {"readOnly": True}, None)
+                self.assertNotIn("preferencesPending", read["live"])
+                for _ in range(2):
+                    ready = adapter.dispatch("live_state", {}, None)
+                    self.assertTrue(ready["live"]["preferencesPending"])
+                    self.assertEqual(ready.target, {"kind": "process", "pid": game.pid})
+                for wrong in ({"pid": 4321}, {"runId": 13}):
+                    with self.assertRaises(AdapterError) as stale:
+                        adapter.dispatch("live_apply_preferences", {**owner, **wrong}, None)
+                    self.assertEqual(stale.exception.code, "stale_run")
+                self.assertEqual(game.operations, [(0, 0)] * 3)
+                if outcome == "success":
+                    state = adapter.dispatch("live_apply_preferences", owner, None)["live"]
                     self.assertIs(live._observed_value(state, "lifeLock"), True)
                     self.assertEqual(live._observed_value(state, "movementSpeed"), 1.75)
+                    self.assertFalse(adapter.preferences_pending)
                 else:
-                    with self.assertRaises(AdapterError) as mismatch:
-                        adapter.dispatch("live_state", {}, None)
-                    self.assertEqual(mismatch.exception.code, "outcome_unknown")
+                    with patch.object(live, "REPLY_SECONDS", 0.05), self.assertRaises(AdapterError) as unknown:
+                        adapter.dispatch("live_apply_preferences", owner, None)
+                    self.assertEqual(unknown.exception.code, "outcome_unknown")
                     self.assertTrue(session.uncertain)
-                adapter.dispatch("live_state", {}, None)
-                self.assertEqual([op for op, _ in game.operations], [0, 0, APPLY_PREFERENCES, 0])
+                # A late read can show the write took effect without clearing the latch.
+                for _ in range(2):
+                    observed = adapter.dispatch("live_state", {}, None)["live"]
+                    self.assertNotIn("preferencesPending", observed)
+                    self.assertEqual(live._observed_value(observed, "movementSpeed"),
+                                     1 if outcome == "mismatch" else 1.75)
+                with self.assertRaises(AdapterError):
+                    adapter.dispatch("live_apply_preferences", owner, None)
+                self.assertEqual(session.uncertain, outcome != "success")
+                self.assertEqual([op for op, _ in game.operations], [0, 0, 0, APPLY_PREFERENCES, 0, 0])
 
     def test_prelaunch_preferences_replay_in_one_request_and_leave_action_values_alone(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1365,7 +1390,9 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter.dispatch("set_desired", {"feature": "cellsMultiplier", "value": 20}, None)
             self.assertEqual(game.operations, [])
             selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement"}
-            state = adapter._dispatch_live("live_state", {})["live"]
+            ready = adapter._dispatch_live("live_state", {})["live"]
+            self.assertTrue(ready["preferencesPending"])
+            state = adapter._dispatch_live("live_apply_preferences", {"pid": ready["pid"], "runId": ready["runId"]})["live"]
             observed = {row["id"]: row["value"] for row in state["rows"]}
             self.assertEqual({name for name in PREFERENCE_FLAGS if observed[name]}, selected)
             self.assertEqual(observed["gameSpeed"], 0.25)

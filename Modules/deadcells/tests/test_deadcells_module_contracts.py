@@ -50,9 +50,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
 check_command_budget_audit("deadcells")
+# A readiness poll cannot write; restoring is a trusted command even before connection.
+commands = {command["name"]: command for command in command_metadata()}
+assert not commands["status"]["requiresTrustedTarget"]
+assert not commands["live_state"]["requiresTrustedTarget"]
+assert commands["live_apply_preferences"]["requiresTrustedTarget"]
+assert not commands["live_apply_preferences"]["supportsOfflineIntent"]
 # The generic editor budgets opening and releasing a workspace separately.
-for command in command_metadata():
-    name = command["name"]
+for name, command in commands.items():
     if name.startswith("save_editor_"):
         assert command["timeoutSeconds"] == {"save_editor_open": 35, "save_editor_close": 10}.get(name, 30), name
 

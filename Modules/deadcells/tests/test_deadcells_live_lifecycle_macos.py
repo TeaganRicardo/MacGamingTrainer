@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from unittest.mock import patch
 
 root = Path(os.environ["MGT_DEADCELLS_FIXTURE_REPO"])
 sys.path.insert(0, str(root / "Backend"))
@@ -33,6 +34,8 @@ from core.reply_target import ScopedReply
 from games.deadcells.adapter import DeadCellsAdapter
 from games.deadcells.runtime.fields import FIELDS
 from games.deadcells.runtime.session import _observation
+sys.path.insert(0, str(root / "Modules/deadcells/tests"))
+from test_deadcells_live import GameFixture
 
 home = Path.home()
 pid = 1234
@@ -46,6 +49,7 @@ cleared = {
     "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
+native_fixture = mode.startswith("restore-")
 scroll_count = 0
 collector_purchased = False
 
@@ -74,6 +78,23 @@ def ready(adapter, *, affix_options=False):
 
 class LifecycleFixture(DeadCellsAdapter):
     def dispatch(self, command, params, request_id):
+        if native_fixture:
+            # Replace only launch and the game process. The real adapter,
+            # mailbox and readback verification run through the Host.
+            if command == "live_launch":
+                game_dir = home / "native-mailbox"
+                game_dir.mkdir()
+                game = GameFixture(game_dir)
+                game.preferences["gameSpeed"] = "1"
+                game.confirm_preferences = mode != "restore-mismatch"
+                self.live.process = game
+                self.live.directory = game_dir
+                (home / "native.pid").write_text(str(game.pid), encoding="ascii")
+                with patch.object(self.live, "launch", return_value=self.live._waiting()), patch(
+                    "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
+                ):
+                    return super().dispatch(command, params, request_id)
+            return super().dispatch(command, params, request_id)
         if command == "live_launch":
             (home / "native.pid").write_text(str(pid), encoding="ascii")
             return ScopedReply(
@@ -143,7 +164,17 @@ for line in sys.stdin:
         with (home / "live-requests.log").open("a", encoding="ascii") as trace:
             suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
             trace.write(request["command"] + suffix + "\n")
-    print(router.handle_encoded(request), flush=True)
+    encoded = router.handle_encoded(request)
+    if native_fixture and request["command"].startswith("live_") and adapter.live.process is not None:
+        (home / "native-operations.json").write_text(json.dumps(adapter.live.process.operations), encoding="ascii")
+        if (mode, request["command"]) in {
+            ("restore-read-lost", "live_state"), ("restore-lost", "live_apply_preferences"),
+        }:
+            # Keep evidence that the worker did finish the command before
+            # interruption. Neither reply reaches the Host.
+            (home / "lost-receipt.json").write_text(encoded, encoding="utf-8")
+            os._exit(17)
+    print(encoded, flush=True)
 """
 
 
@@ -185,6 +216,86 @@ for (feature, _) in liveToggles {
     precondition(model.liveToggleUnavailableReason(feature) == nil)
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
+}
+if let restore = env["MGT_DEADCELLS_FIXTURE_MODE"], restore.hasPrefix("restore-") {
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge desired speed") { !model.busy && model.localMultiplier(.movementSpeed) == 1.75 }
+    let original = session.lifecycleID
+    context.restartBackend()
+    wait("seed replacement with acknowledged settings") {
+        session.lifecycleID != original && model.hostActionsEnabled
+    }
+    model.refreshFromHost()
+    wait("inspect stored settings before launch") { !model.busy }
+    precondition(!model.connected && model.localMultiplier(.movementSpeed) == 1.75 && requests().isEmpty)
+
+    let launchingWorker = session.lifecycleID
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    let accepted = restore == "restore-success"
+    let lostRead = restore == "restore-read-lost"
+    let lostWorker = lostRead || restore == "restore-lost"
+    if lostWorker {
+        wait("replace worker after losing its reply") {
+            session.lifecycleID != launchingWorker && model.hostActionsEnabled
+        }
+        precondition(!model.connected && model.backendStatus.requiresTargetRestart == !lostRead)
+    } else {
+        wait("read back the trusted write or surface its failure") {
+            model.liveReady && !model.busy && requests().contains("live_apply_preferences")
+                && (accepted ? model.localMultiplier(.movementSpeed) == 1.75 : model.backendStatus.requiresTargetRestart)
+        }
+        for _ in 0..<2 {
+            let count = requests().count
+            model.refreshFromHost()
+            wait("duplicate readiness is a read only") { !model.busy && requests().count > count }
+            precondition(requests().last == (accepted ? "live_state" : "live_state:readOnly"))
+            precondition(model.localMultiplier(.movementSpeed) == (accepted ? 1.75 : 1.0))
+            precondition(model.backendStatus.requiresTargetRestart == !accepted)
+        }
+        if accepted {
+            precondition(model.canPerformRunAction("addScroll") && model.backendStatus.errorCode == nil)
+        } else {
+            precondition(model.statusTitle.key == "deadcells.status.readOnly")
+            let reason = model.runActionUnavailableReason("addScroll")
+            precondition(reason?.key == "host.backend.admission.targetRestartRequired")
+            precondition(model.localMultiplierUnavailableReason(.movementSpeed) == reason)
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            let search = DeadCellsGameModule.workbenchSearch(model: model)!
+            let result = search.search("", localization).first { $0.id == "deadcells.search.addScroll" }!
+            precondition(result.canNavigate && !result.isAvailable)
+            precondition(result.unavailableReason == reason.map { localization.string($0) })
+            let before = requests()
+            model.setLocalMultiplier(.movementSpeed, 2)
+            model.performRunShortcut("addScroll")
+            model.disableAll()
+            precondition(!model.busy && requests() == before)
+            context.restartBackend()
+            wait("replace worker after mismatch") {
+                session.lifecycleID != launchingWorker && model.hostActionsEnabled
+            }
+        }
+    }
+    precondition(monitor.targetObservation.processIdentifier == 1234)
+    if !accepted && !lostRead {
+        let before = requests()
+        precondition(model.unavailableReason(.status) == nil)
+        model.refreshFromHost()
+        wait("read offline settings without clearing process trust") { !model.busy }
+        precondition(model.backendStatus.requiresTargetRestart && model.backendStatus.errorCode == "outcome_unknown")
+        precondition(model.hostCurrentIssues.contains { $0.id == "deadcells.restartRequired" })
+        precondition(model.unavailableReason(.liveApplyPreferences)?.key == "host.backend.admission.targetRestartRequired")
+        model.performRunShortcut("addScroll")
+        model.launchActionFromHost?()
+        precondition(!model.busy && requests() == before)
+    }
+    precondition(requests().filter { !$0.hasPrefix("live_state") }
+        == (lostRead ? ["live_launch"] : ["live_launch", "live_apply_preferences"]))
+    context.beginTermination()
+    var ended = false
+    context.prepareForTermination { ended = true }
+    wait("settle restoration journey") { ended }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
 }
 if env["MGT_DEADCELLS_FIXTURE_MODE"] == "clean" {
     model.setInfiniteHealth(true)
@@ -435,7 +546,10 @@ def main() -> None:
             output=binary,
             cwd=temp,
         )
-        for mode in ("clean", "unknown", "scroll-unknown", "scroll-replaced"):
+        for mode in (
+            "clean", "unknown", "scroll-unknown", "scroll-replaced",
+            "restore-success", "restore-mismatch", "restore-lost", "restore-read-lost",
+        ):
             home = temp / mode
             home.mkdir()
             result = launch_fixture(
@@ -466,6 +580,21 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode.startswith("restore-"):
+                from test_deadcells_live import APPLY_PREFERENCES, DISABLE_EFFECTS
+
+                if mode in ("restore-lost", "restore-read-lost"):
+                    receipt = json.loads((home / "lost-receipt.json").read_text())
+                    assert receipt["ok"], receipt
+                    ready = receipt["result"]["live"]
+                    speed = next(row["value"] for row in ready["rows"] if row["id"] == "movementSpeed")
+                    assert speed == (1.75 if mode == "restore-lost" else 1), ready
+                operations = json.loads((home / "native-operations.json").read_text())
+                expected = [] if mode == "restore-read-lost" else [APPLY_PREFERENCES]
+                if mode == "restore-success":
+                    expected.append(DISABLE_EFFECTS)
+                assert [op for op, _ in operations if op] == expected, (mode, operations)
+                continue
             if mode == "clean":
                 assert (home / "lost.log").read_text().splitlines() == ["lost"]
                 restored = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]

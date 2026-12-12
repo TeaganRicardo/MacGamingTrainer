@@ -24,7 +24,7 @@ def _spec(
 
 
 _COMMAND_SPECS = (
-    _spec('status'),
+    _spec('status', trusted=False),
     _spec('set_desired', offline=True),
     _spec('restore_desired', offline=True),
     _spec('disable_all', offline=True),
@@ -37,7 +37,8 @@ _COMMAND_SPECS = (
     _spec('workshop_catalog', timeout=15.0, trusted=False),
     _spec('item_description_catalog', trusted=False),
     _spec('live_launch', timeout=12.0, trusted=False, owner=True),
-    _spec('live_state', trusted=False, inner=2.85),
+    _spec('live_state', trusted=False, inner=0.35),
+    _spec('live_apply_preferences', inner=2.5),
     _spec('live_set', inner=2.5),
     _spec('live_disable', inner=2.5),
     _spec('live_encounter', inner=2.5),
