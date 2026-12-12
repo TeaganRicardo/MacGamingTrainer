@@ -5,60 +5,11 @@ import TrainerCore
 struct DeadCellsCommonControlsSection: View {
     let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerTheme) private var theme
 
     var body: some View {
         let section = DeadCellsWorkbenchSection.common
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            VStack(spacing: 1) {
-                ForEach(DeadCellsPlannedFunctions.commonToggles) { toggle in
-                    switch toggle {
-                    case .infiniteHealth:
-                        let cheat = DeadCellsCheats.infiniteHealth
-                        TrainerCheatToggleRow(
-                            definition: cheat,
-                            state: model.featurePresentation(cheat)
-                                .trainerControlState(using: theme, localization: localization),
-                            shortcutText: model.shortcutText(.infiniteHealth)
-                        ) {
-                            model.toggle(cheat)
-                        }
-                    case .planned(let function):
-                        switch function.id {
-                        case DeadCellsPlannedFunctions.freezeTimer.id:
-                            TrainerFeatureToggleRow(
-                                title: localization.string(function.titleKey), icon: function.icon,
-                                state: model.freezeTimerPresentation.trainerControlState(using: theme, localization: localization),
-                                shortcutText: model.shortcutText(.freezeTimer),
-                                action: model.toggleFreezeTimer
-                            )
-                        case DeadCellsPlannedFunctions.invincibility.id, DeadCellsPlannedFunctions.noMalaise.id,
-                             DeadCellsPlannedFunctions.noSkillCooldowns.id, DeadCellsPlannedFunctions.invisible.id,
-                             DeadCellsPlannedFunctions.rapidFire.id, DeadCellsPlannedFunctions.infiniteGold.id, DeadCellsPlannedFunctions.infiniteCells.id,
-                             DeadCellsPlannedFunctions.infiniteAmmo.id:
-                            DeadCellsLiveToggleRow(model: model, function: function)
-                        default:
-                            DeadCellsPlannedToggleRow(model: model, function: function)
-                        }
-                    }
-                }
-            }
-            .trainerShortcutBadgeLane(DeadCellsPlannedFunctions.commonToggles.map { toggle in
-                switch toggle {
-                case .infiniteHealth: model.shortcutText(.infiniteHealth)
-                case .planned(let function):
-                    switch function.id {
-                    case DeadCellsPlannedFunctions.invincibility.id, DeadCellsPlannedFunctions.freezeTimer.id,
-                         DeadCellsPlannedFunctions.noMalaise.id, DeadCellsPlannedFunctions.noSkillCooldowns.id,
-                         DeadCellsPlannedFunctions.invisible.id, DeadCellsPlannedFunctions.rapidFire.id,
-                         DeadCellsPlannedFunctions.infiniteGold.id, DeadCellsPlannedFunctions.infiniteCells.id, DeadCellsPlannedFunctions.infiniteAmmo.id:
-                        model.runShortcutText(function.id)
-                    default:
-                        DeadCellsShortcutStore.plannedShortcutText(function)
-                    }
-                }
-            })
-            .trainerGroupedRows()
+            DeadCellsToggleGroup(model: model, definitions: DeadCellsCheats.commonToggles)
             DeadCellsGameSpeedRow(model: model)
         }
         .trainerSectionTarget(section.id)

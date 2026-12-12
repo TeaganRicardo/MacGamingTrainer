@@ -19,6 +19,17 @@ from module_contract_helpers import (  # noqa: E402
     check_single_module_production_isolation,
 )
 import module_support  # noqa: E402
+from games.deadcells.adapter import DESIRED_DEFAULTS  # noqa: E402
+from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG  # noqa: E402
+
+# Derive coverage from the actual runtime profile fields, including differently named native flags.
+settings = [entry for entry in DEAD_CELLS_CHEAT_CATALOG.definitions if entry.kind in ("toggle", "value")]
+assert len(settings) == len(DESIRED_DEFAULTS)
+assert {entry.action.fixed_params["feature"]: entry.default_value for entry in settings} == DESIRED_DEFAULTS
+for entry in settings:
+    assert entry.action.command == "set_desired" and entry.action.value_param == "value"
+    assert (entry.kind == "toggle") == isinstance(DESIRED_DEFAULTS[entry.action.fixed_params["feature"]], bool)
+
 
 # 1. The checkout resolves the module from its manifest, with no bridge files.
 manifest = module_support.load_manifest("deadcells")

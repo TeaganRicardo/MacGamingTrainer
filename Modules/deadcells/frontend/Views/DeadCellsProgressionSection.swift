@@ -14,11 +14,11 @@ struct DeadCellsProgressionSection: View {
 
     var body: some View {
         let section = DeadCellsWorkbenchSection.progression
-        let planned = DeadCellsPlannedFunctions.self
+        let workbench = DeadCellsWorkbench.self
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             TrainerMetricGrid {
-                ForEach(planned.progressionValues) { function in
-                    if function.id == planned.forgeLevel.id {
+                ForEach(workbench.progressionValues) { function in
+                    if function.id == workbench.forgeLevel.id {
                         metric("deadcells.metric.forgeInvestedPlus", field: "forgeInvestedPlus", icon: function.icon)
                         metric("deadcells.metric.forgeInvestedPlusPlus", field: "forgeInvestedPlusPlus", icon: function.icon)
                         metric("deadcells.metric.forgeInvestedS", field: "forgeInvestedS", icon: function.icon)
@@ -28,15 +28,15 @@ struct DeadCellsProgressionSection: View {
                 }
             }
             VStack(spacing: 1) {
-                DeadCellsBlueprintDiscoveryRow(model: model, function: planned.unlockBlueprint, category: "gear")
+                DeadCellsBlueprintDiscoveryRow(model: model, function: workbench.unlockBlueprint, category: "gear")
                     .id("gearBlueprint:\(model.livePermanentRunes?.profileGeneration ?? 0)")
                 if let runes = model.livePermanentRunes {
                     DeadCellsRuneGrantRow(model: model, runes: runes)
                         .id(runes.profileGeneration)
                 } else {
-                    plannedPicker(planned.unlockRune, reason: model.liveValueUnavailableReason)
+                    unavailableRuneRow
                 }
-                DeadCellsBlueprintDiscoveryRow(model: model, function: planned.unlockOutfit, category: "outfit")
+                DeadCellsBlueprintDiscoveryRow(model: model, function: workbench.unlockOutfit, category: "outfit")
                     .id("outfitBlueprint:\(model.livePermanentRunes?.profileGeneration ?? 0)")
                 collectorRow
             }
@@ -46,7 +46,7 @@ struct DeadCellsProgressionSection: View {
     }
 
     private var collectorRow: some View {
-        let function = DeadCellsPlannedFunctions.collectorProgress
+        let function = DeadCellsWorkbench.collectorProgress
         let title = localization.string(function.titleKey)
         let reason = model.collectorUnavailable
         let help = localization.string(reason?.key ?? "deadcells.feature.collectorProgress.help")
@@ -70,10 +70,19 @@ struct DeadCellsProgressionSection: View {
         }
     }
 
-    private func plannedPicker(_ function: DeadCellsPlannedFunction, reason: TrainerTextToken? = nil) -> some View {
-        DeadCellsPlannedActionRow(model: model, function: function) {
-            DeadCellsPlannedPicker(labelKey: function.titleKey, identifier: "\(function.id).choice",
-                                   role: .rowAction, reason: localization.string(reason ?? function.reason))
+    private var unavailableRuneRow: some View {
+        let rune = DeadCellsWorkbench.unlockRune
+        let title = localization.string(rune.titleKey)
+        let reason = localization.string(model.liveValueUnavailableReason)
+        return TrainerLabeledControlRow(title: title, icon: rune.icon, tint: theme.inactive,
+                                        emphasized: false, helpText: reason, layout: .pickerAction) {
+            TrainerNestedPopupButton(
+                title: TrainerPopupLabel(primary: localization.string("deadcells.status.notLoaded")),
+                entries: [], accessibilityLabel: title, accessibilityIdentifier: "deadcells.unlockRune.choice"
+            ) { _ in }
+            .trainerPicker(.rowAction, state: .unavailable)
+            TrainerSecondaryActionButton(title: localization.string(rune.titleKey + ".action"),
+                                         enabled: false, helpText: reason, accessibilityLabel: title) {}
         }
     }
 
@@ -93,7 +102,7 @@ struct DeadCellsProgressionSection: View {
 
 private struct DeadCellsBlueprintDiscoveryRow: View {
     let model: DeadCellsModel
-    let function: DeadCellsPlannedFunction
+    let function: DeadCellsDestination
     let category: String
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -147,7 +156,7 @@ private struct DeadCellsRuneGrantRow: View {
     @State private var selection: String?
 
     var body: some View {
-        let function = DeadCellsPlannedFunctions.unlockRune
+        let function = DeadCellsWorkbench.unlockRune
         let title = localization.string(function.titleKey)
         let choices = runes.grants.filter { $0.choice != nil }
         let selected = choices.first { $0.id == selection } ?? choices.first { $0.available && !$0.owned } ?? choices.first

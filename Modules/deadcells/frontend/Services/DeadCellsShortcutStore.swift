@@ -31,42 +31,17 @@ enum DeadCellsShortcutAction: String, CaseIterable {
 
     var labelKey: String {
         switch self {
-        case .infiniteHealth: DeadCellsCheats.infiniteHealth.label.rawKey
         case .disableAll: "host.disableAll"
         case .decreaseGameSpeed, .increaseGameSpeed: "deadcells.shortcut.\(rawValue)"
-        case .invincibility, .noSkillCooldowns, .noKnockback, .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells,
-             .infiniteAmmo, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freeMovement, .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
-             .teleportToExit, .restockShop:
-            "deadcells.feature.\(rawValue)"
+        default: DeadCellsCheats.catalog.definition(id: rawValue)!.label.rawKey
         }
     }
 
     var icon: String {
         switch self {
-        case .infiniteHealth: DeadCellsCheats.infiniteHealth.icon
         case .decreaseGameSpeed, .increaseGameSpeed: TrainerSemanticIcon.Concept.timeScale
         case .disableAll: TrainerSemanticIcon.Tool.disableAll
-        case .freezeTimer: DeadCellsIcon.freezeTimer
-        case .invincibility: TrainerSemanticIcon.Concept.protection
-        case .noSkillCooldowns: TrainerSemanticIcon.Concept.timer
-        case .noKnockback: DeadCellsIcon.noKnockback
-        case .oneHitKills: TrainerSemanticIcon.Concept.impact
-        case .invisible: DeadCellsIcon.invisible
-        case .rapidFire: TrainerSemanticIcon.Concept.actionSpeed
-        case .infiniteGold: TrainerSemanticIcon.Concept.currency
-        case .infiniteCells: TrainerSemanticIcon.Concept.item
-        case .infiniteAmmo: DeadCellsIcon.ammo
-        case .infiniteFlasks: DeadCellsIcon.flask
-        case .noMalaise: DeadCellsIcon.malaise
-        case .unlimitedJumps: TrainerSemanticIcon.Concept.movement
-        case .freeMovement: DeadCellsIcon.freeMovement
-        case .refillFlasks: DeadCellsIcon.flask
-        case .addScroll: DeadCellsIcon.scroll
-        case .liftCurse: DeadCellsIcon.curse
-        case .clearMalaise: DeadCellsIcon.malaise
-        case .revealMap: DeadCellsIcon.map
-        case .refreshShop, .restockShop: TrainerSemanticIcon.Concept.refresh
-        case .teleportToExit: DeadCellsIcon.teleportToExit
+        default: DeadCellsCheats.catalog.definition(id: rawValue)!.icon
         }
     }
 
@@ -80,12 +55,15 @@ struct DeadCellsShortcutStore {
     static let orderedActions = DeadCellsShortcutAction.allCases
     private var core: TrainerShortcutStore<DeadCellsShortcutAction>
 
-    static let runShortcutActions = DeadCellsPlannedFunctions.runToggles + DeadCellsPlannedFunctions.runActions
+    private static let common = DeadCellsCheats.commonToggles.compactMap(\.shortcutID)
+    private static let run = (DeadCellsCheats.runToggles + DeadCellsCheats.runActions).compactMap(\.shortcutID)
+    static let displayOrder: [DeadCellsShortcutAction] = common.map { DeadCellsShortcutAction(rawValue: $0)! }
+        + [.decreaseGameSpeed, .increaseGameSpeed] + run.map { DeadCellsShortcutAction(rawValue: $0)! } + [.disableAll]
 
     private static let defaultsByID: [String: HotkeyChord] = {
         let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
         return TrainerHotkeyLayout.defaultLayout(
-            orderedActions: DeadCellsPlannedFunctions.commonToggles.map(\.id) + runShortcutActions.map(\.id),
+            orderedActions: common + run,
             dedicated: [
                 DeadCellsShortcutAction.decreaseGameSpeed.rawValue: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
                 DeadCellsShortcutAction.increaseGameSpeed.rawValue: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
@@ -93,10 +71,6 @@ struct DeadCellsShortcutStore {
             ]
         )
     }()
-
-    static func plannedShortcutText(_ function: DeadCellsPlannedFunction) -> String? {
-        defaultsByID[function.id]?.displayText
-    }
 
     static func defaultLayout() -> [DeadCellsShortcutAction: HotkeyChord] {
         orderedActions.reduce(into: [:]) { layout, action in

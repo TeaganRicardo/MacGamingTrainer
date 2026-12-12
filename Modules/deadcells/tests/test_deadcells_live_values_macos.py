@@ -161,10 +161,10 @@ wait("main weapon ammunition did not render as separate read-only magazines") {
     field(primaryAmmo)?.stringValue == "0 / 6" && field(primaryAmmo)?.isEnabled == false
         && field(secondaryAmmo)?.stringValue == "3 / 4" && field(secondaryAmmo)?.isEnabled == false
 }
-check(model.workbenchUnavailableReason(DeadCellsPlannedFunctions.ammo) == nil,
+check(model.workbenchUnavailableReason(DeadCellsWorkbench.ammo) == nil,
       "search still treats the observed ammunition as unavailable")
-check(model.workbenchUnavailableReason(DeadCellsPlannedFunctions.scrollFragments) == nil
-        && model.workbenchUnavailableReason(DeadCellsPlannedFunctions.activeBossCells) == nil,
+check(model.workbenchUnavailableReason(DeadCellsWorkbench.scrollFragments) == nil
+        && model.workbenchUnavailableReason(DeadCellsWorkbench.activeBossCells) == nil,
       "search still treats the observed run counters as unavailable")
 _ = focus(field(goldLabel)!)
 finish()
@@ -191,9 +191,27 @@ check(writes()[1]["field"] as? String == "blueprintDropChance" && writes()[1]["v
 check(model.blueprintDropChance == 20 && blueprintField()?.stringValue == "20",
       "Blueprint chance retained an unacknowledged edit")
 
+let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
+func checkMutations(_ available: Bool) {
+    let results = mutationSearch.search("", localization)
+    for (id, issue) in [("removeMutation", model.mutationRemovalIssue), ("acquireMutation", model.mutationAdditionIssue)] {
+        let item = results.first { $0.id == "deadcells.search." + id }!
+        check(item.isAvailable == available && (issue == nil) == available, "Wrong availability for \(id)")
+        check(item.unavailableReason == issue.map { localization.string($0) }, "Wrong reason for \(id)")
+    }
+}
+checkMutations(false)
+model.selectedMutationToRemove = "missing"
+model.selectedMutationToAdd = "owned"
+checkMutations(false)
+model.selectedMutationToRemove = "owned"
+model.selectedMutationToAdd = "new"
+checkMutations(true)
+
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
 model.applyBackendPayload(["live": nextRun])
+checkMutations(false)
 wait("a new run inherited the old Gold draft") {
     field(goldLabel)?.stringValue == "88" && field(goldLabel)?.currentEditor() == nil
         && field(fragmentsLabel)?.stringValue == "0" && field(bossCellsLabel)?.stringValue == "0"
@@ -357,6 +375,8 @@ def main() -> None:
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,
+                "activeMutations": [{"id": "owned", "title": "Owned"}],
+                "mutationChoices": [{"id": "owned", "title": "Owned"}, {"id": "new", "title": "New"}],
                 "ammunition": {"weapon1": {"current": 0, "capacity": 6}, "weapon2": {"current": 3, "capacity": 4}}
                 if run_id == 12 else {"weapon1": {"current": 2, "capacity": 6}},
                 "rows": [{"id": field, "value": value} for field, value in (rows | {

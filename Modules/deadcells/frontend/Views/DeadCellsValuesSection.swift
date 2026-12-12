@@ -28,7 +28,7 @@ struct DeadCellsValuesSection: View {
     }
 
     private enum Field: Hashable {
-        case live(LiveField), planned(String), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
+        case live(LiveField), ammo(String), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
     }
 
     private struct RunOwner: Equatable {
@@ -76,15 +76,15 @@ struct DeadCellsValuesSection: View {
 
     @ViewBuilder
     private var primaryValues: some View {
-        let planned = DeadCellsPlannedFunctions.self
+        let workbench = DeadCellsWorkbench.self
         healthCard
-        amountCard(planned.cells, field: .cells, tint: theme.accent)
-        amountCard(planned.gold, field: .money, tint: theme.metricTint(.currency))
-        amountCard(planned.flasks, field: .healings, tint: theme.metricTint(.recovery))
+        amountCard(workbench.cells, field: .cells, tint: theme.accent)
+        amountCard(workbench.gold, field: .money, tint: theme.metricTint(.currency))
+        amountCard(workbench.flasks, field: .healings, tint: theme.metricTint(.recovery))
     }
 
     private var healthCard: some View {
-        let function = DeadCellsPlannedFunctions.health
+        let function = DeadCellsWorkbench.health
         let owner = runOwner
         let locked = model.liveReady && model.infiniteHealthEnabled
         return TrainerVitalMetricCard(
@@ -113,25 +113,24 @@ struct DeadCellsValuesSection: View {
 
     @ViewBuilder
     private var expandedValues: some View {
-        let planned = DeadCellsPlannedFunctions.self
-        statCard(planned.brutality, field: .brutalityTier, tint: theme.metricTint(.impact))
-        statCard(planned.tactics, field: .tacticTier, tint: theme.metricTint(.precision))
-        statCard(planned.survival, field: .survivalTier, tint: theme.metricTint(.resistance))
-        counterCard(planned.curse, field: .curseCounter, tint: theme.metricTint(.charge))
-        counterCard(planned.malaise, field: .heroInfection, tint: theme.metricTint(.duration))
+        let workbench = DeadCellsWorkbench.self
+        statCard(workbench.brutality, field: .brutalityTier, tint: theme.metricTint(.impact))
+        statCard(workbench.tactics, field: .tacticTier, tint: theme.metricTint(.precision))
+        statCard(workbench.survival, field: .survivalTier, tint: theme.metricTint(.resistance))
+        counterCard(workbench.curse, field: .curseCounter, tint: theme.metricTint(.charge))
+        counterCard(workbench.malaise, field: .heroInfection, tint: theme.metricTint(.duration))
         ammoCard("weapon1", titleKey: "deadcells.metric.ammo.primary")
         ammoCard("weapon2", titleKey: "deadcells.metric.ammo.secondary")
-        counterCard(planned.scrollFragments, field: .scrollFragments, tint: theme.metricTint(.economy))
-        counterCard(planned.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
-        counterCard(planned.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
-        counterCard(planned.activeBossCells, field: .activeBossCells, tint: theme.metricTint(.stability))
-        liveMultiplierCard(planned.damageMultiplier, field: .damageMultiplier, tint: theme.metricTint(.impact))
+        counterCard(workbench.scrollFragments, field: .scrollFragments, tint: theme.metricTint(.economy))
+        counterCard(workbench.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
+        counterCard(workbench.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
+        counterCard(workbench.activeBossCells, field: .activeBossCells, tint: theme.metricTint(.stability))
+        liveMultiplierCard(DeadCellsCheats.damageMultiplier, field: .damageMultiplier, tint: theme.metricTint(.impact))
         enemyCellDropsCard
-        multiplierCard(planned.goldMultiplier, tint: theme.metricTint(.currency))
-        liveMultiplierCard(planned.movementSpeed, field: .movementSpeed, tint: theme.metricTint(.mobility))
+        liveMultiplierCard(DeadCellsCheats.movementSpeed, field: .movementSpeed, tint: theme.metricTint(.mobility))
     }
 
-    private func amountCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
+    private func amountCard(_ function: DeadCellsDestination, field: LiveField, tint: Color) -> some View {
         TrainerAmountMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
@@ -149,7 +148,7 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
-    private func statCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
+    private func statCard(_ function: DeadCellsDestination, field: LiveField, tint: Color) -> some View {
         TrainerStatMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
@@ -170,7 +169,7 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
-    private func counterCard(_ function: DeadCellsPlannedFunction, field: LiveField, tint: Color) -> some View {
+    private func counterCard(_ function: DeadCellsDestination, field: LiveField, tint: Color) -> some View {
         TrainerCounterMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
@@ -190,34 +189,19 @@ struct DeadCellsValuesSection: View {
         let ammo = model.liveReady ? model.live?.ammunition?[slot] : nil
         return TrainerCounterMetricCard(
             title: text(titleKey), icon: DeadCellsIcon.ammo, tint: theme.metricTint(.reach),
-            text: .constant(ammo?.display ?? ""), focus: $focusedField, focusValue: .planned(titleKey),
+            text: .constant(ammo?.display ?? ""), focus: $focusedField, focusValue: .ammo(titleKey),
             detail: nil, editable: false, observed: ammo != nil
         )
         .environment(\.trainerUnavailableFieldHelp,
                      ammo == nil ? localization.string(model.liveValueUnavailableReason) : nil)
     }
 
-    private func multiplierCard(_ function: DeadCellsPlannedFunction, tint: Color) -> some View {
-        TrainerMultiplierMetricCard(
-            title: text(function.titleKey),
-            icon: function.icon,
-            tint: tint,
-            text: .constant(""),
-            focus: $focusedField,
-            focusValue: .planned(function.id),
-            suffix: "×",
-            editable: false
-        )
-        .environment(\.trainerUnavailableFieldHelp, localization.string(function.reason))
-    }
-
     private var enemyCellDropsCard: some View {
-        let function = DeadCellsPlannedFunctions.cellsMultiplier
+        let function = DeadCellsCheats.cellsMultiplier
         let generation = model.editGeneration
         let unavailable = model.cellsMultiplierUnavailableReason
-        return TrainerMultiplierMetricCard(
-            title: text(function.titleKey),
-            icon: function.icon,
+        return TrainerCheatMultiplierCard(
+            definition: function,
             tint: theme.accent,
             text: $drafts.binding(.cellsMultiplier, default: String(model.cellsMultiplier)),
             focus: $focusedField,
@@ -242,13 +226,12 @@ struct DeadCellsValuesSection: View {
     }
 
     private func liveMultiplierCard(
-        _ function: DeadCellsPlannedFunction, field: DeadCellsLocalMultiplier, tint: Color
+        _ function: TrainerCheatDefinition, field: DeadCellsLocalMultiplier, tint: Color
     ) -> some View {
         let generation = model.editGeneration
         let unavailable = model.localMultiplierUnavailableReason(field)
-        return TrainerMultiplierMetricCard(
-            title: text(function.titleKey),
-            icon: function.icon,
+        return TrainerCheatMultiplierCard(
+            definition: function,
             tint: tint,
             text: $drafts.binding(.multiplier(field), default: model.gameSpeedText(model.localMultiplier(field))),
             focus: $focusedField,
@@ -340,11 +323,11 @@ private struct DeadCellsBlueprintChanceRow: View {
     }
 
     var body: some View {
-        let function = DeadCellsPlannedFunctions.blueprintDropChance
+        let function = DeadCellsCheats.blueprintDropChance
         let reason = model.desiredUnavailableReason
         let generation = model.editGeneration
         TrainerPercentageSettingRow(
-            title: localization.string(function.titleKey),
+            title: function.label.resolve(using: localization),
             icon: function.icon,
             input: Binding(get: { draft ?? current }, set: { draft = $0 }),
             hasOverride: model.blueprintDropChance >= 0,

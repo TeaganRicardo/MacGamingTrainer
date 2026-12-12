@@ -12,6 +12,7 @@ import tempfile
 MGT_PLATFORM = "macos"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from cheat_catalog_contract import catalog_contract
 from deadcells_flow_journey_budgets import JOURNEY_BUDGETS  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
@@ -58,6 +59,13 @@ let liveReason = localization.string(model.liveValueUnavailableReason)
 if liveReason == model.liveValueUnavailableReason.key { fail("the module string table did not resolve") }
 guard let search = DeadCellsGameModule.workbenchSearch(model: model) else { fail("search is missing") }
 let results = search.search("", localization)
+verifyCheatCatalog(searchIDs: results.map(\.id))
+guard let workshop = results.first(where: { $0.id == "deadcells.search.workshop" }),
+      workshop.isAvailable == model.hostActionsEnabled, workshop.canNavigate,
+      workshop.sectionID == DeadCellsWorkbenchSection.management.id,
+      !results.contains(where: { $0.id == "deadcells.search.goldMultiplier" }) else {
+    fail("Workshop search or unimplemented destination")
+}
 for id in ["health", "cells", "gold"] {
     guard let result = results.first(where: { $0.id == "deadcells.search.\(id)" }) else { fail("no \(id) result") }
     if result.isAvailable || result.unavailableReason != liveReason { fail("\(id) is not unavailable: \(result)") }
@@ -67,27 +75,18 @@ if !search.search("Gold", localization).contains(where: { $0.id == "deadcells.se
 }
 
 // Workbench rows stay discoverable and unavailable on the page before launch.
-let liveRunActions: Set = [
-    DeadCellsPlannedFunctions.freezeTimer.id, DeadCellsPlannedFunctions.liftCurse.id,
-    DeadCellsPlannedFunctions.clearMalaise.id,
-    DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
-    DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
-    DeadCellsPlannedFunctions.teleportToExit.id, DeadCellsPlannedFunctions.restockShop.id,
-]
-let prelaunchToggles: Set<String> = [
-    "invincibility", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells",
-    "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps", "oneHitKills", "noKnockback",
-    "blueprintDropChance", "freeMovement", "movementSpeed", "damageMultiplier", "cellsMultiplier",
-]
-for function in DeadCellsPlannedFunctions.all {
+let offlineIDs = Set(DeadCellsCheats.catalog.definitions.filter {
+    $0.kind == .toggle || $0.kind == .value
+}.map(\.id))
+for function in DeadCellsWorkbench.all {
     let matches = results.filter { $0.id == "deadcells.search.\(function.id)" }
     guard matches.count == 1, let result = matches.first else { fail("\(function.id) needs one search result") }
-    if result.isAvailable != prelaunchToggles.contains(function.id) || !result.canNavigate
+    if result.isAvailable != offlineIDs.contains(function.id) || !result.canNavigate
         || (!result.isAvailable && result.unavailableReason?.isEmpty != false)
         || result.sectionID != function.section.id {
         fail("\(function.id) search result is wrong: \(result)")
     }
-    if liveRunActions.contains(function.id) {
+    if function.section == .runActions && DeadCellsCheats.catalog.definition(id: function.id)?.kind == .oneShot {
         let reason = model.runActionUnavailableReason(function.id).map { localization.string($0) }
         guard result.unavailableReason == reason else {
             fail("\(function.id) disagreed with its Run Action")
@@ -102,24 +101,25 @@ if model.numericControlsExpanded { fail("Values must start collapsed") }
 results.first(where: { $0.id == "deadcells.search.brutality" })?.onNavigate()
 if !model.numericControlsExpanded { fail("search did not expand Values for Brutality") }
 model.numericControlsExpanded = false
-// Planned rows build some keys at run time, so check every one resolves in
-// both languages: titles, action buttons, search details and known choices.
-let planned = DeadCellsPlannedFunctions.self
-let withAction = planned.runActions + planned.mutations + planned.progressionActions
-    + planned.equipment.filter { $0.id != planned.acquireEquipment.id }
-var plannedKeys = planned.all.map(\.titleKey) + planned.all.compactMap(\.detailKey)
-plannedKeys += withAction.map { $0.titleKey + ".action" }
-plannedKeys += planned.slots + planned.mutationGroups + ["deadcells.status.notLoaded"]
+// Resolve dynamic keys for every shipped destination in both languages.
+let workbench = DeadCellsWorkbench.self
+let withAction = workbench.mutations + workbench.progressionActions
+    + workbench.equipment.filter { $0.id != workbench.acquireEquipment.id }
+var keys = workbench.all.map(\.titleKey) + workbench.all.compactMap(\.detailKey)
+keys += withAction.map { $0.titleKey + ".action" }
+keys += DeadCellsCheats.runActions.map { $0.label.rawKey + ".action" }
+keys += DeadCellsCheats.catalog.definitions.compactMap { $0.help?.rawKey }
+keys += DeadCellsEquipmentSlot.allCases.map(\.titleKey) + ["deadcells.status.notLoaded"]
 for language in [TrainerPresentationLanguage.en, .zhCN] {
     localization.language = language
-    for key in plannedKeys where localization.string(key) == key {
+    for key in keys where localization.string(key) == key {
         fail("\(key) has no \(language.rawValue) text")
     }
 }
 localization.language = .en
 
 // Desired settings stay editable while disconnected, from the page and search.
-for cheat in DeadCellsCheats.catalog.definitions {
+for cheat in DeadCellsCheats.catalog.definitions where cheat.kind != .oneShot {
     guard let result = results.first(where: { $0.id == "deadcells.search.\(cheat.id)" }), result.isAvailable else {
         fail("\(cheat.id) is not available in search")
     }
@@ -293,7 +293,13 @@ def main() -> None:
         settings = b'{"showModsUI":false,"opaque":"keep"}'
         options.write_bytes(settings)
         harness = temp / "main.swift"
-        harness.write_text("import AppKit\nimport SwiftUI\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
+        sys.path.insert(0, str(ROOT / "Backend"))
+        from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG
+
+        contract = catalog_contract(
+            DEAD_CELLS_CHEAT_CATALOG, "DeadCells", "deadcells", ["disableAll", "decreaseGameSpeed", "increaseGameSpeed"]
+        )
+        harness.write_text("import AppKit\nimport SwiftUI\n" + contract + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         binary = temp / "deadcells-flow"
         compile_swift_test(
             games=("deadcells",),

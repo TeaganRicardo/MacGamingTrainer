@@ -42,10 +42,10 @@ struct DeadCellsLiveCompatibleAffixes: Decodable, Equatable {
 enum DeadCellsWardrobeKind: String, Decodable {
     case outfit, head
 
-    var function: DeadCellsPlannedFunction {
+    var function: DeadCellsDestination {
         switch self {
-        case .outfit: DeadCellsPlannedFunctions.wearOutfit
-        case .head: DeadCellsPlannedFunctions.wearHead
+        case .outfit: DeadCellsWorkbench.wearOutfit
+        case .head: DeadCellsWorkbench.wearHead
         }
     }
 
@@ -61,18 +61,42 @@ extension DeadCellsModel {
     var liveMutationGeneration: Int? { liveReady ? live?.runId : nil }
     var liveMutations: [DeadCellsLiveChoice] { liveReady ? live?.activeMutations ?? [] : [] }
     var liveMutationChoices: [DeadCellsLiveChoice] { liveReady ? live?.mutationChoices ?? [] : [] }
-    var canEditLiveMutations: Bool { liveReady && unavailableReason(.liveMutation) == nil }
+    var mutationRemovalIssue: TrainerTextToken? {
+        guard liveReady else { return liveValueUnavailableReason }
+        if let issue = unavailableReason(.liveMutation) { return issue }
+        return liveMutations.contains { $0.id == selectedMutationToRemove }
+            ? nil : .init(key: "deadcells.status.selectMutation")
+    }
+
+    var mutationAdditionIssue: TrainerTextToken? {
+        guard liveReady else { return liveValueUnavailableReason }
+        if let issue = unavailableReason(.liveMutation) { return issue }
+        guard liveMutationChoices.contains(where: { $0.id == selectedMutationToAdd }),
+              !liveMutations.contains(where: { $0.id == selectedMutationToAdd }) else {
+            return .init(key: "deadcells.status.selectMutation")
+        }
+        return nil
+    }
+
+    var mutationResetIssue: TrainerTextToken? {
+        liveReady ? unavailableReason(.liveResetMutations) : liveValueUnavailableReason
+    }
 
     func performLiveMutation(_ action: String, id: String) {
-        guard canEditLiveMutations, let runID = liveMutationGeneration else { return }
-        let title = action == "remove" ? DeadCellsPlannedFunctions.removeMutation.titleKey
-            : DeadCellsPlannedFunctions.acquireMutation.titleKey
+        guard let runID = liveMutationGeneration else { return }
+        if action == "remove" {
+            guard mutationRemovalIssue == nil, id == selectedMutationToRemove else { return }
+        } else {
+            guard action == "add", mutationAdditionIssue == nil, id == selectedMutationToAdd else { return }
+        }
+        let title = action == "remove" ? DeadCellsWorkbench.removeMutation.titleKey
+            : DeadCellsWorkbench.acquireMutation.titleKey
         send(.liveMutation(action: action, runID: runID, id: id), operation: title)
     }
 
     func resetLiveMutations() {
-        guard canEditLiveMutations, let runID = liveMutationGeneration else { return }
-        send(.liveResetMutations(runID: runID), operation: DeadCellsPlannedFunctions.resetMutations.titleKey)
+        guard mutationResetIssue == nil, let runID = liveMutationGeneration else { return }
+        send(.liveResetMutations(runID: runID), operation: DeadCellsWorkbench.resetMutations.titleKey)
     }
 
     var liveEquipmentGeneration: Int? { liveReady ? live?.runId : nil }
@@ -149,7 +173,7 @@ extension DeadCellsModel {
               equipmentUnavailableReason(.liveGearLevel, item: item) == nil,
               let runID = liveEquipmentGeneration else { return }
         send(.liveGearLevel(runID: runID, slot: item.slot, token: item.token, level: level),
-             operation: DeadCellsPlannedFunctions.gearLevel.titleKey)
+             operation: DeadCellsWorkbench.gearLevel.titleKey)
     }
 
     func setLiveGearQuality(_ quality: Int, item: DeadCellsLiveEquipment) {
@@ -157,7 +181,7 @@ extension DeadCellsModel {
               equipmentUnavailableReason(.liveGearQuality, item: item) == nil,
               let runID = liveEquipmentGeneration else { return }
         send(.liveGearQuality(runID: runID, slot: item.slot, token: item.token, quality: quality),
-             operation: DeadCellsPlannedFunctions.quality.titleKey)
+             operation: DeadCellsWorkbench.quality.titleKey)
     }
 
     func liveReplacementChoices(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice] {
@@ -176,21 +200,21 @@ extension DeadCellsModel {
               let runID = liveEquipmentGeneration,
               liveReplacementChoices(for: item).contains(where: { $0.id == id }) else { return }
         send(.liveReplaceEquipment(runID: runID, slot: item.slot, token: item.token, id: id, level: level, quality: quality),
-             operation: DeadCellsPlannedFunctions.acquireEquipment.titleKey)
+             operation: DeadCellsWorkbench.acquireEquipment.titleKey)
     }
 
     func makeLiveEquipmentLegendary(_ item: DeadCellsLiveEquipment) {
         guard equipmentUnavailableReason(.liveMakeLegendary, item: item) == nil,
               let runID = liveEquipmentGeneration else { return }
         send(.liveMakeLegendary(runID: runID, slot: item.slot, token: item.token),
-             operation: DeadCellsPlannedFunctions.makeLegendary.titleKey)
+             operation: DeadCellsWorkbench.makeLegendary.titleKey)
     }
 
     func reforgeLiveEquipment(_ item: DeadCellsLiveEquipment) {
         guard equipmentUnavailableReason(.liveReforge, item: item) == nil,
               let runID = liveEquipmentGeneration else { return }
         send(.liveReforge(runID: runID, slot: item.slot, token: item.token),
-             operation: DeadCellsPlannedFunctions.reforge.titleKey)
+             operation: DeadCellsWorkbench.reforge.titleKey)
     }
 
     var livePermanentRunes: DeadCellsLiveObservation.PermanentRunes? {
@@ -210,7 +234,7 @@ extension DeadCellsModel {
         guard runeGrantUnavailable(rune) == nil, let profile = livePermanentRunes,
               let runID = live?.runId else { return }
         send(.liveGrantRune(runID: runID, profileGeneration: profile.profileGeneration, runeID: rune.id),
-             operation: DeadCellsPlannedFunctions.unlockRune.titleKey)
+             operation: DeadCellsWorkbench.unlockRune.titleKey)
     }
 
     var liveDiscoveryChoices: [DeadCellsLiveChoice]? {
@@ -218,17 +242,17 @@ extension DeadCellsModel {
     }
 
     var blueprintDiscoveryUnavailable: TrainerTextToken? {
-        liveReady ? unavailableReason(.liveBlueprintDiscovery) : liveValueUnavailableReason
+        livePermanentRunes != nil ? unavailableReason(.liveBlueprintDiscovery) : liveValueUnavailableReason
     }
 
-    func loadDiscoverableBlueprints(_ function: DeadCellsPlannedFunction) {
+    func loadDiscoverableBlueprints(_ function: DeadCellsDestination) {
         guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
               let generation = livePermanentRunes?.profileGeneration else { return }
         send(.liveBlueprintDiscovery(runID: runID, profileGeneration: generation, id: nil),
              operation: function.titleKey + ".load", announceSuccess: false)
     }
 
-    func discoverBlueprint(_ choice: DeadCellsLiveChoice, as function: DeadCellsPlannedFunction) {
+    func discoverBlueprint(_ choice: DeadCellsLiveChoice, as function: DeadCellsDestination) {
         guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
               let generation = livePermanentRunes?.profileGeneration,
               liveDiscoveryChoices?.contains(choice) == true else { return }
@@ -254,7 +278,7 @@ extension DeadCellsModel {
         guard collectorUnavailable == nil, let selection = liveCollectorSelection,
               let generation = livePermanentRunes?.profileGeneration, let runID = live?.runId else { return }
         send(.liveCompleteCollector(runID: runID, profileGeneration: generation, menuID: selection.menuID, id: selection.id),
-             operation: DeadCellsPlannedFunctions.collectorProgress.titleKey)
+             operation: DeadCellsWorkbench.collectorProgress.titleKey)
     }
 
     func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
@@ -289,7 +313,7 @@ extension DeadCellsModel {
         send(request, operation: kind.function.titleKey)
     }
 
-    func workbenchUnavailableReason(_ function: DeadCellsPlannedFunction) -> TrainerTextToken? {
+    func workbenchUnavailableReason(_ function: DeadCellsDestination) -> TrainerTextToken? {
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
              "teleportToExit", "restockShop":
@@ -306,7 +330,7 @@ extension DeadCellsModel {
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
         case "ammo":
             return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
-        case "blueprintDropChance":
+        case "blueprintDropChance", "gameSpeed", "infiniteHealth":
             return desiredUnavailableReason
         case "cellsMultiplier": return cellsMultiplierUnavailableReason
         case "movementSpeed":
@@ -321,8 +345,9 @@ extension DeadCellsModel {
             return runes.grants.first.map { runeGrantUnavailable($0) } ?? liveValueUnavailableReason
         case "forgeLevel":
             return liveValue("forgeInvestedPlus") == nil ? liveValueUnavailableReason : nil
-        case "removeMutation", "acquireMutation", "resetMutations":
-            return canEditLiveMutations ? nil : liveValueUnavailableReason
+        case "removeMutation": return mutationRemovalIssue
+        case "acquireMutation": return mutationAdditionIssue
+        case "resetMutations": return mutationResetIssue
         case "makeLegendary": return equipmentUnavailableReason(.liveMakeLegendary, item: selectedLiveEquipment)
         case "reforge": return equipmentUnavailableReason(.liveReforge, item: selectedLiveEquipment)
         case "unlockBlueprint", "unlockOutfit": return blueprintDiscoveryUnavailable
@@ -335,10 +360,11 @@ extension DeadCellsModel {
         case "setModifier": return equipmentUnavailableReason(.liveAffix, item: selectedLiveEquipment)
         case "gearLevel": return equipmentUnavailableReason(.liveGearLevel, item: selectedLiveEquipment)
         case "acquireEquipment": return equipmentUnavailableReason(.liveReplaceEquipment, item: selectedLiveEquipment)
-        case "invincibility", "infiniteFlasks", "unlimitedJumps", "freeMovement", "noMalaise", "noSkillCooldowns", "noKnockback",
-             "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo":
-            return liveToggleUnavailableReason(function.id)
-        default: return function.reason
+        default:
+            if DeadCellsCheats.catalog.definition(id: function.id)?.kind == .toggle {
+                return liveToggleUnavailableReason(function.id)
+            }
+            preconditionFailure("Missing workbench availability for \(function.id)")
         }
     }
 }

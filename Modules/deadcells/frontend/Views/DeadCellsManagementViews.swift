@@ -37,15 +37,7 @@ struct DeadCellsShortcutSettingsView: View {
         )
     }
     private var entries: [TrainerShortcutSettingsEntry] {
-        let common = DeadCellsPlannedFunctions.commonToggles.compactMap { toggle -> TrainerShortcutSettingsEntry? in
-            switch toggle {
-            case .infiniteHealth: activeEntry(.infiniteHealth)
-            case .planned(let function): actionEntry(function)
-            }
-        }
-        return common + [activeEntry(.decreaseGameSpeed), activeEntry(.increaseGameSpeed)]
-            + DeadCellsShortcutStore.runShortcutActions.compactMap { actionEntry($0) }
-            + [activeEntry(.disableAll)]
+        DeadCellsShortcutStore.displayOrder.map(activeEntry)
     }
 
     private func activeEntry(_ action: DeadCellsShortcutAction) -> TrainerShortcutSettingsEntry {
@@ -55,20 +47,6 @@ struct DeadCellsShortcutSettingsView: View {
         )
     }
 
-    private func actionEntry(_ function: DeadCellsPlannedFunction) -> TrainerShortcutSettingsEntry? {
-        if let action = DeadCellsShortcutAction(rawValue: function.id) { return activeEntry(action) }
-        return plannedEntry(function)
-    }
-
-    private func plannedEntry(_ function: DeadCellsPlannedFunction) -> TrainerShortcutSettingsEntry? {
-        guard let chord = DeadCellsShortcutStore.plannedShortcutText(function) else { return nil }
-        return TrainerShortcutSettingsEntry(
-            id: function.id,
-            title: localization.string("deadcells.shortcut.plannedDefaultTitle",
-                                       arguments: [localization.string(function.titleKey)]),
-            icon: function.icon, chordText: chord, isEditable: false
-        )
-    }
 }
 
 struct DeadCellsProfileManagerView: View {

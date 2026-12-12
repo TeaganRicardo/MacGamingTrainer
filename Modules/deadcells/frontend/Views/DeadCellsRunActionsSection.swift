@@ -9,80 +9,45 @@ struct DeadCellsRunActionsSection: View {
 
     var body: some View {
         let section = DeadCellsWorkbenchSection.runActions
-        let planned = DeadCellsPlannedFunctions.self
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
+            DeadCellsToggleGroup(model: model, definitions: DeadCellsCheats.runToggles)
             VStack(spacing: 1) {
-                ForEach(planned.runToggles) { function in
-                    DeadCellsLiveToggleRow(model: model, function: function)
+                ForEach(DeadCellsCheats.runActions) { cheat in
+                    liveActionRow(cheat)
                 }
             }
-            .trainerShortcutBadgeLane(planned.runToggles.map { model.runShortcutText($0.id) })
-            .trainerGroupedRows()
-            VStack(spacing: 1) {
-                liveActionRow(planned.refillFlasks)
-                liveActionRow(planned.liftCurse)
-                liveActionRow(planned.clearMalaise)
-                liveActionRow(planned.addScroll)
-                liveActionRow(planned.revealMap)
-                liveActionRow(planned.refreshShop)
-                liveActionRow(planned.teleportToExit, layout: .pickerAction) {
-                    exitPicker
-                }
-                liveActionRow(planned.restockShop)
-            }
-            .trainerShortcutBadgeLane(planned.runActions.map(shortcutText))
+            .trainerShortcutBadgeLane(DeadCellsCheats.runActions.map { model.runShortcutText($0.id) })
             .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
     }
 
-    private func shortcutText(_ function: DeadCellsPlannedFunction) -> String? {
-        switch function.id {
-        case DeadCellsPlannedFunctions.refillFlasks.id, DeadCellsPlannedFunctions.addScroll.id,
-             DeadCellsPlannedFunctions.liftCurse.id, DeadCellsPlannedFunctions.clearMalaise.id,
-             DeadCellsPlannedFunctions.revealMap.id, DeadCellsPlannedFunctions.refreshShop.id,
-             DeadCellsPlannedFunctions.teleportToExit.id, DeadCellsPlannedFunctions.restockShop.id:
-            model.runShortcutText(function.id)
-        default:
-            DeadCellsShortcutStore.plannedShortcutText(function)
-        }
-    }
+    @ViewBuilder
+    private func liveActionRow(_ cheat: TrainerCheatDefinition) -> some View {
+        let issue = model.runActionUnavailableReason(cheat.id)
+        let title = cheat.label.resolve(using: localization)
+        let help = issue.map { localization.string($0) } ?? cheat.help?.resolve(using: localization) ?? ""
+        let tint = issue == nil ? theme.accent : theme.inactive
+        let badge = TrainerShortcutBadgeSlot(text: model.runShortcutText(cheat.id))
+        let button = TrainerSecondaryActionButton(
+            title: localization.string(cheat.label.rawKey + ".action"),
+            enabled: issue == nil, helpText: help, accessibilityLabel: title
+        ) { model.performRunShortcut(cheat.id) }
+        .accessibilityIdentifier("deadcells.\(cheat.id).action")
 
-    private func liveActionRow(_ function: DeadCellsPlannedFunction) -> some View {
-        liveActionRow(function, layout: .natural) { EmptyView() }
-    }
-
-    private func liveActionRow<Picker: View>(
-        _ function: DeadCellsPlannedFunction,
-        layout: TrainerLabeledControlLayout,
-        @ViewBuilder picker: () -> Picker
-    ) -> some View {
-        let unavailable = model.runActionUnavailableReason(function.id).map { localization.string($0) }
-        let actionsWithHelp = [
-            DeadCellsPlannedFunctions.addScroll.id,
-            DeadCellsPlannedFunctions.refreshShop.id,
-            DeadCellsPlannedFunctions.restockShop.id,
-        ]
-        let help = unavailable ?? (actionsWithHelp.contains(function.id) ? localization.string(function.titleKey + ".help") : "")
-        return TrainerLabeledControlRow(
-            title: localization.string(function.titleKey),
-            icon: function.icon,
-            tint: unavailable == nil ? theme.accent : theme.inactive,
-            emphasized: false,
-            helpText: help,
-            layout: layout
-        ) {
-            picker()
-            TrainerShortcutBadgeSlot(text: model.runShortcutText(function.id))
-            TrainerSecondaryActionButton(
-                title: localization.string(function.titleKey + ".action"),
-                enabled: unavailable == nil,
-                helpText: help,
-                accessibilityLabel: localization.string(function.titleKey)
-            ) {
-                model.performRunShortcut(function.id)
+        if cheat.id == DeadCellsCheats.teleportToExit.id {
+            TrainerLabeledControlRow(title: title, icon: cheat.icon, tint: tint, emphasized: false,
+                                     helpText: help, layout: .pickerAction) {
+                exitPicker
+                badge
+                button
             }
-            .accessibilityIdentifier("deadcells.\(function.id).action")
+        } else {
+            TrainerCheatOneShotRow(definition: cheat, tint: tint) {
+                badge
+            } actionButton: {
+                button
+            }
         }
     }
 

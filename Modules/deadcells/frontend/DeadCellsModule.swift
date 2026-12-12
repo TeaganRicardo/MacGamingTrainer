@@ -30,9 +30,8 @@ struct DeadCellsGameModule: TrainerGameModule {
             emptyLabelKey: "deadcells.workbench.searchEmpty"
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let common = DeadCellsWorkbenchSection.common
             let management = DeadCellsWorkbenchSection.management
-            let plannedResults = DeadCellsPlannedFunctions.all.map { function in
+            let destinations = DeadCellsWorkbench.all.map { function in
                 let reason = model.workbenchUnavailableReason(function)
                 return TrainerWorkbenchSearchCatalog.Result(
                     id: "deadcells.search.\(function.id)",
@@ -44,26 +43,13 @@ struct DeadCellsGameModule: TrainerGameModule {
                     canNavigate: true,
                     unavailableReason: reason.map { localization.string($0) },
                     onNavigate: {
-                        if DeadCellsPlannedFunctions.expandedValues.contains(where: { $0.id == function.id }) {
+                        if DeadCellsWorkbench.expandedValues.contains(where: { $0.id == function.id }) {
                             model.numericControlsExpanded = true
                         }
                     }
                 )
             }
-            let desiredReason = model.desiredUnavailableReason.map { localization.string($0) }
-            let commonResults = DeadCellsCheats.catalog.definitions.map { cheat in
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "deadcells.search.\(cheat.id)",
-                    title: cheat.label.resolve(using: localization),
-                    detail: localization.string(common.titleKey),
-                    icon: cheat.icon,
-                    sectionID: common.id,
-                    isAvailable: desiredReason == nil,
-                    unavailableReason: desiredReason,
-                    onNavigate: {}
-                )
-            }
-            let diagnosticsUnavailableKey = model.backendActionUnavailableKey
+            let managementUnavailableKey = model.backendActionUnavailableKey
             // Match the Host Save action: the window may open while other commands are busy.
             let admission = model.admission
             let saveUnavailableKey: String? = if !admission.backendAvailable {
@@ -75,13 +61,23 @@ struct DeadCellsGameModule: TrainerGameModule {
             }
             let managementResults = [
                 TrainerWorkbenchSearchCatalog.Result(
+                    id: "deadcells.search.workshop",
+                    title: localization.string("deadcells.workshop.title"),
+                    detail: localization.string(management.titleKey),
+                    icon: TrainerSemanticIcon.Section.settings,
+                    sectionID: management.id, isAvailable: managementUnavailableKey == nil,
+                    canNavigate: true,
+                    unavailableReason: managementUnavailableKey.map { localization.string($0) },
+                    onNavigate: {}
+                ),
+                TrainerWorkbenchSearchCatalog.Result(
                     id: "deadcells.search.saveEditor",
                     title: localization.string("deadcells.saveEditor.title"),
                     detail: localization.string(management.titleKey),
                     icon: TrainerSemanticIcon.Tool.saveEditor,
-                    sectionID: management.id, isAvailable: diagnosticsUnavailableKey == nil,
+                    sectionID: management.id, isAvailable: managementUnavailableKey == nil,
                     canNavigate: true,
-                    unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
+                    unavailableReason: managementUnavailableKey.map { localization.string($0) },
                     onNavigate: {}
                 ),
                 TrainerWorkbenchSearchCatalog.Result(
@@ -90,8 +86,8 @@ struct DeadCellsGameModule: TrainerGameModule {
                     detail: localization.string(management.titleKey),
                     icon: TrainerSemanticIcon.Tool.diagnostics,
                     sectionID: management.id,
-                    isAvailable: diagnosticsUnavailableKey == nil,
-                    unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
+                    isAvailable: managementUnavailableKey == nil,
+                    unavailableReason: managementUnavailableKey.map { localization.string($0) },
                     // Search reveals the Management entry; the player opens the sheet.
                     onNavigate: {}
                 ),
@@ -106,7 +102,7 @@ struct DeadCellsGameModule: TrainerGameModule {
                     onNavigate: {}
                 ),
             ]
-            let results = plannedResults + commonResults + managementResults
+            let results = destinations + managementResults
             guard !normalized.isEmpty else { return results }
             return TrainerWorkbenchSearch.matches(normalized, entries: results) {
                 [$0.title, $0.detail]

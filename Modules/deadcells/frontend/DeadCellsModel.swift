@@ -19,6 +19,8 @@ final class DeadCellsModel: TrainerHostModel {
     private var runtimeIssue: TrainerTextToken?
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
     var selectedLiveExitID: String?
+    var selectedMutationToAdd: String?
+    var selectedMutationToRemove: String?
 
     private(set) var editGeneration: UInt64 = 0
     var liveReady: Bool { !detached && hasReadyOwnedRun }
@@ -129,13 +131,13 @@ final class DeadCellsModel: TrainerHostModel {
         }
         return .action(title: launchTitle, enabled: unavailableReason(.liveLaunch) == nil, perform: launchGame)
     }
-    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil && !launching && terminationTarget == nil }
+    var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
     var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
 
     var backendActionUnavailableKey: String? {
         if !backendStatus.backendAvailable { return "host.backend.error.unavailable" }
         if !backendStatus.protocolCompatible { return "host.backend.error.protocolMismatch" }
-        if busy { return "deadcells.status.backendBusy" }
+        if busy || launching || terminationTarget != nil { return "deadcells.status.backendBusy" }
         return nil
     }
 
@@ -324,8 +326,8 @@ final class DeadCellsModel: TrainerHostModel {
         if action == "exit" {
             guard let exitID, liveExits.contains(where: { $0.id == exitID }) else { return }
         }
-        let title = action == "exit" ? DeadCellsPlannedFunctions.teleportToExit.titleKey
-            : DeadCellsPlannedFunctions.revealMap.titleKey
+        let title = action == "exit" ? DeadCellsCheats.teleportToExit.label.rawKey
+            : DeadCellsCheats.revealMap.label.rawKey
         send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title)
     }
 
@@ -350,7 +352,7 @@ final class DeadCellsModel: TrainerHostModel {
                 return .init(key: "deadcells.status.noExitSelected")
             }
             return nil
-        default: return .init(key: "deadcells.status.notImplemented")
+        default: return .init(key: "deadcells.live.actionUnavailable")
         }
     }
 
@@ -361,20 +363,20 @@ final class DeadCellsModel: TrainerHostModel {
         switch id {
         case "refillFlasks":
             guard let runID = live?.runId else { return }
-            send(.liveRefillFlasks(runID: runID), operation: DeadCellsPlannedFunctions.refillFlasks.titleKey)
+            send(.liveRefillFlasks(runID: runID), operation: DeadCellsCheats.refillFlasks.label.rawKey)
         case "addScroll":
             guard let runID = live?.runId else { return }
-            send(.liveAddScroll(runID: runID), operation: DeadCellsPlannedFunctions.addScroll.titleKey)
-        case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsPlannedFunctions.liftCurse.titleKey)
-        case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsPlannedFunctions.clearMalaise.titleKey)
+            send(.liveAddScroll(runID: runID), operation: DeadCellsCheats.addScroll.label.rawKey)
+        case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsCheats.liftCurse.label.rawKey)
+        case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsCheats.clearMalaise.label.rawKey)
         case "freezeTimer": toggleFreezeTimer()
         case "revealMap": performLiveEncounter("reveal")
         case "refreshShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
-            send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsPlannedFunctions.refreshShop.titleKey)
+            send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.refreshShop.label.rawKey)
         case "restockShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
-            send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsPlannedFunctions.restockShop.titleKey)
+            send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.restockShop.label.rawKey)
         case "teleportToExit": performLiveEncounter("exit", exitID: selectedLiveExitID)
         default: break
         }
@@ -418,9 +420,9 @@ final class DeadCellsModel: TrainerHostModel {
     func toggleLiveFeature(_ id: String) {
         let field = nativeToggleField(id)
         guard liveToggleUnavailableReason(id) == nil,
-              let function = DeadCellsPlannedFunctions.all.first(where: { $0.id == id }) else { return }
+              let function = DeadCellsCheats.catalog.definition(id: id), function.kind == .toggle else { return }
         if liveReady, let state = live?.flag(field) {
-            setLive(field, value: !state, operation: function.titleKey)
+            setLive(field, value: !state, operation: function.label.rawKey)
             return
         }
         let value = !desiredToggle(field)
@@ -428,7 +430,7 @@ final class DeadCellsModel: TrainerHostModel {
         var intents = pendingToggles[field] ?? .init(acknowledged: desiredToggles[field] ?? false)
         intents.enqueue(entry)
         pendingToggles[field] = intents
-        send(.setDesiredToggle(field: field, value: value), operation: function.titleKey, completion: { [weak self] _ in
+        send(.setDesiredToggle(field: field, value: value), operation: function.label.rawKey, completion: { [weak self] _ in
             guard let self, var current = self.pendingToggles[field], current.settle(entry.id) else { return }
             self.pendingToggles[field] = current.pending.isEmpty ? nil : current
         })
@@ -590,6 +592,9 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
+        if cheat.kind == .toggle && cheat.id != DeadCellsCheats.infiniteHealth.id {
+            return liveTogglePresentation(cheat.id)
+        }
         let supported = cheat.id == DeadCellsCheats.infiniteHealth.id
         let unavailableReason = desiredUnavailableReason
         return TrainerFeaturePresentation(
@@ -605,25 +610,13 @@ final class DeadCellsModel: TrainerHostModel {
         )
     }
 
-    /// A planned function is not supported yet: its row cannot be used and
-    /// gives its reason, the same as its search result.
-    func plannedPresentation(_ function: DeadCellsPlannedFunction) -> TrainerFeaturePresentation {
-        TrainerFeaturePresentation(
-            enabled: false,
-            supported: false,
-            connected: connected,
-            active: false,
-            dormant: false,
-            activationPending: false,
-            canActivate: false,
-            canEditDesired: false,
-            unavailableReason: function.reason
-        )
-    }
-
     func toggle(_ cheat: TrainerCheatDefinition) {
-        guard cheat.id == DeadCellsCheats.infiniteHealth.id else { return }
-        setInfiniteHealth(!infiniteHealthEnabled)
+        guard cheat.kind == .toggle else { return }
+        if cheat.id == DeadCellsCheats.infiniteHealth.id {
+            setInfiniteHealth(!infiniteHealthEnabled)
+        } else {
+            toggleLiveFeature(cheat.id)
+        }
     }
 
     func disableAll() {
@@ -893,6 +886,10 @@ final class DeadCellsModel: TrainerHostModel {
             } else if let live {
                 observation.retainWardrobeChoices(from: live)
             }
+            if detached || live?.pid != observation.pid || live?.runId != observation.runId || observation.phase != .ready {
+                selectedMutationToAdd = nil
+                selectedMutationToRemove = nil
+            }
             if live != observation { live = observation }
         } catch {
             clearLiveObservation()
@@ -915,6 +912,8 @@ final class DeadCellsModel: TrainerHostModel {
         stopStartupProbe()
         if live != nil { editGeneration &+= 1 }
         live = nil
+        selectedMutationToAdd = nil
+        selectedMutationToRemove = nil
         detached = false
         connectionChange = nil
         selectedLiveExitID = nil

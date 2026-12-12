@@ -29,11 +29,9 @@ private struct DeadCellsMutationControls: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var selectedGroup: Group?
-    @State private var selectedAddID: String?
-    @State private var selectedRemoveID: String?
 
     var body: some View {
-        let planned = DeadCellsPlannedFunctions.self
+        let workbench = DeadCellsWorkbench.self
         let current = ordered(model.liveMutations)
         let activeIDs = Set(current.map(\.id))
         let candidates = ordered(model.liveMutationChoices.filter { !activeIDs.contains($0.id) })
@@ -41,54 +39,58 @@ private struct DeadCellsMutationControls: View {
             mutation.category.flatMap { Group(rawValue: $0.lowercased()) } ?? .general
         }
         let groups = Group.allCases.filter { byGroup[$0] != nil }
-        let group = selectedGroup.flatMap { groups.contains($0) ? $0 : nil } ?? groups.first
+        let selected = candidates.first { $0.id == model.selectedMutationToAdd }
+        let group = selected.map { $0.category.flatMap { Group(rawValue: $0.lowercased()) } ?? .general }
+            ?? selectedGroup.flatMap { groups.contains($0) ? $0 : nil } ?? groups.first
         let available = group.flatMap { byGroup[$0] } ?? []
-        let removal = current.first { $0.id == selectedRemoveID }
-        let addition = available.first { $0.id == selectedAddID }
+        let removal = current.first { $0.id == model.selectedMutationToRemove }
+        let addition = available.first { $0.id == model.selectedMutationToAdd }
 
         VStack(spacing: 1) {
             TrainerLabeledControlRow(
-                title: text(planned.removeMutation.titleKey),
-                icon: planned.removeMutation.icon,
-                tint: removal != nil && model.canEditLiveMutations ? theme.accent : theme.inactive,
+                title: text(workbench.removeMutation.titleKey),
+                icon: workbench.removeMutation.icon,
+                tint: model.mutationRemovalIssue == nil ? theme.accent : theme.inactive,
                 emphasized: false,
                 layout: .pickerAction
             ) {
                 mutationPicker(
                     current,
                     selectedID: removal?.id,
-                    labelKey: planned.removeMutation.titleKey,
-                    identifier: "deadcells.\(DeadCellsPlannedFunctions.removeMutation.id).mutation"
-                ) { selectedRemoveID = $0 }
+                    labelKey: workbench.removeMutation.titleKey,
+                    identifier: "deadcells.\(DeadCellsWorkbench.removeMutation.id).mutation"
+                ) { model.selectedMutationToRemove = $0 }
                 TrainerShortcutBadgeSlot(text: nil)
                 TrainerSecondaryActionButton(
-                    title: text(planned.removeMutation.titleKey + ".action"),
-                    enabled: removal != nil && model.canEditLiveMutations,
-                    accessibilityLabel: text(planned.removeMutation.titleKey),
+                    title: text(workbench.removeMutation.titleKey + ".action"),
+                    enabled: model.mutationRemovalIssue == nil,
+                    helpText: model.mutationRemovalIssue.map { localization.string($0) } ?? "",
+                    accessibilityLabel: text(workbench.removeMutation.titleKey),
                     role: .destructive
                 ) {
                     if let removal { model.performLiveMutation("remove", id: removal.id) }
                 }
                 .accessibilityIdentifier("deadcells.removeMutation.action")
             }
-            TrainerLabeledControlRow(
-                title: localization.string(planned.resetMutations.titleKey), icon: planned.resetMutations.icon,
-                tint: model.canEditLiveMutations ? theme.accent : theme.inactive, emphasized: false,
-                helpText: localization.string("deadcells.feature.resetMutations.help")
+            TrainerCheatOneShotRow(
+                definition: DeadCellsCheats.resetMutations,
+                tint: model.mutationResetIssue == nil ? theme.accent : theme.inactive
             ) {
+                EmptyView()
+            } actionButton: {
                 TrainerSecondaryActionButton(
                     title: localization.string("deadcells.feature.resetMutations.action"),
-                    enabled: model.canEditLiveMutations,
-                    helpText: localization.string("deadcells.feature.resetMutations.help"),
-                    accessibilityLabel: localization.string(planned.resetMutations.titleKey)
+                    enabled: model.mutationResetIssue == nil,
+                    helpText: model.mutationResetIssue.map { localization.string($0) } ?? localization.string("deadcells.feature.resetMutations.help"),
+                    accessibilityLabel: localization.string(workbench.resetMutations.titleKey)
                 ) {
                     model.resetLiveMutations()
                 }
             }
             TrainerDualPickerActionRow(
-                title: text(planned.acquireMutation.titleKey),
-                icon: planned.acquireMutation.icon,
-                tint: addition != nil && model.canEditLiveMutations ? theme.accent : theme.inactive,
+                title: text(workbench.acquireMutation.titleKey),
+                icon: workbench.acquireMutation.icon,
+                tint: model.mutationAdditionIssue == nil ? theme.accent : theme.inactive,
                 emphasized: false
             ) {
                 TrainerNestedPopupButton(
@@ -105,7 +107,7 @@ private struct DeadCellsMutationControls: View {
                     accessibilityIdentifier: "deadcells.acquireMutation.first"
                 ) { id in
                     selectedGroup = Group(rawValue: id)
-                    selectedAddID = nil
+                    model.selectedMutationToAdd = nil
                 }
                 .trainerPicker(.layoutAllocated, state: groups.isEmpty ? .unavailable : .interactive)
             } secondPicker: {
@@ -113,16 +115,17 @@ private struct DeadCellsMutationControls: View {
                     available,
                     selectedID: addition?.id,
                     labelKey: "deadcells.feature.acquireMutation.mutation",
-                    identifier: "deadcells.\(DeadCellsPlannedFunctions.acquireMutation.id).second",
+                    identifier: "deadcells.\(DeadCellsWorkbench.acquireMutation.id).second",
                     role: .layoutAllocated
-                ) { selectedAddID = $0 }
+                ) { model.selectedMutationToAdd = $0 }
             } shortcut: {
                 TrainerShortcutBadgeSlot(text: nil)
             } action: {
                 TrainerSecondaryActionButton(
-                    title: text(planned.acquireMutation.titleKey + ".action"),
-                    enabled: addition != nil && model.canEditLiveMutations,
-                    accessibilityLabel: text(planned.acquireMutation.titleKey)
+                    title: text(workbench.acquireMutation.titleKey + ".action"),
+                    enabled: model.mutationAdditionIssue == nil,
+                    helpText: model.mutationAdditionIssue.map { localization.string($0) } ?? "",
+                    accessibilityLabel: text(workbench.acquireMutation.titleKey)
                 ) {
                     if let addition { model.performLiveMutation("add", id: addition.id) }
                 }
@@ -130,10 +133,10 @@ private struct DeadCellsMutationControls: View {
             }
         }
         .onChange(of: current.map(\.id)) { _, ids in
-            if let selectedRemoveID, !ids.contains(selectedRemoveID) { self.selectedRemoveID = nil }
+            if let selectedRemoveID = model.selectedMutationToRemove, !ids.contains(selectedRemoveID) { model.selectedMutationToRemove = nil }
         }
         .onChange(of: available.map(\.id)) { _, ids in
-            if let selectedAddID, !ids.contains(selectedAddID) { self.selectedAddID = nil }
+            if let selectedAddID = model.selectedMutationToAdd, !ids.contains(selectedAddID) { model.selectedMutationToAdd = nil }
         }
     }
 

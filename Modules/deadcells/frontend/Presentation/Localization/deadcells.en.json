@@ -10,11 +10,9 @@
     "deadcells.feature.infiniteHealth": "Infinite Health",
     "deadcells.feature.gameSpeed": "Game Speed",
     "deadcells.feature.gameSpeed.help": "Adjust Dead Cells game speed; the current value is shown as a multiplier.",
-    "deadcells.shortcut.plannedDefaultTitle": "{0} (planned default)",
-    "deadcells.shortcut.plannedUnavailable": "Planned shortcut; not active yet.",
     "deadcells.shortcut.decreaseGameSpeed": "Decrease Game Speed",
     "deadcells.shortcut.increaseGameSpeed": "Increase Game Speed",
-    "deadcells.status.connectionUnavailable": "Connecting to Dead Cells isn't supported yet.",
+    "deadcells.status.connectionUnavailable": "Launch Dead Cells from the trainer and start a run.",
     "deadcells.status.backendBusy": "Wait for the backend to finish the current operation.",
     "deadcells.status.updatingGameSpeed": "Updating Game Speed",
     "deadcells.manage.profiles": "Custom Profiles",
@@ -60,7 +58,6 @@
     "deadcells.field.cellsMultiplier": "Enemy Cell Drops",
     "deadcells.cellsMultiplier.help": "Multiplies cells newly dropped by enemies. Cells already on the ground keep their value.",
     "deadcells.error.cellsMultiplierRange": "Enter a whole Enemy Cell Drops multiplier from 1× to 20×.",
-    "deadcells.feature.goldMultiplier": "Gold Multiplier",
     "deadcells.feature.invincibility": "Invincibility",
     "deadcells.feature.oneHitKills": "One-Hit Kills",
     "deadcells.feature.infiniteFlasks": "Infinite Health Flask",
@@ -76,7 +73,6 @@
     "deadcells.feature.addScroll.action": "Use",
     "deadcells.feature.addScroll.help": "Choose which stat to increase in the game.",
     "deadcells.saveEditor.title": "Save Editor",
-    "deadcells.status.notImplemented": "Planned; not implemented yet.",
     "deadcells.section.mutations": "Mutations",
     "deadcells.section.equipment": "Equipment",
     "deadcells.section.progression": "Progression",
@@ -394,6 +390,7 @@
     "deadcells.feature.infiniteCells.help": "Invest with the Collector and Legendary Forge without consuming cells.",
     "deadcells.feature.infiniteAmmo.help": "Beginner’s Bow, Quick Bow, Nerves of Steel, Marksman’s Bow, Infantry Bow, Ice Bow, Gilded Yumi, Hokuto’s Bow, Multiple-nocks Bow, Magic Bow, Blowgun, Sonic Carbine, Throwing Knife, Shrapnel Axes and both attacks of the Ice Crossbow keep their current ammo. Empty weapons stay empty. Free shots aren’t recoverable or counted as lodged ammo. Bow and Endless Quiver and Alchemic Carbine already have unlimited ammo; other finite-ammo weapons are unchanged.",
     "deadcells.live.staleProfile": "The loaded Dead Cells profile changed. Refresh and choose again.",
-    "deadcells.feature.unlockRune.alreadyOwned": "This profile already owns the Vine Rune."
+    "deadcells.feature.unlockRune.alreadyOwned": "This profile already owns the Vine Rune.",
+    "deadcells.status.selectMutation": "Select a mutation first."
   }
 }

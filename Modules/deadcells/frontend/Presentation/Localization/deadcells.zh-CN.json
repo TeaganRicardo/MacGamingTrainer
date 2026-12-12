@@ -10,11 +10,9 @@
     "deadcells.feature.infiniteHealth": "无限生命",
     "deadcells.feature.gameSpeed": "游戏速度",
     "deadcells.feature.gameSpeed.help": "调整《死亡细胞》游戏速度；当前速度以倍数显示。",
-    "deadcells.shortcut.plannedDefaultTitle": "{0}（预设）",
-    "deadcells.shortcut.plannedUnavailable": "预设快捷键，尚未启用。",
     "deadcells.shortcut.decreaseGameSpeed": "降低游戏速度",
     "deadcells.shortcut.increaseGameSpeed": "提高游戏速度",
-    "deadcells.status.connectionUnavailable": "暂不支持连接《死亡细胞》。",
+    "deadcells.status.connectionUnavailable": "请从修改器启动《死亡细胞》并进入游戏。",
     "deadcells.status.backendBusy": "请等待后端完成当前操作。",
     "deadcells.status.updatingGameSpeed": "更新游戏速度",
     "deadcells.manage.profiles": "自定义配置",
@@ -60,7 +58,6 @@
     "deadcells.field.cellsMultiplier": "敌人掉落细胞倍率",
     "deadcells.cellsMultiplier.help": "调整敌人新掉落的细胞数量，已经掉在地上的细胞保持原值。",
     "deadcells.error.cellsMultiplierRange": "请输入 1× 至 20× 之间的整数倍率。",
-    "deadcells.feature.goldMultiplier": "金币获取倍率",
     "deadcells.feature.invincibility": "无敌模式",
     "deadcells.feature.oneHitKills": "一击必杀",
     "deadcells.feature.infiniteFlasks": "无限生命药瓶",
@@ -76,7 +73,6 @@
     "deadcells.feature.addScroll.action": "使用",
     "deadcells.feature.addScroll.help": "在游戏中选择要提升的属性。",
     "deadcells.saveEditor.title": "存档修改器",
-    "deadcells.status.notImplemented": "已规划，尚未实现。",
     "deadcells.section.mutations": "变异",
     "deadcells.section.equipment": "装备",
     "deadcells.section.progression": "永久进度",
@@ -394,6 +390,7 @@
     "deadcells.feature.infiniteCells.help": "在收藏家和传奇铸造所投入时不消耗细胞。",
     "deadcells.feature.infiniteAmmo.help": "初学者弓箭、迅捷之弓、钢铁意志、猎人长弓、步兵短弓、冰之弓、镀金弓、北斗之弓、多头弓、魔法弓、吹箭、音速卡宾枪、飞刀、碎裂手斧和寒冰弩的两种攻击均不扣现有弹药。弹药用尽后不会自动补充，免费弹体不可拾回，也不计入嵌入弹药。无限箭制弓和炼金卡宾枪原本不限弹药；其他有限弹药的武器不受影响。",
     "deadcells.live.staleProfile": "当前加载的《死亡细胞》档位已更换，请刷新后重新选择。",
-    "deadcells.feature.unlockRune.alreadyOwned": "当前档位已拥有藤蔓符文。"
+    "deadcells.feature.unlockRune.alreadyOwned": "当前档位已拥有藤蔓符文。",
+    "deadcells.status.selectMutation": "请先选择变异。"
   }
 }
