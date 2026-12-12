@@ -27,20 +27,24 @@ private func accepted(_ box: CommandMailbox, _ text: String) throws -> MailboxCo
     return response
 }
 
-private func checkControls(_ box: CommandMailbox, first: Bool) throws {
-    let payload = first ? withUnsafeBytes(of: Float(2)) { Data($0) }
-                        : withUnsafeBytes(of: Double(2)) { Data($0) } + Data(repeating: 1, count: 16)
-    let (_, ticket) = try box.control(.init(2, payload: payload), mutating: true) { reply in
+private func checkControls(_ box: CommandMailbox, speedHelper: UUID?) throws {
+    func payload(_ speed: Double) -> Data {
+        if let speedHelper {
+            return withUnsafeBytes(of: speed) { Data($0) } + withUnsafeBytes(of: speedHelper.uuid) { Data($0) }
+        }
+        return speed == 1 ? Data() : withUnsafeBytes(of: Float(speed)) { Data($0) }
+    }
+    let (_, ticket) = try box.control(.init(2, payload: payload(2)), mutating: true) { reply in
         guard reply.status == 0, reply.number == 2 else { return .failed(.unknown("bad readback")) }
-        if !first { return .accepted }
+        if speedHelper != nil { return .accepted }
         return .acknowledgeWith(.init(4, payload: withUnsafeBytes(of: reply.value) { Data($0) }))
     }
-    try require((ticket != nil) == first)
+    try require((ticket != nil) == (speedHelper == nil))
     if let ticket {
         try expect(.unacknowledged) { _ = try execute(box, "blocked") }
         try box.acknowledge(ticket)
     }
-    let (reset, _) = try box.control(.init(3), mutating: true) { _ in .accepted }
+    let (reset, _) = try box.control(.init(3, payload: payload(1)), mutating: true) { _ in .accepted }
     try require(reset.status == 0 && reset.number == 1)
 }
 
@@ -86,13 +90,22 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                 _exit(0)  // Successful receipt in flight: no close or ACK.
             }
             do {
-                if mode == "lost_control" {
+                if mode == "tainted_control" {
+                    let payload = withUnsafeBytes(of: Float(3)) { Data($0) }
+                    _ = try box.control(.init(2, payload: payload), mutating: true) { reply in
+                        if reply.tainted && reply.status == -2 && reply.value == 4 {
+                            return .failed(.unknown(reply.diagnostic))
+                        }
+                        return .failed(.refusal(Failure.refused))
+                    }
+                } else if mode == "lost_control" {
                     _ = try box.control(.init(5), mutating: true) { _ in .accepted }
                 } else {
                     _ = try execute(box, mode, timeout: 0.5)
                 }
                 throw Failure.check(#line)
-            } catch MailboxFailure.unknown {
+            } catch MailboxFailure.unknown(let detail) {
+                if mode == "tainted_control" { try require(detail == "clock readback failed") }
                 try require(box.tainted)
                 try expect(.restartRequired) { _ = try execute(box, "must-not-replay") }
                 try box.close()
@@ -117,7 +130,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try box.acknowledge(one.ticket)
         try other.close()
         do { _ = try execute(box, "refuse"); throw Failure.check(#line) } catch Failure.refused {}
-        try checkControls(box, first: cpu == CPU_TYPE_X86_64)
+        try checkControls(box, speedHelper: (params["speedHelper"] as? String).flatMap(UUID.init(uuidString:)))
         replaced = true
         try expect(.notSent(ESRCH)) { _ = try execute(box, "stale") }
         try expect(.notSent(ESRCH)) { _ = try box.control(.init(2), mutating: true) { _ in .accepted } }

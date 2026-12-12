@@ -109,16 +109,17 @@ final class CommandMailbox {
         } catch MailboxFailure.unknown(let detail) {
             throw unknown(detail)
         }
-        if reply.tainted || reply.status == MGT_MAILBOX_INSTALL_RESTART_REQUIRED.rawValue {
+        // A failed readback can both describe this mutation and retire the
+        // lease. Report the mutation once; future calls see restartRequired.
+        switch classify(reply) {
+        case .failed(.unknown(let detail)): throw unknown(detail)
+        case _ where reply.tainted || reply.status == MGT_MAILBOX_INSTALL_RESTART_REQUIRED.rawValue:
             poison()
             throw MailboxFailure.restartRequired
-        }
-        switch classify(reply) {
         case .accepted: break
         case .acknowledgeWith(let control):
             pending = MailboxTicket(.control(control))
         case .failed(.refusal(let error)): throw error
-        case .failed(.unknown(let detail)): throw unknown(detail)
         }
         return (reply, pending)
     }

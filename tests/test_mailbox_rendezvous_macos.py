@@ -40,6 +40,7 @@ from core.mailbox_rendezvous import (  # noqa: E402
 
 GAME_UUID_BYTES = "0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01"
 GAME_UUID_RAW = bytes.fromhex("112233445566778899aabbccddeeff01")
+SPEED_HELPER_UUID = uuid.UUID("4c039418-5303-44dc-a05e-7c47d9013ba2")
 
 
 class StandInMailbox(CommandMailbox):
@@ -157,10 +158,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_t *payload,
                                        uint32_t length, uint32_t *value, double *number,
                                        char *diag, size_t capacity) {{
-    (void)flags; (void)diag; (void)capacity;
+    (void)flags;
     static double speed = 1;
-    static uint32_t receipt;
     if (op == 5) _exit(0);
+#if defined(__x86_64__)
+    static uint32_t receipt;
     if (op == 4) {{
         uint32_t accepted;
         if (length != sizeof(accepted)) return -1;
@@ -172,11 +174,25 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
         float next;
         memcpy(&next, payload, sizeof(next));
         speed = next;
+        if (speed == 3) {{
+            process_tainted = 1;
+            *value = 4;
+            return failure(diag, capacity, INSTALL_RESTART_REQUIRED, "clock readback failed");
+        }}
         *value = receipt = 42;
-    }} else if (op == 2 && length == 24) {{
-        memcpy(&speed, payload, sizeof(speed));
-    }} else if (op == 3) speed = 1;
+    }} else if (op == 3 && !length) speed = 1;
     else if (op != 1) return -1;
+#else
+    static const uint8_t helper[16] = {{ {", ".join(map(str, SPEED_HELPER_UUID.bytes))} }};
+    (void)value;
+    if (length != sizeof(double) + sizeof(helper) || memcmp(payload + sizeof(double), helper, sizeof(helper)))
+        return failure(diag, capacity, INSTALL_FAILURE, "invalid clock payload");
+    double requested;
+    memcpy(&requested, payload, sizeof(requested));
+    if (op == 2) speed = requested;
+    else if (op == 3 && requested == 1) speed = 1;
+    else if (op != 1) return -1;
+#endif
     *number = speed;
     return 0;
 }}
@@ -419,6 +435,8 @@ def exercise_worker(worker, directory, mode, target, dylib, arch, other=None):
     (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=1048576, hostPID=os.getpid())))
     env = dict(os.environ, MGT_MAILBOX_RENDEZVOUS_DIR=str(directory), MGT_JSONL_SESSION_V1=str(session))
     params = dict(pid=target.pid, helper=str(dylib), uuid=str(uuid.UUID(bytes=GAME_UUID_RAW)), arch=arch)
+    if arch == "arm64":
+        params["speedHelper"] = str(SPEED_HELPER_UUID)
     if other:
         params["other"] = other.pid
     commands = [mode, "mutation", "mutation", "count"] if other else [mode]
@@ -443,7 +461,10 @@ def compare_clients(dylib, host, worker, arch):
         dylib, target_cputype=CPU_TYPE_X86_64 if deferred else CPU_TYPE_ARM64,
         require_filetype=MH_DYLIB, dashed=False,
     ))
-    for mode in ("normal", "late", "malformed", "invalid_utf8", "exit", "worker_loss", "lost_control"):
+    modes = ["normal", "late", "malformed", "invalid_utf8", "exit", "worker_loss", "lost_control"]
+    if deferred:
+        modes.append("tainted_control")
+    for mode in modes:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-diff-") as tmp_dir:
             directory = Path(tmp_dir)
             with owned_host(dylib, host, arch, directory, "python") as target:
@@ -467,11 +488,14 @@ def compare_clients(dylib, host, worker, arch):
                             assert reply.status == 0
                             return reply
 
-                        speed = control(2, struct.pack("<f", 2) if deferred else struct.pack("<d16s", 2, bytes(16)))
+                        def speed_payload(value):
+                            return struct.pack("<d16s", value, SPEED_HELPER_UUID.bytes)
+
+                        speed = control(2, struct.pack("<f", 2) if deferred else speed_payload(2))
                         assert speed.f64_value == 2
                         if deferred:
                             control(4, struct.pack("<I", speed.u32_value))
-                        assert control(3).f64_value == 1
+                        assert control(3, b"" if deferred else speed_payload(1)).f64_value == 1
                         assert box.execute("pause") == "echo:pause"
                         box.acknowledge()
                         with TestCase().assertRaises(AdapterError) as cancelled:
@@ -502,6 +526,10 @@ def compare_clients(dylib, host, worker, arch):
                         report_samples(arch, "python", data)
                     elif mode == "worker_loss":
                         assert box.execute("mutation") == "1"  # close without ACK
+                    elif mode == "tainted_control":
+                        reply = client.control(2, struct.pack("<f", 3), hi=box.generation_hi, lo=box.generation_lo)
+                        assert reply.tainted and reply.status == MGT_RDV_RESTART_REQUIRED and reply.u32_value == 4
+                        assert reply.diagnostic == "clock readback failed"
                     elif mode == "lost_control":
                         with TestCase().assertRaises((OSError, RendezvousProtocolError)):
                             client.control(5, hi=box.generation_hi, lo=box.generation_lo)
@@ -530,7 +558,7 @@ def compare_clients(dylib, host, worker, arch):
 
 if __name__ == "__main__" and sys.argv[1:] != ["--fixture"]:
     launch_fixture([sys.executable, __file__, "--fixture"],
-                   journey="core.mailbox_rendezvous", provisional=True)
+                   journey="core.mailbox_rendezvous", provisional=True, check=True)
     raise SystemExit(0)
 
 clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
