@@ -60,8 +60,16 @@ precondition(archived["target"] is NSNull)
 var localized = [SaveObject]()
 for (doc, expected) in [(slotDoc,slot), (optionsDoc,options), (customDoc,custom)] {
     precondition(doc["target"] as? [String:String] == expected)
+    let key = SaveKey(rootID: "local", relativePath: expected["relativePath"]!)
+    let bound = try codec.selected(for: key, snapshotID: nil)
+    let source = try bound.decode(store.read(key, snapshotID: nil))
     for language in ["en","zh-CN"] {
         localized.append(try run("query", doc, ["language": language, "limit": 200]))
+        let rows = bound.rows(source, language: language)
+        let selected = [rows.last!["id"] as! String, "unknown"]
+        let staged = bound.stagedRows(source, entryIDs: selected, generation: doc["baselineGeneration"] as! String,
+                                      language: language)
+        precondition((staged as NSArray).isEqual([rows.last!]))
     }
     for other in [slot,options,custom] where other != expected {
         try expect("invalid_request") { try run("target", doc, ["target": other]) }
