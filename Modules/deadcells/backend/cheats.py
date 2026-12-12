@@ -57,7 +57,7 @@ DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
         _value('extraFoodDropChance', '额外食物掉落率', 'Extra Food Drop Chance', -1),
         _value('extraGemDropChance', '额外宝石掉落率', 'Extra Gem Drop Chance', -1),
         _value('blueprintDropChance', '蓝图掉落率', 'Blueprint Drop Chance', -1),
-        _value('damageMultiplier', '武器命中伤害', 'Weapon Hit Damage', 1.0),
+        _value('damageMultiplier', '伤害倍率', 'Damage Multiplier', 1.0),
         _value('cellsMultiplier', '敌人掉落细胞倍率', 'Enemy Cell Drops', 1),
         _value('movementSpeed', '移动速度', 'Movement Speed', 1.0),
         _value('gameSpeed', '游戏速度', 'Game Speed', 1.0),

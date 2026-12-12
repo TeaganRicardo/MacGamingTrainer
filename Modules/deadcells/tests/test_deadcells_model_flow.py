@@ -180,12 +180,12 @@ model.setLocalMultiplier(.movementSpeed, 3.1)
 if model.localMultiplier(.movementSpeed) != 1.75 { fail("Movement Speed above the visible range was sent") }
 
 model.setLocalMultiplier(.damageMultiplier, 2.25)
-wait("Weapon Hit Damage was not staged independently") {
+wait("Damage Multiplier was not staged independently") {
     !model.busy && model.localMultiplier(.damageMultiplier) == 2.25
         && model.localMultiplier(.movementSpeed) == 1.75 && model.gameSpeed == 1.0
 }
 model.setLocalMultiplier(.damageMultiplier, 3.1)
-if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Weapon Hit Damage was sent") }
+if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Damage Multiplier was sent") }
 
 model.setCellsMultiplier(20)
 wait("Enemy Cell Drops did not stage offline") { !model.busy && model.cellsMultiplier == 20 }

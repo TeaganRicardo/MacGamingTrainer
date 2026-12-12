@@ -31,9 +31,8 @@ from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, SHOP_PURCHASE_TYPES, in
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
-from one_hit import ENTITY_APPLY_ATTACK, install_one_hit_guard
+from player_damage import install_player_damage
 from shop_restock import restock_shop
-from weapon_hit_damage import install_weapon_hit_damage
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -1475,7 +1474,6 @@ class LiveUpdate:
         install_free_shop_purchases(self.code, self.encode, self.free_shop_purchases, tIndex)
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
-        install_one_hit_guard(self.code, self.encode, self.one_hit_kills)
         multiplier = self.speed_multiplier(self.multiplier_slots["gameSpeed"])
         speed_op = self.function.ops[68]
         if speed_op.op != "ToSFloat" or speed_op.df["dst"].value != 22 or speed_op.df["src"].value != 15:
@@ -1651,7 +1649,7 @@ def recipe(source: bytes) -> list[list]:
     if code.serialise() != source:
         raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
     base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, ENTITY_APPLY_ATTACK, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS)]
+    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS)]
     update = LiveUpdate(code)
     update.install()
     update.install_flask_charge_guard()
@@ -1660,8 +1658,9 @@ def recipe(source: bytes) -> list[list]:
     function_indices.extend(install_free_movement(
         code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
     ))
-    function_indices.append(install_weapon_hit_damage(
+    function_indices.extend(install_player_damage(
         code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
+        update.one_hit_kills, update.new_global(321),
     ))
     function_indices.append(install_bow_recovery(code, update.encode, update.bow_recovery))
     function_indices.extend(install_ammo_guards(code, update.encode, update.infinite_ammo))

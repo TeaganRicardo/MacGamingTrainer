@@ -60,7 +60,7 @@ def fixture():
     )
 
 
-_INTS = {1: 0, 14: 2, 15: 3, 4: 11, 0: 13, 10: 12, 7: 10, 100: 100}
+_INTS = {1: 0, 14: 2, 15: 3, 4: 11, 0: 13, 10: 12, 7: 10, 89: 20, 100: 100}
 _FLOATS = {1: 0.0, 3: 1.0, 49: 0.4, 0: 0.5}
 
 
@@ -78,6 +78,8 @@ def execute(ops, start, regs, globals_, calls):
             regs[fields["obj"]].fields[fields["field"]] = regs[fields["src"]]
         elif op.op in ("GetGlobal",):
             regs[fields["dst"]] = globals_[fields["global"]]
+        elif op.op == "SetGlobal":
+            globals_[fields["global"]] = regs[fields["src"]]
         elif op.op in ("GetMem",):
             regs[fields["dst"]] = regs[fields["bytes"]][regs[fields["index"]]]
         elif op.op in ("Int", "Float",):
