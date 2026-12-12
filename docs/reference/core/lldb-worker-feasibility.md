@@ -50,12 +50,32 @@ detach. The Python-disabled candidate rejects the runtime loader symbol and
 any observed Python mapping. The driver sets scratch homes and passes no
 Python environment to either route.
 
-Each worker starts its own signed heartbeat child. It receives only an
+In the timing runs each worker starts its own signed heartbeat child. It receives only an
 expected image UUID, never a PID. It checks the child PID, UUID and architecture,
 detaches, reconnects to the same process and then rejects a deliberately wrong
 UUID. Each result requires six subsequent heartbeats. One extra C++ worker per
 architecture is killed **after release**. The supervisor then starts fresh
 workers, alternating between C++ and the App's Python binding.
+
+## Same-target survival
+
+```sh
+python3.15 -B tests/fixtures/lldb_worker/measure.py "$APP" "$LLDB_BUILD" \
+  --native-build "$NATIVE_BUILD" --survival
+```
+
+Here the supervisor owns the signed heartbeat, not the debugger. The C++
+probe finds that one sibling by its exact executable path in the private
+fixture directory. The supervisor verifies the PID and a stopped 10 ms
+heartbeat before killing the worker either at that stop or after confirmed
+detach. Each case requires six new ticks **before** the original packaged
+Python binding observes the same target, checks its image and detaches,
+then six more. The unreaped child and Core process-start identity must match
+throughout. No resume signal, mutation or receipt replay is sent.
+
+On the same test Mac both interruption points passed on arm64 and Rosetta.
+This checks OS release and read-only reattachment. The adapter still owns
+the result of any interrupted mutation and may not infer it from liveness.
 
 ## Measurements
 
