@@ -18,14 +18,10 @@ struct DeadCellsLiveEquipment: Decodable, Equatable {
     let quality: Int
     let legendary: Bool
     let canMakeLegendary: Bool
+    let ranged: Bool
     let affixes: [DeadCellsLiveChoice]
     let inactiveAffixes: [DeadCellsLiveChoice]
-}
-
-struct DeadCellsLiveCompatibleAffixes: Decodable, Equatable {
-    let slot: String
-    let token: Int
-    let choices: [DeadCellsLiveChoice]
+    let compatibleAffixes: [String]?
 }
 
 enum DeadCellsWardrobeKind: String, Decodable {
@@ -128,16 +124,7 @@ extension DeadCellsModel {
     }
 
     func compatibleLiveAffixes(for item: DeadCellsLiveEquipment) -> [DeadCellsLiveChoice]? {
-        guard liveEquipment.contains(item), let options = live?.compatibleAffixes,
-              options.slot == item.slot, options.token == item.token else { return nil }
-        return options.choices
-    }
-
-    func requestLiveAffixChoices(for item: DeadCellsLiveEquipment) {
-        guard equipmentUnavailableReason(.liveAffix, item: item) == nil,
-              let runID = liveEquipmentGeneration else { return }
-        send(.liveAffix(action: "options", runID: runID, slot: item.slot, token: item.token, id: nil),
-             operation: "deadcells.feature.equipment.loadModifiers", announceSuccess: false)
+        item.compatibleAffixes?.compactMap { live?.compatibleAffixChoices?[$0] }
     }
 
     func performLiveAffix(_ action: String, id: String, item: DeadCellsLiveEquipment) {
@@ -223,13 +210,6 @@ extension DeadCellsModel {
         livePermanentRunes != nil ? unavailableReason(.liveBlueprintDiscovery) : liveValueUnavailableReason
     }
 
-    func loadDiscoverableBlueprints(_ function: DeadCellsDestination) {
-        guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
-              let generation = livePermanentRunes?.profileGeneration else { return }
-        send(.liveBlueprintDiscovery(runID: runID, profileGeneration: generation, id: nil),
-             operation: function.titleKey + ".load", announceSuccess: false)
-    }
-
     func discoverBlueprint(_ choice: DeadCellsLiveChoice, as function: DeadCellsDestination) {
         guard blueprintDiscoveryUnavailable == nil, let runID = live?.runId,
               let generation = livePermanentRunes?.profileGeneration,
@@ -270,13 +250,11 @@ extension DeadCellsModel {
 
     struct WardrobeOwner: Hashable {
         let progression: ProgressionOwner
-        let witness: DeadCellsLiveObservation.WardrobeWitness?
-        let menu: Int?
+        let generation: Int?
     }
 
     func wardrobeOwner(_ kind: DeadCellsWardrobeKind) -> WardrobeOwner {
-        WardrobeOwner(progression: progressionOwner,
-                      witness: live?.wardrobeWitness, menu: wardrobeSelection(for: kind)?.menuID)
+        WardrobeOwner(progression: progressionOwner, generation: wardrobeSelection(for: kind)?.generation)
     }
 
     func wardrobeSelection(for kind: DeadCellsWardrobeKind) -> DeadCellsLiveObservation.WardrobeSelection? {
@@ -291,22 +269,13 @@ extension DeadCellsModel {
         liveReady ? unavailableReason(kind.command) : liveValueUnavailableReason
     }
 
-    func loadWardrobe(_ kind: DeadCellsWardrobeKind) {
-        guard wardrobeUnavailable(kind) == nil, let runID = live?.runId else { return }
-        let request: DeadCellsRequest = switch kind {
-        case .outfit: .liveOutfitOptions(runID: runID)
-        case .head: .liveHeadOptions(runID: runID)
-        }
-        send(request, operation: kind.function.titleKey + ".load", announceSuccess: false)
-    }
-
     func wearWardrobeChoice(_ id: String, kind: DeadCellsWardrobeKind) {
         guard wardrobeUnavailable(kind) == nil, let runID = live?.runId, let selection = wardrobeSelection(for: kind),
-              let menuID = selection.menuID, id != selection.currentID,
+              id != selection.currentID,
               selection.choices.contains(where: { $0.id == id }) else { return }
         let request: DeadCellsRequest = switch kind {
-        case .outfit: .liveWearOutfit(runID: runID, menuID: menuID, id: id)
-        case .head: .liveWearHead(runID: runID, menuID: menuID, id: id)
+        case .outfit: .liveWearOutfit(runID: runID, generation: selection.generation, id: id)
+        case .head: .liveWearHead(runID: runID, generation: selection.generation, id: id)
         }
         send(request, operation: kind.function.titleKey)
     }
@@ -316,21 +285,22 @@ extension DeadCellsModel {
             return dropChanceUnavailableReason(function.id)
         }
         switch function.id {
-        case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
+        case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop",
              "teleportToExit", "restockShop":
             return runActionUnavailableReason(function.id)
         case "health": return liveValueUnavailableReason("life")
         case "cells": return liveValueUnavailableReason("cells")
         case "gold": return liveValueUnavailableReason("money")
         case "flasks": return liveValueUnavailableReason("healings")
-        case "brutality": return liveValue("brutalityTier") == nil ? liveValueUnavailableReason : nil
-        case "tactics": return liveValue("tacticTier") == nil ? liveValueUnavailableReason : nil
-        case "survival": return liveValue("survivalTier") == nil ? liveValueUnavailableReason : nil
+        case "extraJumps": return liveValueUnavailableReason("extraJumps")
+        case "brutality": return liveValueUnavailableReason("brutalityTier")
+        case "tactics": return liveValueUnavailableReason("tacticTier")
+        case "survival": return liveValueUnavailableReason("survivalTier")
         case "curse": return liveValueUnavailableReason("curseCounter")
         case "malaise": return liveValueUnavailableReason("heroInfection")
-        case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
+        case "levelTime": return liveValueUnavailableReason("gameTimeS")
         case "ammo":
-            return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
+            return liveReady && live?.ammunition?.isEmpty == false ? unavailableReason(.liveSet) : liveValueUnavailableReason
         case "gameSpeed", "infiniteHealth":
             return desiredUnavailableReason
         case "cellsMultiplier": return cellsMultiplierUnavailableReason
@@ -338,7 +308,8 @@ extension DeadCellsModel {
             return localMultiplierUnavailableReason(.movementSpeed)
         case "damageMultiplier":
             return localMultiplierUnavailableReason(.damageMultiplier)
-        case "areaKills", "scrollFragments", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
+        case "scrollFragments": return liveValueUnavailableReason(function.id)
+        case "areaKills", "activeBossCells", "bossStemCells", "recyclingLevel", "goldReservesLevel":
             return liveValue(function.id) == nil ? liveValueUnavailableReason : nil
         case "unlockRune":
             guard let runes = livePermanentRunes else { return liveValueUnavailableReason }
