@@ -24,6 +24,7 @@ from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
+from test_deadcells_binary_editor import slot  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
@@ -154,9 +155,11 @@ try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPath
 def stage(root, manifest):
     module = manifest.source_path.parent
     shutil.copyfile(manifest.source_path, root / "module.json")
-    rules = Path("backend/workshop/rules.json")
-    (root / rules.parent).mkdir(parents=True)
-    shutil.copyfile(module / rules, root / rules)
+    for name in ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
+                 "editor/binary/enum_layouts.json"):
+        resource = Path("backend") / name
+        (root / resource.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(module / resource, root / resource)
     build_worker("deadcells", root / "worker", optimize=False)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
@@ -236,6 +239,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         (adapter.game_directory / "res.pak").write_bytes(descriptions)
     send("item_description_catalog")
     send("item_description_catalog", extra=True)
+    saves = native.game_directory / "save"
+    saves.mkdir()
+    (saves / "user_0.dat").write_bytes(slot(active_scene=True, forge=((1, 2),)))
+    (saves / "dc_options.json").write_text('{"showModsUI":false,"savedAssistMode":{"revealMap":true}}')
+    (saves / "customGameData_0.json").write_text('{"startingMoney":123}')
+    send("save_editor_inventory")
+    send("save_editor_open")
+    for current, old in (("dc_options.json", "user_0.dat"), ("user_0.dat", "customGameData_0.json"),
+                         ("customGameData_0.json", "dc_options.json")):
+        send("save_editor_open", source={"rootId": "local", "relativePath": current}, language="zh-CN",
+             target={"rootId": "local", "relativePath": old})
     replies = launch(root, requests, "deadcells_swift_offline")
     assert len(requests) == len(replies) and replies[2] == replies[3]
     assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
@@ -244,8 +258,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for i, (request, actual) in enumerate(zip(requests, replies)):
         if i == 3:
             continue
-        with patch("logging.exception"):
+        with patch("logging.exception"), patch.dict(os.environ, {"HOME": temporary, "CFFIXED_USER_HOME": temporary}):
             expected = router.handle(request)
+        if request["command"] == "save_editor_open":
+            for reply in (actual, expected):
+                assert reply["ok"] and reply["result"].pop("workspaceId")
+                assert reply["result"].pop("baselineGeneration") == reply["result"]["review"].pop("baselineGeneration")
         if expected["ok"] and request["command"] == "export_workshop":
             compare_exports(actual, expected, target)
         normalize_generated_dates(actual)
