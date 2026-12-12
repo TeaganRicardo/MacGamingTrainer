@@ -140,8 +140,8 @@ The first integration uses Hades II because its existing client already has
 a read-only prewarm request. The C++ worker accepts the selected image
 architecture and UUID at startup. It uses the same sequential JSONL request
 IDs, result/error envelope, release state and 8 MiB line bound as
-`core.sidecar`. It does not take a PID, run the executable, or accept
-expressions. No Host IPC changes or additional intermediary are needed.
+`core.sidecar`. File-only mode has no process owner. No Host IPC changes or
+additional intermediary are needed.
 
 Run with the same App and SDKs as above, including the LLVM headers matching
 the packaged LLVM image:
@@ -160,16 +160,38 @@ native worker, a fresh session parsed the fixture with the original App's
 Python binding and the unmodified module worker. The session switch is
 explicit; it never retries a failed command.
 
+### Read-only attach through the Hades II client
+
+Add `--attach` to the preceding command. Only the test executable supplies an
+entry point. It selects the signed arm64 heartbeat among its supervisor's
+children by executable path and Core UTC start time. It retains the kernel
+start microseconds as well. A v1 `transport.attach` PID can only refer to
+that owner. No request accepts an address, expression or script.
+
+The same prewarmed worker attaches, verifies the lifetime, architecture,
+UUID and mapped Mach-O header, and resumes before replying. The supervisor
+checks the original start time and new ticks while attached and after release.
+macOS can transfer wait ownership to debugserver during tracing. The test
+uses an open supervisor pipe, not the target's current parent PID, to
+control its lifetime.
+
+The signed, re-extracted worker passed reuse, detach and reattach, explicit
+close, EOF, stale identity, wrong UUID and architecture, target exit during
+cleanup, and rejection of a replacement until a fresh session. EOF released
+the target but the client correctly reported an unconfirmed release when
+it received no receipt. In a separate session the packaged Python worker
+attached, rejected the non-game image as incompatible and released it.
+The tiny fixture's three prewarmed LLDB attaches took 261, 72 and 88 ms
+in the recorded run. These times exclude game initialization.
+
 ### Consumer handoff
 
-- **Hades II** (`transport_client.py`, `lldb_worker.py`): this slice covers
-  `hello`, `transport.prewarm`, and only the unattached cases of
-  `transport.alive`, `transport.detach`, and `transport.close`. It advertises
-  only prewarm. Do not select it for live sessions: the client currently
-  checks only `protocolVersion`, and a successful speculative worker is
-  adopted for attachment. LLDB's module cache belongs to that process.
-  Starting a second worker for attach would discard the prewarm benefit.
-- The remaining Hades II calls are `transport.attach`,
+- **Hades II** (`transport_client.py`, `lldb_worker.py`): the fixture exercises
+  `hello`, `transport.prewarm`, read-only `transport.attach`, `transport.alive`,
+  `transport.detach` and `transport.close`. The client checks only the
+  protocol version. Keep product selection unchanged until native query
+  preparation, game symbol verification and all consumer operations work.
+- The remaining Hades II calls are
   `transport.bootstrap_mailbox`, `transport.set_tainted`, `transport.execute`,
   `transport.acknowledge_result`, and `time_warp.{configure,current_speed,set_speed,reset}`.
   An initial lost attach can be retried only on an explicit later connection.
