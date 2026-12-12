@@ -23,7 +23,7 @@ struct HadesGatheringPanel: View {
     var body: some View {
         let profileGeneration = model.profileDraftGeneration
         return VStack(spacing: 1) {
-            TrainerLabeledControlRow(title: text("hades.gainResource"), icon: TrainerSemanticIcon.Action.acquire, tint: model.canMutate ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction) {
+            TrainerLabeledControlRow(title: text("hades.gainResource"), icon: HadesResourceIcon.icon(for: resource), tint: model.canMutate ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction) {
                 let moneyDescription = HadesDescription.tooltip(model.worldDescriptions["Money"], using: localization)
                 HadesDescriptionPopup(
                     label: text("hades.resources"), selection: $resource,
@@ -51,7 +51,7 @@ struct HadesGatheringPanel: View {
             let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
             TrainerPercentageSettingRow(
                 title: text("hades.fishing.title"),
-                icon: HadesWorkbenchIcon.fishing,
+                icon: HadesShortcutAction.generateFishing.icon,
                 input: $fishingInput,
                 hasOverride: model.fishingChance != nil,
                 enabled: model.canEditIntent,
@@ -385,7 +385,7 @@ struct HadesRoomsPanel: View {
     }
 
     /// Hades II's Generate row: grouped picker, shortcut badge, then Generate.
-    private func spawnRow(_ group: HadesRewardGroup, title key: String, icon: String) -> some View {
+    private func spawnRow(_ group: HadesRewardGroup, title key: String, icon: TrainerSemanticIcon) -> some View {
         let reason = model.rewardActionUnavailableReason(group)
         return TrainerGroupedOptionPicker(
             title: text(key),
@@ -412,7 +412,7 @@ struct HadesRoomsPanel: View {
         let reason = model.shortcutUnavailableReason(.applyWorldExit)
         return TrainerDualPickerActionRow(
             title: text("hades.worldActions.modifyExit"),
-            icon: HadesWorkbenchIcon.doorway,
+            icon: HadesShortcutAction.applyWorldExit.icon,
             tint: model.canSelectWorldExit ? theme.accent : theme.inactive,
             emphasized: model.selectedWorldExitLease != nil
         ) {
@@ -464,7 +464,7 @@ struct HadesRoomsPanel: View {
         let reason = model.shortcutUnavailableReason(.applyWorldOccurrence)
         return TrainerLabeledControlRow(
             title: text("hades.occurrence.title"),
-            icon: HadesWorkbenchIcon.characterReward,
+            icon: HadesShortcutAction.applyWorldOccurrence.icon,
             tint: model.canSelectWorldOccurrence ? theme.accent : theme.inactive,
             emphasized: pending,
             layout: .pickerAction
@@ -504,7 +504,7 @@ struct HadesRoomsPanel: View {
         )
         return TrainerLabeledControlRow(
             title: text("hades.chamberObject"),
-            icon: HadesWorkbenchIcon.chamberObject,
+            icon: HadesShortcutAction.generateChamberObject.icon,
             tint: model.canSelectChamberObject ? theme.accent : theme.inactive,
             emphasized: false,
             helpText: help,
@@ -537,7 +537,7 @@ struct HadesRoomsPanel: View {
         let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
         return TrainerPercentageSettingRow(
             title: text("hades.chaosGate.title"),
-            icon: HadesWorkbenchIcon.portal,
+            icon: HadesShortcutAction.generateChaosGate.icon,
             input: $chaosGateInput,
             hasOverride: model.chaosGateChance != nil,
             enabled: model.canEditIntent,
@@ -609,9 +609,9 @@ struct HadesRoomsPanel: View {
                 .trainerGroupedRows()
 
             VStack(spacing: 1) {
-                spawnRow(.olympian, title: "hades.spawn.olympianBoons", icon: TrainerSemanticIcon.Section.effects)
-                spawnRow(.pickup, title: "hades.spawn.pickupRewards", icon: TrainerSemanticIcon.Section.inventory)
-                spawnRow(.special, title: "hades.spawn.characterRewards", icon: HadesWorkbenchIcon.characterReward)
+                spawnRow(.olympian, title: "hades.spawn.olympianBoons", icon: HadesShortcutAction.spawnOlympian.icon)
+                spawnRow(.pickup, title: "hades.spawn.pickupRewards", icon: HadesShortcutAction.spawnPickup.icon)
+                spawnRow(.special, title: "hades.spawn.characterRewards", icon: HadesShortcutAction.spawnSpecial.icon)
             }
             .trainerShortcutBadgeLane(HadesRewardGroup.allCases.map { model.shortcutText($0.shortcut) })
             .trainerGroupedRows()

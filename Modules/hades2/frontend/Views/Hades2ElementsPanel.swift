@@ -72,14 +72,14 @@ struct Hades2ElementsPanel: View {
         )
     }
 
-    private func elementStyle(_ id: String) -> (icon: String, tint: Color) {
+    private func elementStyle(_ id: String) -> (icon: TrainerSemanticIcon, tint: Color) {
         switch id {
-        case "Fire": return ("flame.fill", theme.metricTint(.impact))
-        case "Water": return ("drop.fill", theme.metricTint(.reach))
-        case "Earth": return ("mountain.2.fill", theme.metricTint(.stability))
-        case "Air": return ("wind", theme.metricTint(.mobility))
-        case "Aether": return ("sparkles", theme.metricTint(.charge))
-        default: return ("circle.hexagongrid.fill", theme.accent)
+        case "Fire": return (.flame, theme.metricTint(.impact))
+        case "Water": return (.water, theme.metricTint(.reach))
+        case "Earth": return (.mountain, theme.metricTint(.stability))
+        case "Air": return (.wind, theme.metricTint(.mobility))
+        case "Aether": return (.spark, theme.metricTint(.charge))
+        default: return (.crystal, theme.accent)
         }
     }
 }

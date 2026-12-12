@@ -3,14 +3,14 @@ import SwiftUI
 struct TrainerMetricCard<Content: View, Accessory: View>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     let tint: Color
     let content: Content
     let accessory: Accessory
 
     init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         tint: Color,
         @ViewBuilder accessory: () -> Accessory,
         @ViewBuilder content: () -> Content
@@ -26,7 +26,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: icon)
+                    TrainerGlyph(icon, size: .metric)
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
                     Text(title)
@@ -52,7 +52,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
 }
 
 extension TrainerMetricCard where Accessory == EmptyView {
-    init(title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) {
+    init(title: String, icon: TrainerSemanticIcon, tint: Color, @ViewBuilder content: () -> Content) {
         self.init(title: title, icon: icon, tint: tint, accessory: { EmptyView() }, content: content)
     }
 }

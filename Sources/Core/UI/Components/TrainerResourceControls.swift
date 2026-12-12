@@ -27,7 +27,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
-    let icon: String
+    let icon: TrainerSemanticIcon
     @Binding var search: String
     @Binding var selection: String
     @Binding var amount: String
@@ -46,7 +46,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
 
     package init(
         title: String,
-        icon: String,
+        icon: TrainerSemanticIcon,
         search: Binding<String>,
         selection: Binding<String>,
         amount: Binding<String>,
@@ -167,7 +167,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
 
 package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.ID == String {
     let title: String?
-    let icon: String?
+    let icon: TrainerSemanticIcon?
     let pickerLabel: String
     @Environment(\.trainerTheme) private var theme
     @Binding var selection: String
@@ -182,7 +182,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
     let itemDescription: ((Item) -> String?)?
     let onAction: (String) -> Void
 
-    package init(title: String?, icon: String?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, itemDescription: ((Item) -> String?)? = nil, onAction: @escaping (String) -> Void) {
+    package init(title: String?, icon: TrainerSemanticIcon?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, itemDescription: ((Item) -> String?)? = nil, onAction: @escaping (String) -> Void) {
         self.title = title
         self.icon = icon
         self.pickerLabel = pickerLabel

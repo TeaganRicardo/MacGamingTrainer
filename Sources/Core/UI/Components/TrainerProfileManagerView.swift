@@ -113,7 +113,7 @@ package struct TrainerProfileManagerView: View {
                 guard lifetime.accepts(presentationID), canAct else { return }
                 actions.refresh()
             } label: {
-                Label(localization.localized("host.refresh"), systemImage: TrainerSemanticIcon.Concept.refresh)
+                Label(localization.localized("host.refresh"), trainerIcon: .refresh)
             }.disabled(!canAct)
         } content: {
             HStack(spacing: theme.compactControlSpacing) {
@@ -154,7 +154,7 @@ package struct TrainerProfileManagerView: View {
                             if selectedEntry.isNewer { newerToDelete = selectedEntry }
                             else { actions.delete(selectedEntry.name) }
                         } label: {
-                            Label(localization.localized("host.delete"), systemImage: TrainerSemanticIcon.Action.remove)
+                            Label(localization.localized("host.delete"), trainerIcon: .trash)
                         }
                         .disabled(!canUseSelection)
                         Spacer()

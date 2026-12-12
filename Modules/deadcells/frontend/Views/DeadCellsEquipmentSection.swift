@@ -49,7 +49,7 @@ struct DeadCellsEquipmentSection: View {
     private func equippedItemSummary(_ item: DeadCellsLiveEquipment?) -> some View {
         if let item {
             TrainerLabeledControlRow(
-                title: itemName(item), icon: TrainerSemanticIcon.Concept.item, tint: theme.accent, emphasized: true
+                title: itemName(item), icon: .crystal, tint: theme.accent, emphasized: true
             ) {
                 EmptyView()
             }
@@ -66,7 +66,7 @@ struct DeadCellsEquipmentSection: View {
     private var equippedSlot: some View {
         let title = text("deadcells.feature.equipment.equippedSlot")
         return TrainerLabeledControlRow(
-            title: title, icon: TrainerSemanticIcon.Section.inventory, tint: theme.accent, emphasized: true
+            title: title, icon: DeadCellsWorkbench.acquireEquipment.icon, tint: theme.accent, emphasized: true
         ) {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: slotTitle),
@@ -430,7 +430,7 @@ private struct DeadCellsEquipmentReplacementRows: View {
     }
 
     private func row<Control: View>(
-        _ key: String, icon: String, enabled: Bool = false, help: String, @ViewBuilder controls: () -> Control
+        _ key: String, icon: TrainerSemanticIcon, enabled: Bool = false, help: String, @ViewBuilder controls: () -> Control
     ) -> some View {
         TrainerLabeledControlRow(
             title: text(key), icon: icon, tint: enabled ? theme.accent : theme.inactive,

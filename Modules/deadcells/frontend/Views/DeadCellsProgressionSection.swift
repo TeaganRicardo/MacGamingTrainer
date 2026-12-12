@@ -86,7 +86,7 @@ struct DeadCellsProgressionSection: View {
         }
     }
 
-    private func metric(_ titleKey: String, field: String, icon: String) -> some View {
+    private func metric(_ titleKey: String, field: String, icon: TrainerSemanticIcon) -> some View {
         let observed = model.liveValue(field).flatMap(Int.init(exactly:))
         return TrainerCounterMetricCard(
             title: localization.string(titleKey), icon: icon, tint: theme.accent,

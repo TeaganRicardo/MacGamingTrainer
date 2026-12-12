@@ -56,11 +56,11 @@ struct TrainerFeedbackOverlay: View {
         }
     }
 
-    private var icon: String {
+    private var icon: TrainerSemanticIcon {
         switch notice?.tone {
-        case .success: return TrainerSemanticIcon.Feedback.toastSuccess
-        case .warning: return TrainerSemanticIcon.Feedback.toastWarning
-        default: return TrainerSemanticIcon.Feedback.toastInfo
+        case .success: return .success
+        case .warning: return .warning
+        default: return .info
         }
     }
 
@@ -69,7 +69,7 @@ struct TrainerFeedbackOverlay: View {
             if pageVisible, let notice {
                 let text = localization.string(notice.text)
                 HStack(alignment: .top, spacing: 12) {
-                    Label(text, systemImage: icon)
+                    Label(text, trainerIcon: icon)
                         .font(.callout)
                         .foregroundStyle(color)
                         .lineLimit(3)
@@ -92,7 +92,7 @@ struct TrainerFeedbackOverlay: View {
                             guard interactiveNoticeID == notice.id else { return }
                             onDismiss(notice.id)
                         } label: {
-                            Image(systemName: TrainerSemanticIcon.Action.dismiss)
+                            TrainerGlyph(.close)
                         }
                         .accessibilityLabel(localization.localized("host.feedback.collapse"))
                         .help(localization.localized("host.feedback.collapse"))

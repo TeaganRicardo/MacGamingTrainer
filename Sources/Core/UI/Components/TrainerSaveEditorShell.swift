@@ -38,7 +38,7 @@ package struct TrainerSaveEditorWindowHeader: View {
 
     package var body: some View {
         HStack(spacing: theme.sectionSpacing) {
-            Image(systemName: TrainerSemanticIcon.Tool.saveEditor)
+            TrainerGlyph(TrainerSemanticIcon.Tool.saveEditor)
                 .font(.title3)
                 .foregroundStyle(theme.accent)
             Text(title)
@@ -53,7 +53,7 @@ package struct TrainerSaveEditorWindowHeader: View {
             Spacer()
             if let refreshTitle, let onRefresh {
                 Button(action: onRefresh) {
-                    Image(systemName: TrainerSemanticIcon.Concept.refresh)
+                    TrainerGlyph(.refresh)
                 }
                 .buttonStyle(.borderless)
                 .disabled(!refreshEnabled)
@@ -115,7 +115,7 @@ package struct TrainerSaveEditorDocumentBar: View {
             .trainerPicker(.form, state: sourceEnabled ? .interactive : .unavailable)
 
             Button(action: onRefreshSources) {
-                Image(systemName: TrainerSemanticIcon.Concept.refresh)
+                TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
             .disabled(!sourceEnabled)
@@ -549,7 +549,7 @@ package struct TrainerSaveEditorReceiptPanel<Details: View>: View {
     package var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: theme.compactControlSpacing) {
-                Image(systemName: TrainerSemanticIcon.Feedback.toastSuccess)
+                TrainerGlyph(.success)
                     .foregroundStyle(theme.success)
                 Text(title)
                     .font(.callout.weight(.semibold))

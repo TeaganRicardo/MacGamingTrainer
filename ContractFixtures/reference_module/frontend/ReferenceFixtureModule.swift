@@ -25,9 +25,9 @@ enum ReferenceFixtureShortcutAction: String, CaseIterable {
         "referenceFixture.shortcut.\(rawValue)"
     }
 
-    var icon: String {
+    var icon: TrainerSemanticIcon {
         switch self {
-        case .toggleFeature: TrainerSemanticIcon.Concept.controls
+        case .toggleFeature: .controls
         case .disableAll: TrainerSemanticIcon.Tool.disableAll
         }
     }
@@ -44,7 +44,7 @@ enum ReferenceFixtureCheats {
         id: "sampleFeature",
         kind: .toggle,
         label: .key("referenceFixture.feature.sample"),
-        icon: TrainerSemanticIcon.Concept.controls,
+        icon: .controls,
         action: TrainerCheatActionSpec(command: ReferenceFixtureCommand.setEnabled.rawValue, valueParam: "value"),
         shortcutID: ReferenceFixtureShortcutAction.toggleFeature.rawValue
     )
