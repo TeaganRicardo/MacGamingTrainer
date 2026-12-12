@@ -42,7 +42,7 @@ for line in sys.stdin:
             time.sleep(0.005)
         assert (folder / "reply").exists(), "Host never released the Gold reply"
         row = next(row for row in state["rows"] if row["id"] == params["field"])
-        if params["field"] != "blueprintDropChance":  # Exercise the unchanged native readback.
+        if params["field"] not in ("blueprintDropChance", "movementSpeed"):  # Exercise the unchanged native readback.
             row["value"] = params["value"]
     if request["command"] == "live_encounter":
         with (folder / "exit-requests.jsonl").open("a") as sink:
@@ -232,6 +232,52 @@ window.contentView = host
 model.numericControlsExpanded = true
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
 
+// Keep the submitted multiplier visible while an old observation is in
+// flight. An invalid draft must never put the error on a valid readback.
+let damageLabel = localization.string("deadcells.feature.damageMultiplier")
+let speedLabel = localization.string("deadcells.feature.movementSpeed")
+let rangeError = localization.string("deadcells.error.damageMultiplierRange")
+let gate = folder.appendingPathComponent("reply")
+wait("Damage Multiplier did not mount") { field(damageLabel)?.stringValue == "2.0" }
+try FileManager.default.removeItem(at: gate)
+type("3.0", into: field(damageLabel)!)
+finish()
+wait("3.0x did not reach the worker") { writes().count == writeCountAfterDrops + 1 }
+check(field(damageLabel)?.stringValue == "3.0" && model.liveValue("damageMultiplier") == 2,
+      "the field snapped back while waiting for a multiplier receipt")
+try Data().write(to: gate)
+wait("3.0x did not settle") { !model.busy && model.liveValue("damageMultiplier") == 3 }
+type("3.1", into: field(damageLabel)!)
+finish()
+check(field(damageLabel)?.stringValue == "3.1" && field(damageLabel)?.accessibilityHelp() == rangeError,
+      "the invalid outline was placed on the valid 3.0 readback")
+_ = focus(field(damageLabel)!)
+finish()
+check(field(damageLabel)?.stringValue == "3.1" && writes().count == writeCountAfterDrops + 1,
+      "an unchanged rejected draft was dismissed or submitted")
+type("３.０×", into: field(damageLabel)!)
+finish()
+check(field(damageLabel)?.stringValue == "3.0" && field(damageLabel)?.accessibilityHelp() != rangeError
+      && writes().count == writeCountAfterDrops + 1, "a corrected upper bound stayed invalid or wrote twice")
+let hold = folder.appendingPathComponent("hold-refresh")
+let started = folder.appendingPathComponent("refresh-started")
+try Data().write(to: hold)
+type("0,25", into: field(damageLabel)!)
+model.refreshFromHost()
+wait("the worker did not hold the status read") { model.busy && FileManager.default.fileExists(atPath: started.path) }
+finish()
+check(field(damageLabel)?.stringValue == "0.25", "a status refresh dropped the committed edit")
+try FileManager.default.removeItem(at: hold)
+wait("lower endpoint failed") { !model.busy && model.liveValue("damageMultiplier") == 0.25 }
+try FileManager.default.removeItem(at: started)
+type("1.5", into: field(speedLabel)!)
+finish()
+wait("an unchanged native receipt left a pending multiplier visible") {
+    !model.busy && field(speedLabel)?.stringValue == "1.0"
+}
+let writeCountAfterEdits = writes().count
+check(writeCountAfterEdits == writeCountAfterDrops + 3, "unexpected multiplier edits")
+
 let mutationSearch = DeadCellsGameModule.workbenchSearch(model: model)!
 func checkMutations(_ available: Bool) {
     let results = mutationSearch.search("", localization)
@@ -266,7 +312,7 @@ checkMutations(true)
 (field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
 finish()
 wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
-check(writes().count == writeCountAfterDrops, "cancelling Gold wrote to the worker")
+check(writes().count == writeCountAfterEdits, "cancelling Gold wrote to the worker")
 
 let oldProfile = model.editGeneration
 let composing = focus(field(goldLabel)!)
@@ -279,7 +325,7 @@ wait("profile replacement kept the previous Gold editor") {
         && field(goldLabel)?.stringValue == "25"
 }
 checkMutations(true)
-check(writes().count == writeCountAfterDrops, "profile replacement committed marked input")
+check(writes().count == writeCountAfterEdits, "profile replacement committed marked input")
 
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
@@ -291,7 +337,7 @@ wait("a new run inherited the old Gold draft") {
         && field(primaryAmmo)?.stringValue == "2 / 6" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
-check(writes().count == writeCountAfterDrops, "changing runs dispatched the abandoned Gold draft")
+check(writes().count == writeCountAfterEdits, "changing runs dispatched the abandoned Gold draft")
 
 func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
@@ -549,6 +595,7 @@ def main() -> None:
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
         rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5,
+                "damageMultiplier": 2.0, "movementSpeed": 1.0,
                 "blueprintDropChance": 20, "equipmentDropChance": -1, "extraFoodDropChance": 0, "extraGemDropChance": 95}
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {

@@ -22,7 +22,9 @@ final class DeadCellsModel: TrainerHostModel {
     var selectedMutationToAdd: String?
     var selectedMutationToRemove: String?
 
-    private(set) var runGeneration: UInt64 = 0
+    private(set) var runGeneration: UInt64 = 0 {
+        didSet { pendingMultipliers.removeAll() }
+    }
     private var profileGeneration: UInt64 = 0
     var editGeneration: UInt64 { runGeneration &+ profileGeneration }
     var liveReady: Bool { !detached && hasReadyOwnedRun }
@@ -513,7 +515,8 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func localMultiplier(_ field: DeadCellsLocalMultiplier) -> Double {
-        liveReady ? liveValue(field.rawValue) ?? 1.0 : pendingMultipliers[field]?.visible ?? desiredMultipliers[field] ?? 1.0
+        // An edit is visible until its receipt; the observed row stays authoritative.
+        pendingMultipliers[field]?.visible ?? (liveReady ? liveValue(field.rawValue) : desiredMultipliers[field]) ?? 1.0
     }
 
     func localMultiplierUnavailableReason(_ field: DeadCellsLocalMultiplier) -> TrainerTextToken? {
@@ -521,20 +524,18 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func setLocalMultiplier(_ field: DeadCellsLocalMultiplier, _ rawValue: Double) {
-        guard DeadCellsLocalMultiplier.range.contains(rawValue), localMultiplierUnavailableReason(field) == nil else {
-            return
-        }
+        // A still-focused editor can finish during a status read. Core queues
+        // its request behind that read and rechecks target ownership at dispatch.
+        guard DeadCellsLocalMultiplier.range.contains(rawValue),
+              localMultiplierUnavailableReason(field) == nil
+                || (canKeepLiveDraft && liveValue(field.rawValue) != nil) else { return }
         let value = normalizedMultiplier(rawValue)
-        guard value != localMultiplier(field) else { return }
-        let operation = "deadcells.feature.\(field.rawValue)"
-        if liveReady {
-            setLive(field.rawValue, value: value, operation: operation, announceSuccess: false)
-            return
-        }
-        let requestID = TrainerDesiredIntents.enqueue(
-            value, in: &pendingMultipliers[field], acknowledged: desiredMultipliers[field] ?? 1.0
-        )
-        send(.setLocalMultiplier(field, value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+        let current = localMultiplier(field)
+        guard value != current else { return }
+        let request: DeadCellsRequest = liveReady
+            ? .liveSet(field: field.rawValue, value: value) : .setLocalMultiplier(field, value)
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &pendingMultipliers[field], acknowledged: current)
+        send(request, operation: "deadcells.feature.\(field.rawValue)", announceSuccess: false, completion: { [weak self] _ in
             if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingMultipliers[field]) }
         })
     }

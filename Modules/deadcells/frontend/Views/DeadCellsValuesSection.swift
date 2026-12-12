@@ -225,14 +225,18 @@ struct DeadCellsValuesSection: View {
             suffix: "×",
             editable: unavailable == nil || keepingDraft(.multiplier(field)),
             onCommit: { input in
-                let current = model.gameSpeedText(model.localMultiplier(field))
-                guard input.changed, generation == model.editGeneration,
-                      model.localMultiplierUnavailableReason(field) == nil else { return current }
-                let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let value = raw.isEmpty ? 1.0 : Double(raw)
+                guard input.changed else { return input.text }
+                guard generation == model.editGeneration else { return model.gameSpeedText(model.localMultiplier(field)) }
+                var raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .folding(options: .widthInsensitive, locale: nil)
+                let reset = raw.isEmpty
+                if let suffix = raw.last, "×xX".contains(suffix) {
+                    raw.removeLast()
+                    raw = raw.trimmingCharacters(in: .whitespaces)
+                }
+                let value = reset ? 1.0 : Double(raw.replacingOccurrences(of: ",", with: "."))
                 guard let value, DeadCellsLocalMultiplier.range.contains(value) else {
-                    let error = "deadcells.error.\(field.rawValue)Range"
-                    return input.rejected(message: text(error), restoring: current)
+                    return input.rejected(message: text("deadcells.error.\(field.rawValue)Range"))
                 }
                 model.setLocalMultiplier(field, value)
                 return model.gameSpeedText(model.localMultiplier(field))
