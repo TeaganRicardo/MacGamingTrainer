@@ -384,7 +384,10 @@ record_build_timing "swift-optimized"
 # HOME is isolated so build verification cannot touch developer or runner state.
 BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
 mkdir -p "$BACKEND_SMOKE_HOME"
-HOME="$BACKEND_SMOKE_HOME" "$PYTHON" "$PACKAGE_APP" smoke-adapters "$BACKEND" "$REQUIRES_LLDB" "${GAME_IDS[@]}"
+# Discard archive and build-tool caches before profiling the selected adapters.
+find "$PYTHON_RESOURCES" -name '__pycache__' -type d -prune -exec rm -rf {} +
+HOME="$BACKEND_SMOKE_HOME" CFFIXED_USER_HOME="$BACKEND_SMOKE_HOME" \
+    "$PYTHON" "$PACKAGE_APP" smoke-adapters --precompile "$BACKEND" "$REQUIRES_LLDB" "${GAME_IDS[@]}"
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
@@ -410,7 +413,6 @@ for game_id in "${GAME_IDS[@]}"; do
 done
 "$PYTHON" "$PACKAGE_APP" write-game-modules "$NORMALIZED_MANIFEST" "${CONTENTS}/Resources/GAME_MODULES.json"
 
-find "$BACKEND" "$MODULES" -name '__pycache__' -type d -prune -exec rm -rf {} +
 printf '%s\n' "$ACTIVE_GAME_ID" > "${CONTENTS}/Resources/ACTIVE_GAME_ID"
 record_build_timing "backend-and-native"
 

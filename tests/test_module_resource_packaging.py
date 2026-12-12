@@ -84,6 +84,7 @@ def test_diagnostic_resource_isolation():
     import module_support
     import package_app
     import product_support
+    from startup_bytecode import compile_startup
     import verify_module_build
 
     with tempfile.TemporaryDirectory(prefix="mgt-module-resource-pkg-") as temporary:
@@ -154,6 +155,7 @@ def test_diagnostic_resource_isolation():
                 p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 p.chmod(0o755)
 
+            compile_startup(res_dir, [Path("Modules/alpha/backend/adapter.py")])
             assert verify_module_build.verify_module_build("alpha", dist) == app_path.resolve()
 
             stale = res_dir / "Backend/games/obsolete"

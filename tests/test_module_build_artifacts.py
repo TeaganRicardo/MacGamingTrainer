@@ -1,5 +1,6 @@
-"""Verify shipped native slices and resident Lua source/package identity."""
+"""Verify shipped native slices, resident Lua and Python startup bytecode."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -122,9 +123,76 @@ def test_real_lua_parses_unicode_paths_without_executing_the_runtime():
             raise AssertionError("malformed Lua at a Unicode path was accepted")
 
 
+def test_startup_bytecode_is_relocatable_and_source_bound():
+    from startup_bytecode import compile_startup, verify_startup_bytecode
+
+    version = ".".join(str(value) for value in sys.version_info[:3])
+    with tempfile.TemporaryDirectory(prefix="mgt-bytecode-") as temporary:
+        root = Path(temporary).resolve()
+        resources = root / "original"
+        relative = Path("Modules/example/backend/adapter.py")
+        source = resources / relative
+        source.parent.mkdir(parents=True)
+        (resources / "Python").mkdir()
+        source.write_text("answer = 42\n")
+        compile_startup(resources, [relative])
+        resources = resources.rename(root / "moved App")
+
+        def verify():
+            return verify_startup_bytecode(resources, version, ["arm64"], {relative})
+
+        def rejected(reason):
+            try:
+                verify()
+            except ValueError as error:
+                assert reason in str(error), error
+            else:
+                raise AssertionError(f"expected rejection: {reason}")
+
+        (cache,) = verify()
+        original = cache.read_bytes()
+        assert os.fsencode(root) not in original
+        source = resources / relative
+        probe = """
+import sys
+sys.path.insert(0, sys.argv[1])
+compiled = []
+sys.addaudithook(lambda event, args: compiled.append(args[1]) if event == "compile" else None)
+import adapter
+print(adapter.answer, adapter.__file__ in compiled)
+"""
+
+        def read():
+            return subprocess.check_output(
+                [sys.executable, "-I", "-B", "-u", "-c", probe, source.parent], text=True,
+            ).strip()
+
+        assert read() == "42 False"
+        os.utime(source, (1, 1))
+        compile_startup(resources, [relative])
+        assert cache.read_bytes() == original
+        source.write_text("answer = 43\n")
+        os.utime(source, (1, 1))
+        rejected("Stale")
+        assert read() == "43 True" and cache.read_bytes() == original
+        compile_startup(resources, [relative])
+        verify()
+        assert cache.read_bytes() != original and read() == "43 False"
+        wrong = cache.with_name("adapter.cpython-999.pyc")
+        cache.rename(wrong)
+        rejected("Missing")
+        wrong.rename(cache)
+        wrong.write_bytes(original)
+        rejected("Unexpected")
+        wrong.unlink()
+        cache.write_bytes(original)
+        rejected("Stale")
+
+
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()
+    test_startup_bytecode_is_relocatable_and_source_bound()
     print("module_build_artifacts_ok")

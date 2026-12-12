@@ -295,39 +295,16 @@ def _package_app_resources(manifest: dict, root: Path, resources: Path) -> None:
             raise ValueError(f"App resource was not packaged: {item['destination']}")
 
 
-def smoke_packaged_adapters(backend_dir: Path, requires_lldb: bool, game_ids: Sequence[str]) -> None:
-    """Import and instantiate each packaged adapter against the staged Backend directory."""
+def smoke_packaged_adapters(
+    backend_dir: Path, requires_lldb: bool, game_ids: Sequence[str], *, precompile: bool = False,
+) -> None:
+    """Use a fresh process so build-tool imports never enter the startup profile."""
     result = subprocess.run([
-        sys.executable, '-I', '-c',
-        "import runpy, sys; from pathlib import Path; "
-        "runpy.run_path(sys.argv[1])['_smoke_packaged_adapters'](Path(sys.argv[2]), sys.argv[3] == '1', sys.argv[4:])",
-        str(Path(__file__).resolve()), str(Path(backend_dir).resolve()), '1' if requires_lldb else '0', *game_ids,
+        sys.executable, "-I", "-B", "-u", Path(__file__).with_name("startup_bytecode.py"),
+        backend_dir, str(int(requires_lldb)), str(int(precompile)), *game_ids,
     ], capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f'Packaged adapter smoke failed: {result.stderr.strip()}')
-
-
-def _smoke_packaged_adapters(backend_dir: Path, requires_lldb: bool, game_ids: Sequence[str]) -> None:
-    """Run inside the fresh interpreter owned by ``smoke_packaged_adapters``."""
-    resolved_backend = Path(backend_dir).resolve()
-    if str(resolved_backend) not in sys.path:
-        sys.path.insert(0, str(resolved_backend))
-    from core.registry import create_adapter
-
-    if requires_lldb:
-        import debugger.lldb_time_warp as time_warp
-
-        expected = resolved_backend / "debugger/lldb_time_warp.py"
-        if Path(time_warp.__file__).resolve() != expected.resolve():
-            raise ValueError("Debugger driver was not imported from the packaged backend.")
-    for game_id in game_ids:
-        adapter = create_adapter(game_id)
-        try:
-            metadata = adapter.metadata()
-            if metadata.get("id") != game_id:
-                raise ValueError(f"Backend adapter identity mismatch: {metadata!r}")
-        finally:
-            adapter.close()
 
 
 def write_game_modules_marker(manifest_path: Path, output_path: Path) -> None:
@@ -417,6 +394,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_res.add_argument("resources", type=Path)
 
     p_smoke = subparsers.add_parser("smoke-adapters")
+    p_smoke.add_argument("--precompile", action="store_true")
     p_smoke.add_argument("backend", type=Path)
     p_smoke.add_argument("requires_lldb")
     p_smoke.add_argument("game_ids", nargs="+")
@@ -458,7 +436,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "package-app-resources":
             package_app_resources(args.manifest, args.root, args.resources)
         elif args.command == "smoke-adapters":
-            smoke_packaged_adapters(args.backend, args.requires_lldb == "1", args.game_ids)
+            smoke_packaged_adapters(args.backend, args.requires_lldb == "1", args.game_ids, precompile=args.precompile)
         elif args.command == "write-game-modules":
             write_game_modules_marker(args.manifest, args.output)
         elif args.command == "patch-info-plist":

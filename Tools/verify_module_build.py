@@ -23,6 +23,7 @@ from build_module_native import process_time_warp_architectures
 from module_inventory import ModuleInventoryError
 from package_app import verify_python_runtime_metadata
 from product_support import load_selection
+from startup_bytecode import verify_startup_bytecode
 
 HOST_RESOURCE_ROOTS = {
     'ACTIVE_GAME_ID', 'GAME_MODULES.json', 'Assets.car', 'AppIcon.icns',
@@ -58,6 +59,7 @@ def verify_python_runtime(resources, manifest):
             raise ValueError(f'Python runtime interpreter escapes package: {executable}') from error
         if executable.stat().st_mode & 0o111 == 0:
             raise ValueError(f'Python runtime interpreter is not executable: {executable}')
+    return source['version']
 
 
 
@@ -126,15 +128,16 @@ def _packaged_backend(module, module_dir):
     return module_dir / Path(module.backend_source_directory).relative_to(module.module_directory)
 
 
-def _verify_module_files(module, module_dir):
+def _verify_module_files(module, module_dir, caches):
     packaged_backend = _packaged_backend(module, module_dir)
     package = packaged_backend.relative_to(module_dir).as_posix()
     expected = {'module.json', *(f'{package}/{relative}' for relative in module.backend_files)}
     expected.update(f'native/{library.filename}' for library in module.native_libraries)
     expected.update(resource.destination for resource in module.app_resources)
+    expected.update(cache.relative_to(module_dir).as_posix() for cache in caches if cache.is_relative_to(module_dir))
     actual = set()
     for item in module_dir.rglob('*'):
-        if item.is_symlink() or item.name == '__pycache__':
+        if item.is_symlink():
             raise ValueError(f'Unexpected packaged module path: {item}')
         if item.is_file():
             actual.add(item.relative_to(module_dir).as_posix())
@@ -252,7 +255,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
     marker = resources / 'GAME_MODULES.json'
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
-    verify_python_runtime(resources, manifest)
+    version = verify_python_runtime(resources, manifest)
     layout = resources / 'Backend/MODULE_LAYOUT'
     if layout.is_symlink() or not layout.is_file() or layout.read_bytes() != b'packaged\n':
         raise ValueError(f'Invalid packaged module layout: {layout}')
@@ -265,6 +268,10 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
     if (resolver.is_symlink() or not resolver.is_file()
             or resolver.read_bytes() != (ROOT / 'Backend/games/__init__.py').read_bytes()):
         raise ValueError(f'Packaged game backend resolver differs from source: {resolver}')
+    backend_sources = {
+        path.relative_to(ROOT.resolve()) for path in runtime_source_files(ROOT, ROOT / 'Backend/core')
+        if path.suffix == '.py'
+    }
     if any(module.requirements.lldb_python for module in manifest.modules):
         source = ROOT / 'Backend/debugger'
         packaged = resources / 'Backend/debugger'
@@ -276,6 +283,11 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
         for relative, path in actual.items():
             if path.is_symlink() or path.read_bytes() != expected[relative].read_bytes():
                 raise ValueError(f'Packaged debugger backend differs from source: {path}')
+        backend_sources.update(Path("Backend/debugger") / relative for relative in expected)
+    for module in manifest.modules:
+        package = _packaged_backend(module, Path("Modules") / module.id)
+        backend_sources.update(package / relative for relative in module.backend_files)
+    caches = verify_startup_bytecode(resources, version, manifest.architectures, backend_sources)
     time_warp_native = resources / 'Backend/core/native'
     if any(module.requirements.process_time_warp for module in manifest.modules):
         helper = time_warp_native / 'libMGTTimeWarp.dylib'
@@ -308,7 +320,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
     for module in manifest.modules:
         module_dir = modules_dir / module.id
         _verify_shipped_runtime(module, module_dir)
-        _verify_module_files(module, module_dir)
+        _verify_module_files(module, module_dir, caches)
         supported_architecture = module.raw.get('supportedBuild', {}).get('architecture')
         for library in module.native_libraries:
             native = module_dir / 'native' / library.filename
