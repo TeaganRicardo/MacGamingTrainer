@@ -210,7 +210,7 @@ class GameFixture:
                     for field in ("movementSpeed", "damageMultiplier"):
                         if operation == EDITABLE[field][0]:
                             self.preferences[field] = str(value / 100)
-                    for field in ("freeMovement", "ignoreDoorConditions"):
+                    for field in ("freeMovement", "ignoreDoorConditions", "revealHidden"):
                         if operation == EDITABLE[field][0]:
                             self.preferences[field] = str(bool(value)).lower()
                     if operation == IMMUNE_MALAISE:
@@ -1315,7 +1315,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             adapter._live = session
             adapter._live_catalog = {}
             adapter.desired = dict(DESIRED_DEFAULTS)
-            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions"):
+            for field in ("infiniteHealth", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions", "revealHidden"):
                 adapter.dispatch("set_desired", {"feature": field, "value": True}, None)
             adapter.dispatch("set_desired", {"feature": "gameSpeed", "value": 0.25}, None)
             adapter.dispatch("set_desired", {"feature": "movementSpeed", "value": 1.75}, None)
@@ -1326,7 +1326,7 @@ class DeadCellsLiveTests(unittest.TestCase):
                 adapter.dispatch("set_desired", {"feature": field, "value": value}, None)
             adapter.dispatch("set_desired", {"feature": "cellsMultiplier", "value": 20}, None)
             self.assertEqual(game.operations, [])
-            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions"}
+            selected = {"lifeLock", "noMalaise", "infiniteGold", "stopGameTime", "freeMovement", "ignoreDoorConditions", "revealHidden"}
             ready = adapter._dispatch_live("live_state", {})["live"]
             self.assertTrue(ready["preferencesPending"])
             state = adapter._dispatch_live("live_apply_preferences", {"pid": ready["pid"], "runId": ready["runId"]})["live"]
@@ -1342,10 +1342,11 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(observed["money"], 7)
             adapter._dispatch_live("live_state", {})
             self.assertEqual([operation for operation, _ in game.operations], [0, APPLY_PREFERENCES, 0])
-            for enabled in (False, True):
-                reply = session.change("freeMovement", enabled)
-                self.assertIs(next(row["value"] for row in reply["rows"] if row["id"] == "freeMovement"), enabled)
-                self.assertEqual(game.operations[-1], (144, int(enabled)))
+            for field, opcode in (("freeMovement", 144), ("ignoreDoorConditions", 159), ("revealHidden", 170)):
+                for enabled in (False, True):
+                    reply = session.change(field, enabled)
+                    self.assertIs(live._observed_value(reply, field), enabled)
+                    self.assertEqual(game.operations[-1], (opcode, int(enabled)))
             changed = session.change("movementSpeed", 2.25)
             self.assertEqual(game.operations[-1], (153, 225))
             changed_values = {row["id"]: row["value"] for row in changed["rows"]}
@@ -1378,6 +1379,7 @@ class DeadCellsLiveTests(unittest.TestCase):
             cleared = {row["id"]: row["value"] for row in disabled["rows"]}
             self.assertIs(cleared["freeMovement"], False)
             self.assertIs(cleared["ignoreDoorConditions"], False)
+            self.assertIs(cleared["revealHidden"], False)
             self.assertEqual(cleared["movementSpeed"], 1.0)
             self.assertEqual(cleared["damageMultiplier"], 1.0)
             self.assertEqual(cleared["cellsMultiplier"], 1)

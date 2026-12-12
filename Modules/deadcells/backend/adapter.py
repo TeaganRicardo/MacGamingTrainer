@@ -380,9 +380,7 @@ class DeadCellsAdapter(GameAdapter):
             compatible_ids = dict.fromkeys(
                 identifier for item in state['equipment'] for identifier in item['compatibleAffixes']
             )
-            state['compatibleAffixChoices'] = {
-                choice['id']: choice for choice in self._affix_choices(compatible_ids)
-            }
+            state['compatibleAffixChoices'] = {choice['id']: choice for choice in self._affix_choices(compatible_ids)}
             if progression := state.get('permanentRunes'):
                 item_choices = self._live_catalog.get('items', {})
                 for rune in progression['grants']:
