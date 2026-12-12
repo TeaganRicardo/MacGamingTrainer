@@ -33,7 +33,7 @@ for line in sys.stdin:
             trace.write("catalog\n")
         descriptions = {
             "new": {"en": "Mutation effect.\n\nSecond paragraph.", "zh-CN": "变异效果。\n\n第二段。"},
-            "AssaultShield": {"en": "Weapon effect.", "zh-CN": "武器效果。"},
+            "QuickSword": {"en": "Weapon effect.", "zh-CN": "武器效果。"},
         } if (folder / "archive-installed").exists() else {}
         print(json.dumps({
             "type": "result", "id": request["id"], "protocolVersion": 6,
@@ -72,12 +72,12 @@ for line in sys.stdin:
         with (folder / "exit-requests.jsonl").open("a") as sink:
             sink.write(json.dumps(request["params"]) + "\n")
         state = json.loads((folder / "exit-scene.json").read_text())
-    if request["command"] == "live_replace_equipment":
-        (folder / "replace-request.json").write_text(json.dumps(request["params"]))
+    if request["command"] == "live_spawn_equipment":
+        (folder / "spawn-request.json").write_text(json.dumps(request["params"]))
         deadline = time.monotonic() + 6
-        while not (folder / "replace-reply.json").exists() and time.monotonic() < deadline:
+        while not (folder / "spawn-reply.json").exists() and time.monotonic() < deadline:
             time.sleep(0.005)
-        state = json.loads((folder / "replace-reply.json").read_text())
+        state = json.loads((folder / "spawn-reply.json").read_text())
     if (folder / "wardrobe-status.json").exists() and request["command"] == "live_state":
         state = json.loads((folder / "wardrobe-status.json").read_text())
         (folder / "wardrobe-status-read").touch()
@@ -407,7 +407,11 @@ func equipmentPopup(_ identifier: String) -> NSPopUpButton? {
 }
 
 let slotID = "deadcells.equipment.equippedSlot"
-wait("missing equipped slot picker") { equipmentPopup(slotID) != nil }
+let sword = gear("QuickSword", name: "Balanced Blade", token: 17, quality: 1)
+model.applyBackendPayload(["live": wardrobeBase.merging(["equipment": [sword]]) { _, new in new }])
+wait("equipped selector should show item names, not slot names or empty slots") {
+    equipmentPopup(slotID)?.itemTitles == ["Balanced Blade"]
+}
 let oldSlot = equipmentPopup(slotID)!
 let selectOldSlot = retainedChoice(oldSlot, "weapon1")
 model.applyBackendPayload(["live": wardrobeBase.merging(["runId": 14]) { _, new in new }])
@@ -480,12 +484,12 @@ func gear(_ id: String, name: String, token: Int, quality: Int) -> [String: Any]
      "affixes": [], "inactiveAffixes": []]
 }
 let initialGear = gear("QuickSword", name: "Balanced Blade", token: 17, quality: 1)
-let nextGear = gear("AssaultShield", name: "Assault Shield", token: 18, quality: 2)
-let replacementState = wardrobeBase.merging([
-    "equipment": [initialGear],
-    "replacementChoices": [["id": "AssaultShield", "title": "Assault Shield", "category": "weapon"]]
+let spawnState = wardrobeBase.merging([
+    "equipment": [initialGear], "encounter": ["sceneId": 37],
+    "spawnChoices": [["id": "QuickSword", "title": "Balanced Blade", "category": "weapon"],
+                     ["id": "WolfTrap", "title": "Wolf Trap", "category": "skill"]]
 ]) { _, receipt in receipt }
-model.applyBackendPayload(["live": replacementState])
+model.applyBackendPayload(["live": spawnState])
 model.selectedEquipmentSlot = .primary
 let itemPickerID = "deadcells.acquireEquipment.item"
 let qualityPickerID = "deadcells.acquireEquipment.quality"
@@ -494,20 +498,22 @@ func selectPopup(_ popup: String, value: String) {
           option.isEnabled, let action = option.action else { fatalError("\(popup) missing \(value)") }
     check(NSApp.sendAction(action, to: option.target, from: option), "\(popup) action did not dispatch")
 }
-wait("the New Quality picker did not mount as unavailable before choosing a replacement") {
-    equipmentPopup(itemPickerID)?.isEnabled == true && equipmentPopup(qualityPickerID)?.isEnabled == false
+wait("spawn choices must include equipped gear and skills, regardless of the edited item") {
+    equipmentPopup(itemPickerID)?.itemTitles == ["Balanced Blade", "Wolf Trap"]
+        && choiceHelp(equipmentPopup(slotID), "weapon1") == "Weapon effect."
 }
-check(choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "Weapon effect.",
+check(choiceHelp(equipmentPopup(itemPickerID), "QuickSword") == "Weapon effect.",
       "the equipment menu leaf lost the official English text")
 localization.language = .zhCN
 wait("the equipment menu did not switch the exact leaf to Chinese") {
-    choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "武器效果。"
+    choiceHelp(equipmentPopup(itemPickerID), "QuickSword") == "武器效果。"
+        && choiceHelp(equipmentPopup(slotID), "weapon1") == "武器效果。"
 }
 localization.language = .en
 wait("the equipment menu did not switch back to English") {
-    choiceHelp(equipmentPopup(itemPickerID), "AssaultShield") == "Weapon effect."
+    choiceHelp(equipmentPopup(itemPickerID), "QuickSword") == "Weapon effect."
 }
-selectPopup(itemPickerID, value: "AssaultShield")
+selectPopup(itemPickerID, value: "QuickSword")
 wait("the selected item tooltip did not reach the closed popup") {
     equipmentPopup(itemPickerID)?.accessibilityHelp() == "Weapon effect."
 }
@@ -517,31 +523,30 @@ wait("the new quality picker did not activate with exactly four ordinary grades"
         && equipmentPopup(qualityPickerID)?.itemTitles == ["Normal", "+", "++", "S"]
 }
 selectPopup(qualityPickerID, value: "2")
-let requestPath = folder.appendingPathComponent("replace-request.json")
-check(!FileManager.default.fileExists(atPath: requestPath.path), "editing the quality draft touched the game")
-func replaceButton() -> NativeAccessibilityControl? {
+selectPopup(itemPickerID, value: "WolfTrap")
+let requestPath = folder.appendingPathComponent("spawn-request.json")
+check(!FileManager.default.fileExists(atPath: requestPath.path), "editing the spawn draft touched the game")
+func spawnButton() -> NativeAccessibilityControl? {
     wardrobeHost.layoutSubtreeIfNeeded()
     return nativeAccessibilityControls(wardrobeHost).first { $0.identifier == "deadcells.acquireEquipment.action" }
 }
-wait("Replace did not become available for the drafted gear") { replaceButton()?.enabled == true }
-check(replaceButton()?.press() == true, "the actual Replace action did not dispatch")
-wait("the replacement command never arrived") { FileManager.default.fileExists(atPath: requestPath.path) }
-let replacement = try JSONSerialization.jsonObject(with: Data(contentsOf: requestPath)) as! [String: Any]
-check(replacement["runId"] as? Int == 13 && replacement["slot"] as? String == "weapon1"
-        && replacement["token"] as? Int == 17 && replacement["id"] as? String == "AssaultShield"
-        && replacement["level"] as? Int == 7 && replacement["quality"] as? Int == 2,
-      "Replace did not carry the complete preset in one request")
-check(model.selectedLiveEquipment?.token == 17 && model.selectedLiveEquipment?.quality == 1,
-      "the original gear changed before the replacement readback")
-let replacementReply = replacementState.merging(["equipment": [nextGear]]) { _, receipt in receipt }
-try JSONSerialization.data(withJSONObject: replacementReply)
-    .write(to: folder.appendingPathComponent("replace-reply.json"))
-wait("replacement receipt did not update the equipped quality") {
-    model.selectedLiveEquipment?.token == 18 && model.selectedLiveEquipment?.quality == 2 && !model.busy
+model.applyBackendPayload(["live": spawnState.merging(["equipment": []]) { _, new in new }])
+wait("empty inventory should still allow a ground pickup") {
+    equipmentPopup(slotID)?.isEnabled == false && spawnButton()?.enabled == true
 }
-model.selectedEquipmentSlot = .backpack
-wait("an empty backpack unexpectedly allows replacement quality or a replacement write") {
-    equipmentPopup(qualityPickerID)?.isEnabled == false && replaceButton()?.enabled == false
+model.applyBackendPayload(["live": spawnState])
+model.selectedEquipmentSlot = .primary
+wait("Spawn lost its draft when equipment changed") { spawnButton()?.enabled == true }
+check(spawnButton()?.press() == true, "the actual Spawn action did not dispatch")
+wait("the spawn command never arrived") { FileManager.default.fileExists(atPath: requestPath.path) }
+let spawn = try JSONSerialization.jsonObject(with: Data(contentsOf: requestPath)) as! [String: Any]
+check(spawn.count == 5 && spawn["runId"] as? Int == 13 && spawn["sceneId"] as? Int == 37
+        && spawn["id"] as? String == "WolfTrap" && spawn["level"] as? Int == 1 && spawn["quality"] as? Int == 2,
+      "Spawn did not carry the scene and complete preset in one slot-free request")
+try JSONSerialization.data(withJSONObject: spawnState)
+    .write(to: folder.appendingPathComponent("spawn-reply.json"))
+wait("spawning a pickup should leave the equipped gear alone") {
+    model.selectedLiveEquipment?.token == 17 && model.selectedLiveEquipment?.quality == 1 && !model.busy
 }
 // A destination can occur in both scenes. Its ID alone does not identify the owner.
 let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)

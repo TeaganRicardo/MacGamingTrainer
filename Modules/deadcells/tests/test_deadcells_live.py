@@ -26,7 +26,7 @@ from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, AFFIX_OPTIONS, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
-    TAKE_EXIT, SET_GEAR_LEVEL, REPLACE_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
+    TAKE_EXIT, SET_GEAR_LEVEL, SPAWN_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, CELL_DROP_BONUS_SHIFT, DROP_CHANCES, LOOT_CHANCES,
@@ -85,8 +85,8 @@ class GameFixture:
         self.gear_calls = []
         self.gear_result_uncertain = False
         self.equipment = {}
-        self.replace_outcome = "ok"
-        self.replace_receipt = None
+        self.spawn_outcome = "ok"
+        self.spawn_receipt = None
         self.outfit_menu = None
         self.current_outfit = "SkinBase"
         self.wearable_outfits = ("SkinBase", "SkinRed")
@@ -131,8 +131,9 @@ class GameFixture:
             if sequence > self.sequence:
                 self.sequence = sequence
                 outcome = detail = "-"
+                spawned, spawned_level = "-", "0"
                 payload = packet[REQUEST_HEADER.size:]
-                identifier = "" if operation in (SET_GEAR_LEVEL, REPLACE_EQUIPMENT, APPLY_PREFERENCES) else payload.decode("ascii")
+                identifier = "" if operation in (SET_GEAR_LEVEL, SPAWN_EQUIPMENT, APPLY_PREFERENCES) else payload.decode("ascii")
                 if operation == 0 or requested_run == self.run_id:
                     self.operations.append((operation, value))
                     if operation == DISCOVER_BLUEPRINT:
@@ -245,22 +246,19 @@ class GameFixture:
                                 self.affixes.append(identifier)
                             else:
                                 detail = "-,FireDamage"
-                    elif operation == REPLACE_EQUIPMENT:
-                        level, quality = struct.unpack_from("<ii", payload)
-                        identifier = payload[8:].decode("ascii")
-                        self.replace_receipt = (requested_run, value, target, identifier, level, quality)
-                        expected = (int(self.equipment[value].split(":", 1)[0])
-                                    if value in self.equipment else self.token if value == 0 else 0)
-                        if expected != target:
-                            outcome = "stale_item"
-                        elif self.replace_outcome in ("ok", "ok_no_change", "wrong_quality"):
-                            if self.replace_outcome != "ok_no_change":
-                                count = quality if self.replace_outcome == "ok" else 0
-                                affixes = ",".join(["QualityUp"] * count) or "-"
-                                self.equipment[value] = f"{sequence}:{identifier}:{level}:{affixes}:-:-"
+                    elif operation == SPAWN_EQUIPMENT:
+                        quality, = struct.unpack_from("<i", payload)
+                        identifier = payload[4:].decode("ascii")
+                        self.spawn_receipt = (requested_run, target, identifier, value, quality)
+                        if self.scene != target:
+                            outcome = "stale_scene"
+                        elif self.spawn_outcome in ("ok", "wrong_quality", "ok_no_change"):
+                            if self.spawn_outcome != "ok_no_change":
+                                spawned, spawned_level = identifier, str(value)
+                                detail = str(quality) if self.spawn_outcome == "ok" else "0"
                             outcome = "ok"
                         else:
-                            outcome = self.replace_outcome
+                            outcome = self.spawn_outcome
                     elif operation == MAKE_LEGENDARY:
                         outcome = "stale_item"
                         if value == 0 and target == self.token:
@@ -374,7 +372,7 @@ class GameFixture:
                 elif self.frontmost_wardrobe == "head" and self.head_menu and self.current_head in self.wearable_heads:
                     wardrobe = f"head,{self.head_menu},{self.current_outfit},{self.current_head}"
                 receipt = " ".join([
-                    str(sequence), str(self.run_id), *observations, "-", "0", outcome, detail,
+                    str(sequence), str(self.run_id), *observations, spawned, spawned_level, outcome, detail,
                     self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
                     "false", "-,TheBadSeed",
                     ",".join(self.mutations) or "-",
@@ -1189,81 +1187,60 @@ class DeadCellsLiveTests(unittest.TestCase):
             current = session.affix("add", item["slot"], session.process.token, "FireDamage")
             assert current["loadout"][0]["affixes"] == ["FireDamage"]
 
-    def test_equipment_replacement_targets_only_the_attested_occupied_slot(self):
+    def test_ground_equipment_is_one_scene_bound_preset_independent_of_loadout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             session = live.DeadCellsLiveSession(None, root)
             session.directory = root
             session.process = game = GameFixture(root)
-            game.equipment = {2: "41:WolfTrap:7:-:-:-", 4: "42:Necklace:2:-:-:-", 5: "43:QuickSword:2:-:-:-"}
-            initial = {item["slot"]: item for item in session.state()["loadout"]}
-
-            for slot in ("amulet", "weapon2"):
-                with self.assertRaises(AdapterError):
-                    session.replace_equipment(slot, initial.get(slot, {"token": 0})["token"], "QuickSword", 5)
-            assert game.operations == [(0, 0)]
-            game.token += 1
-            with self.assertRaises(AdapterError) as changed:
-                session.replace_equipment("weapon1", 2, "QuickSword", 5)
-            assert changed.exception.code == "stale_item"
-            for slot, index, item_id, level in (
-                ("weapon1", 0, "AssaultShield", 5), ("skill1", 2, "Grenade", 3), ("backpack", 5, "QuickSword", 6),
-            ):
-                previous = {item["slot"]: item for item in session.observed["loadout"]}
-                token = previous[slot]["token"]
-                state = session.replace_equipment(slot, token, item_id, level)
-                assert game.replace_receipt == (12, index, token, item_id, level, 0)
-                after = {item["slot"]: item for item in state["loadout"]}
-                replaced = after.pop(slot)
-                previous.pop(slot)
-                assert (replaced["itemId"], replaced["level"], replaced["token"]) == (item_id, level, session.sequence)
-                assert after == previous
-
-    def test_replace_with_quality_is_one_write_and_checks_quality_in_the_postcondition(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            session = live.DeadCellsLiveSession(None, path)
-            session.directory = path
-            game = GameFixture(path)
-            session.process = game
+            adapter = DeadCellsAdapter.__new__(DeadCellsAdapter)
+            adapter._live = session
+            adapter.desired = dict(DESIRED_DEFAULTS)
+            adapter._live_catalog = {"equipment": {
+                key: {"id": key, "title": key, "names": {}, "category": category, "dlc": dlc}
+                for key, category, dlc in (
+                    ("QuickSword", "weapon", ""), ("WolfTrap", "skill", ""), ("Locked", "skill", "OtherDLC"),
+                )
+            }}
             before = session.state()["loadout"]
-            with self.assertRaises(ValueError):
-                session.replace_equipment("weapon1", game.token, "AssaultShield", 9, quality=4)
-            self.assertIsNone(game.replace_receipt)
-            result = session.replace_equipment("weapon1", game.token, "AssaultShield", 9, quality=2)
-            changed, *other = result["loadout"]
-            self.assertEqual((changed["itemId"], changed["level"], changed["affixes"]),
-                             ("AssaultShield", 9, ["QualityUp", "QualityUp"]))
-            self.assertEqual(other, before[1:])
-            self.assertEqual(game.replace_receipt, (12, 0, game.token, "AssaultShield", 9, 2))
-            self.assertEqual([operation[0] for operation in game.operations if operation[0]], [REPLACE_EQUIPMENT])
-            game.replace_outcome = "wrong_quality"
-            with self.assertRaises(AdapterError) as error:
-                session.replace_equipment("weapon1", changed["token"], "QuickSword", 3, quality=3)
-            self.assertEqual(error.exception.code, "outcome_unknown")
-            self.assertTrue(session.uncertain)
-            self.assertEqual([operation[0] for operation in game.operations if operation[0]],
-                             [REPLACE_EQUIPMENT, REPLACE_EQUIPMENT])
+            params = {"runId": game.run_id, "sceneId": game.scene, "id": "WolfTrap", "level": 9, "quality": 2}
+            for patch in ({"id": "Locked"}, {"id": "Unknown"}, {"sceneId": 0}, {"runId": 0}):
+                with self.assertRaises(AdapterError):
+                    adapter._dispatch_live("live_spawn_equipment", params | patch)
+            for level, quality in ((0, 0), (51, 1), (1, 4), (1, -1), (True, 1)):
+                with self.assertRaises(ValueError):
+                    session.spawn_equipment(game.scene, "WolfTrap", level, quality)
+            self.assertIsNone(game.spawn_receipt)
+            for index, item in enumerate(("WolfTrap", "QuickSword"), 1):
+                result = adapter._dispatch_live("live_spawn_equipment", params | {"id": item})["live"]
+                self.assertEqual([choice["id"] for choice in result["spawnChoices"]], ["QuickSword", "WolfTrap"])
+                self.assertEqual(game.spawn_receipt, (game.run_id, game.scene, item, 9, 2))
+                self.assertEqual(result["loadout"], before)
+                self.assertEqual([op for op, _ in game.operations if op], [SPAWN_EQUIPMENT] * index)
+            game.scene += 1
+            with self.assertRaises(AdapterError) as moved:
+                adapter._dispatch_live("live_spawn_equipment", params)
+            self.assertEqual(moved.exception.code, "stale_scene")
 
-    def test_equipment_replacement_does_not_replay_unknown_writes(self):
+    def test_equipment_spawn_does_not_replay_unknown_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for outcome in ("blocked", "outcome_unknown", "ok_no_change"):
+            for outcome in ("blocked", "outcome_unknown", "ok_no_change", "wrong_quality"):
                 with self.subTest(outcome=outcome):
                     (root / "request").unlink(missing_ok=True)
                     (root / "response").unlink(missing_ok=True)
                     session = live.DeadCellsLiveSession(None, root)
                     session.directory = root
                     session.process = game = GameFixture(root)
-                    game.replace_outcome = outcome
+                    game.spawn_outcome = outcome
                     session.state()
                     with self.assertRaises(AdapterError) as refusal:
-                        session.replace_equipment("weapon1", game.token, "AssaultShield", 5)
+                        session.spawn_equipment(game.scene, "AssaultShield", 5, 2)
                     assert refusal.exception.code == ("blocked" if outcome == "blocked" else "outcome_unknown")
                     assert session.uncertain is (outcome != "blocked")
                     if session.uncertain:
                         with self.assertRaises(AdapterError):
-                            session.replace_equipment("weapon1", game.token, "AssaultShield", 5)
+                            session.spawn_equipment(game.scene, "AssaultShield", 5, 2)
                         assert len(game.operations) == 2
 
     def test_no_knockback_changes_only_the_observed_toggle_and_disable_all_clears_it(self):

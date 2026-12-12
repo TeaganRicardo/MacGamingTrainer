@@ -33,7 +33,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case liveGearLevel = "live_gear_level"
     case liveGearQuality = "live_gear_quality"
     case liveReforge = "live_reforge"
-    case liveReplaceEquipment = "live_replace_equipment"
+    case liveSpawnEquipment = "live_spawn_equipment"
     case liveOutfit = "live_outfit"
     case liveHead = "live_head"
     case liveMakeLegendary = "live_make_legendary"
