@@ -15,6 +15,7 @@ struct DeadCellsProgressionSection: View {
     var body: some View {
         let section = DeadCellsWorkbenchSection.progression
         let workbench = DeadCellsWorkbench.self
+        let owner = model.progressionOwner
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             TrainerMetricGrid {
                 ForEach(workbench.progressionValues) { function in
@@ -28,16 +29,16 @@ struct DeadCellsProgressionSection: View {
                 }
             }
             VStack(spacing: 1) {
-                DeadCellsBlueprintDiscoveryRow(model: model, function: workbench.unlockBlueprint, category: "gear")
+                DeadCellsBlueprintDiscoveryRow(model: model, owner: owner, function: workbench.unlockBlueprint, category: "gear")
                 if let runes = model.livePermanentRunes {
                     DeadCellsRuneGrantRow(model: model, runes: runes)
                 } else {
                     unavailableRuneRow
                 }
-                DeadCellsBlueprintDiscoveryRow(model: model, function: workbench.unlockOutfit, category: "outfit")
+                DeadCellsBlueprintDiscoveryRow(model: model, owner: owner, function: workbench.unlockOutfit, category: "outfit")
                 collectorRow
             }
-            .id(model.progressionOwner)
+            .id(owner)
             .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
@@ -106,6 +107,9 @@ struct DeadCellsProgressionSection: View {
 
 private struct DeadCellsBlueprintDiscoveryRow: View {
     let model: DeadCellsModel
+    // Bind callbacks to the identity that mounted this row, even if SwiftUI
+    // updates its observed model before retiring the old popup coordinator.
+    let owner: DeadCellsModel.ProgressionOwner
     let function: DeadCellsDestination
     let category: String
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -113,7 +117,6 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
     @State private var selection: String?
 
     var body: some View {
-        let owner = model.progressionOwner
         let title = localization.string(function.titleKey)
         let reason = model.blueprintDiscoveryUnavailable
         let choices = categoryChoices

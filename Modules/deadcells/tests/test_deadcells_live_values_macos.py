@@ -25,6 +25,11 @@ parser.add_argument("--game", required=True)
 args, _ = parser.parse_known_args()
 folder = Path(__file__).parent
 state = json.loads((folder / "run.json").read_text())
+choices = []
+def discovery_owner(observation):
+    profile = observation.get("permanentRunes", {}).get("profileGeneration")
+    return observation["pid"], observation["runId"], profile
+
 for line in sys.stdin:
     request = json.loads(line)
     if request["command"] == "item_description_catalog":
@@ -82,7 +87,8 @@ for line in sys.stdin:
         params = request["params"]
         with (folder / "discovery-requests.jsonl").open("a") as sink:
             sink.write(json.dumps(params) + "\n")
-        state = json.loads((folder / "profile-status.json").read_text())
+        assert params["runId"] == state["runId"]
+        assert params["profileGeneration"] == state["permanentRunes"]["profileGeneration"]
         if params["action"] == "options":
             choices = json.loads((folder / "discovery-choices.json").read_text())
         else:
@@ -90,7 +96,12 @@ for line in sys.stdin:
             choices = [item for item in choices if item["id"] != params["id"]]
         state["blueprintDiscovery"] = {"choices": choices}
     if (folder / "profile-status.json").exists() and request["command"] == "live_state":
+        previous = discovery_owner(state)
         state = json.loads((folder / "profile-status.json").read_text())
+        if "blueprintDiscovery" in state:
+            choices = state["blueprintDiscovery"]["choices"]
+        elif previous != discovery_owner(state):
+            choices = []
         (folder / "profile-status-read").touch()
     print(json.dumps({
         "type": "result", "id": request["id"], "protocolVersion": 6,
@@ -438,7 +449,9 @@ func discoveryMenu(_ row: String) -> NSPopUpButton? {
 }
 func discoveryButton(_ row: String) -> NativeAccessibilityControl? {
     discoveryHost.layoutSubtreeIfNeeded()
-    return nativeAccessibilityControls(discoveryHost).first { $0.identifier == "deadcells.\(row).action" }
+    let controls = nativeAccessibilityControls(discoveryHost)
+    return controls.first { $0.identifier == "deadcells.\(row).action" }
+        ?? controls.first { $0.role == "AXButton" && $0.label == localization.string("deadcells.feature.\(row)") }
 }
 func chosenBlueprint(_ row: String) -> String? {
     discoveryMenu(row)?.accessibilityValue() as? String
@@ -487,39 +500,52 @@ check(discoveryButton(outfitRow)?.press() == true, "the outfit discovery action 
 wait("the outfit receipt retained the discovered outfit") {
     !model.busy && discoveryMenu(outfitRow)?.numberOfItems == 2 && chosenBlueprint(outfitRow) == "Skeleton"
 }
-func showDiscovery(_ choices: [[String: String]], profile: Int) {
+func discoveryUpdate(_ choices: [[String: String]], profile: Int) -> [String: Any] {
     var state = discoveryStatus
     state["permanentRunes"] = ["profileGeneration": profile, "grants": []] as [String: Any]
     state["blueprintDiscovery"] = ["choices": choices]
-    model.applyBackendPayload(["live": state])
+    return state
 }
-showDiscovery(discoveryChoices, profile: 41)
+try refreshProfile(discoveryUpdate(discoveryChoices, profile: 41), after: "replacing the discovery list")
 wait("a removed item became selected again when it reappeared") {
     discoveryMenu(gearRow)?.numberOfItems == 3 && chosenBlueprint(gearRow) == "Whip"
         && chosenBlueprint(outfitRow) == "Skeleton"
 }
+// Exercise an explicit empty receipt and the following sparse poll on the
+// same two mounted rows, before replacing either the profile or the run.
+try refreshProfile(discoveryUpdate([], profile: 41), after: "an explicit empty list")
+check(model.liveDiscoveryChoices?.isEmpty == true, "the worker's empty list was not installed")
+try refreshProfile(discoveryStatus, after: "clearing the list")
+check(model.liveDiscoveryChoices?.isEmpty == true, "a sparse poll replaced the explicit empty list")
+for row in [gearRow, outfitRow] {
+    wait("\(row) did not keep exactly its Load option") {
+        guard let menu = discoveryMenu(row), menu.isEnabled, menu.numberOfItems == 1 else { return false }
+        return menu.itemArray.first?.representedObject as? String == "$load"
+    }
+    wait("\(row) Discover button was missing from accessibility") { discoveryButton(row) != nil }
+    wait("\(row) Discover remained enabled without any eligible choice") { discoveryButton(row)?.enabled == false }
+}
+
+try refreshProfile(discoveryUpdate(discoveryChoices, profile: 41), after: "restoring choices for the owner change")
+wait("discovery did not become available again") {
+    discoveryMenu(gearRow)?.numberOfItems == 3 && discoveryButton(gearRow)?.enabled == true
+}
 let oldDiscovery = discoveryMenu(gearRow)!
 let retiredLoad = retainedChoice(oldDiscovery, "$load")
 let retiredDiscover = discoveryButton(gearRow)!
-showDiscovery(discoveryChoices, profile: 42)
+try refreshProfile(discoveryUpdate(discoveryChoices, profile: 42), after: "switching discovery profiles")
 _ = retiredDiscover.press()
 retiredLoad()
 selectShield()
 wait("the old profile's menu survived a profile change") {
     discoveryMenu(gearRow).map { $0 !== oldDiscovery } == true && chosenBlueprint(gearRow) == "Whip"
 }
-model.applyBackendPayload(["live": discoveryStatus])
+check(!model.busy && model.progressionOwner.profile == 42, "a retired discovery control sent a request")
+try refreshProfile(discoveryStatus, after: "returning to the previous profile")
 check(model.liveDiscoveryChoices == nil, "the new profile inherited an old discovery list")
-showDiscovery(discoveryChoices, profile: 41)
-model.applyBackendPayload(["live": discoveryStatus.merging(["runId": 14]) { _, new in new }])
+try refreshProfile(discoveryUpdate(discoveryChoices, profile: 41), after: "restoring eligible choices")
+try refreshProfile(discoveryStatus.merging(["runId": 14]) { _, new in new }, after: "switching runs")
 check(model.liveDiscoveryChoices == nil, "the next run inherited a discovery list")
-showDiscovery(discoveryChoices, profile: 41)
-showDiscovery([], profile: 41)
-try refreshProfile(discoveryStatus, after: "clearing the list")
-wait("an empty discovery list was treated as a missing update") {
-    model.liveDiscoveryChoices?.isEmpty == true && discoveryButton(gearRow)?.enabled == false
-        && discoveryButton(outfitRow)?.enabled == false
-}
 let discoveryLog = try String(contentsOf: folder.appendingPathComponent("discovery-requests.jsonl"), encoding: .utf8)
 let discoveryRequests = try discoveryLog.split(separator: "\n").map {
     try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
