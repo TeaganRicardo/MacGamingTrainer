@@ -14,7 +14,19 @@ struct WorkshopRule: Decodable {
 
     private var toggle: Bool { [.clear, .runeGates, .bossGates].contains(operation) }
     var initial: NSNumber { toggle ? NSNumber(value: false) : NSNumber(value: operation == .add ? 0 : 1) }
-    var samples: [NSNumber] { toggle ? [true] : [NSNumber(value: minimum), NSNumber(value: maximum)] }
+    var samples: [NSNumber] {
+        if toggle { return [true] }
+        // A large input may overflow at the maximum but still accept the
+        // smallest increase. Addition requires integer-typed IPC operands.
+        if operation == .add { return [NSNumber(value: Int(minimum)), NSNumber(value: Int(maximum)), 1] }
+        if minimum == 1, maximum > 1 { return [NSNumber(value: maximum), NSNumber(value: 1.0.nextUp)] }
+        return [NSNumber(value: minimum), NSNumber(value: maximum)]
+    }
+
+    struct OutOfRange: Error, CustomStringConvertible {
+        let description: String
+        init(_ detail: String = "Workshop value out of range.") { description = detail }
+    }
 
     var row: [String: Any] {
         ["id": name, "category": category, "titleKey": "deadcells.mod.\(name)",
@@ -44,7 +56,7 @@ struct WorkshopRule: Decodable {
             case .bossGates: return NSNumber(value: integer & ~0b111110000)
             case .add:
                 let (sum, overflow) = integer.addingReportingOverflow(change.intValue)
-                guard !overflow else { throw WorkshopError("Workshop value out of range.") }
+                guard !overflow else { throw OutOfRange() }
                 return NSNumber(value: sum)
             default: break
             }
@@ -53,15 +65,15 @@ struct WorkshopRule: Decodable {
         guard original.doubleValue > 0 else { return original }
         if let integer, let factor = BackendFiles.integer(change), operation != .chance {
             let (product, overflow) = integer.multipliedReportingOverflow(by: factor)
-            guard !overflow else { throw WorkshopError("Workshop value out of range.") }
+            guard !overflow else { throw OutOfRange() }
             return NSNumber(value: product)
         }
         let scaled = original.doubleValue * change.doubleValue
         if operation == .chance { return NSNumber(value: min(1.0, scaled)) }
-        guard scaled.isFinite else { throw WorkshopError("Workshop value out of range.") }
+        guard scaled.isFinite else { throw OutOfRange() }
         if integer != nil {
             guard let result = Int(exactly: scaled.rounded(.toNearestOrEven)) else {
-                throw WorkshopError("Workshop value out of range.")
+                throw OutOfRange()
             }
             let floor = operation == .discount && change == 0 ? 0 : 1
             return NSNumber(value: max(floor, result))

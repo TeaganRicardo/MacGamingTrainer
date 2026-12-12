@@ -71,13 +71,11 @@ struct CastleDatabase {
     }
 
     func hasEffect(_ rule: WorkshopRule) throws -> Bool {
-        for target in placements(rule) {
-            for sample in rule.samples {
-                for index in try leaves(target) {
-                    if let original = values[index] {
-                        if try rule.modify(original, sample) != original { return true }
-                    } else if rule.operation == .clear { return true }
-                }
+        for sample in rule.samples where sample != rule.initial {
+            do {
+                if try edits(rule, value: sample).count > 0 { return true }
+            } catch is WorkshopRule.OutOfRange {
+                continue // Only this candidate is unavailable; invalid structure still fails the read.
             }
         }
         return false
@@ -86,6 +84,17 @@ struct CastleDatabase {
     mutating func apply(_ rule: WorkshopRule, change: Any) throws -> Int {
         let value = try rule.validate(change)
         guard value != rule.initial else { return 0 }
+        let plan = try edits(rule, value: value)
+        guard plan.count > 0 else {
+            throw WorkshopError("Workshop rule \(rule.name) changes no values in this game database.")
+        }
+        for (index, result) in plan.replacements { values.replace(index, with: result) }
+        return plan.count
+    }
+
+    // A rule is offered only if one complete edit can be exported.
+    private func edits(_ rule: WorkshopRule, value: NSNumber) throws -> (count: Int, replacements: [(Int, NSNumber)]) {
+        var replacements = [(Int, NSNumber)]()
         var count = 0
         for target in placements(rule) {
             var edited = false
@@ -100,17 +109,14 @@ struct CastleDatabase {
                           values.comparedToZero(index) == .orderedAscending {
                     continue // These operations leave negative sentinels untouched.
                 } else {
-                    throw WorkshopError("Integer outside the supported range for Workshop rule \(rule.name).")
+                    throw WorkshopRule.OutOfRange("Integer outside the supported range for Workshop rule \(rule.name).")
                 }
                 edited = true
-                values.replace(index, with: result)
+                replacements.append((index, result))
             }
             if edited { count += 1 }
         }
-        guard count > 0 else {
-            throw WorkshopError("Workshop rule \(rule.name) changes no values in this game database.")
-        }
-        return count
+        return (count, replacements)
     }
 
     func encoded() -> Data {

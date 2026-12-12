@@ -323,12 +323,36 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     existing = set(target.iterdir())
     for changes in ({"health": 2}, {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True}):
         send("export_workshop", source=str(wide), changes=changes, destination=str(target))
-    rejected, exported = launch(root, requests, "deadcells_swift_wide")
+    # Probe complete changes, not the first editable leaf. Both orderings
+    # reject weapon damage, and only the second archive allows loot level +1.
+    for order, (power, loot) in enumerate((([25, 2**63 + 1], 2**63 - 1), ([2**63 + 1, 25], 2**63 - 2))):
+        sample = root / f"catalog-{order}.pak"
+        mixed = database().replace(b"[25,35,-1,-0.0]", json.dumps(power, separators=(",", ":")).encode())
+        sample.write_bytes(stamped_pak(mixed.replace(b'"baseLootLevel":1', f'"baseLootLevel":{loot}'.encode())))
+        send("workshop_catalog", source=str(sample))
+        send("export_workshop", source=str(sample), changes={"weaponDamage": 2}, destination=str(target))
+        send("export_workshop", source=str(sample), changes={"startingLootLevel": 1}, destination=str(target))
+    send("export_workshop", source=str(sample), changes={"startingLootLevel": 12}, destination=str(target))
+    malformed = root / "malformed.pak"
+    malformed.write_bytes(stamped_pak(database().replace(b'"baseLootLevel":1', b'"baseLootLevel":"bad"')))
+    send("workshop_catalog", source=str(malformed))
+    rejected, exported, *catalogs = launch(root, requests, "deadcells_swift_wide")
     assert not rejected["ok"] and rejected["error"]["code"] == "workshop_export_failed", rejected
     assert rejected["error"]["diagnostic"] == "Integer outside the supported range for Workshop rule health."
     assert exported["ok"], exported
     folder = Path(exported["result"]["folder"])
-    assert set(target.iterdir()) - existing == {folder}
+    for order in range(2):
+        catalog, damage, loot = catalogs[order * 3:order * 3 + 3]
+        assert catalog["ok"], catalog
+        offered = {rule["id"] for rule in catalog["result"]["rules"]}
+        assert "health" in offered and "weaponDamage" not in offered, offered
+        assert not damage["ok"] and damage["error"]["code"] == "workshop_export_failed"
+        assert ("startingLootLevel" in offered) == loot["ok"] == bool(order)
+    assert catalogs[-2]["error"]["code"] == "workshop_export_failed"
+    assert catalogs[-1]["error"]["code"] == "workshop_read_failed"
+    loot_folder = Path(catalogs[5]["result"]["folder"])
+    assert b'"baseLootLevel":9223372036854775807' in Pak(loot_folder / "res.pak").read("data.cdb")
+    assert set(target.iterdir()) - existing == {folder, loot_folder}
     assert str(2**63 + 1).encode() in Pak(folder / "res.pak").read("data.cdb")
     expected = router.handle({**requests[1], "id": "wide"})
     compare_exports(exported, expected, target)
