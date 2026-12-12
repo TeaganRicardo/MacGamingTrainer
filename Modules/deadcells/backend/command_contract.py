@@ -26,6 +26,7 @@ def _spec(
 _COMMAND_SPECS = (
     _spec('status'),
     _spec('set_desired', offline=True),
+    _spec('restore_desired', offline=True),
     _spec('disable_all', offline=True),
     _spec('list_profiles', trusted=False),
     _spec('save_profile', trusted=False),

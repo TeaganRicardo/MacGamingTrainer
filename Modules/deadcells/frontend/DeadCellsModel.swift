@@ -33,6 +33,9 @@ final class DeadCellsModel: TrainerHostModel {
     var connected: Bool { liveReady }
     var liveExits: [DeadCellsLiveExit] { liveReady ? live?.exits ?? [] : [] }
     private var gameRunning: Bool { target.isRunning || live?.pid != nil }
+    /// The worker reports a complete durable snapshot. Never rebuild it from
+    /// visible controls: they may contain queued edits or one-shot values.
+    @ObservationIgnored private var acknowledgedSettings: [String: Any]?
     /// What the backend last reported.
     private(set) var infiniteHealth = false
     private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
@@ -189,11 +192,18 @@ final class DeadCellsModel: TrainerHostModel {
         target = services.targetObservation
         backendStatus = services.backendStatus
         admission = services.backendStatus.admission
-        statusObserver = services.session.observeStatus { [weak self] _, current in
+        statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             self.backendStatus = current
             if self.admission != current.admission { self.admission = current.admission }
             if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
+            // Automatic replacement starts a client without calling backendDidStart.
+            // Seed its offline settings before any refresh can return fresh defaults.
+            if !previous.backendAvailable, current.backendAvailable, self.terminationTarget == nil,
+               let settings = self.acknowledgedSettings,
+               self.admission.issue(for: DeadCellsCommand.restoreDesired, connected: false) == nil {
+                self.send(.restoreDesired(settings), operation: "host.refreshStatus", announceSuccess: false)
+            }
         }
         installShortcuts()
     }
@@ -800,6 +810,7 @@ final class DeadCellsModel: TrainerHostModel {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
         }
         if let desired = payload["desired"] as? [String: Any] {
+            acknowledgedSettings = desired
             if let chance = desired["blueprintDropChance"] as? Int, chance != desiredBlueprintDropChance {
                 desiredBlueprintDropChance = chance
             }
@@ -921,18 +932,13 @@ final class DeadCellsModel: TrainerHostModel {
         launching = false
         clearLiveObservation()
         diagnostics = []
-        // The stopped backend's desired settings and queued requests are gone.
-        infiniteHealth = false
-        acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
+        // Only accepted settings outlive the worker. Its queue and live
+        // observation belong to the retired session.
         pendingInfiniteHealth = nil
         pendingGameSpeed = nil
         pendingMultipliers = [:]
-        desiredMultipliers = [:]
         pendingCellsMultiplier = nil
-        desiredCellsMultiplier = 1
         pendingBlueprintDropChance = nil
-        desiredBlueprintDropChance = -1
         pendingToggles = [:]
-        desiredToggles = [:]
     }
 }

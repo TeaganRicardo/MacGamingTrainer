@@ -61,6 +61,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-backend-") as td:
     assert speed["result"]["desired"] == {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}
     assert after["result"] == {"connected": False, "desired": {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}}
 
+    # Only the acknowledged snapshot crosses worker lifetimes. Invalid
+    # replacements (including a one-shot field) must leave it intact.
+    snapshot = after["result"]["desired"]
+    restored, partial, action, invalid, again = run(
+        home,
+        ("restore_desired", snapshot),
+        ("restore_desired", {"infiniteHealth": False}),
+        ("restore_desired", {**DEFAULTS, "money": 250}),
+        ("restore_desired", {**DEFAULTS, "cellsMultiplier": True}),
+        ("status", {}),
+    )
+    assert restored["result"] == again["result"] == after["result"]
+    assert all(not reply["ok"] for reply in (partial, action, invalid))
+
     # Invalid desired values are refused and leave the stored settings alone.
     *refused, unchanged = run(
         home,
