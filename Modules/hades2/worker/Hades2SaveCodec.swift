@@ -1,22 +1,25 @@
 import Foundation
 
-/// Hades II's first semantic slice: all three GameState player statistics.
-/// These scalar writes never restructure a parent or alter a native header.
+/// Scalar GameState statistics and supported persistent inventory balances.
+/// A confirmed inventory edit may create Resources, never a missing GameState.
 struct Hades2SaveCodec: SaveEditorCodec {
-    struct Stat {
+    var text: Hades2InstalledText?
+
+    private struct Field {
         let name: String
         let english: String
         let chinese: String
         let integer: Bool
-        var id: String { "playerStat:" + name }
-        var path: [String] { ["GameState", name] }
+        var resource = false
+        var id: String { (resource ? "resource:" : "playerStat:") + name }
+        var path: [String] { resource ? ["GameState", "Resources", name] : ["GameState", name] }
     }
 
-    static let stats = [
-        Stat(name: "GameplayTime", english: "Gameplay Time (seconds)", chinese: "有效游戏时间（秒）", integer: false),
-        Stat(name: "TotalTime", english: "Total Run Time (seconds)", chinese: "累计运行时间（秒）", integer: false),
-        Stat(name: "TotalRequiredEnemyKills", english: "Required Enemy Kills", chinese: "关卡必要敌人击杀数", integer: true),
-    ]
+    private static let fields = [
+        Field(name: "GameplayTime", english: "Gameplay Time (seconds)", chinese: "有效游戏时间（秒）", integer: false),
+        Field(name: "TotalTime", english: "Total Run Time (seconds)", chinese: "累计运行时间（秒）", integer: false),
+        Field(name: "TotalRequiredEnemyKills", english: "Required Enemy Kills", chinese: "关卡必要敌人击杀数", integer: true),
+    ] + resourceIDs.map { Field(name: $0, english: $0, chinese: $0, integer: true, resource: true) }
     private static let maxInteger = 9_007_199_254_740_991
 
     static func identity(_ path: String) -> (profile: String, variant: String)? {
@@ -45,24 +48,35 @@ struct Hades2SaveCodec: SaveEditorCodec {
     func encode(_ document: Hades2SaveDocument) throws -> Data { try document.encoded() }
 
     func domains(_ document: Hades2SaveDocument, language: String) -> [SaveObject] {
-        [["id": "playerStats"]]
+        [["id": "playerStats"], ["id": "resources"]]
     }
 
     func rows(_ document: Hades2SaveDocument, language: String) throws -> [SaveObject] {
-        try Self.stats.map { field in
+        let english = text?.index(language: "en").displayNames ?? [:]
+        let chinese = text?.index(language: "zh-CN").displayNames ?? [:]
+        let balances = Result { try document.resourceBalances() }
+        return try Self.fields.map { field in
+            func title(_ index: [String: String], fallback: String) -> String {
+                guard field.resource, let name = index[field.name], !name.isEmpty else { return fallback }
+                return name
+            }
+            let en = title(english, fallback: field.english), zh = title(chinese, fallback: field.chinese)
             var constraints: SaveObject = ["min": 0, "integer": field.integer]
             if field.integer { constraints["max"] = Self.maxInteger }
             var row: SaveObject = [
-                "id": field.id, "ownerId": "entry:" + field.id, "domain": "playerStats", "rawId": field.name,
-                "path": field.path, "name": language == "zh-CN" ? field.chinese : field.english,
-                "englishName": field.english, "valueType": field.integer ? "integer" : "number",
+                "id": field.id, "ownerId": "entry:" + field.id, "domain": field.resource ? "resources" : "playerStats",
+                "rawId": field.name, "chineseName": zh,
+                "path": field.path, "name": language == "zh-CN" ? zh : en,
+                "englishName": en, "valueType": field.integer ? "integer" : "number",
                 "constraints": constraints, "editable": false, "operations": [String](), "value": NSNull(),
             ]
             do {
-                let number = try document.number(path: field.path) ?? 0
-                guard number.isFinite, number >= 0, !field.integer || number.rounded() == number else {
+                let observed = try field.resource ? balances.get()[field.name]?.get() : document.number(path: field.path)
+                let number = observed ?? 0
+                guard number.isFinite, field.resource || number >= 0, !field.integer || number.rounded() == number else {
                     throw Hades2SaveDocument.Lookup.unsupported
                 }
+                if field.resource { row["beforePresent"] = observed != nil }
                 row["value"] = number
                 row["displayValue"] = String(number)
                 row["editable"] = true
@@ -79,13 +93,13 @@ struct Hades2SaveCodec: SaveEditorCodec {
     }
 
     func edit(_ draft: inout Hades2SaveDocument, entryID: String, operation: String, value: Any?) throws {
-        guard operation == "set", let field = Self.stats.first(where: { $0.id == entryID }),
+        guard operation == "set", let field = Self.fields.first(where: { $0.id == entryID }),
               let input = value as? NSNumber, saveBool(value) == nil,
               input.doubleValue.isFinite, input.doubleValue >= 0,
               !field.integer || BackendFiles.integer(value).map({ $0 <= Self.maxInteger }) == true else {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.invalidMutation",
                               "Expected a finite nonnegative statistic or an exact Lua integer count.")
         }
-        try draft.setNumber(input.doubleValue, path: field.path)
+        try draft.setNumber(input.doubleValue, path: field.path, createParent: field.resource)
     }
 }
