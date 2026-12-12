@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 
+from core.operation_profile import operation
 from games.hades2 import localization, resident_session
 from games.hades2.resident_session import Hades2ResidentSession, ResidentSessionError, lua_value
 
@@ -73,6 +74,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-observation-") as temporary, patch.
             end
             return '{}'
             """)
+            # A repeated literal can be both a key and a value, including escapes.
+            special = '祝福🌙"\\\n\t\x00'
+            with_key = {special: special, "nested": {special: special}}
+            raw = "return __MacGamingTrainerV1.json(" + lua_value(with_key) + ")"
+            assert json.loads(transport.execute(raw)) == with_key
+
             first = session.status().payload
             assert transport.wire["__trainerObservation"]["retained"] == []
             assert transport.wire["__trainerObservation"]["generation"] == issued[0]
@@ -231,6 +238,33 @@ with tempfile.TemporaryDirectory(prefix="mgt-observation-") as temporary, patch.
                 seen.add(token)
     finally:
         session.close()
+
+    # Profile a batch and a one-shot on the same resident. Nested preference
+    # dispatches must not duplicate timings or change the action receipt.
+    events = Path(temporary) / "events.log"
+    assert not events.read_text()
+    with patch.dict(os.environ, {"MGT_PROFILE_OPERATIONS": "1"}):
+        measured = Hades2ResidentSession(OfflineLuaTransport(), game_path=game)
+        try:
+            with operation("control", "status"):
+                measured.observe_status()
+            with operation("batch", "replay_preferences"):
+                batch = measured.reconcile([("set_feature", {"feature": "infiniteHealth", "value": True})])
+                assert batch.payload["activeFeatures"]["infiniteHealth"]
+            with operation("reward", "spawn_reward"):
+                action = measured.mutate("spawn_reward", {"reward": "MetaCurrencyDrop", "requestId": "private-action"})
+                assert action.payload["lastAction"]["requestId"] == "private-action" and not action.payload["duplicate"]
+        finally:
+            measured.close()
+    log = events.read_text()
+    assert "private-action" not in log and "MetaCurrencyDrop" not in log and "infiniteHealth" not in log
+    records = [json.loads(line.split(" ", 1)[1]) for line in log.splitlines()]
+    for key in ("control", "batch", "reward"):
+        names = [row["phase"] for row in records if row["request_id"] == key]
+        for phase in ("resident.materialize_dispatch", "resident.reconciliation", "resident.observation",
+                      "resident.read_dispatch" if key == "control" else "resident.mutation_dispatch",
+                      "resident.json_serialize"):
+            assert names.count(phase) == 1
 
     # Missing retained-domain evidence after native execution cannot authorize
     # an automatic replay or a guessed result, even for an otherwise valid id.
