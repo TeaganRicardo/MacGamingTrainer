@@ -14,6 +14,7 @@ protocol SaveEditorCodec {
     func encode(_ document: Document) throws -> Data
     func domains(_ document: Document, language: String) throws -> [SaveObject]
     func rows(_ document: Document, language: String) throws -> [SaveObject]
+    func stagedRows(_ document: Document, entryIDs: [String], generation: String, language: String) throws -> [SaveObject]
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws
     func validate(_ draft: Document) throws
 }
@@ -23,6 +24,11 @@ extension SaveEditorCodec {
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
     func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
+    // Flat codecs already enumerate all rows. Hierarchical codecs can resolve
+    // just the requested physical IDs against this document's generation.
+    func stagedRows(_ document: Document, entryIDs: [String], generation: String, language: String) throws -> [SaveObject] {
+        try rows(document, language: language)
+    }
     func validate(_ draft: Document) throws {}
 }
 
@@ -215,8 +221,9 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         var output: SaveObject = ["baselineGeneration": doc.generation, "actions": [SaveObject](), "count": 0, "effectCount": 0]
         if doc.edits.isEmpty { return output }
         let (draft, _) = try candidate(doc)
-        let before = try rows(doc, language)
-        let after = try doc.codec.rows(draft, language: language)
+        let ids = doc.edits.map(\.id)
+        let before = try doc.codec.stagedRows(doc.original, entryIDs: ids, generation: doc.generation, language: language)
+        let after = try doc.codec.stagedRows(draft, entryIDs: ids, generation: doc.generation, language: language)
         // Validate dependent edits together. A setter can also synchronize
         // other copies, so only the selected field determines a no-op.
         if let id, let oldRow = before.first(where: { $0["id"] as? String == id }),
@@ -232,8 +239,11 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                   let new = after.first(where: { $0["id"] as? String == edit.id }) else {
                 throw SaveFailure.value("A staged entry disappeared.")
             }
+            // A typed editor may need the original input representation to reopen
+            // a pending edit. Equality and Apply still use the decoded candidate.
+            let reviewValue = saveBool(old["reviewUsesInput"]) == true ? edit.value : new["value"]
             return ["id": edit.id, "name": old["name"]!, "before": old["displayValue"]!, "after": new["displayValue"]!,
-                    "operation": edit.operation, "valueType": old["valueType"]!, "value": new["value"] ?? NSNull(),
+                    "operation": edit.operation, "valueType": old["valueType"]!, "value": reviewValue ?? NSNull(),
                     "effects": [SaveObject]()]
         }
         output["actions"] = actions
@@ -355,7 +365,9 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                     guard let operation = params["operation"] as? String, ["set", "unset"].contains(operation) else {
                         throw SaveFailure.editor("Unsupported edit.")
                     }
-                    guard let row = try rows(doc, language).first(where: { $0["id"] as? String == id }),
+                    let rows = try doc.codec.stagedRows(doc.original, entryIDs: [id], generation: doc.generation,
+                                                        language: language)
+                    guard let row = rows.first(where: { $0["id"] as? String == id }),
                           (row["operations"] as? [String])?.contains(operation) == true else {
                         throw SaveFailure.value("Unknown or read-only entry.")
                     }
