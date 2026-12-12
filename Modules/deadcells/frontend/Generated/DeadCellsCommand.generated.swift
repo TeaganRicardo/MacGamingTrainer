@@ -5,6 +5,7 @@ import TrainerCore
 enum DeadCellsCommand: String, TrainerCommandContract {
     case status = "status"
     case setDesired = "set_desired"
+    case restoreDesired = "restore_desired"
     case disableAll = "disable_all"
     case listProfiles = "list_profiles"
     case saveProfile = "save_profile"
@@ -69,14 +70,14 @@ enum DeadCellsCommand: String, TrainerCommandContract {
 
     var supportsOfflineIntent: Bool {
         switch self {
-        case .setDesired, .disableAll, .loadProfile: return true
+        case .setDesired, .restoreDesired, .disableAll, .loadProfile: return true
         default: return false
         }
     }
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .setDesired, .disableAll, .loadProfile, .liveLaunch: return true
+        case .setDesired, .restoreDesired, .disableAll, .loadProfile, .liveLaunch: return true
         default: return false
         }
     }

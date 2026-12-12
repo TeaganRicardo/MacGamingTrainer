@@ -43,6 +43,7 @@ class GameFixture:
         self.run_id = 12
         self.operations = []
         self.preferences = {}
+        self.confirm_preferences = True
         self.packed_multipliers = None
         self.malaise = "-"
         self.immune_malaise = False
@@ -173,6 +174,8 @@ class GameFixture:
                             ((value >> BLUEPRINT_CHANCE_SHIFT) & BLUEPRINT_CHANCE_MASK) - 1
                         )
                         self.preferences["cellsMultiplier"] = str((value >> CELL_DROP_BONUS_SHIFT) + 1)
+                        if not self.confirm_preferences:
+                            self.preferences["movementSpeed"] = "1.0"
                         outcome = "ok"
                     if operation == EDITABLE["cellsMultiplier"][0]:
                         self.preferences["cellsMultiplier"] = str(value)
@@ -1319,6 +1322,41 @@ class DeadCellsLiveTests(unittest.TestCase):
             self.assertEqual(stopped["live"], {"phase": "stopped", "rows": []})
             self.assertFalse(stopped["connected"])
             self.assertIsNone(session.run_id)
+
+    def test_recovered_settings_wait_for_owned_ready_state_and_verify_once(self):
+        for confirm in (True, False):
+            with self.subTest(confirm=confirm), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=path)
+                adapter = DeadCellsAdapter(context)
+                snapshot = {**DESIRED_DEFAULTS, "infiniteHealth": True, "movementSpeed": 1.75}
+                adapter.dispatch("restore_desired", snapshot, None)
+                self.assertIsNone(adapter._live)
+                session = adapter.live
+                session.directory = path
+                game = GameFixture(path)
+                game.confirm_preferences = confirm
+                session.process = game
+                with patch.object(session, "launch", return_value=session._waiting()), patch(
+                    "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
+                ):
+                    adapter.dispatch("live_launch", {}, None)
+                self.assertEqual(game.operations, [])
+                with self.assertRaises(AdapterError):
+                    adapter.dispatch("restore_desired", DESIRED_DEFAULTS, None)
+                adapter.dispatch("live_state", {"readOnly": True}, None)
+                self.assertEqual(game.operations, [(0, 0)])
+                if confirm:
+                    state = adapter.dispatch("live_state", {}, None)["live"]
+                    self.assertIs(live._observed_value(state, "lifeLock"), True)
+                    self.assertEqual(live._observed_value(state, "movementSpeed"), 1.75)
+                else:
+                    with self.assertRaises(AdapterError) as mismatch:
+                        adapter.dispatch("live_state", {}, None)
+                    self.assertEqual(mismatch.exception.code, "outcome_unknown")
+                    self.assertTrue(session.uncertain)
+                adapter.dispatch("live_state", {}, None)
+                self.assertEqual([op for op, _ in game.operations], [0, 0, APPLY_PREFERENCES, 0])
 
     def test_prelaunch_preferences_replay_in_one_request_and_leave_action_values_alone(self):
         with tempfile.TemporaryDirectory() as directory:

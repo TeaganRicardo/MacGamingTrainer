@@ -19,6 +19,7 @@ enum DeadCellsLocalMultiplier: String, CaseIterable {
 
 enum DeadCellsRequest {
     case status
+    case restoreDesired([String: Any])
     case setInfiniteHealth(Bool)
     case setGameSpeed(Double)
     case setLocalMultiplier(DeadCellsLocalMultiplier, Double)
@@ -59,6 +60,7 @@ enum DeadCellsRequest {
     var command: DeadCellsCommand {
         switch self {
         case .status: .status
+        case .restoreDesired: .restoreDesired
         case .setInfiniteHealth, .setGameSpeed, .setLocalMultiplier, .setCellsMultiplier, .setDesiredToggle, .setBlueprintDropChance: .setDesired
         case .disableAll: .disableAll
         case .listProfiles: .listProfiles
@@ -95,6 +97,8 @@ enum DeadCellsRequest {
 
     var params: [String: Any] {
         switch self {
+        case .restoreDesired(let settings):
+            return settings
         case .setInfiniteHealth(let value):
             return ["feature": DeadCellsCheats.infiniteHealth.id, "value": value]
         case .setDesiredToggle(let field, let value):
