@@ -254,7 +254,10 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--native-build", type=Path, help="Second build of the same sources with Python disabled")
     parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--survival", action="store_true", help="Check same-target recovery across a worker exit")
     args = parser.parse_args()
+    if args.survival and not args.native_build:
+        parser.error("the survival journey needs the Python-disabled build")
     if args.samples < 1:
         parser.error("at least one sample is required")
     command("codesign", "--verify", "--deep", "--strict", args.app)
@@ -311,6 +314,25 @@ def main():
             )
             command("codesign", "-f", "-s", "-", "--timestamp=none", "--entitlements", entitlement, fixture)
             expected = image_id(fixture)
+            if args.survival:
+                command("codesign", "--verify", "--strict", fixture)
+                subprocess.run(
+                    [
+                        python / "bin/python3",
+                        "-I",
+                        "-B",
+                        HERE / "survival.py",
+                        python / runtime.APP_DIR / runtime.PYTHON_ABI,
+                        worker,
+                        arch,
+                        expected,
+                    ],
+                    cwd=directory,
+                    env=env,
+                    check=True,
+                    timeout=90,
+                )
+                continue
             # A lost idle native worker must not take down the supervisor. Restart on
             # fresh processes and run the original binding in alternating order.
             trial(directory, arch, routes[0][0], [worker], env, expected, interrupt=True)
