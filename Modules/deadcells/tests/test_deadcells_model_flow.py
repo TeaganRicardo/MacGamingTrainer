@@ -167,8 +167,21 @@ model.toggleLiveFeature("infiniteGold")
 wait("Infinite Gold prelaunch choice was not acknowledged") { model.liveTogglePresentation("infiniteGold") == desiredOnly && !model.busy }
 guard let movementShortcut = model.runShortcutText("freeMovement"),
       movementShortcut != model.runShortcutText("noKnockback") else { fail("Free Movement is missing its own Run Actions shortcut") }
+guard let revealShortcut = model.runShortcutText("revealHidden"),
+      revealShortcut != model.runShortcutText("unlimitedJumps") else { fail("Reveal Hidden needs its own shortcut") }
+model.toggleLiveFeature("revealHidden")
+wait("Reveal Hidden did not stage offline") { model.liveTogglePresentation("revealHidden") == desiredOnly && !model.busy }
 model.toggleLiveFeature("freeMovement")
 wait("Free Movement prelaunch choice was not acknowledged") { model.liveTogglePresentation("freeMovement") == desiredOnly && !model.busy }
+guard let doorShortcut = model.runShortcutText("ignoreDoorConditions"),
+      let portalShortcut = model.runShortcutText("activateTeleporters"),
+      doorShortcut != movementShortcut, portalShortcut != model.runShortcutText("revealMap") else {
+    fail("Traversal shortcuts are missing or overlap")
+}
+model.toggleLiveFeature("ignoreDoorConditions")
+wait("Door setting was not staged independently") {
+    model.liveTogglePresentation("ignoreDoorConditions") == desiredOnly && !model.busy
+}
 model.toggleFreezeTimer()
 wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
 
@@ -180,12 +193,12 @@ model.setLocalMultiplier(.movementSpeed, 3.1)
 if model.localMultiplier(.movementSpeed) != 1.75 { fail("Movement Speed above the visible range was sent") }
 
 model.setLocalMultiplier(.damageMultiplier, 2.25)
-wait("Weapon Hit Damage was not staged independently") {
+wait("Damage Multiplier was not staged independently") {
     !model.busy && model.localMultiplier(.damageMultiplier) == 2.25
         && model.localMultiplier(.movementSpeed) == 1.75 && model.gameSpeed == 1.0
 }
 model.setLocalMultiplier(.damageMultiplier, 3.1)
-if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Weapon Hit Damage was sent") }
+if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Damage Multiplier was sent") }
 
 model.setCellsMultiplier(20)
 wait("Enemy Cell Drops did not stage offline") { !model.busy && model.cellsMultiplier == 20 }
@@ -230,7 +243,7 @@ model.saveProfile("Speedrun") { saved = $0 }
 wait("the profile was not saved") { saved == true && model.profiles.map(\.name) == ["Speedrun"] }
 let savedSpeedDown = model.shortcutText(.decreaseGameSpeed)
 let changedSpeedDown = HotkeyChord(
-    keyCode: 3, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F"
+    keyCode: 3, modifiers: HotkeyChord.commandModifier | HotkeyChord.shiftModifier, keyLabel: "F"
 )
 if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { fail("the shortcut was not set") }
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }

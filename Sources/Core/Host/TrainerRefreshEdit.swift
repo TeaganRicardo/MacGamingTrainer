@@ -1,7 +1,10 @@
+import Observation
+
 /// One already-focused editor can finish during a status read. Hold its
 /// validated value on that read, not in the worker queue or the observed model.
 /// A later read must never retry a refused or unconfirmed write.
 @MainActor
+@Observable
 package final class TrainerRefreshEdit<Value> {
     private var pending: (value: Value, generation: UInt64)?
 
@@ -9,6 +12,12 @@ package final class TrainerRefreshEdit<Value> {
 
     package func hold(_ value: Value, generation: UInt64) {
         pending = (value, generation)
+    }
+
+    /// Controls that display pending intent may preview their own edit.
+    /// Live readback-only fields continue to show the observed value.
+    package func heldValue(generation: UInt64) -> Value? {
+        pending?.generation == generation ? pending?.value : nil
     }
 
     /// Called from the read's reply callback, after its observation was applied.

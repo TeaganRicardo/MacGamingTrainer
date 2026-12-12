@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from unittest.mock import patch
 
 root = Path(os.environ["MGT_DEADCELLS_FIXTURE_REPO"])
 sys.path.insert(0, str(root / "Backend"))
@@ -33,6 +34,8 @@ from core.reply_target import ScopedReply
 from games.deadcells.adapter import DeadCellsAdapter
 from games.deadcells.runtime.fields import FIELDS
 from games.deadcells.runtime.session import _observation
+sys.path.insert(0, str(root / "Modules/deadcells/tests"))
+from test_deadcells_live import GameFixture
 
 home = Path.home()
 pid = 1234
@@ -43,14 +46,18 @@ effects = {
 cleared = {
     "lifeLock": False, "stopGameTime": False, "gameSpeed": 1, "movementSpeed": 1, "damageMultiplier": 1, "blueprintDropChance": -1,
     "invincible": False, "unlimitedJumps": False, "noMalaise": False, "cellsMultiplier": 1,
+    "extraJumps": 2, "extraJumpsOverridden": False,
     "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
 }
 mode = os.environ["MGT_DEADCELLS_FIXTURE_MODE"]
+native_fixture = mode.startswith(("held-", "restore-"))
 scroll_count = 0
 collector_purchased = False
 
 
-def ready(adapter, *, affix_options=False):
+added = []
+
+def ready(adapter):
     # Use the historic gameplay asset's receipt format, not a second frontend wire model.
     rows = [
         "-" if field.name == "heroInfection" else
@@ -59,21 +66,38 @@ def ready(adapter, *, affix_options=False):
         for field in FIELDS
     ]
     token = (home / "equipment-token").read_text(encoding="ascii") if (home / "equipment-token").exists() else "2"
+    current = ",".join(added) if token == "2" and added else "-"
+    choices = ["FireDamage", "Pierce", "-"][len(added)] if token == "2" else "Pierce"
     collector = "-"
     if (home / "collector-open").exists():
         collector = "66,QuickSword,20,0,true,false" if collector_purchased else "66,QuickSword,20,3,false,true"
     receipt = [
         "2", "12", *rows, "-", "0", "-", "-", "PrisonStart", "35", "23", "43",
-        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:-:-:-", "-", "-", "-", "3:Amulet:5:-:-:-", "-", "false", collector, "-",
+        "false", "-,TheBadSeed", "-", f"{token}:QuickSword:2:{current}:-:-:{choices}", "-", "-", "-", "3:Amulet:5:-:-:-:Pierce", "-", "false", collector, "-",
     ]
     observed, _, _ = _observation(receipt)
-    if affix_options:
-        observed["affixOptions"] = {"slot": "weapon1", "token": int(token), "ids": ["FireDamage"]}
     return adapter._live_payload({"phase": "ready", "pid": pid, **observed})
 
 
 class LifecycleFixture(DeadCellsAdapter):
     def dispatch(self, command, params, request_id):
+        if native_fixture:
+            # Replace only launch and the game process. The real adapter,
+            # mailbox and readback verification run through the Host.
+            if command == "live_launch":
+                game_dir = home / "native-mailbox"
+                game_dir.mkdir()
+                game = GameFixture(game_dir)
+                game.preferences["gameSpeed"] = "1"
+                game.confirm_preferences = mode != "restore-mismatch"
+                self.live.process = game
+                self.live.directory = game_dir
+                (home / "native.pid").write_text(str(game.pid), encoding="ascii")
+                with patch.object(self.live, "launch", return_value=self.live._waiting()), patch(
+                    "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
+                ):
+                    return super().dispatch(command, params, request_id)
+            return super().dispatch(command, params, request_id)
         if command == "live_launch":
             (home / "native.pid").write_text(str(pid), encoding="ascii")
             return ScopedReply(
@@ -108,8 +132,12 @@ class LifecycleFixture(DeadCellsAdapter):
             with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
                 stream.write(json.dumps(params) + "\n")
             effects[params["field"]] = params["value"]
-        elif command == "live_affix" and params["action"] == "options":
-            return ready(self, affix_options=True)
+            if params["field"] == "extraJumps":
+                effects["extraJumpsOverridden"] = True
+        elif command == "live_affix":
+            expected = ["FireDamage", "Pierce"][len(added)]
+            assert params == {"runId": 12, "action": "add", "slot": "weapon1", "token": 2, "id": expected}
+            added.append(expected)
         elif command == "live_state" and params == {"readOnly": True}:
             effects["gameSpeed"] = 0.5
         elif command == "live_state" and (home / "miss-one-status").exists():
@@ -126,7 +154,10 @@ class LifecycleFixture(DeadCellsAdapter):
 manifest = GameModuleManifest.load(root / "Modules/deadcells/module.json", layout="source")
 adapter = LifecycleFixture(GameAdapterContext.from_manifest(manifest))
 adapter._live_catalog["items"] = {"QuickSword": {"id": "QuickSword", "title": "Quick Sword", "names": {}}}
-adapter._live_catalog["affixes"] = {"FireDamage": {"id": "FireDamage", "title": "Fire damage", "category": "common"}}
+adapter._live_catalog["affixes"] = {
+    key: {"id": key, "title": key, "names": {"en": "Fixture " + key, "zh-CN": "测试 " + key}, "category": "common"}
+    for key in ("FireDamage", "Pierce")
+}
 router = JsonlRequestRouter(adapter, save_data_root=home / "fixture-backup", target_running_probe=lambda: False)
 for line in sys.stdin:
     request = json.loads(line)
@@ -143,7 +174,26 @@ for line in sys.stdin:
         with (home / "live-requests.log").open("a", encoding="ascii") as trace:
             suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
             trace.write(request["command"] + suffix + "\n")
-    print(router.handle_encoded(request), flush=True)
+    encoded = router.handle_encoded(request)
+    if mode.startswith("held-") and request["command"] in ("disable_all", "load_profile"):
+        desired = json.loads(encoded)["result"]["desired"]
+        assert desired == adapter.desired and desired["infiniteHealth"] is False
+        with (home / "committed.jsonl").open("a", encoding="ascii") as trace:
+            trace.write(json.dumps(desired) + "\n")
+        deadline = time.monotonic() + 8
+        while not (home / "release-settings").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert (home / "release-settings").exists()
+    if native_fixture and request["command"].startswith("live_") and adapter.live.process is not None:
+        (home / "native-operations.json").write_text(json.dumps(adapter.live.process.operations), encoding="ascii")
+        if (mode, request["command"]) in {
+            ("restore-read-lost", "live_state"), ("restore-lost", "live_apply_preferences"),
+        }:
+            # Keep evidence that the worker did finish the command before
+            # interruption. Neither reply reaches the Host.
+            (home / "lost-receipt.json").write_text(encoded, encoding="utf-8")
+            os._exit(17)
+    print(encoded, flush=True)
 """
 
 
@@ -177,6 +227,15 @@ let context = TrainerGameContext<DeadCellsGameModule>(
     targetMonitor: monitor, makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults()) }
 )
 let model = context.model
+func waitForLaunchAdmission() {
+    // Observing an exit starts Core's staged-save check on the same worker.
+    // Wait for the actual card, not just the disappearance of the PID.
+    wait("Host finished exit work and enabled Launch") {
+        !monitor.isRunning && !context.saveManager.busy && !model.busy
+            && model.unavailableReason(.liveLaunch) == nil
+            && context.connectionStatusCard(onLaunch: model.launchActionFromHost).primaryActionEnabled
+    }
+}
 let liveToggles = [("invincibility", "invincible"), ("unlimitedJumps", "unlimitedJumps"), ("noMalaise", "noMalaise")]
 wait("backend should be available") { model.hostActionsEnabled }
 precondition(!monitor.isRunning && !model.connected && model.collectorUnavailable != nil)
@@ -186,7 +245,148 @@ for (feature, _) in liveToggles {
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
 }
-if env["MGT_DEADCELLS_FIXTURE_MODE"] == "clean" {
+let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
+if mode.hasPrefix("restore-") {
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge desired speed") { !model.busy && model.localMultiplier(.movementSpeed) == 1.75 }
+    let original = session.lifecycleID
+    context.restartBackend()
+    wait("seed replacement with acknowledged settings") {
+        session.lifecycleID != original && model.hostActionsEnabled
+    }
+    model.refreshFromHost()
+    wait("inspect stored settings before launch") { !model.busy }
+    precondition(!model.connected && model.localMultiplier(.movementSpeed) == 1.75 && requests().isEmpty)
+
+    waitForLaunchAdmission()
+    let launchingWorker = session.lifecycleID
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    let accepted = mode == "restore-success"
+    let lostRead = mode == "restore-read-lost"
+    let lostWorker = lostRead || mode == "restore-lost"
+    if lostWorker {
+        wait("replace worker after losing its reply") {
+            session.lifecycleID != launchingWorker && model.hostActionsEnabled
+        }
+        precondition(!model.connected && model.backendStatus.requiresTargetRestart == !lostRead)
+    } else {
+        wait("read back the trusted write or surface its failure") {
+            model.liveReady && !model.busy && requests().contains("live_apply_preferences")
+                && (accepted ? model.localMultiplier(.movementSpeed) == 1.75 : model.backendStatus.requiresTargetRestart)
+        }
+        for _ in 0..<2 {
+            let count = requests().count
+            model.refreshFromHost()
+            wait("duplicate readiness is a read only") { !model.busy && requests().count > count }
+            precondition(requests().last == (accepted ? "live_state" : "live_state:readOnly"))
+            precondition(model.localMultiplier(.movementSpeed) == (accepted ? 1.75 : 1.0))
+            precondition(model.backendStatus.requiresTargetRestart == !accepted)
+        }
+        if accepted {
+            precondition(model.canPerformRunAction("addScroll") && model.backendStatus.errorCode == nil)
+        } else {
+            precondition(model.statusTitle.key == "deadcells.status.readOnly")
+            let reason = model.runActionUnavailableReason("addScroll")
+            precondition(reason?.key == "host.backend.admission.targetRestartRequired")
+            precondition(model.localMultiplierUnavailableReason(.movementSpeed) == reason)
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            let search = DeadCellsGameModule.workbenchSearch(model: model)!
+            let result = search.search("", localization).first { $0.id == "deadcells.search.addScroll" }!
+            precondition(result.canNavigate && !result.isAvailable)
+            precondition(result.unavailableReason == reason.map { localization.string($0) })
+            let before = requests()
+            model.setLocalMultiplier(.movementSpeed, 2)
+            model.performRunShortcut("addScroll")
+            model.disableAll()
+            precondition(!model.busy && requests() == before)
+            context.restartBackend()
+            wait("replace worker after mismatch") {
+                session.lifecycleID != launchingWorker && model.hostActionsEnabled
+            }
+        }
+    }
+    precondition(monitor.targetObservation.processIdentifier == 1234)
+    if !accepted && !lostRead {
+        let before = requests()
+        precondition(model.unavailableReason(.status) == nil)
+        model.refreshFromHost()
+        wait("read offline settings without clearing process trust") { !model.busy }
+        precondition(model.backendStatus.requiresTargetRestart && model.backendStatus.errorCode == "outcome_unknown")
+        precondition(model.hostCurrentIssues.contains { $0.id == "deadcells.restartRequired" })
+        precondition(model.unavailableReason(.liveApplyPreferences)?.key == "host.backend.admission.targetRestartRequired")
+        model.performRunShortcut("addScroll")
+        model.launchActionFromHost?()
+        precondition(!model.busy && requests() == before)
+    }
+    precondition(requests().filter { !$0.hasPrefix("live_state") }
+        == (lostRead ? ["live_launch"] : ["live_launch", "live_apply_preferences"]))
+    context.beginTermination()
+    var ended = false
+    context.prepareForTermination { ended = true }
+    wait("settle restoration journey") { ended }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
+if mode.hasPrefix("held-") {
+    let profile = mode == "held-profile"
+    let newer = mode == "held-newer"
+    let movement = profile ? 1.25 : 1.0
+    let speed = newer ? 1.5 : 1.0
+    if profile {
+        model.setLocalMultiplier(.movementSpeed, movement)
+        wait("stage a distinct profile with Life Lock off") { !model.busy && model.localMultiplier(.movementSpeed) == movement }
+        var saved = false
+        model.saveProfile("Off") { saved = $0 }
+        wait("save profile") { saved && !model.busy }
+    }
+    model.setInfiniteHealth(true)
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge settings before reset") { !model.busy && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75 }
+
+    if profile { model.loadProfile("Off") } else { model.disableAll() }
+    wait("worker committed before the Host received its receipt") {
+        model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("committed.jsonl").path)
+    }
+    precondition(model.infiniteHealthEnabled)
+    if newer {
+        precondition(model.setGameSpeed(speed))
+        precondition(model.gameSpeed == speed && model.acknowledgedGameSpeed == 1)
+    }
+    let pidFile = home.appendingPathComponent("native.pid")
+    try "4321".write(to: pidFile, atomically: true, encoding: .ascii)
+    monitor.refresh()
+    try Data().write(to: home.appendingPathComponent("release-settings"))
+    wait("receipt and any later queued edit settled") { !model.busy && !model.infiniteHealth && model.acknowledgedGameSpeed == speed }
+    func checkOffline() {
+        precondition(model.live == nil && !model.connected && !model.infiniteHealthEnabled)
+        precondition(model.localMultiplier(.movementSpeed) == movement && model.gameSpeed == speed)
+    }
+    checkOffline()
+    let original = session.lifecycleID
+    context.restartBackend()
+    wait("replace worker after observation changed") { session.lifecycleID != original && model.hostActionsEnabled }
+    model.refreshFromHost()
+    wait("read replacement worker settings") { !model.busy }
+    checkOffline()
+    precondition(requests().isEmpty)
+    try FileManager.default.removeItem(at: pidFile)
+    monitor.refresh()
+    waitForLaunchAdmission()
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("the admitted launch reached the worker") { requests().first == "live_launch" }
+    wait("next eligible run sees only confirmed settings") {
+        model.liveReady && !model.busy && !model.infiniteHealthEnabled && model.localMultiplier(.movementSpeed) == movement
+            && model.gameSpeed == speed
+    }
+    precondition(monitor.targetObservation.processIdentifier == 1234)
+    context.beginTermination()
+    var done = false
+    context.prepareForTermination { done = true }
+    wait("terminate held settings fixture") { done }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
+if mode == "clean" {
     model.setInfiniteHealth(true)
     model.setLocalMultiplier(.movementSpeed, 1.75)
     wait("worker acknowledged prelaunch preferences") {
@@ -260,7 +460,6 @@ func checkReadOnlyAfterUnknown() {
     precondition(!model.canPerformRunAction("addScroll"))
 }
 
-let mode = env["MGT_DEADCELLS_FIXTURE_MODE"]!
 if mode == "clean" {
     precondition(model.liveCollectorSelection == nil && model.collectorUnavailable != nil)
     try Data().write(to: home.appendingPathComponent("collector-open"))
@@ -277,7 +476,8 @@ if mode == "clean" {
     model.completeCollectorBlueprint()
 }
 if mode != "unknown" {
-    precondition(model.runShortcutText("addScroll") == "⌃⌥O")
+    let scrollShortcut = DeadCellsShortcutStore.defaultLayout()[.addScroll]!
+    precondition(model.runShortcutText("addScroll") == scrollShortcut.displayText)
     precondition(model.canPerformRunAction("addScroll"))
     model.performRunShortcut("addScroll")
     precondition(!model.canPerformRunAction("addScroll"))
@@ -307,6 +507,8 @@ if mode != "unknown" {
         model.refreshFromHost()
         wait("read-only refresh after worker replacement") { !model.busy }
         precondition(model.backendStatus.requiresTargetRestart && requests() == before)
+    } else if mode == "scroll-replaced" {
+        precondition(model.live == nil && !model.connected, "stale live receipt attached to the replacement")
     } else if mode == "clean" {
         precondition(model.liveReady && requests().filter { $0 == "live_add_scroll" }.count == 1)
     }
@@ -326,6 +528,7 @@ if mode == "clean" {
         precondition(result.isAvailable == (key == nil) && result.canNavigate)
         precondition(result.unavailableReason == reason.map { localization.string($0) })
     }
+    precondition(model.selectedEquipmentSlot == .primary)
     model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: "not-a-slot")
     for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.chooseSlot") }
     model.selectedEquipmentSlot = .backpack
@@ -343,22 +546,34 @@ if mode == "clean" {
     checkGearAvailability(actions[3], reason: "deadcells.feature.equipment.amuletReforgeUnavailable")
     model.selectedEquipmentSlot = .primary
     for action in actions { checkGearAvailability(action, reason: nil) }
-    model.requestLiveAffixChoices(for: equipped)
-    wait("the options receipt should populate the equipped item's modifier menu") {
-        !model.busy && model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"]
+    let start = requests().count
+    func compatibleChoices() -> [DeadCellsLiveChoice]? {
+        model.selectedLiveEquipment.flatMap(model.compatibleLiveAffixes(for:))
     }
-
-    model.refreshFromHost()
-    wait("ordinary status should finish") { !model.busy }
-    precondition(model.compatibleLiveAffixes(for: equipped)?.map(\.id) == ["FireDamage"],
-                 "ordinary status dropped compatible options for the unchanged equipped item")
+    precondition(compatibleChoices()?.map(\.id) == ["FireDamage"])
+    precondition(compatibleChoices()?.first?.names?["zh-CN"] == "测试 FireDamage")
+    model.performLiveAffix("add", id: "FireDamage", item: equipped)
+    wait("first edit should publish fresh choices") {
+        !model.busy && compatibleChoices()?.map(\.id) == ["Pierce"]
+    }
+    let next = model.selectedLiveEquipment!
+    precondition(next.affixes.map(\.id) == ["FireDamage"])
+    model.performLiveAffix("add", id: "Pierce", item: next)
+    wait("second edit should update the same item") {
+        !model.busy && model.selectedLiveEquipment?.affixes.map(\.id) == ["FireDamage", "Pierce"]
+    }
+    precondition(compatibleChoices()?.isEmpty == true)
+    precondition(Array(requests().dropFirst(start)) == ["live_affix", "live_affix"])
 
     try "77".write(to: home.appendingPathComponent("equipment-token"), atomically: true, encoding: .ascii)
     model.refreshFromHost()
     wait("a new item in the same slot should be observed") {
         !model.busy && model.liveEquipment.first?.token == 77
     }
-    precondition(model.live?.compatibleAffixes == nil, "options carried over to a different equipped item")
+    precondition(compatibleChoices()?.map(\.id) == ["Pierce"])
+    let afterSwap = requests()
+    model.performLiveAffix("add", id: "Pierce", item: next)
+    precondition(!model.busy && requests() == afterSwap, "old modifier callback reached another item")
 }
 
 if mode == "clean" || mode == "unknown" {
@@ -399,6 +614,15 @@ if mode == "clean" || mode == "unknown" {
 
         model.setInfiniteHealth(true)
         wait("the fixture should acknowledge Life Lock") { !model.busy && model.infiniteHealthEnabled }
+        model.setInfiniteHealth(false)
+        wait("native jumps alone should not need cleanup") {
+            !model.busy && model.live?.hasActiveEffects == false && model.liveValue("extraJumps") == 2
+        }
+        model.setLiveValue("extraJumps", value: 5)
+        wait("the finite jump override alone should trigger cleanup at termination") {
+            !model.busy && model.liveValue("extraJumps") == 5
+                && model.live?.hasActiveEffects == true && model.live?.effectsCleared == false
+        }
     }
 }
 
@@ -411,8 +635,9 @@ switch mode {
 case "unknown":
     expected = ["live_launch", "live_disable"]
 case "clean":
-    expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix",
-                "live_disable", "live_set", "live_set", "live_set", "live_disable", "live_set", "live_disable"]
+    expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix", "live_affix",
+                "live_disable", "live_set", "live_set", "live_set", "live_disable",
+                "live_set", "live_set", "live_set", "live_disable"]
 default:
     expected = ["live_launch", "live_add_scroll"]
 }
@@ -435,7 +660,10 @@ def main() -> None:
             output=binary,
             cwd=temp,
         )
-        for mode in ("clean", "unknown", "scroll-unknown", "scroll-replaced"):
+        for mode in (
+            "clean", "unknown", "scroll-unknown", "scroll-replaced", "held-reset", "held-profile", "held-newer",
+            "restore-success", "restore-mismatch", "restore-lost", "restore-read-lost",
+        ):
             home = temp / mode
             home.mkdir()
             result = launch_fixture(
@@ -466,6 +694,26 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode.startswith("restore-"):
+                from test_deadcells_live import APPLY_PREFERENCES, DISABLE_EFFECTS
+
+                if mode in ("restore-lost", "restore-read-lost"):
+                    receipt = json.loads((home / "lost-receipt.json").read_text())
+                    assert receipt["ok"], receipt
+                    ready = receipt["result"]["live"]
+                    speed = next(row["value"] for row in ready["rows"] if row["id"] == "movementSpeed")
+                    assert speed == (1.75 if mode == "restore-lost" else 1), ready
+                operations = json.loads((home / "native-operations.json").read_text())
+                expected = [] if mode == "restore-read-lost" else [APPLY_PREFERENCES]
+                if mode == "restore-success":
+                    expected.append(DISABLE_EFFECTS)
+                assert [op for op, _ in operations if op] == expected, (mode, operations)
+                continue
+            if mode.startswith("held-"):
+                committed, = [json.loads(line) for line in (home / "committed.jsonl").read_text().splitlines()]
+                restored, = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
+                assert restored == {**committed, "gameSpeed": 1.5 if mode == "held-newer" else 1}
+                continue
             if mode == "clean":
                 assert (home / "lost.log").read_text().splitlines() == ["lost"]
                 restored = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
@@ -477,7 +725,7 @@ def main() -> None:
                 ]
                 assert sets == [
                     {"field": field, "value": True} for field in ("invincible", "unlimitedJumps", "noMalaise", "lifeLock")
-                ], sets
+                ] + [{"field": "lifeLock", "value": False}, {"field": "extraJumps", "value": 5}], sets
             if mode != "unknown":
                 records = [
                     json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()

@@ -13,6 +13,15 @@ further installation or speed changes until the process restarts. Hook-mask
 bits mean at least one slot for that clock was verified, independently of the
 partial-state verdict. An image with no matching imports remains uninstalled.
 
+Image filters are newline-separated. A bare name matches that basename
+in any directory; an entry beginning with `/` matches only that exact dyld
+path. Callers resolving a verified executable can pass its absolute path
+without selecting unrelated images with the same basename. Entries are
+not normalized or resolved through the filesystem. A different filter,
+including switching from a basename to an absolute path, returns `-4`
+after installation. The helper does not migrate live bindings; restart
+the target before changing a successfully installed filter.
+
 ## C11 snapshot proof
 
 The sequence and all three payload fields are atomic. Writers serialize through

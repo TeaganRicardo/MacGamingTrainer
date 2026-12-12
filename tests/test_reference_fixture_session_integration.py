@@ -203,15 +203,17 @@ if missingContext.backendRestartAllowed || missingContext.connectionStatusCard(o
 
 // A worker that keeps exiting exhausts the session's bounded recovery. That
 // unavailable state is exactly when the Host must keep restart reachable. The
-// script lives in the test's temporary HOME, which the runner removes.
+// first worker drops the startup status reply. Keep automatic Connect out
+// of this read-only case; the unconfirmed Gold write is exercised below.
 let exitingScript = URL(fileURLWithPath: temporaryHome).appendingPathComponent("mgt-exiting-backend.py")
-do { try "import sys\nsys.exit(3)\n".write(to: exitingScript, atomically: true, encoding: .utf8) }
-catch { fail("could not write the exiting backend fixture: \(error)") }
 let exhaustedSession = TrainerBackendSession(
     client: BackendClient(process: BackendProcess(executableURL: backendPythonURL))
 )
 let exhaustedContext = TrainerGameContext<ReferenceFixtureGameModule>(
-    session: exhaustedSession, backendScriptURL: exitingScript, logSink: testLog("exhausted.log")
+    session: exhaustedSession, backendScriptURL: exitingScript, logSink: testLog("exhausted.log"),
+    targetMonitor: TrainerTargetProcessMonitor(snapshot: {
+        TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+    })
 )
 let exhaustedModel = exhaustedContext.model
 func waitForExhaustedBackend(_ stage: String) {
@@ -232,6 +234,9 @@ func requireRestartRequested(_ stage: String) {
     }
 }
 waitForExhaustedBackend("startup")
+let interrupted = try String(contentsOf: exitingScript.appendingPathExtension("command"), encoding: .utf8)
+guard interrupted == "status", !exhaustedSession.currentStatus.requiresTargetRestart
+else { fail("interrupted startup read unexpectedly locked the target: \(interrupted)") }
 // The module request gate is false exactly while the backend is down; it must
 // not disable either Host recovery path.
 if exhaustedModel.hostActionsEnabled {
@@ -249,8 +254,8 @@ let manualRestart = MainActor.assumeIsolated { () -> (title: String, enabled: Bo
 if manualRestart.title != "host.restartBackend" || !manualRestart.enabled {
     fail("Host restart action is unreachable for an unavailable backend: \(manualRestart)")
 }
-if !exhaustedSession.currentStatus.requiresTargetRestart {
-    fail("worker restart cleared the unknown-outcome target trust gate")
+if exhaustedSession.currentStatus.requiresTargetRestart {
+    fail("worker restart turned a lost status reply into a target write")
 }
 
 // InMemoryDefaults (tests/fixtures/swift) keeps this harness off the real
@@ -859,6 +864,60 @@ if !detachedPresentationPassed {
     fail("offline fixture toggle did not use the shared detached presentation")
 }
 
+// Lose the receipt after the adapter changes Gold. Refresh must read the
+// current value, not reconnect, replay settings or restore trust in this PID.
+context.performConnectionAction()
+guard waitUntil(2, { model.connected && !model.busy && model.gold != nil }),
+      model.goldUnavailableReason == nil, model.diagnostics.isEmpty
+else { fail("missing connected baseline for the unknown-outcome journey") }
+let trace = URL(fileURLWithPath: temporaryHome).appendingPathComponent("unknown-gold-commands")
+try Data().write(to: trace)
+let changedGold = model.gold == 737 ? 738 : 737
+model.setGold(changedGold, generation: model.editGeneration)
+guard waitUntil(2, { !model.busy && model.backendStatus.requiresTargetRestart }),
+      model.gold != changedGold, model.backendStatus.errorCode == "outcome_unknown"
+else { fail("missing unconfirmed Gold write") }
+let refreshCard = context.connectionStatusCard(onLaunch: nil)
+guard refreshCard.refreshEnabled, model.unavailableReason(.status) == nil
+else { fail("a read-only refresh was refused after an unknown outcome") }
+refreshCard.onRefresh()
+guard waitUntil(2, { !model.busy && model.gold == changedGold }),
+      model.connected, model.enabled, model.backendStatus.requiresTargetRestart,
+      model.backendStatus.errorCode == "outcome_unknown",
+      model.goldUnavailableReason?.key == "host.backend.admission.targetRestartRequired"
+else { fail("refresh did not update Gold while preserving the trust gate") }
+func requireGoldRefused() {
+    var writeAccepted: Bool?
+    model.send(.setGold(740), operation: "referenceFixture.metric.gold", completion: { writeAccepted = $0 })
+    guard writeAccepted == false, !model.busy else { fail("the session admitted a second Gold write") }
+}
+model.setGold(739, generation: model.editGeneration)
+requireGoldRefused()
+model.runDiagnostics()
+guard waitUntil(2, { !model.busy && model.diagnostics.map(\.id) == ["backend_session", "profile_store"] }),
+      model.backendStatus.requiresTargetRestart, model.backendStatus.errorCode == "outcome_unknown",
+      model.gold == changedGold, model.goldUnavailableReason != nil
+else { fail("diagnostics failed or cleared the unknown outcome") }
+
+// A new worker can answer reads but cannot vouch for the affected process.
+let previousWorker = session.lifecycleID
+context.restartBackend()
+guard waitUntil(handshakeBudget, { session.lifecycleID != previousWorker && model.backendAvailable && !model.busy }),
+      model.backendStatus.requiresTargetRestart, model.backendStatus.errorCode == "outcome_unknown"
+else { fail("worker replacement did not preserve the unknown Gold outcome") }
+var replacementRead = false
+model.testConnectionDidSet = { replacementRead = !$0 }
+context.connectionStatusCard(onLaunch: nil).onRefresh()
+guard waitUntil(handshakeBudget, { replacementRead && !model.busy && model.backendAvailable }),
+      !model.connected, model.gold == nil, model.backendStatus.requiresTargetRestart,
+      model.backendStatus.errorCode == "outcome_unknown"
+else { fail("replacement worker failed to refresh without reconnecting or clearing the trust gate") }
+model.testConnectionDidSet = nil
+requireGoldRefused()
+let recorded = try String(contentsOf: trace, encoding: .utf8).split(separator: "\n")
+guard recorded == ["set_gold", "status", "diagnostics", "status"]
+else { fail("unexpected commands after an unknown outcome: \(recorded)") }
+
 var canTerminate: Bool? = nil
 context.beginTermination()
 context.prepareForTermination { canTerminate = true }
@@ -938,6 +997,19 @@ def _held_diagnostics_dispatch(self, command, params, request_id=None):
                 time.sleep(0.01)
     return result
 ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
+
+_fixture_observed_dispatch = ReferenceFixtureAdapter.dispatch
+def _unconfirmed_gold_dispatch(self, command, params, request_id=None):
+    import pathlib
+    trace = pathlib.Path.home() / 'unknown-gold-commands'
+    result = _fixture_observed_dispatch(self, command, params, request_id)
+    if trace.exists():
+        with trace.open('a') as log:
+            print(command, file=log)
+        if command == 'set_gold':
+            raise AdapterError('outcome_unknown', None)
+    return result
+ReferenceFixtureAdapter.dispatch = _unconfirmed_gold_dispatch
 ''')
     variant_path = module / "module.json"
     variant = json.loads(variant_path.read_text())
@@ -982,6 +1054,13 @@ ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
 
     home = temp / "home"
     home.mkdir()
+    (home / "mgt-exiting-backend.py").write_text(r'''
+import json, pathlib, sys
+record = pathlib.Path(__file__ + ".command")
+if not record.exists():
+    record.write_text(json.loads(sys.stdin.readline())["command"])
+sys.exit(3)
+''', encoding="utf-8")
     env = os.environ.copy()
     env["HOME"] = str(home)
     env["PYTHONDONTWRITEBYTECODE"] = "1"

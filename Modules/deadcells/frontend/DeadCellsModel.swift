@@ -24,7 +24,9 @@ final class DeadCellsModel: TrainerHostModel {
     var selectedMutationToAdd: String?
     var selectedMutationToRemove: String?
 
-    private(set) var runGeneration: UInt64 = 0
+    private(set) var runGeneration: UInt64 = 0 {
+        didSet { pendingMultipliers.removeAll() }
+    }
     private var profileGeneration: UInt64 = 0
     var editGeneration: UInt64 { runGeneration &+ profileGeneration }
     var liveReady: Bool { !detached && hasReadyOwnedRun }
@@ -88,10 +90,32 @@ final class DeadCellsModel: TrainerHostModel {
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var busy: Bool { backendStatus.busy }
-    private typealias LiveRefresh = TrainerRefreshEdit<(field: String, value: Double)>
+
+    // Only the focused editor remains interactive during Refresh. Keep its
+    // commit local until the reply confirms which run still owns it.
+    enum ValueEdit {
+        case value(String, Double)
+        case ammo(Int, slot: String, token: Int)
+        case multiplier(DeadCellsLocalMultiplier, Double)
+        case cellsMultiplier(Int)
+    }
+    private typealias LiveRefresh = TrainerRefreshEdit<ValueEdit>
     private var liveRefresh: LiveRefresh?
 
-    // Only a field that was already focused may finish editing during a read.
+    func commitValueEdit(_ edit: ValueEdit) {
+        if let liveRefresh, canKeepLiveDraft {
+            if case let .value(field, value) = edit, value == liveValue(field) { return }
+            liveRefresh.hold(edit, generation: editGeneration)
+            return
+        }
+        switch edit {
+        case let .value(field, value): setLiveValue(field, value: value)
+        case let .ammo(value, slot, token): setLiveAmmo(value, slot: slot, token: token)
+        case let .multiplier(field, value): setLocalMultiplier(field, value)
+        case let .cellsMultiplier(value): setCellsMultiplier(value)
+        }
+    }
+
     var canKeepLiveDraft: Bool {
         liveRefresh != nil && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
     }
@@ -298,14 +322,19 @@ final class DeadCellsModel: TrainerHostModel {
             self?.liveRefresh = refresh
         }, reply: { [weak self] reply in
             guard let self, let refresh, self.liveRefresh === refresh else { return }
+            // Retire the hold before committing: the multiplier must compare
+            // against the observation, not against its own pending display.
+            self.liveRefresh = nil
             refresh.finish(reply, generation: self.editGeneration, services: self.services) { edit, result in
                 // A stale response can deliberately leave the previous ready run visible.
                 guard let observed = result["live"] as? [String: Any],
                       observed["phase"] as? String == DeadCellsLiveObservation.Phase.ready.rawValue,
                       observed["pid"] as? Int32 == self.live?.pid,
                       profile == self.live?.permanentRunes?.profileGeneration,
-                      self.hostActionsEnabled, self.liveValueUnavailableReason(edit.field) == nil else { return false }
-                if edit.value != self.liveValue(edit.field) { self.setLiveValue(edit.field, value: edit.value) }
+                      self.liveReady, self.runtimeIssue == nil, self.hostActionsEnabled,
+                      self.unavailableReason(.liveSet) == nil else { return false }
+                if case let .value(field, _) = edit, self.liveValue(field) == nil { return false }
+                self.commitValueEdit(edit)
                 return true
             }
         }, completion: { [weak self] success in
@@ -368,23 +397,20 @@ final class DeadCellsModel: TrainerHostModel {
         return unavailableReason(.liveSet)
     }
 
-    func commitLiveEdit(_ field: String, value: Double, generation: UInt64) {
-        guard generation == editGeneration, let observed = liveValue(field), value != observed else { return }
-        if let liveRefresh, canKeepLiveDraft {
-            liveRefresh.hold((field, value), generation: generation)
-        } else {
-            setLiveValue(field, value: value)
-        }
-    }
-
     func setLiveValue(_ field: String, value: Double) {
-        guard value.isFinite, !["brutalityTier", "tacticTier", "survivalTier"].contains(field),
-              liveValueUnavailableReason(field) == nil else { return }
+        guard value.isFinite, let current = liveValue(field), current != value else { return }
         if let integer = Int(exactly: value) {
             setLive(field, value: integer, operation: "host.refreshStatus")
         } else {
             setLive(field, value: value, operation: "host.refreshStatus")
         }
+    }
+
+    func setLiveAmmo(_ value: Int, slot: String, token: Int) {
+        guard liveReady, unavailableReason(.liveSet) == nil, let runID = live?.runId,
+              let ammo = live?.ammunition?[slot], ammo.token == token,
+              (0...ammo.capacity).contains(value), ammo.current != value else { return }
+        send(.liveAmmo(runID: runID, slot: slot, token: token, value: value), operation: DeadCellsWorkbench.ammo.titleKey)
     }
 
     private func setLive(
@@ -402,8 +428,11 @@ final class DeadCellsModel: TrainerHostModel {
         if action == "exit" {
             guard let exitID, liveExits.contains(where: { $0.id == exitID }) else { return }
         }
-        let title = action == "exit" ? DeadCellsCheats.teleportToExit.label.rawKey
-            : DeadCellsCheats.revealMap.label.rawKey
+        let title = switch action {
+        case "exit": DeadCellsCheats.teleportToExit.label.rawKey
+        case "teleporters": DeadCellsCheats.activateTeleporters.label.rawKey
+        default: DeadCellsCheats.revealMap.label.rawKey
+        }
         send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title)
     }
 
@@ -421,7 +450,7 @@ final class DeadCellsModel: TrainerHostModel {
         case "refreshShop", "restockShop":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             return unavailableReason(id == "refreshShop" ? .liveRefreshShop : .liveRestockShop)
-        case "revealMap", "teleportToExit":
+        case "revealMap", "activateTeleporters", "teleportToExit":
             guard liveReady, live?.encounter != nil else { return liveValueUnavailableReason }
             if let issue = unavailableReason(.liveEncounter) { return issue }
             if id == "teleportToExit", effectiveLiveExit == nil {
@@ -447,6 +476,7 @@ final class DeadCellsModel: TrainerHostModel {
         case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsCheats.clearMalaise.label.rawKey)
         case "freezeTimer": toggleFreezeTimer()
         case "revealMap": performLiveEncounter("reveal")
+        case "activateTeleporters": performLiveEncounter("teleporters")
         case "refreshShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
             send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.refreshShop.label.rawKey)
@@ -480,13 +510,10 @@ final class DeadCellsModel: TrainerHostModel {
         let field = nativeToggleField(id)
         let issue = liveToggleUnavailableReason(id)
         let observed = liveReady && live?.flag(field) == true
-        let itemIDs: [String] = switch id {
-        case "rapidFire": ["LongBow", "CloseCombatBow", "FrostBow", "MarkBow", "MagicBow", "AlchemicGun"]
-        case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"]
-        default: []
-        }
-        let equipped = itemIDs.isEmpty || liveEquipment.contains {
-            ($0.slot == "weapon1" || $0.slot == "weapon2") && itemIDs.contains($0.itemId)
+        let equipped = id != "rapidFire" && id != "infiniteAmmo" || liveEquipment.contains { item in
+            guard item.slot == "weapon1" || item.slot == "weapon2" else { return false }
+            if id == "rapidFire" { return item.ranged }
+            return ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"].contains(item.itemId)
         }
         return .init(
             acknowledged: liveReady ? observed : desiredToggles[field] ?? false,
@@ -563,7 +590,11 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func localMultiplier(_ field: DeadCellsLocalMultiplier) -> Double {
-        liveReady ? liveValue(field.rawValue) ?? 1.0 : pendingMultipliers[field]?.visible ?? desiredMultipliers[field] ?? 1.0
+        // An edit is visible until its receipt; the observed row stays authoritative.
+        if case let .multiplier(key, value) = liveRefresh?.heldValue(generation: editGeneration), key == field {
+            return normalizedMultiplier(value)
+        }
+        return pendingMultipliers[field]?.visible ?? (liveReady ? liveValue(field.rawValue) : desiredMultipliers[field]) ?? 1.0
     }
 
     func localMultiplierUnavailableReason(_ field: DeadCellsLocalMultiplier) -> TrainerTextToken? {
@@ -571,20 +602,15 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func setLocalMultiplier(_ field: DeadCellsLocalMultiplier, _ rawValue: Double) {
-        guard DeadCellsLocalMultiplier.range.contains(rawValue), localMultiplierUnavailableReason(field) == nil else {
-            return
-        }
+        guard DeadCellsLocalMultiplier.range.contains(rawValue) else { return }
         let value = normalizedMultiplier(rawValue)
-        guard value != localMultiplier(field) else { return }
-        let operation = "deadcells.feature.\(field.rawValue)"
-        if liveReady {
-            setLive(field.rawValue, value: value, operation: operation, announceSuccess: false)
-            return
-        }
-        let requestID = TrainerDesiredIntents.enqueue(
-            value, in: &pendingMultipliers[field], acknowledged: desiredMultipliers[field] ?? 1.0
-        )
-        send(.setLocalMultiplier(field, value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+        let current = localMultiplier(field)
+        guard value != current else { return }
+        guard localMultiplierUnavailableReason(field) == nil else { return }
+        let request: DeadCellsRequest = liveReady
+            ? .liveSet(field: field.rawValue, value: value) : .setLocalMultiplier(field, value)
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &pendingMultipliers[field], acknowledged: current)
+        send(request, operation: "deadcells.feature.\(field.rawValue)", announceSuccess: false, completion: { [weak self] _ in
             if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingMultipliers[field]) }
         })
     }
@@ -811,10 +837,10 @@ final class DeadCellsModel: TrainerHostModel {
             setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
         case .disableAll:
             disableAll()
-        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .freeMovement, .noSkillCooldowns, .noKnockback,
+        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,
              .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
             toggleLiveFeature(action.rawValue)
-        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .refreshShop,
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .activateTeleporters, .refreshShop,
              .teleportToExit, .restockShop:
             performRunShortcut(action.rawValue)
         }
@@ -848,6 +874,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     /// A retired target's reply only contributes process-independent metadata.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
+        liveRefresh = nil
         applyProfileMetadata(payload)
     }
 
@@ -958,7 +985,6 @@ final class DeadCellsModel: TrainerHostModel {
                 || !observation.exits.contains(where: { $0.id == selectedLiveExitID }) {
                 selectedLiveExitID = nil
             }
-            if !detached, let live { observation.retainAffixChoices(from: live) }
             if detached || !wardrobeOwnershipConfirmed {
                 observation.clearWardrobeChoices()
             } else if let live {
@@ -977,6 +1003,16 @@ final class DeadCellsModel: TrainerHostModel {
                 }
             }
             if live != observation { live = observation }
+            if !detached, observation.phase == .ready, runChanged || selectedLiveEquipment == nil {
+                selectedEquipmentSlot = observation.equipment?.first.flatMap { DeadCellsEquipmentSlot(rawValue: $0.slot) }
+            }
+            // Only a current, accepted ready observation can start restoration.
+            // A separate typed write keeps unknown outcomes tied to this process.
+            if observation.preferencesPending == true, liveReady, terminationTarget == nil,
+               let pid = observation.pid, target.processIdentifier == pid, let runID = observation.runId,
+               unavailableReason(.liveApplyPreferences) == nil {
+                send(.liveApplyPreferences(pid: pid, runID: runID), operation: "host.refreshStatus", announceSuccess: false)
+            }
         } catch {
             clearLiveObservation()
             runtimeIssue = .init(key: "host.backend.error.protocolError")
@@ -998,6 +1034,7 @@ final class DeadCellsModel: TrainerHostModel {
         stopStartupProbe()
         if live != nil { runGeneration &+= 1 }
         live = nil
+        selectedEquipmentSlot = nil
         selectedMutationToAdd = nil
         selectedMutationToRemove = nil
         detached = false
