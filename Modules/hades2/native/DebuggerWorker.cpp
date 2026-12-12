@@ -14,6 +14,7 @@
 #include <memory>
 #include <signal.h>
 #include <sstream>
+#include <sys/stat.h>
 #include <thread>
 
 static_assert(!LLDB_ENABLE_PYTHON);
@@ -42,6 +43,7 @@ class DebuggerSession {
     std::string architecture;
     std::string expectedUUID;
     const std::optional<DebuggerOwner> owner;
+    const std::optional<ResidentMailbox> mailbox;
     lldb::SBTarget target;
     lldb::SBProcess process;
     bool attempted = false;
@@ -49,10 +51,10 @@ class DebuggerSession {
     bool pendingResume = false;
     json::Object profile;
 
-    bool matchesImage(lldb::SBModule image) const {
+    bool matchesImage(lldb::SBModule image, const std::string &identifier) const {
         auto uuid = image.GetUUIDString();
         auto observed = image.GetTriple();
-        return uuid && expectedUUID == uuid && observed &&
+        return uuid && identifier == uuid && observed &&
                (StringRef(observed).starts_with(architecture + "-") ||
                 (architecture == "arm64" && StringRef(observed).starts_with("aarch64-")));
     }
@@ -65,7 +67,7 @@ class DebuggerSession {
         auto triple = architecture + "-apple-macosx";
         auto file = debugger.CreateTarget(executable.str().c_str(), triple.c_str(), nullptr, true, error);
         return error.Success() && file.IsValid() && file.GetNumModules() &&
-               matchesImage(file.GetModuleAtIndex(0));
+               matchesImage(file.GetModuleAtIndex(0), expectedUUID);
     }
 
     json::Object state() {
@@ -125,7 +127,7 @@ class DebuggerSession {
     // accepts an address, script or expression.
     bool verifyHeader() {
         auto image = target.GetModuleAtIndex(0);
-        if (!matchesImage(image)) return false;
+        if (!matchesImage(image, expectedUUID)) return false;
         auto address = image.GetObjectFileHeaderAddress().GetLoadAddress(target);
         if (address == LLDB_INVALID_ADDRESS) return false;
         mach_header_64 header{};
@@ -133,6 +135,18 @@ class DebuggerSession {
         auto size = process.ReadMemory(address, &header, sizeof(header), error);
         return error.Success() && size == sizeof(header) && header.magic == MH_MAGIC_64 &&
                header.filetype == MH_EXECUTE && header.cputype == CPU_TYPE_ARM64;
+    }
+
+    bool residentReady() {
+        auto image = target.FindModule(lldb::SBFileSpec(mailbox->helperPath.c_str()));
+        char path[PATH_MAX]{};
+        struct stat socket{};
+        // The Swift client separately authenticates the live peer and both
+        // image UUIDs before installing a lease.
+        return matchesImage(image, mailbox->helperUUID) && image.GetFileSpec().GetPath(path, sizeof(path)) &&
+               path == mailbox->helperPath &&
+               image.GetObjectFileHeaderAddress().GetLoadAddress(target) != LLDB_INVALID_ADDRESS &&
+               lstat(mailbox->socketPath.c_str(), &socket) == 0 && S_ISSOCK(socket.st_mode);
     }
 
     std::optional<Failure> release() {
@@ -175,10 +189,10 @@ class DebuggerSession {
         return {};
     }
 
-    std::optional<Failure> attach(pid_t pid) {
+    std::optional<Failure> attach(pid_t pid, bool handoff) {
         Failure stale{"disconnected", "hades2.error.notAttached", "Target lifetime changed"};
         if (!owner || owner->pid != pid || DebuggerOwner::observe(pid) != owner) return stale;
-        if (!cleanupPending && alive()) {
+        if (!handoff && !cleanupPending && alive()) {
             profile = json::Object{{"reused", true}, {"total", 0.0}};
             return {};
         }
@@ -207,6 +221,16 @@ class DebuggerSession {
         if (!verifyHeader())
             return rollback({"incompatible", "hades2.error.unsupportedBuild", "Mismatched running image",
                              json::Array{"Hades II"}});
+        if (handoff) {
+            if (!residentReady())
+                return rollback({"incompatible", "hades2.error.commandConnectionUnavailable",
+                                 "Expected resident mailbox helper or socket not found"});
+            auto error = release();
+            profile["total"] = std::chrono::duration<double>(Clock::now() - started).count();
+            if (error) return error;
+            if (DebuggerOwner::observe(pid) != owner) return stale;
+            return {};
+        }
         auto resume = process.Continue();
         auto resumed = awaitState(lldb::eStateRunning);
         if (terminal(resumed)) return rollback(stale);
@@ -219,9 +243,10 @@ class DebuggerSession {
     }
 
   public:
-    DebuggerSession(std::string arch, std::string uuid, std::optional<DebuggerOwner> selected)
+    DebuggerSession(std::string arch, std::string uuid, std::optional<DebuggerOwner> selected,
+                    std::optional<ResidentMailbox> resident)
         : debugger(lldb::SBDebugger::Create(false)), architecture(std::move(arch)),
-          expectedUUID(std::move(uuid)), owner(std::move(selected)) {}
+          expectedUUID(std::move(uuid)), owner(std::move(selected)), mailbox(std::move(resident)) {}
 
     std::optional<Failure> close() {
         if (auto error = release()) return error;
@@ -263,6 +288,7 @@ class DebuggerSession {
         if (*method == "hello") {
             json::Array capabilities{"prewarm"};
             if (owner) capabilities.push_back("verifiedReadOnlyAttach");
+            if (mailbox) capabilities.push_back("verifiedResidentHandoff");
             result = json::Object{{"protocolVersion", 1}, {"capabilities", std::move(capabilities)}};
         } else if (*method == "transport.prewarm") {
             auto path = params ? params->getString("executable") : std::nullopt;
@@ -271,11 +297,23 @@ class DebuggerSession {
             result = prewarm(*path);
         } else if (*method == "transport.alive") {
             result = alive();
-        } else if (*method == "transport.attach") {
-            auto pid = params ? params->getInteger("pid") : std::nullopt;
-            if (!pid || *pid <= 0 || *pid > std::numeric_limits<pid_t>::max())
+        } else if (*method == "transport.attach" || *method == "transport.bootstrap_mailbox") {
+            const auto *value = params ? params->get("pid") : nullptr;
+            // getInteger also accepts integral doubles. The v1 PID is an integer.
+            auto pid = value ? value->getAsUINT64() : std::nullopt;
+            if (!pid || !*pid || *pid > std::numeric_limits<pid_t>::max())
                 return rejection(id->str(), "invalid pid");
-            if (auto error = attach(static_cast<pid_t>(*pid))) return rejection(id->str(), std::move(*error));
+            bool handoff = *method == "transport.bootstrap_mailbox";
+            if (handoff) {
+                auto identity = params->getString("processIdentity");
+                auto socket = params->getString("socketPath");
+                if (!identity || !socket) return rejection(id->str(), "missing mailbox owner");
+                if (!mailbox || *identity != mailbox->processIdentity || *socket != mailbox->socketPath)
+                    return rejection(id->str(), Failure{"disconnected", "hades2.error.notAttached",
+                                                        "Mailbox owner or endpoint changed"});
+            }
+            if (auto error = attach(static_cast<pid_t>(*pid), handoff))
+                return rejection(id->str(), std::move(*error));
             result = true;
         } else if (*method == "transport.detach" || *method == "transport.close") {
             if (auto error = *method == "transport.close" ? close() : release())
@@ -312,7 +350,8 @@ class DebuggerSession {
     }
 };
 
-int runDebuggerWorker(const char *architecture, const char *uuid, std::optional<DebuggerOwner> owner) {
+int runDebuggerWorker(const char *architecture, const char *uuid, std::optional<DebuggerOwner> owner,
+                      std::optional<ResidentMailbox> mailbox) {
     std::istringstream description(lldb::SBDebugger::GetVersionString());
     std::string name, label, version;
     description >> name >> label >> version;
@@ -324,7 +363,7 @@ int runDebuggerWorker(const char *architecture, const char *uuid, std::optional<
     }
     int status = 1;
     {
-        DebuggerSession session(architecture, uuid, std::move(owner));
+        DebuggerSession session(architecture, uuid, std::move(owner), std::move(mailbox));
         if (session.configure()) status = session.serve();
         if (auto failure = session.close()) {
             std::cerr << failure->detail << '\n';

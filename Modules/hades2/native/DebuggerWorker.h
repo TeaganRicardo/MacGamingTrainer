@@ -16,4 +16,14 @@ struct DebuggerOwner {
     bool operator==(const DebuggerOwner &) const = default;
 };
 
-int runDebuggerWorker(const char *architecture, const char *uuid, std::optional<DebuggerOwner> owner);
+// Immutable launch evidence for an already resident helper. Its path and
+// expected UUID never come from the bootstrap RPC.
+struct ResidentMailbox {
+    std::string processIdentity;
+    std::string socketPath;
+    std::string helperPath;
+    std::string helperUUID;
+};
+
+int runDebuggerWorker(const char *architecture, const char *uuid, std::optional<DebuggerOwner> owner,
+                      std::optional<ResidentMailbox> mailbox);
