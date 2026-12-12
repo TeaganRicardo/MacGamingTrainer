@@ -139,7 +139,7 @@ assert(room.ChosenRewardType == "Shop" and room.Reward.Name == "Shop")
 assert(M.nextOccurrenceToken == "bridge-shop", "bridge preview consumed request")
 room.Encounter = ChooseEncounter(CurrentRun, room)
 assert(room.Encounter.Name == "BridgeShop")
-StartRoom(CurrentRun, room)
+enterRoom(CurrentRun, room)
 assert(M.lastConsumedNextOccurrenceToken == "bridge-shop")
 
 setRoomSet("H")
@@ -156,13 +156,13 @@ room.ChosenRewardType = ChooseRoomReward(CurrentRun, room, "RunProgress", {})
 assert(room.ChosenRewardType == "Story")
 room.Encounter = ChooseEncounter(CurrentRun, room)
 assert(room.Encounter.Name == "Story_Echo_01")
-StartRoom(CurrentRun, room)
+enterRoom(CurrentRun, room)
 assert(M.lastConsumedNextOccurrenceToken == "bridge-echo")
 
 setOccurrence("npc:Nemesis", "bridge-nemesis")
 room.Encounter = ChooseEncounter(CurrentRun, room)
 assert(room.Encounter.Name == "BridgeNemesisRandomEvent")
-StartRoom(CurrentRun, room)
+enterRoom(CurrentRun, room)
 assert(M.nextOccurrenceToken == "bridge-nemesis")
 SpawnNemesisForRandomEvents(room.Encounter)
 assert(M.lastConsumedNextOccurrenceToken == "bridge-nemesis")
@@ -174,12 +174,13 @@ local cases = {
   { "I", "npc:Hades", "I_Story01" }, { "N", "npc:Medea", "N_Story01" },
   { "O", "npc:Circe", "O_Story01" }, { "P", "npc:Dionysus", "P_Story01" },
   { "I", "shop:Charon", "I_Shop01" }, { "H", "shop:Charon", "H_PreBoss01" },
+  { "I", "shop:Charon", "I_PreBoss01" }, { "Q", "shop:Charon", "Q_PreBoss01" },
 }
 for index, row in ipairs(cases) do
   setRoomSet(row[1])
   local token = "native-room-" .. index
   setOccurrence(row[2], token)
-  StartRoom(CurrentRun, { Name = row[3] })
+  enterRoom(CurrentRun, { Name = row[3] })
   assert(M.lastConsumedNextOccurrenceToken == token, "native admission not recognized: " .. row[3])
 end
 local fields = {
@@ -416,7 +417,7 @@ assert(selectedCombat.Name == "ArachneCombatF"
     and M.occurrenceRouting.encounterClaim,
   "fixture did not establish the competing Arachne combat claim")
 local naturalStory = CreateRoom(RoomData.F_Story01, {})
-StartRoom(CurrentRun, naturalStory)
+enterRoom(CurrentRun, naturalStory)
 assert(M.nextOccurrenceTarget == nil and M.nextOccurrenceToken == nil
     and M.lastConsumedNextOccurrenceToken == "arachne-natural-story",
   "naturally admitted matching story room did not fulfill the named request")
@@ -500,7 +501,7 @@ assert(echo.Name == "Story_Echo_01")
 assert(M.nextOccurrenceTarget == "npc:Echo" and M.lastConsumedNextOccurrenceToken == nil)
 RecordEncounter(CurrentRun, echo)
 CurrentRun.CurrentRoom.Encounter = echo
-StartRoom(CurrentRun, CurrentRun.CurrentRoom)
+enterRoom(CurrentRun, CurrentRun.CurrentRoom)
 assert(M.lastConsumedNextOccurrenceToken == "echo-token")
 
 setOccurrence("shop:Charon", "shop-token")
@@ -510,7 +511,7 @@ assert(shop.Name == "BridgeShop", "Charon bridge target selected a different Sto
 assert(M.nextOccurrenceTarget == "shop:Charon" and M.lastConsumedNextOccurrenceToken == "echo-token")
 RecordEncounter(CurrentRun, shop)
 CurrentRun.CurrentRoom.Encounter = shop
-StartRoom(CurrentRun, CurrentRun.CurrentRoom)
+enterRoom(CurrentRun, CurrentRun.CurrentRoom)
 assert(M.lastConsumedNextOccurrenceToken == "shop-token")
 print("occurrence_routing_ok")
 """,
@@ -740,7 +741,7 @@ assert(selected.Name == nativeRoom.Name,
   "unfulfilled room reservation rewrote native routing after terminal unknown")
 assert(M.occurrenceRouting.roomClaim == nil,
   "terminal routing created a fresh room reservation claim")
-StartRoom(CurrentRun, selected)
+enterRoom(CurrentRun, selected)
 assert(CurrentRun.CurrentRoom == selected,
   "terminal trainer state prevented native room admission")
 '''

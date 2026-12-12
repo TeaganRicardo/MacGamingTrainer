@@ -52,10 +52,20 @@ for _, door in pairs(MapState.OfferedExitDoors) do
 end
 assert(matching, "matching room was not native-eligible at the new opportunity")
 assert(M.lastConsumedNextOccurrenceToken == nil, "offering was treated as commitment")
-assert(AttemptUseDoor(matching).Name == "F_Story01")
+matching.Room.pausePresentation = true
+local entering = coroutine.create(function() return AttemptUseDoor(matching) end)
+local ok, state = coroutine.resume(entering)
+assert(ok and state == "presenting" and CurrentRun.CurrentRoom == matching.Room)
 assert(M.nextOccurrenceTarget == nil and M.nextOccurrenceToken == nil
     and M.lastConsumedNextOccurrenceToken == "offered-unselected",
-  "genuine native StartRoom did not consume the exact matching request")
+  "entered the matching room but the request remained active during presentation")
+setOccurrence("shop:Charon", "rearmed")
+local resumed, result = coroutine.resume(entering)
+assert(resumed and result.Name == "F_Story01" and M.nextOccurrenceToken == "rearmed",
+  "returning from an old admission modified the new request")
+M.dispatch("cancel_world_occurrence", {
+  leaseToken = "rearmed", requestId = "cancel-rearmed", includeCatalogs = false,
+})
 
 -- Explicit cancellation preserves native exits; a later entry cannot
 -- accidentally consume a cancelled request or synthesize a receipt.
