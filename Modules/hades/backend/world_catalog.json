@@ -258,6 +258,29 @@
       "section": "standardDrops"
     }
   },
+  "rewardOrder": [
+    "ZeusUpgrade",
+    "PoseidonUpgrade",
+    "AthenaUpgrade",
+    "AphroditeUpgrade",
+    "AresUpgrade",
+    "ArtemisUpgrade",
+    "DionysusUpgrade",
+    "DemeterUpgrade",
+    "HermesUpgrade",
+    "WeaponUpgrade",
+    "StackUpgrade",
+    "TrialUpgrade",
+    "RoomRewardMetaPointDrop",
+    "GemDrop",
+    "LockKeyDrop",
+    "GiftDrop",
+    "SuperGemDrop",
+    "SuperLockKeyDrop",
+    "SuperGiftDrop",
+    "RoomRewardMaxHealthDrop",
+    "RoomRewardMoneyDrop"
+  ],
   "terms": {
     "trove": {
       "zh-CN": "地狱宝藏",

@@ -1,0 +1,74 @@
+import Foundation
+
+/// Preserve all game-owned fields, including explicit nulls and the order of the Generate menu.
+struct HadesCatalog {
+    typealias Row = [String: Any]
+    private let entries: [Row]
+    private let resources: [Row]
+    private let common: Row
+    private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
+
+    init(directory: URL) throws {
+        func load<T>(_ name: String) throws -> T {
+            let data = try Data(contentsOf: directory.appendingPathComponent(name))
+            guard let value = try JSONSerialization.jsonObject(with: data) as? T else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return value
+        }
+        let catalog: Row = try load("catalog.json")
+        let world: Row = try load("world_catalog.json")
+        guard let entries = catalog["entries"] as? [Row],
+              let rewards = world["rewards"] as? [String: Row],
+              let order = world["rewardOrder"] as? [String],
+              order.count == rewards.count, Set(order) == Set(rewards.keys),
+              let traitNames = catalog["traitNames"], let traitDescriptions = catalog["traitDescriptions"],
+              let terms = world["terms"], let descriptions = world["descriptions"] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.entries = entries
+        resources = try load("resource_catalog.json")
+        common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
+                  "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
+    }
+
+    private static func folded(_ value: String) -> String {
+        value.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    func reply(_ params: Row) throws -> Row {
+        guard let language = (params["language"] ?? "zh-CN") as? String, ["zh-CN", "en"].contains(language),
+              let kind = (params["kind"] ?? "all") as? String, Self.kinds.contains(kind),
+              let query = (params["query"] ?? "") as? String else {
+            throw WorkerFailure("invalid_value", "hades.error.invalidValue")
+        }
+        func localized(_ row: Row) throws -> Row {
+            var result = row
+            for (source, target) in [("names", "name"), ("descriptions", "description"), ("sourceNames", "sourceName")] {
+                if source == "sourceNames" && row[source] == nil { continue }
+                guard let text = (row[source] as? [String: String])?[language] else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                result[target] = text
+            }
+            return result
+        }
+        let terms = Self.folded(query).split(whereSeparator: \.isWhitespace)
+        let matches = try entries.filter { entry in
+            guard kind == "all" || entry["kind"] as? String == kind else { return false }
+            if terms.isEmpty { return true }
+            guard let id = entry["id"] as? String else { throw CocoaError(.fileReadCorruptFile) }
+            var fields = [id]
+            for key in ["names", "descriptions", "sourceNames"] {
+                guard let pair = entry[key] as? [String: String] else { throw CocoaError(.fileReadCorruptFile) }
+                fields += pair.values
+            }
+            let text = Self.folded(fields.joined(separator: " "))
+            return terms.allSatisfy { text.contains($0) }
+        }
+        var result = common
+        result["catalog"] = try matches.map(localized)
+        result["resourceCatalog"] = try resources.map(localized)
+        return result
+    }
+}
