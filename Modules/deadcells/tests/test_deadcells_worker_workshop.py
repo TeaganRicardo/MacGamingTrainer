@@ -1,0 +1,143 @@
+"""Exercise the Swift Worker and Python adapter only against generated Workshop assets."""
+
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+from unittest.mock import patch
+import zlib
+
+MGT_PLATFORM = "macos"
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "Tools"))
+sys.path.insert(0, str(ROOT / "Backend"))
+sys.path.insert(0, str(ROOT / "tests"))
+from build_swift_worker import build_worker  # noqa: E402
+from core.adapter import GameAdapterContext  # noqa: E402
+from core.framing import JsonLineFileSession  # noqa: E402
+from core.protocol import JsonlRequestRouter  # noqa: E402
+from games.deadcells.adapter import DeadCellsAdapter  # noqa: E402
+from games.deadcells.workshop import RULES  # noqa: E402
+from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
+from macos_fixture_policy import launch_fixture  # noqa: E402
+from module_support import load_manifest  # noqa: E402
+
+
+def database():
+    rows = {
+        "hero": [{"props": {
+            "heroLife": 2**53 + 1, "runSpd": 0.25, "rallyPerHit": 0.2, "gravityFactor": 1.2, "onHitGlobalShield": 5,
+        }, "skills": [
+            {"skill": "DodgeRoll", "cooldown": 0.4, "props": {"power": 0.8}},
+            {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 0.6}},
+            {"skill": "JumpBeheaded", "props": {"power": 0.4}},
+        ]}],
+        "weapon": [{"strikeChain": [{"power": [25, 35, -1, -0.0], "coolDown": 0.25, "critMul": 2, "animSpd": 1.25}]}],
+        "mob": [{"life": 200, "skill": [{"power": 5, "coolDown": 4}], "newSkill": [{"power": 8, "cooldown": 2}],
+                 "props": {"moveSpeedMul": 0.5}}],
+        "item": [{"group": 3, "castCD": 12, "moneyCost": 21, "cellCost": 24,
+                  "commonProps": {"ammo": 10, "ammoRecoveryTick": 2, "ammoRecoveryStart": 3}},
+                 {"group": 8, "castCD": 10}],
+        "difficulty": [{"goldRatio": 1, "cellDropMultiplier": 2, "fountainLockLevel": 3, "exitsLocked": True,
+                        "carriedInfection": 2}],
+        "blueprintDrop": [{"chance": 0.2}],
+        "level": [{"tripleUps": 1, "doubleUps": 0, "baseLootLevel": 1, "mobDensity": 3, "eliteRoomChance": 0.3,
+                   "props": {"timedDoor": 5, "levelTrapFrequency": 1.5}, "nextLevels": [{"gates": 1023}]},
+                  {"tripleUps": 0, "doubleUps": 0}],
+        "unknown": [{"text": 'title \\"12.3" 中文 true false', "field": None, "number": 2.0}],
+    }
+    data = {"sheets": [{"name": key, "lines": value} for key, value in rows.items()]}
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def stamped_pak(contents, offset=0):
+    # Base asset with a version stamp, wide offset, and an extra nested directory.
+    header = bytes(64) + b"\0\1" + struct.pack("<I", 2) + b"\x04lang\1" + bytes(4)
+    header += b"\x08data.cdb\2" + struct.pack("<QII", offset, len(contents), zlib.adler32(contents)) + b"DATA"
+    return struct.pack("<3sBII", b"PAK", 1, len(header) + 12, len(contents)) + header + contents
+
+
+def compare_exports(actual, expected, destination):
+    native, oracle = (Path(row["result"].pop("folder")) for row in (actual, expected))
+    assert native.parent == destination and native.name.startswith("Dead Cells Trainer ")
+    assert native != oracle and native.stat().st_mode & 0o777 == 0o700
+    assert {entry.name for entry in native.iterdir()} == {"settings.json", "res.pak"}
+    assert (native / "settings.json").read_bytes() == (oracle / "settings.json").read_bytes()
+    assert Pak(native / "res.pak").read("data.cdb") == Pak(oracle / "res.pak").read("data.cdb")
+    assert (native / "res.pak").read_bytes() == (oracle / "res.pak").read_bytes()
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-workshop-") as temporary:
+    root = Path(temporary)
+    source = root / "res.pak"
+    original = stamped_pak(database())
+    source.write_bytes(original)
+    target = root / "导出"
+    target.mkdir()
+    previous = target / "Dead Cells Trainer existing"
+    previous.mkdir()
+    (previous / "res.pak").write_bytes(b"keep me")
+    requests = []
+
+    def send(command, **params):
+        requests.append({"id": str(len(requests)), "command": command, "params": params})
+
+    def export(changes, destination=target):
+        send("export_workshop", source=str(source), changes=changes, destination=str(destination))
+
+    send("hello")
+    send("workshop_catalog", source=str(source))
+    export({rule.name: True if rule.is_toggle else rule.maximum for rule in RULES})
+    requests.append(requests[-1])  # Exactly once: reusing this id must not create another folder.
+    export({"weaponDamage": 0.5, "shopPrices": 0, "skillCooldown": 0.5, "health": 1})
+    for invalid in ({}, {"noSuchRule": True}, {"health": 1}, {"health": True}, {"health": 40},
+                    {"openFountains": 1}, {"normalScrolls": 1.0}, {"weaponDamage": 1.0000001}):
+        export(invalid)
+    export({"health": 2}, root / "missing")
+    export({"health": 2}, "relative")
+    send("export_workshop", source=str(source), destination=str(target), changes=[])
+    send("workshop_catalog", source=None)
+    for i, payload in enumerate((
+        workshop_pak("data.cdb", database()), workshop_pak("other", b"{}"), original[:-1] + b"!",
+        stamped_pak(b"{}", 2**64 - 1), b"PAK", stamped_pak(b"{"), stamped_pak(b'{"sheets":[]}'),
+        stamped_pak(b'{"sheets":[{"name":"a","lines":[]},{"name":"a","lines":[]}]}'),
+    )):
+        sample = root / f"{i}.pak"
+        sample.write_bytes(payload)
+        send("workshop_catalog", source=str(sample))
+
+    binary = root / "worker"
+    build_worker("deadcells", binary, optimize=False)
+    manifest = load_manifest("deadcells").runtime
+    context = GameAdapterContext.from_manifest(manifest, home=root)
+    router = JsonlRequestRouter(DeadCellsAdapter(context), save_data_root=root / "save", target_running_probe=lambda: False)
+    directory = root / "session"
+    directory.mkdir(mode=0o700)
+    (directory / "session.json").write_text(json.dumps({"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}))
+    session = JsonLineFileSession(directory)
+    with (root / "requests").open("w+b") as stream:
+        for request in requests:
+            stream.write(json.dumps(request).encode() + b"\n")
+        stream.seek(0)
+        response = launch_fixture(
+            [binary, manifest.source_path, "--game", "deadcells"], stdin=stream, capture_output=True, check=True,
+            journey="deadcells_swift_workshop", provisional=True,
+            env=dict(os.environ, HOME=temporary, CFFIXED_USER_HOME=temporary, MGT_JSONL_SESSION_V1=str(directory)),
+        )
+    replies = [session.decode(line) for line in response.stdout.splitlines()]
+    assert len(requests) == len(replies) and replies[2] == replies[3]
+    assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
+    assert len(replies[2]["result"]["changed"]) == len(RULES)
+    assert len(list(target.iterdir())) == 3 and (previous / "res.pak").read_bytes() == b"keep me"
+    for i, (request, actual) in enumerate(zip(requests, replies)):
+        if i == 3:
+            continue
+        with patch("logging.exception"):
+            expected = router.handle(request)
+        if expected["ok"] and request["command"] == "export_workshop":
+            compare_exports(actual, expected, target)
+        assert actual == expected, (i, actual.get("error"), expected.get("error"))
+    assert source.read_bytes() == original
+    print(f"Swift Dead Cells Workshop: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")
