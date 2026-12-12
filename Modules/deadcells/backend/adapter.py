@@ -335,34 +335,17 @@ class DeadCellsAdapter(GameAdapter):
         elif command == 'live_gear_quality' and params.keys() == {'runId', 'slot', 'token', 'quality'}:
             self.live.require_observed_run(params['runId'])
             state = self.live.set_gear_quality(params['slot'], params['token'], params['quality'])
-        elif command == 'live_replace_equipment' and params.keys() - {'quality'} == {
-            'runId',
-            'slot',
-            'token',
-            'id',
-            'level',
-        }:
+        elif command == 'live_spawn_equipment' and params.keys() == {'runId', 'sceneId', 'id', 'level', 'quality'}:
             observed = self.live.require_observed_run(params['runId'])
-            slot, identifier = params['slot'], params['id']
-            if not isinstance(identifier, str) or not isinstance(slot, str):
+            scene_id, identifier = params['sceneId'], params['id']
+            if type(scene_id) is not int or observed['encounter']['sceneId'] != scene_id:
+                raise AdapterError('stale_scene', 'deadcells.live.staleScene')
+            if not isinstance(identifier, str):
                 raise _invalid_value()
             candidate = self._live_catalog.get('equipment', {}).get(identifier)
-            category = {
-                'weapon1': 'weapon',
-                'weapon2': 'weapon',
-                'skill1': 'skill',
-                'skill2': 'skill',
-                'backpack': 'weapon',
-            }.get(slot)
-            if (
-                not candidate
-                or candidate['category'] != category
-                or (candidate['dlc'] and candidate['dlc'] not in observed['ownedDlc'])
-            ):
+            if not candidate or (candidate['dlc'] and candidate['dlc'] not in observed['ownedDlc']):
                 raise AdapterError('action_unavailable', 'deadcells.live.actionUnavailable')
-            state = self.live.replace_equipment(
-                slot, params['token'], identifier, params['level'], quality=params.get('quality', 0)
-            )
+            state = self.live.spawn_equipment(scene_id, identifier, params['level'], params['quality'])
         else:
             raise _invalid_value()
         return self._live_payload(state, independent=command == 'live_launch')
@@ -389,7 +372,7 @@ class DeadCellsAdapter(GameAdapter):
                     **selected,
                     'choice': self._live_catalog.get('items', {}).get(selected['id']),
                 }
-            state['replacementChoices'] = [
+            state['spawnChoices'] = [
                 {k: item[k] for k in ('id', 'title', 'names', 'category')}
                 for item in self._live_catalog.get('equipment', {}).values()
                 if not item['dlc'] or item['dlc'] in state['ownedDlc']

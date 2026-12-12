@@ -59,7 +59,6 @@ from .fields import (
     REMOVE_AFFIX,
     REMOVE_MUTATION,
     REPLACEABLE_SLOTS,
-    REPLACE_EQUIPMENT,
     REPLY_SECONDS,
     REQUEST_HEADER,
     RESET_MUTATIONS,
@@ -398,14 +397,17 @@ class DeadCellsLiveSession:
             self._unknown_outcome()
         return state
 
-    def spawn(self, item_id: str, level: int) -> dict[str, Any]:
-        if type(level) is not int or not 1 <= level <= 50:
-            raise ValueError("Dead Cells equipment level must be between 1 and 50.")
+    def spawn_equipment(self, scene_id: int, item_id: str, level: int, quality: int) -> dict[str, Any]:
         self._require_ready()
-        receipt = self._request(SPAWN_EQUIPMENT, level, item_id.encode("ascii"))
-        if receipt.get("spawnedItem") != item_id:
-            raise _error("spawn_unavailable", "spawnUnavailable")
-        return receipt
+        if type(level) is not int or not GEAR_LEVEL_MIN <= level <= GEAR_LEVEL_MAX:
+            raise ValueError("Dead Cells equipment level must be between 1 and 50.")
+        if type(quality) is not int or quality not in range(4):
+            raise ValueError("Invalid ordinary Dead Cells equipment quality.")
+        payload = _INT32.pack(quality) + item_id.encode("ascii")
+        state, grade = self._attempt(SPAWN_EQUIPMENT, level, payload, scene_id)
+        if state["spawnedItem"] != item_id or state["spawnedLevel"] != level or grade != str(quality):
+            self._unknown_outcome()
+        return state
 
     def grant_rune(self, run_id: int, profile_generation: int, rune_id: str) -> dict[str, Any]:
         ordinal = PERMANENT_RUNES.index(rune_id)
@@ -469,30 +471,6 @@ class DeadCellsLiveSession:
             or after["investedCells"] != 0
             or detail != identifier
             or state["permanentRunes"]["profileGeneration"] != profile_generation
-        ):
-            self._unknown_outcome()
-        return state
-
-    def replace_equipment(self, slot: str, token: int, item_id: str, level: int, *, quality: int = 0) -> dict[str, Any]:
-        self._require_ready()
-        if type(level) is not int or not 1 <= level <= 50:
-            raise ValueError("Dead Cells equipment level must be between 1 and 50.")
-        if type(quality) is not int or quality not in range(4):
-            raise ValueError("Invalid ordinary Dead Cells equipment quality.")
-        if slot not in REPLACEABLE_SLOTS:
-            raise _error("blocked", "actionUnavailable")
-        if not any(item["slot"] == slot and item["token"] == token for item in self.observed["loadout"]):
-            raise _error("stale_item", "staleItem")
-        payload = _INT32.pack(level) + _INT32.pack(quality) + item_id.encode("ascii")
-        state, _ = self._attempt(REPLACE_EQUIPMENT, EQUIPMENT_SLOTS.index(slot), payload, token)
-        if not any(
-            item["slot"] == slot
-            and item["token"] == self.sequence
-            and item["itemId"] == item_id
-            and item["level"] == level
-            and item["affixes"].count("QualityUp") == quality
-            and "Legendary" not in item["affixes"]
-            for item in state["loadout"]
         ):
             self._unknown_outcome()
         return state
