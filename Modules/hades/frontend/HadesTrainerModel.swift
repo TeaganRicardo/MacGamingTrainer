@@ -660,21 +660,16 @@ final class HadesTrainerModel: TrainerHostModel {
             completion?(false)
             return
         }
-        let requestID = UUID()
-        var intents = pendingBoonRarityIntents ?? .init(acknowledged: .init(
-            target: boonRarityTarget, forceLegendary: boonForceLegendary, forceDuo: boonForceDuo
-        ))
-        intents.enqueue(.init(id: requestID, value: .init(
-            target: target, forceLegendary: forceLegendary, forceDuo: forceDuo
-        )))
-        pendingBoonRarityIntents = intents
+        let requestID = TrainerDesiredIntents.enqueue(
+            .init(target: target, forceLegendary: forceLegendary, forceDuo: forceDuo),
+            in: &pendingBoonRarityIntents,
+            acknowledged: .init(target: boonRarityTarget, forceLegendary: boonForceLegendary, forceDuo: boonForceDuo)
+        )
         send(
             .setBoonRarity(target: target, forceLegendary: forceLegendary, forceDuo: forceDuo),
             operation: "hades.boonRarityEnabled"
         ) { [weak self] ok in
-            if let self, var intents = self.pendingBoonRarityIntents, intents.settle(requestID) {
-                self.pendingBoonRarityIntents = intents.pending.isEmpty ? nil : intents
-            }
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingBoonRarityIntents) }
             completion?(ok)
         }
     }
@@ -739,18 +734,16 @@ final class HadesTrainerModel: TrainerHostModel {
         // decides what the control shows until its own request settles.
         if feature.isToggle, let enabled = value as? Bool {
             let state = featureState(feature)
-            var intents = state.pending ?? .init(acknowledged: isEnabled(feature))
-            intents.enqueue(.init(id: requestID, value: enabled))
-            state.pending = intents
+            let accepted = state.value?.bool ?? false
+            TrainerDesiredIntents.enqueue(enabled, in: &state.pending, acknowledged: accepted, id: requestID)
         }
         let speedIntent = feature == .gameSpeed ? (value as? Double).map { (requestID, $0) } : nil
         send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key,
              speedIntent: speedIntent) { [weak self] ok in
             // The reply has been projected; only this request's intent retires.
             if let self {
-                let state = self.featureState(feature)
-                if var intents = state.pending, intents.settle(requestID) {
-                    state.pending = intents.pending.isEmpty ? nil : intents
+                if feature.isToggle {
+                    TrainerDesiredIntents.settle(requestID, in: &self.featureState(feature).pending)
                 }
                 if feature == .gameSpeed,
                    let index = self.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == requestID }) {

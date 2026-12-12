@@ -403,7 +403,7 @@ final class DeadCellsModel: TrainerHostModel {
     func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
         let field = nativeToggleField(id)
         let issue = liveToggleUnavailableReason(id)
-        let armed = liveReady ? live?.flag(field) == true : desiredToggle(field)
+        let observed = liveReady && live?.flag(field) == true
         let itemIDs: [String] = switch id {
         case "rapidFire": ["LongBow", "CloseCombatBow", "FrostBow", "MarkBow", "MagicBow", "AlchemicGun"]
         case "infiniteAmmo": ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"]
@@ -412,9 +412,15 @@ final class DeadCellsModel: TrainerHostModel {
         let equipped = itemIDs.isEmpty || liveEquipment.contains {
             ($0.slot == "weapon1" || $0.slot == "weapon2") && itemIDs.contains($0.itemId)
         }
-        return .init(enabled: armed, supported: true, connected: liveReady, active: liveReady && armed && equipped,
-                     dormant: liveReady && armed && !equipped, activationPending: false, canActivate: liveReady && issue == nil,
-                     canEditDesired: issue == nil, unavailableReason: issue)
+        return .init(
+            acknowledged: liveReady ? observed : desiredToggles[field] ?? false,
+            pending: liveReady ? nil : pendingToggles[field],
+            connected: liveReady,
+            observedActive: observed && equipped,
+            dormant: observed && !equipped,
+            canActivate: liveReady && issue == nil,
+            unavailableReason: issue
+        )
     }
 
     func toggleLiveFeature(_ id: String) {
@@ -426,13 +432,11 @@ final class DeadCellsModel: TrainerHostModel {
             return
         }
         let value = !desiredToggle(field)
-        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
-        var intents = pendingToggles[field] ?? .init(acknowledged: desiredToggles[field] ?? false)
-        intents.enqueue(entry)
-        pendingToggles[field] = intents
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &pendingToggles[field], acknowledged: desiredToggles[field] ?? false
+        )
         send(.setDesiredToggle(field: field, value: value), operation: function.label.rawKey, completion: { [weak self] _ in
-            guard let self, var current = self.pendingToggles[field], current.settle(entry.id) else { return }
-            self.pendingToggles[field] = current.pending.isEmpty ? nil : current
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingToggles[field]) }
         })
     }
 
@@ -448,17 +452,13 @@ final class DeadCellsModel: TrainerHostModel {
             return
         }
         // Queue first: a request refused before it is sent settles here too.
-        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
-        var intents = pendingInfiniteHealth ?? .init(acknowledged: infiniteHealth)
-        intents.enqueue(entry)
-        pendingInfiniteHealth = intents
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &pendingInfiniteHealth, acknowledged: infiniteHealth)
         send(
             .setInfiniteHealth(value),
             operation: value ? "host.feature.enable" : "host.feature.disable",
             completion: { [weak self] _ in
                 // The reply has been applied; only this request's entry retires.
-                guard let self, var intents = self.pendingInfiniteHealth, intents.settle(entry.id) else { return }
-                self.pendingInfiniteHealth = intents.pending.isEmpty ? nil : intents
+                if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingInfiniteHealth) }
             }
         )
     }
@@ -473,18 +473,13 @@ final class DeadCellsModel: TrainerHostModel {
                     announceSuccess: false, completion: completion)
             return true
         }
-        let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
-        var intents = pendingGameSpeed ?? .init(acknowledged: acknowledgedGameSpeed)
-        intents.enqueue(entry)
-        pendingGameSpeed = intents
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &pendingGameSpeed, acknowledged: acknowledgedGameSpeed)
         send(
             .setGameSpeed(value),
             operation: "deadcells.status.updatingGameSpeed",
             announceSuccess: false,
             completion: { [weak self] success in
-                if let self, var intents = self.pendingGameSpeed, intents.settle(entry.id) {
-                    self.pendingGameSpeed = intents.pending.isEmpty ? nil : intents
-                }
+                if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingGameSpeed) }
                 completion?(success)
             }
         )
@@ -510,13 +505,11 @@ final class DeadCellsModel: TrainerHostModel {
             setLive(field.rawValue, value: value, operation: operation, announceSuccess: false)
             return
         }
-        let entry = TrainerDesiredIntents<Double>.Entry(id: UUID(), value: value)
-        var intents = pendingMultipliers[field] ?? .init(acknowledged: desiredMultipliers[field] ?? 1.0)
-        intents.enqueue(entry)
-        pendingMultipliers[field] = intents
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &pendingMultipliers[field], acknowledged: desiredMultipliers[field] ?? 1.0
+        )
         send(.setLocalMultiplier(field, value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
-            guard let self, var current = self.pendingMultipliers[field], current.settle(entry.id) else { return }
-            self.pendingMultipliers[field] = current.pending.isEmpty ? nil : current
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingMultipliers[field]) }
         })
     }
 
@@ -540,13 +533,11 @@ final class DeadCellsModel: TrainerHostModel {
             setLive("cellsMultiplier", value: value, operation: operation, announceSuccess: false)
             return
         }
-        let entry = TrainerDesiredIntents<Int>.Entry(id: UUID(), value: value)
-        var intents = pendingCellsMultiplier ?? .init(acknowledged: desiredCellsMultiplier)
-        intents.enqueue(entry)
-        pendingCellsMultiplier = intents
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &pendingCellsMultiplier, acknowledged: desiredCellsMultiplier
+        )
         send(.setCellsMultiplier(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
-            guard let self, var current = self.pendingCellsMultiplier, current.settle(entry.id) else { return }
-            self.pendingCellsMultiplier = current.pending.isEmpty ? nil : current
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingCellsMultiplier) }
         })
     }
 
@@ -562,13 +553,11 @@ final class DeadCellsModel: TrainerHostModel {
             setLive("blueprintDropChance", value: value, operation: operation, announceSuccess: false)
             return
         }
-        let entry = TrainerDesiredIntents<Int>.Entry(id: UUID(), value: value)
-        var intents = pendingBlueprintDropChance ?? .init(acknowledged: desiredBlueprintDropChance)
-        intents.enqueue(entry)
-        pendingBlueprintDropChance = intents
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &pendingBlueprintDropChance, acknowledged: desiredBlueprintDropChance
+        )
         send(.setBlueprintDropChance(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
-            guard let self, var current = self.pendingBlueprintDropChance, current.settle(entry.id) else { return }
-            self.pendingBlueprintDropChance = current.pending.isEmpty ? nil : current
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.pendingBlueprintDropChance) }
         })
     }
 
@@ -596,17 +585,15 @@ final class DeadCellsModel: TrainerHostModel {
             return liveTogglePresentation(cheat.id)
         }
         let supported = cheat.id == DeadCellsCheats.infiniteHealth.id
-        let unavailableReason = desiredUnavailableReason
+        let observed = liveReady && live?.flag("lifeLock") == true
         return TrainerFeaturePresentation(
-            enabled: supported && infiniteHealthEnabled,
+            acknowledged: liveReady ? observed : infiniteHealth,
+            pending: liveReady ? nil : pendingInfiniteHealth,
             supported: supported,
             connected: connected,
-            active: supported && liveReady && live?.flag("lifeLock") == true,
-            dormant: false,
-            activationPending: supported && !liveReady && pendingInfiniteHealth != nil,
+            observedActive: observed,
             canActivate: connected,
-            canEditDesired: unavailableReason == nil,
-            unavailableReason: unavailableReason
+            unavailableReason: desiredUnavailableReason
         )
     }
 

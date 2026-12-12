@@ -4,8 +4,8 @@ import Foundation
 /// control shows the newest queued value, else the acknowledged one. A request
 /// that settles, including one refused before it reached the worker, removes
 /// only its own entry, so it never replaces the acknowledged value or a later
-/// queued request. The module updates `acknowledged` from observed replies and
-/// drops the value once nothing is pending.
+/// queued request. The module updates `acknowledged` from observed replies.
+/// Core removes the optional queue when the last request settles.
 package struct TrainerDesiredIntents<Value: Equatable>: Equatable {
     package struct Entry: Equatable {
         package let id: UUID
@@ -25,6 +25,27 @@ package struct TrainerDesiredIntents<Value: Equatable>: Equatable {
     }
 
     package var visible: Value { pending.last?.value ?? acknowledged }
+
+    /// Keep each control's queue at its observation boundary. Callers that
+    /// reserve an ID before admission can supply it once the request is queued.
+    @discardableResult
+    package static func enqueue(
+        _ value: Value, in queue: inout Self?, acknowledged: Value, id: UUID = UUID()
+    ) -> UUID {
+        var intents = queue ?? Self(acknowledged: acknowledged)
+        intents.enqueue(Entry(id: id, value: value))
+        queue = intents
+        return id
+    }
+
+    /// Returns the remaining visible value, or nil for a duplicate or retired
+    /// request. Settling a request never promotes its value to acknowledged.
+    @discardableResult
+    package static func settle(_ id: UUID, in queue: inout Self?) -> Value? {
+        guard var intents = queue, intents.settle(id) else { return nil }
+        queue = intents.pending.isEmpty ? nil : intents
+        return intents.visible
+    }
 
     package mutating func enqueue(_ entry: Entry) {
         pending.append(entry)

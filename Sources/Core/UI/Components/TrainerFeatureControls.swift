@@ -50,6 +50,31 @@ package struct TrainerFeaturePresentation: Equatable {
         self.unavailableReason = unavailableReason
     }
 
+    /// A queued edit affects the switch and pending phase only. Activity
+    /// always comes from the module's observation of the connected target.
+    package init(
+        acknowledged: Bool,
+        pending: TrainerDesiredIntents<Bool>?,
+        supported: Bool = true,
+        connected: Bool,
+        observedActive: Bool,
+        dormant: Bool = false,
+        canActivate: Bool,
+        unavailableReason: TrainerTextToken?
+    ) {
+        self.init(
+            enabled: supported && (pending?.visible ?? acknowledged),
+            supported: supported,
+            connected: connected,
+            active: supported && connected && observedActive,
+            dormant: dormant,
+            activationPending: supported && pending != nil,
+            canActivate: canActivate,
+            canEditDesired: unavailableReason == nil,
+            unavailableReason: unavailableReason
+        )
+    }
+
     var phase: TrainerFeaturePhase {
         guard supported else { return .unsupported }
         guard enabled else { return .off }

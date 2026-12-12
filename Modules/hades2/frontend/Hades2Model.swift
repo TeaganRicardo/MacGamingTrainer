@@ -1575,23 +1575,21 @@ final class Hades2TrainerModel: TrainerHostModel {
         // Desired state belongs to the trainer profile, not to the debugger
         // connection. Keep the UI intent editable while detached and let the
         // backend apply/replay it whenever the required resident owner becomes available.
-        let entry = TrainerDesiredIntents<Bool>.Entry(id: UUID(), value: value)
+        let requestID = UUID()
         var completed = false
         send(.setDesired(feature: key.rawValue, value: value), title: "hades2.op.updateFeature",
              completion: { [weak self] success in
                  completed = true
-                 if let self, var intents = self.pendingFeatureIntents[key], intents.settle(entry.id) {
-                     self[keyPath: key.modelKeyPath] = intents.visible
-                     self.pendingFeatureIntents[key] = intents.pending.isEmpty ? nil : intents
+                 if let self, let visible = TrainerDesiredIntents.settle(requestID, in: &self.pendingFeatureIntents[key]) {
+                     self[keyPath: key.modelKeyPath] = visible
                  }
                  completion?(success)
              })
         // Like speed, do not stage a request that was synchronously rejected.
         guard !completed else { return }
-        var intents = pendingFeatureIntents[key] ?? .init(acknowledged: self[keyPath: key.modelKeyPath])
-        intents.enqueue(entry)
-        pendingFeatureIntents[key] = intents
-        self[keyPath: key.modelKeyPath] = intents.visible
+        let accepted = self[keyPath: key.modelKeyPath]
+        TrainerDesiredIntents.enqueue(value, in: &pendingFeatureIntents[key], acknowledged: accepted, id: requestID)
+        self[keyPath: key.modelKeyPath] = value
     }
 
     func setGameSpeed(_ text: String) {
@@ -1941,26 +1939,22 @@ final class Hades2TrainerModel: TrainerHostModel {
             completion?(false)
             return
         }
-        let entry = TrainerDesiredIntents<BoonRarityIntent>.Entry(id: UUID(), value: .init(
-            target: target, forceLegendary: forceLegendary, forceDuo: forceDuo
-        ))
+        let requestID = UUID()
+        let value = BoonRarityIntent(target: target, forceLegendary: forceLegendary, forceDuo: forceDuo)
         var completed = false
         sendEdit(
             request: .setBoonRarity(target: target, forceLegendary: forceLegendary, forceDuo: forceDuo),
             title: "hades2.op.updateBoonRarity"
         ) { [weak self] success in
             completed = true
-            if let self, var intents = self.pendingBoonRarity, intents.settle(entry.id) {
-                self.boonRarityIntent = intents.visible
-                self.pendingBoonRarity = intents.pending.isEmpty ? nil : intents
+            if let self, let visible = TrainerDesiredIntents.settle(requestID, in: &self.pendingBoonRarity) {
+                self.boonRarityIntent = visible
             }
             completion?(success)
         }
         guard !completed else { return }
-        var intents = pendingBoonRarity ?? .init(acknowledged: boonRarityIntent)
-        intents.enqueue(entry)
-        pendingBoonRarity = intents
-        boonRarityIntent = intents.visible
+        TrainerDesiredIntents.enqueue(value, in: &pendingBoonRarity, acknowledged: boonRarityIntent, id: requestID)
+        boonRarityIntent = value
     }
 
 
