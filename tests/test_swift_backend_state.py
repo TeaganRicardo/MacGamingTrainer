@@ -3,6 +3,7 @@
 MGT_PLATFORM = "macos"
 
 from base64 import b64decode
+from unittest.mock import patch
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,19 @@ func require(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) th
 }
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 func path(_ file: String) -> URL { root.appendingPathComponent(file) }
+if CommandLine.arguments.count == 3 {
+    if CommandLine.arguments[2] == "preferences" {
+        let store = VersionedDocumentStore(path: path("race.json"), versions: 1...2, quarantineCorrupt: true)
+        try require(try store.load() == nil)
+        try store.save(["enabled": true])
+    } else {
+        let store = ProfileStore(root: path("race"), versions: 1...2, payloadKey: "settings",
+                                 quarantineCorrupt: true) { payload, _ in payload }
+        try require(try store.list().isEmpty)
+        _ = try store.save("Test", payload: ["value": 42])
+    }
+    exit(0)
+}
 let inputs = try BackendFiles.json(Data(contentsOf: path("inputs.json")))
 let parent = ProcessLifetime.identify(getppid())
 try require(parent?.identity == inputs["identity"] as? String)
@@ -254,6 +268,29 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")), main, "-o", binary,
     ], check=True, timeout=90)
+    # A Python read pauses after observing the old bytes. The native handover
+    # replaces the corrupt file before the old reader tries to quarantine it.
+    race_preferences = VersionedDocumentStore(root / "race.json", schema_version=2, defaults=dict,
+                                              normalize=lambda raw, _: raw, fallback_on_error=True)
+    race_profiles = ProfileStore(root / "race", schema_version=2, compatibility_floor=1, payload_key="settings",
+                                 normalize_payload=lambda payload, _: payload, prepare_save_payload=lambda payload: payload)
+    stale = []
+    for kind, target, read in (("preferences", race_preferences.path, race_preferences.load),
+                               ("profiles", race_profiles.path("Test"), race_profiles.list)):
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("{bad")
+        read_text = Path.read_text
+        def handover(path, *args, **kwargs):
+            previous = read_text(path, *args, **kwargs)
+            if path == target:
+                launch_fixture([str(binary), str(root), kind], journey="native.swift_backend_state",
+                               budgets={"native.swift_backend_state": 15.0}, check=True)
+            return previous
+        with patch.object(Path, "read_text", handover):
+            read()
+        if not target.exists() or json.loads(target.read_text())["schemaVersion"] != 2:
+            stale.append(kind)
+    assert not stale, f"quarantined the replacement: {stale}"
     launch_fixture([str(binary), str(root)], journey="native.swift_backend_state",
                    budgets={"native.swift_backend_state": 15.0}, check=True)
     for journal in (first, second):

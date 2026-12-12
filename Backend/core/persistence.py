@@ -112,6 +112,21 @@ def quarantine_corrupt_file(path):
         return None
 
 
+def _quarantine_original(path: Path, original: os.stat_result | None, lock_path: Path):
+    """A handover can publish a valid replacement while a reader parses the old bytes."""
+    if original is None:
+        return None
+    try:
+        with lock_path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = path.stat()
+            if not os.path.samestat(current, original) or current.st_ctime_ns != original.st_ctime_ns:
+                return None
+            return quarantine_corrupt_file(path)
+    except OSError:
+        return None  # Same best-effort policy as quarantine_corrupt_file.
+
+
 def read_schema_version(document, *, missing_version=0, error_factory=None):
     """Extract a non-negative integer ``schemaVersion`` from a parsed envelope."""
     if not isinstance(document, dict):
@@ -227,11 +242,15 @@ class VersionedDocumentStore:
         self.unsupported_schema_version = None
         self.write_blocked_error = None
 
-    def _quarantine_or_block(self, reason: str, message: str, *, exc_info: bool = True):
+    def _quarantine_or_block(
+        self, original: os.stat_result | None, reason: str, message: str, *, exc_info: bool = True
+    ):
         if not self._quarantine_corrupt:
             return
-        quarantined = quarantine_corrupt_file(self.path)
-        if exc_info:
+        quarantined = _quarantine_original(self.path, original, self.path.with_name(self.path.name + ".lock"))
+        if quarantined is None:
+            logging.warning("Could not quarantine original %s: source changed or unavailable", self._document_label)
+        elif exc_info:
             logging.exception(message, quarantined)
         else:
             logging.error(message, quarantined)
@@ -253,12 +272,13 @@ class VersionedDocumentStore:
         self.unsupported_schema_version = None
         self.write_blocked_error = None
         try:
+            original = self.path.stat() if self._quarantine_corrupt else None
             text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             defaults = self._defaults()
             return (defaults, False) if self._fallback_on_error else defaults
         except UnicodeError as exc:
-            self._quarantine_or_block("unreadable", f"Quarantined unreadable {self._document_label} as %s")
+            self._quarantine_or_block(original, "unreadable", f"Quarantined unreadable {self._document_label} as %s")
             if self._fallback_on_error:
                 return self._defaults(), False
             raise self._read_error("unreadable", exc) from exc
@@ -272,13 +292,13 @@ class VersionedDocumentStore:
         try:
             raw = json.loads(text)
         except (json.JSONDecodeError, UnicodeError, ValueError) as exc:
-            self._quarantine_or_block("invalid_json", f"Quarantined invalid {self._document_label} as %s")
+            self._quarantine_or_block(original, "invalid_json", f"Quarantined invalid {self._document_label} as %s")
             if self._fallback_on_error:
                 return self._defaults(), False
             raise self._read_error("invalid_json", exc) from exc
         if not isinstance(raw, dict):
             self._quarantine_or_block(
-                "invalid_shape", f"Quarantined invalid {self._document_label} shape as %s", exc_info=False
+                original, "invalid_shape", f"Quarantined invalid {self._document_label} shape as %s", exc_info=False
             )
             if self._fallback_on_error:
                 return self._defaults(), False
@@ -287,7 +307,7 @@ class VersionedDocumentStore:
             version = read_schema_version(raw)
         except ValueError as exc:
             self._quarantine_or_block(
-                "invalid_version", f"Quarantined {self._document_label} with invalid schema version as %s"
+                original, "invalid_version", f"Quarantined {self._document_label} with invalid schema version as %s"
             )
             if self._fallback_on_error:
                 return self._defaults(), False
@@ -439,37 +459,37 @@ class ProfileStore:
         slug = digest[: self._slug_length] if self._slug_length else digest
         return self.root / (slug + ".json")
 
-    def _quarantine(self, path: Path, detail: str):
+    def _quarantine(self, path: Path, original: os.stat_result | None, detail: str):
         if not self._quarantine_corrupt:
             return
-        quarantined = quarantine_corrupt_file(path)
+        quarantined = _quarantine_original(path, original, self.root / ".profiles.lock")
         logging.error("%s %s quarantined=%s", detail, path, quarantined)
 
-    def _read_json_dict(self, path: Path, *, quarantine: bool = True) -> dict[str, Any]:
+    def _read_json_dict(self, path: Path, *, original: os.stat_result | None) -> dict[str, Any]:
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeError as exc:
-            if quarantine:
-                self._quarantine(path, "Unreadable profile")
+            if original is not None:
+                self._quarantine(path, original, "Unreadable profile")
             raise self._corrupt_error("unreadable", exc) from exc
         try:
             payload = json.loads(text)
         except json.JSONDecodeError as exc:
-            if quarantine:
-                self._quarantine(path, "Invalid JSON profile")
+            if original is not None:
+                self._quarantine(path, original, "Invalid JSON profile")
             raise self._corrupt_error("invalid_json", exc) from exc
         if not isinstance(payload, dict):
-            if quarantine:
-                self._quarantine(path, "Invalid profile shape")
+            if original is not None:
+                self._quarantine(path, original, "Invalid profile shape")
             raise self._corrupt_error("invalid_shape", None)
         return payload
 
-    def _validate_version(self, path: Path, payload: dict[str, Any], *, quarantine: bool = True):
+    def _validate_version(self, path: Path, payload: dict[str, Any], *, original: os.stat_result | None):
         try:
             version = read_schema_version(payload)
         except ValueError as exc:
-            if quarantine:
-                self._quarantine(path, "Invalid profile schemaVersion")
+            if original is not None:
+                self._quarantine(path, original, "Invalid profile schemaVersion")
             raise self._corrupt_error("invalid_version", exc) from exc
         if version > self.schema_version:
             raise _UnsupportedProfileSchema(self._newer_schema_error(version, self.schema_version))
@@ -477,8 +497,8 @@ class ProfileStore:
             raise _UnsupportedProfileSchema(self._older_schema_error(version, self.schema_version))
         return version
 
-    def _validate_envelope(self, path: Path, raw: dict[str, Any], *, quarantine: bool = True) -> dict[str, Any]:
-        version = self._validate_version(path, raw, quarantine=quarantine)
+    def _validate_envelope(self, path: Path, raw: dict[str, Any], *, original: os.stat_result | None) -> dict[str, Any]:
+        version = self._validate_version(path, raw, original=original)
         self._protect_future_payload(raw)
         document = (
             self._migrate_envelope(raw, version)
@@ -527,8 +547,8 @@ class ProfileStore:
         except _UnsupportedProfileSchema:
             raise
         except ValueError as exc:
-            if quarantine:
-                self._quarantine(path, "Invalid profile envelope")
+            if original is not None:
+                self._quarantine(path, original, "Invalid profile envelope")
             raise self._corrupt_error("invalid_envelope", exc) from exc
 
         raw_shortcuts = raw.get("shortcuts")
@@ -692,7 +712,8 @@ class ProfileStore:
         for path in paths:
             try:
                 path.stem.encode("utf-8")
-                raw = self._read_json_dict(path, quarantine=self._quarantine_corrupt)
+                original = path.stat() if self._quarantine_corrupt else None
+                raw = self._read_json_dict(path, original=original)
                 newer = self._newer_format(raw)
                 if newer and not path.is_symlink():
                     display_name = raw.get("name")
@@ -712,7 +733,7 @@ class ProfileStore:
                         }
                     )
                     continue
-                envelope = self._validate_envelope(path, raw, quarantine=self._quarantine_corrupt)
+                envelope = self._validate_envelope(path, raw, original=original)
                 # Filenames identify exact UTF-8 names without normalizing
                 # display names or rewriting existing records.
                 row: dict[str, Any] = {
@@ -735,13 +756,14 @@ class ProfileStore:
     def load(self, name: str) -> dict[str, Any]:
         path = self.path(name)
         try:
-            raw = self._read_json_dict(path, quarantine=self._quarantine_corrupt)
+            original = path.stat() if self._quarantine_corrupt else None
+            raw = self._read_json_dict(path, original=original)
         except FileNotFoundError as exc:
             raise self._not_found_error(name) from exc
         except OSError as exc:
             raise self._read_error(exc) from exc
         try:
-            return self._validate_envelope(path, raw, quarantine=self._quarantine_corrupt)
+            return self._validate_envelope(path, raw, original=original)
         except _UnsupportedProfileSchema as wrapper:
             raise wrapper.error
 
