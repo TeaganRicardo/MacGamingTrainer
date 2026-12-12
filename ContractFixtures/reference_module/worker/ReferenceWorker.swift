@@ -8,7 +8,11 @@ final class ReferenceWorker: WorkerAdapter {
     private var gold = 0
     private var enabled = false
 
-    init(dataDirectory: URL) throws {}
+    private let profiles: ReferenceProfiles
+
+    init(dataDirectory: URL) throws {
+        profiles = ReferenceProfiles(dataDirectory: dataDirectory)
+    }
 
     private func observation(_ extra: [String: Any] = [:]) -> WorkerReply {
         var state = extra
@@ -34,13 +38,16 @@ final class ReferenceWorker: WorkerAdapter {
             gold = amount
         case .setEnabled: enabled = Self.truthy(params["value"])
         case .disableAll: enabled = false
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+            let result = try profiles.dispatch(command, params: params, enabled: &enabled)
+            return command == "load_profile" ? observation(result) : WorkerReply(result)
         case .diagnostics:
             func check(_ id: String, _ key: String, _ detail: String) -> [String: Any] {
                 ["id": id, "name": "referenceFixture.diagnostics.\(key).name", "ok": true,
                  "detail": "referenceFixture.diagnostics.\(key).detail", "detailArguments": [detail]]
             }
             let checks = [check("backend_session", "session", WorkerConfiguration.displayName),
-                          check("profile_store", "profileStore", "0")]
+                          check("profile_store", "profileStore", String(try profiles.count()))]
             return observation(["diagnostics": ["checks": checks, "state": observation().payload]])
         case .fail:
             throw WorkerFailure("reference_failure", "referenceFixture.error.failed",
@@ -48,7 +55,7 @@ final class ReferenceWorker: WorkerAdapter {
         case nil: throw WorkerFailure.invalid("unknown reference-fixture command")
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                diagnostic: "This pilot does not provide persistence or save commands.")
+                                diagnostic: "This pilot does not provide save commands.")
         }
         return observation()
     }

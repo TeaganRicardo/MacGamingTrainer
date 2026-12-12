@@ -1,0 +1,237 @@
+import CryptoKit
+import Foundation
+
+enum ProfileFailure: Error {
+    case invalidName, invalidShortcuts, notFound
+}
+
+enum ProfileShortcuts {
+    static let marker = "_layoutVersion"
+
+    static func version(_ fields: [String: Any]) -> Int? {
+        guard let value = BackendFiles.integer(fields[marker]), value > 0 else { return nil }
+        return value
+    }
+
+    static func normalize(_ value: Any?, retired: Set<String> = []) -> [String: Any] {
+        guard let raw = value as? [String: Any] else { return [:] }
+        var result: [String: Any] = [:]
+        if raw[marker] != nil {
+            guard let layout = version(raw) else { return [marker: NSNull()] }
+            result[marker] = layout
+        }
+        let modifierMask = (1 << 8) | (1 << 9) | (1 << 11) | (1 << 12)
+        for (action, field) in raw where !retired.contains(action) {
+            guard action.range(of: #"\A[A-Za-z][A-Za-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
+                  let chord = field as? [String: Any], chord.count == 3,
+                  let key = BackendFiles.integer(chord["keyCode"]), (0...65535).contains(key),
+                  let modifiers = BackendFiles.integer(chord["modifiers"]), modifiers & ~modifierMask == 0,
+                  let label = chord["keyLabel"] as? String, (1...16).contains(label.unicodeScalars.count),
+                  label.unicodeScalars.allSatisfy({ $0.value >= 32 }) else { continue }
+            result[action] = chord
+        }
+        return result
+    }
+}
+
+/// Only the persisted envelope is shared. Game adapters supply the version
+/// range, path layout, migrations and normalization of the actual settings.
+struct ProfileStore {
+    typealias Fields = [String: Any]
+    typealias Migration = (Fields, Int) throws -> Fields
+
+    let root: URL
+    let versions: ClosedRange<Int>
+    let payloadKey: String
+    let gameID: String?
+    let slugLength: Int
+    let payloadVersion: (key: String, current: Int)?
+    let retiredActions: Set<String>
+    let includeShortcuts: Bool
+    let quarantineCorrupt: Bool
+    let migrate: Migration?
+    let normalize: Migration
+
+    init(
+        root: URL, versions: ClosedRange<Int>, payloadKey: String, gameID: String? = nil,
+        slugLength: Int = 64, payloadVersion: (key: String, current: Int)? = nil,
+        retiredActions: Set<String> = [], includeShortcuts: Bool = true,
+        quarantineCorrupt: Bool = false, migrate: Migration? = nil, normalize: @escaping Migration
+    ) {
+        self.root = root
+        self.versions = versions
+        self.payloadKey = payloadKey
+        self.gameID = gameID
+        self.slugLength = slugLength
+        self.payloadVersion = payloadVersion
+        self.retiredActions = retiredActions
+        self.includeShortcuts = includeShortcuts
+        self.quarantineCorrupt = quarantineCorrupt
+        self.migrate = migrate
+        self.normalize = normalize
+    }
+
+    static func name(_ raw: Any?) throws -> String {
+        guard let name = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.contains("/"), !name.contains("\\"), (1...64).contains(name.unicodeScalars.count),
+              name.unicodeScalars.allSatisfy({ $0.value >= 32 }) else { throw ProfileFailure.invalidName }
+        return name
+    }
+
+    func path(_ name: String) -> URL {
+        // Python hashes the original UTF-8 bytes; canonical equivalents are distinct profiles.
+        let hex = SHA256.hash(data: Data(name.utf8)).map { String(format: "%02x", $0) }.joined()
+        return root.appendingPathComponent(String(hex.prefix(slugLength)) + ".json")
+    }
+
+    private var writerLock: URL { root.appendingPathComponent(".profiles.lock") }
+
+    private func newer(_ raw: Fields) throws -> (key: String, version: Int)? {
+        let version = try BackendFiles.schemaVersion(raw)
+        if version > versions.upperBound { return ("newerSchemaVersion", version) }
+        if let payloadVersion, let nested = BackendFiles.integer(raw[payloadVersion.key]), nested > payloadVersion.current {
+            return ("newerPayloadVersion", nested)
+        }
+        return nil
+    }
+
+    private func decode(_ raw: Fields, at url: URL) throws -> Fields {
+        let version = try BackendFiles.schemaVersion(raw)
+        guard versions.contains(version) else { throw BackendStorageError.unsupportedVersion(version) }
+        if let newer = try newer(raw) { throw BackendStorageError.unsupportedVersion(newer.version) }
+        let fields = version < versions.upperBound ? try migrate?(raw, version) ?? raw : raw
+        var expected: Set<String> = ["schemaVersion", "name", "updatedAt", payloadKey]
+        if let gameID {
+            expected.insert("gameID")
+            guard fields["gameID"] as? String == gameID else { throw BackendStorageError.malformed }
+        }
+        var payloadSchema = version
+        if let payloadVersion {
+            expected.insert(payloadVersion.key)
+            guard let nested = BackendFiles.integer(fields[payloadVersion.key]), nested >= 0 else {
+                throw BackendStorageError.malformed
+            }
+            guard nested <= payloadVersion.current else { throw BackendStorageError.unsupportedVersion(nested) }
+            payloadSchema = nested
+        }
+        if fields["shortcuts"] != nil {
+            expected.insert("shortcuts")
+            guard fields["shortcuts"] is Fields else { throw BackendStorageError.malformed }
+        }
+        guard Set(fields.keys) == expected, let name = fields["name"] as? String,
+              let clean = try? Self.name(name), clean.utf8.elementsEqual(name.utf8),
+              path(name).lastPathComponent == url.lastPathComponent,
+              let updated = fields["updatedAt"] as? String, (1...128).contains(updated.unicodeScalars.count),
+              updated.unicodeScalars.allSatisfy({ $0.value >= 32 }),
+              let payload = fields[payloadKey] as? Fields else { throw BackendStorageError.malformed }
+        var shortcuts = fields["shortcuts"] as? Fields
+        if let original = raw["shortcuts"] as? Fields, original[ProfileShortcuts.marker] != nil,
+           shortcuts?[ProfileShortcuts.marker] == nil { shortcuts = original }
+        return ["name": name, "updatedAt": updated, payloadKey: try normalize(payload, payloadSchema),
+                "shortcuts": ProfileShortcuts.normalize(shortcuts, retired: retiredActions)]
+    }
+
+    private func read(_ url: URL, listing: Bool) throws -> Fields {
+        guard let data = try BackendFiles.read(url) else { throw ProfileFailure.notFound }
+        do {
+            let raw = try BackendFiles.json(data)
+            let id = url.deletingPathExtension().lastPathComponent
+            if listing, let future = try newer(raw) {
+                let updated = raw["updatedAt"] as? String ?? ""
+                let display = (try? Self.name(raw["name"])) ?? id
+                let valid = updated.unicodeScalars.count <= 128 && !updated.unicodeScalars.contains {
+                    CharacterSet.controlCharacters.contains($0)
+                }
+                return ["id": id, "name": display, "updatedAt": valid ? updated : "", future.key: String(future.version)]
+            }
+            var record = try decode(raw, at: url)
+            if listing {
+                record.removeValue(forKey: payloadKey)
+                record["id"] = id
+                if !includeShortcuts { record.removeValue(forKey: "shortcuts") }
+            }
+            return record
+        } catch BackendStorageError.unsupportedVersion(let version) {
+            throw BackendStorageError.unsupportedVersion(version)
+        } catch {
+            if quarantineCorrupt {
+                try BackendFiles.withLock(at: writerLock) {
+                    guard try BackendFiles.read(url) == data else { throw BackendStorageError.fileChanged }
+                    try BackendFiles.quarantine(url)
+                }
+            }
+            throw error
+        }
+    }
+
+    func load(_ name: Any?) throws -> Fields {
+        try read(path(Self.name(name)), listing: false)
+    }
+
+    func list() throws -> [Fields] {
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+        var rows: [Fields] = []
+        for url in files.sorted(by: { $0.path < $1.path }) where url.pathExtension == "json" {
+            do { rows.append(try read(url, listing: true)) }
+            catch {
+                // One unavailable profile must not hide the rest of the inventory.
+                FileHandle.standardError.write(Data("Skipped profile \(url.lastPathComponent): \(error)\n".utf8))
+            }
+        }
+        return rows.sorted {
+            let lhs = ($0["name"] as! String).folding(options: .caseInsensitive, locale: nil)
+            let rhs = ($1["name"] as! String).folding(options: .caseInsensitive, locale: nil)
+            return lhs.unicodeScalars.lexicographicallyPrecedes(rhs.unicodeScalars)
+        }
+    }
+
+    private func editable(_ data: Data) throws -> Fields {
+        let raw = try BackendFiles.json(data)
+        if let future = try newer(raw) { throw BackendStorageError.unsupportedVersion(future.version) }
+        return raw
+    }
+
+    func save(_ name: Any?, payload: Fields, shortcuts: Any? = nil) throws -> [Fields] {
+        let name = try Self.name(name)
+        let url = path(name)
+        let payloadSchema = payloadVersion?.current ?? versions.upperBound
+        var fields: Fields = ["schemaVersion": versions.upperBound, "name": name,
+                              "updatedAt": Date().ISO8601Format().replacingOccurrences(of: "Z", with: "+00:00"),
+                              payloadKey: try normalize(payload, payloadSchema)]
+        fields["gameID"] = gameID
+        if let payloadVersion { fields[payloadVersion.key] = payloadVersion.current }
+        if let shortcuts, !(shortcuts is NSNull) {
+            guard shortcuts is Fields else { throw ProfileFailure.invalidShortcuts }
+            fields["shortcuts"] = ProfileShortcuts.normalize(shortcuts, retired: retiredActions)
+        }
+        try BackendFiles.withLock(at: writerLock) {
+            let previous = try BackendFiles.read(url)
+            if let previous, let existing = try editable(previous)["shortcuts"] as? Fields,
+               existing[ProfileShortcuts.marker] != nil {
+                let incoming = ProfileShortcuts.version(fields["shortcuts"] as? Fields ?? [:])
+                let canReplace = ProfileShortcuts.version(existing).map { $0 <= (incoming ?? 0) } ?? false
+                if !canReplace {
+                    fields["shortcuts"] = existing
+                }
+            }
+            let bytes = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+            try BackendFiles.write(bytes, to: url) {
+                guard try BackendFiles.read(url) == previous else { throw BackendStorageError.fileChanged }
+            }
+        }
+        return try list()
+    }
+
+    func delete(_ name: Any?) throws -> [Fields] {
+        let url = try path(Self.name(name))
+        try BackendFiles.withLock(at: writerLock) {
+            guard let data = try BackendFiles.read(url) else { throw ProfileFailure.notFound }
+            _ = try editable(data)
+            try FileManager.default.removeItem(at: url)
+            BackendFiles.syncDirectory(root)
+        }
+        return try list()
+    }
+}

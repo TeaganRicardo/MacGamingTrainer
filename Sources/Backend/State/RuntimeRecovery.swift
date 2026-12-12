@@ -1,0 +1,172 @@
+import Darwin
+import Foundation
+
+/// The persisted identity is the Python worker's UTC ps token, not a wall-clock
+/// string in the machine's current locale. Old zone-less dates are incomparable.
+struct ProcessLifetime: Equatable {
+    let pid: Int32
+    let identity: String?
+
+    static let prefix = "ps-utc-v1:"
+
+    private var start: String? {
+        guard let value = identity?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty, value.unicodeScalars.allSatisfy({ $0 == " " || !$0.properties.isWhitespace &&
+                  ![.control, .format, .privateUse, .unassigned].contains($0.properties.generalCategory)
+              }) else { return nil }
+        if value.hasPrefix(Self.prefix) {
+            let date = value.dropFirst(Self.prefix.count).split(separator: " ").joined(separator: " ")
+            return date.isEmpty ? nil : Self.prefix + date
+        }
+        return value.contains(" ") ? nil : value
+    }
+
+    func same(_ previous: Self) -> Bool {
+        guard let start else { return false }
+        return pid == previous.pid && start == previous.start
+    }
+
+    func replaces(_ previous: Self) -> Bool {
+        guard pid > 0, previous.pid > 0, let start else { return false }
+        return pid != previous.pid || previous.start.map { start != $0 } == true
+    }
+}
+
+enum RecoveryFailure: Error, Equatable {
+    case lifetime, unknown, confirmed
+}
+
+enum RecoveryOutcome: String {
+    case unknown, confirmed
+}
+
+struct RecoveryRequest {
+    let lifetime: ProcessLifetime
+    let identifier: String
+}
+
+struct RecoveryDocument {
+    struct Entry {
+        let id: String
+        let method: String
+        let requestID: String?
+        var outcome: RecoveryOutcome
+        var receipt: [String: Any]?
+
+        var payload: [String: Any] {
+            ["method": method, "requestId": requestID as Any, "outcome": outcome.rawValue, "receipt": receipt as Any]
+        }
+    }
+    let lifetime: ProcessLifetime
+    var requests: [Entry]
+}
+
+protocol RecoveryCodec {
+    var exclusive: Bool { get }
+    func decode(_ document: [String: Any]) throws -> RecoveryDocument
+    func encode(_ document: RecoveryDocument) -> [String: Any]
+}
+
+/// A durable receipt is never a replay queue. A request is unknown before
+/// dispatch; losing the worker or its reply cannot implicitly clear that fact.
+struct RuntimeRecoveryJournal {
+    let path: URL
+    let codec: any RecoveryCodec
+
+    func read() throws -> RecoveryDocument? {
+        guard let data = try BackendFiles.read(path) else { return nil }
+        return try codec.decode(BackendFiles.json(data))
+    }
+
+    private func locked<T>(_ body: () throws -> T) throws -> T {
+        try BackendFiles.withLock(at: path.appendingPathExtension("lock"), body)
+    }
+
+    private func write(_ document: RecoveryDocument, exclusive: Bool = false) throws {
+        if document.requests.isEmpty {
+            try FileManager.default.removeItem(at: path)
+            BackendFiles.syncDirectory(path.deletingLastPathComponent())
+            return
+        }
+        let data = try JSONSerialization.data(withJSONObject: codec.encode(document), options: [.sortedKeys])
+        do { try BackendFiles.write(data, to: path, exclusive: exclusive) }
+        catch let error as NSError where exclusive && error.domain == NSPOSIXErrorDomain && error.code == EEXIST {
+            throw RecoveryFailure.unknown
+        }
+    }
+
+    private func check(_ document: RecoveryDocument?, _ lifetime: ProcessLifetime, _ allowConfirmed: Bool) throws {
+        guard let document else { return }
+        guard lifetime.same(document.lifetime) else { throw RecoveryFailure.lifetime }
+        if document.requests.contains(where: { $0.outcome == .unknown }) { throw RecoveryFailure.unknown }
+        guard allowConfirmed else { throw RecoveryFailure.confirmed }
+    }
+
+    /// Only fresh identification, never a detach or a successful status read,
+    /// can retire the unknown journal of a previous process lifetime.
+    func prepare(_ lifetime: ProcessLifetime, allowConfirmed: Bool = false) throws {
+        try locked {
+            guard var document = try read() else { return }
+            if lifetime.replaces(document.lifetime) {
+                document.requests.removeAll()
+                try write(document)
+            } else {
+                try check(document, lifetime, allowConfirmed)
+            }
+        }
+    }
+
+    func begin(
+        _ lifetime: ProcessLifetime, method: String, requestID: String? = nil, allowConfirmed: Bool = false
+    ) throws -> RecoveryRequest {
+        try locked {
+            let previous = codec.exclusive ? nil : try read()
+            try check(previous, lifetime, allowConfirmed)
+            var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
+            let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            document.requests.append(.init(id: id, method: method, requestID: requestID, outcome: .unknown))
+            try write(document, exclusive: codec.exclusive)
+            return RecoveryRequest(lifetime: document.lifetime, identifier: id)
+        }
+    }
+
+    func current(_ request: RecoveryRequest, lifetime: ProcessLifetime) throws -> Bool {
+        guard lifetime.same(request.lifetime), let document = try read(), document.lifetime == request.lifetime else {
+            return false
+        }
+        return document.requests.contains { $0.id == request.identifier }
+    }
+
+    func finish(_ request: RecoveryRequest, outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil) throws {
+        try locked {
+            guard var document = try read(), document.lifetime == request.lifetime,
+                  let index = document.requests.firstIndex(where: { $0.id == request.identifier }) else { return }
+            if let outcome {
+                document.requests[index].outcome = outcome
+                document.requests[index].receipt = receipt
+            } else {
+                document.requests.remove(at: index)
+            }
+            try write(document)
+        }
+    }
+
+    func retireConfirmed(_ lifetime: ProcessLifetime) throws {
+        try locked {
+            guard var document = try read() else { return }
+            try check(document, lifetime, true)
+            document.requests.removeAll()
+            try write(document)
+        }
+    }
+
+    func describe(observing: ProcessLifetime? = nil) throws -> [String: Any]? {
+        guard let document = try read(), observing?.replaces(document.lifetime) != true,
+              let row = document.requests.first(where: { $0.outcome == .unknown }) ?? document.requests.last else {
+            return nil
+        }
+        var result = row.payload
+        result["pid"] = document.lifetime.pid
+        return result
+    }
+}
