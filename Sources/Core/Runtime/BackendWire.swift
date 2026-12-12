@@ -9,6 +9,12 @@ struct BackendProtocolExpectation {
     let gameID: String
     let hostProtocolVersion: Int
     let moduleProtocolVersion: Int
+
+    func envelope(_ id: String?, ok: Bool) -> [String: Any] {
+        ["id": id as Any, "type": "result", "ok": ok,
+         "gameID": gameID, "protocolVersion": hostProtocolVersion,
+         "moduleProtocolVersion": moduleProtocolVersion]
+    }
 }
 
 package struct BackendFailure: Equatable {
@@ -107,7 +113,8 @@ class BackendFileChannel {
         guard Set(envelope.keys) == ["id", "type", "file", "bytes"],
               let id = envelope["id"] as? String, !id.isEmpty, id.unicodeScalars.count <= 128,
               let name = envelope["file"] as? String,
-              name.range(of: "^payload-[0-9a-f]{32}\\.json$", options: .regularExpression) != nil,
+              name.range(of: #"^payload-[0-9a-f]{32}\.json\z"#, options: .regularExpression) != nil,
+              let number = envelope["bytes"] as? NSNumber, String(cString: number.objCType) != "d",
               let bytes = envelope["bytes"] as? Int, bytes >= inlineBytes else {
             throw Self.failure("私有消息描述无效。")
         }

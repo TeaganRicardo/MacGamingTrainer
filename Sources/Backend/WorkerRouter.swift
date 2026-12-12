@@ -18,15 +18,9 @@ final class WorkerRouter {
         ])
     }
 
-    private func envelope(_ id: String?, ok: Bool) -> [String: Any] {
-        ["id": id as Any, "type": "result", "ok": ok,
-         "gameID": identity.gameID, "protocolVersion": identity.hostProtocolVersion,
-         "moduleProtocolVersion": identity.moduleProtocolVersion]
-    }
-
     func errorReply(_ id: String?, _ failure: WorkerFailure, state: WorkerReply? = nil,
                     terminal: Bool = false) throws -> Data {
-        var message = envelope(id, ok: false)
+        var message = identity.envelope(id, ok: false)
         var detail = failure.fields
         if terminal {
             detail["outcomeUnknown"] = true
@@ -85,19 +79,20 @@ final class WorkerRouter {
             return try errorReply(id, .invalid("params must be a JSON object"), state: adapter.stateForError())
         }
         let reply: Data
+        var dispatched = false
         do {
             let result = command == "hello" ? hello : try adapter.dispatch(command, params: params, requestID: id)
-            var message = envelope(id, ok: true)
+            dispatched = true
+            var message = identity.envelope(id, ok: true)
             message["result"] = result.payload
             message["targetScope"] = result.target
-            if JSONSerialization.isValidJSONObject(message) {
-                reply = try JSONSerialization.data(withJSONObject: message)
-            } else {
-                reply = try errorReply(id, WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown",
-                    diagnostic: "Backend returned a non-JSON-safe result."), state: adapter.stateForError(), terminal: true)
-            }
+            guard JSONSerialization.isValidJSONObject(message) else { throw CocoaError(.propertyListWriteInvalid) }
+            reply = try JSONSerialization.data(withJSONObject: message)
         } catch let failure as WorkerFailure {
             reply = try errorReply(id, failure, state: adapter.stateForError())
+        } catch where dispatched {
+            reply = try errorReply(id, WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown",
+                diagnostic: "Backend returned a non-JSON-safe result."), state: adapter.stateForError(), terminal: true)
         } catch {
             reply = try errorReply(id, WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                 diagnostic: String(describing: error)), state: adapter.stateForError())
