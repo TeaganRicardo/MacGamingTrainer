@@ -6,9 +6,12 @@ typealias SelectedWorkerAdapter = DeadCellsWorker
 final class DeadCellsWorker: WorkerAdapter {
     private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
+    private let archive: URL
     private var preferences = DeadCellsPreferences()
 
     init(dataDirectory: URL) throws {
+        let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
+        archive = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("backend/workshop/rules.json"))
         profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
@@ -27,6 +30,9 @@ final class DeadCellsWorker: WorkerAdapter {
         case .disableAll: return preferences.commit(DeadCellsPreferences.defaults)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .diagnostics:
             return try profileCommand(action, params)
+        case .itemDescriptionCatalog:
+            guard params.isEmpty else { throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand") }
+            return WorkerReply(["itemDescriptions": try DeadCellsDescriptions.read(archive)])
         case .workshopCatalog: return try workshop.catalog(params)
         case .exportWorkshop: return try workshop.export(params)
         default:

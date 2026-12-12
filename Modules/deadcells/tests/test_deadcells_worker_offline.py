@@ -23,6 +23,7 @@ from games.deadcells.workshop import RULES  # noqa: E402
 from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
+from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
 def database():
@@ -124,6 +125,23 @@ def normalize_generated_dates(reply):
             assert row.pop("updatedAt")
 
 
+def launch(root, binary, manifest, requests, name):
+    directory = root / name
+    directory.mkdir(mode=0o700)
+    (directory / "session.json").write_text(json.dumps({"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}))
+    session = JsonLineFileSession(directory)
+    with (root / "requests").open("w+b") as stream:
+        for request in requests:
+            stream.write(json.dumps(request).encode() + b"\n")
+        stream.seek(0)
+        response = launch_fixture(
+            [binary, manifest.source_path, "--game", "deadcells"], stdin=stream, capture_output=True, check=True,
+            journey=name, provisional=True,
+            env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), MGT_JSONL_SESSION_V1=str(directory)),
+        )
+    return [session.decode(line) for line in response.stdout.splitlines()]
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     root = Path(temporary)
     source = root / "res.pak"
@@ -172,20 +190,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for adapter in (native, oracle):
         seed_profiles(adapter)
     router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
-    directory = root / "session"
-    directory.mkdir(mode=0o700)
-    (directory / "session.json").write_text(json.dumps({"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}))
-    session = JsonLineFileSession(directory)
-    with (root / "requests").open("w+b") as stream:
-        for request in requests:
-            stream.write(json.dumps(request).encode() + b"\n")
-        stream.seek(0)
-        response = launch_fixture(
-            [binary, manifest.source_path, "--game", "deadcells"], stdin=stream, capture_output=True, check=True,
-            journey="deadcells_swift_offline", provisional=True,
-            env=dict(os.environ, HOME=temporary, CFFIXED_USER_HOME=temporary, MGT_JSONL_SESSION_V1=str(directory)),
-        )
-    replies = [session.decode(line) for line in response.stdout.splitlines()]
+    descriptions = description_fixture_pak(
+        [
+            {"id": "Item", "group": 4, "gameplayDesc": "A ", "props": {"a": 0.125}, "commonProps": {"a": 1}},
+            {"id": "Mutation", "group": 12, "gameplayDesc": "B", "commonProps": {"b": 1, "bIncPerTier": 1}},
+            {"id": "Head", "group": 14, "gameplayDesc": "ONLYIMG", "ambiantDesc": "ALT"},
+            {"id": "Ignored", "group": 8, "gameplayDesc": "B"},
+        ],
+        {"en": {"A": " First ::a::%.  \n\n {second@rare} ::+a:: ::b::.", "B": "Value ::b::.",
+                "ONLYIMG": "{logo@img}", "ALT": "Alternative."},
+         "zh": localization_mo({"A": "中文版 {暴击@CC} ::a::％", "ALT": "备用文本。"}, order=">")},
+    )
+    archive = native.game_directory / "res.pak"
+    for adapter in (native, oracle):
+        adapter.game_directory.mkdir(parents=True)
+        (adapter.game_directory / "res.pak").write_bytes(descriptions)
+    send("item_description_catalog")
+    send("item_description_catalog", extra=True)
+    replies = launch(root, binary, manifest, requests, "deadcells_swift_offline")
     assert len(requests) == len(replies) and replies[2] == replies[3]
     assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
     assert len(replies[2]["result"]["changed"]) == len(RULES)
@@ -203,5 +225,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
     for name in ("Broken", "Newer"):
         assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
-    assert source.read_bytes() == original
+    assert source.read_bytes() == original and archive.read_bytes() == descriptions
+    for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
+        for adapter in (native, oracle):
+            file = adapter.game_directory / "res.pak"
+            if sample is None:
+                file.unlink()
+            else:
+                file.write_bytes(sample)
+        request = {"id": name, "command": "item_description_catalog", "params": {}}
+        with patch("logging.exception"):
+            expected = router.handle(request)
+        observed = launch(root, binary, manifest, [request], "deadcells_swift_" + name)
+        assert observed == [expected], (name, observed, expected)
     print(f"Swift Dead Cells offline worker: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")

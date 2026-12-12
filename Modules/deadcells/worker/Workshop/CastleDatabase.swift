@@ -52,9 +52,16 @@ struct CastleDatabase {
             }
         }
         tree.append(contentsOf: bytes[start...])
+        source = bytes
+        ranges = spans
+        values = numbers
+        sheets = try Self.readSheets(tree)
+    }
+
+    static func readSheets(_ data: Data) throws -> [String: [Object]] {
         let root: Any
-        do { root = try JSONSerialization.jsonObject(with: tree, options: .fragmentsAllowed) }
-        catch { throw invalid }
+        do { root = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) }
+        catch { throw WorkshopError("Invalid Dead Cells CastleDB JSON.") }
         guard let document = root as? Object else { throw WorkshopError("Dead Cells CastleDB must be an object.") }
         guard let tables = document["sheets"] as? [Any] else { throw WorkshopError("Dead Cells CastleDB has no sheets.") }
         var sheets = [String: [Object]]()
@@ -64,10 +71,7 @@ struct CastleDatabase {
             guard sheets[name] == nil else { throw WorkshopError("Duplicate CastleDB sheet \(name).") }
             sheets[name] = rows
         }
-        source = bytes
-        ranges = spans
-        values = numbers
-        self.sheets = sheets
+        return sheets
     }
 
     private func targets(_ row: Any, _ path: ArraySlice<String>) -> [Any] {

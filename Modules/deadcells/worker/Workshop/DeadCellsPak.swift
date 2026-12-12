@@ -89,6 +89,8 @@ struct DeadCellsPak {
         bytes.withUnsafeBytes { UInt32(adler32(1, $0.bindMemory(to: UInt8.self).baseAddress, UInt32(bytes.count))) }
     }
 
+    func contains(_ name: String) -> Bool { entries[name] != nil }
+
     func read(_ name: String) throws -> Data {
         guard let entry = entries[name] else { throw WorkshopError("Missing game asset \(name).") }
         guard entry.length <= 64 * 1024 * 1024 else { throw WorkshopError("Game asset is too large.") }
