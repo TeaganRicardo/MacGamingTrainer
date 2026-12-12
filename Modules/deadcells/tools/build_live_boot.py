@@ -32,6 +32,7 @@ from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
 from one_hit import ENTITY_APPLY_ATTACK, install_one_hit_guard
+from reveal_hidden import install_reveal_hidden
 from shop_restock import restock_shop
 from weapon_hit_damage import install_weapon_hit_damage
 
@@ -95,7 +96,10 @@ class LiveUpdate:
         self.free_shop_purchases = self.new_global(7)
         self.drop_chances = {name: self.new_global(3) for name in DROP_CHANCES}
         self.enemy_cell_bonus = self.new_global(3)
+        self.reveal_hidden = self.new_global(7)
+        self.reveal_tag = self.new_global(13)
         self.feature_flags = {
+            "revealHidden": self.reveal_hidden,
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
             "invincible": self.invincible, "unlimitedFlasks": self.unlimited_flasks,
             "invisible": self.invisible, "rapidFire": self.bow_recovery, "infiniteCells": self.free_cell_investments,
@@ -1670,6 +1674,7 @@ def recipe(source: bytes) -> list[list]:
     function_indices.extend(install_equipment_drop(code, update.encode, chances["equipmentDropChance"]))
     function_indices.extend(install_food_drop(code, update.encode, chances["extraFoodDropChance"]))
     function_indices.extend(install_extra_gem_drop(code, update.encode, chances["extraGemDropChance"], tIndex))
+    function_indices.extend(install_reveal_hidden(code, update.encode, update.reveal_hidden, update.reveal_tag))
     changed = code.serialise()
     del update, code
     parsed = Bytecode.from_bytes(changed).section_offsets

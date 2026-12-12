@@ -93,6 +93,8 @@
     "deadcells.feature.noKnockback": "No Knockback",
     "deadcells.feature.infiniteGold": "Infinite Gold",
     "deadcells.feature.infiniteCells": "Infinite Cells",
+    "deadcells.feature.revealHidden": "Reveal Hidden",
+    "deadcells.feature.revealHidden.help": "Shows invisible enemies, runes on hidden loot, and concealed passages.",
     "deadcells.feature.unlimitedJumps": "Unlimited Jumps",
     "deadcells.feature.freeMovement": "Free Movement",
     "deadcells.feature.freezeTimer": "Freeze Timer",

@@ -167,6 +167,10 @@ model.toggleLiveFeature("infiniteGold")
 wait("Infinite Gold prelaunch choice was not acknowledged") { model.liveTogglePresentation("infiniteGold") == desiredOnly && !model.busy }
 guard let movementShortcut = model.runShortcutText("freeMovement"),
       movementShortcut != model.runShortcutText("noKnockback") else { fail("Free Movement is missing its own Run Actions shortcut") }
+guard let revealShortcut = model.runShortcutText("revealHidden"),
+      revealShortcut != model.runShortcutText("unlimitedJumps") else { fail("Reveal Hidden needs its own shortcut") }
+model.toggleLiveFeature("revealHidden")
+wait("Reveal Hidden did not stage offline") { model.liveTogglePresentation("revealHidden") == desiredOnly && !model.busy }
 model.toggleLiveFeature("freeMovement")
 wait("Free Movement prelaunch choice was not acknowledged") { model.liveTogglePresentation("freeMovement") == desiredOnly && !model.busy }
 model.toggleFreezeTimer()
@@ -230,7 +234,7 @@ model.saveProfile("Speedrun") { saved = $0 }
 wait("the profile was not saved") { saved == true && model.profiles.map(\.name) == ["Speedrun"] }
 let savedSpeedDown = model.shortcutText(.decreaseGameSpeed)
 let changedSpeedDown = HotkeyChord(
-    keyCode: 3, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F"
+    keyCode: 3, modifiers: HotkeyChord.commandModifier | HotkeyChord.shiftModifier, keyLabel: "F"
 )
 if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { fail("the shortcut was not set") }
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }

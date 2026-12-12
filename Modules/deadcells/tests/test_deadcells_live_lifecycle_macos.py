@@ -277,7 +277,8 @@ if mode == "clean" {
     model.completeCollectorBlueprint()
 }
 if mode != "unknown" {
-    precondition(model.runShortcutText("addScroll") == "⌃⌥O")
+    let scrollShortcut = DeadCellsShortcutStore.defaultLayout()[.addScroll]!
+    precondition(model.runShortcutText("addScroll") == scrollShortcut.displayText)
     precondition(model.canPerformRunAction("addScroll"))
     model.performRunShortcut("addScroll")
     precondition(!model.canPerformRunAction("addScroll"))

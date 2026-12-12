@@ -113,6 +113,7 @@ FIELDS = (
     RuntimeField('combat', 'damageMultiplier', 'number', 0.25, 3),
     integer('resources', 'cellsMultiplier', CELL_DROP_MULTIPLIER_MAX, 1),
     *(integer('world', name, 100, -1) for name in LOOT_CHANCES),
+    RuntimeField('world', 'revealHidden', 'boolean'),
 )
 
 _EFFECT_OPERATIONS = {
@@ -135,6 +136,7 @@ _EFFECT_OPERATIONS = {
     'equipmentDropChance': 156,
     'extraFoodDropChance': 157,
     'extraGemDropChance': 158,
+    'revealHidden': 170,
 }
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
