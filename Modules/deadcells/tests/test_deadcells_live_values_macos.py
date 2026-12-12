@@ -213,8 +213,21 @@ finish()
 wait("Blueprint request did not settle") { writes().count == 2 && !model.busy }
 check(writes()[1]["field"] as? String == "blueprintDropChance" && writes()[1]["value"] as? Int == 50,
       "Blueprint chance wrote a different field or value")
-check(model.blueprintDropChance == 20 && blueprintField(in: runHost)?.stringValue == "20",
+check(model.dropChance("blueprintDropChance") == 20 && blueprintField(in: runHost)?.stringValue == "20",
       "Blueprint chance retained an unacknowledged edit")
+for (name, percent) in [("equipmentDropChance", 80), ("extraFoodDropChance", 25), ("extraGemDropChance", 0)] {
+    let title = localization.string("deadcells.field." + name)
+    let matches = DeadCellsGameModule.workbenchSearch(model: model)!.search(title, localization)
+        .filter { $0.id == "deadcells.search." + name }
+    check(matches.count == 1 && matches[0].isAvailable && matches[0].sectionID == DeadCellsWorkbenchSection.runActions.id,
+          "Incorrect Run Actions search result for " + name)
+    let input = fields(runHost).first { $0.accessibilityLabel()?.hasPrefix(title) == true }!
+    type(String(percent), into: input)
+    finish()
+    wait("Unacknowledged loot request for " + name) { !model.busy && model.dropChance(name) == percent }
+}
+let writeCountAfterDrops = writes().count
+check(writeCountAfterDrops == 5, "Expected a single request per loot field")
 window.contentView = host
 model.numericControlsExpanded = true
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
@@ -253,7 +266,7 @@ checkMutations(true)
 (field(goldLabel)?.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
 finish()
 wait("cancelling Gold did not restore its observed text") { field(goldLabel)?.stringValue == "25" }
-check(writes().count == 2, "cancelling Gold wrote to the worker")
+check(writes().count == writeCountAfterDrops, "cancelling Gold wrote to the worker")
 
 let oldProfile = model.editGeneration
 let composing = focus(field(goldLabel)!)
@@ -266,7 +279,7 @@ wait("profile replacement kept the previous Gold editor") {
         && field(goldLabel)?.stringValue == "25"
 }
 checkMutations(true)
-check(writes().count == 2, "profile replacement committed marked input")
+check(writes().count == writeCountAfterDrops, "profile replacement committed marked input")
 
 type("999", into: field(goldLabel)!)
 let nextRun = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("next-run.json")))
@@ -278,7 +291,7 @@ wait("a new run inherited the old Gold draft") {
         && field(primaryAmmo)?.stringValue == "2 / 6" && field(secondaryAmmo)?.stringValue == ""
 }
 finish()
-check(writes().count == 2, "changing runs dispatched the abandoned Gold draft")
+check(writes().count == writeCountAfterDrops, "changing runs dispatched the abandoned Gold draft")
 
 func popup(in root: NSView, _ identifier: String) -> NSPopUpButton? {
     func popups(_ view: NSView) -> [NSPopUpButton] {
@@ -535,7 +548,8 @@ def main() -> None:
         module = json.loads((ROOT / "Modules/deadcells/module.json").read_text())
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
-        rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5, "blueprintDropChance": 20}
+        rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5,
+                "blueprintDropChance": 20, "equipmentDropChance": -1, "extraFoodDropChance": 0, "extraGemDropChance": 95}
         for filename, run_id, money in (("run.json", 12, 7), ("next-run.json", 13, 88)):
             state = {
                 "phase": "ready", "pid": 4242, "runId": run_id,

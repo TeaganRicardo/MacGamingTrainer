@@ -333,6 +333,9 @@ extension DeadCellsModel {
     }
 
     func workbenchUnavailableReason(_ function: DeadCellsDestination) -> TrainerTextToken? {
+        if DeadCellsCheats.runSettings.contains(where: { $0.id == function.id }) {
+            return dropChanceUnavailableReason(function.id)
+        }
         switch function.id {
         case "freezeTimer", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "refreshShop",
              "teleportToExit", "restockShop":
@@ -349,7 +352,7 @@ extension DeadCellsModel {
         case "levelTime": return liveValue("gameTimeS") == nil ? liveValueUnavailableReason : nil
         case "ammo":
             return liveReady && live?.ammunition?.isEmpty == false ? nil : liveValueUnavailableReason
-        case "blueprintDropChance", "gameSpeed", "infiniteHealth":
+        case "gameSpeed", "infiniteHealth":
             return desiredUnavailableReason
         case "cellsMultiplier": return cellsMultiplierUnavailableReason
         case "movementSpeed":
