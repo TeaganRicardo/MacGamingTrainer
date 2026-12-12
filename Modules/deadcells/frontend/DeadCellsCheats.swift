@@ -70,7 +70,7 @@ enum DeadCellsCheats {
         refillFlasks, liftCurse, clearMalaise, addScroll, revealMap, refreshShop, teleportToExit, restockShop,
     ]
     static let catalog = TrainerCheatCatalog(
-        definitions: commonToggles + runToggles + expandedSettings + [gameSpeed] + runActions + runSettings
+        definitions: commonToggles + runToggles + runSettings + expandedSettings + [gameSpeed] + runActions
             + [resetMutations, makeLegendary, reforge, collectorProgress]
     )
 }
