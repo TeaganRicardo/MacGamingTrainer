@@ -51,6 +51,29 @@ private final class EquipmentReplay: WorkerAdapter {
             }
             if !waiting, var result = row["result"] as? Row {
                 switch mode {
+                case "changedRank", "retiredElsewhere":
+                    var traits = result["traits"] as! [Row]
+                    if mode == "changedRank" {
+                        traits[0]["rarity"] = "Common"
+                    } else {
+                        let previous = session.observed!.fields["traits"] as! [Row]
+                        let retired = previous[0]["instanceId"] as! String
+                        let id = "trait:TrapDamageTrait:" + retired.split(separator: ":").last!
+                        traits.append(["instanceId": id, "name": "TrapDamageTrait", "level": 1, "rarity": "Rare"])
+                    }
+                    result["traits"] = traits
+                case "retiredOwner", "borrowSibling", "dropSibling":
+                    let prior = session.observed!.fields["traits"] as! [Row]
+                    var traits = result["traits"] as! [Row]
+                    if mode == "dropSibling" {
+                        traits.removeFirst()
+                    } else {
+                        let donor = prior[mode == "retiredOwner" ? 0 : 1]["instanceId"] as! String
+                        let last = traits.count - 1
+                        let name = traits[last]["name"] as! String
+                        traits[last]["instanceId"] = "trait:" + name + ":" + donor.split(separator: ":").last!
+                    }
+                    result["traits"] = traits
                 case "wrongEquipment": result["traits"] = [Row]()
                 case "duplicate": result["traits"] = (result["traits"] as! [Row]) + (result["traits"] as! [Row])
                 case "wrongHero": result["heroId"] = "other"
@@ -170,7 +193,11 @@ enum Equipment {
     static func main() throws {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("rows.json"))) as! [Row]
-        for (mode, index) in [("normal", -1), ("badPending", 1), ("dropped", 1), ("stale", 1),
+        let switching = CommandLine.arguments.last == "switching"
+        let scenarios = switching
+            ? [("normal", -1), ("retiredOwner", 3), ("borrowSibling", 4), ("dropSibling", 3), ("dropSibling", 4),
+               ("duplicate", 4), ("changedRank", 4), ("retiredElsewhere", 3), ("retiredOwner", 5), ("dropSibling", 5), ("oldRows", 4), ("wrongHero", 3), ("lostAck", 4)]
+            : [("normal", -1), ("badPending", 1), ("dropped", 1), ("stale", 1),
                               ("wrongEquipment", 1), ("duplicate", 1), ("cancelled", 1), ("started", 1),
                               ("wrongHero", 1), ("lostAck", 1), ("regressed", 2), ("unchanged", 4), ("lostAck", 4),
                               ("regressed", 1), ("oldRows", 9), ("oldRows", 10), ("oldRows", 11), ("lostSibling", 12),
@@ -181,7 +208,8 @@ enum Equipment {
                               ("oldRows", 21), ("regressed", 21), ("wrongLevel", 22), ("wrongRarity", 22),
                               ("wrongHero", 23), ("wrongPair", 23), ("wrongDuration", 23), ("earlyBlessing", 23),
                               ("overlap", 22), ("borrowed", 22), ("departed", 22), ("pairedOnly", 26),
-                              ("foreignStack", 22), ("inertCurse", 23), ("oldRows", 24), ("extra", 24), ("lostPriorPair", 24), ("lostAck", 24)] {
+                              ("foreignStack", 22), ("inertCurse", 23), ("oldRows", 24), ("extra", 24), ("lostPriorPair", 24), ("lostAck", 24)]
+        for (mode, index) in scenarios {
             let label = index < 0 ? mode : "\(mode)-\(index)"
             let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
             let router = try WorkerRouter(adapter: fixture)
@@ -208,6 +236,18 @@ enum Equipment {
                         precondition(error["code"] as? String == (hero.isEmpty ? "stale_target" : "runtime_not_ready"))
                         precondition(error["presentation"] as? String == "hades.error.staleTarget")
                     }
+                }
+                if switching && i == 8 {
+                    let run = rows[6]["expected"] as! Row
+                    let current = request["params"] as! Row
+                    var wrongHero = current
+                    wrongHero["target"] = run["target"]
+                    let old = try BackendFiles.json(router.route(["id": "retiredHero", "command": action.rawValue, "params": wrongHero]))
+                    precondition((old["error"] as? Row)?["presentation"] as? String == "hades.error.staleTarget")
+                    let id = (run["traits"] as! [Row]).first!["instanceId"]!
+                    let retired: Row = ["instanceId": id, "target": current["target"]!]
+                    let stale = try BackendFiles.json(router.route(["id": "oldInstance", "command": "remove_trait", "params": retired]))
+                    precondition((stale["error"] as? Row)?["presentation"] as? String == "hades.error.staleTrait")
                 }
                 if i == 10 {
                     let retired = (rows[9]["request"] as! Row)["params"] as! Row
