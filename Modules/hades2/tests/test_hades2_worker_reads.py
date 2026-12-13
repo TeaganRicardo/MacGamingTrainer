@@ -183,6 +183,73 @@ def failed_page_release(root):
     assert replies[4]["error"] == error
 
 
+def check_runtime_reset(root):
+    # Each observe frame is a process query, not a resident call. No status,
+    # release or mutation may slip in between the reset and the explicit read.
+    frames, requests = [], []
+    owner = {4242: "birth-A"}
+
+    def send(command, **params):
+        index = len(requests)
+        requests.append(dict(id=str(index), command=command, params=params))
+        return index
+
+    def replay(index):
+        requests.append(requests[index])
+        return len(requests) - 1
+
+    def observe(command="observe_status", targets=owner):
+        frames.append(["observe", json.dumps(targets)])
+        return send(command)
+
+    def status(generation, health):
+        row = dict(scene="run", status="ready", health=health, resources=[{"id": "Leaf", "count": health}],
+                   activeFeatures={"invincibility": True}, capabilities={"setResource": True},
+                   __trainerObservation=dict(generation=generation, revision=1, retained=[]))
+        frames.extend([["status:0", json.dumps(row)], ["ack", ""]])
+        return send("status")
+
+    first = status("A", 37)
+    reset = observe("runtime_reset")
+    stale = send("catalog", generation="A")
+    blocked = send("set_resource", resource="Leaf", amount=7)
+    previous = replay(first)  # An immutable receipt is not a new observation.
+    waiting = observe()
+    replaced = observe(targets={4242: "birth-B"})
+    fresh = status("B", 42)
+    repeated = replay(reset)  # Replaying a reset cannot retire the new generation.
+    old = send("catalog", generation="A")
+    current = send("catalog", generation="B")
+    catalog = dict(catalogGeneration="B", rewards=[], boons=[], nativeRarityOrder=[], occurrenceTargets=[])
+    frames.extend([["catalog:B", json.dumps(catalog)], ["ack", ""]])
+    again = observe("runtime_reset")
+    # Even the same generation token cannot resurrect the retired collection baseline.
+    row = dict(scene="run", status="ready", __trainerObservation=dict(generation="B", revision=2, retained=["resources"]))
+    frames.append(["status:0", json.dumps(row)])
+    invalid = send("status")
+    tainted = observe("runtime_reset")
+    locked = observe()
+
+    transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, frames=frames)
+    (root / "transcript.json").write_text(json.dumps(transcript))
+    (root / "requests.json").write_text(json.dumps(requests))
+    actual = run(root, "swift")
+    assert actual[first] == actual[previous] and actual[reset] == actual[repeated]
+    for index in (reset, waiting, again):
+        result = actual[index]["result"]
+        assert actual[index]["targetScope"] == {"kind": "process", "pid": 4242}
+        assert result["connected"] and result["status"] == "waiting" and result["scene"] == "loading"
+        assert result["catalogGeneration"] is None and not result["hasCurrentRuntimeObservations"]
+        assert not result["capabilities"]["setResource"] and not result["activeFeatures"]["invincibility"]
+        assert not {"health", "resources"} & result.keys()
+    assert actual[stale]["result"] == actual[old]["result"] == {}
+    assert actual[blocked]["error"]["code"] == "disconnected"
+    assert actual[replaced]["result"]["status"] == "disconnected"
+    assert actual[fresh]["result"]["health"] == 42 and actual[current]["result"]["catalogGeneration"] == "B"
+    assert actual[invalid]["error"]["code"] == "outcome_unknown"
+    assert actual[tainted]["result"]["status"] == actual[locked]["result"]["status"] == "restart_required"
+
+
 def check_observations(root):
     from hades2_adapter_fixture import hades2_adapter_context
 
@@ -310,5 +377,6 @@ if __name__ == "__main__":
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
+        check_runtime_reset(root)
         check_observations(root)
         verify_owned_mailbox(root, run)
