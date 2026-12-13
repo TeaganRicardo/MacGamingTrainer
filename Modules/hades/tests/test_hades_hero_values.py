@@ -1,4 +1,4 @@
-"""Hero-owned numbers and gains: compare generated Lua receipts, ACKs and on-disk locks."""
+"""Hero numbers, gains and permanent edits: compare generated Lua receipts, ACKs and on-disk locks."""
 
 import copy
 import json
@@ -30,7 +30,7 @@ class Recorded(PersistentGameLua):
         return raw
 
 
-def baseline(home, locked):
+def baseline(home, locked, permanent=False):
     game = Recorded()
     game.native("""
         RoomSetData = {}
@@ -50,6 +50,12 @@ def baseline(home, locked):
           UpdateMoneyUI(CurrentRun.Money)
         end
     """)
+    if permanent:
+        game.native("""
+            function UpdateResourceUI(name, value)
+              if name == 'MetaPoints' and value == 14 then GameState.Resources[name] = 12 end
+            end
+        """)
     adapter, runtime, _, store = adapter_for(home, game)
     router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
     desired = default_preferences()
@@ -71,6 +77,25 @@ def baseline(home, locked):
 
     try:
         target = step("start", "connect")["result"]["target"]
+        if permanent:
+            game.native("CurrentRun.CurrentRoom = nil; CurrentRun.Hero.ObjectId = nil")
+            loading = step("loading", "status")["result"]
+            assert loading["scene"] == "loading" and loading["resourcesReady"] and not loading["heroReady"]
+            edit = step("gems", "set_resource", resource="Gems", value=0, target=target)
+            assert edit["result"]["resources"]["Gems"] == 0
+            assert store.load()["resourceLocks"] == ({"Gems": 0} if locked else {})
+            game.native("CurrentRun = nil; CurrentDeathAreaRoom = { Name = 'DeathArea' }")
+            house = step("hub", "status")["result"]
+            assert house["resourcesReady"] and not house["heroReady"]
+            for key in ("MetaPoints", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints"):
+                observed = step(key, "set_resource", resource=key, value=14)["result"]["resources"][key]
+                assert observed == (12 if key == "MetaPoints" else 14)
+            for rid, key, value in (("gold", "Money", 1), ("invalid", "Other", 1), ("negative", "Gems", -1),
+                                    ("high", "Gems", 1_000_000_001), ("bool", "Gems", True), ("float", "Gems", 1.5)):
+                assert step(rid, "set_resource", resource=key, value=value)["error"]["code"] == "invalid_value"
+            game.native("CurrentDeathAreaRoom = nil")
+            assert not step("menu", "status")["result"]["resourcesReady"]
+            return dict(desired=desired, steps=steps), expected
         for field, value in (("rerolls", 0), ("health", 38), ("money", 107), ("godGauge", 22)):
             assert step(field, "set_value", target=target, field=field, value=value)["ok"]
         if locked:
@@ -150,6 +175,36 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         else:
             result["features"][flag] = True
         cases[name] = data
+    for name in ("permanent", "fixed"):
+        cases[name], expected[name] = baseline(root / ("python-" + name), name == "fixed", permanent=True)
+    for fault in ("noSave", "notReady", "replacement", "oldReceipt", "wrongMethod", "lost", "ack", "refused",
+                  "balance", "missingLock", "wrongLock", "storage", "hero", "unloaded", "menuBefore", "menuAfter", "staleLock"):
+        data = copy.deepcopy(cases["fixed"])
+        data["steps"] = data["steps"][:3]
+        loading, action = data["steps"][-2:]
+        action["fault"] = fault
+        result = action["rows"][0]["result"]
+        if fault == "noSave":
+            loading["rows"][0]["result"]["resourcesReady"] = False
+        elif fault == "staleLock":
+            loading["rows"][0]["result"]["resources"]["Gems"] = 3
+        elif fault == "menuBefore":
+            loading["rows"][0]["result"]["scene"] = "main_menu"
+        elif fault == "menuAfter":
+            result["scene"] = "main_menu"
+        elif fault == "notReady":
+            result["resourcesReady"] = False
+        elif fault == "wrongMethod":
+            action["rows"][0]["__mgtReceipt"]["method"] = "set_value"
+        elif fault == "balance":
+            result["resources"]["Gems"] = False
+        elif fault == "missingLock":
+            del result["resourceLocks"]["Gems"]
+        elif fault == "wrongLock":
+            result["resourceLocks"]["Gems"] = 8
+        elif fault == "hero":
+            action["request"] = cases["locked"]["steps"][1]["request"]
+        cases["save-" + fault] = data
     (root / "cases.json").write_text(json.dumps(cases))
     runtime, backend = ROOT / "Sources/Core/Runtime", ROOT / "Sources/Backend"
     binary = root / "HeroValues"
@@ -162,6 +217,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         binding, MODULE / "frontend/HadesScenePolicy.swift", MODULE / "worker/HadesPreferences.swift",
         MODULE / "worker/HadesColdConnect.swift", MODULE / "worker/HadesResidentScene.swift",
         MODULE / "worker/HadesLockRestoration.swift", MODULE / "worker/HadesHeroValues.swift",
+        MODULE / "worker/HadesPermanentResource.swift",
         MODULE / "tests/fixtures/HeroValues.swift", "-o", binary,
     ], check=True, timeout=90)
     result = launch_worker_fixture([str(binary), str(root)], journey="hades.hero_values",
@@ -174,7 +230,9 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         for row, (reference, trace, desired) in zip(outputs[name], originals, strict=True):
             reply = row["reply"]
             assert row["stored"]["features"] == desired and row["recovery"] is None
-            if reply["id"] != "start":
+            if reply["id"] in ("loading", "hub", "menu"):
+                assert row["trace"] == [dict(method="status", params={})] and not row["ready"]
+            elif reply["id"] != "start":
                 assert row["trace"] == trace, (name, reply["id"], row["trace"], trace)
             assert reply["ok"] == reference["ok"], (name, reply["id"], reply.get("error"))
             if not reply["ok"]:
@@ -189,6 +247,31 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
                 assert actual == wanted, (name, reply["id"], actual.keys() ^ wanted.keys())
                 assert reply["targetScope"] == reference["targetScope"]
     for name in sorted(set(cases) - set(expected)):
+        if name.startswith("save-"):
+            _, _, row = outputs[name]
+            fault = name[5:]
+            assert not row["ready"] and not row["reply"]["ok"], name
+            if fault == "storage":
+                assert row["stored"] == {"schemaVersion": 99} and len(row["trace"]) == row["acks"] == 1
+                assert row["reply"]["error"]["code"] == "preferences_unsupported_schema"
+                assert row["recovery"] is None and "state" not in row["reply"]
+                continue
+            assert row["stored"]["features"] == cases[name]["desired"]
+            if fault == "staleLock":
+                assert row["reply"]["error"]["code"] == "debugger_protocol" and row["recovery"] is None
+                assert not row["trace"] and not row["acks"]
+            elif fault in ("noSave", "hero", "refused", "unloaded", "menuBefore"):
+                code = "not_connected" if fault == "hero" else "runtime_not_ready"
+                assert row["reply"]["error"]["code"] == code and row["recovery"] is None
+                assert len(row["trace"]) == int(fault in ("refused", "unloaded")) and not row["acks"]
+                if fault == "unloaded":
+                    assert "state" not in row["reply"] and row["reply"]["error"]["presentation"] == "hades.error.resourcesNotReady"
+            else:
+                assert len(row["trace"]) == 1 and "state" not in row["reply"]
+                assert row["reply"]["error"]["code"] == ("restart_required" if fault == "ack" else "outcome_unknown")
+                assert row["recovery"]["outcome"] == ("confirmed" if fault == "ack" else "unknown")
+                assert row["acks"] == int(fault == "ack"), name
+            continue
         _, row = outputs[name]
         if name in ("storage", "rollbackLost"):
             assert row["stored"] == {"schemaVersion": 99}
