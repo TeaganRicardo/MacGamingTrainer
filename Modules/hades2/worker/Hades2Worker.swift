@@ -43,6 +43,16 @@ final class Hades2Worker: WorkerAdapter {
         self.reader = reader
     }
 
+    private func configuration(_ action: SelectedWorkerCommand, _ params: Object) throws -> WorkerReply {
+        guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+        do { return try profiles.run(action, params) }
+        catch {
+            previous = nil
+            profileError = profiles.observation()
+            throw error
+        }
+    }
+
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
         profileError = nil
         if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
@@ -54,14 +64,13 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         }
         switch action {
-        case .reloadPreferences, .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
-            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
-            replyReplayed()
-            do { return try profiles.run(action, params) }
-            catch {
-                profileError = profiles.observation()
-                throw error
-            }
+        case .reloadPreferences, .resetDesired:
+            return try publish(configuration(action, params), full: true)
+        case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
+            return try publish(configuration(action, params), full: false)
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
+            previous = nil
+            return try configuration(action, params)
         case .status:
             guard let reader else {
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
