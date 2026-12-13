@@ -20,10 +20,10 @@ extension HadesLuaValue {
     }
 
     /// Indices come from the same document's validated physical value path.
-    fileprivate mutating func replaceNumber(at indices: ArraySlice<Int>, bits: UInt64) {
-        guard let index = indices.first else { self = .number(bits: bits); return }
+    fileprivate mutating func replaceValue(at indices: ArraySlice<Int>, with replacement: Self) {
+        guard let index = indices.first else { self = replacement; return }
         guard case .table(let count, var entries) = self else { preconditionFailure("Expected a validated table") }
-        entries[index].value.replaceNumber(at: indices.dropFirst(), bits: bits)
+        entries[index].value.replaceValue(at: indices.dropFirst(), with: replacement)
         self = .table(arrayCount: count, entries: entries)
     }
 
@@ -81,9 +81,9 @@ struct HadesLuaBrowser {
     let generation: String
     let language: String
 
-    private var prefix: String { "p:\(generation):" }
+    var prefix: String { "p:\(generation):" }
 
-    private func resolve(_ id: String) throws -> (item: HadesLuaValue, path: [String], keys: [String], tokens: [Int]) {
+    func resolve(_ id: String) throws -> (item: HadesLuaValue, path: [String], keys: [HadesLuaValue], tokens: [Int]) {
         let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
                                   "Missing or stale physical Lua occurrence.")
         guard id.hasPrefix(prefix) else { throw invalid }
@@ -97,12 +97,12 @@ struct HadesLuaBrowser {
         guard document.values.indices.contains(root) else { throw invalid }
         var item = document.values[root]
         var ancestors = [prefix + String(root)]
-        var keys = [String](), tokens = [root]
+        var keys = [HadesLuaValue](), tokens = [root]
         for component in path.dropFirst() {
             let token = try index(component)
             guard case .table(_, let entries) = item, entries.indices.contains(token / 2) else { throw invalid }
             let entry = entries[token / 2]
-            keys.append(entry.key.display)
+            keys.append(entry.key)
             tokens.append(token)
             item = token.isMultiple(of: 2) ? entry.key : entry.value
             ancestors.append(ancestors.last! + "/\(token)")
@@ -117,26 +117,42 @@ struct HadesLuaBrowser {
         keys.starts(with: ["CurrentRun", "Hero"]) && (keys[2] == "Health" || keys[2] == "MaxHealth")
     }
 
+    static func physicalWarning(_ language: String) -> String {
+        language == "zh-CN" ? "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。"
+                             : "The complete gameplay impact is unknown. This writes the selected type and physical occurrence."
+    }
+
     static func heroMetadata(_ language: String) -> SaveObject {
         let zh = language == "zh-CN"
         return ["group": zh ? "扎格列欧斯" : "Zagreus",
                 "owner": zh ? "当前挑战 › 扎格列欧斯" : "Current run › Zagreus",
                 "operations": ["set"], "hasChildren": false,
-                "warning": zh ? "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。"
-                              : "The complete gameplay impact is unknown. This writes the selected type and physical occurrence."]
+                "warning": physicalWarning(language)]
     }
 
-    func replacingHeroNumber(_ id: String, with value: Any?) throws -> HadesSaveDocument {
-        let occurrence = try resolve(id)
-        let tokens = occurrence.tokens
-        guard occurrence.path.last == id, Self.heroField(occurrence.keys, tokens: tokens),
-              tokens.last! % 2 == 1, case .number = occurrence.item else {
+    // Even path tokens select keys, including table-valued keys that could
+    // otherwise look like real GameState descendants.
+    static func isGlobalValue(_ tokens: [Int]) -> Bool {
+        tokens.first == 0 && tokens.dropFirst().allSatisfy { !$0.isMultiple(of: 2) }
+    }
+
+    func replacingScalar(_ id: String, with value: Any?) throws -> HadesSaveDocument {
+        let (item, path, keys, tokens) = try resolve(id)
+        let replacement: HadesLuaValue
+        guard path.last == id, Self.isGlobalValue(tokens) else {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
-                              "Select an existing numeric Hero value.")
+                              "Select an existing global Lua value.")
         }
-        let number = try HadesLuaValue.typedNumber(value)
+        if Self.heroField(keys.map(\.display), tokens: tokens), case .number = item {
+            replacement = .number(bits: try HadesLuaValue.typedNumber(value).bitPattern)
+        } else if try relationship(item, path: path, keys: keys, full: false)?["editable"] as? Bool == true {
+            replacement = try HadesLuaValue.typedScalar(value)
+        } else {
+            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
+                              "Select a supported physical scalar.")
+        }
         var draft = document
-        draft.values[0].replaceNumber(at: tokens.dropFirst().map { $0 / 2 }[...], bits: number.bitPattern)
+        draft.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
         return draft
     }
 
@@ -169,14 +185,16 @@ struct HadesLuaBrowser {
 
     func detail(_ id: String, full: Bool = true) throws -> [String: Any] {
         let (item, path, keys, tokens) = try resolve(id)
+        if Self.isGlobalValue(tokens), let fields = try relationship(item, path: path, keys: keys, full: full) { return fields }
         let group = path.dropLast().last ?? "root:" + path[0].dropFirst(prefix.count)
-        return row(item, id: path.last!, keys: keys, groupID: group, tokens: tokens, full: full)
+        return row(item, id: path.last!, keys: keys.map(\.display), groupID: group, tokens: tokens, full: full)
     }
 
     /// Both rows belong to the value owner, even when the requested offset
     /// falls on its key or the page limit is odd. Only expand the selected page.
     func children(_ id: String, offset: Int, limit: Int) throws -> [String: Any] {
-        let (node, ancestors, keys, tokens) = try resolve(id)
+        let (node, ancestors, rawKeys, tokens) = try resolve(id)
+        let keys = rawKeys.map(\.display)
         guard case .table(_, let entries) = node, offset >= 0, (1...200).contains(limit) else {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery", "Invalid table or page.")
         }

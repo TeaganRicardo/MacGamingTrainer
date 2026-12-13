@@ -7,6 +7,10 @@ struct HadesSaveCatalog: Decodable {
         let startsUnlocked: Bool
         let trait: String
     }
+    struct NativeIDs: Decodable {
+        let characters, traits, diagnostics: Set<String>
+    }
+    let nativeIds: NativeIDs
     let mirrorRows: [[String]]
     let names: [String: [String: String]]
     let weaponOrder: [String]
