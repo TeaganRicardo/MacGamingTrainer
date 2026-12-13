@@ -1,8 +1,9 @@
+import CoreFoundation
 import Foundation
 
 extension HadesColdConnect {
-    /// A pending encounter belongs to the run, but each Apply or Cancel belongs
-    /// to the room where the player made that choice. Never retarget stale input.
+    /// Generate, Apply and Cancel belong to the room where the player made
+    /// the choice, even if the pending encounter itself survives across rooms.
     func roomChoice(
         _ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
         deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
@@ -29,6 +30,18 @@ extension HadesColdConnect {
         var values: [String: Any] = ["roomId": room, "target": ["heroId": hero], "requestId": id]
         let matches: ([String: Any]) -> Bool
         switch action {
+        case .generateFishing, .generateChaosGate:
+            let (flag, reason) = action == .generateFishing ? ("canFish", "fishingReason") : ("canChaos", "chaosReason")
+            func available(_ state: [String: Any]) -> Bool? {
+                guard let value = state[flag] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+                return value.boolValue
+            }
+            guard available(world) == true, world[reason] == nil else {
+                throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
+            }
+            // A blocked placement or changed progression can also disable
+            // Generate. Only the resident's existing point/gate confirms it.
+            matches = { available($0) == false && $0[reason] as? String == "existing" }
         case .applyWorldOccurrence:
             guard let choice = params["targetID"] as? String,
                   let targets = world["occurrenceTargets"] as? [[String: Any]],
@@ -61,8 +74,8 @@ extension HadesColdConnect {
         default: throw WorkerFailure.invalid("Expected a room choice")
         }
 
-        // Match the Host request in the observed lease, not the independent
-        // dispatch nonce. A lost or mismatched readback must not be retried.
+        // Keep the Host request distinct from the dispatch nonce. A lost
+        // or mismatched readback must not be retried.
         return try perform(action.rawValue, requestID: id, deadline: deadline, current: current, validate: { row in
             guard row.scene == "run", let result = row.fields["world"] as? [String: Any],
                   let owner = result["roomId"] as? String, owner.utf8.elementsEqual(room.utf8) else { return false }

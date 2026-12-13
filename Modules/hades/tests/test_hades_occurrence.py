@@ -1,4 +1,4 @@
-"""Compare room-owned occurrence and exit choices with the shipping, synthetic Lua journey."""
+"""Compare room choices and generation actions with the shipping, synthetic Lua journey."""
 
 from copy import deepcopy
 import json
@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hades_exit_choices import exit_fixture, exit_journey
+from hades_room_generation import COUNTERS, generate_journey, generation_faults
 from hades_lua_fixture import HadesAdapter, HadesLLDBWorker, PersistentGameLua, WorkerRuntime
 from core.adapter import AdapterError, GameAdapterContext
 from core.protocol import JsonlRequestRouter
@@ -30,8 +31,8 @@ APPLY, CANCEL = "apply_world_occurrence", "cancel_world_occurrence"
 class Capture(PersistentGameLua):
     def execute(self, source, *, mutating=False):
         self.effects = None
-        exits = getattr(self, "mailbox_mode", None) == "mailbox"
-        if exits:
+        instrumented = getattr(self, "mailbox_mode", None) == "mailbox"
+        if instrumented:
             # PersistentGameLua replays *successful* history. Observe the failing
             # call inside its own pcall, before that temporary state disappears.
             source = """
@@ -45,14 +46,14 @@ class Capture(PersistentGameLua):
         try:
             raw = super().execute(source, mutating=mutating)
         except AdapterError as error:
-            if exits:
+            if instrumented:
                 counts, _, diagnostic = error.diagnostic.partition(";")
                 before, _, after = counts.partition(">")
                 if not after:
                     raise
                 self.effects = [before, after]
                 if before != after:
-                    assert "hades.error.staleDoor" in diagnostic
+                    self.failure = diagnostic
                     raise
             # The Lua fixture normally maps any assertion to unknown. Use the
             # real module classifier for explicit, non-mutating refusals.
@@ -63,12 +64,13 @@ class Capture(PersistentGameLua):
         return raw
 
 
-def capture(root, *, exits=False, post_effect=False):
+def capture(root, *, journey="occurrence", post_effect=False):
     game = Capture()
     room = "CurrentRun.CurrentRoom = { Name = 'RoomOpening' }"
-    if exits:
+    if journey in ("exit", "generation"):
         game.mailbox_mode = "mailbox"
-        game.native(exit_fixture() + "\nfunction exitCounts() return table.concat({assigned, previews, roomGenerationCalls}, ':') end")
+        counters = "\nfunction exitCounts() return table.concat({assigned, previews, roomGenerationCalls}, ':') end"
+        game.native(exit_fixture() + (COUNTERS if journey == "generation" else counters))
     else:
         game.native("RoomSetData = {}; " + room)
     runtime = WorkerRuntime(HadesLLDBWorker(game))
@@ -83,22 +85,32 @@ def capture(root, *, exits=False, post_effect=False):
     # The current Swift observation can prefilter choices that Python sends
     # to the resident for a definite refusal. Count those paths separately.
 
-    def step(command, identifier, params=None, *, swift_send=True, error=None, race=False):
+    def step(command, identifier, params=None, *, swift_send=True, error=None, race=False, detach=False):
+        if detach:
+            adapter.dispatch("disconnect", {}, "disconnect-" + identifier)
         request = dict(command=command, id=identifier, params=params or {})
         with patch.object(runtime, "command", wraps=runtime.command) as calls, patch("logging.exception"):
             reply = router.handle(request)
             count = calls.call_count
             assert reply == router.handle(request) and count == calls.call_count
         row = dict(request=request)
+        if detach:
+            row["detach"] = True
         if count:
             assert count == 1
             python_attempts.append(identifier)
         if swift_send:
             if race:
-                if exits:
+                if journey != "occurrence":
                     row["effects"] = game.effects
+                if journey == "exit":
                     assert game.effects == (["0:0:0", "1:1:0"] if post_effect else ["2:4:0", "2:4:0"])
-                row["fault"] = "reroll" if post_effect or error == "hades.error.staleDoor" else "refused"
+                reason = error
+                if post_effect:
+                    reason = "hades.error.staleDoor" if journey == "exit" else "hades.error.worldUnavailable"
+                    assert reason in game.failure
+                row["fault"] = {"hades.error.staleDoor": "reroll", "hades.error.staleRoom": "refused",
+                                "hades.error.worldUnavailable": "unavailable"}[reason]
             else:
                 row["raw"] = game.raw
             values = calls.call_args.args[1] if command not in ("connect", "status") else {}
@@ -111,7 +123,10 @@ def capture(root, *, exits=False, post_effect=False):
         return reply.get("result")
 
     try:
-        if exits:
+        if journey == "generation":
+            generate_journey(game, step, post_effect=post_effect)
+            return steps, expected, sends
+        if journey == "exit":
             exit_journey(game, adapter, step, post_effect=post_effect)
             if post_effect:
                 assert python_attempts == ["reward"]
@@ -171,11 +186,18 @@ def capture(root, *, exits=False, post_effect=False):
 with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp):
     root = Path(tmp)
     steps, expected, sends = capture(root)
-    doors, door_results, door_sends = capture(root / "exit-oracle", exits=True)
-    cases = {"normal": steps, "exits": doors}
-    failed, _, attempts = capture(root / "failed-exit", exits=True, post_effect=True)
+    doors, door_results, door_sends = capture(root / "exit-oracle", journey="exit")
+    generated, results, generation_sends = capture(root / "generation-oracle", journey="generation")
+    cases = {"normal": steps, "exits": doors, "generate": generated}
+    baselines = {"normal": (sends, expected), "exits": (door_sends, door_results), "generate": (generation_sends, results)}
+    faults = dict(generation_faults(generated))
+    cases.update(faults)
+    failed, _, attempts = capture(root / "failed-exit", journey="exit", post_effect=True)
     assert len(attempts) == 2
     cases["effectBeforeError"] = failed
+    gate_error, _, gate_attempts = capture(root / "failed-gate", journey="generation", post_effect=True)
+    assert len(gate_attempts) == 2
+    cases["spawnBeforeError"] = gate_error
     undo = next(i for i, step in enumerate(doors) if step["request"]["id"] == "undo-route")
     route = next(i for i, step in enumerate(doors) if step["request"]["id"] == "route")
     for fault in ("droppedOnApply", "materializedReservation"):
@@ -264,9 +286,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         selected = [row for row in rows if row["case"] == name]
         trace = selected.pop()["trace"]
         assert len(selected) == len(path)
-        if name in ("normal", "exits"):
-            normal_trace, baseline = (sends, expected) if name == "normal" else (door_sends, door_results)
-            assert trace == normal_trace and not (root / name / "runtime-request.json").exists()
+        if name in baselines:
+            normal_trace, baseline = baselines[name]
+            assert trace == normal_trace, (name, [x["method"] for x in trace], [x["method"] for x in normal_trace])
+            assert not (root / name / "runtime-request.json").exists()
             for row, (wanted, count, ready) in zip(selected, baseline, strict=True):
                 reply = row["reply"]
                 assert row["sends"] == count and row["ready"] == ready and reply["ok"] == wanted["ok"]
@@ -279,7 +302,16 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
                     for key in ("code", "presentation"):
                         assert reply["error"][key] == wanted["error"][key], (reply, wanted)
             continue
-        if name == "effectBeforeError":
+        if name in faults:
+            lost_poll = path[-1]["request"]["command"] == "status"
+            index = len(path) - (2 if lost_poll else 1)
+            expected_trace = generation_sends[:results[index][1]]
+            if lost_poll:
+                expected_trace.append(dict(method="status", values={}))
+            assert trace == expected_trace
+        elif name == "spawnBeforeError":
+            assert trace == gate_attempts
+        elif name == "effectBeforeError":
             assert trace == attempts
         elif path[-1]["request"]["id"] == "route":
             assert trace == door_sends[:3]
@@ -291,7 +323,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
             assert trace == sends[:4]
         else:
             assert trace[:2] == sends[:2] and len(trace) == len(path)
-        assert all(row["ready"] for row in selected[:-1])
+        if name in faults:
+            assert [row["ready"] for row in selected[:-1]] == [ready for _, _, ready in results[:len(path) - 1]]
+        else:
+            assert all(row["ready"] for row in selected[:-1])
         assert not selected[-1]["ready"], name
         marker = HadesRecoveryJournal(root / name / "runtime-request.json").describe()
         assert marker["method"] == path[-1]["request"]["command"]
@@ -300,4 +335,4 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
             assert marker["receipt"]["requestId"] == path[-1]["request"]["id"]
         assert marker["outcome"] == ("confirmed" if lost_ack else "unknown")
         assert selected[-1]["reply"]["error"]["code"] == ("restart_required" if lost_ack else "outcome_unknown")
-    print("hades_occurrence_ok", len(steps), "exit_steps", len(doors), "cases", len(cases))
+    print("hades_occurrence_ok", len(steps), "exit_steps", len(doors), "generated", len(generated), "cases", len(cases))
