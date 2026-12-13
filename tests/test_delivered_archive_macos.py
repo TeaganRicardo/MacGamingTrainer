@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from shlex import quote
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +62,8 @@ def signed_app(project, dist, selection):
     for architecture in selection.architectures:
         interpreter = python / architecture / "bin/python3"
         interpreter.parent.mkdir(parents=True)
-        interpreter.write_text("#!/bin/sh\n", encoding="utf-8")
+        # The fixture has no bundled CPython. Forward the extracted worker's exact argv.
+        interpreter.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} "$@"\n', encoding="utf-8")
         interpreter.chmod(0o755)
     compile_startup(resources, [Path("Modules") / MODULE_ID / "backend/adapter.py"])
     clean_signing_metadata(app, dist)
@@ -69,7 +71,7 @@ def signed_app(project, dist, selection):
     return app
 
 
-def verify_delivery(dist, archive, delivered_app=None, *, linked_sdk=None):
+def verify_delivery(dist, archive, delivered_app=None, *, linked_sdk=None, probe=False):
     """Run the workflow command; delivered_app stands in for a ZIP that differs from dist."""
     write = verify_module_build.write_archive
     stderr = io.StringIO()
@@ -77,6 +79,8 @@ def verify_delivery(dist, archive, delivered_app=None, *, linked_sdk=None):
         contextlib.redirect_stderr(stderr)
     ), contextlib.redirect_stdout(io.StringIO()):
         args = [MODULE_ID, "--dist-dir", str(dist), "--archive", str(archive)]
+        if probe:
+            args.append("--probe-local-workers")
         if linked_sdk is not None:
             args += ["--linked-sdk", linked_sdk]
         status = verify_module_build.main(args)
@@ -114,7 +118,32 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             selection = product_support.load_selection(MODULE_ID)
             dist = root / "dist"
             app = signed_app(project, dist, selection)
-            assert verify_delivery(dist, root / "delivered.zip") == (0, "")
+            with patch.object(verify_module_build, "WorkerSession", wraps=verify_module_build.WorkerSession) as session:
+                assert verify_delivery(dist, root / "delivered.zip") == (0, "")
+                session.assert_not_called()
+                assert verify_delivery(dist, root / "probed.zip", probe=True) == (0, "")
+                session.assert_called_once()
+                (argv,) = session.call_args.args
+                resources = argv[0].parents[3]
+                assert not resources.is_relative_to(dist.resolve())
+                assert argv == [
+                    resources / "Python" / selection.architectures[0] / "bin/python3", "-I", "-B", "-u",
+                    resources / "Backend/core/server.py", "--game", MODULE_ID,
+                ]
+                assert session.call_args.kwargs["manifest"] == resources / "Modules" / MODULE_ID / "module.json"
+                assert not session.call_args.kwargs["home"].exists()
+
+            original_send = verify_module_build.WorkerSession.send
+
+            def wrong_identity(worker, request):
+                assert request["command"] == "hello"
+                receipt = original_send(worker, request)
+                receipt["result"]["game"]["id"] = "wrong-module"
+                return receipt
+
+            with patch.object(verify_module_build.WorkerSession, "send", wrong_identity):
+                status, diagnostic = verify_delivery(dist, root / "bad-hello.zip", probe=True)
+                assert status == 2 and "hello did not identify" in diagnostic, diagnostic
 
             module = selection.modules[0]
             backend_file = (
@@ -138,7 +167,9 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                 damage(delivered)
                 if resign:
                     sign(delivered)
-                status, diagnostic = verify_delivery(dist, root / f"{name}.zip", delivered)
+                with patch.object(verify_module_build, "WorkerSession") as session:
+                    status, diagnostic = verify_delivery(dist, root / f"{name}.zip", delivered, probe=True)
+                    session.assert_not_called()
                 assert status == 2 and reason in diagnostic, (name, status, diagnostic)
 
             sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
