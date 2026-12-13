@@ -64,7 +64,9 @@ offline. The CLI never starts a product Python backend.
 
 - One JSON report on stdout. Exit 0 means success; 1 means a command was refused;
   2 means invalid input, startup, protocol, replay or transport failure. CLI syntax
-  errors print usage to stderr. A refused command stops the sequence. An unknown
+  errors print usage to stderr. Malformed state or error fields are protocol
+  failures, not ordinary refusals: the session stops before any further request,
+  including the final status probe. A refused command stops the sequence. An unknown
   outcome, missing receipt or identity mismatch stops the session without retry.
 - `steps` includes the initial hello, before/after status observations, actual
   request and reply envelopes, and frame indicators. Omitting `id` generates a

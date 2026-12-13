@@ -23,23 +23,10 @@ for raw in sys.stdin:
         'moduleProtocolVersion':5,'gameID':args.game,
     }
     if 'receipt' in req['params']:
-        print(json.dumps({**envelope, **req['params']['receipt']}), flush=True)
-        continue
-    if command == 'fail':
-        previous_reply = {
-            **envelope, 'ok':False,
-            'error': {
-                'code':'fixture_failure',
-                'presentation':'Visible failure',
-                'diagnostic':'developer detail',
-                'recoveryPath':'/tmp/recovery-copy',
-                'arguments':['first argument', 'second argument'],
-                'outcomeUnknown':False,
-                'terminal':False,
-            },
-            'state':{'observed':True},
-        }
-        print(json.dumps(previous_reply), flush=True)
+        reply = {**envelope, **req['params']['receipt']}
+        if command == 'fail':
+            previous_reply = reply
+        print(json.dumps(reply), flush=True)
         continue
     if command == 'status' and previous_reply is not None:
         print(json.dumps(previous_reply), flush=True)
@@ -73,7 +60,9 @@ let waitBudget: TimeInterval = 4.0
 struct Main {
     static func main() throws {
         let args = CommandLine.arguments
-        if args.count != 3 { fail("expected python + worker") }
+        if args.count != 4 { fail("expected python + worker + receipt vectors") }
+        let data = try Data(contentsOf: URL(fileURLWithPath: args[3]))
+        let vectors = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         let process = BackendProcess(
             executableURL: URL(fileURLWithPath: args[1]),
             argumentsPrefix: ["-u"],
@@ -101,7 +90,7 @@ struct Main {
         var events: [String] = []
         var snapshots = 0
         session.send(
-            "core.save.list",
+            "core.save.list", params: ["receipt": vectors["success"]!],
             operation: "list",
             reply: { reply in
                 snapshots = (reply.result?["snapshots"] as? [[String: Any]])?.count ?? 0
@@ -120,7 +109,7 @@ struct Main {
         var failureReply: BackendReply? = nil
         var failureDone: Bool? = nil
         session.send(
-            "fail",
+            "fail", params: ["receipt": vectors["refusal"]!],
             operation: "failure",
             reply: { failureReply = $0 },
             completion: { failureDone = $0 }
@@ -272,25 +261,7 @@ struct Main {
             }
         }
 
-        let failureFields: [String: Any] = ["code": "fixture_failure", "presentation": "Visible failure"]
-        let incompleteReceipts: [(String, [String: Any])] = [
-            ("missing status", ["result": [:]]),
-            ("missing result", ["ok": true]),
-            ("numeric status", ["ok": 1, "result": [:]]),
-            ("missing error", ["ok": false]),
-            ("scalar result", ["ok": true, "result": "saved"]),
-            ("scalar error", ["ok": false, "error": "failed"]),
-            ("missing error code", ["ok": false, "error": ["presentation": "Visible failure"]]),
-            ("wrong error presentation type", ["ok": false, "error": ["code": "fixture_failure", "presentation": 1]]),
-            ("wrong error argument type", ["ok": false, "error": failureFields.merging(["arguments": [1]]) { _, new in new }]),
-            ("wrong error outcome type", ["ok": false, "error": failureFields.merging(["outcomeUnknown": 0]) { _, new in new }]),
-            ("wrong terminal flag type", ["ok": false, "error": failureFields.merging(["terminal": 0]) { _, new in new }]),
-            ("wrong state type", ["ok": false, "error": failureFields, "state": [1, 2]]),
-            ("extra error on success", ["ok": true, "result": [:], "error": failureFields]),
-            ("extra result on failure", ["ok": false, "error": failureFields, "result": [:]]),
-            ("contradictory outcome flag", ["ok": false, "error": ["code": "outcome_unknown",
-                "presentation": "Unknown outcome", "outcomeUnknown": false]]),
-        ]
+        let incompleteReceipts = vectors["invalid"] as! [String: [String: Any]]
         for (name, receipt) in incompleteReceipts {
             try checkUnconfirmedReceipt(name, receipt, recover: name == "missing status")
         }
@@ -313,7 +284,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-reply-callbacks-") as td:
         modules=[portable_runtime_core_module(ROOT)],
         harness_sources=[main_path], output=binary, swiftc=SWIFTC, cwd=ROOT,
     )
-    proc = subprocess.run([str(binary), PYTHON, str(worker_path)], cwd=ROOT, text=True, capture_output=True, timeout=10)
+    vectors = ROOT / "tests/fixtures/backend_receipts.json"
+    proc = subprocess.run([str(binary), PYTHON, str(worker_path), str(vectors)],
+                          cwd=ROOT, text=True, capture_output=True, timeout=10)
     if proc.returncode != 0:
         print(proc.stdout)
         print(proc.stderr)

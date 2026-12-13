@@ -1,0 +1,39 @@
+{
+  "success": {"ok": true, "result": {"snapshots": [{"id": "snap-1"}]}, "targetScope": {"kind": "observation"}},
+  "refusal": {
+    "ok": false,
+    "error": {
+      "code": "fixture_failure",
+      "presentation": "Visible failure",
+      "diagnostic": "developer detail",
+      "recoveryPath": "/tmp/recovery-copy",
+      "arguments": ["first argument", "second argument"],
+      "outcomeUnknown": false,
+      "terminal": false
+    },
+    "state": {"observed": true},
+    "targetScope": {"kind": "observation"}
+  },
+  "invalid": {
+    "missing status": {"result": {}},
+    "missing result": {"ok": true},
+    "numeric status": {"ok": 1, "result": {}},
+    "missing error": {"ok": false},
+    "scalar result": {"ok": true, "result": "saved"},
+    "scalar error": {"ok": false, "error": "failed"},
+    "missing error code": {"ok": false, "error": {"presentation": "Visible failure"}},
+    "missing presentation": {"ok": false, "error": {"code": "fixture_failure"}},
+    "wrong error presentation type": {"ok": false, "error": {"code": "fixture_failure", "presentation": 1}},
+    "wrong error argument type": {"ok": false, "error": {"code": "failed", "presentation": "Failed", "arguments": [1]}},
+    "wrong error outcome type": {"ok": false, "error": {"code": "failed", "presentation": "Failed", "outcomeUnknown": 0}},
+    "wrong terminal flag type": {"ok": false, "error": {"code": "failed", "presentation": "Failed", "terminal": 0}},
+    "wrong state type": {"ok": false, "error": {"code": "failed", "presentation": "Failed"}, "state": [1, 2]},
+    "invalid success state": {"ok": true, "result": {}, "state": "bad"},
+    "null state": {"ok": true, "result": {}, "state": null},
+    "invalid diagnostic": {"ok": false, "error": {"code": "failed", "presentation": "Failed", "diagnostic": null}},
+    "invalid recovery path": {"ok": false, "error": {"code": "failed", "presentation": "Failed", "recoveryPath": 1}},
+    "extra error on success": {"ok": true, "result": {}, "error": {"code": "failed", "presentation": "Failed"}},
+    "extra result on failure": {"ok": false, "error": {"code": "failed", "presentation": "Failed"}, "result": {}},
+    "contradictory outcome flag": {"ok": false, "error": {"code": "outcome_unknown", "presentation": "Unknown outcome", "outcomeUnknown": false}}
+  }
+}

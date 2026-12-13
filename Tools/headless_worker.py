@@ -19,6 +19,32 @@ from core.framing import SESSION_ENVIRONMENT, JsonLineFileSession, decode_json  
 from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
+def _valid_receipt(reply: dict) -> bool:
+    """Match BackendClient.Receipt: a protocol failure is not a command refusal."""
+    if type(reply.get("ok")) is not bool or ("state" in reply and not isinstance(reply["state"], dict)):
+        return False
+    if reply["ok"]:
+        return isinstance(reply.get("result"), dict) and "error" not in reply
+
+    detail = reply.get("error")
+    if "result" in reply or not isinstance(detail, dict):
+        return False
+    if not isinstance(detail.get("code"), str) or not isinstance(detail.get("presentation"), str):
+        return False
+    for key in ("diagnostic", "recoveryPath"):
+        if key in detail and not isinstance(detail[key], str):
+            return False
+    for key in ("terminal", "outcomeUnknown"):
+        if key in detail and type(detail[key]) is not bool:
+            return False
+    arguments = detail.get("arguments", [])
+    return (
+        isinstance(arguments, list)
+        and all(isinstance(arg, str) for arg in arguments)
+        and not (detail["code"] == "outcome_unknown" and detail.get("outcomeUnknown") is False)
+    )
+
+
 class WorkerSession:
     """One worker per session. The caller owns its private, disposable home."""
 
@@ -125,11 +151,8 @@ class WorkerSession:
             fields = {**self.identity, "id": request_id}
             if (
                 not isinstance(reply, dict)
-                or type(reply.get("ok")) is not bool
                 or any(type(reply.get(k)) is not type(v) or reply[k] != v for k, v in fields.items())
-                or not isinstance(reply.get("result" if reply["ok"] else "error"), dict)
-                or ("error" if reply["ok"] else "result") in reply
-                or (not reply["ok"] and not isinstance(reply["error"].get("code"), str))
+                or not _valid_receipt(reply)
             ):
                 raise RuntimeError("invalid or mismatched worker receipt")
             # Include only this exchange's phases, even for reused request IDs.
