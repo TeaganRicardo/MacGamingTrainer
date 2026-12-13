@@ -1033,8 +1033,11 @@ function runtime.status()
     end
   end
   local scene = sceneName()
-  local roomName = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom.Name
-    or (type(CurrentRun) == "table" and type(CurrentRun.CurrentRoom) == "table" and CurrentRun.CurrentRoom.Name or nil)
+  -- Select the owner before the name. An unnamed hub still supersedes the
+  -- ended run's chamber while its new map is being populated.
+  local room = type(CurrentDeathAreaRoom) == "table" and CurrentDeathAreaRoom
+    or (type(CurrentRun) == "table" and CurrentRun.CurrentRoom or nil)
+  local roomName = type(room) == "table" and room.Name or nil
   local status = (ready and (scene == "house" or scene == "courtyard" or scene == "run")) and "ready" or "waiting"
   return {
     status = status, scene = scene, roomName = roomName,
