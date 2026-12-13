@@ -11,6 +11,8 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'Backend'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
+from save_conformance import check_bytes  # noqa: E402
 from core.module_manifest import SaveManagementSpec, SaveRootSpec  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
 from games.deadcells.editor import make_settings_editor  # noqa: E402
@@ -46,6 +48,20 @@ def _save(chunks: dict[int, bytes]) -> bytes:
     payload = b"".join(struct.pack("<I", len(chunk)) + chunk for _, chunk in sorted(chunks.items()))
     raw = header + zlib.compress(payload, level=1)
     return raw[:5] + hashlib.sha1(raw).digest() + raw[25:]
+
+
+def scalar_slot(cells):
+    profile = _hxs((("User", [("deathCells", b"\x01")]),), _int(1) + _int(cells))
+    return _save({1: profile, 2: b"opaque checkpoint", 8: b"\x00other", 128: b"future\xff"})
+
+
+def check_scalar_edit(encoded):
+    # Recompression and the signature can change. Every decompressed byte,
+    # including length prefixes and opaque chunks, has a fixture-owned value.
+    expected = scalar_slot(300)
+    check_bytes("stable header", encoded[:5] + encoded[25:59], expected[:5] + expected[25:59])
+    check_bytes("slot chunks", zlib.decompress(encoded[59:]), zlib.decompress(expected[59:]))
+    assert encoded[5:25] == hashlib.sha1(encoded[:5] + bytes(20) + encoded[25:]).digest()
 
 
 def slot(
@@ -121,6 +137,15 @@ def slot(
 
 
 class BinaryEditorTests(unittest.TestCase):
+    def test_scalar_widens_without_rewriting_unknown_data(self):
+        codec = SlotCodec("user_0.dat")
+        raw = scalar_slot(17)
+        baseline = codec.decode(raw)
+        self.assertEqual(codec.encode(baseline.stage({})), raw)
+        self.assertEqual(baseline.entries["progression.deathCells"].value, 17)
+        self.assertFalse(any(key.startswith("checkpoint.") for key in baseline.entries))
+        check_scalar_edit(codec.encode(baseline.stage({"progression.deathCells": 300})))
+
     def test_checkpoint_edit_updates_both_copies_and_preserves_scene_and_other_chunks(self):
         raw = slot(active_scene=True)
         codec = SlotCodec('user_0.dat')

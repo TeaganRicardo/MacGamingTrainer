@@ -17,3 +17,50 @@ Use disposable trees. Run `python3 tests/test_reference_swift_worker.py` to exer
 After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. Both workers leave unresolved copies in place. Neither startup nor switching workers authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
 
 For a large-file sample, compile the transaction journey in the second test with `-O -whole-module-optimization`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json` and run `/usr/bin/time -l SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
+
+## Migration conformance corpus
+
+Run the existing Linux and macOS checks from `AGENTS.md`. The portable tests check
+fixture-owned expectations; the macOS module tests also exercise the native codecs.
+These are generated inputs, not player data. No comparison needs two workers attached
+to a game. A codec passing a case is not a product switch.
+
+- **Core (#1367).** `tests/test_swift_worker_development.py` reuses its clean Reference
+  executable for `reference_save_conformance.py`. Starting with identical JSON in
+  separate homes, Python → Swift → Python and the reverse each stage one top-level
+  Gold edit, repeat Apply, reject an old generation, restore the other worker's
+  checkpoint and reopen. Compare the exact file including the nested Gold, escape,
+  decimal spelling and whitespace. Truncated, duplicate and future input must be
+  refused unchanged. Compare scopes, explicit nulls, editability, warning, typed
+  errors and repeated results. IDs and generations are local: compare their identity
+  within a journey, not their spelling across roots. Diagnostics may describe the
+  parser differently; error code and presentation must agree.
+- **State and recovery.** `tests/test_swift_backend_state.py` covers previous-version
+  preferences, future refusal and desired versus observed state.
+  `tests/test_swift_backend_save.py` and `tests/test_reference_offline_replay.py`
+  cover unresolved transactions and lost receipts. A repeated response in one
+  session does not authorize reissuing a write after restart.
+- **Hades (#1370).** `test_hades_save_document.py` and
+  `test_hades_worker_save_provider.py` compare decoded Lua streams to the independent
+  writer in `fixtures/hades_save.py`. Preserve duplicate and type-distinct keys,
+  allocation counts, binary strings, scalar bits and extra roots. The Python case
+  edits one sibling; the Swift case increments the header counter and appends a root.
+  These are not parity evidence for every semantic editor or a complete adapter.
+- **Hades II (#1371).** Both Save document tests use `hades2_raw_corpus.py` to
+  refuse duplicate string and numeric keys without changing the document, then
+  edit only GameplayTime in two layouts. Preserve all other header and Lua bytes. `test_hades2_public_mutation_patches.py` checks the Python distinction
+  between a clear, an unchanged field and repeated operation receipts. An equivalent
+  complete Swift resident-session projection is not established by the codec tests.
+- **Dead Cells (#1372).** `test_deadcells_binary_editor.py` and
+  `test_deadcells_worker_binary.py` widen a profile scalar across its compact integer
+  boundary and compare every framed chunk, including an unsupported checkpoint and
+  opaque future data. This does not establish live controls or Workshop Export parity.
+
+Unchanged documents must round-trip byte for byte. After edits, LZ4 or zlib may
+choose different matches, so compare the entire decompressed stream instead of
+the compressed representation. Compressed sizes and integrity fields must validate
+against the new bytes. Negative controls remove an unknown JSON field, coalesce
+duplicate Lua keys and omit a real null patch; each must fail the normal comparator.
+Keep the fixture bytes and expected effects independent of product encoders when
+the Python workers retire. Each module still needs its own end-to-end evidence
+for its switch; none of these fixtures proves rendered App or real-game behavior.

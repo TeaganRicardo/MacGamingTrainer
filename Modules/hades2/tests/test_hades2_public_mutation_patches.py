@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 
+from save_conformance import check_reply, require_mismatch
 from core.adapter import AdapterError
 from core.protocol import JsonlRequestRouter
 from games.hades2.adapter import Hades2Adapter
@@ -81,7 +82,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-public-mutations-") as temporary:
     assert host["health"] == 100 and host["connected"] is True
     resource = send("set_resource", {"resource": "MetaCurrency", "amount": 50})["result"]
     assert not {"boons", "rewards", "currentRunTraits"} & resource.keys(), resource.keys()
-    assert resource["spellChargeCost"] is None and resource["capabilities"]["traitMutation"]
+    assert resource["capabilities"]["traitMutation"]
+    cleared = {k: resource[k] for k in ("spellChargeCost", "health") if k in resource}
+    check_reply("clear cost, omit unchanged health", cleared, {"spellChargeCost": None})
+    require_mismatch("null treated as absent", check_reply, {}, cleared)
     assert host["resources"][0]["count"] == 50 and host["boons"] == catalog["boons"]
     vital = send("set_vital", {"vital": "health", "field": "current", "value": 75})["result"]
     assert vital == {"health": 75}, vital
