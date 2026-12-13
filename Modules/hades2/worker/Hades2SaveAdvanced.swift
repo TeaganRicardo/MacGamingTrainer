@@ -86,11 +86,7 @@ struct Hades2SaveAdvanced {
             owner = next
         }
         guard case .table(_, let entries) = owner else { throw Self.invalid }
-        var seen = Set<Key>(), duplicates = Set<Key>()
-        for entry in entries {
-            let key = Key(entry.key)
-            if !seen.insert(key).inserted { duplicates.insert(key) }
-        }
+        let duplicates = Self.duplicateKeys(entries)
         for (i, entry) in entries.enumerated() {
             let key = Key(entry.key)
             include(i, key, entry.value, ambiguous: duplicates.contains(key))
@@ -123,6 +119,15 @@ struct Hades2SaveAdvanced {
             (string("payload"), vector(Array(document.values.dropFirst()))),
             (string("main"), document.values[0]),
         ])
+    }
+
+    static func duplicateKeys(_ entries: [LuaValue.Entry]) -> Set<Key> {
+        var seen = Set<Key>(), duplicates = Set<Key>()
+        for entry in entries {
+            let key = Key(entry.key)
+            if !seen.insert(key).inserted { duplicates.insert(key) }
+        }
+        return duplicates
     }
 
     static func child(_ key: Key, of owner: LuaValue) throws -> LuaValue? {

@@ -102,6 +102,8 @@ let hecate = gift("Hecate", "GiftPoints", 0)
 let detailDoc = request("detail-open", "save_editor_open", [:], ["source": key(14), "target": key(3)])
 let files = [14, 3].map { root.appendingPathComponent("saves/Profile\($0).sav") }
 let originalBytes = try files.map { try Data(contentsOf: $0) }
+request("reward-physical", "save_editor_query", detailDoc,
+    ["domain": "resources", "language": "en", "search": "gains"])
 let quantity = #"advanced:["GameState","GiftRecord","Odysseus","GiftPoints"]:0"#
 let total = #"advanced:["GameState","GiftResourceRecord","GiftPoints"]:0"#
 let absent = #"advanced:["GameState","GiftResourceRecord","FutureGift"]:new"#
@@ -309,7 +311,15 @@ request("no-grant", "save_editor_stage", quests,
     ["entryId": claim["entryId"]!, "operation": "set", "value": false, "language": "en"])
 request("direct-conflict", "save_editor_stage", quests, claim, failure: true)
 request("direct-reset", "save_editor_stage", quests, status("QuestHelpDora", "Unlocked"))
+let gains: Object = ["domain": "resources", "language": "en", "search": "gains"]
+let gainPage = request("reward-gains", "save_editor_query", quests, gains)
 request("reward-stage", "save_editor_stage", quests, claim)
+request("reward-gains-pending", "save_editor_query", quests, gains)
+for (i, row) in (gainPage["items"] as! [Object]).enumerated() {
+    request("reward-detail-\(i)", "save_editor_detail", quests, ["entryId": row["id"]!, "language": "en"])
+    request("reward-record-denied-\(i)", "save_editor_stage", quests,
+        ["entryId": row["id"]!, "operation": "set", "value": 777], failure: true)
+}
 request("status-conflict", "save_editor_stage", quests, direct, failure: true)
 request("marker-conflict", "save_editor_stage", quests,
     ["entryId": "questObservation:QuestsCompleted:QuestHelpDora", "operation": "set", "value": true], failure: true)
@@ -348,6 +358,7 @@ for variant in ["drift", "missing", "incomplete"] {
     if variant == "drift" {
         try Data("-- changed".utf8).write(to: owner)
         request("reward-denied", "save_editor_query", quests, page)
+        request("reward-gains-drift", "save_editor_query", quests, gains)
     } else {
         try Data(contentsOf: root.appendingPathComponent(variant + ".json")).write(to: declaration)
     }
@@ -391,6 +402,14 @@ request("viewed", "save_editor_stage", quests,
 let granted = request("reward-apply", "save_editor_apply", quests,
     ["draftEntryIds": ["questClaim:QuestHelpDora", "questClaim:Unknown", "resource:GiftPoints"]])
 request("claimed", "save_editor_query", granted, page)
+request("reward-gains-applied", "save_editor_query", granted, gains)
+for (i, query) in ([
+    ["language": "en", "search": "reward"], ["language": "zh-CN", "search": "Lifetime Nectar"],
+    ["language": "en", "search": "奖励", "offset": 1, "limit": 1], ["language": "en", "search": ""],
+] as [Object]).enumerated() {
+    request("reward-entities-\(i)", "save_editor_query", granted,
+        query.merging(["domain": "entities", "scope": "resources"]) { _, new in new })
+}
 request("progress-applied", "save_editor_query", granted,
     ["domain": "progression", "language": "zh-CN", "offset": 1, "limit": 5])
 request("claimed-again", "save_editor_stage", granted, claim)
@@ -596,8 +615,24 @@ def check_detail(actual, editor, generation):
     assert actual == row, actual["entryId"]
 
 
+def check_reward_records(actual, editor, **params):
+    expected = editor.query(**params)
+    rows = expected.get("items", []) + [row for e in expected.get("entities", []) for row in e["items"]]
+    assert any(row["domain"] == "advanced" for row in rows)
+    for row in rows:
+        if row["domain"] == "advanced" and row["editable"]:
+            row.update(editable=False, mutationKinds=[], readOnlyReason=(
+                "原生存档编辑器暂时只支持查看这条记录。" if params["language"] == "zh-CN"
+                else "Native Save Editor can currently only display this record."))
+    for key in expected.keys() - {"profile", "relativePath"}:
+        assert actual[key] == expected[key], (key, params)
+
+
 def check_gift_details(answers, editor):
     generation = answers["detail-open"]["baselineGeneration"]
+    check_reward_records(answers["reward-physical"], editor, domain="resources", language="en", search="gains")
+    physical = answers["reward-physical"]["items"]
+    assert len(physical) == 5 and [r["pathAmbiguous"] for r in physical] == [False, False, True, True, False]
     for phase in ("before", "draft", "repeat", "restored"):
         if phase == "draft":
             editor.stage("gift:Odysseus:GiftPoints", "set", 12)
@@ -749,7 +784,14 @@ def check_rewards(root, answers, workspace):
     assert [e["id"] for e in direct["actions"][0]["effects"]] == ["linked:quest:QuestHelpDora"]
     assert answers["direct-reset"]["actions"] == []
     workspace.cancel()
+    gains = dict(domain="resources", language="en", search="gains")
+    check_reward_records(answers["reward-gains"], workspace, **gains)
+    assert answers["reward-gains"] == answers["reward-gains-pending"] == answers["reward-gains-drift"]
     first = workspace.stage(identity, "set", True, language="en")
+    for i, value in enumerate((103, 7)):
+        detail = answers[f"reward-detail-{i}"]
+        check_detail(detail, workspace, baseline)
+        assert detail["typedValue"]["value"] == value
     assert answers["reward-stage"] == answers["reward-nested"] == answers["reward-retry"] == dict(first, baselineGeneration=baseline)
     for name in ("reward-stale", "reward-stale-apply", "reward-direct", "status-conflict",
                  "direct-conflict", "marker-conflict", "shared-table", "invalid-marker"):
@@ -794,6 +836,13 @@ def check_rewards(root, answers, workspace):
     workspace.apply()
     page = workspace.query(domain="progression", language="zh-CN", offset=1, limit=5)
     compare_page("progress-applied", "reward-apply", page)
+    check_reward_records(answers["reward-gains-applied"], workspace, **gains)
+    assert [r["value"] for r in answers["reward-gains-applied"]["items"]] == [108, 12]
+    for i, params in enumerate([
+        dict(language="en", search="reward"), dict(language="zh-CN", search="Lifetime Nectar"),
+        dict(language="en", search="奖励", offset=1, limit=1), dict(language="en", search=""),
+    ]):
+        check_reward_records(answers[f"reward-entities-{i}"], workspace, domain="entities", scope="resources", **params)
     expected = Hades2SaveDocument.load(root / "saves/Profile10.sav")
     assert actual.header == expected.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(expected.lua_values)
@@ -938,6 +987,8 @@ def exercise(root):
     investigation = reward_sources(root, game)
     quests = Hades2SaveDocument.from_bytes(document(10, "quests"))
     quests.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
+    quests.lua_state["GameState"]["LifetimeResourcesGained"] = table({"GiftPoints": 100})
+    quests.lua_state["CurrentRun"]["ResourcesGained"] = table({"GiftPoints": 4})
     quests.lua_state["GameState"]["ObjectivesCompleted"] = table({"UseSurfaceDoor": 0, "FutureObjective": "A"})
     (saves / "Profile10.sav").write_bytes(quests.to_bytes())
     for number in range(1, 4):
@@ -952,6 +1003,8 @@ def exercise(root):
     gifts.lua_state["GameState"]["GiftRecord"] = table(people)
     gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
     (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
+    gifts.lua_state["GameState"]["LifetimeResourcesGained"] = LuaTable(0, 6, [
+        (True, 1), ("Café", 2), ("Cafe\u0301", 3), ("Duplicate", 4), ("Duplicate", 5), ("Binary\udcff", 6)])
     (saves / "Profile14.sav").write_bytes(gifts.to_bytes())
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
     # A direct status can share this malformed root with a gift if its

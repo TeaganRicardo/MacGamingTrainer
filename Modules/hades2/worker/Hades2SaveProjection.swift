@@ -98,11 +98,14 @@ extension Hades2SaveCodec {
                 return row
             }
         }
+        if domain == "resources" || domain == "entities" && scope == "resources" {
+            items.removeAll { $0["domain"] as? String != "resources" }
+        }
+        if domain == "resources" || domain == "entities" && ["resources", "all"].contains(scope) {
+            items += Hades2SaveReward.records(document, text: text, zh: zh)
+        }
         if domain == "entities" {
-            if scope == "records" || scope == "resources" {
-                let selected = scope == "records" ? "playerStats" : "resources"
-                items.removeAll { $0["domain"] as? String != selected }
-            }
+            if scope == "records" { items.removeAll { $0["domain"] as? String != "playerStats" } }
             if scope == "all" || scope == "records" {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
@@ -126,7 +129,7 @@ extension Hades2SaveCodec {
             items = try discover(items + flags + relationships + equipment, state: state, search: needle, filter: filter, zh: zh)
         } else {
             items.removeAll { row in
-                (!["progression", "quests", "arcana", "dialogue"].contains(domain) && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
+                (!["progression", "quests", "arcana", "dialogue", "resources"].contains(domain) && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
                     (row[$0] as! String).lowercased().range(of: needle, options: .literal) != nil
                 })
             }
@@ -164,6 +167,9 @@ extension Hades2SaveCodec {
                     // Only stored quests enter an unfiltered page; the action's
                     // false value means the reward is still available.
                     if row["domain"] as? String == "questRewards" { return row["editable"] as? Bool == true }
+                    if row["domain"] as? String == "advanced" {
+                        return row["pathAmbiguous"] as? Bool == false && meaningful(row["value"])
+                    }
                     if ["weapons", "relationships"].contains(row["domain"] as! String) { return meaningful(row["value"]) }
                     let visible = row["editable"] as? Bool == true || row["domain"] as? String == "progression"
                     return visible && ((row["value"] as? NSNumber)?.doubleValue ?? 0) != 0
