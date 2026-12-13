@@ -77,8 +77,16 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   drafts.allSatisfy({ !$0.isEmpty }) else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
-            let rows = try codec.stagedRows(document, entryIDs: drafts, generation: baseline, language: language)
+            let ordinary = drafts.filter { !$0.hasPrefix("questClaim:") }
+            let rows = try codec.stagedRows(document, entryIDs: ordinary, generation: baseline, language: language)
             var editable = Set(rows.filter { $0["editable"] as! Bool }.map { Data(($0["id"] as! String).utf8) })
+            // Unresolvable, unsubmitted local drafts only lose continuity.
+            // Pending claims are independently validated by Core's Apply.
+            for id in drafts where id.hasPrefix("questClaim:") {
+                if let claim = try? Hades2SaveReward(id, file: document.file, source: codec.rewardSources()) {
+                    editable.insert(Data(claim.id.utf8))
+                }
+            }
             let continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
             var result = try dispatch(command, params: input)
             result["continuousDraftEntryIds"] = continuous
@@ -93,16 +101,28 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                                                        input: input["value"])
             input["operation"] = "set"
         }
+        if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("questClaim:") {
+            guard input["operation"] as? String == "set", let grant = saveBool(input["value"]) else {
+                throw Hades2SaveSources.invalid("Reward intent requires a boolean.")
+            }
+            let field = try Hades2SaveReward(id, file: document.file, source: codec.rewardSources())
+            input["value"] = Hades2SaveReward.Stage(grant: grant, evidence: field.policy)
+        }
         let review = try dispatch(command, params: input)
         let pending = review["actions"] as! [SaveObject]
-        let ids = pending.map { $0["id"] as! String }.filter { !$0.hasPrefix("gift:") }
+        let ids = pending.map { $0["id"] as! String }.filter { !$0.hasPrefix("gift:") && !$0.hasPrefix("questClaim:") }
         let fields = try codec.stagedRows(document, entryIDs: ids, generation: baseline, language: language)
         var changes = [SaveObject]()
         var gifts = [Hades2SaveGift.Change]()
+        var claims = [Hades2SaveReward]()
         var actions = try pending.map { action -> SaveObject in
             let id = action["id"] as! String
             let row: SaveObject
-            if id.hasPrefix("gift:") {
+            if id.hasPrefix("questClaim:") {
+                let field = try Hades2SaveReward(id, file: document.file, source: codec.rewardSources())
+                claims.append(field)
+                row = field.row(codec.text, language)
+            } else if id.hasPrefix("gift:") {
                 let gift = try Hades2SaveGift(id, in: document.file)
                 gifts.append(.init(field: gift, amount: action["value"] as! Int))
                 row = gift.row(codec.text, language: language)
@@ -133,6 +153,12 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["hostName"] = NSNull()
             change["effects"] = [SaveObject]()
             return change
+        }
+        var copy = document.file
+        for receipt in try Hades2SaveReward.project(claims, in: &copy) {
+            changes.append(receipt.effect)
+            let index = actions.firstIndex { $0["id"] as? String == receipt.claim.id }!
+            actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [receipt.localized(codec.text, language)]
         }
         let totals = try Hades2SaveGift.totals(gifts)
         for total in totals.sorted(by: { $0.owner.resource.utf8.lexicographicallyPrecedes($1.owner.resource.utf8) }) {

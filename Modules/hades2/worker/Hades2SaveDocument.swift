@@ -140,7 +140,7 @@ enum LuaValue {
                 if let scalar {
                     switch (entries[i].value, scalar) {
                     case (.number, .number), (.boolean, .boolean), (.string, .string): break
-                    case (.null, .number) where createParent: break
+                    case (.null, _) where createParent: break
                     default: throw Lookup.unsupported
                     }
                     entries[i].value = scalar
@@ -153,7 +153,7 @@ enum LuaValue {
             }
         } else {
             var child = i.map { entries[$0].value } ?? .null
-            if case .null = child, createParent, path.count == 2 {
+            if case .null = child, createParent, path.count == 2 || key as? String == "CurrentRun" {
                 child = .table(array: 0, entries: [])
             }
             try child.setScalar(scalar, path: path.dropFirst(), createParent: createParent)
@@ -214,6 +214,16 @@ struct Hades2SaveDocument {
             else { balances[id] = .failure(.unsupported) }
         }
         return balances
+    }
+
+    func claimField(_ path: [String]) throws -> LuaValue? {
+        var current: LuaValue? = values[0]
+        for step in path { current = try current?.child(step) }
+        return current
+    }
+
+    mutating func writeClaim(_ path: [String], _ value: LuaValue) throws {
+        try setScalar(value, path: path, createParent: true)
     }
 
     mutating func setNumber(_ number: Double, path: [String], createParent: Bool = false) throws {

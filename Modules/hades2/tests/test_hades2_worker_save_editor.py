@@ -1,5 +1,6 @@
 """Python snapshots → Swift Host/worker editor → Python reopen, with a synthetic hot install fault."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
 from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
+from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2.save_workspace import Hades2SaveWorkspace
@@ -228,6 +230,38 @@ let saved = request("records-reopen", "save_editor_open", [:], ["source": key(9)
 request("records-repeat", "save_editor_stage", saved, edits[0])
 request("records-clean", "save_editor_review", saved)
 request("closed-query", "save_editor_query", records, pages[0], failure: true)
+let quests = request("quests", "save_editor_open", [:], ["source": key(10), "target": key(10)])
+let claim: Object = ["entryId": "questClaim:QuestHelpDora", "operation": "set", "value": true, "language": "en"]
+let page: Object = ["domain": "quests", "language": "en", "search": "QuestHelpDora"]
+request("reward", "save_editor_query", quests, page)
+request("reward-search", "save_editor_query", quests, ["domain": "entities", "scope": "story", "search": "QuestUnlockMoros"])
+request("reward-bad", "save_editor_stage", quests, ["entryId": claim["entryId"]!, "operation": "set", "value": 1], failure: true)
+request("reward-stage", "save_editor_stage", quests, claim)
+request("reward-direct", "save_editor_stage", quests,
+    ["entryId": "resource:GiftPoints", "operation": "set", "value": 18], failure: true)
+let content = root.appendingPathComponent("fixture-content")
+let source = content.appendingPathComponent("Scripts/QuestData.lua")
+let original = try String(contentsOf: source, encoding: .utf8)
+try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(to: source, atomically: true, encoding: .utf8)
+request("reward-stale", "save_editor_review", quests, failure: true)
+request("reward-stale-apply", "save_editor_apply", quests, failure: true)
+try original.write(to: source, atomically: true, encoding: .utf8)
+let owner = content.appendingPathComponent("Scripts/ResourceLogic.lua")
+let bytes = try Data(contentsOf: owner)
+try Data("-- changed".utf8).write(to: owner)
+request("reward-owner", "save_editor_apply", quests, failure: true)
+request("reward-denied", "save_editor_query", quests, page)
+try bytes.write(to: owner)
+try (original + "\n-- source comment").write(to: source, atomically: true, encoding: .utf8)
+try Data("Id=\"Other\" DisplayName=\"Updated\"".utf8).write(to: content.appendingPathComponent("Game/Text/en/Other.sjson"))
+request("reward-retry", "save_editor_review", quests, ["language": "en"])
+request("reward-batch", "save_editor_stage", quests,
+    ["entryId": "questClaim:QuestUnlockMoros", "operation": "set", "value": true])
+let granted = request("reward-apply", "save_editor_apply", quests,
+    ["draftEntryIds": ["questClaim:QuestHelpDora", "questClaim:Unknown", "resource:GiftPoints"]])
+request("claimed", "save_editor_query", granted, page)
+request("claimed-again", "save_editor_stage", granted, claim)
+try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("granted.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -303,6 +337,63 @@ def check_records(answers, editor, root):
     assert answers["records-clean"]["count"] == 0
 
 
+def reward_sources(root, game):
+    content = game / "Contents/Resources/Content"
+    (root / "fixture-content").symlink_to(content)
+    scripts = content / "Scripts"
+    scripts.mkdir()
+    files = {
+        "StoryResetData.lua": "StoryResetData = { TextLines = {} }",
+        "QuestData.lua": """QuestData = {
+          BaseGrant = { RewardResourceName = "GiftPoints", RewardResourceAmount = 3 },
+          QuestHelpDora = { InheritFrom = { "BaseGrant" } },
+        }
+        OverwriteTableKeys(QuestData, {
+          QuestUnlockMoros = { InheritFrom = { "BaseGrant" }, RewardResourceAmount = 5 },
+        })""",
+        "ResourceData.lua": """ResourceData = {
+          GiftPoints = { OnAddedFunctionName = "OnGiftPointsAdded" },
+        }""",
+        "ResourceLogic.lua": "-- synthetic resource owner",
+        "QuestLogLogic.lua": "-- synthetic claim owner",
+    }
+    for name, data in files.items():
+        (scripts / name).write_text(data)
+    hashes = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in files.items()}
+    reset = hashes.pop("StoryResetData.lua")
+    del hashes["QuestData.lua"]
+    (root / "hades2.installed_source_hashes.json").write_text(json.dumps({"owners": {
+        "storyReset": {"files": {"StoryResetData.lua": reset}}, "questRewardOwners": {"files": hashes},
+    }}))
+    investigation = NativeDialogueInvestigation(game, expected_hash=reset)
+    investigation.reward_owner_hashes = hashes
+    return investigation
+
+
+def check_rewards(root, answers, workspace):
+    identity = "questClaim:QuestHelpDora"
+    rows = workspace.query(domain="quests", language="en", search="QuestHelpDora")["items"]
+    assert answers["reward"]["items"] == [r for r in rows if r["id"] == identity]
+    assert answers["reward-search"]["entities"][0]["items"][0]["rewardAmount"] == 5
+    baseline = answers["quests"]["baselineGeneration"]
+    first = workspace.stage(identity, "set", True, language="en")
+    assert answers["reward-stage"] == answers["reward-retry"] == dict(first, baselineGeneration=baseline)
+    for name in ("reward-stale", "reward-stale-apply", "reward-direct"):
+        assert answers[name]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    assert answers["reward-owner"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
+    assert not answers["reward-denied"]["items"][0]["editable"]
+    batch = workspace.stage("questClaim:QuestUnlockMoros", "set", True, language="zh-CN")
+    assert answers["reward-batch"] == dict(batch, baselineGeneration=baseline)
+    assert answers["reward-apply"]["verified"] and not answers["claimed-again"]["actions"]
+    assert answers["reward-apply"]["continuousDraftEntryIds"] == [identity, "resource:GiftPoints"]
+    assert not answers["claimed"]["items"][0]["editable"]
+    actual = Hades2SaveDocument.load(root / "granted.sav")
+    workspace.apply()
+    expected = Hades2SaveDocument.load(root / "saves/Profile10.sav")
+    assert actual.header == expected.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(expected.lua_values)
+
+
 def exercise(root):
     saves = root / "saves"
     saves.mkdir()
@@ -328,6 +419,8 @@ def exercise(root):
         (location / "HelpText.sjson").write_text(
             f'{{ Id = "GiftPoints" DisplayName = "{point}" }}\n'
             f'{{ Id = "MetaCurrency" DisplayName = "{name}" }}\n{{ Id = "KnownBoon" DisplayName = "{boon}" }}')
+    investigation = reward_sources(root, game)
+    (saves / "Profile10.sav").write_bytes(document(10, "quests"))
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
     # The edited people sort after a full 200-row page. GiftPoints has a
@@ -385,6 +478,9 @@ def exercise(root):
     resources = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
     records_source = {"rootId": "main", "relativePath": "Profile9.sav"}
     history = Hades2SaveWorkspace.open(service, source=records_source, game_path=game)
+    quest_key = {"rootId": "main", "relativePath": "Profile10.sav"}
+    quests = Hades2SaveWorkspace.open(service, source=quest_key, target=quest_key, game_path=game)
+    quests._investigation = investigation
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
     watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],
@@ -474,6 +570,7 @@ def exercise(root):
     assert answers["restore"]["operation"]["restored"] and answers["restore"]["operation"]["hot"]
     assert {file.name: file.read_bytes() for file in saves.iterdir()} == initial
     assert all(row["valid"] for row in service.list_state()["snapshots"])
+    check_rewards(root, answers, quests)
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
 
 
