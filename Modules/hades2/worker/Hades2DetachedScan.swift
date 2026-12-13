@@ -64,7 +64,7 @@ struct Hades2DetachedScan {
     private static func inspect(_ install: SteamBundleInstall) throws -> (Any?, String?, String) {
         let info = install.bundle.appendingPathComponent("Contents/Info.plist")
         guard [info, install.executable].allSatisfy({
-            (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            (try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         }) else {
             let name = WorkerConfiguration.displayName
             throw WorkerFailure("not_installed", "hades2.error.gameNotInstalled",

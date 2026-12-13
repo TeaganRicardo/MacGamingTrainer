@@ -108,6 +108,27 @@ def check_scan(sandbox, run):
         assert replies[4]["result"]["pid"] == 4242 and replies[5]["state"]["status"] == "disconnected"
         assert replies[0] == replies[6] and replies[8]["state"]["status"] == "incompatible"
         assert replies[9]["result"]["status"] == "incompatible" and replies[10]["result"]["status"] == "not_running"
+        # Python inspects the expected bundle paths even when discovery falls
+        # back to the conventional installation. Resolve only the leaf's kind.
+        executable = primary / "Contents/MacOS/Hades II"
+        for leaf in (plist, executable):
+            copy = leaf.with_name(leaf.name + ".copy")
+            leaf.rename(copy)
+            leaf.symlink_to(copy.name)
+            linked, changed, ambiguous = compare([], selected, selected + [(1212, primary)])
+            assert linked["result"]["warnings"] == [] and changed["result"]["pid"] == 4242
+            assert ambiguous["error"]["presentation"] == "hades2.error.multipleProcesses"
+            if leaf == executable:
+                shutil.copyfile(root / "x86_64", copy)
+                assert compare([])[0]["error"]["presentation"] == "hades2.error.uuidLookupFailed"
+                shutil.copyfile(root / "fat", copy)
+            leaf.unlink()
+            for destination in ("missing", "."):
+                leaf.symlink_to(destination)
+                assert compare([])[0]["error"]["code"] == "not_installed"
+                leaf.unlink()
+            copy.rename(leaf)
+
         pending = dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[
             dict(id="known", method="set_resource", requestId="later", outcome="confirmed", receipt={"applied": True}),
         ])
