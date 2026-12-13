@@ -145,13 +145,16 @@ struct HadesLuaBrowser {
         }
         if Self.heroField(keys.map(\.display), tokens: tokens), case .number = item {
             replacement = .number(bits: try HadesLuaValue.typedNumber(value).bitPattern)
-        } else if try relationship(item, path: path, keys: keys, full: false)?["editable"] as? Bool == true {
+        } else if try ordinaryRow(item, path: path, keys: keys, full: false)?["editable"] as? Bool == true {
             replacement = try HadesLuaValue.typedScalar(value)
         } else {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                               "Select a supported physical scalar.")
         }
         var draft = document
+        if case .boolean(let enabled) = replacement, let projected = projectedHardMode(id, enabled) {
+            draft.header.hardMode = projected
+        }
         draft.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
         return draft
     }
@@ -185,7 +188,7 @@ struct HadesLuaBrowser {
 
     func detail(_ id: String, full: Bool = true) throws -> [String: Any] {
         let (item, path, keys, tokens) = try resolve(id)
-        if Self.isGlobalValue(tokens), let fields = try relationship(item, path: path, keys: keys, full: full) { return fields }
+        if Self.isGlobalValue(tokens), let fields = try ordinaryRow(item, path: path, keys: keys, full: full) { return fields }
         let group = path.dropLast().last ?? "root:" + path[0].dropFirst(prefix.count)
         return row(item, id: path.last!, keys: keys.map(\.display), groupID: group, tokens: tokens, full: full)
     }
