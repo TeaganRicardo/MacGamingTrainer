@@ -51,7 +51,22 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
             input["draftEntryIds"] = drafts.filter { !$0.hasPrefix("p:") }
         }
-        return try HadesSaveResources.hostReply(dispatch(command, params: input))
+        do {
+            return try HadesSaveResources.hostReply(dispatch(command, params: input))
+        } catch let failure as WorkerFailure where failure.code == "invalid_request"
+                  && failure.presentation == "host.backend.error.invalidRequest" {
+            // A valid picker request can outlive a slot. Core still owns
+            // membership, snapshot verification and workspace admission.
+            let retarget = command == "save_editor_target" && input["target"] != nil && input["snapshotId"] == nil
+            guard command == "save_editor_open" || retarget,
+                  let language = (input["language"] ?? "en") as? String, ["en", "zh-CN"].contains(language)
+            else { throw failure }
+            if command == "save_editor_open", let source = input["source"],
+               Set((source as? SaveObject ?? [:]).keys) != ["rootId", "relativePath"] {
+                throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.selectSource", diagnostic: failure.diagnostic)
+            }
+            throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.operationFailed", diagnostic: failure.diagnostic)
+        }
     }
 
     /// Only sources come from a backup. Targets always name live physical service.
