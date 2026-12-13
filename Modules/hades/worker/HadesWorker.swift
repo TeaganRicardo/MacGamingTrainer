@@ -48,7 +48,8 @@ final class HadesWorker: WorkerAdapter {
         }
         switch action {
         case .catalog: return WorkerReply(try catalog.reply(params))
-        case .reloadPreferences, .status:
+        case .reloadPreferences, .status, .disconnect:
+            // This worker owns no live session. Disconnect refreshes presence without asserting a speed reset.
             if action == .reloadPreferences { reload() }
             last = try presence.observe()
             return last.reply(preferences: preferences, recovery: describeRecovery())
