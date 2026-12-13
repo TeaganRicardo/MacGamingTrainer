@@ -4,28 +4,28 @@ extension WorkerSave where Codec == HadesSaveResources {
     func hades(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         if command == "save_editor_detail", let id = params["entryId"] as? String, id.hasPrefix("p:") {
-            return try dispatch(command, params: params) { _, document, generation, _ in
-                let browser = HadesLuaBrowser(document: document.file, generation: generation,
+            return try dispatch(command, params: params) { codec, document, generation, _ in
+                let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                               language: params["language"] as? String ?? "en")
                 return ["row": try browser.detail(id)]
             }
         }
-        if command == "save_editor_query", let domain = params["domain"] as? String,
-           ["relationships", "narrative", "statistics", "history"].contains(domain) {
-            return try dispatch(command, params: params) { _, document, generation, _ in
-                try HadesLuaBrowser(document: document.file, generation: generation,
+        if command == "save_editor_query", let domain = (params["domain"] ?? "resources") as? String,
+           ["resources", "relationships", "narrative", "statistics", "history"].contains(domain) {
+            return try dispatch(command, params: params) { codec, document, generation, _ in
+                try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                     language: params["language"] as? String ?? "en").ownerPage(params, domain: domain)
             }
         }
         if command == "save_editor_query", params["domain"] as? String == "advanced" {
-            return try dispatch(command, params: params) { _, document, generation, _ in
+            return try dispatch(command, params: params) { codec, document, generation, _ in
                 guard let parent = params["parentId"] as? String, (params["query"] ?? "") as? String == "",
                       let offset = BackendFiles.integer(params["offset"] ?? 0),
                       let limit = BackendFiles.integer(params["limit"] ?? 100) else {
                     throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery",
                                       "Select a physical table for direct browsing.")
                 }
-                let browser = HadesLuaBrowser(document: document.file, generation: generation,
+                let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                               language: params["language"] as? String ?? "en")
                 var page = try browser.children(parent, offset: offset, limit: limit)
                 page["workspaceId"] = params["workspaceId"]
@@ -34,7 +34,6 @@ extension WorkerSave where Codec == HadesSaveResources {
         }
         var input = params
         if command == "save_editor_query" {
-            if input["domain"] == nil { input["domain"] = "resources" }
             if input["limit"] == nil { input["limit"] = 100 }
             if input["domain"] as? String == "equipment", let text = input["query"] as? String, !text.isEmpty {
                 guard text.unicodeScalars.count <= 256,
@@ -112,12 +111,18 @@ extension WorkerSave where Codec == HadesSaveResources {
             } else { reply = candidate }
         } catch let error as WorkerFailure where command == "save_editor_stage" &&
                 error.presentation == "hades.saveEditor.error.overlappingActions" {
-            // An unlock may already have moved the draft selector. Re-selecting
-            // the original, fully recorded choice withdraws only the explicit
-            // intent; it must not suppress the new rank’s implicit selection.
-            guard let id = input["entryId"] as? String, id.hasPrefix("aspectSelection:") else { throw error }
-            let baseline = try dispatch("save_editor_query", params: input) { _, document, _, _ in
-                ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
+            // Changing one entry back to its baseline withdraws only its own
+            // intent, even when a second entry has already moved that value.
+            guard let id = input["entryId"] as? String else { throw error }
+            let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
+                if id.hasPrefix("aspectSelection:") {
+                    return ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
+                }
+                guard id.hasPrefix("resource:") || id.hasPrefix("p:"),
+                      case .number(let bits) = try HadesLuaValue.typedScalar(input["value"]) else { throw error }
+                let rows = try codec.stagedRows(document, entryIDs: [id], generation: generation, language: "en")
+                let original = rows.first { $0["id"] as? String == id }!["value"]
+                return ["unchanged": try HadesLuaValue.typedNumber(original).bitPattern == bits]
             }
             guard saveBool(baseline["unchanged"]) == true else { throw error }
             reply = try dispatch("save_editor_unstage", params: input)
@@ -134,7 +139,7 @@ extension WorkerSave where Codec == HadesSaveResources {
         let projected = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
             var paired = mirror ? try HadesSaveMirror.project(review, baseline: document.file, language: language) : review
             if physical {
-                let browser = HadesLuaBrowser(document: document.file, generation: generation, language: language)
+                let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: language)
                 var actions = paired["actions"] as! [SaveObject]
                 for (index, action) in actions.enumerated() {
                     guard let id = action["id"] as? String, id.hasPrefix("p:") else { continue }

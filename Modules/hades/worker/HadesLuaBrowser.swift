@@ -77,6 +77,7 @@ extension HadesLuaValue {
 /// A read of one Core workspace baseline. A path indexes physical occurrences:
 /// root, then 2*i for an entry key or 2*i+1 for its value. Never index by name.
 struct HadesLuaBrowser {
+    let codec: HadesSaveResources
     let document: HadesSaveDocument
     let generation: String
     let language: String
@@ -136,7 +137,7 @@ struct HadesLuaBrowser {
         tokens.first == 0 && tokens.dropFirst().allSatisfy { !$0.isMultiple(of: 2) }
     }
 
-    func replacingScalar(_ id: String, with value: Any?) throws -> HadesSaveDocument {
+    func replaceScalar(_ id: String, with value: Any?, in draft: inout HadesSaveResources.Document) throws {
         let (item, path, keys, tokens) = try resolve(id)
         let replacement: HadesLuaValue
         guard path.last == id, Self.isGlobalValue(tokens) else {
@@ -151,10 +152,12 @@ struct HadesLuaBrowser {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                               "Select a supported physical scalar.")
         }
-        var draft = document
-        _ = projectHeader(id, keys: keys, replacement: replacement, into: &draft.header)
-        draft.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
-        return draft
+        if keys.count == 3, keys[0].display == "GameState", keys[1].display == "Resources",
+           case .string(let key) = keys[2] {
+            guard try draft.claimBalance(key, physical: true, value: replacement) else { return }
+        }
+        _ = projectHeader(id, keys: keys, replacement: replacement, into: &draft.file.header)
+        draft.file.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
     }
 
     private func row(_ item: HadesLuaValue, id: String, keys: [String], groupID: String,

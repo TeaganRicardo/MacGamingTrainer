@@ -50,7 +50,7 @@ extension HadesLuaValue {
     }
 }
 
-/// Semantic catalog edits and generation-scoped Hero numbers.
+/// Semantic catalog edits and generation-scoped physical values.
 struct HadesSaveResources: SaveEditorCodec {
     let catalog: HadesCatalog
     private static let owner: [HadesCatalogKey] = ["GameState", "Resources"]
@@ -61,6 +61,26 @@ struct HadesSaveResources: SaveEditorCodec {
         var file: HadesSaveDocument
         var selection: HadesSaveAspects.Selection?
         var explicit = false
+
+        // One inventory value can appear as both a semantic balance and a physical
+        // occurrence. Keep both review intents, but write the underlying slot once.
+        private var balances = [Data: (physical: Bool, bits: UInt64?)]()
+
+        init(file: HadesSaveDocument) { self.file = file }
+
+        mutating func claimBalance(_ key: Data, physical: Bool, value: HadesLuaValue) throws -> Bool {
+            var bits: UInt64?
+            if case .number(let number) = value { bits = number }
+            if let previous = balances[key], previous.physical != physical {
+                guard previous.bits == bits else {
+                    throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.overlappingActions",
+                                      "Two edits target the same resource balance.")
+                }
+                return false
+            }
+            balances[key] = (physical, bits)
+            return true
+        }
     }
     private static let maximum = 9_007_199_254_740_991
 
@@ -90,16 +110,17 @@ struct HadesSaveResources: SaveEditorCodec {
             + HadesSaveAspects(file: document.file, catalog: catalog).rows(language)
     }
 
-    private func balances(_ document: HadesSaveDocument, language: String) throws -> [SaveObject] {
+    func balances(_ document: HadesSaveDocument, language: String, staging: Bool = false) throws -> [SaveObject] {
         var owner = document.values[0]
         for key in Self.owner {
             guard let child = owner.child(key, missing: .table(arrayCount: 0, entries: [])) else { return [] }
             owner = child
         }
         return try catalog.resources.compactMap { item in
-            guard let key = item["id"] as? String, let names = item["names"] as? [String: String],
+            guard let key = item["id"] as? String, let names = catalog.resourceNames[Data(key.utf8)],
                   let name = names[language], let english = names["en"] else { throw CocoaError(.fileReadCorruptFile) }
-            guard case .number(let bits) = owner.child(.text(Data(key.utf8)), missing: .number(bits: 0)) else { return nil }
+            let slot = HadesCatalogKey.text(Data(key.utf8))
+            guard case .number(let bits) = owner.child(slot, missing: .number(bits: 0)) else { return nil }
             let amount = Double(bitPattern: bits)
             guard amount.isFinite, amount >= 0, amount.rounded() == amount else { return nil }
             let id = "resource:" + key
@@ -108,6 +129,10 @@ struct HadesSaveResources: SaveEditorCodec {
                                       "ownerId": id, "groupId": id, "valueType": "number", "displayValue": value.display,
                                       "value": value.typed, "editable": true,
                                       "constraints": ["min": 0, "max": Self.maximum, "integer": true] as SaveObject]
+            if staging {
+                result["reviewUsesInput"] = true
+                result["beforePresent"] = owner.child(slot, missing: .none)?.kind == "number"
+            }
             result.merge(Self.metadata(name, language)) { _, field in field }
             return result
         }
@@ -116,8 +141,11 @@ struct HadesSaveResources: SaveEditorCodec {
     func stagedRows(_ source: Document, entryIDs: [String], generation: String,
                     language: String) throws -> [SaveObject] {
         let document = source.file
-        let browser = HadesLuaBrowser(document: document, generation: generation, language: language)
-        var result = try entryIDs.contains { $0.hasPrefix("resource:") } ? balances(document, language: language) : []
+        let browser = HadesLuaBrowser(codec: self, document: document, generation: generation, language: language)
+        var result = [SaveObject]()
+        if entryIDs.contains(where: { $0.hasPrefix("resource:") }) {
+            result = try balances(document, language: language, staging: true)
+        }
         if entryIDs.contains(where: { $0.hasPrefix("mirror:") }) {
             result += try HadesSaveMirror.read(document, ids: Set(entryIDs)).map { $0.row(language) }
         }
@@ -150,9 +178,8 @@ struct HadesSaveResources: SaveEditorCodec {
             // Core admitted this exact ID against its own generation in stagedRows.
             // Its candidate is a fresh decode of that baseline, with no structural edits to existing paths.
             let generation = String(entryID.dropFirst(2).prefix { $0 != ":" })
-            let browser = HadesLuaBrowser(document: draft.file, generation: generation, language: "en")
-            draft.file = try browser.replacingScalar(entryID, with: value)
-            return
+            let browser = HadesLuaBrowser(codec: self, document: draft.file, generation: generation, language: "en")
+            return try browser.replaceScalar(entryID, with: value, in: &draft)
         }
         let amount = try HadesLuaValue.typedNumber(value)
         guard (0...Double(Self.maximum)).contains(amount), amount.rounded() == amount else {
@@ -160,7 +187,14 @@ struct HadesSaveResources: SaveEditorCodec {
                               "Resource balance requires an exactly representable nonnegative integer.")
         }
         let key = Data(entryID.dropFirst("resource:".count).utf8)
-        try draft.file.values[0].setCatalogValue(.number(bits: amount.bitPattern), at: (Self.owner + [.text(key)])[...])
+        let replacement = HadesLuaValue.number(bits: amount.bitPattern)
+        guard try draft.claimBalance(key, physical: false, value: replacement) else { return }
+        let path = Self.owner + [.text(key)]
+        // A missing balance reads as zero. Only a raw IEEE zero requests an
+        // explicit slot when the displayed value has not changed.
+        if amount.bitPattern == 0, (value as? SaveObject)?["encoding"] == nil,
+           path.reduce(Optional(draft.file.values[0]), { $0?.child($1, missing: .none) })?.kind != "number" { return }
+        try draft.file.values[0].setCatalogValue(replacement, at: path[...])
     }
 
     /// The Hades Host decodes Lua-typed drafts and plain domain IDs.
@@ -197,5 +231,19 @@ struct HadesSaveResources: SaveEditorCodec {
         }
         if let review = reply["review"] as? SaveObject { result["review"] = hostReply(review, language: language) }
         return result
+    }
+}
+
+extension HadesLuaBrowser {
+    static let resourceRoots = ["Resources", "LifetimeResourcesGained", "LifetimeResourcesSpent"]
+
+    func resourceRecord(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
+        guard (2...3).contains(keys.count), case .string(let state) = keys[0], state.elementsEqual("GameState".utf8),
+              case .string(let root) = keys[1], Self.resourceRoots.contains(where: { root.elementsEqual($0.utf8) })
+        else { return nil }
+        if keys.count == 3 {
+            guard case .string(let raw) = keys[2], codec.catalog.resourceNames[raw] != nil else { return nil }
+        }
+        return try storedRow(item, path: path, keys: keys, full: full, catalog: HadesSaveCatalog.shared.get(), entity: nil)
     }
 }

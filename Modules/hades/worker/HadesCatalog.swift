@@ -5,6 +5,7 @@ struct HadesCatalog {
     typealias Row = [String: Any]
     private let entries: [Row]
     let resources: [Row]
+    let resourceNames: [Data: [String: String]]
     private let common: Row
     private let descriptions: [String: Row]
     private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
@@ -36,6 +37,14 @@ struct HadesCatalog {
         }
         self.descriptions = lookup
         resources = try load("resource_catalog.json")
+        var names = [Data: [String: String]]()
+        for item in resources {
+            guard let key = item["id"] as? String, let labels = item["names"] as? [String: String] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            names[Data(key.utf8)] = labels
+        }
+        resourceNames = names
         common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
                   "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
     }
