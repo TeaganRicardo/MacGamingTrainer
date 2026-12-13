@@ -189,29 +189,34 @@ def _verify_shipped_runtime(module, module_dir):
         _verify_lua_syntax(packaged)
 
 
-def _version_components(version):
+def version_components(version):
     return tuple(map(int, (version.split('.') + ['0', '0'])[:3]))
+
+
+def macos_build_version(executable, architecture):
+    """Read the deployment target and SDK from one linked Mach-O slice."""
+    metadata = subprocess.run(
+        ['xcrun', 'vtool', '-arch', architecture, '-show-build', str(executable)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    version = re.search(
+        r'(?m)^\s*cmd LC_BUILD_VERSION\s*\n\s*cmdsize \d+\s*\n\s*platform MACOS\s*\n'
+        r'\s*minos ([\d.]+)\s*\n\s*sdk ([\d.]+)\s*$',
+        metadata,
+    )
+    if version is None:
+        raise ValueError(f'Missing macOS build version in {executable} ({architecture})')
+    return version.groups()
 
 
 def _verify_executable_build_version(executable, manifest, linked_sdk):
     """Check the Mach-O the user gets, not the compiler's requested SDK."""
     expected_minimum = manifest.minimum_macos
     for architecture in manifest.architectures:
-        metadata = subprocess.run(
-            ['xcrun', 'vtool', '-arch', architecture, '-show-build', str(executable)],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        version = re.search(
-            r'(?m)^\s*cmd LC_BUILD_VERSION\s*\n\s*cmdsize \d+\s*\n\s*platform MACOS\s*\n'
-            r'\s*minos ([\d.]+)\s*\n\s*sdk ([\d.]+)\s*$',
-            metadata,
-        )
-        if version is None:
-            raise ValueError(f'Missing macOS build version in main executable ({architecture})')
-        minimum, sdk = version.groups()
-        if _version_components(minimum) != _version_components(expected_minimum):
+        minimum, sdk = macos_build_version(executable, architecture)
+        if version_components(minimum) != version_components(expected_minimum):
             raise ValueError(f'Main executable ({architecture}) minimum macOS is {minimum}; expected {expected_minimum}')
-        if _version_components(sdk) != _version_components(linked_sdk):
+        if version_components(sdk) != version_components(linked_sdk):
             raise ValueError(f'Main executable ({architecture}) linked SDK is {sdk}; expected {linked_sdk}')
         print(f'Main executable ({architecture}): minimum macOS {minimum}, linked SDK {sdk}')
 
