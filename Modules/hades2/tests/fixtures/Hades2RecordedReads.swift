@@ -14,6 +14,8 @@ private final class RecordedReads: Hades2ResidentSource {
     }
 
     private let transcript: Transcript
+    private let closeLog: URL
+    private var closeCount = 0
     private var cursor = 0
     var tainted = false
     var lifetime: ProcessLifetime { ProcessLifetime(pid: transcript.pid, identity: transcript.identity) }
@@ -32,7 +34,14 @@ private final class RecordedReads: Hades2ResidentSource {
     var pageTimeout: Duration { .seconds(transcript.seconds) }
 
     init(_ file: URL) throws {
+        closeLog = file.appendingPathExtension("closed")
         transcript = try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: file))
+    }
+
+    func close(allowSpeedReset: Bool) throws {
+        closeCount += 1
+        let record: [String: Any] = ["calls": closeCount, "frames": cursor, "allowSpeedReset": allowSpeedReset]
+        try JSONSerialization.data(withJSONObject: record).write(to: closeLog)
     }
 
     private func read(_ command: String) -> Data {

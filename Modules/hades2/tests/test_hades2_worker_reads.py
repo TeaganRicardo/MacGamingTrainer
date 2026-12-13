@@ -229,7 +229,7 @@ def check_observations(root):
     observe(owner)
     n = 0
 
-    def compare(raw):
+    def compare(raw, *, allow_reset=True):
         nonlocal n
         transcript = dict(pid=4242, identity="birth-A", refused=True, resultLimit=8192, seconds=2, frames=frames)
         (root / "transcript.json").write_text(json.dumps(transcript))
@@ -238,7 +238,12 @@ def check_observations(root):
             journal.unlink(missing_ok=True)
         else:
             journal.write_text(raw)
+        closed = root / "transcript.json.closed"
+        closed.unlink(missing_ok=True)
         expected, actual = run(root, "python"), run(root, "swift")
+        # BackendProcess.stop has waited for worker termination. Release the
+        # source exactly once, without another resident read or ACK.
+        assert json.loads(closed.read_bytes()) == dict(calls=1, frames=len(frames), allowSpeedReset=allow_reset)
         for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
             assert left == right, (index, left, right)
         assert (journal.read_text() if journal.exists() else None) == raw
@@ -273,7 +278,7 @@ def check_observations(root):
         requests.append(requests[0])  # Replaying a successful reply must not revive the earlier owner state.
         observe(owner)
         for raw in (None, json.dumps(pending)):
-            actual = compare(raw)
+            actual = compare(raw, allow_reset=False)
             assert actual[1]["error"]["code"] == ("restart_required" if fault == "release" else "outcome_unknown")
             seen = actual[2]["result"]
             assert seen["status"] == "restart_required" and seen["health"] == (37 if fault == "stale" else 42)
