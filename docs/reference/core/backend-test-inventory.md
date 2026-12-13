@@ -1,0 +1,174 @@
+# Backend test dependencies before the Hades switch
+
+Inventory for #1526 under #1525, at `f0d98b09573ea218ac5c67546fc6c29582ff373d`.
+A Swift test can still require the old Python implementation before its first
+assertion. Start with Hades and its shared helpers, not a rewrite of the Python
+test drivers. No test or product selection changes here.
+
+## Snapshot
+
+The first two numeric columns count tracked Python files and the subset discovered by
+`Tools/test_platform.py`. Direct and embedded are disjoint. Lines count **only**
+those two sets, including blank lines, fixtures and helpers. Each later column
+counts additional files, in order, not additional failing tests.
+
+| Owner | Files | Entries | Direct | Embedded | Lines | Via test | Via tool | Layout candidates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Core and Reference | 134 | 109 | 60 | 6 | 20,749 | 10 | 9 | 30 |
+| Hades | 87 | 71 | 78 | 0 | 24,879 | 1 | 0 | 4 |
+| Hades II | 200 | 176 | 134 | 0 | 35,639 | 3 | 1 | 10 |
+| Dead Cells | 36 | 35 | 17 | 1 | 6,229 | 3 | 0 | 1 |
+| Total | 457 | 391 | 289 | 7 | 87,496 | 17 | 10 | 45 |
+
+Of the 296 direct/embedded files, 258 are entries (Core 59, Hades 63,
+Hades II 118, Dead Cells 18) and 38 are support files. #1525's `2cb75af2`
+baseline reproduces as 455 files, 287 direct plus 7 embedded, 87,163 lines.
+The two new matches are `hades2_worker_scenes.py` (#1519, helper) and
+`test_hades_resident_scene.py` (#1523, entry). Changes to matching files
+add 333 lines net: Core +6, Hades +132, Hades II +117, Dead Cells +78.
+These are not counts of assertions or estimates of porting effort.
+
+## Hades first (#1527), with shared work in #1528
+
+| Existing evidence | What must survive without the old implementation |
+| --- | --- |
+| `test_hades_scene_replay.py` has **no** direct match. It imports `portable_worker_fixture` (loads `core.framing` even to launch a child) and runs `hades_scene_replay.py`, which uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
+| `test_hades_cold_connect.py`, `hades_worker_recovery.py`, `test_hades_worker_mailbox_clock.py` and the embedded child in `test_hades_recovery.py` | Preserve unsupported-build refusal, first ready vs mere reply, confirmed vs unknown, reconnect, stale responses, speed reset and zero duplicate effects after replacement (#1492, #1497). Keep portable replay distinct from owned macOS/Rosetta runs. Retire LLDB-specific discovery assertions only with the corresponding consumer, not the failure behavior. |
+| `test_hades_worker_catalog.py` calls `hades_worker_profiles.py` and `hades_worker_saves.py`. All ten `fixtures/hades_save*.py` import backend code, including the base fixture's Save service. | Separate input construction from interpretation. Keep safe byte generators; verify preference migration, profile selection, hot Apply, interrupted writes, backup/restore and unchanged companion bytes against fixed independent inputs (#1498). Preserve rejected, accepted and uncertain outcomes separately. |
+| `test_hades_save_error_presentation.py` scans backend Python files without importing them. `test_hades_frontend.py` and `test_hades_rendezvous_time_scale_macos.py` have child imports **as well as** direct imports. | Empty source globs cannot establish correct presentation. Retain UI drivers, test actual localized errors and inspect child environments before claiming independence for #1499. |
+
+Shared Hades consumers for #1528 (names under `tests/` and
+`Modules/hades/tests/`, suffix `.py` omitted):
+
+- `portable_worker_fixture` → `test_hades_cold_connect`, `test_hades_resident_scene`,
+  `test_hades_scene_replay`. Separate launch/watchdog from framing. A launch-only
+  fix does not cover large-file JSONL, malformed replies or request correlation.
+- `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
+  `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
+  Retain durable unknown after restart, explicit clears and no resend.
+- `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
+  `save_transaction_fixture` → `test_hades_save_editor_recovery`.
+  Exercise older/newer schemas, interruption, recovery copies and exact disk state.
+- `module_contract_helpers` → `test_hades_module_contracts`. Its dynamic adapter
+  and command-contract loads are distinct from static isolation checks. Keep
+  the latter usable without importing a retired adapter.
+- `swift_test_compiler` can start a separate interpreter to derive the layout.
+  Check `test_hades_{profile_shortcuts,run_log_watcher,save_editor_frontend,shortcut_semantics}`
+  even though none imports a backend directly. Verify which call actually asks
+  for layout; a compiler import alone is not evidence it did so.
+
+## Remaining handoffs
+
+**Core/Reference (#1528).** Keep build-validation and Python harness tests.
+`test_reference_offline_replay`, `test_reference_swift_worker` and
+`test_swift_worker_development` reach shared framing indirectly.
+`reference_replay` also uses `Tools/headless_worker.py`, which imports
+`core.framing` and `core.protocol`. Preserve raw exchanges and state changes via
+the headless and replay paths (#1388, #1389, #1391); compare independent roots,
+never simultaneous writers. Embedded-only matches are
+`test_backend_large_message_lifecycle`, `test_core_generic_save_editor_macos`,
+`test_core_module_packaging_contract`, `test_core_save_manager_macos`,
+`test_python_static_checks` and `test_source_module_import`. The static-check
+case generates provider source; don't count it as a live worker. Preserve the
+other behaviors through actual worker/Host contracts or packaging fixtures.
+The Reference helper copies `Backend/core` even before it launches tools.
+
+**Hades II (#1529, deferred).** The three test-helper-only candidates are
+`test_offline_replay` via shared framing, `hades2_worker_connect` via
+`hades2_adapter_fixture`, and `fixtures/speed_worker` via `prewarm_worker`.
+Retain the scripted cases from #1483/#1519 and scoped #1521 recovery evidence:
+generation and bilingual page invalidation, confirmed receipt vs failed readback,
+lost acknowledgement and speed cleanup. Move physical Save key order and
+unknown-field checks to independent fixtures. `test_hades2_feature_identity_parity`
+loads modules dynamically; `test_hades2_stat_rule_parity` reads schema source
+and `test_hades2_live_trait_management` reads catalog source. Preserve identity
+and range expectations instead of deleting comparisons when files move.
+Lua-only drivers can remain. Report gaps before #1509.
+
+**Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
+borrow a builder from `test_deadcells_head_selector`, which imports runtime
+fields. Keep independent test data builders. The extra embedded match is
+`test_deadcells_live_lifecycle_macos`; keep #1518's late refresh and run
+ownership assertions, not obsolete transport details. Compare connected cases
+against post-#1359 behavior. #1522 covers corrupt members, not disappearing
+sources, hot retarget or interrupted transactions. Carry those, account choice,
+Workshop output ownership and exact large integers into #1517's evidence.
+
+## Reproduce the file list
+
+Run from the repository root with Python 3.11 or newer. Replace the revision
+with `2cb75af21a632021d540494d0aef8e93e83590af` for the baseline.
+Output lists path, role, first matching class, imported backend names and
+resolved local edges. Summary columns follow the table.
+
+Direct means absolute AST imports at any depth. Embedded counts additional
+files with line-leading import text, including generated fixture source.
+The graph follows unique local module stems to a fixed point, first to matching
+test files, then to tools importing the backend. Two explicit layout edges
+represent possible subprocess paths through `Tools/product_support.py` and
+`module_support.py`. This is static triage: branches may be conditional,
+dynamic names and source reads need inspection, and `other` is not a clean-run
+certificate. Confirm the replacement suite and its children without legacy
+imports on Linux and scoped macOS before removing old assertions.
+
+```sh
+python3 - f0d98b09573ea218ac5c67546fc6c29582ff373d <<'PY'
+import ast, collections, io, re, subprocess, sys, tarfile
+from pathlib import PurePosixPath as Path
+
+archive = subprocess.check_output(["git", "archive", sys.argv[1], "Modules", "tests", "Tools"])
+with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+    src = {m.name: tar.extractfile(m).read().decode("utf-8") for m in tar
+           if m.isfile() and m.name.endswith(".py")
+           and {"tests", "tools", "Tools"}.intersection(Path(m.name).parts)}
+tests = {p for p in src if "tests" in Path(p).parts}
+entries = {p for p in tests if re.fullmatch(r"(Modules/[^/]+/)?tests/test_[^/]+\.py", p)}
+index = collections.defaultdict(set)
+for p in src:
+    index[Path(p).stem].add(p)
+
+roots, edges = {}, {}
+for p, source in src.items():
+    names = set()
+    for n in ast.walk(ast.parse(source, filename=p)):
+        if isinstance(n, ast.Import):
+            names.update(a.name for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            names.add(n.module)
+    roots[p] = sorted(s for s in names if s.split(".")[0] in {"core", "games", "debugger"})
+    edges[p] = set()
+    for s in names:
+        hits = index[s.split(".")[-1]]
+        if len(hits) == 1:
+            edges[p].update(hits)
+
+def closure(seeds):
+    reached = set(seeds)
+    while True:
+        more = {p for p in src if edges[p] & reached} - reached
+        if not more:
+            return reached & tests
+        reached.update(more)
+
+direct = {p for p in tests if roots[p]}
+embedded = {p for p in tests - direct
+            if re.search(r"(?m)^\s*(from|import)\s+(core|games|debugger)\b", src[p])}
+base = direct | embedded
+tools = {p for p in src.keys() - tests if roots[p]}
+via_test = closure(base) - base
+via_tool = closure(base | tools) - base - via_test
+edges["tests/swift_test_compiler.py"].add("Tools/product_support.py")
+edges["tests/reference_module_project.py"].add("Tools/product_support.py")
+layout = closure(base | tools) - base - via_test - via_tool
+groups = dict(direct=direct, embedded=embedded, helper=via_test, tool=via_tool, layout=layout)
+for p in sorted(tests):
+    kind = next((k for k, paths in groups.items() if p in paths), "other")
+    print(p, "entry" if p in entries else "helper", kind, *roots[p], *sorted(edges[p]))
+for name in ("tests/", "Modules/hades/", "Modules/hades2/", "Modules/deadcells/", ""):
+    paths = {p for p in tests if p.startswith(name)}
+    print(name or "total", len(paths), len(paths & entries),
+          len(paths & direct), len(paths & embedded),
+          sum(len(src[p].splitlines()) for p in paths & base),
+          len(paths & via_test), len(paths & via_tool), len(paths & layout))
+PY
+```
