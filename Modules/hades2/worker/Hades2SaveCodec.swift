@@ -246,6 +246,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 entries.append(gift.row(text, language: language))
             }
         }
+        let narrative = entryIDs.compactMap(Hades2SaveNarrative.Entry.init)
+        if !narrative.isEmpty {
+            let state = try document.file.gameState()
+            let labels = Hades2SaveNarrative(zh: language == "zh-CN")
+            entries += try narrative.compactMap { try labels.stagingRow($0, state: state) }
+        }
         let direct = entryIDs.filter { $0.hasPrefix("quest:") || $0.hasPrefix("questObservation:") }
         if !direct.isEmpty {
             let labels = Hades2SaveQuest.Titles(text, language)

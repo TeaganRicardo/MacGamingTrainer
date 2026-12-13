@@ -6,6 +6,47 @@ struct Hades2SaveNarrative {
     let zh: Bool
     typealias Flag = (cn: String, en: String, groupCN: String, groupEN: String)
 
+    // A direct playback edit changes one stored bit. A reset would also
+    // remove current-run and choice history, so it has a different owner.
+    struct Entry {
+        let name: String
+        let prefix: String
+        let owner: String
+
+        init?(_ id: String) {
+            let bytes = id.utf8
+            guard let index = bytes.firstIndex(of: UInt8(ascii: ":")) else { return nil }
+            prefix = String(decoding: bytes[..<index], as: UTF8.self)
+            switch prefix {
+            case "flag": owner = "Flags"
+            case "dialogue": owner = "TextLinesRecord"
+            case "dialogueChoice": owner = "TextLinesChoiceRecord"
+            default: return nil
+            }
+            name = String(decoding: bytes[bytes.index(after: index)...], as: UTF8.self)
+            guard !name.isEmpty else { return nil }
+        }
+    }
+
+    func stagingRow(_ entry: Entry, state: LuaValue) throws -> SaveObject? {
+        var value: LuaValue?
+        var issue: LuaValue.Lookup?
+        var ownerIssue = true
+        do {
+            switch try state.child(entry.owner) {
+            case nil, .null: value = nil
+            case let table?:
+                ownerIssue = false
+                value = try table.child(entry.name)
+            }
+        } catch let reason as LuaValue.Lookup { issue = reason }
+        guard value?.isBinary != true else { return nil }
+        var row = field(entry.name, entry.owner, entry.prefix, value, issue, ownerIssue: ownerIssue)
+        row["operations"] = row["mutationKinds"]
+        row["displayValue"] = String(describing: row["value"]!)
+        return row
+    }
+
     func flags(_ state: LuaValue) throws -> [SaveObject] {
         var values = [Data: LuaValue](), duplicates = Set<Data>()
         var block: LuaValue.Lookup?
@@ -24,16 +65,7 @@ struct Hades2SaveNarrative {
         return names.sorted { $0.lexicographicallyPrecedes($1) }.map { bytes in
             let name = String(decoding: bytes, as: UTF8.self)
             let issue = duplicates.contains(bytes) ? LuaValue.Lookup.ambiguous : block
-            let labels = Self.flagNames[bytes]
-            let cn = labels?.cn ?? "布尔记录 · " + name, en = labels?.en ?? "Boolean record · " + name
-            let groupCN = labels?.groupCN ?? "剧情记录", groupEN = labels?.groupEN ?? "Story records"
-            var row = field(name, "Flags", "flag", values[bytes], issue, ownerIssue: block != nil)
-            row["name"] = zh ? cn : en
-            row["englishName"] = en
-            row["group"] = zh ? groupCN : groupEN
-            row["_search"] = zh ? [en, groupEN] : [cn, groupCN]
-            if labels == nil { row["rawTyped"] = true }
-            return row
+            return field(name, "Flags", "flag", values[bytes], issue, ownerIssue: block != nil)
         }
     }
 
@@ -58,16 +90,7 @@ struct Hades2SaveNarrative {
             for name in values.keys.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
                 let id = String(decoding: name, as: UTF8.self)
                 let ambiguous = duplicates.contains(.string(name))
-                var row = field(id, owner, prefix, values[name], ambiguous ? .ambiguous : nil)
-                let cn = (prefix == "dialogue" ? "已播放记录" : "选择记录") + " · " + id
-                let en = (prefix == "dialogue" ? "Playback record" : "Choice record") + " · " + id
-                row["name"] = zh ? cn : en
-                row["englishName"] = en
-                row["group"] = zh ? "对话历史" : "Dialogue history"
-                row["entityId"] = "scene:" + id
-                row["entityName"] = id
-                row["_search"] = zh ? [en, "Dialogue history"] : [cn, "对话历史"]
-                rows.append(row)
+                rows.append(field(id, owner, prefix, values[name], ambiguous ? .ambiguous : nil))
             }
             for index in raw {
                 let entry = entries[index]
@@ -110,6 +133,25 @@ struct Hades2SaveNarrative {
             "path": ["GameState", owner, name], "value": NSNull(), "valueType": kind,
             "choices": choice ? [] : [false, true], "reasonCode": "editable",
         ]
+        if prefix == "flag" {
+            let labels = Self.flagNames[Data(name.utf8)]
+            let cn = labels?.cn ?? "布尔记录 · " + name, en = labels?.en ?? "Boolean record · " + name
+            let groupCN = labels?.groupCN ?? "剧情记录", groupEN = labels?.groupEN ?? "Story records"
+            row["name"] = zh ? cn : en
+            row["englishName"] = en
+            row["group"] = zh ? groupCN : groupEN
+            row["_search"] = zh ? [en, groupEN] : [cn, groupCN]
+            if labels == nil { row["rawTyped"] = true }
+        } else {
+            let cn = (prefix == "dialogue" ? "已播放记录" : "选择记录") + " · " + name
+            let en = (prefix == "dialogue" ? "Playback record" : "Choice record") + " · " + name
+            row["name"] = zh ? cn : en
+            row["englishName"] = en
+            row["group"] = zh ? "对话历史" : "Dialogue history"
+            row["entityId"] = "scene:" + name
+            row["entityName"] = name
+            row["_search"] = zh ? [en, "Dialogue history"] : [cn, "对话历史"]
+        }
         if name.isEmpty && issue == nil {
             row["reasonCode"] = "readOnly"
             row["blockReasonCode"] = "readOnly"
@@ -146,27 +188,6 @@ struct Hades2SaveNarrative {
             row["constraints"] = SaveObject()
         }
         return row
-    }
-
-    // Search and pagination use the original semantic descriptors. Only the
-    // returned rows are restricted to what the Swift worker can perform.
-    static func present(_ row: inout SaveObject, zh: Bool) {
-        guard row["editable"] as? Bool == true else { return }
-        switch row["domain"] as? String {
-        case "flags", "dialogue": break
-        case "advanced":
-            guard let path = row["path"] as? [Any], path.count == 3, path[0] as? String == "GameState",
-                  ["TextLinesRecord", "TextLinesChoiceRecord"].contains(path[1] as? String ?? "") else { return }
-        default: return
-        }
-        let reason = zh ? "原生存档编辑器暂时只支持查看这条记录。" : "Native Save Editor can currently only display this record."
-        row["editable"] = false
-        row["mutationKinds"] = [String]()
-        row["readOnlyReason"] = reason
-        if row["reasonCode"] != nil {
-            row["reasonCode"] = "readOnly"
-            if row["state"] != nil { row["reason"] = reason }
-        }
     }
 }
 

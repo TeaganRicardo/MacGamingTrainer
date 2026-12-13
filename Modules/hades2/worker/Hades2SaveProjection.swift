@@ -95,7 +95,7 @@ extension Hades2SaveCodec {
             items += equipment.filter { $0["id"] as? String != "familiarSelection" }
             items += cards.filter { $0["rawTyped"] == nil }
             page["scope"] = scope
-            let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit, zh: zh)
+            let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit)
             page["entities"] = entities
             page["total"] = total
             page["hasMore"] = offset < total && total - offset > limit
@@ -114,14 +114,13 @@ extension Hades2SaveCodec {
             var row = item
             row["chineseName"] = nil
             row["_search"] = nil
-            Hades2SaveNarrative.present(&row, zh: zh)
             return row
         }
         page["total"] = items.count
         return page
     }
 
-    static func group(_ rows: [SaveObject], search: String, offset: Int, limit: Int, zh: Bool) -> (Int, [SaveObject]) {
+    static func group(_ rows: [SaveObject], search: String, offset: Int, limit: Int) -> (Int, [SaveObject]) {
         let words = search.split(whereSeparator: \.isWhitespace).map(String.init)
         // A saved gift owner is a byte-exact Lua key. Canonically equivalent
         // names still denote two different entities, even across page boundaries.
@@ -179,7 +178,6 @@ extension Hades2SaveCodec {
                 var row = item
                 row["chineseName"] = nil
                 row["_search"] = nil
-                Hades2SaveNarrative.present(&row, zh: zh)
                 return row
             }
             return ["id": key, "name": title, "items": fields]
@@ -220,7 +218,7 @@ extension Hades2SaveCodec {
     }
 
     /// Discovery in this diagnostic worker is confined to the semantic catalog.
-    /// Raw, narrative and other domain-specific paths stay in the Python workspace.
+    /// Raw paths and authored narrative investigations stay in the Python workspace.
     private func discover(_ rows: [SaveObject], state: LuaValue, search: String,
                           filter: String, zh: Bool) throws -> [SaveObject] {
         let rank = ["observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3]
@@ -260,7 +258,7 @@ extension Hades2SaveCodec {
             }
             else if let present = row["beforePresent"] as? Bool { owner = present ? "observed" : "absent" }
             else { owner = try state.child(row["rawId"] as! String) == nil ? "absent" : "observed" }
-            let editable = row["domain"] as? String != "flags" && (row["editable"] as! Bool)
+            let editable = row["editable"] as! Bool
             if filter == "all" {
                 if search.isEmpty && owner != "observed" { continue }
             } else if filter != owner && filter != (editable ? "editable" : "readOnly") { continue }
