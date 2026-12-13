@@ -130,7 +130,16 @@ extension Hades2SaveAdvanced {
         }
     }
 
-    private static func wire(_ key: Key) -> Any {
+    static func typed(_ value: LuaValue) -> SaveObject {
+        if case .table(let array, let entries) = value {
+            return ["luaType": "table", "arraySize": array, "hashSize": entries.count - array,
+                    "entries": entries.map { ["key": typed($0.key), "value": typed($0.value)] }]
+        }
+        let item = scalar(value)
+        return item.tagged ?? ["luaType": item.type, "value": item.wire]
+    }
+
+    static func wire(_ key: Key) -> Any {
         switch key {
         case .boolean(let flag): return flag
         case .integer(let n): return n
@@ -139,7 +148,7 @@ extension Hades2SaveAdvanced {
         }
     }
 
-    func physical(_ prefix: [Key], _ index: Int, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
+    func physical(_ prefix: [Key], _ index: Int?, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
                   container: Bool = false) -> SaveObject {
         let name = key.display
         let warning = zh ? "这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
@@ -150,7 +159,7 @@ extension Hades2SaveAdvanced {
         if container { wire[0] = ["saveContainer": path[0].display] }
         let kind = container ? "save-container:" : "advanced:"
         var row: SaveObject = [
-            "id": kind + "[" + path.map(\.identity).joined(separator: ",") + "]:\(index)",
+            "id": kind + "[" + path.map(\.identity).joined(separator: ",") + "]:" + (index.map(String.init) ?? "new"),
             "domain": "advanced", "rawId": name, "name": name, "englishName": name,
             "path": wire, "valueType": item.type, "value": NSNull(),
             "warning": warning, "reason": warning, "editable": false, "pathAmbiguous": ambiguous, "mutationKinds": [String](),

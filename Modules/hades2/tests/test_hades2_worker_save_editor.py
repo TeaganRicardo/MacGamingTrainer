@@ -99,6 +99,42 @@ func gift(_ who: String, _ what: String, _ value: Any) -> Object {
 }
 let odysseus = gift("Odysseus", "GiftPoints", 12)
 let hecate = gift("Hecate", "GiftPoints", 0)
+let detailDoc = request("detail-open", "save_editor_open", [:], ["source": key(14), "target": key(3)])
+let files = [14, 3].map { root.appendingPathComponent("saves/Profile\($0).sav") }
+let originalBytes = try files.map { try Data(contentsOf: $0) }
+let quantity = #"advanced:["GameState","GiftRecord","Odysseus","GiftPoints"]:0"#
+let total = #"advanced:["GameState","GiftResourceRecord","GiftPoints"]:0"#
+let absent = #"advanced:["GameState","GiftResourceRecord","FutureGift"]:new"#
+let giftPaths = [["GameState", "GiftRecord", "Odysseus"], ["GameState", "GiftResourceRecord"]]
+for phase in ["before", "draft", "repeat", "restored"] {
+    if phase == "draft" {
+        request("detail-stage", "save_editor_stage", detailDoc, odysseus)
+        request("detail-create", "save_editor_stage", detailDoc, gift("Hecate", "FutureGift", 5))
+        request("detail-cross", "save_editor_detail",
+            ["workspaceId": detailDoc["workspaceId"]!, "baselineGeneration": a["baselineGeneration"]!],
+            ["entryId": quantity], failure: true)
+        for (i, id) in [String(quantity.dropLast()) + "1", String(total.dropLast()) + "new",
+                        #"advanced:["GameState","GiftRecord","Hecate","Broken"]:3"#, "gift:Odysseus:GiftPoints"].enumerated() {
+            request("detail-invalid-\(i)", "save_editor_detail", detailDoc, ["entryId": id], failure: true)
+        }
+        request("detail-no-write", "save_editor_stage", detailDoc,
+            ["entryId": quantity, "operation": "set", "value": 42], failure: true)
+    } else if phase == "restored" {
+        request("detail-undo", "save_editor_unstage", detailDoc, ["entryId": odysseus["entryId"]!])
+        request("detail-remove", "save_editor_unstage", detailDoc, ["entryId": "gift:Hecate:FutureGift"])
+    }
+    for (i, path) in giftPaths.enumerated() {
+        request("query-\(phase)-\(i)", "save_editor_query", detailDoc, ["domain": "advanced", "path": path, "language": "en"])
+    }
+    for (i, id) in [quantity, total, absent].enumerated() {
+        request("detail-\(phase)-\(i)", "save_editor_detail", detailDoc, ["entryId": id, "language": "en"])
+    }
+    request("review-\(phase)", "save_editor_review", detailDoc, ["language": "en"])
+    let bytes = try files.map { try Data(contentsOf: $0) }
+    precondition(bytes == originalBytes)
+}
+request("detail-close", "save_editor_close", detailDoc)
+request("detail-expired", "save_editor_detail", detailDoc, ["entryId": total], failure: true)
 request("gift-increase", "save_editor_stage", a, odysseus)
 request("gift-combined", "save_editor_stage", a, hecate)
 request("gift-underflow", "save_editor_unstage", a, ["entryId": odysseus["entryId"]!], failure: true)
@@ -186,6 +222,13 @@ for (i, edit) in edits.enumerated() {
 let advanced = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("advanced.json"))) as! [Object]
 for (i, query) in advanced.enumerated() {
     request("advanced-\(i)", "save_editor_query", records, query)
+}
+// The file was replaced after Open. Header and extra payloads still come
+// from the captured full document, not disk or a main-Lua-only reconstruction.
+for (i, id) in [#"save-container:["header","timestamp"]:2"#, #"save-container:["payload"]:1"#,
+                #"save-container:["payload",1,"\udcff","bytes"]:0"#,
+                #"advanced:["GameState","RunHistory",1,"GameplayTime"]:0"#].enumerated() {
+    request("pinned-\(i)", "save_editor_detail", records, ["entryId": id, "language": "en"])
 }
 request("ambiguous-path", "save_editor_query", records,
     ["domain": "advanced", "path": [["saveContainer": "payload"], 1, "dup"] as [Any]], failure: true)
@@ -511,6 +554,40 @@ def record_edits():
                    value=value, language="en")
 
 
+def check_detail(actual, editor, generation):
+    row = editor.investigate(actual["entryId"], language="en")
+    # Native Advanced remains read-only; semantic actions own all writes.
+    row.update(editable=False, mutationKinds=[], baselineGeneration=generation,
+               readOnlyReason="Native Save Editor can currently only display this record.")
+    assert actual == row, actual["entryId"]
+
+
+def check_gift_details(answers, editor):
+    generation = answers["detail-open"]["baselineGeneration"]
+    for phase in ("before", "draft", "repeat", "restored"):
+        if phase == "draft":
+            editor.stage("gift:Odysseus:GiftPoints", "set", 12)
+            editor.stage("gift:Hecate:FutureGift", "set", 5)
+        elif phase == "restored":
+            editor.unstage("gift:Odysseus:GiftPoints")
+            editor.unstage("gift:Hecate:FutureGift")
+        assert answers[f"review-{phase}"] == dict(editor.review(language="en"), baselineGeneration=generation)
+        for i in range(2):
+            assert answers[f"query-{phase}-{i}"] == answers[f"query-before-{i}"]
+        for i in range(3):
+            row = answers[f"detail-{phase}-{i}"]
+            check_detail(row, editor, generation)
+            if i < 2:
+                assert row["id"] == answers[f"query-before-{i}"]["items"][0]["id"]
+                assert row["value"] == 3 and row["sourcePresent"] and row["effectivePresent"]
+            else:
+                assert not row["sourcePresent"] and row["effectivePresent"] == (phase in ("draft", "repeat"))
+            if phase in ("draft", "repeat"):
+                assert row["typedValue"]["value"] == (12, 12, 6)[i]
+            else:
+                assert row == answers[f"detail-before-{i}"]
+
+
 def check_records(answers, editor, root):
     def fields(page):
         keys = ("id", "name", "englishName", "value", "valueType", "path", "ownerState", "choices", "choiceNames",
@@ -545,9 +622,16 @@ def check_records(answers, editor, root):
     grants = [row for row in damaged if row["domain"] == "questRewards"]
     assert len(grants) == 2 and all(not row["editable"] for row in grants)
     generation = answers["records"]["baselineGeneration"]
+    # The worker already has all history edits staged and its disk source was
+    # replaced. Those edits cannot change the header or extra payloads. Compare
+    # these to the pinned full Python document, not its Lua-only semantic draft.
+    for i in range(3):
+        check_detail(answers[f"pinned-{i}"], editor, generation)
     for i, edit in enumerate(record_edits()):
         review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
         assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
+    check_detail(answers["pinned-3"], editor, generation)
+    assert answers["pinned-3"]["typedValue"] == {"luaType": "number", "value": 11.25}
     assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
     assert answers["records-apply"]["continuousDraftEntryIds"] == [
         "history:run:1:GameplayTime", "objective:UseSurfaceDoor",
@@ -808,6 +892,7 @@ def exercise(root):
     gifts.lua_state["GameState"]["GiftRecord"] = table(people)
     gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
     (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
+    (saves / "Profile14.sav").write_bytes(gifts.to_bytes())
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
     # A direct status can share this malformed root with a gift if its
     # completion owner exists. A payout would add the last-resource field.
@@ -895,6 +980,8 @@ def exercise(root):
     (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile1")
     (saves / "Profile2.sav").write_bytes(document(200, "after-backup"))
     expected = Hades2SaveWorkspace.open(service, snapshot_id=snapshot, game_path=game)
+    details = Hades2SaveWorkspace.open(service, source={"rootId": "main", "relativePath": "Profile14.sav"},
+                                       target={"rootId": "main", "relativePath": "Profile3.sav"}, game_path=game)
     source = {"rootId": "main", "relativePath": "Profile7.sav"}
     resources = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
     records_source = {"rootId": "main", "relativePath": "Profile9.sav"}
@@ -926,6 +1013,7 @@ def exercise(root):
     assert answers["summary"]["items"] == expected.query(domain="overview", language="en")["items"]
     assert answers["peer-summary"]["items"][-1]["value"] == 1
     assert answers["summary-clean"]["items"][-1]["value"] == 0
+    check_gift_details(answers, details)
     check_records(answers, history, root)
     expected.unstage("playerStat:TotalRequiredEnemyKills")
 

@@ -344,6 +344,19 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return output
     }
 
+    // Detail and Apply must see the same normalized, validated document.
+    // Planning never publishes a new edit set or rotates the pinned baseline.
+    private func validatedCandidate(_ doc: Document, _ language: String) throws -> (Codec.Document, Data) {
+        if let planner = doc.codec.batchPlanner {
+            let plan = try prepared(doc, planner: planner, edits: doc.edits, language: language)
+            guard plan.retained.count == doc.edits.count else { throw SaveFailure.value("Staged edits changed.") }
+            return (plan.candidate, plan.bytes)
+        }
+        let result = try candidate(doc)
+        try doc.codec.validate(result.0)
+        return result
+    }
+
     private func apply(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
         guard let hot = saveBool(params["allowRunning"] ?? true) else { throw SaveFailure.editor("Invalid allowRunning.") }
         let planner = doc.codec.batchPlanner
@@ -351,24 +364,16 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             throw SaveFailure.value("Confirm pending drafts first.")
         }
         guard !doc.edits.isEmpty else { throw SaveFailure.editor("No changes to apply.") }
-        let draft: Codec.Document, bytes: Data
+        let (draft, bytes) = try validatedCandidate(doc, language)
         var continuous = [String]()
-        if let planner {
-            let plan = try prepared(doc, planner: planner, edits: doc.edits, language: language)
-            guard plan.retained.count == doc.edits.count else { throw SaveFailure.value("Staged edits changed.") }
-            (draft, bytes) = (plan.candidate, plan.bytes)
-            // Only stable, unstaged semantic entries offered by the resulting
-            // document can retain a text draft across generation rotation.
-            if !pending.isEmpty {
-                let rows = try doc.codec.stagedRows(draft, entryIDs: pending, generation: doc.generation, language: language)
-                let staged = Set(doc.edits.map { Data($0.id.utf8) })
-                continuous = pending.filter { id in
-                    !staged.contains(Data(id.utf8)) && rows.contains { matchesEntry($0, id) && saveBool($0["editable"]) == true }
-                }
+        // Only stable, unstaged semantic entries offered by the resulting
+        // document can retain a text draft across generation rotation.
+        if !pending.isEmpty {
+            let rows = try doc.codec.stagedRows(draft, entryIDs: pending, generation: doc.generation, language: language)
+            let staged = Set(doc.edits.map { Data($0.id.utf8) })
+            continuous = pending.filter { id in
+                !staged.contains(Data(id.utf8)) && rows.contains { matchesEntry($0, id) && saveBool($0["editable"]) == true }
             }
-        } else {
-            (draft, bytes) = try candidate(doc)
-            try doc.codec.validate(draft)
         }
         guard doc.recovery.isEmpty else {
             throw SaveFailure("rollback_failed", "host.save.error.rollbackFailed", "Unresolved save rollback.",
@@ -415,7 +420,8 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     }
 
     func dispatch(_ command: String, params: SaveObject,
-                  inspect: ((Codec, Codec.Document, String, Int) throws -> SaveObject)? = nil) throws -> SaveObject {
+                  inspect: ((Codec, Codec.Document, String, Int) throws -> SaveObject)? = nil,
+                  detail: ((Codec.Document, String, () throws -> Codec.Document) throws -> SaveObject)? = nil) throws -> SaveObject {
         guard let language = (params["language"] ?? "en") as? String, ["en", "zh-CN"].contains(language) else {
             throw SaveFailure.editor("Invalid editor language.")
         }
@@ -455,6 +461,11 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             return try query(doc, params, language)
         case "save_editor_review": return try review(doc, language)
         case "save_editor_detail":
+            if let detail {
+                return try detail(doc.original, doc.generation) {
+                    doc.edits.isEmpty ? doc.original : try self.validatedCandidate(doc, language).0
+                }
+            }
             if let inspect { return try inspect(doc.codec, doc.original, doc.generation, doc.edits.count) }
             guard let id = params["entryId"] as? String,
                   let row = try rows(doc, language).first(where: { matchesEntry($0, id) }) else {

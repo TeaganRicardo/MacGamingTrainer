@@ -1,0 +1,83 @@
+import Foundation
+
+extension Hades2SaveAdvanced {
+    // Match the opaque token against actual source keys, not a lossy decoded
+    // JSON string: Lua may contain arbitrary bytes escaped as unpaired surrogates.
+    // A parent path from the Host can spell an integral Lua number as 1 or 1.0.
+    private static func consume(_ path: inout Substring, in owner: LuaValue) throws -> Key {
+        for entry in owner.entries {
+            let key = Key(entry.key)
+            var spellings = [key]
+            if case .number(let value) = key, let integer = Int64(exactly: value) {
+                spellings.append(.integer(NSNumber(value: integer)))
+            }
+            for spelling in spellings {
+                let token = spelling.identity
+                if path == token || path.hasPrefix(token + ",") {
+                    path = path.dropFirst(token.count)
+                    return spelling
+                }
+            }
+        }
+        throw invalid
+    }
+
+    func detail(_ id: String, original: Hades2SaveDocument,
+                effective: () throws -> Hades2SaveDocument) throws -> SaveObject {
+        let container = id.hasPrefix("save-container:")
+        let prefix = container ? "save-container:[" : "advanced:["
+        guard id.hasPrefix(prefix), let end = id.lastIndex(of: "]"), end >= id.index(id.startIndex, offsetBy: prefix.count),
+              id[end...].hasPrefix("]:") else { throw Self.invalid }
+        let suffix = id[end...].dropFirst(2)
+        var remaining = id[..<end].dropFirst(prefix.count)
+        var owner = container ? Self.containerView(original) : original.values[0]
+        var path = [Key]()
+        var row: SaveObject
+        while true {
+            guard path.count < 130, case .table = owner else { throw Self.invalid }
+            // A missing named field can be created by a supported semantic
+            // edit (e.g. a reconstructed gift total), not by editing this ID.
+            if suffix == "new", !container, remaining.first == "\"",
+               let name = try? JSONSerialization.jsonObject(with: Data(remaining.utf8), options: .fragmentsAllowed) as? String {
+                let key = Key.text(name)
+                guard try Self.child(key, of: owner) == nil else { throw Self.invalid }
+                row = physical(path, nil, key, .null, false)
+                path.append(key)
+                break
+            }
+            let key = try Self.consume(&remaining, in: owner)
+            path.append(key)
+            guard let child = try Self.child(key, of: owner) else { throw Self.invalid }
+            if remaining.isEmpty {
+                guard let index = Int(suffix), owner.entries.indices.contains(index),
+                      Key(owner.entries[index].key) == key.lookup else { throw Self.invalid }
+                // Reuse Query's row, including names, types and read-only
+                // permissions. Container roots follow all physical Lua keys.
+                var parent = path.dropLast().map(Self.wire)
+                if container && !parent.isEmpty { parent[0] = ["saveContainer": path[0].display] }
+                let offset = container && parent.isEmpty ? original.values[0].entries.count + index : index
+                let page = try browse(original, path: parent, search: "", offset: offset, limit: 1)
+                guard let item = page.items.first else { throw Self.invalid }
+                row = item
+                break
+            }
+            guard remaining.first == ",", !container || path != [.text("main")] else { throw Self.invalid }
+            remaining.removeFirst()
+            owner = child
+        }
+        // Verify the complete source identity before building the candidate.
+        // Its physical offsets can change; follow only the original typed keys.
+        guard (row["id"] as? String)?.utf8.elementsEqual(id.utf8) == true else { throw Self.invalid }
+        let candidate = try effective()
+        var value: LuaValue? = container ? Self.containerView(candidate) : candidate.values[0]
+        for key in path {
+            guard let current = value else { break }
+            value = try Self.child(key, of: current)
+        }
+        row["entryId"] = id
+        row["sourcePresent"] = suffix != "new"
+        row["effectivePresent"] = value != nil
+        row["typedValue"] = Self.typed(value ?? .null)
+        return row
+    }
+}

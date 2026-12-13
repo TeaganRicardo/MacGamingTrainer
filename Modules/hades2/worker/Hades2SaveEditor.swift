@@ -39,6 +39,17 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             result["domains"] = Hades2SaveCodec.projectedDomains
             result["pendingCount"] = (result.removeValue(forKey: "review") as! SaveObject)["count"]
             return result
+        case "save_editor_detail":
+            return try dispatch(command, params: input, detail: { original, generation, candidate in
+                guard input["baselineGeneration"] as? String == generation else {
+                    throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
+                }
+                guard let id = input["entryId"] as? String else { throw Hades2SaveAdvanced.invalid }
+                let browser = Hades2SaveAdvanced(zh: input["language"] as? String == "zh-CN")
+                var row = try browser.detail(id, original: original.file) { try candidate().file }
+                row["baselineGeneration"] = generation
+                return row
+            })
         case "save_editor_query":
             return try dispatch(command, params: input) { codec, document, generation, pendingCount in
                 guard input["baselineGeneration"] as? String == generation else {
