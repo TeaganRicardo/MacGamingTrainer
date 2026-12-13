@@ -62,7 +62,10 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             guard input["baselineGeneration"] as? String == generation else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
             }
-            return try transaction(command, input, codec, document, generation)
+            do { return try transaction(command, input, codec, document, generation) }
+            catch let conflict as Hades2SaveArcana.Conflict {
+                throw conflict.failure(.init(codec.text, input["language"] as! String))
+            }
         }
     }
 
@@ -102,6 +105,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             input["operation"] = "set"
         }
         var verb = command
+        if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("card:") {
+            guard input["operation"] as? String == "set",
+                  let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
+                else { throw Hades2SaveArcana.invalid }
+            let edit = try Hades2SaveArcana.Edit(row, input["value"])
+            if edit.unchanged { verb = "save_editor_unstage" }
+            else { input["value"] = edit }
+        }
         if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("questClaim:") {
             guard input["operation"] as? String == "set", let grant = saveBool(input["value"]) else {
                 throw Hades2SaveSources.invalid("Reward intent requires a boolean.")
@@ -125,6 +136,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
             input["operation"] = "set"
         }
+        codec.arcanaReview = (language, [])
         let review = try dispatch(verb, params: input)
         let pending = review["actions"] as! [SaveObject]
         if let reset, reset.ownsGrantPath, pending.contains(where: { $0["id"] as? String == "questClaim:" + reset.name }) {
@@ -193,6 +205,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let index = actions.firstIndex { $0["id"] as? String == receipt.claim.id }!
             actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [receipt.localized(codec.text, language)]
         }
+        for effect in codec.arcanaReview!.effects {
+            let index = actions.firstIndex { $0["id"] as? String == effect.owner } ?? (actions.count - 1)
+            changes.append(effect.raw)
+            actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect.localized]
+        }
         let totals = try Hades2SaveGift.totals(gifts)
         for total in totals.sorted(by: { $0.owner.resource.utf8.lexicographicallyPrecedes($1.owner.resource.utf8) }) {
             guard var effect = total.effect() else { continue }
@@ -201,7 +218,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let title = codec.text?.index(language: language).displayNames[resource] ?? resource
             effect["name"] = (language == "zh-CN" ? "赠礼资源累计 · " : "Gift resource total · ") + title
             let index = actions.firstIndex { ($0["id"] as! String).utf8.elementsEqual(total.owner.id.utf8) }!
-            actions[index]["effects"] = [effect]
+            actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect]
         }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,
                 "physicalChangeCount": changes.count, "actionCount": actions.count,

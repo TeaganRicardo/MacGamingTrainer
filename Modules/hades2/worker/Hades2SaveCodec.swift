@@ -7,6 +7,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     var text: Hades2InstalledText? { installation.text }
 
     private let reference: URL?
+    var hasStoryDeclaration: Bool { Hades2SaveSources.hasStoryDeclaration(reference) }
     init(installation: Hades2Installation, manifest: SaveObject) {
         self.installation = installation
         reference = Hades2SaveSources.reference(in: manifest)
@@ -15,7 +16,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
     // The serial worker clears this after every dispatch, including failures.
     // One transaction sees one source observation across all Core callbacks.
     private var capture: Result<Hades2SaveSources, Error>?
-    func finishRequest() { capture = nil }
+    var arcanaReview: (language: String, effects: [Hades2SaveArcana.Effect])?
+    func finishRequest() {
+        capture = nil
+        arcanaReview = nil
+    }
+
     func rewardSources() throws -> Hades2SaveSources {
         if let capture { return try capture.get() }
         let result = Result { try Hades2SaveSources(installation: installation, reference: reference) }
@@ -70,12 +76,30 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
+        var cards = [Hades2SaveArcana.Edit]()
     }
 
     func decode(_ bytes: Data) throws -> Document { try Document(file: Hades2SaveDocument(bytes)) }
 
     func encode(_ document: Document) throws -> Data {
         var file = document.file
+        let plan: Hades2SaveArcana.Plan?
+        if document.cards.isEmpty { plan = nil }
+        else {
+            var state = try file.gameState()
+            do {
+                let arcana = try Hades2SaveArcana.Plan(state, edits: document.cards)
+                // Resolve physical linkage while Core can still roll back an
+                // invalid draft. Review describes the same candidate we encode.
+                if let language = arcanaReview?.language {
+                    let effects = try Hades2SaveArcana.review(state, .init(text, language), document.cards, arcana)
+                    arcanaReview?.effects = effects
+                }
+                try state.assign("MetaUpgradeState", arcana.records)
+                try file.replaceGameState(state)
+                plan = arcana
+            } catch is LuaValue.Lookup { throw Hades2SaveArcana.invalid }
+        }
         // Python applies all direct edits in canonical ID order, then linked gifts.
         // Click order must not change the insertion order of missing Lua keys.
         for write in document.writes.sorted(by: { $0.id.utf8.lexicographicallyPrecedes($1.id.utf8) }) {
@@ -119,6 +143,11 @@ final class Hades2SaveCodec: SaveEditorCodec {
             throw Hades2SaveReward.conflict
         }
         _ = try Hades2SaveReward.project(document.claims, in: &file)
+        if let plan, !plan.caches.isEmpty {
+            var state = try file.gameState()
+            for (key, value) in plan.caches { try state.assign(key, value) }
+            try file.replaceGameState(state)
+        }
         return try file.encoded()
     }
 
@@ -130,6 +159,11 @@ final class Hades2SaveCodec: SaveEditorCodec {
                     language: String) throws -> [SaveObject] {
         var entries = try entryIDs.contains { $0.hasPrefix("playerStat:") || $0.hasPrefix("resource:") }
             ? rows(document, language: language) : []
+        let cards = entryIDs.filter { $0.hasPrefix("card:") }
+        if !cards.isEmpty {
+            entries += try Hades2SaveArcana.rows(document.file.gameState(), labels: .init(text, language),
+                                                 search: true, requested: cards)
+        }
         let records = entryIDs.filter(Hades2SaveHistory.owns)
         if !records.isEmpty {
             let history = Hades2SaveHistory(text: text, zh: language == "zh-CN", requested: records)
@@ -220,6 +254,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 throw Hades2SaveSources.invalid("Direct quest status edits do not refund rewards.")
             }
             if stage.grant && !current.before { draft.claims.append(current) }
+            return
+        }
+        if let card = value as? Hades2SaveArcana.Edit {
+            draft.cards.append(card)
             return
         }
         if let record = value as? Hades2SaveHistory.Edit {
