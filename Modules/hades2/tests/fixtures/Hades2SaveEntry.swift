@@ -31,9 +31,9 @@ private final class VerifyOnce: SaveProvider {
 }
 
 private extension WorkerSave where Codec == Hades2SaveCodec {
-    init(fixture service: CoreSaveService, installation: Hades2Installation) {
+    init(fixture service: CoreSaveService, codec: Hades2SaveCodec) {
         self.service = service
-        editor = CoreSaveEditor(service: service, codec: Hades2SaveCodec(installation: installation))
+        editor = CoreSaveEditor(service: service, codec: codec)
     }
 }
 
@@ -68,6 +68,7 @@ extension Hades2Worker {
         }
         let service = try CoreSaveService(gameID: "hades2", spec: spec, dataDirectory: dataDirectory,
             home: base, provider: VerifyOnce(base: base, installation: installation), running: { true })
-        self.init(reader: nil, saves: WorkerSave(fixture: service, installation: installation))
+        let codec = Hades2SaveCodec(installation: installation, manifest: raw)
+        self.init(reader: nil, saves: (WorkerSave(fixture: service, codec: codec), codec))
     }
 }

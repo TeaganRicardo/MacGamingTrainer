@@ -7,8 +7,9 @@ extension Hades2Worker {
         let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
         let installation = try Hades2Installation(home: home, manifest: manifest)
-        let saves = try WorkerSave(dataDirectory: dataDirectory, codec: Hades2SaveCodec(installation: installation),
+        let codec = Hades2SaveCodec(installation: installation, manifest: manifest)
+        let saves = try WorkerSave(dataDirectory: dataDirectory, codec: codec,
                                    provider: installation.provider)
-        self.init(reader: nil, saves: saves)
+        self.init(reader: nil, saves: (saves, codec))
     }
 }

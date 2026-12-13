@@ -6,7 +6,8 @@ typealias SelectedWorkerAdapter = Hades2Worker
 final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
     private var reader: Hades2SnapshotReader?
-    private let saves: WorkerSave<Hades2SaveCodec>?
+    typealias Saves = (worker: WorkerSave<Hades2SaveCodec>, codec: Hades2SaveCodec)
+    private let saves: Saves?
     private var previous: Object?
 
     // Keep the published snapshot by value. Untouched collections share the resident's
@@ -34,7 +35,7 @@ final class Hades2Worker: WorkerAdapter {
 
     func replyReplayed() { previous = nil }
 
-    init(reader: Hades2SnapshotReader?, saves: WorkerSave<Hades2SaveCodec>? = nil) {
+    init(reader: Hades2SnapshotReader?, saves: Saves? = nil) {
         self.saves = saves
         self.reader = reader
     }
@@ -42,7 +43,8 @@ final class Hades2Worker: WorkerAdapter {
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
         if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             replyReplayed()
-            return WorkerReply(try saves.hades2(command, params: params))
+            defer { saves.codec.finishRequest() }
+            return WorkerReply(try saves.worker.hades2(command, params: params))
         }
         switch SelectedWorkerCommand(rawValue: command) {
         case .status:
@@ -76,7 +78,7 @@ final class Hades2Worker: WorkerAdapter {
     func close() {
         reader = nil
         previous = nil
-        saves?.editor.close()
+        saves?.worker.editor.close()
     }
 }
 

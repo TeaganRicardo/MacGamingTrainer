@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "overview", "discover"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "overview", "discover"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -12,7 +12,7 @@ extension Hades2SaveCodec {
         guard let domain = params["domain"] as? String,
               Self.projectedDomains.contains(domain),
               let scope = (params["scope"] ?? "all") as? String,
-              ["records", "resources", "all"].contains(scope),
+              ["records", "resources", "story", "all"].contains(scope),
               let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty,
               let filter = (params["stateFilter"] ?? "all") as? String,
               filter == "all" || (domain == "discover" && Self.discoveryFilters.contains(filter)),
@@ -25,9 +25,21 @@ extension Hades2SaveCodec {
         let needle = search.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let zh = language == "zh-CN"
         if domain != "discover" { page["nativeEvidenceUnavailable"] = false }
+        let story = domain == "entities" && ["story", "all"].contains(scope)
+        var claims = [SaveObject]()
+        if story || domain == "quests" {
+            let source = Result { try rewardSources() }
+            if case .failure = source { page["nativeEvidenceUnavailable"] = true }
+            claims = try Hades2SaveReward.rows(file: document, source: source,
+                labels: text?.index(language: language).displayNames ?? [:], zh: zh, search: !needle.isEmpty)
+        }
         var items: [SaveObject]
         if domain == "overview" {
             items = try overview(document.gameState(), pending: pendingCount, zh: zh)
+        } else if domain == "quests" {
+            items = claims
+        } else if domain == "entities" && scope == "story" {
+            items = []
         } else {
             items = try rows(document, language: language).map { raw in
                 var row = raw
@@ -38,13 +50,14 @@ extension Hades2SaveCodec {
             }
         }
         if domain == "entities" {
-            if scope != "all" {
+            if scope == "records" || scope == "resources" {
                 let selected = scope == "records" ? "playerStats" : "resources"
                 items.removeAll { $0["domain"] as? String != selected }
             }
-            if scope != "resources" {
+            if scope == "all" || scope == "records" {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
+            items += claims
             page["scope"] = scope
             let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit)
             page["entities"] = entities
@@ -55,8 +68,9 @@ extension Hades2SaveCodec {
         if domain == "discover" {
             items = try discover(items, state: document.gameState(), search: needle, filter: filter, zh: zh)
         } else {
+            let selected = domain == "quests" ? "questRewards" : domain
             items.removeAll { row in
-                row["domain"] as? String != domain || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
+                row["domain"] as? String != selected || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
                     (row[$0] as! String).lowercased().contains(needle)
                 })
             }
@@ -85,6 +99,9 @@ extension Hades2SaveCodec {
                 // Other identities need a populated balance, statistic or objective.
                 guard entries.contains(where: { row in
                     if row["domain"] as? String == "history" { return true }
+                    // Only stored quests enter an unfiltered page; the action's
+                    // false value means the reward is still available.
+                    if row["domain"] as? String == "questRewards" { return row["editable"] as? Bool == true }
                     let visible = row["editable"] as? Bool == true || row["domain"] as? String == "progression"
                     return visible && ((row["value"] as? NSNumber)?.doubleValue ?? 0) != 0
                 }) else { continue }
