@@ -49,13 +49,12 @@ struct HadesSaveMirror {
                               : "Sets the paired unlock state. Resource spending and story eligibility are separate records."]
     }
 
-    func row(_ language: String, lookup: Bool = false) -> SaveObject {
+    var keys: [HadesLuaValue] { fields.map { .string(Data($0.talent.key.utf8)) } }
+
+    func row(_ language: String) -> SaveObject {
         func name(_ language: String) -> String { fields.map { $0.talent.names[language]! }.joined(separator: " / ") }
         let value = HadesLuaValue.boolean(changes(to: true).isEmpty)
-        // Core's search columns are name + englishName. Supply both languages
-        // for lookup, but stage and review with the user's localized name.
-        let title = name(lookup ? "zh-CN" : language)
-        var result: SaveObject = ["id": id, "domain": "progression", "name": title, "englishName": name("en"),
+        var result: SaveObject = ["id": id, "domain": "progression", "name": name(language), "englishName": name("en"),
                                   "ownerId": id, "groupId": id, "valueType": value.kind,
                                   "displayValue": value.display, "value": value.typed, "editable": true]
         result.merge(Self.metadata(language)) { _, field in field }
@@ -69,16 +68,28 @@ struct HadesSaveMirror {
         }
     }
 
-    static func edit(_ draft: inout HadesSaveDocument, id: String, value: Any?) throws {
+    // A half-unlocked pair displays false but its left and right slots may
+    // still change. Only a fully recorded match has no linked writes.
+    static func unchanged(_ id: String, value: Any?, baseline: HadesSaveDocument) throws -> Bool {
+        guard case .boolean(let flag) = try HadesLuaValue.typedScalar(value) else { return false }
+        return try read(baseline, ids: [id]).first?.changes(to: flag).isEmpty == true
+    }
+
+    static func edit(_ draft: inout HadesSaveResources.Document, id: String, value: Any?) throws {
         guard let typed = value as? SaveObject, typed["luaType"] as? String == "boolean",
               typed["encoding"] == nil || typed["encoding"] is NSNull,
-              let enabled = saveBool(typed["value"]), let row = try read(draft, ids: [id]).first else {
+              let enabled = saveBool(typed["value"]), let row = try read(draft.file, ids: [id]).first else {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                               "Mirror row unlock requires a boolean and a unique pair.")
         }
-        for field in row.changes(to: enabled) {
-            let path = [game, unlocked, .text(Data(field.talent.key.utf8))]
-            try draft.values[0].setCatalogValue(.boolean(enabled), at: path[...])
+        let replacement = HadesLuaValue.boolean(enabled)
+        // A paired edit owns both slots, including any unchanged half.
+        for field in row.fields {
+            let key = Data(field.talent.key.utf8)
+            guard try draft.claim(.mirror(key), physical: false, value: replacement),
+                  !field.original.sameScalar(as: replacement) else { continue }
+            let path = [game, unlocked, .text(key)]
+            try draft.file.values[0].setCatalogValue(replacement, at: path[...])
         }
     }
 
@@ -103,5 +114,46 @@ struct HadesSaveMirror {
         result["actions"] = actions
         result["effectCount"] = count
         return result
+    }
+}
+
+extension HadesLuaBrowser {
+    static let progressionRoots = [
+        "MetaUpgrades", "MetaUpgradesUnlocked", "MetaUpgradeStagesUnlocked", "MetaUpgradesSelected",
+        "MetaUpgradeState", "AssistUnlocks", "ActiveMutators",
+    ]
+
+    static func mirrorSlot(_ index: Int) -> (zh: String, en: String) {
+        ("圣镜天赋行 #\(index)", "Mirror talent row #\(index)")
+    }
+
+    func progression(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
+        guard (2...3).contains(keys.count), case .string(let state) = keys[0], state.elementsEqual("GameState".utf8),
+              case .string(let bytes) = keys[1],
+              let root = Self.progressionRoots.first(where: { bytes.elementsEqual($0.utf8) }) else { return nil }
+        if root == "AssistUnlocks" { return try relationship(item, path: path, keys: keys, full: full) }
+        let catalog = try HadesSaveCatalog.shared.get()
+        var slot: Int?
+        if keys.count == 3 {
+            switch root {
+            case "MetaUpgradeStagesUnlocked": return nil
+            case "MetaUpgradesSelected":
+                guard case .number(let bits) = keys[2], let index = Int(exactly: Double(bitPattern: bits)),
+                      (1...catalog.mirrorRows.count).contains(index) else { return nil }
+                slot = index
+            default:
+                let ids = catalog.nativeIds
+                guard case .string(let raw) = keys[2], let name = String(validating: raw, as: UTF8.self),
+                      let found = ids.meta.firstIndex(of: name), ids.meta[found].utf8.elementsEqual(raw),
+                      catalog.names[name] != nil, !ids.diagnostics.contains(name) else { return nil }
+            }
+        }
+        var row = storedRow(item, path: path, keys: keys, full: full, catalog: catalog, entity: nil)
+        if let slot {
+            let title = Self.mirrorSlot(slot)
+            row["name"] = language == "zh-CN" ? title.zh : title.en
+            row["englishName"] = title.en
+        }
+        return row
     }
 }

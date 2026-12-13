@@ -152,9 +152,14 @@ struct HadesLuaBrowser {
             throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                               "Select a supported physical scalar.")
         }
-        if keys.count == 3, keys[0].display == "GameState", keys[1].display == "Resources",
-           case .string(let key) = keys[2] {
-            guard try draft.claimBalance(key, physical: true, value: replacement) else { return }
+        if keys.count == 3, keys[0].display == "GameState", case .string(let key) = keys[2] {
+            switch keys[1].display {
+            case "Resources":
+                guard try draft.claim(.balance(key), physical: true, value: replacement) else { return }
+            case "MetaUpgradesUnlocked":
+                guard try draft.claim(.mirror(key), physical: true, value: replacement) else { return }
+            default: break
+            }
         }
         _ = projectHeader(id, keys: keys, replacement: replacement, into: &draft.file.header)
         draft.file.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
