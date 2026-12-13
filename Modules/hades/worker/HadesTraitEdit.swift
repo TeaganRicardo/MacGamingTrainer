@@ -54,7 +54,7 @@ struct HadesTraitEdit {
         // Reject new siblings and keep existing copies of the same pair.
         // Update may replace one physical owner; expiration may grant one blessing.
         func scoped(_ after: Index, replacement: Bool = false, expiring: Bool = false) -> Bool {
-            var fresh = 0
+            var fresh: Data?
             for (other, old) in before where other != key && (sameSlot(old) || samePair(old)) {
                 guard let row = after[other], NSDictionary(dictionary: old).isEqual(NSDictionary(dictionary: row))
                 else { return false }
@@ -70,9 +70,17 @@ struct HadesTraitEdit {
                     guard expiring, let blessing, row["name"] as? String == blessing,
                           row["blessing"] as? String == blessing, row["curse"] as? String == name else { return false }
                 }
-                fresh += 1
+                guard fresh == nil else { return false }
+                fresh = other
             }
-            return fresh == (replacement || (expiring && blessing != nil) ? 1 : 0)
+            guard replacement || (expiring && blessing != nil) else { return fresh == nil }
+            // Unlike an additive stack, an edit rebuilds every member. An
+            // expiring curse also grants a new blessing, not a renamed owner.
+            guard let fresh, let prior = Self.membership(before), let retired = prior[key],
+                  let current = Self.membership(after), let granted = current[fresh],
+                  replacement || granted.count == 1 else { return false }
+            return prior.values.allSatisfy { $0.isDisjoint(with: granted) } &&
+                current.values.allSatisfy { $0.isDisjoint(with: retired) }
         }
         func removed(_ after: Index, expiring: Bool) -> Bool {
             guard after[key] == nil else { return false }
@@ -98,6 +106,10 @@ struct HadesTraitEdit {
                 guard after[key] == nil, scoped(after, replacement: true) else { return false }
                 let replacements = after.filter { before[$0.key] == nil && $0.value["name"] as? String == name }
                 guard replacements.count == 1, let row = replacements.first?.value else { return false }
+                // addTraits preserves the active blessing's original pair.
+                for field in ["curse", "blessing"] where selected[field] != nil || row[field] != nil {
+                    guard let expected = selected[field] as? String, row[field] as? String == expected else { return false }
+                }
                 return row["rarity"] as? String == rarity &&
                     (try? HadesPreferences.number(row["level"], level...level)) != nil
             }

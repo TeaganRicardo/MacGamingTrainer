@@ -88,6 +88,30 @@ private final class EquipmentReplay: WorkerAdapter {
                     let last = traits.count - 1
                     traits[last]["blessing"] = mode == "wrongPair" ? "Other" : nil
                     result["traits"] = traits
+                case "reuseOwner", "borrowTimer", "retiredTimer", "moveOld", "malformedMembers", "doubleGrant":
+                    let prior = session.observed!.fields["traits"] as! [Row]
+                    let selected = prior.first { $0["instanceId"] as? String == params["instanceId"] as? String }!
+                    let timer = prior.first { $0["name"] as? String == "CooldownTrait" }!
+                    let donor = mode == "borrowTimer" || mode == "retiredTimer" ? timer : selected
+                    let member = (donor["instanceId"] as! String).split(separator: ":").last!
+                    let replacement = action == .updateTrait ? selected["name"] : selected["blessing"]
+                    let target = mode == "moveOld" ? "CooldownTrait" : replacement as! String
+                    var traits = result["traits"] as! [Row]
+                    let priorIDs = Set(prior.compactMap { $0["instanceId"] as? String })
+                    let index = traits.firstIndex {
+                        $0["name"] as? String == target && (mode == "moveOld" || !priorIDs.contains($0["instanceId"] as! String))
+                    }!
+                    let id = traits[index]["instanceId"] as! String
+                    var members = id.split(separator: ":").last!.split(separator: ",")
+                    if mode == "doubleGrant" {
+                        members.append("100000")
+                        traits[index]["level"] = 2
+                    } else {
+                        members[0] = mode == "malformedMembers" ? "bad" : member
+                    }
+                    traits[index]["instanceId"] = "trait:" + target + ":" + members.joined(separator: ",")
+                    if mode == "retiredTimer" { traits.removeAll { $0["name"] as? String == "CooldownTrait" } }
+                    result["traits"] = traits
                 case "overlap", "borrowed", "departed":
                     let prior = session.observed!.fields["traits"] as! [Row]
                     var previous = prior.last!
@@ -205,6 +229,10 @@ enum Equipment {
                               ("wrongPair", 16), ("missingPair", 16), ("extra", 16), ("extra", 11), ("extra", 13),
                               ("extra", 7), ("startedNoOp", 7), ("staleStarted", 13), ("staleMissing", 13),
                               ("extra", 18), ("lostBlessing", 20), ("extra", 20), ("lostExisting", 20),
+                              ("doubleGrant", 16), ("pairedOnly", 9), ("missingPair", 27),
+                              ("reuseOwner", 9), ("borrowTimer", 9), ("retiredTimer", 9), ("moveOld", 9),
+                              ("malformedMembers", 9), ("reuseOwner", 16), ("borrowTimer", 16),
+                              ("retiredTimer", 16), ("moveOld", 16), ("reuseOwner", 20), ("reuseOwner", 25),
                               ("oldRows", 21), ("regressed", 21), ("wrongLevel", 22), ("wrongRarity", 22),
                               ("wrongHero", 23), ("wrongPair", 23), ("wrongDuration", 23), ("earlyBlessing", 23),
                               ("overlap", 22), ("borrowed", 22), ("departed", 22), ("pairedOnly", 26),
@@ -290,7 +318,8 @@ enum Equipment {
                         precondition((reply["error"] as? Row)?["presentation"] as? String == "hades.error.runtimeNotReady")
                         break
                     }
-                    precondition(error == (mode == "lostAck" ? "restart_required" : "outcome_unknown"))
+                    precondition(error == (mode == "lostAck" ? "restart_required" : "outcome_unknown"),
+                                 "\(label): \(error ?? "unexpected success")")
                     precondition(!fixture.session.ready && fixture.session.observed == nil)
                     let fresh = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
                     let restarted = try WorkerRouter(adapter: fresh)
