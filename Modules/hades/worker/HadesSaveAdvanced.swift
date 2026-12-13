@@ -7,7 +7,11 @@ extension HadesLuaBrowser {
         "h:map_name", "h:next_map_name",
     ]
 
-    func headerRow(_ id: String, catalog: HadesSaveCatalog) throws -> SaveObject {
+    static func scalarHeader(_ id: String) -> Bool {
+        headerIDs.contains(id) && id != "h:notable_lua_data"
+    }
+
+    func headerValue(_ id: String) throws -> HadesLuaValue {
         let header = document.header
         let value: HadesLuaValue
         switch id {
@@ -26,12 +30,22 @@ extension HadesLuaBrowser {
         case "h:next_map_name": value = .string(header.nextMap)
         default: throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery", "Unknown SGB1 field.")
         }
+        return value
+    }
+
+    func headerRow(_ id: String, catalog: HadesSaveCatalog) throws -> SaveObject {
         let key = HadesLuaValue.string(Data(id.utf8.dropFirst(2)))
-        return ["id": id, "baselineGeneration": generation, "name": label(key, language, catalog),
-                "englishName": label(key, "en", catalog), "group": language == "zh-CN" ? "文件头" : "File header",
-                "owner": "SGB1", "ownerId": "header", "groupId": "header", "valueType": value.kind,
-                "displayValue": value.display, "typedValue": value.typed, "hasChildren": false,
-                "editable": false, "operations": [String]()]
+        let value = try headerValue(id)
+        let editable = Self.scalarHeader(id)
+        var row: SaveObject = [
+            "id": id, "baselineGeneration": generation, "name": label(key, language, catalog),
+            "englishName": label(key, "en", catalog), "group": language == "zh-CN" ? "文件头" : "File header",
+            "owner": "SGB1", "ownerId": "header", "groupId": "header", "valueType": value.kind,
+            "displayValue": value.display, "typedValue": value.typed, "hasChildren": false,
+            "editable": editable, "operations": editable ? ["set"] : [],
+        ]
+        if editable { row["warning"] = Self.physicalWarning(language) }
+        return row
     }
 
     // Even unknown fields under a recognized entity keep its group boundary.
@@ -168,5 +182,41 @@ extension HadesLuaBrowser {
         return ["workspaceId": params["workspaceId"]!, "baselineGeneration": generation, "parentId": params["parentId"] ?? NSNull(),
                 "breadcrumbs": breadcrumbs, "rows": rows, "total": total, "offset": start, "limit": rows.count,
                 "nextOffset": start + rows.count]
+    }
+}
+
+extension HadesSaveResources.Document {
+    mutating func setHeader(_ id: String, value: HadesLuaValue, projected: Bool) throws {
+        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
+                                  "Expected a value of the SGB1 field's encoded type and range.")
+        switch (id, value) {
+        case ("h:location", .string(let bytes)): file.header.location = bytes
+        case ("h:map_name", .string(let bytes)): file.header.map = bytes
+        case ("h:next_map_name", .string(let bytes)): file.header.nextMap = bytes
+        case ("h:timestamp", .string(let bytes)):
+            // The wire is decimal text: never round a UInt64 timestamp through Double.
+            guard let text = String(validating: bytes, as: UTF8.self) else { throw invalid }
+            let digits = try text.unicodeScalars.map { scalar -> UInt8 in
+                guard scalar.properties.numericType == .decimal,
+                      let digit = scalar.properties.numericValue else { throw invalid }
+                return 48 + UInt8(digit)
+            }
+            guard let timestamp = UInt64(String(decoding: digits, as: UTF8.self)) else { throw invalid }
+            file.header.timestamp = timestamp
+        case (_, .number(let bits)):
+            guard let number = UInt32(exactly: Double(bitPattern: bits)) else { throw invalid }
+            if (id == "h:easy_mode" || id == "h:hard_mode") && number > UInt8.max { throw invalid }
+            // Caches project integers; signed zero remains distinct only in the typed intent.
+            guard try claim(.header(id), physical: projected, value: .number(bits: Double(number).bitPattern)) else { return }
+            switch id {
+            case "h:completed_runs": file.header.completedRuns = number
+            case "h:accumulated_meta_points": file.header.accumulatedMetaPoints = number
+            case "h:active_shrine_points": file.header.activeShrinePoints = number
+            case "h:easy_mode": file.header.easyMode = UInt8(number)
+            case "h:hard_mode": file.header.hardMode = UInt8(number)
+            default: throw invalid
+            }
+        default: throw invalid
+        }
     }
 }

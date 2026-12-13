@@ -68,7 +68,19 @@ extension WorkerSave where Codec == HadesSaveResources {
         }
         let reply: SaveObject
         do {
-            let candidate = try dispatch(command, params: input)
+            var verb = command
+            if command == "save_editor_stage", input["operation"] as? String == "set",
+               let id = input["entryId"] as? String, HadesLuaBrowser.scalarHeader(id) {
+                // Withdraw before projecting other edits. "0001" and signed zero
+                // are distinct from their normalized header representation.
+                let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
+                    let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: "en")
+                    guard input["baselineGeneration"] as? String == generation else { return [:] }
+                    return ["unchanged": try browser.headerValue(id).sameScalar(as: .typedScalar(input["value"]))]
+                }
+                if saveBool(baseline["unchanged"]) == true { verb = "save_editor_unstage" }
+            }
+            let candidate = try dispatch(verb, params: input)
             // Stage checks conflicts and unlocks first. A plain default then
             // withdraws this intent; raw IEEE input may materialize missing
             // links despite the identical displayed number.
@@ -110,7 +122,7 @@ extension WorkerSave where Codec == HadesSaveResources {
         let ids = actions.map { $0["id"] as! String }
         let mirror = ids.contains { $0.hasPrefix("mirror:") }
         let aspects = ids.contains(where: HadesSaveAspects.owns)
-        let physical = ids.contains { $0.hasPrefix("p:") }
+        let physical = ids.contains { $0.hasPrefix("p:") || $0.hasPrefix("h:") }
         guard mirror || aspects || physical else { return output }
         let projected = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
             var paired = mirror ? try HadesSaveMirror.project(review, baseline: document.file, language: language) : review
@@ -118,13 +130,19 @@ extension WorkerSave where Codec == HadesSaveResources {
                 let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: language)
                 var actions = paired["actions"] as! [SaveObject]
                 for (index, action) in actions.enumerated() {
-                    guard let id = action["id"] as? String, id.hasPrefix("p:") else { continue }
+                    guard let id = action["id"] as? String, id.hasPrefix("p:") || id.hasPrefix("h:") else { continue }
                     let fields = try browser.detail(id, full: false)
                     for key in ["owner", "group", "operations", "hasChildren", "warning"] { actions[index][key] = fields[key] }
-                    var header = document.file.header
-                    if let effect = try browser.projectHeader(id, keys: browser.resolve(id).keys,
-                                                              replacement: .typedScalar(action["typedValue"]), into: &header) {
-                        actions[index]["effects"] = [effect]
+                    let value = try HadesLuaValue.typedScalar(action["typedValue"])
+                    if id.hasPrefix("h:") {
+                        actions[index]["after"] = value.display
+                    } else if let (field, number) = try browser.projectedHeader(
+                        id, keys: browser.resolve(id).keys, replacement: value
+                    ), !ids.contains(field) {
+                        let row = try browser.detail(field, full: false)
+                        guard let before = row["displayValue"] as? String, before != String(number) else { continue }
+                        actions[index]["effects"] = [["id": field, "name": row["name"]!,
+                                                      "before": before, "after": String(number)]]
                         paired["effectCount"] = (paired["effectCount"] as! Int) + 1
                     }
                 }
