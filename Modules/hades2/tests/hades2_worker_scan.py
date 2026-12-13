@@ -12,9 +12,37 @@ from unittest.mock import patch
 
 from core.protocol import JsonlRequestRouter
 from core.target_probe import AmbiguousTargetError, LocatedTarget
-from games.hades2 import config, preparation
+from games.hades2 import config, diagnostics, preparation, transport_client
 from games.hades2.adapter import Hades2Adapter
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
+
+
+def compare_report(root, expected, actual, stale):
+    # The native worker reports itself, not the Python interpreter/binding.
+    assert actual["state"] == {} and actual["total"] == 51
+    assert actual["passed"] == sum(row["ok"] for row in actual["checks"])
+    for left, right in zip(expected["checks"], actual["checks"], strict=True):
+        key = left["id"]
+        if key == "backendProcess":
+            assert Path(right["detail"]).resolve() == (root / "worker").resolve() and right["ok"]
+            left["detail"] = right["detail"]
+        elif key == "install" and not stale:
+            # Foundation's resolved /tmp and Python's /private/tmp refer to the same fixture.
+            assert Path(left["detail"]).resolve() == Path(right["detail"]).resolve()
+            left["detail"] = right["detail"]
+        elif key == "python":
+            assert right["id"] == "nativeRuntime" and right["detail"].startswith("Swift · ") and right["ok"]
+            left.update(id="nativeRuntime", name="hades2.diagnostics.check.nativeRuntime", detail=right["detail"])
+        elif key in ("lldb", "lldbPython"):
+            name = "lldb" if key == "lldb" else "nativeDebugger"
+            left.update(id=name, name="hades2.diagnostics.check." + name, status="unknown", ok=False,
+                        detail="hades2.diagnostics.detail.unavailable")
+        elif stale and key in ("install", "gameBuild", "officialText"):
+            # Python still passes the stale install. Swift must not certify it after selection failed.
+            assert left["ok"]
+            left.update(status="unknown", ok=False, detail="hades2.diagnostics.detail.unavailable")
+        assert left == right, (left, right)
+    expected["passed"] = sum(row["ok"] for row in expected["checks"])
 
 
 def check_scan(sandbox, run):
@@ -46,7 +74,7 @@ def check_scan(sandbox, run):
 
         total = 0
 
-        def compare(*steps):
+        def compare(*steps, stale=()):
             nonlocal total
             preparation.invalidate_compatibility_cache()
             # Use shipping status/error projection with a transport that has
@@ -57,7 +85,13 @@ def check_scan(sandbox, run):
             requests, frames, replies = [], [], []
             with (patch("games.hades2.adapter.locate_target") as locate, patch.object(config, "HOME", root),
                   patch.object(preparation, "locate_target", return_value=None) as discovery,
-                  patch.object(preparation, "UUID", build["uuid"]), patch("logging.exception")):
+                  patch.object(preparation, "UUID", build["uuid"]), patch("logging.exception"),
+                  patch.dict(os.environ, {"HOME": str(root)}),
+                  patch.object(diagnostics, "__file__", str(root / "backend/diagnostics.py")),
+                  patch.object(diagnostics, "bounded_run", return_value=SimpleNamespace(returncode=1, stdout="", stderr="")),
+                  patch.object(diagnostics, "probe_worker_lldb", return_value=(False, "unavailable")),
+                  patch.object(transport_client, "debugger_worker_configuration", return_value=(None, None, None)),
+                  patch("core.diagnostics.platform.platform", return_value="fixture")):
                 adapter = Hades2Adapter(context=context, transport=transport, time_warp_controller=speed,
                                         identity=lambda *_: None)
                 router = JsonlRequestRouter(adapter, save_data_root=root / "save", target_running_probe=lambda: False)
@@ -86,6 +120,8 @@ def check_scan(sandbox, run):
             (root / "requests.json").write_text(json.dumps(requests))
             actual = run(root, "swift", journey="hades2.worker.scan")
             for index, (left, right) in enumerate(zip(replies, actual, strict=True)):
+                if requests[index]["command"] == "diagnostics":
+                    compare_report(root, left["result"], right["result"], index in stale)
                 if left.get("error", {}).get("code") == "operation_failed":
                     # POSIX and Foundation describe a failed read in different words.
                     for row in (left, right):
@@ -95,6 +131,20 @@ def check_scan(sandbox, run):
             total += len(actual)
             return actual
 
+        def checks(reply):
+            return {row["id"]: row for row in reply["result"]["checks"]}
+
+        def native_reports(frames, *commands):
+            # No process evidence may be requested for a cold report. Only scans consume frames.
+            (root / "scans.json").write_text(json.dumps(frames))
+            (root / "requests.json").write_text(json.dumps([
+                {"id": str(index), "command": command} for index, command in enumerate(commands)
+            ]))
+            return run(root, "swift", journey="hades2.worker.scan")
+
+        cold = checks(native_reports([], "diagnostics")[0])
+        assert not any(cold[key]["ok"] for key in ("install", "gameBuild", "officialText", "symbols", "saves"))
+        assert cold["gameBuild"]["detail"] == "hades2.error.gameNotInstalled"
         assert compare([])[0]["error"]["code"] == "not_installed"
         primary = install(steam, build["bundleVersion"], build["steamBuildID"])
         plist = primary / "Contents/Info.plist"
@@ -132,6 +182,74 @@ def check_scan(sandbox, run):
         assert replies[8]["state"]["pid"] == 4242 and replies[8]["state"]["desiredFeatures"]["infiniteMoney"]
         assert replies[9]["result"] == replies[10]["result"] == replies[12]["result"] == replies[14]["result"]
         assert replies[15]["result"]["catalogGeneration"] is None
+
+        report = {"command": "diagnostics"}
+
+        missing = checks(compare([], report)[1])
+        assert missing["gameBuild"]["ok"] and missing["officialText"]["status"] == "warning"
+        assert not missing["symbols"]["ok"] and not missing["saves"]["ok"]
+        saves = root / expected["saveManagement"]["roots"][0]["path"].removeprefix("~/")
+        saves.mkdir(parents=True)
+        symbols = root / "backend/symbols.json"
+        symbols.parent.mkdir()
+        symbols.write_text("{}")
+        text = primary / "Contents/Resources/Content/Game/Text/zh-CN/HelpText.sjson"
+        text.parent.mkdir(parents=True)
+        text.write_text('Id="WeaponUpgrade" DisplayName="测试"')
+        current = [(4242, primary)]
+        replies = compare(current, report, set_money, current + [(1212, alternate)], report, "failed", report,
+                          selected, report, [], report, dict(report, id="1"), set_money, stale=(4, 6))
+        healthy = checks(replies[1])
+        assert all(healthy[k]["ok"] for k in ("gameBuild", "install", "officialText", "saves", "symbols"))
+        assert healthy["officialText"]["detail"] == "测试"
+        assert healthy["process"]["status"] == "unknown" and healthy["process"]["detailArguments"] == ["4242"]
+        assert replies[2]["result"]["pid"] == 4242 and replies[12]["result"]["pid"] is None
+        assert checks(replies[8])["gameBuild"]["status"] == "warning" and not checks(replies[8])["officialText"]["ok"]
+        assert checks(replies[10])["gameBuild"]["ok"] and "detailArguments" not in checks(replies[10])["process"]
+        assert replies[1] == replies[11]
+        # A newly selected incompatible bundle does have fresh evidence: do not
+        # replace it with either the previous successful scan or an unknown.
+        cold, _, failed, latest = native_reports(
+            [{"4242": str(primary)}, {"4242": str(wrong_slice)}], "diagnostics", "scan", "scan", "diagnostics"
+        )
+        assert checks(cold)["gameBuild"]["ok"] and checks(cold)["officialText"]["ok"]
+        assert failed["error"]["presentation"] == "hades2.error.uuidLookupFailed"
+        latest = checks(latest)
+        assert Path(latest["install"]["detail"]).resolve() == wrong_slice
+        assert latest["gameBuild"]["detail"] == "hades2.error.uuidLookupFailed"
+        assert latest["gameBuild"]["status"] == "warning" and not latest["officialText"]["ok"]
+        # A selected installation keeps one shared index for Save. A new diagnostic
+        # needs current name evidence even from a file outside the description watchlist.
+        pinned = root / "Selected.app"
+        shutil.copytree(primary, pinned)
+        source = pinned / text.relative_to(primary)
+        source.unlink()
+        source = source.with_name("AltText.sjson")
+        source.write_text('Id="WeaponUpgrade" DisplayName="甲"')
+        inode = source.stat().st_ino
+        (root / "scans.json").write_text("[]")
+        (root / "requests.json").write_text(json.dumps([
+            {"id": "first", "command": "diagnostics"},
+            {"id": "changed", "command": "diagnostics", "fixtureText": 'Id="WeaponUpgrade" DisplayName="乙"'},
+            {"id": "missing", "command": "diagnostics", "fixtureText": 'Id="OtherUpgrade" DisplayName="乙"'},
+            {"id": "restored", "command": "diagnostics", "fixtureText": 'Id="WeaponUpgrade" DisplayName="丙"'},
+        ]))
+        pinned_rows = run(root, "swift", journey="hades2.worker.scan")
+        assert source.stat().st_ino == inode
+        names = [checks(reply)["officialText"] for reply in pinned_rows]
+        assert [row["detail"] for row in names] == [
+            "甲", "乙", "hades2.diagnostics.detail.missingWeaponUpgrade", "丙",
+        ], names
+        assert [row["status"] for row in names] == ["passed", "passed", "warning", "passed"]
+        assert [row["ok"] for row in names] == [True, True, False, True]
+        shutil.rmtree(pinned)
+        saves.rmdir()
+        saves.symlink_to(root)
+        assert not checks(compare([], report)[1])["saves"]["ok"]
+        saves.unlink()
+        saves.write_text("not a directory")
+        assert not checks(compare([], report)[1])["saves"]["ok"]
+        saves.unlink()
 
         # Python inspects the expected bundle paths even when discovery falls
         # back to the conventional installation. Resolve only the leaf's kind.
@@ -187,14 +305,16 @@ def check_scan(sandbox, run):
                 assert compare([])[0]["state"]["status"] == "incompatible"
         finally:
             plist.chmod(0o600)
-        for version in (int(build["bundleVersion"]), False):
+        for version in (int(build["bundleVersion"]), False, 0, ""):
             install(steam, version, build["steamBuildID"])
             changed, _, noop = compare([], {"command": "reload_preferences"}, set_money)
             assert changed["result"]["warnings"] == [key] and noop["result"] == {}
+            assert checks(compare([], report)[1])["gameBuild"]["status"] == "warning"
         install(steam, build["bundleVersion"], build["steamBuildID"])
         (steam / f"appmanifest_{config.STEAM_APP_ID}.acf").unlink()
         fallback, noop = compare([], set_money)
         assert fallback["result"]["steamBuild"] is None and noop["result"] == {}
+        assert checks(compare([], report)[1])["gameBuild"]["detailArguments"][1] == "—"
         (primary / "Contents/Info.plist").write_bytes(b"invalid")
         assert compare([])[0]["state"]["status"] == "incompatible"
-        print(f"Hades II detached scan: {total} Host replies match Python")
+        print(f"Hades II detached scan: {total} Python-paired Host replies + 9 native installation evidence replies")

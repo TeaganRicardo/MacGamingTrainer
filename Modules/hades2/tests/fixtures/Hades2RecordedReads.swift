@@ -72,7 +72,12 @@ extension Hades2Worker {
                     return rows.keys.map { .init(pid: Int32($0)!, command: "Hades II") }
                 }, path: { selected[String($0)]! + "/Contents/MacOS/Hades II" }, identify: { _ in nil })
             let presence = Hades2Presence(directory: dataDirectory, probe: probe)
-            self.init(reader: nil, presence: presence,
+            let pinned = root.appendingPathComponent("Selected.app").resolvingSymlinksInPath()
+            let startup: Hades2Installation = FileManager.default.fileExists(atPath: pinned.path)
+                ? .selected(bundle: pinned, text: Hades2InstalledText(game: pinned)) : .missing
+            let codec = Hades2SaveCodec(installation: startup, manifest: manifest)
+            let saves = try WorkerSave(dataDirectory: dataDirectory, codec: codec, running: { false })
+            self.init(reader: nil, presence: presence, saves: (saves, codec),
                       profiles: try Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()))
             return
         }

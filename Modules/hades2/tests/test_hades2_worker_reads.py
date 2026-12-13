@@ -33,8 +33,19 @@ var exited = false
 try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
     onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
     onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
-for request in requests { process.send(request) { error in precondition(error == nil) } }
 let deadline = Date().addingTimeInterval(20)
+for (index, var request) in requests.enumerated() {
+    if let text = request.removeValue(forKey: "fixtureText") as? String {
+        // Modify only the synthetic startup bundle, after receipt of the previous report.
+        while replies.count < index && !exited && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+        }
+        precondition(replies.count == index)
+        let source = base.appendingPathComponent("Selected.app/Contents/Resources/Content/Game/Text/zh-CN/AltText.sjson")
+        try Data(text.utf8).write(to: source)
+    }
+    process.send(request) { error in precondition(error == nil) }
+}
 while replies.count < requests.count && !exited && Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.005))
 }

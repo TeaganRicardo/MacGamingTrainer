@@ -40,6 +40,8 @@
     "hades2.diagnostics.check.lldbPython": "Debugger worker LLDB Python binding",
     "hades2.diagnostics.check.luaConnection": "Lua Connection",
     "hades2.diagnostics.check.luaRevision": "Lua Runtime Revision",
+    "hades2.diagnostics.check.nativeDebugger": "Native Debugger Worker",
+    "hades2.diagnostics.check.nativeRuntime": "Swift Runtime",
     "hades2.diagnostics.check.officialText": "Official Chinese Text",
     "hades2.diagnostics.check.process": "{0} Process",
     "hades2.diagnostics.check.protocolVersion": "Protocol Version",
