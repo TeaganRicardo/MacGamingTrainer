@@ -3,7 +3,8 @@ import Foundation
 /// Scalar statistics, persistent inventory balances and stored gift and history records.
 /// A confirmed inventory edit may create Resources, never a missing GameState.
 struct Hades2SaveCodec: SaveEditorCodec {
-    var text: Hades2InstalledText?
+    let installation: Hades2Installation
+    var text: Hades2InstalledText? { installation.text }
 
     private struct Field {
         let name: String

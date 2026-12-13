@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import sys
 import tempfile
 from unittest.mock import patch
@@ -305,7 +306,20 @@ def check_records(answers, editor, root):
 def exercise(root):
     saves = root / "saves"
     saves.mkdir()
-    game = root / "Fixture.app"
+    manifest = json.loads((root / "module.json").read_bytes())
+    target = manifest["targetApplication"]
+    name = target["processName"]
+    game = root / "Library/Application Support/Steam/steamapps/common" / name / (name + ".app")
+    for bundle in (game, root / "Running.app"):
+        executable = bundle / "Contents/MacOS" / name
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleExecutable": name, "CFBundleIdentifier": target["bundleIdentifier"],
+        }))
+    selected = root / "Running.app/Contents/Resources/Content/Game/Text/en/HelpText.sjson"
+    selected.parent.mkdir(parents=True)
+    selected.write_text('Id="MetaCurrency" DisplayName="Running copy"')
     for language, name in [("en", "Ashes"), ("zh-CN", "灰烬")]:
         location = game / "Contents/Resources/Content/Game/Text" / language
         location.mkdir(parents=True)
