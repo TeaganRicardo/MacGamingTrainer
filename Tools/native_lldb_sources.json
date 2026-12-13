@@ -1,0 +1,37 @@
+{
+  "archives": {
+    "llvm": {
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/llvm-project-23.1.7.src.tar.xz",
+      "sha256": "dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c"
+    },
+    "xz": {
+      "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.xz",
+      "sha256": "753b33d20371fc0765e202763ef7771000b255fcb0b73951cf8c2baa86be47d2"
+    },
+    "zstd": {
+      "url": "https://github.com/meta/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz",
+      "sha256": "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8"
+    },
+    "z3": {
+      "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3-5.5.0-source.tar.gz",
+      "sha256": "ae601820dab340a831df42f7d2f74ff13a523a2616dcec98002b0fb66db2c83d"
+    }
+  },
+  "patches": {
+    "Modules/hades/evidence/1263-rosetta-cache/llvm-23.1.7-rosetta-cache.patch": "105ea34d659c4da8735c2df31e875d2b3fc298bc66f4869fbe2180192714d02c",
+    "Modules/hades/evidence/1263-rosetta-cache/llvm-23.1.7-attach-latency.patch": "1b2d1343ef77be0a129c6b224d74ba6ac59478cddff777f72c50e67a664b9a1b"
+  },
+  "licenses": {
+    "clang/LICENSE.TXT": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47",
+    "lldb/LICENSE.TXT": "76be4deddeef87f6fa9940f4992a9506c7bb222af60eb3b2a47cf65719528bbe",
+    "llvm/LICENSE.TXT": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+    "xz/COPYING": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8",
+    "xz/COPYING.0BSD": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1",
+    "xz/COPYING.GPLv2": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+    "xz/COPYING.GPLv3": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "xz/COPYING.LGPLv2.1": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+    "z3/LICENSE.txt": "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337",
+    "zstd/COPYING": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
+    "zstd/LICENSE": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+  }
+}

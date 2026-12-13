@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import plistlib
@@ -18,6 +17,8 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "Tools"))
 import bundled_lldb_runtime as runtime  # noqa: E402
+import native_lldb_candidate as candidate  # noqa: E402
+from native_lldb_candidate import digest, verify_artifact  # noqa: E402
 
 WORKER_ARCH = runtime.RUNTIME_ID.rsplit("-", 1)[1]
 
@@ -38,16 +39,6 @@ def size(path):
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
 
 
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def verify_artifact(path, expected):
-    if not path.is_file() or digest(path) != expected:
-        raise ValueError(f"missing or mismatched artifact: {path.name}")
-
-
 def check_rejections(root, worker, library):
     # Deliberately mispair worker and runtime without launching either.
     for expected, other in ((worker, library), (library, worker)):
@@ -60,7 +51,8 @@ def check_rejections(root, worker, library):
             raise AssertionError(f"preflight accepted {path}")
 
 
-def prepare(root, build, python, native_build, *, worker_source=HERE / "worker.cpp", extra_flags=()):
+def prepare(root, build, python, native_build, *, worker_source=HERE / "worker.cpp", extra_flags=(),
+            include_clang_notice=False):
     source = python / runtime.APP_DIR
     runtime.validate(source)
     name, (_, original) = next((n, spec) for n, spec in runtime.LIBRARIES.items() if n.startswith("liblldb."))
@@ -89,6 +81,11 @@ def prepare(root, build, python, native_build, *, worker_source=HERE / "worker.c
     if native_build:
         library.unlink()
         runtime.relocated_library(build / original, library)
+    if include_clang_notice:
+        # The original Python staging has LLVM and LLDB notices, not Clang's distinct license.
+        clang_notice = stage / "licenses/clang/LICENSE.TXT"
+        clang_notice.parent.mkdir(exist_ok=True)
+        shutil.copyfile(Path(sdk).parent / "clang/LICENSE.TXT", clang_notice)
     binary = stage / "bin/worker"
     command(
         "xcrun",
@@ -164,16 +161,33 @@ def check_deployment(worker, minimum):
 
     payload = worker.parents[1]
     images = [worker, *sorted((payload / "lib").glob("*.dylib"))]
-    versions = {
-        path.relative_to(payload).as_posix(): macos_build_version(path, WORKER_ARCH)[0]
+    linked = {
+        path.relative_to(payload).as_posix(): macos_build_version(path, WORKER_ARCH)
         for path in images
     }
+    versions = {name: fields[0] for name, fields in linked.items()}
     incompatible = [name for name, value in versions.items() if version_components(value) > version_components(minimum)]
     print(json.dumps(dict(
         architecture=WORKER_ARCH, minimumMacOS=minimum, imageMinimumMacOS=versions, incompatibleImages=incompatible,
     )), flush=True)
     if incompatible:
         raise SystemExit(f"Debugger images require newer than macOS {minimum}: {', '.join(incompatible)}")
+    return linked
+
+
+def compiler_record(native_build):
+    cache = native_build / "CMakeCache.txt"
+    compiler = Path(output("xcrun", "--find", "clang++"))
+    configured = re.search(r"^CMAKE_CXX_COMPILER:[^=]+=(.+)$", cache.read_text(), re.MULTILINE)
+    if not configured or not compiler.samefile(configured[1]):
+        raise ValueError("native LLDB and worker need the same C++ compiler")
+    return dict(
+        clangVersion=output("xcrun", "clang++", "--version").splitlines()[0],
+        clangSHA256=digest(compiler),
+        xcode=output("xcodebuild", "-version"),
+        sdkBuild=output("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
+        nativeCacheSHA256=digest(cache),
+    )
 
 
 def beats(path):
@@ -277,7 +291,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-deployment", action="store_true", help="Check the moved native payload without running it")
     mode.add_argument("--survival", action="store_true", help="Check same-target recovery across a worker exit")
+    parser.add_argument("--export-candidate", type=Path, help="Keep the checked ZIP and its receipt in a new directory")
+    parser.add_argument("--source-archives", type=Path, help="Directory containing the pinned source archives")
     args = parser.parse_args()
+    if args.export_candidate or args.source_archives:
+        if not (args.check_deployment and args.export_candidate and args.source_archives):
+            parser.error("export requires --check-deployment, --export-candidate and --source-archives together")
     if args.check_deployment and not args.native_build:
         parser.error("deployment verification needs the Python-disabled build")
     if args.survival and not args.native_build:
@@ -292,11 +311,20 @@ def main():
             from module_support import load_product_declaration
 
             minimum = load_product_declaration()["minimumMacOS"]
+            if args.export_candidate:
+                verified_inputs = candidate.inputs(args.source_archives)
+                compiler = compiler_record(args.native_build)
             worker = prepare(
                 root, args.build.resolve(), python, args.native_build,
-                extra_flags=(f"-mmacosx-version-min={minimum}",),
+                extra_flags=(f"-mmacosx-version-min={minimum}",), include_clang_notice=bool(args.export_candidate),
             )
-            check_deployment(worker, minimum)
+            versions = check_deployment(worker, minimum)
+            if args.export_candidate:
+                selector = candidate.export_candidate(
+                    args.export_candidate, root / "worker.zip", worker.parents[1],
+                    verified_inputs, versions, compiler,
+                )
+                print(json.dumps(dict(receiptSHA256=selector)))
             return
         server = (
             Path(output("xcrun", "--find", "lldb")).resolve().parents[3]

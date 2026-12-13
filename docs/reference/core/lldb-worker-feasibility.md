@@ -310,3 +310,52 @@ architecture and identity, and run the moved signed archive probe against
 the exact staged libraries. A build explicitly requesting that payload
 should report a missing or mismatched archive before packaging. No workflow,
 product default or deployment target changes in this slice.
+
+## Retain one checked pilot for comparison (#1486)
+
+The [source lock](../../../Tools/native_lldb_sources.json) names upstream release
+assets, their published SHA-256 values, the two patch files and the exact
+notices from those archives. Obtain the four **release assets**, not GitHub's
+automatic source snapshots. Keep their basenames in `$ARCHIVES`. No tool
+downloads, executes or patches upstream sources for you.
+
+```sh
+python3.15 -B Tools/native_lldb_candidate.py sources "$ARCHIVES"
+export CC="$(xcrun --find clang)" CXX="$(xcrun --find clang++)"
+```
+
+Use those sources in the clean Apple Silicon builds above. Use the selected
+Xcode for every prefix and set the compilers **before** the first configure.
+Keep the original LLVM tree, with the Clang license and both LLDB patches.
+After rebuilding the App and the Python-disabled library, choose a **new**
+output directory under an existing parent:
+
+```sh
+python3.15 -B tests/fixtures/lldb_worker/measure.py "$APP" "$LLDB_BUILD" \
+  --native-build "$NATIVE_BUILD" --check-deployment \
+  --source-archives "$ARCHIVES" --export-candidate "$CANDIDATE"
+```
+
+Only this export adds Clang's own notice to the pilot. The original ZIP
+and `candidate.json` are retained after extraction, signature, dependency
+and deployment checks. The receipt binds the input lock, worker source,
+toolchain file, current compiler and SDK build, native CMake cache digest,
+each linked image's SHA-256, minimum OS and SDK, and the ZIP digest. Compare
+the printed `receiptSHA256` out of band and pin it independently of the
+download. Do not regenerate it from a candidate received for inspection.
+
+Use one selection command in a local, CI or release **qualification** checkout:
+
+```sh
+python3.15 -B Tools/native_lldb_candidate.py select "$CANDIDATE" \
+  --receipt-sha256 "$REVIEWED_RECEIPT_SHA256"
+```
+
+This prints only the path to the matching ZIP, before extraction. A mismatch
+is an error, not an invitation to select the local Python build. No automated
+job or product build requests this candidate. This is the fixture worker,
+not a shipping executable. A source lock identifies the required inputs;
+it does not prove a prebuilt dependency came from them. Keep clean build
+logs for every prefix. The actual signed, relocated Apple Silicon and
+Rosetta runs, on the product floor and without a development prefix, remain
+required. An archive digest does not replace signature or runtime checks.
