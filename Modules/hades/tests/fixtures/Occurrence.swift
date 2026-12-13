@@ -25,11 +25,17 @@ final class OccurrenceAdapter: WorkerAdapter {
             trace.append(["method": command, "values": arguments])
             let mode = step["fault"] as? String
             if mode == "lost" { throw POSIXError(.ETIMEDOUT) }
-            if command == "apply_world_exit" || command == "cancel_world_exit", mode == "refused" || mode == "reroll" {
-                // The nonce matches even when a preview failed after assignment.
-                // A staleDoor diagnostic alone cannot authorize a clean refusal.
-                guard let counts = step["effects"] as? [String], counts.count == 2, counts[0] == counts[1]
-                else { throw WorkerFailure("outcome_unknown", "hades.error.staleDoor") }
+            let measured = ["apply_world_exit", "cancel_world_exit", "generate_fishing", "generate_chaos_gate"]
+            if measured.contains(command), mode == "refused" || mode == "reroll" || mode == "unavailable" {
+                // Generation needs the room fields too: fishing takes
+                // ownership before the first callback can update its count.
+                let fields = command.hasPrefix("generate_") ? 13 : 3
+                guard let effects = step["effects"] as? [String], effects.count == 2,
+                      effects[0].split(separator: ":").count == fields, effects[0] == effects[1]
+                else { throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown") }
+            }
+            if mode == "unavailable" {
+                throw HadesColdConnect.Refusal(id: nonce, reason: .worldUnavailable)
             }
             if mode == "refused" || mode == "staleRefusal" {
                 throw HadesColdConnect.Refusal(id: mode == "refused" ? nonce : "prior", reason: .staleRoom)
@@ -83,9 +89,11 @@ enum Occurrence {
             let adapter = try OccurrenceAdapter(dataDirectory: directory)
             let router = try WorkerRouter(adapter: adapter)
             for step in rows as! [[String: Any]] {
+                if step["detach"] as? Bool == true { adapter.close() }
                 adapter.step = step
                 let request = step["request"] as! [String: Any]
                 let acks = adapter.acknowledgements
+                let sends = adapter.trace.count
                 let bytes = try router.route(request)
                 let decoded = try BackendFiles.json(bytes)
                 // Conflicts are fresh errors, not cached receipts.
@@ -96,7 +104,7 @@ enum Occurrence {
                 if (decoded["error"] as? [String: Any])?["code"] as? String == "outcome_unknown" {
                     precondition(adapter.acknowledgements == acks)
                 }
-                if ["refused", "reroll"].contains(step["fault"] as? String ?? ""),
+                if sends < adapter.trace.count, ["refused", "reroll", "unavailable"].contains(step["fault"] as? String ?? ""),
                    (decoded["error"] as? [String: Any])?["code"] as? String == "runtime_not_ready" {
                     let pending = try adapter.journal.read()
                     precondition(pending == nil && adapter.connection.observed == nil)
