@@ -48,7 +48,7 @@ extension HadesLuaValue {
             }
             return ["luaType": kind, "value": value]
         case .string(let bytes):
-            if let value = String(data: bytes, encoding: .utf8) { return ["luaType": kind, "value": value] }
+            if let value = String(validating: bytes, as: UTF8.self) { return ["luaType": kind, "value": value] }
             return ["luaType": kind, "encoding": "base64", "value": bytes.base64EncodedString()]
         case .table(let count, let entries):
             return ["luaType": kind, "encoding": "pairs", "arraySize": count, "hashSize": entries.count - count,
@@ -68,7 +68,7 @@ extension HadesLuaValue {
             let text = String(value)
             return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
         case .string(let bytes):
-            return String(data: bytes, encoding: .utf8) ?? "base64:" + bytes.base64EncodedString()
+            return String(validating: bytes, as: UTF8.self) ?? "base64:" + bytes.base64EncodedString()
         case .table(_, let entries): return "\(entries.count) entries"
         }
     }

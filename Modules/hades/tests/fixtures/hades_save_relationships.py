@@ -16,7 +16,8 @@ def check_relationships(home, saves, service, request, run):
     catalog = json.loads((Path(__file__).resolve().parents[2] / "backend/save_catalog.json").read_text())
     npc = "NPC_Achilles_01"
     assist = "AchillesPatroclusAssistTrait"
-    traits = Entries([(1, "é"), ("1", "string"), (True, "boolean"), (2.5, "fraction"), (2, b"\xff")], array=1)
+    traits = Entries([(1, "é"), ("1", "string"), (True, "boolean"), (2.5, "fraction"),
+                      (2, b"\xff"), (3, "Straße:é"), (4, b"\xef\xbb\xbfx")], array=1)
     gifts = Entries([(npc, Entries([("Value", 4), ("NewTraits", traits), ("Value", 5), ("Opaque", 999)])),
                      (npc, {"Value": 6}), ("DefaultGiftData", {"Value": 50}), ("NotAnNPC", {"Value": None})])
     state = {"Gift": gifts, "NPCInteractions": {npc: 12, "NPC_Dusa_01": None},
@@ -45,6 +46,8 @@ def check_relationships(home, saves, service, request, run):
         query("last", offset=99), query("grants", parentId=granted), query("parent", parentId=gift + "/1", language="zh-CN"),
         query("owners", query=catalog["names"][npc]["zh-CN"] + " 赠礼"),
         query("trait", query="Newly granted trait #1", language="zh-CN"), query("index", query="新获信物与效果 #2"),
+        query("sharp-s", query="STRASSE:"), query("composed", query="straße:é"),
+        query("decomposed", query="straße:e\u0301"),
         query("unlocks", query=catalog["names"][assist]["en"].upper(), language="zh-CN"),
         edit("table", "detail", entryId=granted), edit("value", "detail", entryId=progress, language="zh-CN"),
         stage("same", progress, 5), stage("change", progress, 8), stage("revert", progress, 5),
@@ -52,11 +55,17 @@ def check_relationships(home, saves, service, request, run):
         edit("undo", "unstage", entryId=unlocked), edit("cancel", "cancel"),
         stage("progress", progress, 11), stage("count", interactions, 31),
         stage("unlock", unlocked, True), stage("string", granted + "/1", "e\u0301"),
+        *(stage("valid64-" + value, granted + "/9", {"luaType": "string", "encoding": "base64", "value": value})
+          for value in ("", "SW5r", "Zh==", "gAB=")),
+        stage("bom", granted + "/13", {"luaType": "string", "encoding": "base64", "value": "eA=="}),
         stage("bytes", granted + "/9", {"luaType": "string", "encoding": "base64", "value": "gAA="}),
         stage("nil", interactions[:-1] + "3", "present"), stage("clear", interactions[:-1] + "3", None),
         edit("baseline", "detail", entryId=progress), edit("review", "review", language="zh-CN"),
     ]
+    invalid64 = ["====", "aa=a", "/w=Z", "/w===", "/w==AAAA", "gAA", "TW!u", "TQ==\n", "a===", "AAAA===="]
     blocked = [
+        *(stage("bad64-" + value, granted + "/9", {"luaType": "string", "encoding": "base64", "value": value})
+          for value in invalid64),
         stage("table-set", granted, 8), stage("key", gift + "/1/4", 8), stage("unknown", gift + "/1/7", 8),
         stage("missing-name", gift + "/5/1", 8), stage("foreign", "p:$open:0/1/5/3", 8),
         stage("invalid", granted + "/1", {"luaType": "string", "encoding": "base64", "value": "?"}),
@@ -66,10 +75,22 @@ def check_relationships(home, saves, service, request, run):
     ]
     apply = edit("apply", "apply", draftEntryIds=[granted + "/9"])
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target),
-                           *batch, *blocked, apply, apply, stage("stale", progress, 13))
+                           *batch, *blocked, edit("retained", "review", language="zh-CN"),
+                           apply, apply, stage("stale", progress, 13))
     actual = {r["id"]: r for r in replies}
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
     gen = ws.baseline_generation
+    for value in invalid64:
+        try:
+            save_values.from_typed({"luaType": "string", "encoding": "base64", "value": value})
+        except ValueError:
+            continue
+        raise AssertionError(("unexpected Python Base64 acceptance", value))
+    accepted = [v for v in invalid64 if actual["bad64-" + v]["ok"]]
+    assert not accepted, accepted
+    for value in invalid64:
+        assert actual["bad64-" + value]["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
+    assert actual["retained"]["result"] == actual["review"]["result"]
     for item in batch:
         label = item["id"]
         params = json.loads(json.dumps(item["params"]).replace("$open", gen))
@@ -95,7 +116,7 @@ def check_relationships(home, saves, service, request, run):
     assert all(not actual[item["id"]]["ok"] for item in blocked), [x["id"] for x in blocked if actual[x["id"]]["ok"]]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]
-    assert applied["verified"] and applied["hot"] and applied["changeCount"] == 5
+    assert applied["verified"] and applied["hot"] and applied["changeCount"] == 6
     assert applied["continuousDraftEntryIds"] == [] and (saves / "Profile1.sav").read_bytes() == raw
     ws.apply(baseline_generation=gen)
     expected = HadesSaveDocument.load(oracle / "Profile2.sav")

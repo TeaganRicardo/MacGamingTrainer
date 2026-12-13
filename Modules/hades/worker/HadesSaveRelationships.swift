@@ -15,7 +15,16 @@ extension HadesLuaValue {
         case "string":
             guard let text = typed["value"] as? String else { throw invalid }
             if plain { return .string(Data(text.utf8)) }
-            guard typed["encoding"] as? String == "base64", let bytes = Data(base64Encoded: text) else { throw invalid }
+            // Foundation can decode "====" as a NUL. Require complete quartets and
+            // at most two trailing pads, but keep Python's tolerance of nonzero pad bits.
+            let padding = text.hasSuffix("==") ? 2 : text.hasSuffix("=") ? 1 : 0
+            guard typed["encoding"] as? String == "base64", text.utf8.count % 4 == 0,
+                  text.utf8.dropLast(padding).allSatisfy({ byte in
+                      switch byte {
+                      case 65...90, 97...122, 48...57, 43, 47: return true
+                      default: return false
+                      }
+                  }), let bytes = Data(base64Encoded: text) else { throw invalid }
             return .string(bytes)
         default: throw invalid
         }
@@ -89,7 +98,7 @@ extension HadesLuaBrowser {
               let limit = BackendFiles.integer(params["limit"] ?? 100), (1...200).contains(limit),
               let query = (params["query"] ?? "") as? String, query.unicodeScalars.count <= 256 else { throw invalid }
         let catalog = try HadesSaveCatalog.shared.get()
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+        let words = HadesCatalog.folded(query).split(whereSeparator: \.isWhitespace)
         var breadcrumbs = [[String: String]]()
         var groups = [String: [SaveObject]](), order = [String](), matches = Set<String>()
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
@@ -105,8 +114,8 @@ extension HadesLuaBrowser {
                     var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
                     for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
                     if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
-                    let text = terms.joined(separator: " ").lowercased()
-                    if words.allSatisfy({ text.contains($0) }) { matches.insert(owner) }
+                    let text = HadesCatalog.folded(terms.joined(separator: " "))
+                    if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
                 }
             }
             guard keys.count < 5, depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
