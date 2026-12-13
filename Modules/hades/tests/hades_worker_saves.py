@@ -184,7 +184,7 @@ def check_resource_editor(home, saves, service, request, run):
     results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
     opened = results["open"]
     assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
-    assert opened["domains"] == ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"]
+    assert opened["domains"] == ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"]
     assert opened["target"] == target
     baseline = opened["baselineGeneration"]
     assert results["absent-zero"]["count"] == results["same"]["count"] == 0
