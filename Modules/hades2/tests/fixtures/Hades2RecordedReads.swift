@@ -21,6 +21,7 @@ private final class RecordedReads: Hades2ResidentSource {
     private var connecting = false
     private var closeCount = 0
     private var cursor = 0
+    var resourceRecovery: Hades2ResourceRecovery?
     var tainted = false
     var lifetime: ProcessLifetime { ProcessLifetime(pid: transcript.pid, identity: transcript.identity) }
     var refused: ProcessLifetime? { transcript.refused == true ? lifetime : nil }
@@ -58,6 +59,7 @@ private final class RecordedReads: Hades2ResidentSource {
         return Data(frame[1].utf8)
     }
 
+    func requireUsable() throws { try resourceRecovery?.requireUsable(tainted: tainted) }
     func status(acknowledgedRevision: Int?) throws -> Data {
         let data = read("status:\(acknowledgedRevision ?? 0)")
         if transcript.connect == "notStarted" { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
@@ -66,11 +68,24 @@ private final class RecordedReads: Hades2ResidentSource {
     func catalog(generation: String) -> Data { read("catalog:" + generation) }
     func page(offset: Int, catalogGeneration: String?) -> Data { read("page:\(catalogGeneration ?? ""):\(offset)") }
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
-        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+        guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+        return try resourceRecovery.send(change, tainted: { tainted }) {
+            let data = read("set:\(change.generation):\(acknowledgedRevision):\(change.requestID):\(change.resource):\(change.amount)")
+            if data == Data("refusal".utf8) { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
+            if data == Data("lost".utf8) {
+                tainted = true
+                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            }
+            return data
+        }
     }
     func acknowledge(_ receipt: [String: Any]?) throws {
-        let detail = read("ack")
-        if !detail.isEmpty { throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self)) }
+        func release() throws {
+            let detail = read("ack")
+            if !detail.isEmpty { throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self)) }
+        }
+        if let resourceRecovery { try resourceRecovery.acknowledge(receipt, release: release) }
+        else { try release() }
     }
 }
 
@@ -187,6 +202,7 @@ extension Hades2Worker {
             let journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-recovery.json"),
                                                  codec: JournalFormat.receipts(version: 1))
             let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
+            recorded.resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: recorded.lifetime)
             let attempt = Hades2Connection(peer: recorded, journal: journal, text: text, now: { recorded.now(journal: journal) })
             self.init(reader: nil, presence: presence, connection: attempt)
             return

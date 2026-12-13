@@ -30,7 +30,14 @@ struct Hades2Connection {
         do { return try admit() }
         catch MailboxFailure.wrongPeer, MailboxFailure.incompatible, MailboxFailure.notSent, RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
-        } catch RecoveryFailure.unknown, RecoveryFailure.confirmed, MailboxFailure.restartRequired {
+        } catch RecoveryFailure.unknown {
+            // Like Python bind, distinguish an unresolved command from an
+            // interrupted bootstrap. Neither may dispatch another bootstrap.
+            if try journal.describe()?["method"] as? String == "transport.bootstrap_mailbox" {
+                throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            }
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        } catch RecoveryFailure.confirmed, MailboxFailure.restartRequired {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         }
     }

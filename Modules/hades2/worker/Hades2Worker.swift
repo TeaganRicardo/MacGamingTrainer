@@ -12,14 +12,12 @@ final class Hades2Worker: WorkerAdapter {
     typealias Saves = (worker: WorkerSave<Hades2SaveCodec>, codec: Hades2SaveCodec)
     private let saves: Saves?
     private let profiles: Hades2Profiles?
-    private var profileError: WorkerReply?
+    private var errorState: WorkerReply?
     private var previous: Object?
 
     // Keep the published snapshot by value. Untouched collections share the resident's
     // immutable storage. A replay is not a fresh baseline for the next patch.
     private func publish(_ reply: WorkerReply, full: Bool) -> WorkerReply {
-        // A known receipt can survive an unrelated failed observation; no state fields
-        // were observed, so never fabricate removals for them.
         if reply.payload["connected"] == nil { previous = nil; return reply }
         defer { previous = reply.payload }
         guard !full, let previous else { return reply }
@@ -56,13 +54,13 @@ final class Hades2Worker: WorkerAdapter {
             }
         } catch {
             previous = nil
-            profileError = profiles.observation()
+            errorState = profiles.observation()
             throw error
         }
     }
 
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
-        profileError = nil
+        errorState = nil
         if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             replyReplayed()
             defer { saves.codec.finishRequest() }
@@ -107,7 +105,7 @@ final class Hades2Worker: WorkerAdapter {
         case .status:
             guard let reader else {
                 previous = nil
-                profileError = profiles?.disconnected(refreshRecoveryFrom: presence)
+                errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
             }
             return try publish(reader.status(), full: true)
@@ -125,7 +123,13 @@ final class Hades2Worker: WorkerAdapter {
             guard let resource = params["resource"] as? String, !resource.isEmpty else {
                 throw WorkerFailure("invalid_request", "hades2.error.selectResource")
             }
-            return try publish(reader.setResource(resource, amount: amount, requestID: requestID), full: false)
+            do {
+                return try publish(reader.setResource(resource, amount: amount, requestID: requestID), full: false)
+            } catch let failure as WorkerFailure {
+                previous = nil
+                errorState = reader.resourceError(failure, presence: presence)
+                throw failure
+            }
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Unsupported Hades II diagnostic operation.")
@@ -133,8 +137,8 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     func stateForError() -> WorkerReply? {
-        defer { profileError = nil }
-        return profileError
+        defer { errorState = nil }
+        return errorState
     }
 
     func close() {
@@ -158,6 +162,7 @@ final class Hades2SnapshotReader {
     private let localization: Hades2CatalogLocalization
     private var observation = Hades2ResidentObservation()
     private var connectionError: WorkerFailure?
+    private var failedAction: Object?
 
     // Replaying a response invalidates the delta baseline, never this resident's observation.
     private var lastObservation: Object?
@@ -256,12 +261,31 @@ final class Hades2SnapshotReader {
 
     func status(initial: InitialStatus? = nil) throws -> WorkerReply {
         if let connectionError { throw connectionError }
+        try source.requireUsable()
         let raw = try source.status(acknowledgedRevision: observation.revision)
         return try accept(decodeSnapshot(raw, initial: initial), initial: initial)
     }
 
+    /// A confirmed action belongs only to this error reply. Passive observation
+    /// never publishes it, and a failed observation never replaces the baseline.
+    func resourceError(_ failure: WorkerFailure, presence: Hades2Presence) -> WorkerReply? {
+        defer { failedAction = nil }
+        guard var state = latest.projected() else { return nil }
+        if let failedAction { state.merge(failedAction) { _, value in value } }
+        switch failure.code {
+        case "waiting": state["status"] = "waiting"
+        case "outcome_unknown", "restart_required": state["status"] = "restart_required"
+        case "action_observation_failed": break
+        default: return nil
+        }
+        state["recovery"] = presence.recovery(observing: source.lifetime) ?? NSNull() as Any
+        return scoped(state)
+    }
+
     func setResource(_ resource: String, amount: Int, requestID: String) throws -> WorkerReply {
         if let connectionError { throw connectionError }
+        // A generation reset cannot downgrade an unknown outcome to a stale edit.
+        try source.requireUsable()
         guard let generation = observation.generation, let revision = observation.revision else {
             throw WorkerFailure("disconnected", "hades2.error.notConnected")
         }
@@ -346,7 +370,18 @@ final class Hades2SnapshotReader {
             try initial.confirm()
             try initial.requireLease()
         }
-        try release(receipt)
+        do {
+            // ACK failure takes precedence over the observation diagnostic.
+            try release(receipt)
+            if let detail = wire["__trainerActionObservationError"] as? String {
+                throw WorkerFailure("action_observation_failed", "hades2.error.actionObservationFailed", diagnostic: detail)
+            }
+        } catch {
+            if receipt != nil {
+                failedAction = state.filter { Hades2Worker.actionFields.contains($0.key) || $0.key == "lastAction" }
+            }
+            throw error
+        }
         return WorkerReply(state, target: ["kind": "process", "pid": source.lifetime.pid])
     }
 
