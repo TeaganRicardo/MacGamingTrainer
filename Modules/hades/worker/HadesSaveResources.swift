@@ -104,7 +104,7 @@ struct HadesSaveResources: SaveEditorCodec {
     static let ordinaryDomains = ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"]
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        Self.ordinaryDomains.map { ["id": $0] }
+        (Self.ordinaryDomains + ["advanced"]).map { ["id": $0] }
     }
 
     private static func metadata(_ name: String, _ language: String) -> SaveObject {
