@@ -18,10 +18,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
     private var capture: Result<Hades2SaveSources, Error>?
     var review: (language: String, arcana: [Hades2SaveArcana.Effect], equipment: [Hades2SaveEquipment.Effect])?
     var equipmentDrafts = [String]()
+    var removedInteractions = [String: LuaValue]()
     func finishRequest() {
         capture = nil
         review = nil
         equipmentDrafts = []
+        removedInteractions = [:]
     }
 
     func rewardSources() throws -> Hades2SaveSources {
@@ -132,10 +134,6 @@ final class Hades2SaveCodec: SaveEditorCodec {
         if !gear.isEmpty {
             let original = try document.file.gameState()
             let updated = try file.gameState()
-            if !document.gifts.isEmpty, original.ambiguousChange(to: updated) {
-                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
-                                  "Save Editor gift quantities/aggregate and another action affect the same owner; revise or remove one intent.")
-            }
             let labels = Hades2SaveEquipment.Labels(text, review?.language ?? "en")
             do {
                 let current = try Hades2SaveEquipment.validate(updated, gear, labels)
@@ -149,6 +147,16 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 }
             } catch is LuaValue.Lookup { throw Hades2SaveEquipment.invalid }
         }
+        // Inserting an owner in a table with duplicate siblings affects the
+        // entire table. Compare the non-gift changes either side of the gifts,
+        // excluding the aggregate that the gifts themselves may create.
+        func checkGiftOverlap(_ before: Hades2SaveDocument) throws {
+            if !document.gifts.isEmpty, try before.gameState().ambiguousChange(to: file.gameState()) {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                                  "Save Editor gift quantities/aggregate and another action affect the same owner; revise or remove one intent.")
+            }
+        }
+        try checkGiftOverlap(document.file)
         let sorted = document.gifts.sorted { $0.field.id.utf8.lexicographicallyPrecedes($1.field.id.utf8) }
         for change in sorted {
             try file.setNumber(Double(change.amount), path: change.field.path)
@@ -186,12 +194,16 @@ final class Hades2SaveCodec: SaveEditorCodec {
             || edited.contains("quest:" + claim.name) || edited.contains("questObservation:QuestsCompleted:" + claim.name) {
             throw Hades2SaveReward.conflict
         }
+        let afterGifts = file
         _ = try Hades2SaveReward.project(document.claims, in: &file)
         if let plan, !plan.caches.isEmpty {
-            var state = try file.gameState()
+            let afterClaims = try file.gameState()
+            var state = afterClaims
             for (key, value) in plan.caches { try state.assign(key, value) }
+            if !document.claims.isEmpty, afterClaims.ambiguousChange(to: state) { throw Hades2SaveReward.conflict }
             try file.replaceGameState(state)
         }
+        if !document.claims.isEmpty || plan != nil { try checkGiftOverlap(afterGifts) }
         return try file.encoded()
     }
 
@@ -214,8 +226,14 @@ final class Hades2SaveCodec: SaveEditorCodec {
         }
         let records = entryIDs.filter(Hades2SaveHistory.owns)
         if !records.isEmpty {
+            let state = try document.file.gameState()
             let history = Hades2SaveHistory(text: text, zh: language == "zh-CN", requested: records)
-            entries += try history.rows(document.file.gameState()).map { item in
+            var fields = try history.rows(state)
+            if records.contains(where: Hades2SaveRelationships.owns) {
+                let labels = Hades2SaveRelationships(text, language: language)
+                fields += try labels.counters(state, requested: records, removed: removedInteractions)
+            }
+            entries += fields.map { item in
                 var row = item
                 row["operations"] = row["editable"] as? Bool == true ? ["set"] : []
                 row["displayValue"] = String(describing: row["value"]!)
@@ -313,7 +331,16 @@ final class Hades2SaveCodec: SaveEditorCodec {
             return
         }
         if let record = value as? Hades2SaveHistory.Edit {
-            draft.writes.append((entryID, record.path, record.value, record.objective))
+            // Two scenery IDs have no conversation. They are visible only if
+            // stored; zero removes the key even though its value is raw-typed.
+            // Retain the typed zero solely for this transaction's readback.
+            if entryID.hasPrefix("interaction:"), Hades2SaveRelationships.storedOnly.contains(record.path[2] as! String),
+               let value = record.value, Hades2SaveRelationships.removesStored(value) {
+                removedInteractions[entryID] = value
+                draft.writes.append((entryID, record.path, nil, false))
+            } else {
+                draft.writes.append((entryID, record.path, record.value, record.createParent))
+            }
             return
         }
         if entryID.hasPrefix("gift:") {
