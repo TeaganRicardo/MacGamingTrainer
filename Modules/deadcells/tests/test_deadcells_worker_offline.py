@@ -252,6 +252,83 @@ def check_steam_slots(root, manifest):
             assert snapshot["result"]["sourceSHA256"] == hashlib.sha256(originals[2]).hexdigest()
 
 
+def check_interrupted_members(root, manifest):
+    # A whole-save restore must reproduce membership, not overwrite a same-named
+    # sibling or discard the only copy of a new account's slot.
+    remote = f"003/{manifest.steam_app_id}/remote"
+    later = ("steam", f"12/{manifest.steam_app_id}/remote/user_0.dat")
+    preset = "customGameData_0_customPreset_3.json"
+    original = {
+        ("local", "user_0.dat"): scalar_slot(42),
+        ("local", "dc_options.json"): b'{"showModsUI":false,"unknown":"local"}',
+        ("local", preset): b'{"startingMoney":5,"unknown":42}',
+        ("steam", f"{remote}/user_0.dat"): slot(active_scene=True, forge=((1, 2),)),
+        ("steam", f"{remote}/dc_options.json"): b'{"savedAssistMode":{"revealMap":true},"other":[7,8]}',
+        ("steam", f"{remote}/{preset}"): b'{"startingMoney":19,"unknown":9007199254740993}',
+    }
+    selected = [key for key in original if key[0] == "steam"]
+    interrupted = {**original, **{key: original[key][:6] for key in selected}, later: scalar_slot(17)}
+
+    def identity(key):
+        return {"rootId": key[0], "relativePath": key[1]}
+
+    def opens(prefix):
+        return [{"id": f"{prefix}-{index}", "command": "save_editor_open", "params": {"source": identity(key)}}
+                for index, key in enumerate(selected)]
+
+    for implementation in ("swift", "python"):
+        home = root / f"recovery-{implementation}"
+        with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
+            roots = {spec.id: Path(spec.path).expanduser() for spec in manifest.save_management.roots}
+            assert all(folder.is_relative_to(home) for folder in roots.values())
+            paths = {key: roots[key[0]] / key[1] for key in interrupted}
+            for key, content in original.items():
+                paths[key].parent.mkdir(parents=True, exist_ok=True)
+                paths[key].write_bytes(content)
+
+            def run(phase, requests):
+                if implementation == "swift":
+                    return launch(root, requests, "deadcells_swift_recovery_" + phase, home=home)
+                adapter = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=home))
+                router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
+                with patch("logging.exception"):
+                    return [router.handle(request) for request in requests]
+
+            backup, = run("backup", [{"id": "backup", "command": "core.save.backup", "params": {"name": "Before"}}])
+            saved = backup["result"]["operation"]
+            assert saved["valid"] and saved["fileCount"] == len(original)
+            # Simulate interrupted source writes between sessions, never a second writer.
+            for key in [*selected, later]:
+                paths[key].parent.mkdir(parents=True, exist_ok=True)
+                paths[key].write_bytes(interrupted[key])
+            refused = run("interrupted", opens("incomplete"))
+            for row in refused:
+                assert not row["ok"] and row["error"]["code"] == "invalid_value", row
+                assert row["error"]["presentation"] == "deadcells.error.invalidValue", row
+            assert {key: path.read_bytes() for key, path in paths.items()} == interrupted
+            restored, inventory, *reopened = run("restore", [
+                {"id": "restore", "command": "core.save.restore", "params": {"snapshotId": saved["id"]}},
+                {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+                *opens("recovered"),
+            ])
+            receipt = restored["result"]["operation"]
+            assert receipt["restored"] and receipt["snapshotId"] == saved["id"]
+            assert inventory["result"]["sources"] == [identity(key) for key in sorted(original)]
+            assert not paths[later].exists()
+            assert {key: paths[key].read_bytes() for key in original} == original
+            for key, row in zip(selected, reopened, strict=True):
+                assert row["ok"] and row["result"]["target"] == identity(key), row
+                assert row["result"]["sourceSHA256"] == hashlib.sha256(original[key]).hexdigest()
+            snapshots = {row["id"]: row for row in restored["result"]["snapshots"]}
+            for identifier, expected in [(saved["id"], original), (receipt["previousSnapshotId"], interrupted)]:
+                snapshot = snapshots[identifier]
+                folder = Path(snapshot["path"]) / "files"
+                assert snapshot["valid"] and folder.resolve().is_relative_to(home.resolve())
+                assert {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()} == {
+                    f"{account}/{name}": content for (account, name), content in expected.items()
+                }
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     root = Path(temporary)
     source = root / "res.pak"
@@ -295,6 +372,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     manifest = load_manifest("deadcells").runtime
     stage(root, manifest)
     check_steam_slots(root, manifest)
+    check_interrupted_members(root, manifest)
     # The CLI starts a separate worker with a fresh, empty home. No path to
     # the exported files or the profile fixtures below is supplied to it.
     cli = [sys.executable, "-I", "-B", str(ROOT / "Tools/run_backend.py"),
