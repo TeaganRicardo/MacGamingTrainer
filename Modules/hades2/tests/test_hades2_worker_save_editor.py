@@ -19,6 +19,7 @@ from build_inputs import runtime_source_files
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
+from games.hades2.save_arcana import CARDS, LAYOUT
 from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import RESOURCE_IDS
@@ -378,6 +379,16 @@ let repaired = request("gear-repaired", "save_editor_apply", damaged, ["draftEnt
 request("after-repair", "save_editor_query", repaired, ["domain": "weapons"])
 request("bad-revoke", "save_editor_stage", repaired, gear("aspect:BaseStaffAspect", 0), failure: true)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile11.sav")).write(to: root.appendingPathComponent("repaired.sav"))
+let duplicateRoot = request("duplicate-root", "save_editor_open", [:], ["source": key(13), "target": key(13)])
+let equipCard = card("ChanneledCast:Equipped", true)
+let give = gift("Hecate", "GiftPoints", 8)
+for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [equipCard, claim]].enumerated() {
+    request("prior-\(i)", "save_editor_stage", duplicateRoot, edits[0])
+    request("overlap-\(i)", "save_editor_stage", duplicateRoot, edits[1], failure: true)
+    request("retained-\(i)", "save_editor_review", duplicateRoot, ["language": "en"])
+    request("clear-\(i)", "save_editor_cancel", duplicateRoot)
+}
+try Data(contentsOf: root.appendingPathComponent("saves/Profile13.sav")).write(to: root.appendingPathComponent("duplicate.sav"))
 let social = request("social-open", "save_editor_open", [:], ["source": key(12), "target": key(12)])
 request("social-list", "save_editor_query", social, ["domain": "relationships", "language": "en", "limit": 200])
 request("story-gifts", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "en", "search": "Gift"])
@@ -720,6 +731,18 @@ def exercise(root):
     for name in ("Café", "Cafe\u0301"):
         social.lua_state["GameState"]["GiftRecord"][name] = table({"GiftPoints": 2})
     (saves / "Profile12.sav").write_bytes(social.to_bytes())
+    # With an existing layout, only the two missing derived cost caches
+    # would change the duplicated owner's key sequence during finalization.
+    deck = Hades2SaveDocument.from_bytes(document(130, "duplicate root"))
+    state = deck.lua_state["GameState"]
+    state["GiftRecord"]["Hecate"] = table({"GiftPoints": 7})
+    state["MetaUpgradeState"] = table({name: table({"Unlocked": True, "Level": 1}) for name in CARDS})
+    state["MetaUpgradeCardLayout"] = table({i: table(dict(enumerate(row, 1))) for i, row in enumerate(LAYOUT, 1)})
+    state["MetaUpgradeLimitLevel"] = state["MetaUpgradeMaxLevelCountCache"] = 0
+    state["MetaUpgradeUnlockedCountCache"] = len(CARDS)
+    fields = [*state.entries(), ("Duplicate", 1), ("Duplicate", 2)]
+    deck.lua_state["GameState"] = LuaTable(0, len(fields), fields)
+    (saves / "Profile13.sav").write_bytes(deck.to_bytes())
     (saves / "Profile5.sav").write_bytes(b"corrupt but a replaceable target")
     (saves / "Profile4.v.sav").write_bytes(b"marker")
     (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
@@ -854,6 +877,10 @@ def exercise(root):
     assert {file.name: file.read_bytes() for file in saves.iterdir()} == initial
     assert all(row["valid"] for row in service.list_state()["snapshots"])
     check_rewards(root, answers, quests)
+    for i in range(4):
+        assert answers[f"overlap-{i}"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+        assert answers[f"prior-{i}"] == answers[f"retained-{i}"]
+    assert (root / "duplicate.sav").read_bytes() == initial["Profile13.sav"]
     assert answers["gift-overlap"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
     assert answers["prior-gift"] == answers["retained-gift"]
     assert answers["duplicate-bonus"]["presentation"] == "hades2.saveEditor.error.invalidMutation"

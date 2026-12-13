@@ -194,16 +194,16 @@ final class Hades2SaveCodec: SaveEditorCodec {
             || edited.contains("quest:" + claim.name) || edited.contains("questObservation:QuestsCompleted:" + claim.name) {
             throw Hades2SaveReward.conflict
         }
-        if !document.claims.isEmpty {
-            let before = file
-            _ = try Hades2SaveReward.project(document.claims, in: &file)
-            try checkGiftOverlap(before)
-        }
+        let afterGifts = file
+        _ = try Hades2SaveReward.project(document.claims, in: &file)
         if let plan, !plan.caches.isEmpty {
-            var state = try file.gameState()
+            let afterClaims = try file.gameState()
+            var state = afterClaims
             for (key, value) in plan.caches { try state.assign(key, value) }
+            if !document.claims.isEmpty, afterClaims.ambiguousChange(to: state) { throw Hades2SaveReward.conflict }
             try file.replaceGameState(state)
         }
+        if !document.claims.isEmpty || plan != nil { try checkGiftOverlap(afterGifts) }
         return try file.encoded()
     }
 
