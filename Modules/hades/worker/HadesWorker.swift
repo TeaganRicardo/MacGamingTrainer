@@ -72,6 +72,12 @@ final class HadesWorker: WorkerAdapter {
             return try commitDetached(HadesPreferences.defaults)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profileCommand(action, params)
+        case .lockVital, .lockResource, .lockRerolls, .setValue, .setResource, .gainResource,
+             .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
+             .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence,
+             .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait, .addChaosPair, .openSellTraits:
+            // A detected game is not a session. Detached actions never enter the desired settings.
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Hades Swift worker does not implement \(command) yet.")

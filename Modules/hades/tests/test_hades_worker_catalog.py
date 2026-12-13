@@ -22,7 +22,7 @@ from games.hades.adapter import HadesAdapter
 from games.hades.client import HadesRuntimeClient
 from games.hades import config
 from games.hades.recovery import HadesRecoveryJournal
-from games.hades.schema import default_preferences, PREFERENCE_SCHEMA_VERSION
+from games.hades.schema import default_preferences, ONE_SHOT_COMMANDS, PREFERENCE_SCHEMA_VERSION
 from module_support import load_manifest
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
@@ -244,15 +244,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             {"id": "bad", "command": "catalog", "params": {"query": None}},
             {"id": "diagnose", "command": "diagnostics", "params": {}},
             {"id": "observe-diagnose", "command": "observe_status", "params": {"diagnostics": True}}]
+    # A stale runtime action fails before inspecting its arguments, but the
+    # router still rejects malformed envelopes before calling the adapter.
+    actions = ONE_SHOT_COMMANDS | {"lock_vital", "lock_resource", "lock_rerolls"}
+    detached = [{"id": command, "command": command, "params": {"target": None}} for command in sorted(actions)]
+    detached.append({"id": "bad-envelope", "command": "lock_resource", "params": []})
     run(1, read, records["Current"], confirmed)
-    run(2, read, records["旧版"], unknown)
+    run(2, [*read, *detached], records["旧版"], unknown)
     symbols.write_text('{"symbols": {}}')
     run(3, read, records["Invalid"], {"schemaVersion": 99})
     run(4, read, records["Future"])
     for version in range(2, 6):
         run(version + 3, read, records[str(version)], installed=True)
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
-    run(9, read, records["Current"], installed=True, selected=True)
+    run(9, [*read, *detached], records["Current"], installed=True, selected=True)
     check_profile_worker(root, manifest, host, invoke, records)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
 
@@ -271,4 +276,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     with patch.dict(config.SUPPORTED_BUILD, uuid=uuid):
         refreshed = [*read, dict(read[-1], id="refresh-diagnose")]
         run(10, refreshed, records["Current"], installed=True, selected=True)
-    print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 1} full Host receipt comparisons match")
+    print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 2 * len(detached) + 1} full Host receipt comparisons match")
