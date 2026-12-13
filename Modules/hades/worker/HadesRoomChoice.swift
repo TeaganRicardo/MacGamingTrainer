@@ -2,11 +2,11 @@ import CoreFoundation
 import Foundation
 
 extension HadesColdConnect {
-    /// Generate, Apply and Cancel belong to the room where the player made
-    /// the choice, even if the pending encounter itself survives across rooms.
+    /// Run actions belong to the room where the player made the choice.
+    /// Only a hub reward can follow the Hero without a run-room token.
     func roomChoice(
         _ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
-        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        catalog: HadesCatalog, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         dispatch: (String, [String: Any]) throws -> Receipt
     ) throws -> Observation {
         guard ready, let prior = observed else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
@@ -14,20 +14,45 @@ extension HadesColdConnect {
               let hero = target["heroId"] as? String, !hero.isEmpty else {
             throw WorkerFailure("stale_target", "hades.error.staleTarget")
         }
-        guard let room = params["roomId"] as? String, !room.isEmpty else {
+        let room = params["roomId"] as? String
+        let roomless = action == .spawnReward && (params["roomId"] == nil || params["roomId"] is NSNull)
+        guard roomless || room?.isEmpty == false else {
             throw WorkerFailure("stale_room", "hades.error.staleRoom")
         }
         guard let id = WorkerRouter.validID(requestID) else {
             throw WorkerFailure("invalid_value", "hades.error.invalidValue")
         }
+        var values: [String: Any] = ["target": ["heroId": hero], "requestId": id]
+        if action == .spawnReward {
+            guard let reward = params["reward"] as? String, catalog.rewardIDs.contains(Data(reward.utf8)) else {
+                throw WorkerFailure("invalid_value", "hades.error.invalidValue")
+            }
+            values["reward"] = reward
+        }
         guard hero.utf8.elementsEqual(prior.heroID.utf8) else {
             throw WorkerFailure("runtime_not_ready", "hades.error.staleTarget")
         }
-        guard prior.scene == "run", let world = prior.fields["world"] as? [String: Any],
-              let active = world["roomId"] as? String, active.utf8.elementsEqual(room.utf8) else {
-            throw WorkerFailure("runtime_not_ready", "hades.error.staleRoom")
+        let stale = WorkerFailure("runtime_not_ready", "hades.error.staleRoom")
+        func ownedWorld(_ state: Observation) -> [String: Any]? {
+            guard let room, state.scene == "run", let world = state.fields["world"] as? [String: Any],
+                  let active = world["roomId"] as? String, active.utf8.elementsEqual(room.utf8) else { return nil }
+            return world
         }
-        var values: [String: Any] = ["roomId": room, "target": ["heroId": hero], "requestId": id]
+        if let room { values["roomId"] = room }
+        if action == .spawnReward {
+            // A hub retains the ended run. Its pickups are Hero-owned and
+            // must not use the old room token, eligibility or multiplier.
+            func ownsReward(_ state: Observation) -> Bool {
+                if !roomless { return ownedWorld(state) != nil }
+                return state.scene == prior.scene && ["house", "courtyard"].contains(state.scene)
+                    && state.fields["world"] == nil
+            }
+            // The resident returns status, not an ID for the spawned pickup.
+            guard ownsReward(prior) else { throw stale }
+            return try perform(action.rawValue, requestID: id, deadline: deadline, current: current,
+                               validate: ownsReward, dispatch: { try dispatch($0, values) })
+        }
+        guard let world = ownedWorld(prior) else { throw stale }
         let matches: ([String: Any]) -> Bool
         switch action {
         case .generateFishing, .generateChaosGate:
@@ -77,8 +102,7 @@ extension HadesColdConnect {
         // Keep the Host request distinct from the dispatch nonce. A lost
         // or mismatched readback must not be retried.
         return try perform(action.rawValue, requestID: id, deadline: deadline, current: current, validate: { row in
-            guard row.scene == "run", let result = row.fields["world"] as? [String: Any],
-                  let owner = result["roomId"] as? String, owner.utf8.elementsEqual(room.utf8) else { return false }
+            guard let result = ownedWorld(row) else { return false }
             return matches(result)
         }, dispatch: { try dispatch($0, values) })
     }
