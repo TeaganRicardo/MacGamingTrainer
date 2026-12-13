@@ -45,7 +45,9 @@ def database():
                   "commonProps": {"ammo": 10, "ammoRecoveryTick": 2, "ammoRecoveryStart": 3}},
                  {"group": 8, "castCD": 10}],
         "difficulty": [{"goldRatio": 1, "cellDropMultiplier": 2, "fountainLockLevel": 3, "exitsLocked": True,
-                        "carriedInfection": 2}],
+                        "carriedInfection": 2},
+                       {"fountainLockLevel": None, "exitsLocked": None, "carriedInfection": None},
+                       {"other": None}],
         "blueprintDrop": [{"chance": 0.2}],
         "level": [{"tripleUps": 1, "doubleUps": 0, "baseLootLevel": 1, "mobDensity": 3, "eliteRoomChance": 0.3,
                    "props": {"timedDoor": 5, "levelTrapFrequency": 1.5}, "nextLevels": [{"gates": 1023}]},
@@ -282,6 +284,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert len(requests) == len(replies) and replies[2] == replies[3]
     assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
     assert len(replies[2]["result"]["changed"]) == len(RULES)
+    cleared = Path(replies[2]["result"]["folder"]) / "res.pak"
+    clear_rules = {"openFountains": True, "openDifficultyExits": True, "removeCarriedMalaise": True}
+    assert all(replies[2]["result"]["changed"][name] == 2 for name in clear_rules)
     assert len(list(target.iterdir())) == 3 and (previous / "res.pak").read_bytes() == b"keep me"
     for i, (request, actual) in enumerate(zip(requests, replies)):
         if i == 3:
@@ -351,7 +356,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     malformed = root / "malformed.pak"
     malformed.write_bytes(stamped_pak(database().replace(b'"baseLootLevel":1', b'"baseLootLevel":"bad"')))
     send("workshop_catalog", source=str(malformed))
-    rejected, exported, *catalogs = launch(root, requests, "deadcells_swift_wide")
+    # Explicit nulls cleared to zero, missing fields stayed absent. Clearing again is a no-op.
+    send("workshop_catalog", source=str(cleared))
+    send("export_workshop", source=str(cleared), changes=clear_rules, destination=str(target))
+    rejected, exported, *catalogs, repeated, no_op = launch(root, requests, "deadcells_swift_wide")
+    assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
+    assert no_op["error"]["code"] == "workshop_export_failed"
     assert not rejected["ok"] and rejected["error"]["code"] == "workshop_export_failed", rejected
     assert rejected["error"]["diagnostic"] == "Integer outside the supported range for Workshop rule health."
     assert exported["ok"], exported
