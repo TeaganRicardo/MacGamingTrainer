@@ -1,0 +1,104 @@
+import Foundation
+
+/// Build the Host report from the exact observation that owns its reply.
+/// Only explicit diagnostics read the local documents again.
+extension HadesPresence.Observation {
+    func diagnostics(_ reply: WorkerReply, desiredSpeed: Double, supportedBuild: [String: Any], saves: CoreSaveService,
+                     preferences: VersionedDocumentStore, profiles: ProfileStore) -> WorkerReply {
+        let identity = WorkerConfiguration.identity
+        let unavailable = "hades.diagnostics.detail.notAvailable"
+        let display = [WorkerConfiguration.displayName]
+        var checks = [[String: Any]]()
+        func add(_ id: String, _ detail: String, ok: Bool?, name: String? = nil,
+                 labels: [String] = [], arguments: [String] = []) {
+            var row: [String: Any] = ["id": id, "name": "hades.diagnostics." + (name ?? "check." + id),
+                                      "ok": ok ?? false, "detail": detail]
+            if ok == nil { row["status"] = "unknown" }
+            if !labels.isEmpty { row["nameArguments"] = labels }
+            if !arguments.isEmpty { row["detailArguments"] = arguments }
+            checks.append(row)
+        }
+
+        add("protocol", "hades.diagnostics.detail.protocolVersion", ok: true, name: "protocol", arguments: [
+            String(identity.hostProtocolVersion), String(identity.moduleProtocolVersion), WorkerConfiguration.backendVersion,
+        ])
+        add("backend", "Swift · " + ProcessInfo.processInfo.operatingSystemVersionString + " · " + CommandLine.arguments[0],
+            ok: true, name: "backend")
+        let absent = "hades.diagnostics.detail.notInstalled"
+        add("install", build?.bundle.path ?? absent, ok: build != nil, labels: display)
+        if let build {
+            if let mismatch = build.mismatch {
+                add("gameBuild", "hades.diagnostics.detail.gameBuildMismatch", ok: false, arguments: [mismatch])
+            } else if !build.warnings.isEmpty {
+                add("gameBuild", "hades.status.releaseMetadataAdvisory", ok: true,
+                    arguments: [build.warnings.joined(separator: ", ")])
+            } else {
+                add("gameBuild", "hades.diagnostics.detail.gameBuild", ok: true,
+                    arguments: [version, build.steam.isEmpty ? "-" : build.steam, build.uuid ?? "-"])
+            }
+        } else {
+            add("gameBuild", absent, ok: false)
+        }
+        let symbols = WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent("backend/symbols.json")
+        if let data = try? BackendFiles.json(Data(contentsOf: symbols)),
+           let entries = data["symbols"] as? [String: Any], !entries.isEmpty {
+            add("symbols", "hades.diagnostics.detail.symbolCount", ok: true, arguments: [String(entries.count)])
+        } else {
+            add("symbols", symbols.path, ok: false)
+        }
+        add("nativeMailbox", unavailable, ok: nil, labels: ["—"])
+        let roots = saves.spec.roots.map { saves.roots[$0.id]! }
+        let present = roots.allSatisfy { (try? saveDirectory($0)) == true }
+        add("saves", roots.map(\.path).joined(separator: " · "), ok: roots.isEmpty ? nil : present)
+        for id in ["lldb", "lldbPython", "rosetta"] { add(id, unavailable, ok: nil) }
+        if ambiguous {
+            add("process", "hades.error.ambiguousTarget", ok: false, labels: display)
+        } else if let lifetime, let executable {
+            add("process", "hades.diagnostics.detail.processRunning", ok: true,
+                labels: display, arguments: [String(lifetime.pid), executable.path])
+        } else {
+            add("process", "hades.diagnostics.detail.notRunning", ok: nil, labels: display)
+        }
+        add("connection", "hades.diagnostics.detail.disconnected", ok: nil, name: "connection")
+        add("luaRevision", "hades.diagnostics.detail.disconnected", ok: nil)
+        add("currentScene", "hades.scene.unknown", ok: nil)
+        add("hero", unavailable, ok: nil, name: "hero")
+        add("speed", "hades.diagnostics.detail.speedDesired", ok: nil, name: "speed",
+            arguments: [String(format: "%g", desiredSpeed)])
+
+        let desired: HadesPreferences.Fields?
+        do {
+            desired = try HadesPreferences.load(from: preferences)
+            add("preferences", preferences.path.path, ok: true)
+        } catch {
+            desired = nil
+            add("preferences", (error as? WorkerFailure)?.presentation ?? "hades.error.preferencesReadFailed", ok: false)
+        }
+        do {
+            let count = try profiles.list().count
+            add("profiles", "hades.diagnostics.detail.profileCount", ok: true, arguments: [String(count)])
+        } catch {
+            add("profiles", "hades.error.profileReadFailed", ok: false)
+        }
+        if let recovery = reply.payload["recovery"] as? [String: Any] {
+            if recovery["outcome"] as? String == "unavailable" {
+                add("recovery", "hades.error.recoveryFailed", ok: false)
+            } else {
+                add("recovery", "hades.diagnostics.detail.recoveryPending", ok: false,
+                    arguments: [recovery["outcome"] as? String ?? "unknown", recovery["method"] as? String ?? "-",
+                                (recovery["pid"] as? NSNumber)?.stringValue ?? "-"])
+            }
+        } else {
+            add("recovery", "hades.diagnostics.detail.recoveryClean", ok: true)
+        }
+        var state = reply.payload
+        state["diagnostics"] = [
+            "checks": checks, "passed": checks.filter { $0["ok"] as? Bool == true }.count, "total": checks.count,
+            "protocolVersion": identity.hostProtocolVersion, "moduleProtocolVersion": identity.moduleProtocolVersion,
+            "backendVersion": WorkerConfiguration.backendVersion, "gameID": identity.gameID,
+            "generatedAt": Date().ISO8601Format(), "supportedBuild": supportedBuild,
+            "state": reply.payload, "desired": desired as Any,
+        ] as [String: Any]
+        return WorkerReply(state, target: reply.target)
+    }
+}

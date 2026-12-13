@@ -52,9 +52,16 @@ final class HadesWorker: WorkerAdapter {
             if action == .reloadPreferences { reload() }
             last = try presence.observe()
             return last.reply(preferences: preferences, recovery: describeRecovery())
-        case .observeStatus where params["diagnostics"] as? Bool != true:
-            let current = try presence.observe()
-            return current.reply(preferences: preferences, recovery: describeRecovery(observing: current.lifetime))
+        case .observeStatus, .diagnostics:
+            let diagnose = action == .diagnostics || params["diagnostics"] as? Bool == true
+            let current = try presence.observe(diagnostics: diagnose)
+            if action == .diagnostics { last = current }
+            let journal = describeRecovery(observing: action == .observeStatus ? current.lifetime : nil)
+            let reply = current.reply(preferences: preferences, recovery: journal)
+            guard diagnose else { return reply }
+            return current.diagnostics(reply, desiredSpeed: (preferences["gameSpeed"] as! NSNumber).doubleValue,
+                                       supportedBuild: presence.supportedBuild, saves: saves.service,
+                                       preferences: preferenceStore, profiles: profiles)
         case .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance:
             if loadedPreferences == nil { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
             return try commitDetached(HadesPreferences.edit(preferences, action: action, params: params))
