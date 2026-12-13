@@ -15,7 +15,7 @@ from time import perf_counter
 
 from build_inputs import runtime_source_files
 from module_inventory import find_module_manifest
-from module_support import ROOT
+from module_support import ROOT, load_manifest
 from swift_build_cache import sha256_file
 
 
@@ -60,7 +60,20 @@ def compile_objects(command: list) -> list[str]:
     return sorted(compiled)
 
 
-def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, flags: list[str], native: Path) -> None:
+def runtime_snapshot(game_id: str) -> dict[Path, bytes]:
+    """Keep the Swift worker's JSON inputs in their validated module layout."""
+    module = load_manifest(game_id)
+    backend = Path(module.backend_source_directory)
+    relative = backend.relative_to(module.module_directory)
+    files = {Path("module.json"): Path(module.manifest_relative_path)}
+    files.update((relative / name, backend / name) for name in module.backend_files if name.endswith(".json"))
+    files.update((Path(item.destination), Path(item.source)) for item in module.app_resources
+                 if item.destination.endswith(".json"))
+    return {path: (ROOT / source).read_bytes() for path, source in files.items()}
+
+
+def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, flags: list[str], native: Path,
+                        *, snapshot_runtime: bool = False) -> None:
     start = perf_counter()
     # Validate the ID before using it as a directory name. Keep the lock
     # outside objects/ so a clean build cannot detach another writer's lock.
@@ -69,6 +82,7 @@ def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, 
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / "lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        runtime = runtime_snapshot(game_id) if snapshot_runtime else None
         sources, binding = worker_inputs(game_id)
         generated = cache / "WorkerBinding.swift"
         write_changed(generated, binding)
@@ -117,10 +131,18 @@ def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, 
             # A no-op also certifies the previous executable for these inputs.
             if (
                 worker_inputs(game_id) != (sources, binding)
+                or (runtime is not None and runtime != runtime_snapshot(game_id))
                 or configuration(flags, native) != config
                 or any(sha256_file(p) != hashes[str(p)] for p in inputs)
             ):
                 raise ValueError("Worker inputs changed during the build; run it again.")
+            if runtime is not None:
+                destination = output.parent / "runtime"
+                destination.mkdir()
+                for relative, data in runtime.items():
+                    path = destination / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
             record.write_text(json.dumps({
                 "config": config, "hashes": hashes, "binary": binary,
             }))

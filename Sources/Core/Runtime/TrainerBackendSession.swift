@@ -88,7 +88,17 @@ package final class TrainerBackendSession {
         let unscopedBackendLog: ((String) -> Void)?
     }
 
+    #if MGT_DEVELOPMENT_WORKER
+    private var client: BackendClient
+    private var developmentWorker: DevelopmentWorker?
+    private var previousWorker: (client: BackendClient, artifact: DevelopmentWorker?)?
+    private(set) var preparingWorker = false
+    private var replacingWorker = false
+    private var startupFailed = false
+    private var retiredWorker: CheckedContinuation<Void, Never>?
+    #else
     private let client: BackendClient
+    #endif
     private let acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
     private var targetOwnership: TrainerTargetOwnership?
     package private(set) var targetOwnershipIssue: TrainerTextToken? {
@@ -198,7 +208,12 @@ package final class TrainerBackendSession {
 
     /// `restart()` needs the configuration recorded by a `start()` that got
     /// past script resolution; before that, a restart request is a no-op.
-    var canRestart: Bool { !terminationRequested && configuration != nil }
+    var canRestart: Bool {
+        #if MGT_DEVELOPMENT_WORKER
+        if replacingWorker || startupFailed { return false }
+        #endif
+        return !terminationRequested && configuration != nil
+    }
 
     func start(
         descriptor: GameModuleDescriptor,
@@ -289,6 +304,14 @@ package final class TrainerBackendSession {
         failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
+        #if MGT_DEVELOPMENT_WORKER
+        if replacingWorker || startupFailed {
+            failed?(BackendFailure(code: "backend_unavailable", presentation: "host.backend.error.unavailable",
+                                   diagnostic: nil, recoveryPath: nil, presentationArguments: []))
+            completion?(false)
+            return
+        }
+        #endif
         if requiresTrustedTarget || requiresTargetOwnership, let issue = targetOwnershipIssue {
             configuration?.log("Target ownership unavailable for \(command): \(issue.key)")
             updateStatus {
@@ -347,7 +370,7 @@ package final class TrainerBackendSession {
     /// The old process remains owned until its termination callback fires, so a
     /// replacement worker cannot race the old stdout/LLDB state.
     func restart() {
-        guard !terminationRequested, configuration != nil else { return }
+        guard canRestart else { return }
         cancelRecovery()
         restartPending = true
         suppressTerminationError = true
@@ -379,6 +402,12 @@ package final class TrainerBackendSession {
         restartPending = false
         self.suppressTerminationError = suppressTerminationError
         client.stop()
+        #if MGT_DEVELOPMENT_WORKER
+        if terminationRequested {
+            previousWorker = nil
+            developmentWorker = nil
+        }
+        #endif
     }
 
     func beginTermination() {
@@ -487,8 +516,13 @@ package final class TrainerBackendSession {
                 }
             }
         }
+        #if MGT_DEVELOPMENT_WORKER
+        let entry = developmentWorker?.manifest ?? configuration.scriptURL
+        #else
+        let entry = configuration.scriptURL
+        #endif
         try client.start(
-            scriptURL: configuration.scriptURL,
+            scriptURL: entry,
             expectation: BackendProtocolExpectation(
                 gameID: configuration.descriptor.id,
                 hostProtocolVersion: configuration.descriptor.expectedHostProtocolVersion,
@@ -506,6 +540,9 @@ package final class TrainerBackendSession {
             },
             onReply: { [weak self] reply in
                 guard let self else { return }
+                #if MGT_DEVELOPMENT_WORKER
+                if self.replacingWorker { return } // Private hello, not a module payload.
+                #endif
                 reply.admittedObservation = self.activeRequestTargetObservationID
                 if reply.success { self.automaticRecoveryAttempts = 0 }
                 self.updateStatus {
@@ -623,6 +660,9 @@ package final class TrainerBackendSession {
             },
             onScopedStderr: routeStderr
         )
+        #if MGT_DEVELOPMENT_WORKER
+        if replacingWorker { return } // Publish only after the replacement's own hello.
+        #endif
         lifecycleID = UUID()
         updateStatus {
             $0.backendAvailable = true
@@ -638,6 +678,14 @@ package final class TrainerBackendSession {
     private func handleTermination(status exitStatus: Int32) {
         guard let configuration else { return }
         lifecycleID = UUID()
+        #if MGT_DEVELOPMENT_WORKER
+        if replacingWorker {
+            configuration.resetGameState()
+            retiredWorker?.resume()
+            retiredWorker = nil
+            return
+        }
+        #endif
         let mismatch = !status.protocolCompatible
         let manualRestart = restartPending
         restartPending = false
@@ -750,3 +798,107 @@ package final class TrainerBackendSession {
         statusObservers.forEach { $0.observer(previous, next) }
     }
 }
+
+#if MGT_DEVELOPMENT_WORKER
+extension TrainerBackendSession {
+    private func retireDevelopmentWorker() async {
+        guard client.isStarted else { return }
+        await withCheckedContinuation { continuation in
+            retiredWorker = continuation
+            stop()
+        }
+    }
+
+    /// All decisions about the live session stay on its owning actor. Building
+    /// and preflighting can take time; repeat admission before retiring anything.
+    func replaceDevelopmentWorker(
+        rollback: Bool, workspaceOpen: () -> Bool, willRestart: () -> Void
+    ) async throws -> [String: Double] {
+        typealias Failure = DevelopmentWorker.Failure
+        guard !preparingWorker, let configuration else { throw Failure.busy }
+        let generation = lifecycleID
+        func admit() throws {
+            guard !terminationRequested, !restartPending, recoveryWorkItem == nil, generation == lifecycleID,
+                  hasTargetOwnership,
+                  client.canHandOff, !status.busy, (client.isRunning || (rollback && startupFailed)) else {
+                throw Failure.busy
+            }
+            guard !workspaceOpen() else { throw Failure.workspace }
+        }
+        try admit()
+        preparingWorker = true
+        defer { preparingWorker = false }
+        let now = BackendOperationProfile.now
+        let started = now()
+        let next: (client: BackendClient, artifact: DevelopmentWorker?)
+        if rollback {
+            guard let previousWorker else { throw Failure.missing }
+            next = previousWorker
+        } else {
+            let candidate = try await DevelopmentWorker.build(gameID: configuration.descriptor.id)
+            next = (BackendClient(process: BackendProcess(executableURL: candidate.executable,
+                                                         argumentsPrefix: [])), candidate)
+        }
+        let built = now()
+        try await next.artifact?.verify(configuration.descriptor)
+        try admit()
+
+        let handingOff = now()
+        replacingWorker = true
+        defer { replacingWorker = false }
+        // A user-initiated rollback can fail too. Protect the outgoing working
+        // build, but never replace it with a worker that failed to start.
+        if !startupFailed { previousWorker = (client, developmentWorker) }
+        willRestart()
+        invalidateTargetObservation()
+        updateStatus {
+            $0.backendAvailable = false
+            $0.backendProtocolVersion = nil
+            $0.backendModuleProtocolVersion = nil
+            $0.busy = true
+            $0.operation = TrainerTextToken(key: "host.restartBackend")
+        }
+        await retireDevelopmentWorker()
+        let retired = now()
+        guard !terminationRequested else { throw Failure.busy }
+        client = next.client
+        developmentWorker = next.artifact
+        activeRequestRequiresTrustedTarget = false
+        activeRequestTargetLifetimeID = nil
+        activeRequestTargetObservationID = nil
+        do {
+            try startClient(clearStatus: false, recoveryNotice: nil)
+            let ok = await withCheckedContinuation { continuation in
+                client.send("hello", operation: "hello", announceSuccess: false,
+                            completion: { continuation.resume(returning: $0) })
+            }
+            guard ok, client.isRunning, !terminationRequested else { throw Failure.startup }
+        } catch {
+            await retireDevelopmentWorker()
+            startupFailed = true
+            publishStartupFailure(error, log: configuration.log)
+            throw Failure.startup
+        }
+        let greeted = now()
+        startupFailed = false
+        automaticRecoveryAttempts = 0
+        if rollback { previousWorker = nil }
+        lifecycleID = UUID()
+        replacingWorker = false
+        updateStatus {
+            $0.backendAvailable = true
+            $0.backendProtocolVersion = configuration.descriptor.expectedHostProtocolVersion
+            $0.backendModuleProtocolVersion = configuration.descriptor.expectedModuleProtocolVersion
+            $0.protocolCompatible = true
+            $0.busy = false
+            $0.operation = TrainerTextToken(key: "")
+            $0.errorCode = nil
+            $0.error = ""
+            $0.errorArguments = []
+            $0.notice = "host.backend.notice.restarted"
+        }
+        return ["build_seconds": built - started, "preflight_seconds": handingOff - built,
+                "handoff_seconds": retired - handingOff, "hello_seconds": greeted - retired]
+    }
+}
+#endif

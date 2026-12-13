@@ -33,12 +33,17 @@ if [[ "${1:-}" == "--typecheck" ]]; then
     BUILD_MODE=typecheck
     shift
 fi
+DEVELOPMENT_WORKER=0
+if [[ "${1:-}" == "--development-worker" ]]; then
+    DEVELOPMENT_WORKER=1
+    shift
+fi
 # Build selection is explicit and independent from MGT_GAME_ID, which is a
 # runtime environment value for the backend worker. A bare build is the product.
 BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
 if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
-    echo "Usage: ./build.sh [--typecheck] [--all|game-id]" >&2
+    echo "Usage: ./build.sh [--typecheck] [--development-worker] [--all|game-id]" >&2
     exit 2
 fi
 
@@ -176,6 +181,9 @@ record_build_timing "runtime-bootstrap"
 
 DIST="${GENERATED_DIR}/dist"
 PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-${ROOT}/dist}"
+if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
+    PUBLISH_DIST="$ROOT/.build/development-host"
+fi
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
@@ -263,6 +271,9 @@ compile_swift_modules() {
             -package-name "$SWIFT_PACKAGE_NAME"
             -j "$jobs"
         )
+        if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
+            arguments+=(-D MGT_DEVELOPMENT_WORKER)
+        fi
         if [[ "$mode" == "typecheck" ]]; then
             arguments+=(-strict-concurrency=targeted -warnings-as-errors)
         fi

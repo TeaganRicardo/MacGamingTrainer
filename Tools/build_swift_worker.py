@@ -62,12 +62,17 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--development", action="store_true", help="Reuse per-file objects and print a JSON build report")
     parser.add_argument("--clean", action="store_true", help="Rebuild this development worker from scratch")
+    parser.add_argument("--snapshot-runtime", action="store_true",
+                        help="Stage private development worker data in a fresh runtime/ beside the output")
     args = parser.parse_args()
+    if args.snapshot_runtime and not args.development:
+        parser.error("--snapshot-runtime requires --development")
     if args.development:
         from swift_worker_development import build_incrementally
 
         native_root = NATIVE if sys.platform == "linux" else NATIVE.parent
-        build_incrementally(args.game_id, args.output, args.clean, worker_inputs, FLAGS, native_root)
+        build_incrementally(args.game_id, args.output, args.clean, worker_inputs, FLAGS, native_root,
+                            snapshot_runtime=args.snapshot_runtime)
     elif args.clean:
         parser.error("--clean requires --development; optimized builds are always clean")
     else:
