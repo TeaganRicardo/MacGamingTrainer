@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
@@ -18,6 +19,7 @@ from build_swift_worker import build_worker
 from core.adapter import GameAdapterContext
 from core.protocol import JsonlRequestRouter
 from games.hades.adapter import HadesAdapter
+from games.hades.client import HadesRuntimeClient
 from games.hades import config
 from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import default_preferences, PREFERENCE_SCHEMA_VERSION
@@ -153,8 +155,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             (apps / f"appmanifest_{config.STEAM_APP_ID}.acf").write_text('AppState { buildid "synthetic" }')
             if selected:
                 launcher = exe
-        adapter = HadesAdapter(context, runtime=object(), locate_process=lambda: None,
-                               recovery=HadesRecoveryJournal(marker))
+        # Use the Python client's real offline branch. There is no live transport to release.
+        runtime = HadesRuntimeClient(SimpleNamespace(started=False), recovery=HadesRecoveryJournal(marker))
+        adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: None)
         router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
         if preferences:
             adapter.profiles.root.mkdir()
@@ -232,7 +235,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     records["2"] = {"schemaVersion": 2, "features": {aliases.get(key, key): val for key, val in previous.items()}}
     unknown = {"pid": 77, "identity": "synthetic", "method": "set_feature"}
     confirmed = dict(unknown, schemaVersion=2, outcome="confirmed", receipt={"requestId": "a", "value": None})
-    read = [requests[-1], {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
+    disconnect = {"id": "disconnect", "command": "disconnect"}
+    read = [disconnect, disconnect, dict(disconnect, id="disconnect-again"),
+            {"id": "invalid", "command": "catalog", "params": {"query": None}},
+            {"id": "valid", "command": "catalog", "params": {"query": "AmmoBoltTrait"}},
+            requests[-1], {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
             {"id": "status", "command": "status"}, {"id": "reload", "command": "reload_preferences"},
             {"id": "bad", "command": "catalog", "params": {"query": None}},
             {"id": "diagnose", "command": "diagnostics", "params": {}},
