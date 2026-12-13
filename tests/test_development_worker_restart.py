@@ -18,11 +18,24 @@ MGT_PLATFORM = "both"
 def run(base: Path) -> None:
     project = base / "checkout"
     module = create_project(project)
+    manifest = module / "module.json"
+    metadata = json.loads(manifest.read_text())
+    catalog = module / "backend/synthetic/catalog.json"
+    catalog.parent.mkdir()
+    catalog.write_text("true")
+    metadata["appResources"].append({"source": "backend/synthetic/catalog.json", "destination": "catalog.json"})
+    manifest.write_text(json.dumps(metadata))
     source = module / "worker/ReferenceWorker.swift"
     fixture = ROOT / "tests/fixtures/reference_fixture/ReplayAdapter.swift"
     replay = fixture.read_text().replace(
         "        file = dataDirectory",
         r'''        let home = ProcessInfo.processInfo.environment["HOME"]!
+        let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+        for path in ["backend/synthetic/catalog.json"] {
+            guard try Data(contentsOf: module.appendingPathComponent(path)) == Data("true".utf8) else {
+                throw WorkerFailure.invalid("catalog no longer matches this build")
+            }
+        }
         let brokenBuild = false
         if brokenBuild && FileManager.default.fileExists(atPath: home + "/fail-start") {
             throw WorkerFailure.invalid("blocked live startup")
@@ -46,7 +59,9 @@ def run(base: Path) -> None:
     ) + "\n" + replay)
     worker = base / "initial"
     tool(project, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
-    source.write_text(source.read_text().replace('fields["revision"] = 1', 'fields["revision"] = 2'))
+    candidate = source.read_text().replace('fields["revision"] = 1', 'fields["revision"] = 2')
+    source.write_text(candidate.replace('["backend/synthetic/catalog.json"]',
+                                        '["backend/synthetic/catalog.json", "catalog.json"]'))
     host = base / "host"
     subprocess.run([
         "swiftc", "-parse-as-library", "-package-name", "MacGamingTrainer", "-D", "MGT_DEVELOPMENT_WORKER",
@@ -58,7 +73,6 @@ def run(base: Path) -> None:
     (base / "b").mkdir()
     scratch = base / "tmp"
     scratch.mkdir()
-    manifest = module / "module.json"
     result = launch_worker_fixture(
         [str(host), str(worker), str(manifest), MODULE_ID, str(HOST_PROTOCOL_VERSION),
          str(json.loads(manifest.read_text())["protocolVersion"])],

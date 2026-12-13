@@ -5,11 +5,10 @@ import Foundation
 /// still selected by automatic recovery or the last known-good rollback.
 final class DevelopmentWorker {
     let directory: URL
-    let manifest: URL
+    var manifest: URL { directory.appendingPathComponent("runtime/module.json") }
     var executable: URL { directory.appendingPathComponent("worker") }
 
-    private init(checkout: URL, gameID: String) throws {
-        manifest = checkout.appendingPathComponent("Modules/\(gameID)/module.json")
+    private init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-build-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
@@ -34,12 +33,12 @@ final class DevelopmentWorker {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["MGT_DEVELOPMENT_CHECKOUT"], path.hasPrefix("/") else { throw Failure.checkout }
         let checkout = URL(fileURLWithPath: path, isDirectory: true)
-        let candidate = try DevelopmentWorker(checkout: checkout, gameID: gameID)
+        let candidate = try DevelopmentWorker()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.currentDirectoryURL = checkout
         process.arguments = ["python3", "-B", "Tools/build_swift_worker.py", gameID,
-                             "--development", "--output", candidate.executable.path]
+                             "--development", "--snapshot-runtime", "--output", candidate.executable.path]
         let status: Int32 = try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { task in continuation.resume(returning: task.terminationStatus) }
             do { try process.run() } catch { continuation.resume(throwing: error) }

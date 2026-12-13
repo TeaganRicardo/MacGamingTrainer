@@ -106,9 +106,18 @@ enum DevelopmentWorkerRestart {
         try Data().write(to: fail)
         try await expect(.startup)
         precondition(!a.isStarted && !a.canRestart && a.currentStatus.requiresTargetRestart)
+        let saved = try Data(contentsOf: manifest)
+        var changed = try JSONSerialization.jsonObject(with: saved) as! Fields
+        changed["protocolVersion"] = descriptor.expectedModuleProtocolVersion + 1
+        try JSONSerialization.data(withJSONObject: changed).write(to: manifest)
+        let catalog = manifest.deletingLastPathComponent().appendingPathComponent("backend/synthetic/catalog.json")
+        try Data("false".utf8).write(to: catalog)
+        // The checkout now has an incompatible manifest and altered data. Neither
+        // rollback nor verification may consult or repair the developer's edits.
         _ = try await a.replaceDevelopmentWorker(rollback: true, workspaceOpen: { false }, willRestart: {})
         requireBlocked()
-        // The new source and marker are still broken; rollback must use the retained executable.
+        let unchanged = try Data(contentsOf: catalog)
+        precondition(unchanged == Data("false".utf8))
         let after = await read(a, "connect")
         precondition(after.result?["sends"] as? [String] == history)
         a.targetLifetimeChanged()
@@ -118,13 +127,24 @@ enum DevelopmentWorkerRestart {
         precondition(write.result?["gold"] as? Int == 42)
 
         try FileManager.default.removeItem(at: fail)
-        try working.write(to: source, atomically: true, encoding: .utf8)
-        let saved = try Data(contentsOf: manifest)
-        var changed = try JSONSerialization.jsonObject(with: saved) as! Fields
-        changed["protocolVersion"] = descriptor.expectedModuleProtocolVersion + 1
-        try JSONSerialization.data(withJSONObject: changed).write(to: manifest)
+        try Data("true".utf8).write(to: catalog)
         try await expect(.incompatible)
         try saved.write(to: manifest)
+
+        // Rollback itself can fail after preflight. Retain the outgoing
+        // working build so a second explicit rollback can still recover it.
+        _ = try await a.replaceDevelopmentWorker(rollback: false, workspaceOpen: { false }, willRestart: {})
+        try working.write(to: source, atomically: true, encoding: .utf8)
+        _ = try await a.replaceDevelopmentWorker(rollback: false, workspaceOpen: { false }, willRestart: {})
+        try Data().write(to: fail)
+        do {
+            _ = try await a.replaceDevelopmentWorker(rollback: true, workspaceOpen: { false }, willRestart: {})
+            fatalError("the older build must fail in this context")
+        } catch Failure.startup {}
+        precondition(!a.isStarted)
+        _ = try await a.replaceDevelopmentWorker(rollback: true, workspaceOpen: { false }, willRestart: {})
+        let returned = await read(a, "connect")
+        precondition(returned.result?["gold"] as? Int == 42)
         try Data("invalid swift".utf8).write(to: source)
         try await expect(.build)
         let survivor = await read(a, "status")

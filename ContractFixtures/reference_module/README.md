@@ -51,7 +51,9 @@ checkout. The initial backend is unchanged. Edit that checkout's worker, then ch
 Building and the private compatibility check leave the selected session usable. If a
 request or tool window is active, finish it and try again. After handoff the module
 refreshes normally; **Return to Last Working Worker** restores the previous executable
-even when the candidate cannot start. Neither action retries an unknown write or
+even when the candidate cannot start. Each build keeps its own manifest, backend
+JSON and declared JSON resources, so editing the checkout cannot change a retained
+worker's launch inputs. Neither action retries an unknown write or
 clears the target restart requirement.
 
 For a repeatable, windowless run: `python3 tests/test_development_worker_restart.py`.

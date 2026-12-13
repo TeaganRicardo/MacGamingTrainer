@@ -846,7 +846,9 @@ extension TrainerBackendSession {
         let handingOff = now()
         replacingWorker = true
         defer { replacingWorker = false }
-        if !rollback { previousWorker = (client, developmentWorker) }
+        // A user-initiated rollback can fail too. Protect the outgoing working
+        // build, but never replace it with a worker that failed to start.
+        if !startupFailed { previousWorker = (client, developmentWorker) }
         willRestart()
         invalidateTargetObservation()
         updateStatus {
