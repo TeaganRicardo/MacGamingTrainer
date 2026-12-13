@@ -1,11 +1,9 @@
 """Stored Hades I narrative records through the fixture Host vs the Python editor."""
 
-import json
-
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save, environment
+from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
 def check_narrative(home, saves, service, request, run):
@@ -66,26 +64,7 @@ def check_narrative(home, saves, service, request, run):
     actual = {r["id"]: r for r in replies}
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
     gen = ws.baseline_generation
-    for item in batch:
-        label = item["id"]
-        params = json.loads(json.dumps(item["params"]).replace("$open", gen))
-        del params["workspaceId"], params["baselineGeneration"]
-        op = item["command"].removeprefix("save_editor_")
-        if op in ("stage", "unstage", "detail"):
-            params["entry_id"] = params.pop("entryId")
-        if op in ("stage", "unstage", "cancel"):
-            params["baseline_generation"] = gen
-        expected = getattr(ws, op)(**params)
-        # This worker exposes existing-parameter scalar Set; no structural edits.
-        for row in expected.get("actions", []) + expected.get("rows", []) + ([expected["row"]] if "row" in expected else []):
-            if row["hasChildren"]:
-                row.update(editable=False, operations=[])
-            else:
-                row["operations"] = ["set"]
-        normalized = json.loads(json.dumps(expected).replace(gen, opened["result"]["baselineGeneration"])
-                                .replace(ws.identifier, opened["result"]["workspaceId"]))
-        assert actual[label]["ok"], (label, actual[label])
-        assert actual[label]["result"] == normalized, (label, actual[label]["result"], normalized)
+    compare_stored_rows(ws, opened, batch, actual)
     assert not [item["id"] for item in blocked if actual[item["id"]]["ok"]]
     assert actual["retained"]["result"] == actual["review"]["result"]
     assert actual["shadow"]["result"]["effectCount"] == 0 and actual["effective"]["result"]["effectCount"] == 1

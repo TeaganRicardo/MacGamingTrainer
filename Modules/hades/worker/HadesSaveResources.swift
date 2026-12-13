@@ -73,7 +73,7 @@ struct HadesSaveResources: SaveEditorCodec {
         return try document.file.encoded()
     }
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        [["id": "resources"], ["id": "progression"], ["id": "equipment"], ["id": "relationships"], ["id": "narrative"]]
+        ["resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"].map { ["id": $0] }
     }
 
     private static func metadata(_ name: String, _ language: String) -> SaveObject {
