@@ -9,9 +9,9 @@ extension HadesColdConnect {
         case poll
     }
 
-    /// Connected equipment acquisition and the direct sell-menu operation.
-    /// Neither is a durable preference. Only the resident owns what changed.
-    func equipmentAction(
+    /// Connected traits, equipment and the direct sell-menu operation.
+    /// None is a durable preference. Only the resident owns what changed.
+    func traitAction(
         _ action: SelectedWorkerCommand, params: [String: Any], requestID: String, catalog: HadesCatalog,
         deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         exchange: (String, TraitStep) throws -> Receipt
@@ -29,6 +29,8 @@ extension HadesColdConnect {
         var values: [String: Any] = ["target": ["heroId": hero], "requestId": requestID]
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         guard WorkerRouter.validID(requestID) != nil else { throw invalid }
+        let validate: (Observation) -> Bool
+        let noOpOwner: String?
         switch action {
         case .openSellTraits:
             guard previous.scene == "run" else {
@@ -50,28 +52,38 @@ extension HadesColdConnect {
             values["trait"] = name
             values["rarity"] = rarity
             values["level"] = 1
-            return try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
-                validate: { observation in
-                    guard let traits = observation.fields["traits"] as? [[String: Any]] else { return false }
-                    let slot = traits.filter { row in
-                        guard let id = row["name"] as? String else { return false }
-                        return catalog.traitEntry(id)?["kind"] as? String == kind
-                    }
-                    guard slot.count == 1, let item = slot.first else { return false }
-                    return item["name"] as? String == name && item["rarity"] as? String == rarity &&
-                        (item["instanceId"] as? String)?.isEmpty == false &&
-                        (try? HadesPreferences.number(item["level"], 1...1)) != nil
-                }, dispatch: { id in
-                    let submitted = try exchange(id, .submit(action, values))
-                    return try equipmentCompletion(submitted, id: id, deadline: deadline, current: current,
-                                                   poll: { try exchange(id, .poll) })
-                })
+            noOpOwner = (previous.fields["traits"] as? [[String: Any]])?.first {
+                $0["name"] as? String == name && $0["rarity"] as? String == rarity
+            }?["instanceId"] as? String
+            validate = { observation in
+                guard let traits = observation.fields["traits"] as? [[String: Any]] else { return false }
+                let slot = traits.filter { row in
+                    guard let id = row["name"] as? String else { return false }
+                    return catalog.traitEntry(id)?["kind"] as? String == kind
+                }
+                guard slot.count == 1, let item = slot.first else { return false }
+                return item["name"] as? String == name && item["rarity"] as? String == rarity &&
+                    (item["instanceId"] as? String)?.isEmpty == false &&
+                    (try? HadesPreferences.number(item["level"], 1...1)) != nil
+            }
+        case .updateTrait, .removeTrait, .expireTrait, .setTraitUses, .refreshTrait:
+            let edit = try HadesTraitEdit(action, params: params, previous: previous, catalog: catalog)
+            values.merge(edit.values) { _, new in new }
+            validate = edit.confirmed
+            noOpOwner = edit.noOpOwner
         default: throw invalid
         }
+        return try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
+            validate: validate, dispatch: { id in
+                let submitted = try exchange(id, .submit(action, values))
+                return try traitCompletion(submitted, id: id, action: action, noOpOwner: noOpOwner,
+                    deadline: deadline, current: current, poll: { try exchange(id, .poll) })
+            })
     }
 
-    private func equipmentCompletion(
-        _ submitted: Receipt, id: String, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+    private func traitCompletion(
+        _ submitted: Receipt, id: String, action: SelectedWorkerCommand, noOpOwner: String?,
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         poll: () throws -> Receipt
     ) throws -> Receipt {
         let unknown = BackendStorageError.malformed
@@ -100,8 +112,19 @@ extension HadesColdConnect {
                 // Normalize only a matching completion. The shared reader
                 // verifies the owner and journals confirmation before ACK.
                 guard let result = raw["result"] as? [String: Any], raw["error"] == nil else { throw unknown }
+                if started.boolValue {
+                    // Native re-equipping rebuilds the selected instance.
+                    if let noOpOwner, let rows = result["traits"] as? [[String: Any]],
+                       rows.contains(where: { $0["instanceId"] as? String == noOpOwner }) { throw unknown }
+                } else {
+                    guard noOpOwner != nil else { throw unknown }
+                    // A legitimate unstarted success did not acquire a new
+                    // instance or change the owner's existing trait set.
+                    guard let old = observed?.fields["traits"] as? NSArray,
+                          let new = result["traits"] as? NSArray, old.isEqual(new) else { throw unknown }
+                }
                 let bytes = try JSONSerialization.data(withJSONObject: [
-                    "__mgtReceipt": ["id": id, "method": SelectedWorkerCommand.addTrait.rawValue], "result": result,
+                    "__mgtReceipt": ["id": id, "method": action.rawValue], "result": result,
                 ])
                 return Receipt(bytes: bytes, sequence: frame.sequence, acknowledge: frame.acknowledge)
             case "cancelled", "error":
@@ -114,6 +137,7 @@ extension HadesColdConnect {
                     guard state == "error", let detail = raw["error"] as? String else { throw unknown }
                     switch detail.components(separatedBy: ": ").last {
                     case "hades.error.staleTarget": reason = .staleTarget
+                    case "hades.error.staleTrait": reason = .staleTrait
                     case "hades.error.unsupportedTrait": reason = .unsupportedTrait
                     case "hades.error.invalidValue": reason = .invalidValue
                     default: throw unknown

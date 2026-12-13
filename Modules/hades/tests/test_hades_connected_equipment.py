@@ -69,19 +69,22 @@ def capture(home):
         rows.append(dict(request=request, expected=result, frames=frames, timeout=COMMAND_SPECS[command].timeout_seconds))
         return result
 
-    try:
-        house = step("connect")
-        game.native("TraitData.ReincarnationTrait.ChamberThresholds = nil")
+    def refusal_case(command, presentation, **params):
         game.frames.clear()
-        refusal = dict(id="refused", command="add_trait",
-                       params=dict(trait="ReincarnationTrait", level=1, rarity="Rare", target=house["target"]))
+        refusal = dict(id=f"refused-{len(rows)}", command=command, params=params)
         rejected = router.handle(refusal)
         assert rejected["error"]["code"] == "runtime_not_ready"
-        assert rejected["error"]["presentation"] == "hades.error.unsupportedTrait"
+        assert rejected["error"]["presentation"] == presentation
         assert [row["state"] for row in game.frames] == ["pending", "error"]
         assert game.frames[-1]["mutationStarted"] is False
         assert router.handle(refusal) == rejected and len(game.frames) == 2
-        rows[0]["refusal"] = dict(request=refusal, frames=list(game.frames), error=rejected["error"])
+        rows[-1]["refusal"] = dict(request=refusal, frames=list(game.frames), error=rejected["error"])
+
+    try:
+        house = step("connect")
+        game.native("TraitData.ReincarnationTrait.ChamberThresholds = nil")
+        refusal_case("add_trait", "hades.error.unsupportedTrait", trait="ReincarnationTrait",
+                     level=1, rarity="Rare", target=house["target"])
         game.native("TraitData.ReincarnationTrait.ChamberThresholds = { 25, 50 }")
         for name, rarity in (("ReincarnationTrait", "Rare"), ("FuryAssistTrait", "Legendary")):
             state = step("add_trait", trait=name, level=1, rarity=rarity, target=house["target"])
@@ -104,6 +107,68 @@ def capture(home):
         assert again["traits"] == back["traits"]
         assert [(row["state"], row["mutationStarted"]) for row in game.frames] == [
             ("pending", False), ("complete", False)]
+        keep = next(row for row in again["traits"] if row["name"] == "ReincarnationTrait")
+        same = step("update_trait", instanceId=keep["instanceId"], rarity="Rare", level=1, target=back["target"])
+        assert same["traits"] == again["traits"] and game.frames[-1]["mutationStarted"] is False
+        game.native("""
+            CurrentDeathAreaRoom = nil
+            CurrentRun.Hero.ObjectId = 44
+            TraitData.CooldownTrait = { Name = "CooldownTrait", RoomCooldown = 3 }
+            function IncrementTraitCooldown(t, n) t.CurrentCooldown = math.min(t.CurrentCooldown + n, t.RoomCooldown) end
+            CurrentRun.Hero.Traits = {
+                { Name = "PoseidonTrait", Rarity = "Common" },
+                { Name = "TemporaryTrait", Id = "a", RemainingUses = 3 },
+                { Name = "TemporaryTrait", Id = "b", RemainingUses = 6 },
+                { Name = "CooldownTrait", CurrentCooldown = 1, RoomCooldown = 3 },
+            }
+        """)
+        owner = step("status")
+        original, first, second, timer = owner["traits"]
+        target = owner["target"]
+        assert original["name"] == "PoseidonTrait" and first["instanceId"] != second["instanceId"]
+        updated = step("update_trait", instanceId=original["instanceId"], rarity="Rare", level=3, target=target)
+        replacement = next(row for row in updated["traits"] if row["name"] == original["name"])
+        assert replacement["instanceId"] != original["instanceId"] and replacement["level"] == 3
+        removed = step("remove_trait", instanceId=replacement["instanceId"], target=target)
+        assert removed["traits"] == [first, second, timer]
+        changed = step("set_trait_uses", instanceId=first["instanceId"], uses=4, target=target)
+        assert changed["traits"][0]["remainingUses"] == 4 and changed["traits"][1] == second
+        exhausted = step("set_trait_uses", instanceId=first["instanceId"], uses=0, target=target)
+        assert exhausted["traits"] == [second, timer]
+        refreshed = step("refresh_trait", instanceId=timer["instanceId"], target=target)
+        assert refreshed["traits"][1]["cooldown"] == 3
+        expired = step("expire_trait", instanceId=second["instanceId"], target=target)
+        assert expired["traits"] == [refreshed["traits"][1]]
+        game.native("""
+            TraitData.ChaosCurseTrapDamageTrait = { Name = "ChaosCurseTrapDamageTrait" }
+            TraitData.ChaosBlessingTrapDamageTrait = { Name = "ChaosBlessingTrapDamageTrait" }
+            local curse, blessing = "ChaosCurseTrapDamageTrait", "ChaosBlessingTrapDamageTrait"
+            function fixtureCurse(id)
+                table.insert(CurrentRun.Hero.Traits, {
+                    Name = curse, Id = id, RemainingUses = 1, LastCurseName = curse, LastBlessingName = blessing,
+                    OnExpire = { TraitData = { Name = blessing, Id = id, Rarity = "Epic", LastCurseName = curse,
+                                               LastBlessingName = blessing } },
+                })
+            end
+            fixtureCurse("first")
+        """)
+        curse = step("status")["traits"][-1]
+        blessed = step("expire_trait", instanceId=curse["instanceId"], target=target)["traits"][-1]
+        assert blessed["name"] == curse["blessing"] and blessed["curse"] == curse["name"]
+        assert blessed["rarity"] == "Epic"
+        game.native('fixtureCurse("cancel")')
+        cancel = step("status")["traits"][-1]
+        cancelled = step("remove_trait", instanceId=cancel["instanceId"], target=target)
+        assert cancelled["traits"] == [refreshed["traits"][1], blessed]
+        game.native('fixtureCurse("zero")')
+        zero = step("status")["traits"][-1]
+        granted = step("set_trait_uses", instanceId=zero["instanceId"], uses=0, target=target)["traits"]
+        assert granted[:-1] == cancelled["traits"] and granted[-1]["instanceId"] != blessed["instanceId"]
+        assert granted[-1]["blessing"] == blessed["name"] and granted[-1]["curse"] == curse["name"]
+        # The last valid snapshot still advertises the cooldown, but the
+        # physical owner has since expired in the resident.
+        game.native("CurrentRun.Hero.Traits = {}")
+        refusal_case("refresh_trait", "hades.error.staleTrait", instanceId=timer["instanceId"], target=target)
         return rows
     finally:
         adapter.close()
@@ -123,23 +188,43 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, MODULE / "worker/HadesPreferences.swift", MODULE / "worker/HadesCatalog.swift",
         MODULE / "worker/HadesColdConnect.swift", MODULE / "worker/HadesResidentScene.swift",
-        MODULE / "worker/HadesEquipment.swift", MODULE / "tests/fixtures/Equipment.swift", "-o", binary,
+        MODULE / "worker/HadesTraitEdit.swift", MODULE / "worker/HadesEquipment.swift",
+        MODULE / "tests/fixtures/Equipment.swift", "-o", binary,
     ], check=True, timeout=90)
     process = launch_worker_fixture([str(binary), str(root), str(MODULE / "backend")], journey="hades.equipment",
-                                    budgets={"hades.equipment": 15}, capture_output=True, text=True, check=True)
+                                    budgets={"hades.equipment": 15}, capture_output=True, text=True)
+    assert process.returncode == 0, process.stderr
     counts = process.stdout.splitlines()
-    assert counts == ["normal 5 13", "badPending-1 1 1", "dropped-1 1 2", "stale-1 1 2", "wrongEquipment-1 1 2", "duplicate-1 1 2",
-                      "cancelled-1 1 3", "started-1 1 2", "wrongHero-1 1 2",
-                      "lostAck-1 1 2", "regressed-2 2 5", "unchanged-4 3 7", "lostAck-4 3 7"], counts
+    def is_mutation(row):
+        return row["request"]["command"] not in ("connect", "status")
+
+    # A duplicate request never consumes a second submit or ACK.
+    journey = rows + [row["refusal"] for row in rows if "refusal" in row]
+    assert counts[0] == f"normal {sum(map(is_mutation, journey))} {sum(len(row['frames']) for row in journey)}"
+    assert {line.split()[0] for line in counts[1:]} == {
+        "badPending-1", "dropped-1", "stale-1", "wrongEquipment-1", "duplicate-1", "cancelled-1", "started-1",
+        "wrongHero-1", "lostAck-1", "regressed-2", "unchanged-4", "lostAck-4", "regressed-1", "oldRows-9",
+        "oldRows-10", "oldRows-11", "lostSibling-12", "oldRows-13", "oldRows-14", "lostAck-14",
+        "lostBlessing-16", "wrongPair-16", "missingPair-16", "extra-16", "extra-11", "extra-13",
+        "extra-7", "startedNoOp-7", "staleStarted-13", "staleMissing-13", "extra-18", "lostBlessing-20",
+        "extra-20", "lostExisting-20",
+    }, counts
     for line in counts[1:]:
-        label = line.split()[0]
+        label, sends, acks = line.split()
+        index = int(label.split("-")[-1])
+        assert int(sends) == sum(map(is_mutation, rows[:index + 1])), line
+        # No uncertain terminal is ACKed. A contradictory first pending
+        # is rejected immediately, and a clean cancellation is ACKed.
+        missing = {"badPending-1": 2, "cancelled-1": 0}.get(label, 1)
+        assert int(acks) == sum(len(row["frames"]) for row in rows[:index + 1]) - missing, line
         pending = HadesRecoveryJournal(root / label).describe()
         if label == "cancelled-1":
             assert pending is None
             continue
-        assert pending["method"] == ("open_sell_traits" if label.endswith("-4") else "add_trait")
+        request = rows[index]["request"]
+        assert pending["method"] == request["command"]
         if label.startswith("lostAck"):
-            assert pending["outcome"] == "confirmed" and pending["receipt"]["requestId"] == "s" + label[-1]
+            assert pending["outcome"] == "confirmed" and pending["receipt"]["requestId"] == request["id"]
         else:
             assert pending["outcome"] == "unknown" and pending["receipt"] is None
     print("hades_connected_equipment_ok")
