@@ -7,6 +7,7 @@ final class OccurrenceAdapter: WorkerAdapter {
     let owner = ProcessLifetime(pid: 42, identity: "owned-fixture")
     let journal: RuntimeRecoveryJournal
     let connection: HadesColdConnect
+    static let catalog = Result { try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2])) }
     var step = Row()
     var trace = [Row]()
     var acknowledgements = 0
@@ -25,7 +26,7 @@ final class OccurrenceAdapter: WorkerAdapter {
             trace.append(["method": command, "values": arguments])
             let mode = step["fault"] as? String
             if mode == "lost" { throw POSIXError(.ETIMEDOUT) }
-            let measured = ["apply_world_exit", "cancel_world_exit", "generate_fishing", "generate_chaos_gate"]
+            let measured = ["apply_world_exit", "cancel_world_exit", "generate_fishing", "generate_chaos_gate", "spawn_reward"]
             if measured.contains(command), mode == "refused" || mode == "reroll" || mode == "unavailable" {
                 // Generation needs the room fields too: fishing takes
                 // ownership before the first callback can update its count.
@@ -70,7 +71,7 @@ final class OccurrenceAdapter: WorkerAdapter {
         default:
             return try connection.roomChoice(
                 SelectedWorkerCommand(rawValue: command)!, params: params, requestID: requestID,
-                deadline: until, current: { owner }, dispatch: reply
+                catalog: try Self.catalog.get(), deadline: until, current: { owner }, dispatch: reply
             ).sceneReply()
         }
         return connection.observed!.sceneReply()
