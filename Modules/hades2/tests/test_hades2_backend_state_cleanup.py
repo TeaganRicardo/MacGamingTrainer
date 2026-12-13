@@ -735,6 +735,22 @@ struct Main {
         check(model.connected && model.boons.map(\.id) == ["NewCatalog"] && model.health == 43,
               "catalog publication changed live state or ignored the current generation")
 
+        // The worker distinguishes these bytes, even though Swift displays
+        // the strings identically. Old definitions may be browsed, never used.
+        let oldSlot = "slot-\u{e9}", newSlot = "slot-e\u{301}"
+        model.applyBackendPayload(["connected": true, "pid": 9701, "catalogGeneration": oldSlot])
+        model.applyBackendPayload(["pid": 9701, "catalogGeneration": oldSlot,
+            "boons": [["id": "PreviousSlot", "name": "Previous"]]])
+        model.applyBackendPayload(["connected": true, "pid": 9701, "catalogGeneration": newSlot])
+        check(model.boons.isEmpty && model.browsableBoons.map(\.id) == ["PreviousSlot"],
+              "canonically equivalent slot retained actionable rows")
+        model.applyBackendPayload(["pid": 9701, "catalogGeneration": oldSlot,
+            "boons": [["id": "LateSlot", "name": "Late"]]])
+        check(model.boons.isEmpty, "a late catalog crossed an opaque generation boundary")
+        model.applyBackendPayload(["pid": 9701, "catalogGeneration": newSlot,
+            "boons": [["id": "CurrentSlot", "name": "Current"]]])
+        check(model.boons.map(\.id) == ["CurrentSlot"], "current slot catalog was discarded")
+
         print("hades2_backend_state_cleanup_ok")
     }
 }

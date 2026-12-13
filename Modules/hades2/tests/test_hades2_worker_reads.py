@@ -41,7 +41,10 @@ for (index, var request) in requests.enumerated() {
             RunLoop.current.run(until: Date().addingTimeInterval(0.005))
         }
         precondition(replies.count == index)
-        let source = base.appendingPathComponent("Selected.app/Contents/Resources/Content/Game/Text/zh-CN/AltText.sjson")
+        let resident = request.removeValue(forKey: "fixtureResident") as? Bool == true
+        let source = base.appendingPathComponent(resident
+            ? "Fixture.app/Contents/Resources/Content/Game/Text/zh-CN/HelpText.sjson"
+            : "Selected.app/Contents/Resources/Content/Game/Text/zh-CN/AltText.sjson")
         try Data(text.utf8).write(to: source)
     }
     process.send(request) { error in precondition(error == nil) }
@@ -382,6 +385,8 @@ if __name__ == "__main__":
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
+        from hades2_worker_scenes import check_scenes
+        check_scenes(root, run)
         check_runtime_reset(root)
         check_observations(root)
         from hades2_worker_connect import check_connect
