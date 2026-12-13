@@ -70,12 +70,16 @@ extension WorkerSave where Codec == HadesSaveResources {
         do {
             var verb = command
             if command == "save_editor_stage", input["operation"] as? String == "set",
-               let id = input["entryId"] as? String, HadesLuaBrowser.scalarHeader(id) {
+               let id = input["entryId"] as? String, HadesLuaBrowser.headerIDs.contains(id) {
                 // Withdraw before projecting other edits. "0001" and signed zero
                 // are distinct from their normalized header representation.
                 let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
                     let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: "en")
                     guard input["baselineGeneration"] as? String == generation else { return [:] }
+                    if id == HadesLuaBrowser.summaryID {
+                        let (array, labels) = try HadesLuaBrowser.summaryLabels(input["value"])
+                        return ["unchanged": array == labels.count && labels == document.file.header.notable]
+                    }
                     return ["unchanged": try browser.headerValue(id).sameScalar(as: .typedScalar(input["value"]))]
                 }
                 if saveBool(baseline["unchanged"]) == true { verb = "save_editor_unstage" }
@@ -133,6 +137,7 @@ extension WorkerSave where Codec == HadesSaveResources {
                     guard let id = action["id"] as? String, id.hasPrefix("p:") || id.hasPrefix("h:") else { continue }
                     let fields = try browser.detail(id, full: false)
                     for key in ["owner", "group", "operations", "hasChildren", "warning"] { actions[index][key] = fields[key] }
+                    if id == HadesLuaBrowser.summaryID { continue }  // Core already displays the stored label count.
                     let value = try HadesLuaValue.typedScalar(action["typedValue"])
                     if id.hasPrefix("h:") {
                         actions[index]["after"] = value.display

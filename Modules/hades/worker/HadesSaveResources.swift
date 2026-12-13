@@ -167,7 +167,7 @@ struct HadesSaveResources: SaveEditorCodec {
         if entryIDs.contains(where: HadesSaveAspects.owns) {
             result += try HadesSaveAspects(file: document, catalog: catalog).rows(language, ids: Set(entryIDs))
         }
-        for id in entryIDs where HadesLuaBrowser.scalarHeader(id) {
+        for id in entryIDs where HadesLuaBrowser.headerIDs.contains(id) {
             var row = try browser.detail(id, full: false)
             // Compare typed input before encoding, not the normalized on-disk integer.
             row["reviewUsesInput"] = true
@@ -194,6 +194,10 @@ struct HadesSaveResources: SaveEditorCodec {
         }
         if entryID.hasPrefix("mirror:") {
             return try HadesSaveMirror.edit(&draft, id: entryID, value: value)
+        }
+        if entryID == HadesLuaBrowser.summaryID {
+            draft.file.header.notable = try HadesLuaBrowser.summaryLabels(value).labels
+            return
         }
         if entryID.hasPrefix("h:") {
             return try draft.setHeader(entryID, value: .typedScalar(value), projected: false)
