@@ -1,5 +1,6 @@
 """Replay the shipping Hades catalog through a real isolated Swift worker, including file framing."""
 
+from datetime import datetime
 import json
 import os
 import platform
@@ -61,7 +62,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                       onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
                       onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
     let deadline = Date().addingTimeInterval(15)
-    for var request in requests {
+    for (index, original) in requests.enumerated() {
+        var request = original
+        if request["id"] as? String == "refresh-diagnose" {
+            while replies.count < index && !exited && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+            }
+            precondition(replies.count == index)
+            let contents = URL(fileURLWithPath: args[0]).deletingLastPathComponent().deletingLastPathComponent()
+            try Data("changed-build".utf8).write(to: contents.appendingPathComponent("Resources/Content/buildinfo.txt"))
+        }
         // Resolve fixture references only in the Host. The worker sees the real
         // identity returned by Open or Apply for the specific document.
         if var params = request["params"] as? [String: Any] {
@@ -107,6 +117,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
         shutil.copyfile(manifest.source_path.parent / "backend" / name, root / "backend" / name)
 
+    symbols = root / "backend/symbols.json"
+    symbols.write_text(json.dumps({"symbols": {"marker": 1}}))
+
     def invoke(home, launcher, batch):
         inputs, output = home / "requests", home / "replies"
         inputs.write_text(json.dumps(batch))
@@ -148,6 +161,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             for name, fields in records.items():
                 document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
                 adapter.profiles.path(name).write_text(json.dumps(document))
+        save_root = home / "Library/Application Support/Supergiant Games/Hades"
+        if selected:
+            save_root.mkdir(parents=True)
+        elif index == 8:
+            save_root.parent.mkdir(parents=True)
+            save_root.symlink_to(root, target_is_directory=True)
+
         def snapshot():
             return {p: p.read_bytes() for p in context.data_dir.rglob("*.json")}
         before = snapshot()
@@ -155,9 +175,36 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         assert snapshot() == before
         if selected:
             adapter.locate_process = lambda: (host_result["pid"], str(launcher))
+            # Replay the same in-place version change in the Python oracle.
+            text.write_text("synthetic-build")
         for request, actual in zip(batch, host_result["replies"], strict=True):
-            with patch("logging.exception"), patch.object(config, "HOME", home), patch.object(config, "GAME_EXECUTABLE_NAME", process):
+            if request["id"] == "refresh-diagnose":
+                text.write_text("changed-build")
+            with patch("logging.exception"), patch.dict(os.environ, HOME=str(home)), patch.multiple(
+                config, HOME=home, GAME_EXECUTABLE_NAME=process, MODULE_DIR=symbols.parent, MODULE_MANIFEST_PATH=fixture,
+                probe_native_mailbox=lambda: (False, "—", "hades.diagnostics.detail.notAvailable"),
+                probe_lldb=lambda: (False, "hades.diagnostics.detail.notAvailable"),
+                probe_lldb_python=lambda: (False, "hades.diagnostics.detail.notAvailable"),
+                probe_rosetta=lambda: (False, "hades.diagnostics.detail.notAvailable"),
+            ):
                 expected = router.handle(request)
+            if request["id"].endswith("diagnose"):
+                assert actual["ok"], actual
+                report = actual["result"]["diagnostics"]
+                oracle = expected["result"]["diagnostics"]
+                assert datetime.fromisoformat(report.pop("generatedAt").replace("Z", "+00:00")).tzinfo is not None
+                oracle.pop("generatedAt")
+                # The Swift worker reports its own environment. Unobserved
+                # facilities must show unknown, not a failed or passing probe.
+                assert report["total"] == 19
+                assert report["passed"] == sum(item["ok"] for item in report["checks"])
+                for check, reference in zip(report["checks"], oracle["checks"], strict=True):
+                    if reference["id"] == "backend":
+                        assert check["detail"].startswith("Swift · ")
+                        reference["detail"] = check["detail"]
+                    if reference["id"] in ("nativeMailbox", "lldb", "lldbPython", "rosetta"):
+                        reference["status"] = "unknown"
+                assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
 
     run(0, requests)
@@ -187,13 +234,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     confirmed = dict(unknown, schemaVersion=2, outcome="confirmed", receipt={"requestId": "a", "value": None})
     read = [requests[-1], {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
             {"id": "status", "command": "status"}, {"id": "reload", "command": "reload_preferences"},
-            {"id": "bad", "command": "catalog", "params": {"query": None}}]
+            {"id": "bad", "command": "catalog", "params": {"query": None}},
+            {"id": "diagnose", "command": "diagnostics", "params": {}},
+            {"id": "observe-diagnose", "command": "observe_status", "params": {"diagnostics": True}}]
     run(1, read, records["Current"], confirmed)
     run(2, read, records["旧版"], unknown)
+    symbols.write_text('{"symbols": {}}')
     run(3, read, records["Invalid"], {"schemaVersion": 99})
     run(4, read, records["Future"])
     for version in range(2, 6):
         run(version + 3, read, records[str(version)], installed=True)
+    symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
     run(9, read, records["Current"], installed=True, selected=True)
     check_profile_worker(root, manifest, host, invoke, records)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
@@ -211,5 +262,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     metadata["supportedBuild"]["uuid"] = uuid
     fixture.write_text(json.dumps(metadata))
     with patch.dict(config.SUPPORTED_BUILD, uuid=uuid):
-        run(10, read, records["Current"], installed=True, selected=True)
-    print(f"Hades Swift worker: {len(requests) + 10 * len(read)} full Host receipt comparisons match")
+        refreshed = [*read, dict(read[-1], id="refresh-diagnose")]
+        run(10, refreshed, records["Current"], installed=True, selected=True)
+    print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 1} full Host receipt comparisons match")
