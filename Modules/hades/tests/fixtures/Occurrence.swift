@@ -1,0 +1,105 @@
+import Foundation
+
+/// Feed the shipping resident's captured envelopes through the diagnostic
+/// adapter. There is no process discovery, launch or game transport here.
+final class OccurrenceAdapter: WorkerAdapter {
+    typealias Row = [String: Any]
+    let owner = ProcessLifetime(pid: 42, identity: "owned-fixture")
+    let journal: RuntimeRecoveryJournal
+    let connection: HadesColdConnect
+    var step = Row()
+    var trace = [Row]()
+
+    init(dataDirectory: URL) throws {
+        journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
+                                         codec: JournalFormat.singleRequest(version: 2))
+        connection = HadesColdConnect(journal: journal)
+    }
+
+    func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
+        let until = ContinuousClock.now.advanced(by: .seconds(5))
+        func reply(_ nonce: String, _ arguments: Row) throws -> HadesColdConnect.Receipt {
+            let pending = try journal.read()!.requests[0]
+            precondition(!connection.ready && pending.method == command && pending.outcome == .unknown)
+            trace.append(["method": command, "values": arguments])
+            let mode = step["fault"] as? String
+            if mode == "lost" { throw POSIXError(.ETIMEDOUT) }
+            if mode == "refused" || mode == "staleRefusal" {
+                throw HadesColdConnect.Refusal(id: mode == "refused" ? nonce : "prior", reason: .staleRoom)
+            }
+            var raw = step["raw"] as! Row
+            var receipt = raw["__mgtReceipt"] as! [String: String]
+            receipt["id"] = nonce
+            raw["__mgtReceipt"] = receipt
+            return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) { [self] in
+                let row = try journal.read()!.requests[0]
+                precondition(row.outcome == .confirmed && row.receipt?["ackId"] as? String == nonce)
+                if !arguments.isEmpty {
+                    precondition(nonce != requestID && row.receipt?["requestId"] as? String == requestID)
+                }
+                if mode == "ack" { throw POSIXError(.ETIMEDOUT) }
+            }
+        }
+        switch command {
+        case "connect":
+            let target = BackendTarget(lifetime: owner, executable: TrainerTargetExecutable("/fixture"))
+            try connection.connect(target, socketPath: "/fixture", deadline: until, current: { owner },
+                bootstrap: { request in
+                    ["id": request.id, "result": true, "state": ["pid": NSNull(), "pendingResumePid": NSNull(),
+                                                                  "tainted": false, "cleanupPending": false] as Row]
+                }, verifiedPing: { _, peer in peer == owner }, configure: { try reply($0, [:]) })
+        case "status":
+            try connection.status(deadline: until, current: { owner }, read: { try reply($0, [:]) })
+        default:
+            return try connection.occurrenceAction(
+                SelectedWorkerCommand(rawValue: command)!, params: params, requestID: requestID,
+                deadline: until, current: { owner }, dispatch: reply
+            ).sceneReply()
+        }
+        return connection.observed!.sceneReply()
+    }
+
+    func close() { connection.detach() }
+}
+
+@main
+enum Occurrence {
+    static func main() throws {
+        let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let cases = try BackendFiles.json(Data(contentsOf: root.appendingPathComponent("cases.json")))
+        for (name, rows) in cases {
+            let directory = root.appendingPathComponent(name)
+            let adapter = try OccurrenceAdapter(dataDirectory: directory)
+            let router = try WorkerRouter(adapter: adapter)
+            for step in rows as! [[String: Any]] {
+                adapter.step = step
+                let request = step["request"] as! [String: Any]
+                let bytes = try router.route(request)
+                let decoded = try BackendFiles.json(bytes)
+                // Conflicts are fresh errors, not cached receipts.
+                if (decoded["error"] as? [String: Any])?["code"] as? String != "duplicate_conflict" {
+                    let duplicate = try router.route(request)
+                    precondition(duplicate == bytes)
+                }
+                if step["fault"] as? String == "refused" {
+                    let pending = try adapter.journal.read()
+                    precondition(pending == nil && adapter.connection.observed == nil)
+                }
+                let row: [String: Any] = ["case": name, "reply": decoded,
+                                           "sends": adapter.trace.count, "ready": adapter.connection.ready]
+                print(String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
+            }
+            let saved = try BackendFiles.read(adapter.journal.path)
+            adapter.close()
+            if let saved {
+                let replacement = try OccurrenceAdapter(dataDirectory: directory)
+                let retry = try WorkerRouter(adapter: replacement).route(["id": "new-owner-check", "command": "connect"])
+                let error = try BackendFiles.json(retry)["error"] as! [String: Any]
+                let after = try Data(contentsOf: adapter.journal.path)
+                precondition(error["code"] as? String == "restart_required" && replacement.trace.isEmpty && after == saved)
+            }
+            print(String(decoding: try JSONSerialization.data(withJSONObject: ["case": name, "trace": adapter.trace]),
+                         as: UTF8.self))
+        }
+    }
+}
