@@ -48,6 +48,16 @@ extension HadesLuaBrowser {
         "CurrentRun": ["当前挑战", "Current run"],
         "RunHistory": ["挑战历史", "Run history"],
         "Hero": ["扎格列欧斯", "Zagreus"],
+        "WeaponsUnlocked": ["已解锁兵器", "Unlocked weapons"],
+        "WeaponUnlocks": ["兵器形态等级", "Weapon aspect ranks"],
+        "LastWeaponUpgradeData": ["兵器形态选择", "Selected weapon aspects"],
+        "LastInteractedWeaponUpgrade": ["最近选择的形态", "Last selected aspect"],
+        "KeepsakeChambers": ["信物遭遇计数", "Keepsake encounter counts"],
+        "LastAwardTrait": ["下次装备的信物", "Next-equip keepsake"],
+        "LastAssistTrait": ["下次装备的伙伴", "Next-equip companion"],
+        "Index": ["形态序号", "Aspect index"],
+        "ItemIndex": ["形态序号", "Aspect index"],
+        "WeaponName": ["兵器", "Weapon"],
         "Weapons": ["已装备兵器", "Equipped weapons"],
         "Traits": ["祝福与效果", "Boons and effects"],
         "MaxHealth": ["生命上限", "Maximum life"],
@@ -195,6 +205,7 @@ extension HadesLuaBrowser {
         try relationship(item, path: path, keys: keys, full: full)
             ?? resourceRecord(item, path: path, keys: keys, full: full)
             ?? progression(item, path: path, keys: keys, full: full)
+            ?? equipment(item, path: path, keys: keys, full: full)
             ?? narrative(item, path: path, keys: keys, full: full)
             ?? runRecord(item, path: path, keys: keys, full: full)
     }
@@ -224,6 +235,7 @@ extension HadesLuaBrowser {
                     }
                 case "relationships":
                     if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
+                case "equipment" where keys.first?.display != "CurrentRun": break
                 default:
                     if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
                 }
@@ -234,6 +246,12 @@ extension HadesLuaBrowser {
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
             let fields: SaveObject?
             switch domain {
+            case "equipment":
+                if keys.count >= 2, keys[0].display == "CurrentRun", keys[1].display == "Hero" {
+                    fields = try runRecord(node, path: path, keys: keys, full: false)
+                } else {
+                    fields = try equipment(node, path: path, keys: keys, full: false)
+                }
             case "progression": fields = try progression(node, path: path, keys: keys, full: false)
             case "resources": fields = try resourceRecord(node, path: path, keys: keys, full: false)
             case "relationships": fields = try relationship(node, path: path, keys: keys, full: false)
@@ -295,6 +313,19 @@ extension HadesLuaBrowser {
                 try append(row, keys: keys)
             }
             switch domain {
+            case "equipment":
+                for row in try HadesSaveAspects(file: document, catalog: codec.catalog).rows(language) {
+                    let parts = (row["id"] as! String).split(separator: ":")
+                    let weapon = String(parts[1])
+                    var keys: [HadesLuaValue] = [.string(Data(weapon.utf8))]
+                    if parts.count == 3 {
+                        let trait = catalog.weapons[weapon]![Int(parts[2])! - 1].trait
+                        keys.append(.string(Data(trait.utf8)))
+                    }
+                    try semantic(row, keys: keys)
+                }
+                try roots(Self.equipmentRoots, under: "GameState")
+                try roots(["Hero"], under: "CurrentRun")
             case "progression":
                 for pair in try HadesSaveMirror.read(document) {
                     try semantic(pair.row(language), keys: pair.keys)

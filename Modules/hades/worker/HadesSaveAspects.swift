@@ -120,38 +120,6 @@ struct HadesSaveAspects {
         return rows
     }
 
-    /// A trait-name hit includes the entire matching weapon, not just its
-    /// matching rank. Keep the same owner boundaries when paging this subset.
-    static func filtered(_ rows: [SaveObject], query: String, offset: Int,
-                         limit: Int) throws -> (rows: [SaveObject], start: Int, total: Int) {
-        let data = try HadesSaveCatalog.shared.get()
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
-        let groups = Dictionary(grouping: rows) { $0["ownerId"] as! String }
-        var matches = [SaveObject](), start = offset, count = 0
-        for weapon in data.weaponOrder {
-            guard let group = groups["weapon:" + weapon] else { continue }
-            let aliases = data.names[weapon]!.values.joined(separator: " ")
-            if group.contains(where: { row in
-                var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
-                terms.append(aliases)
-                let parts = (row["id"] as! String).split(separator: ":")
-                if parts.count == 3 {
-                    let trait = data.weapons[weapon]![Int(parts[2])! - 1].trait
-                    terms.append(contentsOf: data.names[trait]!.values)
-                }
-                let joined = terms.joined(separator: " ").lowercased()
-                return words.allSatisfy { joined.contains($0) }
-            }) {
-                if count + group.count > offset, matches.count < limit {
-                    if matches.isEmpty { start = count }
-                    matches += group
-                }
-                count += group.count
-            }
-        }
-        return (matches, start, count)
-    }
-
     struct Selection {
         let weapon: String
         let aspect: HadesSaveCatalog.Aspect
@@ -183,6 +151,7 @@ struct HadesSaveAspects {
             let path: [HadesCatalogKey]
             let id, name: String
             let before, after: HadesLuaValue
+            var changed: Bool { !before.sameScalar(as: after) }
         }
 
         func links(_ file: HadesSaveDocument, _ language: String) throws -> [Link] {
@@ -199,13 +168,9 @@ struct HadesSaveAspects {
                  "('GameState', 'LastInteractedWeaponUpgrade', 'ItemIndex')",
                  zh ? "形态序号" : "Aspect index", number)
             ]
-            return try edits.compactMap { path, id, name, after in
+            return try edits.map { path, id, name, after in
                 let before = try Self.original(path, file)
-                switch (before, after) {
-                case (.number(let a), .number(let b)) where a == b: return nil
-                case (.string(let a), .string(let b)) where a == b: return nil
-                default: return Link(path: path, id: "linked:" + id, name: name, before: before, after: after)
-                }
+                return Link(path: path, id: "linked:" + id, name: name, before: before, after: after)
             }
         }
     }
@@ -241,11 +206,16 @@ struct HadesSaveAspects {
         }
     }
 
-    /// Core admits and validates the selector ID before reporting any
+    /// Core admits and validates the aspect ID before reporting any
     /// overlap. A fully unchanged baseline assignment owns no writes.
     static func unchanged(_ id: String, value: Any?, baseline: HadesSaveDocument) throws -> Bool {
-        let choice = try Change(id, value, baseline).choice
-        guard try choice.links(baseline, "en").isEmpty else { return false }
+        let change = try Change(id, value, baseline)
+        let choice = change.choice
+        if let rank = change.rank {
+            // An absent rank displays 0 but has no stored bits to match.
+            return try Selection.original(choice.rankPath, baseline).sameScalar(as: .number(bits: rank.bitPattern))
+        }
+        guard try !choice.links(baseline, "en").contains(where: \.changed) else { return false }
         try choice.requireUnlock(in: baseline)
         return true
     }
@@ -254,7 +224,10 @@ struct HadesSaveAspects {
         let change = try Change(id, value, draft.file)
         let choice = change.choice
         if let rank = change.rank {
-            try draft.file.values[0].setCatalogValue(.number(bits: rank.bitPattern), at: choice.rankPath[...])
+            let after = HadesLuaValue.number(bits: rank.bitPattern)
+            if try draft.claim(.aspect(choice.rankPath), physical: false, value: after) {
+                try draft.file.values[0].setCatalogValue(after, at: choice.rankPath[...])
+            }
         }
         guard change.selects else { return }
         // All selectors, including those on different weapons, own the same
@@ -266,6 +239,9 @@ struct HadesSaveAspects {
         draft.selection = choice
         if change.rank == nil { draft.explicit = true }
         for link in try choice.links(draft.file, "en") {
+            // A selection owns all three fields, even when a physical
+            // edit already wrote one or a field matched the baseline.
+            guard try draft.claim(.aspect(link.path), physical: false, value: link.after), link.changed else { continue }
             try draft.file.values[0].setCatalogValue(link.after, at: link.path[...])
         }
     }
@@ -284,7 +260,7 @@ struct HadesSaveAspects {
             }
             let change = try Change(id, actions[index]["typedValue"], file)
             guard change.selects else { continue }
-            let effects = try change.choice.links(file, language).map {
+            let effects = try change.choice.links(file, language).filter(\.changed).map {
                 ["id": $0.id, "name": $0.name, "before": $0.before.display, "after": $0.after.display]
             }
             actions[index]["effects"] = effects
@@ -293,5 +269,53 @@ struct HadesSaveAspects {
         output["actions"] = actions
         output["effectCount"] = count
         return output
+    }
+}
+
+extension HadesLuaBrowser {
+    static let equipmentRoots = [
+        "WeaponsUnlocked", "WeaponUnlocks", "LastWeaponUpgradeData", "LastInteractedWeaponUpgrade",
+        "KeepsakeChambers", "LastAwardTrait", "LastAssistTrait",
+    ]
+
+    func equipment(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
+        guard (2...4).contains(keys.count), case .string(let state) = keys[0], state.elementsEqual("GameState".utf8),
+              case .string(let bytes) = keys[1],
+              let root = Self.equipmentRoots.first(where: { bytes.elementsEqual($0.utf8) }) else { return nil }
+        let catalog = try HadesSaveCatalog.shared.get()
+        var trait: String?
+        if keys.count >= 3 {
+            guard case .string(let raw) = keys[2], let name = String(validating: raw, as: UTF8.self),
+                  !catalog.nativeIds.diagnostics.contains(name) else { return nil }
+            switch root {
+            case "WeaponsUnlocked", "WeaponUnlocks", "LastWeaponUpgradeData":
+                guard let weapon = catalog.weaponOrder.first(where: { raw.elementsEqual($0.utf8) }) else { return nil }
+                if keys.count == 4 {
+                    if root == "WeaponUnlocks" {
+                        let aspects = catalog.weapons[weapon]!
+                        guard case .number(let bits) = keys[3], let index = Int(exactly: Double(bitPattern: bits)),
+                              (1...aspects.count).contains(index) else { return nil }
+                        trait = aspects[index - 1].trait
+                    } else {
+                        guard root == "LastWeaponUpgradeData", case .string(let field) = keys[3],
+                              field.elementsEqual("Index".utf8) else { return nil }
+                    }
+                }
+            case "LastInteractedWeaponUpgrade":
+                guard keys.count == 3, name == "WeaponName" || name == "ItemIndex" else { return nil }
+            case "KeepsakeChambers":
+                let ids = catalog.nativeIds.traits
+                guard keys.count == 3, let index = ids.firstIndex(of: name),
+                      ids[index].utf8.elementsEqual(raw), catalog.names[name] != nil else { return nil }
+            default: return nil
+            }
+        }
+        let grouped = ["WeaponUnlocks", "LastWeaponUpgradeData", "KeepsakeChambers"].contains(root)
+        var row = storedRow(item, path: path, keys: keys, full: full, catalog: catalog, entity: grouped ? 3 : nil)
+        if let trait {
+            row["name"] = catalog.names[trait]![language]
+            row["englishName"] = catalog.names[trait]!["en"]
+        }
+        return row
     }
 }
