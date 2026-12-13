@@ -23,16 +23,6 @@ enum HadesCatalogKey: ExpressibleByStringLiteral, Hashable {
 }
 
 extension HadesLuaValue {
-    func sameScalar(as other: Self) -> Bool {
-        switch (self, other) {
-        case (.none, .none): return true
-        case (.boolean(let a), .boolean(let b)): return a == b
-        case (.number(let a), .number(let b)): return a == b
-        case (.string(let a), .string(let b)): return a == b
-        default: return false
-        }
-    }
-
     /// Missing values use the field default. A non-table owner or duplicate key has
     /// no unique semantic owner and remains a physical Advanced edit.
     func child(_ key: HadesCatalogKey, missing: Self) -> Self? {
@@ -45,19 +35,6 @@ extension HadesLuaValue {
         }
         return value ?? missing
     }
-
-    /// Follow only the catalog path validated by the row lookup. Append to
-    /// the hash part without normalizing duplicate or non-string siblings.
-    mutating func setCatalogValue(_ replacement: Self, at path: ArraySlice<HadesCatalogKey>) throws {
-        guard let key = path.first else { self = replacement; return }
-        guard case .table(let arrayCount, var entries) = self else {
-            throw SaveFailure.value("Catalog owner is not a table.")
-        }
-        let match = entries.firstIndex { key.matches($0.key) }
-        if match == nil { entries.append((key.lua, .table(arrayCount: 0, entries: []))) }
-        try entries[match ?? entries.count - 1].value.setCatalogValue(replacement, at: path.dropFirst())
-        self = .table(arrayCount: arrayCount, entries: entries)
-    }
 }
 
 /// Semantic catalog edits and generation-scoped physical values.
@@ -65,46 +42,15 @@ struct HadesSaveResources: SaveEditorCodec {
     let catalog: HadesCatalog
     private static let owner: [HadesCatalogKey] = ["GameState", "Resources"]
 
-    // Selection ownership lasts only while Core builds the candidate. A
-    // decoded save never carries writer state across requests or documents.
-    struct Document {
-        var file: HadesSaveDocument
-        var selection: HadesSaveAspects.Selection?
-        var explicit = false
-
-        // A semantic action and a physical occurrence can address the same
-        // slot. Keep both review intents, but write a shared value only once.
-        enum Slot: Hashable { case balance(Data), mirror(Data), aspect([HadesCatalogKey]), header(String) }
-        private var writes = [Slot: (physical: Bool, value: HadesLuaValue)]()
-
-        init(file: HadesSaveDocument) { self.file = file }
-
-        mutating func claim(_ key: Slot, physical: Bool, value: HadesLuaValue) throws -> Bool {
-            if let previous = writes[key], previous.physical != physical {
-                guard previous.value.sameScalar(as: value) else {
-                    if case .header = key {
-                        throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.headerConflict",
-                                          "A staged header field conflicts with its native projection.")
-                    }
-                    throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.overlappingActions",
-                                      "Two edits target the same stored value.")
-                }
-                return false
-            }
-            writes[key] = (physical, value)
-            return true
-        }
-    }
+    typealias Document = HadesSaveDocument
     private static let maximum = 9_007_199_254_740_991
 
     func sources(_ files: [SaveFile]) -> [SaveObject] { HadesSaveProvider.editorFiles(files) }
     // HadesWorker resolves the active marker against the verified snapshot.
     func defaultSource(_ files: [SaveFile]) -> SaveKey? { nil }
-    func decode(_ bytes: Data) throws -> Document { try Document(file: .init(decoding: bytes)) }
-    func encode(_ document: Document) throws -> Data {
-        if document.explicit { try document.selection?.requireUnlock(in: document.file) }
-        return try document.file.encoded()
-    }
+    func decode(_ bytes: Data) throws -> Document { try Document(decoding: bytes) }
+    func encode(_ document: Document) throws -> Data { try document.encoded() }
+
     static let ordinaryDomains = ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"]
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
@@ -120,12 +66,12 @@ struct HadesSaveResources: SaveEditorCodec {
     }
 
     func rows(_ document: Document, language: String) throws -> [SaveObject] {
-        try balances(document.file, language: language)
-            + HadesSaveMirror.read(document.file).map { $0.row(language) }
-            + HadesSaveAspects(file: document.file, catalog: catalog).rows(language)
+        try balances(document, language: language)
+            + HadesSaveMirror.read(document).map { $0.row(language) }
+            + HadesSaveAspects(file: document, catalog: catalog).rows(language)
     }
 
-    func balances(_ document: HadesSaveDocument, language: String, staging: Bool = false) throws -> [SaveObject] {
+    func balances(_ document: HadesSaveDocument, language: String) throws -> [SaveObject] {
         var owner = document.values[0]
         for key in Self.owner {
             guard let child = owner.child(key, missing: .table(arrayCount: 0, entries: [])) else { return [] }
@@ -144,22 +90,17 @@ struct HadesSaveResources: SaveEditorCodec {
                                       "ownerId": id, "groupId": id, "valueType": "number", "displayValue": value.display,
                                       "value": value.typed, "editable": true,
                                       "constraints": ["min": 0, "max": Self.maximum, "integer": true] as SaveObject]
-            if staging {
-                result["reviewUsesInput"] = true
-                result["beforePresent"] = owner.child(slot, missing: .none)?.kind == "number"
-            }
             result.merge(Self.metadata(name, language)) { _, field in field }
             return result
         }
     }
 
-    func stagedRows(_ source: Document, entryIDs: [String], generation: String,
+    func stagedRows(_ document: Document, entryIDs: [String], generation: String,
                     language: String) throws -> [SaveObject] {
-        let document = source.file
         let browser = HadesLuaBrowser(codec: self, document: document, generation: generation, language: language)
         var result = [SaveObject]()
         if entryIDs.contains(where: { $0.hasPrefix("resource:") }) {
-            result = try balances(document, language: language, staging: true)
+            result = try balances(document, language: language)
         }
         if entryIDs.contains(where: { $0.hasPrefix("mirror:") }) {
             result += try HadesSaveMirror.read(document, ids: Set(entryIDs)).map { $0.row(language) }
@@ -167,66 +108,21 @@ struct HadesSaveResources: SaveEditorCodec {
         if entryIDs.contains(where: HadesSaveAspects.owns) {
             result += try HadesSaveAspects(file: document, catalog: catalog).rows(language, ids: Set(entryIDs))
         }
-        for id in entryIDs where HadesLuaBrowser.headerIDs.contains(id) {
-            var row = try browser.detail(id, full: false)
-            // Compare typed input before encoding, not the normalized on-disk integer.
-            row["reviewUsesInput"] = true
-            result.append(row)
-        }
-        for id in entryIDs where id.hasPrefix("p:") {
-            var row = try browser.detail(id, full: false)
-            row["value"] = row.removeValue(forKey: "typedValue")
-            // Foundation compares strings canonically. A Lua string is a byte sequence.
-            if let typed = row["value"] as? SaveObject, typed["luaType"] as? String == "string",
-               typed["encoding"] == nil, let string = typed["value"] as? String {
-                row["value"] = Data(string.utf8)
-            }
-            // A finite IEEE-754 input must reopen as raw JSON, not as an inline decimal.
-            row["reviewUsesInput"] = true
-            result.append(row)
+        for id in entryIDs where HadesLuaBrowser.headerIDs.contains(id) || id.hasPrefix("p:") {
+            result.append(try browser.detail(id, full: false))
         }
         return result
     }
 
+    // Fixed headers are single-field assignments. All occurrence ownership,
+    // linked changes and cache projection are resolved in the batch planner.
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
-        if HadesSaveAspects.owns(entryID) {
-            return try HadesSaveAspects.edit(&draft, id: entryID, value: value)
-        }
-        if entryID.hasPrefix("mirror:") {
-            return try HadesSaveMirror.edit(&draft, id: entryID, value: value)
-        }
-        if entryID == HadesLuaBrowser.summaryID {
-            draft.file.header.notable = try HadesLuaBrowser.summaryLabels(value).labels
-            return
-        }
-        if entryID.hasPrefix("h:") {
-            return try draft.setHeader(entryID, value: .typedScalar(value), projected: false)
-        }
-        if entryID.hasPrefix("p:") {
-            // Core admitted this exact ID against its own generation in stagedRows.
-            // Its candidate is a fresh decode of that baseline, with no structural edits to existing paths.
-            let generation = String(entryID.dropFirst(2).prefix { $0 != ":" })
-            let browser = HadesLuaBrowser(codec: self, document: draft.file, generation: generation, language: "en")
-            return try browser.replaceScalar(entryID, with: value, in: &draft)
-        }
-        let amount = try HadesLuaValue.typedNumber(value)
-        guard (0...Double(Self.maximum)).contains(amount), amount.rounded() == amount else {
-            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
-                              "Resource balance requires an exactly representable nonnegative integer.")
-        }
-        let key = Data(entryID.dropFirst("resource:".count).utf8)
-        let replacement = HadesLuaValue.number(bits: amount.bitPattern)
-        guard try draft.claim(.balance(key), physical: false, value: replacement) else { return }
-        let path = Self.owner + [.text(key)]
-        // A missing balance reads as zero. Only a raw IEEE zero requests an
-        // explicit slot when the displayed value has not changed.
-        if amount.bitPattern == 0, (value as? SaveObject)?["encoding"] == nil,
-           path.reduce(Optional(draft.file.values[0]), { $0?.child($1, missing: .none) })?.kind != "number" { return }
-        try draft.file.values[0].setCatalogValue(replacement, at: path[...])
+        guard operation == "set" else { throw SaveFailure.value("Expected a header assignment.") }
+        try draft.setHeader(entryID, value: .tree(value))
     }
 
     /// The Hades Host decodes Lua-typed drafts and plain domain IDs.
-    static func hostReply(_ reply: SaveObject, language: String) -> SaveObject {
+    static func hostReply(_ reply: SaveObject) -> SaveObject {
         func row(_ input: SaveObject) -> SaveObject {
             var result = input
             result.removeValue(forKey: "domain")
@@ -246,15 +142,15 @@ struct HadesSaveResources: SaveEditorCodec {
         if let detail = reply["row"] as? SaveObject { result["row"] = row(detail) }
         if let actions = reply["actions"] as? [SaveObject] {
             result["actions"] = actions.map { action in
-                let id = action["id"] as! String
-                let fields: SaveObject
-                if HadesSaveAspects.owns(id) || id.hasPrefix("p:") || id.hasPrefix("h:") { return row(action) }
-                if id.hasPrefix("mirror:") { fields = HadesSaveMirror.metadata(language) }
-                else { fields = metadata(action["name"] as! String, language) }
-                return row(action).merging(fields) { original, _ in original }
+                var output = row(action)
+                if action["operation"] as? String == "append", let pair = action["value"] as? SaveObject {
+                    output["typedKey"] = pair["key"]
+                    output["typedValue"] = pair["value"]
+                }
+                return output
             }
         }
-        if let review = reply["review"] as? SaveObject { result["review"] = hostReply(review, language: language) }
+        if let review = reply["review"] as? SaveObject { result["review"] = hostReply(review) }
         return result
     }
 }

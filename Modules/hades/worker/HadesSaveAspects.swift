@@ -76,22 +76,11 @@ struct HadesSaveAspects {
                 item.merge(["id": id, "domain": "equipment", "name": name, "englishName": english,
                             "value": value.typed, "editable": true, "valueType": "number", "displayValue": value.display,
                             "ownerId": "weapon:" + weapon, "groupId": "weapon:" + weapon]) { _, field in field }
-                if ids != nil { item["reviewUsesInput"] = true }
                 return item
             }
             if ids?.contains(selector) != false {
                 let english = data.names[weapon]!["en"]! + " · next-equip aspect"
                 var item = row(selector, zh ? group + " · 下次装备形态" : english, english, selected)
-                if ids != nil {
-                    // The displayed default is not necessarily stored. All
-                    // three linked fields must already agree for a raw no-op.
-                    let recent = state.child("LastInteractedWeaponUpgrade", missing: Self.empty)
-                    if case .number(let index) = last.child("Index", missing: .none),
-                       case .string(let name) = recent?.child("WeaponName", missing: .none),
-                       case .number(let slot) = recent?.child("ItemIndex", missing: .none) {
-                        item["beforePresent"] = name == Data(weapon.utf8) && slot == index
-                    } else { item["beforePresent"] = false }
-                }
                 item["choices"] = aspects.map { aspect -> SaveObject in
                     ["name": data.names[aspect.trait]![language]!,
                      "value": HadesLuaValue.number(bits: Double(aspect.index).bitPattern).typed,
@@ -109,10 +98,6 @@ struct HadesSaveAspects {
                       Double(bitPattern: bits).isFinite else { continue }
                 let names = data.names[aspect.trait]!
                 var item = row(id, names[language]!, names["en"]!, .number(bits: bits))
-                if ids != nil {
-                    if case .number = ranks.child(.index(aspect.index), missing: .none) { item["beforePresent"] = true }
-                    else { item["beforePresent"] = false }
-                }
                 item["constraints"] = ["min": 0, "max": aspect.maxRank, "integer": true] as SaveObject
                 rows.append(item)
             }
@@ -150,11 +135,10 @@ struct HadesSaveAspects {
         struct Link {
             let path: [HadesCatalogKey]
             let id, name: String
-            let before, after: HadesLuaValue
-            var changed: Bool { !before.sameScalar(as: after) }
+            let after: HadesLuaValue
         }
 
-        func links(_ file: HadesSaveDocument, _ language: String) throws -> [Link] {
+        func links(_ language: String) -> [Link] {
             let zh = language == "zh-CN"
             let number = HadesLuaValue.number(bits: Double(aspect.index).bitPattern)
             let edits: [([HadesCatalogKey], String, String, HadesLuaValue)] = [
@@ -168,9 +152,8 @@ struct HadesSaveAspects {
                  "('GameState', 'LastInteractedWeaponUpgrade', 'ItemIndex')",
                  zh ? "形态序号" : "Aspect index", number)
             ]
-            return try edits.map { path, id, name, after in
-                let before = try Self.original(path, file)
-                return Link(path: path, id: "linked:" + id, name: name, before: before, after: after)
+            return edits.map { path, id, name, after in
+                Link(path: path, id: "linked:" + id, name: name, after: after)
             }
         }
     }
@@ -178,97 +161,30 @@ struct HadesSaveAspects {
     /// Called only after Core has admitted this exact catalog ID. A first
     /// unlock publishes the same selection as an explicit next-equip edit;
     /// leveling an existing rank (even a stored zero) does not.
-    private struct Change {
+    struct Change {
         let choice: Selection
-        let rank: Double?
+        let isRank: Bool
         let selects: Bool
 
-        init(_ id: String, _ value: Any?, _ file: HadesSaveDocument) throws {
+        init(_ id: String, _ value: HadesLuaValue, _ file: HadesSaveDocument) throws {
             let parts = id.split(separator: ":")
             let weapon = String(parts[1])
             let aspects = try HadesSaveCatalog.shared.get().weapons[weapon]!
-            let amount = try HadesLuaValue.typedNumber(value)
             let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                                       "Choose a valid aspect index or rank.")
-            guard let number = Int(exactly: amount) else { throw invalid }
-            let index = parts.count == 3 ? Int(parts[2])! : number
+            guard case .number(let bits) = value, let number = Int(exactly: Double(bitPattern: bits)) else { throw invalid }
+            isRank = parts.count == 3
+            let index = isRank ? Int(parts[2])! : number
             guard (1...aspects.count).contains(index) else { throw invalid }
             choice = Selection(weapon: weapon, aspect: aspects[index - 1])
-            if parts.count == 3 {
+            if isRank {
                 guard (0...choice.aspect.maxRank).contains(number) else { throw invalid }
-                rank = amount
                 if case .none = try Selection.original(choice.rankPath, file) { selects = number > 0 }
                 else { selects = false }
             } else {
-                rank = nil
                 selects = true
             }
         }
-    }
-
-    /// Core admits and validates the aspect ID before reporting any
-    /// overlap. A fully unchanged baseline assignment owns no writes.
-    static func unchanged(_ id: String, value: Any?, baseline: HadesSaveDocument) throws -> Bool {
-        let change = try Change(id, value, baseline)
-        let choice = change.choice
-        if let rank = change.rank {
-            // An absent rank displays 0 but has no stored bits to match.
-            return try Selection.original(choice.rankPath, baseline).sameScalar(as: .number(bits: rank.bitPattern))
-        }
-        guard try !choice.links(baseline, "en").contains(where: \.changed) else { return false }
-        try choice.requireUnlock(in: baseline)
-        return true
-    }
-
-    static func edit(_ draft: inout HadesSaveResources.Document, id: String, value: Any?) throws {
-        let change = try Change(id, value, draft.file)
-        let choice = change.choice
-        if let rank = change.rank {
-            let after = HadesLuaValue.number(bits: rank.bitPattern)
-            if try draft.claim(.aspect(choice.rankPath), physical: false, value: after) {
-                try draft.file.values[0].setCatalogValue(after, at: choice.rankPath[...])
-            }
-        }
-        guard change.selects else { return }
-        // All selectors, including those on different weapons, own the same
-        // last-interacted pair. A shared assignment is fine; a conflicting one is not.
-        if let prior = draft.selection, prior.weapon != choice.weapon || prior.aspect.index != choice.aspect.index {
-            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.overlappingActions",
-                              "The staged edits disagree about the last selected aspect.")
-        }
-        draft.selection = choice
-        if change.rank == nil { draft.explicit = true }
-        for link in try choice.links(draft.file, "en") {
-            // A selection owns all three fields, even when a physical
-            // edit already wrote one or a field matched the baseline.
-            guard try draft.claim(.aspect(link.path), physical: false, value: link.after), link.changed else { continue }
-            try draft.file.values[0].setCatalogValue(link.after, at: link.path[...])
-        }
-    }
-
-    func project(_ review: SaveObject, language: String) throws -> SaveObject {
-        var output = review
-        var actions = review["actions"] as! [SaveObject]
-        let ids = Set(actions.map { $0["id"] as! String })
-        let original = try rows(language, ids: ids)
-        var count = review["effectCount"] as! Int
-        for row in original {
-            let id = row["id"] as! String
-            let index = actions.firstIndex { $0["id"] as? String == id }!
-            for key in ["group", "owner", "operations", "hasChildren", "warning", "choices"] {
-                actions[index][key] = row[key]
-            }
-            let change = try Change(id, actions[index]["typedValue"], file)
-            guard change.selects else { continue }
-            let effects = try change.choice.links(file, language).filter(\.changed).map {
-                ["id": $0.id, "name": $0.name, "before": $0.before.display, "after": $0.after.display]
-            }
-            actions[index]["effects"] = effects
-            count += effects.count
-        }
-        output["actions"] = actions
-        output["effectCount"] = count
-        return output
     }
 }
 

@@ -54,9 +54,10 @@ def check_narrative(home, saves, service, request, run):
         stage("purchased", state + "/7/1", False), stage("gift", state + "/9/1/1", 6),
         edit("baseline", "detail", entryId=scene + "/5"), edit("review", "review", language="zh-CN"),
     ]
-    rejected = [scene + "/7", scene + "/11", scene + "/4", book + "/1/3", book + "/7",
-                entry, entry + "/5", entry + "/7", entry + "/9", state + "/3/3", state + "/5/3"]
-    blocked = [stage(f"bad{i}", path, False) for i, path in enumerate(rejected)]
+    raw_paths = [scene + "/7", scene + "/11", scene + "/4", book + "/1/3", book + "/7",
+                 entry + "/5", entry + "/7", entry + "/9", state + "/3/3", state + "/5/3"]
+    batch[:0] = [*(stage(f"raw{i}", path, False) for i, path in enumerate(raw_paths)), edit("clearRaw", "cancel")]
+    blocked = [stage("overlap", entry, False)]
     blocked += [query("foreign", parentId=state + "/9"), query("scalar", parentId=scene + "/5")]
     apply = edit("apply", "apply")
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch, *blocked,

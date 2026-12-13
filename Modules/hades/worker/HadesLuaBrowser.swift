@@ -19,14 +19,6 @@ extension HadesLuaValue {
         return amount
     }
 
-    /// Indices come from the same document's validated physical value path.
-    fileprivate mutating func replaceValue(at indices: ArraySlice<Int>, with replacement: Self) {
-        guard let index = indices.first else { self = replacement; return }
-        guard case .table(let count, var entries) = self else { preconditionFailure("Expected a validated table") }
-        entries[index].value.replaceValue(at: indices.dropFirst(), with: replacement)
-        self = .table(arrayCount: count, entries: entries)
-    }
-
     var kind: String {
         switch self {
         case .none: return "nil"
@@ -111,13 +103,6 @@ struct HadesLuaBrowser {
         return (item, ancestors, keys, tokens)
     }
 
-    // Restrict writes to the two numeric Hero fields with no header projection
-    // or overlap with GameState balances. A key may itself hold a nested table.
-    static func heroField(_ keys: [String], tokens: [Int]) -> Bool {
-        tokens.count == 4 && tokens[0] == 0 && tokens[1] % 2 == 1 && tokens[2] % 2 == 1 &&
-        keys.starts(with: ["CurrentRun", "Hero"]) && (keys[2] == "Health" || keys[2] == "MaxHealth")
-    }
-
     static func physicalWarning(_ language: String) -> String {
         language == "zh-CN" ? "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。"
                              : "The complete gameplay impact is unknown. This writes the selected type and physical occurrence."
@@ -129,51 +114,10 @@ struct HadesLuaBrowser {
         tokens.first == 0 && tokens.dropFirst().allSatisfy { !$0.isMultiple(of: 2) }
     }
 
-    func replaceScalar(_ id: String, with value: Any?, in draft: inout HadesSaveResources.Document) throws {
-        let (item, path, keys, tokens) = try resolve(id)
-        let replacement: HadesLuaValue
-        guard path.last == id, Self.isGlobalValue(tokens) else {
-            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
-                              "Select an existing global Lua value.")
-        }
-        if Self.heroField(keys.map(\.display), tokens: tokens), case .number = item {
-            replacement = .number(bits: try HadesLuaValue.typedNumber(value).bitPattern)
-        } else if try ordinaryRow(item, path: path, keys: keys, full: false)?["editable"] as? Bool == true {
-            replacement = try HadesLuaValue.typedScalar(value)
-        } else {
-            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
-                              "Select a supported physical scalar.")
-        }
-        if keys.count == 3, keys[0].display == "GameState", case .string(let key) = keys[2] {
-            switch keys[1].display {
-            case "Resources":
-                guard try draft.claim(.balance(key), physical: true, value: replacement) else { return }
-            case "MetaUpgradesUnlocked":
-                guard try draft.claim(.mirror(key), physical: true, value: replacement) else { return }
-            default: break
-            }
-        }
-        if keys.count >= 3, keys[0].display == "GameState",
-           ["WeaponUnlocks", "LastWeaponUpgradeData", "LastInteractedWeaponUpgrade"].contains(keys[1].display) {
-            // The Equipment descriptor above admits only exact catalog text
-            // keys and one-based aspect indexes on these three paths.
-            let address = keys.map { key -> HadesCatalogKey in
-                if case .number(let bits) = key { return .index(Int(Double(bitPattern: bits))) }
-                return .text(Data(key.display.utf8))
-            }
-            guard try draft.claim(.aspect(address), physical: true, value: replacement) else { return }
-        }
-        if !item.sameScalar(as: replacement), let (field, number) = projectedHeader(id, keys: keys, replacement: replacement) {
-            try draft.setHeader(field, value: .number(bits: Double(number).bitPattern), projected: true)
-        }
-        draft.file.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
-    }
-
     func detail(_ id: String, full: Bool = true) throws -> SaveObject {
         let catalog = try HadesSaveCatalog.shared.get()
         if id.hasPrefix("h:") { return try headerRow(id, catalog: catalog) }
         let (item, path, keys, tokens) = try resolve(id)
-        if Self.isGlobalValue(tokens), let fields = try ordinaryRow(item, path: path, keys: keys, full: full) { return fields }
         return try rawRow(item, path: path, keys: keys, tokens: tokens, full: full, catalog: catalog).row
     }
 }

@@ -64,9 +64,11 @@ def check_runs(home, saves, service, request, run):
         stage("opaque", trait + "/3/1", b"\xff\x01".decode("utf-8", "surrogateescape")), stage("claimed", heat + "/1", False),
         stage("faster", record + "/3", 12.5), edit("review", "review", language="zh-CN"),
     ]
-    rejected = [past + "/5", past + "/7", past + "/9", past + "/11/1", trait + "/5", trait + "/7", trait + "/9",
+    raw_paths = [past + "/5", past + "/7", past + "/9", past + "/11/1", trait + "/5", trait + "/7", trait + "/9",
                 trait + "/1/5", record + "/5", heat + "/5", heat + "/7", heat + "/9", state + "/11/3",
-                active + "/17", active + "/2", active + "/01", active + "/99", active + "/7/3", past + "/1"]
+                active + "/17", active + "/2", active + "/7/3"]
+    batch[:0] = [*(stage(f"raw{i}", path, 1) for i, path in enumerate(raw_paths)), edit("clearRaw", "cancel")]
+    rejected = [active + "/01", active + "/99", past + "/1"]
     blocked = [stage(f"bad{i}", path, 1) for i, path in enumerate(rejected)]
     apply = edit("apply", "apply")
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch, *blocked,

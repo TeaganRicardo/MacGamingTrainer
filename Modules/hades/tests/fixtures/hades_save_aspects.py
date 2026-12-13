@@ -29,7 +29,7 @@ def check_aspects(home, saves, service, request, run):
         return edit(label, "stage", entryId=key, operation="set",
                     value={"luaType": "number", "encoding": "ieee754", "value": bits})
 
-    def compare(game, batch, *, apply=False, hero=None, invalid=()):
+    def compare(game, batch, *, apply=False, hero=None):
         game = {**game, "Opaque": Entries([("twice", 5), ("twice", 6), (True, b"\xff")])}
         state = {"GameState": game}
         if hero is not None:
@@ -40,7 +40,7 @@ def check_aspects(home, saves, service, request, run):
             (folder / "Profile1.sav").write_bytes(raw)
             (folder / "Profile2.sav").write_bytes(previous)
         commit = edit("apply", "apply", draftEntryIds=[rank, "aspectRank:FistWeapon:4", "p:old:0/1"])
-        opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch, *invalid,
+        opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch,
                                *([commit, commit, stage("stale", rank, 1)] if apply else []))
         actual = {r["id"]: r for r in replies}
         ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
@@ -50,7 +50,6 @@ def check_aspects(home, saves, service, request, run):
                 compare_stored_rows(ws, opened, [item], actual)
             except ValueError:
                 assert not actual[item["id"]]["ok"], item["id"]
-        assert not [item["id"] for item in invalid if actual[item["id"]]["ok"]]
         assert (saves / "Profile1.sav").read_bytes() == raw
         if apply:
             assert replies[-3] == replies[-2] and replies[-1]["error"]["code"] == "stale_baseline"
@@ -182,9 +181,9 @@ def check_aspects(home, saves, service, request, run):
         stage("sword", current + "/3/1", False), stage("rarity", current + "/9/1/3", "Epic"),
         edit("review", "review", language="zh-CN"),
     ]
-    invalid = [stage(f"unknown{i}", path, 5) for i, path in enumerate(
+    raw = [stage(f"unknown{i}", path, 5) for i, path in enumerate(
         [root + "9/5", root + "9/7", root + "9/9", current + "/9/1/5"])]
-    results = compare(game, edits, apply=True, hero=hero, invalid=invalid)
+    results = compare(game, [*raw, edit("clearRaw", "cancel"), *edits], apply=True, hero=hero)
     for label in ("conflict", "reverse", "disagree", "badRecent", "unchangedLink", "conflictingChoice"):
         assert results[label]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions", label
     assert results["relock"]["error"]["presentation"] == "hades.saveEditor.error.aspectRequiresUnlock"
@@ -211,9 +210,9 @@ def check_aspects(home, saves, service, request, run):
     # fractions and out-of-range slots never masquerade as one-based indexes.
     duplicates = {"WeaponUnlocks": {"SwordWeapon": Entries([
         (2, 1), (2, 2), ("2", 3), (True, 1), (0, 5), (1.5, 6), (5, 3)])}}
-    rejected = [stage("fake" + str(i), root + f"1/1/{i}", 1) for i in range(5, 14, 2)]
-    checked = compare(duplicates, [query("duplicates"), stage("ambiguous", rank, 2),
+    raw = [stage("fake" + str(i), root + f"1/1/{i}", 1) for i in range(5, 14, 2)]
+    checked = compare(duplicates, [*raw, edit("clearRaw", "cancel"), query("duplicates"), stage("ambiguous", rank, 2),
                                    stage("first", root + "1/1/1", 3), stage("second", root + "1/1/3", 4)],
-                      apply=True, invalid=rejected)
+                      apply=True)
     assert not checked["ambiguous"]["ok"]
     print("Hades Swift Save: eight equipment roots, 24 ranks, linked effects and hot checkpoints verified")

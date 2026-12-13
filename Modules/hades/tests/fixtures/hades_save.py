@@ -134,12 +134,6 @@ def compare_stored_rows(ws, opened, batch, actual):
         if op in ("stage", "unstage", "cancel"):
             params["baseline_generation"] = gen
         expected = getattr(ws, op)(**params)
-        # This worker exposes existing-parameter scalar Set; no structural edits.
-        for row in expected.get("actions", []) + expected.get("rows", []) + ([expected["row"]] if "row" in expected else []):
-            if row["hasChildren"]:
-                row.update(editable=False, operations=[])
-            else:
-                row["operations"] = ["set"]
         normalized = json.loads(json.dumps(expected).replace(gen, opened["result"]["baselineGeneration"])
                                 .replace(ws.identifier, opened["result"]["workspaceId"]))
         assert actual[label]["ok"], (label, actual[label])

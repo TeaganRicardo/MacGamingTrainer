@@ -67,54 +67,6 @@ struct HadesSaveMirror {
             return true
         }
     }
-
-    // A half-unlocked pair displays false but its left and right slots may
-    // still change. Only a fully recorded match has no linked writes.
-    static func unchanged(_ id: String, value: Any?, baseline: HadesSaveDocument) throws -> Bool {
-        guard case .boolean(let flag) = try HadesLuaValue.typedScalar(value) else { return false }
-        return try read(baseline, ids: [id]).first?.changes(to: flag).isEmpty == true
-    }
-
-    static func edit(_ draft: inout HadesSaveResources.Document, id: String, value: Any?) throws {
-        guard let typed = value as? SaveObject, typed["luaType"] as? String == "boolean",
-              typed["encoding"] == nil || typed["encoding"] is NSNull,
-              let enabled = saveBool(typed["value"]), let row = try read(draft.file, ids: [id]).first else {
-            throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
-                              "Mirror row unlock requires a boolean and a unique pair.")
-        }
-        let replacement = HadesLuaValue.boolean(enabled)
-        // A paired edit owns both slots, including any unchanged half.
-        for field in row.fields {
-            let key = Data(field.talent.key.utf8)
-            guard try draft.claim(.mirror(key), physical: false, value: replacement),
-                  !field.original.sameScalar(as: replacement) else { continue }
-            let path = [game, unlocked, .text(key)]
-            try draft.file.values[0].setCatalogValue(replacement, at: path[...])
-        }
-    }
-
-    /// Core has already removed no-ops. Compare only its remaining Mirror
-    /// actions to the pinned baseline, not to a new parse of the live file.
-    static func project(_ review: SaveObject, baseline: HadesSaveDocument, language: String) throws -> SaveObject {
-        var result = review
-        var actions = review["actions"] as! [SaveObject]
-        let ids = Set(actions.map { $0["id"] as! String })
-        var count = 0
-        for row in try read(baseline, ids: ids) {
-            let index = actions.firstIndex { $0["id"] as? String == row.id }!
-            let typed = actions[index]["typedValue"] as! SaveObject
-            let enabled = typed["value"] as! Bool
-            let effects = row.changes(to: enabled).map { field in
-                ["id": "linked:('GameState', 'MetaUpgradesUnlocked', '\(field.talent.key)')",
-                 "name": field.talent.names[language]!, "before": field.original.display, "after": String(enabled)]
-            }
-            actions[index]["effects"] = effects
-            count += effects.count
-        }
-        result["actions"] = actions
-        result["effectCount"] = count
-        return result
-    }
 }
 
 extension HadesLuaBrowser {
