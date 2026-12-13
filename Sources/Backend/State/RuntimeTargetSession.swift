@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// A serial adapter owns one session per module. Bindings also distinguish two
@@ -98,5 +99,80 @@ final class RuntimeTargetSession<Settings, Observation> {
         try apply(desired, request)
         try complete(request, for: owner)
         if revision == applying { pending = false }
+    }
+}
+
+/// A released debugger is permission to verify the mailbox, never runtime readiness.
+enum MailboxBootstrapResult: Equatable {
+    case notSent, refused(String), unknown, released
+}
+
+/// The module owns the verified build, endpoint and definite refusal codes.
+/// This is local dispatch context, not a new Host or sidecar wire format.
+struct MailboxBootstrapRequest {
+    let id: String
+    let lifetime: ProcessLifetime
+    let socketPath: String
+    let deadline: ContinuousClock.Instant
+
+    fileprivate func classify(_ reply: [String: Any], refusals: Set<String>) -> MailboxBootstrapResult {
+        func flag(_ value: Any?) -> Bool? {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return number.boolValue
+        }
+
+        // A missing field is not explicit release. A numeric 0 or 1 is not a JSON boolean.
+        guard reply["id"] as? String == id, let state = reply["state"] as? [String: Any],
+              state["pid"] is NSNull, state["pendingResumePid"] is NSNull,
+              flag(state["tainted"]) == false, flag(state["cleanupPending"]) == false else { return .unknown }
+        if reply["error"] == nil, flag(reply["result"]) == true { return .released }
+        guard reply["result"] == nil, let error = reply["error"] as? [String: Any],
+              let code = error["code"] as? String, !code.isEmpty, code != "outcome_unknown",
+              refusals.contains(code) else { return .unknown }
+        return .refused(code)
+    }
+}
+
+extension RuntimeTargetSession {
+    /// Diagnostic v1 handoff. The adapter bounds its single exchange by the same
+    /// deadline and revalidates the selected target. No launch, fallback or retry.
+    func bootstrapMailbox(
+        _ owner: Binding, method: String, socketPath: String, deadline: ContinuousClock.Instant,
+        definiteRefusals: Set<String> = [], allowConfirmed: Bool = false, current: () -> ProcessLifetime?,
+        dispatch: (MailboxBootstrapRequest) throws -> [String: Any]
+    ) throws -> MailboxBootstrapResult {
+        func isCurrent() -> Bool {
+            ContinuousClock.now < deadline && current()?.same(owner.lifetime) == true &&
+                binding == owner && ContinuousClock.now < deadline
+        }
+        guard binding == owner, owner.lifetime.pid > 0, !socketPath.isEmpty, !method.isEmpty,
+              isCurrent(), !ready, inFlight == nil else { return .notSent }
+
+        // A single marker cannot share ownership. A receipt list can preserve
+        // confirmed actions while recording this independent dispatch.
+        if journal.codec.exclusive { try journal.requireClear(owner.lifetime) }
+        let pending = try journal.begin(owner.lifetime, method: method, allowConfirmed: allowConfirmed)
+        inFlight = pending
+        guard isCurrent() else {
+            // The binding may have changed during this last preflight. Nothing
+            // was sent: withdraw only our reservation, never the new binding's.
+            try journal.finish(pending)
+            if inFlight?.dispatchID == pending.dispatchID {
+                verifiedReady = false
+                inFlight = nil
+            }
+            return .notSent
+        }
+        let request = MailboxBootstrapRequest(id: pending.dispatchID.uuidString, lifetime: owner.lifetime,
+                                              socketPath: socketPath, deadline: deadline)
+        guard let reply = try? dispatch(request), isCurrent(), inFlight?.dispatchID == pending.dispatchID else {
+            return .unknown
+        }
+        let result = request.classify(reply, refusals: definiteRefusals)
+        guard result != .unknown else { return .unknown }
+        // An observation made during the exchange cannot authorize a new slot.
+        verifiedReady = false
+        try complete(pending, for: owner)
+        return result
     }
 }

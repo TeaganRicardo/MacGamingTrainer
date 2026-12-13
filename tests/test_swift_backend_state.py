@@ -116,14 +116,103 @@ try require(!target.lifetime.replaces(legacy))
 try require(ProcessLifetime(pid: 12, identity: "ps-utc-v1:Mon Dec  7 19:01:00 2026")
     .same(ProcessLifetime(pid: 12, identity: "ps-utc-v1:Mon Dec 7 19:01:00 2026")))
 
+// Exercise a scripted native sidecar receipt, not a debugger or socket.
+enum BootstrapScript: CaseIterable {
+    case expired, replacedBeforeSend, replacedDuringWrite, reboundBeforeSend
+    case refused, released, lost, replacedAfterSend, reconnected
+    case staleID, hello, attached, pendingResume, cleanup, tainted, missing, numericFlag, numericResult
+    case uncertainError, mixedReply, refusedWithCleanup
+}
+func checkBootstrap(_ codec: any RecoveryCodec, target: BackendTarget) throws {
+    let clean: [String: Any] = ["pid": NSNull(), "pendingResumePid": NSNull(), "cleanupPending": false, "tainted": false]
+    let replacement = ProcessLifetime(pid: target.lifetime.pid, identity: "replaced")
+    for script in BootstrapScript.allCases {
+        let journal = RuntimeRecoveryJournal(path: path(UUID().uuidString), codec: codec)
+        let session = RuntimeTargetSession<Bool, Int>(journal: journal, desired: true)
+        let owner = try session.bind(target)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(script == .expired ? 0 : 5))
+        var current = script == .replacedBeforeSend ? replacement : target.lifetime
+        var sends = 0
+        let result = try session.bootstrapMailbox(owner, method: "bootstrap", socketPath: "/fixture",
+            deadline: deadline, definiteRefusals: ["incompatible", "outcome_unknown"], current: {
+                if FileManager.default.fileExists(atPath: journal.path.path) {
+                    if script == .replacedDuringWrite { return replacement }
+                    if script == .reboundBeforeSend { session.detach() }
+                }
+                return current
+            }) { request in
+            sends += 1
+            try require(request.lifetime == target.lifetime && request.socketPath == "/fixture" && request.deadline == deadline)
+            try require(try journal.describe()?["method"] as? String == "bootstrap")
+            try require(try journal.describe()?["outcome"] as? String == "unknown")
+            var state = clean
+            var reply: [String: Any] = ["id": request.id, "result": true]
+            switch script {
+            case .expired, .replacedBeforeSend, .replacedDuringWrite, .reboundBeforeSend: fatalError("sent after failed preflight")
+            case .released: try session.observe(3, for: owner, verifiedReady: true)
+            case .lost: throw POSIXError(.ETIMEDOUT)
+            case .replacedAfterSend: current = replacement
+            case .reconnected: _ = try session.bind(target)
+            case .staleID: reply["id"] = UUID().uuidString
+            case .hello: reply["result"] = ["capabilities": ["verifiedResidentHandoff"]]
+            case .attached: state["pid"] = target.lifetime.pid
+            case .pendingResume: state["pendingResumePid"] = target.lifetime.pid
+            case .cleanup: state["cleanupPending"] = true
+            case .tainted: state["tainted"] = true
+            case .missing: state["pendingResumePid"] = nil
+            case .numericFlag: state["tainted"] = 0
+            case .numericResult: reply["result"] = 1
+            case .refused, .refusedWithCleanup, .mixedReply, .uncertainError:
+                if script != .mixedReply { reply["result"] = nil }
+                if script == .refusedWithCleanup { state["cleanupPending"] = true }
+                reply["error"] = ["code": script == .uncertainError ? "outcome_unknown" : "incompatible"]
+            }
+            reply["state"] = state
+            return try BackendFiles.json(JSONSerialization.data(withJSONObject: reply))
+        }
+        try require(!session.ready && session.pending)
+        try require(sends == (result == .notSent ? 0 : 1))
+        switch script {
+        case .expired, .replacedBeforeSend, .replacedDuringWrite, .reboundBeforeSend: try require(result == .notSent)
+        case .refused: try require(result == .refused("incompatible"))
+        case .released:
+            try require(result == .released)
+            try session.observe(4, for: owner, verifiedReady: true)
+            try require(session.ready)
+        default:
+            try require(result == .unknown)
+            let bytes = try Data(contentsOf: journal.path)
+            let fresh = RuntimeRecoveryJournal(path: journal.path, codec: codec)
+            let restarted = RuntimeTargetSession<Bool, Int>(journal: fresh, desired: true)
+            let next = try restarted.bind(target)
+            try restarted.observe(5, for: next, verifiedReady: true)
+            try require(!restarted.ready)
+            do {
+                _ = try restarted.bootstrapMailbox(next, method: "bootstrap", socketPath: "/fixture",
+                    deadline: deadline, current: { target.lifetime }) { _ in fatalError("retried unknown") }
+                fatalError("ignored unresolved bootstrap")
+            } catch RecoveryFailure.unknown {}
+            try require(try Data(contentsOf: journal.path) == bytes)
+            continue
+        }
+        try require(try journal.read() == nil)
+    }
+}
+
 let single = RuntimeRecoveryJournal(path: path("single.json"),
     codec: JournalFormat.singleRequest(version: inputs["single"] as! Int))
 let multi = RuntimeRecoveryJournal(path: path("multi.json"),
     codec: JournalFormat.receipts(version: inputs["multi"] as! Int))
 for journal in [single, multi] {
+    try checkBootstrap(journal.codec, target: target)
     let original = try Data(contentsOf: journal.path)
     let session = RuntimeTargetSession<Bool, Int>(journal: journal, desired: true)
     let owner = try session.bind(target)
+    do {
+        _ = try session.bootstrapMailbox(owner, method: "bootstrap", socketPath: "/fixture",
+            deadline: .now.advanced(by: .seconds(5)), current: { target.lifetime }) { _ in fatalError("overwrote action") }
+        fatalError("allowed bootstrap over an unknown action")
+    } catch RecoveryFailure.unknown {}
     try session.observe(37, for: owner, verifiedReady: true)
     try require(!session.ready && session.observed == 37 && session.pending)
     try session.restoreIfReady(owner, method: "settings") { _, _ in fatalError("unknown replay") }
@@ -172,6 +261,17 @@ for journal in [single, multi] {
     try journal.finish(confirmed, outcome: .confirmed, receipt: ["requestId": "known-id"])
     try require(try journal.describe()?["outcome"] as? String == "confirmed")
     let reconnected = try session.bind(replacement)
+    let preserved = try Data(contentsOf: journal.path)
+    do {
+        let outcome = try session.bootstrapMailbox(reconnected, method: "bootstrap", socketPath: "/fixture",
+            deadline: .now.advanced(by: .seconds(5)), allowConfirmed: true, current: { replacement.lifetime }) { request in
+            try require(!journal.codec.exclusive)
+            return ["id": request.id, "result": true,
+                    "state": ["pid": NSNull(), "pendingResumePid": NSNull(), "cleanupPending": false, "tainted": false]]
+        }
+        try require(!journal.codec.exclusive && outcome == .released)
+    } catch RecoveryFailure.confirmed { try require(journal.codec.exclusive) }
+    try require(try Data(contentsOf: journal.path) == preserved)
     try session.observe(5, for: reconnected, verifiedReady: true)
     try require(!session.ready && session.observed == 5)
     do { _ = try session.begin(reconnected, method: "oneshot"); fatalError("lost confirmed receipt") }
