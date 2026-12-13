@@ -405,17 +405,26 @@ request("story-alias", "save_editor_query", social, ["domain": "entities", "scop
 let talk = "interaction:NPC_Hecate_01", excluded = "interaction:NPC_HorseAndChariot_01", raw = "interaction:Future"
 for (i, params) in [
     gear(talk, 0), gear("interaction:NPC_Hecate_Story_01", 9), gear("specialInteraction:NPC_Hecate_01", 7),
-    gear(excluded, 0), gear(raw, 0), gift("Hecate", "GiftPoints", 5)
+    gear(excluded, 0), gear(raw, 0), gift("Hecate", "GiftPoints", 5),
+    gear("flag:HasPinnedAnyBoon", false), gear("flag:New", false), gear("dialogue:Café", false),
+    gear("dialogue:Cafe\u{301}", true), gear("dialogueChoice:Café", "  甲  "),
+    gear("dialogueChoice:Cafe\u{301}", ""), gear("dialogueChoice:Other:Scene", "A"),
+    gear("dialogue:Temporary", true), gear("dialogue:Temporary", false)
 ].enumerated() {
     request("social-\(i)", "save_editor_stage", social, params)
 }
+request("withdraw-scene", "save_editor_unstage", social, ["entryId": "dialogue:Temporary"])
+request("no-op-flag", "save_editor_stage", social, gear("flag:UnknownFlag", false))
 for (i, params) in [gear(talk, true), gear(talk, 1.5), gear("interaction:Absent", 1), gear(raw, false),
-                    gear("flag:HasPinnedAnyBoon", false), gear("dialogue:Café", false),
-                    gear("dialogueChoice:Café", "B"), gear("dialogueReset:Café", false)].enumerated() {
+                    gear("flag:HasPinnedAnyBoon", 1), gear("dialogue:Café", "true"),
+                    gear("dialogueChoice:Café", false), gear("dialogueReset:Café", false),
+                    gear("flag:SeenUnityBoons", true), gear("dialogue:NPC's\tline", false),
+                    gear("dialogueChoice:Hidden", "B"), gear("dialogue:Café", false, "unset")].enumerated() {
     request("bad-social-\(i)", "save_editor_stage", social, params, failure: true)
 }
 request("social-review", "save_editor_review", social, ["language": "en"])
-request("social-apply", "save_editor_apply", social, ["draftEntryIds": [talk, excluded, raw]])
+request("social-apply", "save_editor_apply", social, ["draftEntryIds": [talk, excluded, raw,
+    "dialogueChoice:Café", "dialogueChoice:Cafe\u{301}", "dialogueChoice:Hidden", "flag:New"]])
 try Data(contentsOf: root.appendingPathComponent("saves/Profile12.sav")).write(to: root.appendingPathComponent("social.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
@@ -914,28 +923,21 @@ def exercise(root):
     check_equipment(root, answers, quests)
     key = {"rootId": "main", "relativePath": "Profile12.sav"}
     social = Hades2SaveWorkspace.open(service, source=key, target=key, game_path=game)
-    # Compare the source descriptors independently of native write admission.
-    def readable(rows, language):
-        for row in rows:
-            if row["editable"]:
-                row.update(editable=False, mutationKinds=[])
-                if "reasonCode" in row:
-                    row["reasonCode"] = "readOnly"
-                row["readOnlyReason"] = "原生存档编辑器暂时只支持查看这条记录。" if language == "zh-CN" else (
-                    "Native Save Editor can currently only display this record.")
-        return rows
-
-    assert answers["flags"]["items"] == readable(social.query(domain="flags", language="zh-CN")["items"], "zh-CN")
-    assert answers["dialogue"]["items"] == readable(social.query(domain="dialogue", language="en")["items"], "en")
+    assert answers["flags"]["items"] == social.query(domain="flags", language="zh-CN")["items"]
+    dialogue = social.query(domain="dialogue", language="en")["items"]
+    for row in dialogue:
+        if row["domain"] == "advanced" and row["editable"]:
+            row.update(editable=False, mutationKinds=[],
+                       readOnlyReason="Native Save Editor can currently only display this record.")
+    assert answers["dialogue"]["items"] == dialogue
     entities = answers["scene"]["entities"]
     assert {row["id"] for row in entities} == {"scene:Café", "person:Café"}
     scene = next(row for row in entities if row["id"] == "scene:Café")
-    assert scene["id"] == "scene:Café"
     assert [row["value"] for row in scene["items"]] == [True, "  A  "]
-    assert not any(row["editable"] or row["mutationKinds"] for row in scene["items"])
-    assert not answers["flag-editable"]["items"]
-    flag, = answers["flag-readOnly"]["items"]
-    assert flag["id"] == "flag:HasPinnedAnyBoon" and flag["reasonCode"] == "readOnly" and flag["value"] is True
+    assert all(row["editable"] and row["mutationKinds"] == ["set"] for row in scene["items"])
+    assert not answers["flag-readOnly"]["items"]
+    flag, = answers["flag-editable"]["items"]
+    assert flag["id"] == "flag:HasPinnedAnyBoon" and flag["reasonCode"] == "editable" and flag["value"] is True
     assert answers["social-list"]["items"] == social.query(domain="relationships", language="en", limit=200)["items"]
     gifts = social.query(domain="entities", scope="story", language="en", search="Gift")
     assert answers["story-gifts"]["entities"] == gifts["entities"]
@@ -943,11 +945,15 @@ def exercise(root):
     assert answers["story-alias"]["entities"] == story["entities"] and story["total"] > 0
     talk, raw = "interaction:NPC_Hecate_01", "interaction:Future"
     for entry, value in [(talk, 0), ("interaction:NPC_Hecate_Story_01", 9), ("specialInteraction:NPC_Hecate_01", 7),
-                         ("interaction:NPC_HorseAndChariot_01", 0), (raw, 0), ("gift:Hecate:GiftPoints", 5)]:
+                         ("interaction:NPC_HorseAndChariot_01", 0), (raw, 0), ("gift:Hecate:GiftPoints", 5),
+                         ("flag:HasPinnedAnyBoon", False), ("flag:New", False), ("dialogue:Café", False),
+                         ("dialogue:Cafe\u0301", True), ("dialogueChoice:Café", "  甲  "),
+                         ("dialogueChoice:Cafe\u0301", ""), ("dialogueChoice:Other:Scene", "A")]:
         social.stage(entry, "set", value, language="en")
     baseline = answers["social-open"]["baselineGeneration"]
     assert answers["social-review"] == dict(social.review(language="en"), baselineGeneration=baseline)
-    assert answers["social-apply"]["continuousDraftEntryIds"] == [talk, raw]
+    assert answers["social-apply"]["continuousDraftEntryIds"] == [
+        talk, raw, "dialogueChoice:Café", "dialogueChoice:Cafe\u0301", "flag:New"]
     social.apply()
     applied = Hades2SaveDocument.load(root / "social.sav")
     assert _encode_luabins(applied.lua_values) == _encode_luabins(social.document.lua_values)

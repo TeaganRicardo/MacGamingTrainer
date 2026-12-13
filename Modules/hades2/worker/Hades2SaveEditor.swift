@@ -98,7 +98,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
             return result
         }
-        if command == "save_editor_stage", let id = input["entryId"] as? String, Hades2SaveHistory.owns(id) {
+        if command == "save_editor_stage", let id = input["entryId"] as? String,
+           Hades2SaveHistory.owns(id) || Hades2SaveNarrative.Entry(id) != nil {
             let rows = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language)
             guard let row = rows.first else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")

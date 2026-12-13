@@ -95,17 +95,17 @@ extension Hades2SaveNarrative {
             "id": #"advanced:["GameState","\#(owner)",\#(key.identity)]:\#(index)"#,
             "domain": "advanced", "rawId": name, "name": name, "englishName": name,
             "path": ["GameState", owner, pathKey], "valueType": item.type, "value": NSNull(),
-            "warning": warning, "reason": warning, "editable": !ambiguous, "pathAmbiguous": ambiguous,
+            "warning": warning, "reason": warning, "editable": false, "pathAmbiguous": ambiguous, "mutationKinds": [String](),
         ]
         if item.type == "table" { row["childCount"] = entry.value.entries.count }
         if ambiguous {
-            row["mutationKinds"] = [String]()
             row["readOnlyReason"] = zh ? "此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
                 : "This path contains duplicate physical Lua keys, so its write target is ambiguous."
             row["readOnlyReasonDiagnostic"] = "Save Editor Advanced path has duplicate physical keys."
             if item.type != "number" { row["value"] = item.wire }
         } else {
-            row["mutationKinds"] = item.type == "table" ? ["set", "unset", "addMembership", "removeMembership"] : ["set", "unset"]
+            row["readOnlyReason"] = zh ? "原生存档编辑器暂时只支持查看这条记录。"
+                : "Native Save Editor can currently only display this record."
             if item.tagged == nil { row["value"] = item.wire }
             else if item.type == "string" { row["valueType"] = "binary" }
             else { row["typedValue"] = item.tagged }
