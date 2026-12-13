@@ -27,9 +27,11 @@ final class OccurrenceAdapter: WorkerAdapter {
             if mode == "lost" { throw POSIXError(.ETIMEDOUT) }
             let measured = ["apply_world_exit", "cancel_world_exit", "generate_fishing", "generate_chaos_gate"]
             if measured.contains(command), mode == "refused" || mode == "reroll" || mode == "unavailable" {
-                // A matching nonce and familiar error after a preview or
-                // spawn do not prove that the game refused before acting.
-                guard let counts = step["effects"] as? [String], counts.count == 2, counts[0] == counts[1]
+                // Generation needs the room fields too: fishing takes
+                // ownership before the first callback can update its count.
+                let fields = command.hasPrefix("generate_") ? 13 : 3
+                guard let effects = step["effects"] as? [String], effects.count == 2,
+                      effects[0].split(separator: ":").count == fields, effects[0] == effects[1]
                 else { throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown") }
             }
             if mode == "unavailable" {

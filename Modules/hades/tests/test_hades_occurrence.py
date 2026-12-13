@@ -36,11 +36,16 @@ class Capture(PersistentGameLua):
             # PersistentGameLua replays *successful* history. Observe the failing
             # call inside its own pcall, before that temporary state disappears.
             source = """
+                local run, hero, room = CurrentRun, CurrentRun.Hero, CurrentRun.CurrentRoom
                 local before = exitCounts()
                 local ok, result = pcall(function()
             """ + source + """
                 end)
-                if not ok then error(before .. ">" .. exitCounts() .. ";" .. tostring(result), 0) end
+                if not ok then
+                    local same = CurrentRun == run and run.Hero == hero and run.CurrentRoom == room
+                    local after = same and exitCounts() or "owner-lost"
+                    error(before .. ">" .. after .. ";" .. tostring(result), 0)
+                end
                 return result
             """
         try:
@@ -195,9 +200,13 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     failed, _, attempts = capture(root / "failed-exit", journey="exit", post_effect=True)
     assert len(attempts) == 2
     cases["effectBeforeError"] = failed
-    gate_error, _, gate_attempts = capture(root / "failed-gate", journey="generation", post_effect=True)
-    assert len(gate_attempts) == 2
-    cases["spawnBeforeError"] = gate_error
+    failed_generations = {}
+    for fault in ("gate", "fish", "owner"):
+        key = "failed-" + fault
+        failed_steps, _, failed_sends = capture(root / (key + "-oracle"), journey="generation", post_effect=fault)
+        assert len(failed_sends) == 2
+        cases[key] = failed_steps
+        failed_generations[key] = failed_sends
     undo = next(i for i, step in enumerate(doors) if step["request"]["id"] == "undo-route")
     route = next(i for i, step in enumerate(doors) if step["request"]["id"] == "route")
     for fault in ("droppedOnApply", "materializedReservation"):
@@ -309,8 +318,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
             if lost_poll:
                 expected_trace.append(dict(method="status", values={}))
             assert trace == expected_trace
-        elif name == "spawnBeforeError":
-            assert trace == gate_attempts
+        elif name in failed_generations:
+            assert trace == failed_generations[name]
         elif name == "effectBeforeError":
             assert trace == attempts
         elif path[-1]["request"]["id"] == "route":
