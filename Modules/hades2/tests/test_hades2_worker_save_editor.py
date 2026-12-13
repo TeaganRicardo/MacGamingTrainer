@@ -40,6 +40,7 @@ let deadline = Date().addingTimeInterval(30)
         _ params: Object = [:], failure: Bool = false) -> Object {
     var input = params
     for key in ["workspaceId", "baselineGeneration"] { input[key] = doc[key] }
+    replies[id] = nil
     process.send(["id": id, "command": command, "params": input]) { error in precondition(error == nil) }
     while replies[id] == nil && !exited && Date() < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.005))
@@ -186,6 +187,32 @@ for (id, operation, value) in [
 ] {
     request("invalid-\(id)-\(value)", "save_editor_stage", records,
             ["entryId": id, "operation": operation, "value": value], failure: true)
+}
+// NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
+let wide = NSDecimalNumber(string: "18446744073709551616")
+let lossy = NSDecimalNumber(string: "18446744073709551617")
+for size in [0, 70_000] {
+    var edit: Object = ["entryId": "history:run:1:GameplayTime", "operation": "set", "value": wide,
+                        "extra": lossy, "padding": String(repeating: " ", count: size)]
+    let receipt = request("wide-\(size)", "save_editor_stage", records, edit)
+    let actions = receipt["actions"] as! [Object]
+    precondition(actions[0]["after"] as? Double == 0x1p64)
+    edit["value"] = lossy
+    let conflict = request("wide-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(conflict["code"] as? String == "duplicate_conflict")
+    let error = request("lossy-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(error["presentation"] as? String == "hades2.saveEditor.error.typedLuaMutation")
+    let replay = request("lossy-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition((error as NSDictionary).isEqual(to: replay))
+    edit["value"] = wide
+    let reverse = request("lossy-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(reverse["code"] as? String == "duplicate_conflict")
+    edit["value"] = Double(0x1p64)
+    let changedKind = request("wide-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(changedKind["code"] as? String == "duplicate_conflict")
+    let review = request("wide-kept-\(size)", "save_editor_review", records)
+    precondition((review["actions"] as! [Object])[0]["after"] as? Double == 0x1p64)
+    request("wide-undo-\(size)", "save_editor_stage", records, edits[0])
 }
 request("records-zh", "save_editor_review", records, ["language": "zh-CN"])
 request("records-target", "save_editor_target", records, ["target": key(9)])

@@ -55,6 +55,7 @@ def check_scalar(home, saves, service, request, run):
         stage("wrong-type", {"luaType": "boolean", "value": True}),
         stage("boolean", {"luaType": "number", "value": True}),
         stage("inexact", {"luaType": "number", "value": 9007199254740993}),
+        stage("wide-negative", {"luaType": "number", "value": -(2**64 + 1)}),
         stage("unset", 19, operation="unset"),
         edit("review", "review", language="zh-CN"),
         edit("baseline", "detail", entryId="p:$open:" + second),
@@ -66,12 +67,13 @@ def check_scalar(home, saves, service, request, run):
     first_apply, retry_apply = [reply for reply in replies if reply["id"] == "apply"]
     assert first_apply == retry_apply
     by_id = {r["id"]: r for r in replies}
-    for name in ("cross", "boolean", "inexact", "wrong-type", "unset", "retry", "stale", "stale-id",
+    for name in ("cross", "boolean", "inexact", "wide-negative", "wrong-type", "unset", "retry", "stale", "stale-id",
                  *(f"reject{i}" for i in range(len(rejected)))):
         assert not by_id[name]["ok"], by_id[name]
     assert by_id["stale"]["error"]["code"] == "stale_baseline"
-    for name in ("cross", "stale-id", "inexact", "boolean"):
+    for name in ("cross", "stale-id", "inexact", "wide-negative", "boolean"):
         assert by_id[name]["error"]["code"] == "save_editor_invalid", by_id[name]
+    assert by_id["wide-negative"]["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
     results = {label: reply["result"] for label, reply in by_id.items() if reply["ok"]}
     opened = results["open"]
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
@@ -95,7 +97,7 @@ def check_scalar(home, saves, service, request, run):
     compare("page", ws.query(domain="advanced", parentId=owner, language="zh-CN", limit=6))
     compare("detail", ws.detail(identifier))
     for tag in ("same", "signed", "decimal", "hex", "nan", "revert", "maximum", "remove", "first", "both", "mixed",
-                "cancel", "change", "repeat", "boolean", "inexact"):
+                "cancel", "change", "repeat", "boolean", "inexact", "wide-negative"):
         params = next(req["params"] for req in batch if req["id"] == tag)
         if tag == "cancel":
             compare(tag, ws.cancel(baseline_generation=gen))
@@ -106,7 +108,7 @@ def check_scalar(home, saves, service, request, run):
             try:
                 review = ws.stage(entry, "set", params["value"], baseline_generation=gen)
             except ValueError:
-                assert tag in ("boolean", "inexact")
+                assert tag in ("boolean", "inexact", "wide-negative")
             else:
                 compare(tag, review)
     # The exact same number reopens a different Host editor when entered as raw IEEE bytes.
