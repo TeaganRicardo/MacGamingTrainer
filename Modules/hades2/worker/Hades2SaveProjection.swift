@@ -37,12 +37,13 @@ extension Hades2SaveCodec {
         if story || domain == "quests" || progress {
             let source = Result { try rewardSources() }
             let captured = try? source.get()
-            page["nativeEvidenceUnavailable"] = captured == nil
+            // The page warning describes a missing packaged declaration.
+            // Unverified installed data blocks the grant, not the whole page.
+            let declared = captured != nil || hasStoryDeclaration
+            page["nativeEvidenceUnavailable"] = !declared
             quests = try Hades2SaveQuest.rows(document.gameState(), .init(text, language),
                 story: story, includeAbsent: story && !needle.isEmpty, source: captured)
-            // An absent packaged declaration omits grants. A failed lookup with a
-            // valid declaration still explains why this particular grant is unavailable.
-            if captured != nil || hasStoryDeclaration {
+            if declared {
                 quests += try Hades2SaveReward.rows(file: document, source: source,
                     labels: text?.index(language: language).displayNames ?? [:], zh: zh, search: !needle.isEmpty)
             }
