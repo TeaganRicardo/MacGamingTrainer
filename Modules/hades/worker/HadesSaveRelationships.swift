@@ -227,25 +227,32 @@ extension HadesLuaBrowser {
             if !words.isEmpty && !matches.contains(owner) {
                 var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
                 for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
-                switch domain {
-                case "narrative": try appendNarrativeText(&terms, keys: keys)
-                case "progression":
+                // All uses the same indexed purposes and scene text as the individual pages.
+                let root = keys.first?.display == "GameState" ? keys.dropFirst().first?.display : keys.first?.display
+                switch root {
+                case "TextLinesRecord", "CodexStatus": try appendNarrativeText(&terms, keys: keys)
+                case "MetaUpgradesSelected":
                     if keys.count == 3, case .number(let bits) = keys[2] {
                         terms.append(Self.mirrorSlot(Int(Double(bitPattern: bits))).zh)
                     }
-                case "relationships":
+                case "Gift":
                     if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
-                case "equipment" where keys.first?.display != "CurrentRun": break
-                default:
+                case "RunHistory", "CurrentRun", "RecordLastClearedShrineReward":
                     if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
+                default: break
                 }
                 let text = HadesCatalog.folded(terms.joined(separator: " "))
                 if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
             }
         }
+        // A more specific root (Hero, GameplayTime) precedes CurrentRun and
+        // already covers its deeper rows. Deduplicate the path, never the key.
+        var visitedRoots = Set<String>()
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
+            if domain == "all" && visitedRoots.contains(path.last!) { return }
             let fields: SaveObject?
             switch domain {
+            case "all": fields = try ordinaryRow(node, path: path, keys: keys, full: false)
             case "equipment":
                 if keys.count >= 2, keys[0].display == "CurrentRun", keys[1].display == "Hero" {
                     fields = try runRecord(node, path: path, keys: keys, full: false)
@@ -265,7 +272,7 @@ extension HadesLuaBrowser {
             if include {
                 // Top-level balances already have a semantic row when uniquely
                 // addressable. A direct visit to the table shows every occurrence.
-                if domain == "resources", keys.count == 3, keys[1].display == "Resources",
+                if keys.count == 3, keys[1].display == "Resources",
                    groups["resource:" + keys[2].display] != nil { return }
                 try append(row, keys: keys)
             }
@@ -281,30 +288,7 @@ extension HadesLuaBrowser {
             breadcrumbs = zip(path, ["Lua"] + keys.map { label($0, language, catalog) }).map { ["id": $0, "name": $1] }
             try visit(node, path, keys, depth: 1, include: false)
         } else {
-            // An ambiguous domain root isn't a unique ordinary owner. Its children still
-            // have occurrence-specific IDs when navigated physically.
-            func unique(_ item: HadesLuaValue, _ key: String) -> (String, HadesLuaValue)? {
-                guard case .table(_, let entries) = item else { return nil }
-                let target = HadesCatalogKey.text(Data(key.utf8))
-                let indexes = entries.indices.filter { target.matches(entries[$0].key) }
-                guard indexes.count == 1, let i = indexes.first else { return nil }
-                return ("/\(i * 2 + 1)", entries[i].value)
-            }
-            let root = prefix + "0"
-            func roots(_ keys: [String], under parent: String? = nil) throws {
-                var owner = document.values[0], path = [root], ancestors = [HadesLuaValue]()
-                if let parent {
-                    guard let (slot, table) = unique(owner, parent) else { return }
-                    owner = table
-                    path.append(root + slot)
-                    ancestors.append(.string(Data(parent.utf8)))
-                }
-                for key in keys {
-                    guard let (child, node) = unique(owner, key) else { continue }
-                    try visit(node, path + [path.last! + child], ancestors + [.string(Data(key.utf8))],
-                              depth: 2, include: true)
-                }
-            }
+            func wants(_ section: String) -> Bool { domain == "all" || domain == section }
             func semantic(_ fields: SaveObject, keys: [HadesLuaValue]) throws {
                 var row = fields
                 row.removeValue(forKey: "domain")
@@ -312,8 +296,20 @@ extension HadesLuaBrowser {
                 row["baselineGeneration"] = generation
                 try append(row, keys: keys)
             }
-            switch domain {
-            case "equipment":
+            // The semantic controls precede all stored occurrences, including
+            // controls whose linked physical fields are also browsable.
+            if wants("resources") {
+                for row in try codec.balances(document, language: language) {
+                    let key = (row["id"] as! String).dropFirst("resource:".count)
+                    try semantic(row, keys: [.string(Data(key.utf8))])
+                }
+            }
+            if wants("progression") {
+                for pair in try HadesSaveMirror.read(document) {
+                    try semantic(pair.row(language), keys: pair.keys)
+                }
+            }
+            if wants("equipment") {
                 for row in try HadesSaveAspects(file: document, catalog: codec.catalog).rows(language) {
                     let parts = (row["id"] as! String).split(separator: ":")
                     let weapon = String(parts[1])
@@ -324,27 +320,55 @@ extension HadesLuaBrowser {
                     }
                     try semantic(row, keys: keys)
                 }
+            }
+
+            // Index each root table once. Ambiguous roots have no unique
+            // ordinary owner; duplicate entries below a root remain distinct.
+            var indices = [String: [Data: Int]]()
+            func unique(_ item: HadesLuaValue, at id: String, _ name: String) -> (String, HadesLuaValue)? {
+                guard case .table(_, let entries) = item else { return nil }
+                if indices[id] == nil {
+                    var slots = [Data: Int](), seen = Set<Data>()
+                    for (i, entry) in entries.enumerated() {
+                        guard case .string(let key) = entry.key else { continue }
+                        slots[key] = seen.insert(key).inserted ? i : nil
+                    }
+                    indices[id] = slots
+                }
+                guard let i = indices[id]?[Data(name.utf8)] else { return nil }
+                return (id + "/\(i * 2 + 1)", entries[i].value)
+            }
+            let root = prefix + "0"
+            func roots(_ keys: [String], under parent: String? = nil) throws {
+                var owner = document.values[0], path = [root], ancestors = [HadesLuaValue]()
+                if let parent {
+                    guard let (id, table) = unique(owner, at: root, parent) else { return }
+                    owner = table
+                    path.append(id)
+                    ancestors.append(.string(Data(parent.utf8)))
+                }
+                for key in keys {
+                    guard let (id, node) = unique(owner, at: path.last!, key) else { continue }
+                    try visit(node, path + [id], ancestors + [.string(Data(key.utf8))], depth: 2, include: true)
+                    if domain == "all" { visitedRoots.insert(id) }
+                }
+            }
+            if wants("resources") { try roots(Self.resourceRoots, under: "GameState") }
+            if wants("progression") { try roots(Self.progressionRoots, under: "GameState") }
+            if wants("equipment") {
                 try roots(Self.equipmentRoots, under: "GameState")
                 try roots(["Hero"], under: "CurrentRun")
-            case "progression":
-                for pair in try HadesSaveMirror.read(document) {
-                    try semantic(pair.row(language), keys: pair.keys)
-                }
-                try roots(Self.progressionRoots, under: "GameState")
-            case "resources":
-                for row in try codec.balances(document, language: language) {
-                    let key = (row["id"] as! String).dropFirst("resource:".count)
-                    try semantic(row, keys: [.string(Data(key.utf8))])
-                }
-                try roots(Self.resourceRoots, under: "GameState")
-            case "relationships": try roots(Self.relationshipRoots, under: "GameState")
-            case "narrative":
+            }
+            if wants("relationships") { try roots(Self.relationshipRoots, under: "GameState") }
+            if wants("narrative") {
                 try roots(["TextLinesRecord", "CodexStatus"])
                 try roots(Self.narrativeRoots, under: "GameState")
-            case "statistics":
+            }
+            if wants("statistics") {
                 try roots(Self.statisticsRoots, under: "GameState")
                 try roots(["GameplayTime"], under: "CurrentRun")
-            default:
+            }
+            if wants("history") {
                 try roots(["RunHistory"], under: "GameState")
                 try roots(["CurrentRun"])
             }
