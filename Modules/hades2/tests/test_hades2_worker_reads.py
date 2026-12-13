@@ -384,4 +384,6 @@ if __name__ == "__main__":
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
         check_runtime_reset(root)
         check_observations(root)
+        from hades2_worker_connect import check_connect
+        check_connect(root, run)
         verify_owned_mailbox(root, run)

@@ -8,6 +8,7 @@ private final class RecordedReads: Hades2ResidentSource {
         let pid: Int32
         let identity: String?
         let refused: Bool?
+        let connect: String?
         let resultLimit: Int
         let seconds: Int
         let frames: [[String]]
@@ -15,6 +16,9 @@ private final class RecordedReads: Hades2ResidentSource {
 
     private let transcript: Transcript
     private let closeLog: URL
+    private var events: [String] = []
+    private var deadline: ContinuousClock.Instant?
+    private var connecting = false
     private var closeCount = 0
     private var cursor = 0
     var tainted = false
@@ -40,6 +44,7 @@ private final class RecordedReads: Hades2ResidentSource {
 
     func close(allowSpeedReset: Bool) throws {
         closeCount += 1
+        try record("close")
         let record: [String: Any] = ["calls": closeCount, "frames": cursor, "allowSpeedReset": allowSpeedReset]
         try JSONSerialization.data(withJSONObject: record).write(to: closeLog)
     }
@@ -47,11 +52,17 @@ private final class RecordedReads: Hades2ResidentSource {
     private func read(_ command: String) -> Data {
         let frame = transcript.frames[cursor]
         precondition(frame[0] == command, "Expected \(frame[0]); received \(command)")
+        if connecting { precondition(ContinuousClock.now < deadline!) }
+        if transcript.connect != nil { try! record(command) }
         cursor += 1
         return Data(frame[1].utf8)
     }
 
-    func status(acknowledgedRevision: Int?) -> Data { read("status:\(acknowledgedRevision ?? 0)") }
+    func status(acknowledgedRevision: Int?) throws -> Data {
+        let data = read("status:\(acknowledgedRevision ?? 0)")
+        if transcript.connect == "notStarted" { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
+        return data
+    }
     func catalog(generation: String) -> Data { read("catalog:" + generation) }
     func page(offset: Int, catalogGeneration: String?) -> Data { read("page:\(catalogGeneration ?? ""):\(offset)") }
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
@@ -60,6 +71,74 @@ private final class RecordedReads: Hades2ResidentSource {
     func acknowledge(_ receipt: [String: Any]?) throws {
         let detail = read("ack")
         if !detail.isEmpty { throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self)) }
+    }
+}
+
+extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
+    var scripted: Bool { transcript.connect != nil }
+    var socketPath: String { "/fixture/recorded" }
+    var target: BackendTarget {
+        BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable("/fixture/Hades II"))
+    }
+
+    private func record(_ event: String) throws {
+        guard scripted else { return }
+        events.append(event)
+        try JSONEncoder().encode(events).write(to: closeLog.appendingPathExtension("events"))
+    }
+
+    func now(journal: RuntimeRecoveryJournal) -> ContinuousClock.Instant {
+        if transcript.connect == "latePing" && events.last == "ping" ||
+           (transcript.connect == "lateACK" || transcript.connect == "latePage") && events.last == "ack" ||
+           transcript.connect == "lateConfirm" && events.last == "status:0" &&
+           (try? journal.read()?.requests.last?.outcome) == .confirmed {
+            return deadline!
+        }
+        return .now
+    }
+
+    func current() -> ProcessLifetime? {
+        if (transcript.connect == "replaced" && events.last == "ack") ||
+            (transcript.connect == "beforeACK" && events.last == "status:0") ||
+            (transcript.connect == "replacedLease" && events.last == "lease") ||
+            (transcript.connect == "beforeSend" && events.isEmpty) {
+            return ProcessLifetime(pid: lifetime.pid, identity: "birth-B")
+        }
+        return lifetime
+    }
+
+    func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
+        precondition(request.lifetime.same(lifetime) && request.socketPath == socketPath)
+        deadline = request.deadline
+        try record("bootstrap")
+        let state: [String: Any] = ["pid": NSNull(), "pendingResumePid": NSNull(), "tainted": false,
+                                    "cleanupPending": transcript.connect == "pending"]
+        if transcript.connect == "refusal" {
+            return ["id": request.id, "error": ["code": "incompatible"], "state": state]
+        }
+        return ["id": request.id, "result": true, "state": state]
+    }
+
+    func ping(until deadline: ContinuousClock.Instant) throws -> MailboxReply? {
+        precondition(self.deadline == deadline)
+        try record("ping")
+        if transcript.connect == "wrongPeer" { throw MailboxFailure.wrongPeer }
+        return MailboxReply(status: transcript.connect == "rejectedPing" ? 1 : 0, value: UInt32(lifetime.pid), number: 0,
+                            ready: transcript.connect != "notReady", tainted: transcript.connect == "tainted",
+                            diagnostic: "")
+    }
+
+    func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource {
+        precondition(isCurrent() && self.deadline == deadline)
+        try record("lease")
+        connecting = true
+        tainted = transcript.connect == "taintedLease"
+        return self
+    }
+
+    func didConnect() {
+        precondition(connecting)
+        connecting = false
     }
 }
 
@@ -104,6 +183,14 @@ extension Hades2Worker {
                 return ProcessLifetime(pid: pid, identity: token)
             })
         let presence = Hades2Presence(directory: dataDirectory, probe: probe, refusedImage: recorded?.refused)
+        if let recorded, recorded.scripted {
+            let journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-recovery.json"),
+                                                 codec: JournalFormat.receipts(version: 1))
+            let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
+            let attempt = Hades2Connection(peer: recorded, journal: journal, text: text, now: { recorded.now(journal: journal) })
+            self.init(reader: nil, presence: presence, connection: attempt)
+            return
+        }
         let source: any Hades2ResidentSource
         if owned {
             source = try Self.ownedMailbox(root)
