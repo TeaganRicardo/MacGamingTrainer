@@ -23,6 +23,7 @@ final class ValuePeer: WorkerAdapter {
 
     func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var selected = owner
         var rows = step["rows"] as? [Row] ?? []
         func receipt(_ id: String, _ method: String, _ args: Row) throws -> HadesColdConnect.Receipt {
             let pending = try journal.read()!.requests[0]
@@ -32,19 +33,21 @@ final class ValuePeer: WorkerAdapter {
             if fault == "lost" || (fault == "rollbackLost" && method == "configure_locks") {
                 throw POSIXError(.ETIMEDOUT)
             }
+            if fault == "replacement" { selected = ProcessLifetime(pid: owner.pid, identity: "replacement") }
+            if fault == "unloaded" { throw HadesColdConnect.Refusal(id: id, reason: .resourcesNotReady) }
             if fault == "refused" { throw HadesColdConnect.Refusal(id: id, reason: .invalidValue) }
             var raw = rows.removeFirst()
             var meta = raw["__mgtReceipt"] as! [String: String]
-            meta["id"] = id
+            meta["id"] = fault == "oldReceipt" ? "old" : id
             raw["__mgtReceipt"] = meta
             return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) { [self] in
                 acknowledgements += 1
                 let marker = try journal.read()!.requests[0]
                 precondition(marker.outcome == .confirmed && marker.receipt?["ackId"] as? String == id)
-                if method == command && command != "connect" {
+                if method == command && command != "connect" && command != "status" {
                     precondition(id != requestID && marker.receipt?["requestId"] as? String == requestID)
                 }
-                if method == "set_value" && (fault == "storage" || fault == "rollbackLost") {
+                if (method == "set_value" || method == "set_resource") && (fault == "storage" || fault == "rollbackLost") {
                     try Data(#"{"schemaVersion":99}"#.utf8).write(to: settings.path)
                 }
                 if fault == "ack" { throw POSIXError(.ETIMEDOUT) }
@@ -61,6 +64,14 @@ final class ValuePeer: WorkerAdapter {
             return try connection.restoreLocks(desired, deadline: deadline, current: { owner }) {
                 try receipt($0, "configure_locks", $1)
             }.sceneReply()
+        }
+        if command == "status" {
+            try connection.status(deadline: deadline, current: { selected }, read: { try receipt($0, command, [:]) })
+            return connection.observed!.sceneReply()
+        }
+        if command == "set_resource" {
+            return try connection.editPermanentResource(params: params, requestID: requestID, preferences: settings,
+                deadline: deadline, current: { selected }, dispatch: receipt).sceneReply()
         }
         return try connection.heroValueAction(SelectedWorkerCommand(rawValue: command)!, params: params,
             requestID: requestID, preferences: settings, deadline: deadline, current: { owner }, dispatch: receipt).sceneReply()
@@ -98,7 +109,7 @@ enum HeroValues {
                 let stored = try BackendFiles.json(Data(contentsOf: source.settings.path))
                 let emitted: ValuePeer.Row = ["case": name, "reply": reply,
                     "trace": Array(source.trace.dropFirst(start)), "stored": stored,
-                    "acks": source.acknowledgements - before,
+                    "acks": source.acknowledgements - before, "ready": source.connection.ready,
                     "recovery": try source.journal.describe() as Any]
                 print(String(decoding: try JSONSerialization.data(withJSONObject: emitted), as: UTF8.self))
             }
