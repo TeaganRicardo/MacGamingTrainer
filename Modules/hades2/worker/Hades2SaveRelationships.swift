@@ -107,12 +107,7 @@ struct Hades2SaveRelationships {
                     if entities { search.append(label(context, !zh)) }
                 }
                 row["_search"] = search
-                if raw {
-                    row["rawTyped"] = true
-                    row["reason"] = zh
-                        ? "此已保存字段用途未编目；按实际类型修改，不重放互动事件。"
-                        : "This saved field is not catalogued; edit its actual type without replaying interaction events."
-                }
+                if raw { Hades2SaveHistory.markRawCounter(&row, zh: zh) }
                 var issue: String?
                 do {
                     if let stored = try table.get().child(key) ?? removed[id] {

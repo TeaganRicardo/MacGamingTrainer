@@ -236,7 +236,16 @@ struct Hades2SaveDocument {
 
     func claimField(_ path: [String]) throws -> LuaValue? {
         var current: LuaValue? = values[0]
-        for step in path { current = try current?.child(step) }
+        for step in path {
+            do { current = try current?.child(step) }
+            catch Lookup.ambiguous {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                  "Save Editor ambiguous Lua table key: '\(step)'")
+            } catch Lookup.unsupported {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                  "Save Editor Lua path crosses a non-table value.")
+            }
+        }
         return current
     }
 
