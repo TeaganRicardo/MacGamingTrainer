@@ -1,0 +1,96 @@
+"""The Connect boundary with a scripted peer, never a debugger or a game."""
+
+import json
+
+from hades2_adapter_fixture import hades2_adapter_context
+
+
+def check_connect(root, run):
+    journal = hades2_adapter_context(root).data_dir / "runtime-recovery.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    trace = root / "transcript.json.closed.events"
+    closed = root / "transcript.json.closed"
+    connect = dict(id="connect", command="connect", params=dict(probeRuntime=True, recoverLostAttach=True))
+    status = dict(id="status", command="status")
+    row = dict(scene="run", status="ready", health=42, capabilities=dict(setFeature=True, setResource=False),
+               __trainerObservation=dict(generation="first", revision=1, retained=[]))
+    bootstrap = ["bootstrap"]
+    ping = [*bootstrap, "ping"]
+    attempt = [*ping, "lease", "status:0"]
+    acknowledged = [*attempt, "ack"]
+
+    def check(mode, expected, failure=None, prior=None):
+        trace.unlink(missing_ok=True)
+        closed.unlink(missing_ok=True)
+        journal.unlink(missing_ok=True)
+        if prior:
+            previous = dict(id="prior", method="set_resource", requestId="before", outcome=prior,
+                            receipt={"applied": True} if prior == "confirmed" else None)
+            journal.write_text(json.dumps(dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[previous])))
+        first = dict(row)
+        if mode == "missing":
+            del first["__trainerObservation"]
+        elif mode == "numeric":
+            first["capabilities"] = dict(setFeature=1)
+        elif mode == "waiting":
+            first.update(scene="loading", status="waiting")
+        second = dict(row, health=43, __trainerObservation=dict(generation="first", revision=2, retained=[]))
+        frames = [["status:0", json.dumps(first)], ["ack", "lost" if mode == "ackLost" else ""],
+                  ["status:1", json.dumps(second)], ["ack", ""]]
+        if mode in ("paged", "latePage"):
+            encoded = json.dumps(dict(first, padding="a" * 8200))
+            frames[:1] = [["status:0", json.dumps(dict(__trainerStatusPage=encoded[:4096], offset=0, totalBytes=len(encoded)))],
+                          ["ack", ""],
+                          ["page::4096", json.dumps(dict(__trainerStatusPage=encoded[4096:], offset=4096, totalBytes=len(encoded)))]]
+        transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, connect=mode, frames=frames)
+        (root / "transcript.json").write_text(json.dumps(transcript))
+        (root / "requests.json").write_text(json.dumps([connect, connect, status]))
+        reply, replay, refresh = run(root, "swift")
+        assert reply == replay
+        events = json.loads(trace.read_bytes()) if trace.exists() else []
+        assert events == expected, (mode, events, expected)
+        if "lease" in events:
+            release = json.loads(closed.read_bytes())
+            assert release["calls"] == 1 and release["allowSpeedReset"] == (failure is None)
+        else:
+            assert not closed.exists()
+        if failure:
+            assert reply["error"]["code"] == failure, (mode, reply)
+            assert refresh["error"]["code"] == "disconnected"
+        else:
+            assert reply["targetScope"] == {"kind": "process", "pid": 4242}
+            result = reply["result"]
+            assert result["connected"] and result["catalogGeneration"] == "first" and result["health"] == 42
+            assert result["status"] == first["status"] and not result["capabilities"]["setResource"]
+            assert refresh["result"]["health"] == 43
+        return json.loads(journal.read_bytes())["requests"] if journal.exists() else []
+
+    success = [*acknowledged, "status:1", "ack", "close"]
+    assert not check("ready", success, prior="confirmed")
+    assert not check("waiting", success)
+    assert not check("paged", [*acknowledged, "page::4096", "ack", "status:1", "ack", "close"])
+    expired = check("latePage", [*acknowledged, "close"], "outcome_unknown")
+    assert len(expired) == 1 and expired[0]["outcome"] == "unknown"
+    assert not check("beforeSend", [], "disconnected")
+    assert not check("refusal", bootstrap, "incompatible")
+    assert not check("notStarted", [*attempt, "close"], "waiting")
+    assert not check("wrongPeer", ping, "disconnected")
+    assert not check("notReady", ping, "disconnected")
+    assert not check("rejectedPing", ping, "disconnected")
+    assert not check("latePing", ping, "disconnected")
+    assert not check("replacedLease", [*ping, "lease", "close"], "disconnected")
+    assert not check("taintedLease", [*ping, "lease", "close"], "restart_required")
+    assert not check("tainted", ping, "restart_required")
+    prior = check("ready", [], "restart_required", prior="unknown")
+    assert len(prior) == 1 and prior[0]["id"] == "prior" and prior[0]["outcome"] == "unknown"
+    pending = check("pending", bootstrap, "outcome_unknown", prior="confirmed")
+    assert [(r["method"], r["outcome"]) for r in pending] == [
+        ("set_resource", "confirmed"), ("transport.bootstrap_mailbox", "unknown")]
+    for mode in ("missing", "numeric", "beforeACK"):
+        rows = check(mode, [*attempt, "close"], "disconnected" if mode == "beforeACK" else "outcome_unknown")
+        assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "unknown"
+    for mode in ("ackLost", "replaced", "lateACK", "lateConfirm"):
+        before_close = attempt if mode == "lateConfirm" else acknowledged
+        rows = check(mode, [*before_close, "close"], "restart_required" if mode == "ackLost" else "disconnected")
+        assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "confirmed"
+    print("Hades II scripted Connect: release, peer, status, ACK, journal and replay checked")
