@@ -44,7 +44,7 @@ struct HadesCatalog {
         descriptions[id] ?? [:]
     }
 
-    private static func folded(_ value: String) -> String {
+    static func folded(_ value: String) -> String {
         value.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
     }
 

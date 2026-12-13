@@ -73,7 +73,7 @@ struct HadesSaveResources: SaveEditorCodec {
         return try document.file.encoded()
     }
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        [["id": "resources"], ["id": "progression"], ["id": "equipment"]]
+        [["id": "resources"], ["id": "progression"], ["id": "equipment"], ["id": "relationships"]]
     }
 
     private static func metadata(_ name: String, _ language: String) -> SaveObject {
@@ -127,6 +127,11 @@ struct HadesSaveResources: SaveEditorCodec {
         for id in entryIDs where id.hasPrefix("p:") {
             var row = try browser.detail(id, full: false)
             row["value"] = row.removeValue(forKey: "typedValue")
+            // Foundation compares strings canonically. A Lua string is a byte sequence.
+            if let typed = row["value"] as? SaveObject, typed["luaType"] as? String == "string",
+               typed["encoding"] == nil, let string = typed["value"] as? String {
+                row["value"] = Data(string.utf8)
+            }
             // A finite IEEE-754 input must reopen as raw JSON, not as an inline decimal.
             row["reviewUsesInput"] = true
             result.append(row)
@@ -143,10 +148,10 @@ struct HadesSaveResources: SaveEditorCodec {
         }
         if entryID.hasPrefix("p:") {
             // Core admitted this exact ID against its own generation in stagedRows.
-            // Its candidate is a fresh decode of that baseline, with no structural edits to Hero.
+            // Its candidate is a fresh decode of that baseline, with no structural edits to existing paths.
             let generation = String(entryID.dropFirst(2).prefix { $0 != ":" })
             let browser = HadesLuaBrowser(document: draft.file, generation: generation, language: "en")
-            draft.file = try browser.replacingHeroNumber(entryID, with: value)
+            draft.file = try browser.replacingScalar(entryID, with: value)
             return
         }
         let amount = try HadesLuaValue.typedNumber(value)
@@ -184,9 +189,8 @@ struct HadesSaveResources: SaveEditorCodec {
             result["actions"] = actions.map { action in
                 let id = action["id"] as! String
                 let fields: SaveObject
-                if HadesSaveAspects.owns(id) { return row(action) }
-                if id.hasPrefix("p:") { fields = HadesLuaBrowser.heroMetadata(language) }
-                else if id.hasPrefix("mirror:") { fields = HadesSaveMirror.metadata(language) }
+                if HadesSaveAspects.owns(id) || id.hasPrefix("p:") { return row(action) }
+                if id.hasPrefix("mirror:") { fields = HadesSaveMirror.metadata(language) }
                 else { fields = metadata(action["name"] as! String, language) }
                 return row(action).merging(fields) { original, _ in original }
             }

@@ -10,6 +10,12 @@ extension WorkerSave where Codec == HadesSaveResources {
                 return ["row": try browser.detail(id)]
             }
         }
+        if command == "save_editor_query", params["domain"] as? String == "relationships" {
+            return try dispatch(command, params: params) { _, document, generation, _ in
+                try HadesLuaBrowser(document: document.file, generation: generation,
+                                    language: params["language"] as? String ?? "en").relationships(params)
+            }
+        }
         if command == "save_editor_query", params["domain"] as? String == "advanced" {
             return try dispatch(command, params: params) { _, document, generation, _ in
                 guard let parent = params["parentId"] as? String, (params["query"] ?? "") as? String == "",
@@ -122,9 +128,20 @@ extension WorkerSave where Codec == HadesSaveResources {
         let ids = actions.map { $0["id"] as! String }
         let mirror = ids.contains { $0.hasPrefix("mirror:") }
         let aspects = ids.contains(where: HadesSaveAspects.owns)
-        guard mirror || aspects else { return output }
-        let projected = try dispatch("save_editor_query", params: input) { codec, document, _, _ in
-            let paired = mirror ? try HadesSaveMirror.project(review, baseline: document.file, language: language) : review
+        let physical = ids.contains { $0.hasPrefix("p:") }
+        guard mirror || aspects || physical else { return output }
+        let projected = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
+            var paired = mirror ? try HadesSaveMirror.project(review, baseline: document.file, language: language) : review
+            if physical {
+                let browser = HadesLuaBrowser(document: document.file, generation: generation, language: language)
+                paired["actions"] = try (paired["actions"] as! [SaveObject]).map { action in
+                    guard let id = action["id"] as? String, id.hasPrefix("p:") else { return action }
+                    let fields = try browser.detail(id, full: false)
+                    var result = action
+                    for key in ["owner", "group", "operations", "hasChildren", "warning"] { result[key] = fields[key] }
+                    return result
+                }
+            }
             if !aspects { return paired }
             return try HadesSaveAspects(file: document.file, catalog: codec.catalog).project(paired, language: language)
         }
