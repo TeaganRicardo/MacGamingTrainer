@@ -25,6 +25,7 @@ from hades_save_aspects import check_aspects
 from hades_save_relationships import check_relationships
 from hades_save_narrative import check_narrative
 from hades_save_runs import check_runs
+from hades_save_balances import check_balances
 
 
 def check_save_worker(root, manifest, host, binary, fixture, suffix):
@@ -118,6 +119,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_relationships(home, saves, router.save_service, request, run)
     check_narrative(home, saves, router.save_service, request, run)
     check_runs(home, saves, router.save_service, request, run)
+    check_balances(home, saves, router.save_service, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)
     (backup_path / "files/main/activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
@@ -191,7 +193,13 @@ def check_resource_editor(home, saves, service, request, run):
     (py_saves / "Profile1.sav").write_bytes(original)
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
     def projected(rows):
-        return [dict(row, baselineGeneration=baseline) for row in rows if row["id"].startswith("resource:")]
+        normalized = json.loads(json.dumps(rows).replace(ws.baseline_generation, baseline))
+        for row in normalized:
+            if row["hasChildren"]:
+                row.update(editable=False, operations=[])
+            else:
+                row["operations"] = ["set"]
+        return normalized
     assert results["query"]["rows"] == projected(ws.query(domain="resources", language="zh-CN")["rows"])
     assert results["detail"]["row"] == dict(ws.detail("resource:GiftPoints")["row"], baselineGeneration=baseline)
     for name in ("darkness", "keys", "create"):

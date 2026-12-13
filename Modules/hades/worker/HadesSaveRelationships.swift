@@ -36,6 +36,9 @@ extension HadesLuaValue {
 extension HadesLuaBrowser {
     private static let relationshipRoots = ["Gift", "NPCInteractions", "AssistUnlocks"]
     static let labels = [
+        "Resources": ["资源库存", "Resource balances"],
+        "LifetimeResourcesGained": ["累计获得资源", "Lifetime resource gains"],
+        "LifetimeResourcesSpent": ["累计消耗资源", "Lifetime resource spending"],
         "CurrentRun": ["当前挑战", "Current run"],
         "RunHistory": ["挑战历史", "Run history"],
         "Hero": ["扎格列欧斯", "Zagreus"],
@@ -106,6 +109,7 @@ extension HadesLuaBrowser {
     ]
 
     func label(_ key: HadesLuaValue, _ locale: String, _ catalog: HadesSaveCatalog) -> String {
+        if case .string(let raw) = key, let name = codec.catalog.resourceNames[raw]?[locale] { return name }
         let name = key.display
         return catalog.names[name]?[locale] ?? Self.labels[name]?[locale == "zh-CN" ? 0 : 1] ?? name
     }
@@ -183,6 +187,7 @@ extension HadesLuaBrowser {
 
     func ordinaryRow(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
         try relationship(item, path: path, keys: keys, full: full)
+            ?? resourceRecord(item, path: path, keys: keys, full: full)
             ?? narrative(item, path: path, keys: keys, full: full)
             ?? runRecord(item, path: path, keys: keys, full: full)
     }
@@ -197,9 +202,28 @@ extension HadesLuaBrowser {
         let words = HadesCatalog.folded(query).split(whereSeparator: \.isWhitespace)
         var breadcrumbs = [[String: String]]()
         var groups = [String: [SaveObject]](), order = [String](), matches = Set<String>()
+        func append(_ row: SaveObject, keys: [HadesLuaValue]) throws {
+            let owner = row["ownerId"] as! String
+            if groups[owner] == nil { order.append(owner) }
+            groups[owner, default: []].append(row)
+            if !words.isEmpty && !matches.contains(owner) {
+                var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
+                for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
+                switch domain {
+                case "narrative": try appendNarrativeText(&terms, keys: keys)
+                case "relationships":
+                    if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
+                default:
+                    if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
+                }
+                let text = HadesCatalog.folded(terms.joined(separator: " "))
+                if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
+            }
+        }
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
             let fields: SaveObject?
             switch domain {
+            case "resources": fields = try resourceRecord(node, path: path, keys: keys, full: false)
             case "relationships": fields = try relationship(node, path: path, keys: keys, full: false)
             case "narrative": fields = try narrative(node, path: path, keys: keys, full: false)
             default: fields = try runRecord(node, path: path, keys: keys, full: false, domain: domain)
@@ -209,22 +233,11 @@ extension HadesLuaBrowser {
                 return
             }
             if include {
-                let owner = row["ownerId"] as! String
-                if groups[owner] == nil { order.append(owner) }
-                groups[owner, default: []].append(row)
-                if !words.isEmpty && !matches.contains(owner) {
-                    var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
-                    for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
-                    switch domain {
-                    case "narrative": try appendNarrativeText(&terms, keys: keys)
-                    case "relationships":
-                        if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
-                    default:
-                        if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
-                    }
-                    let text = HadesCatalog.folded(terms.joined(separator: " "))
-                    if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
-                }
+                // Top-level balances already have a semantic row when uniquely
+                // addressable. A direct visit to the table shows every occurrence.
+                if domain == "resources", keys.count == 3, keys[1].display == "Resources",
+                   groups["resource:" + keys[2].display] != nil { return }
+                try append(row, keys: keys)
             }
             guard depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
             for (i, entry) in entries.enumerated() {
@@ -263,6 +276,15 @@ extension HadesLuaBrowser {
                 }
             }
             switch domain {
+            case "resources":
+                for var row in try codec.balances(document, language: language) {
+                    let key = (row["id"] as! String).dropFirst("resource:".count)
+                    row.removeValue(forKey: "domain")
+                    row["typedValue"] = row.removeValue(forKey: "value")
+                    row["baselineGeneration"] = generation
+                    try append(row, keys: [.string(Data(key.utf8))])
+                }
+                try roots(Self.resourceRoots, under: "GameState")
             case "relationships": try roots(Self.relationshipRoots, under: "GameState")
             case "narrative":
                 try roots(["TextLinesRecord", "CodexStatus"])
