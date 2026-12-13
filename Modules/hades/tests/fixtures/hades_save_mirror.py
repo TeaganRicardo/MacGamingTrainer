@@ -71,7 +71,8 @@ def check_mirror(home, saves, service, request, run):
             rows = normalized(projected(ws, language=language))
             assert [row["id"] for row in rows] == ids
             assert results[label]["rows"] == rows, (label, results[label]["rows"][0], rows[0])
-        assert all(row["id"].startswith("resource:") for row in results["default"]["rows"])
+        expected = normalized(ws.query(domain="resources")["rows"])
+        assert [row["id"] for row in results["default"]["rows"]] == [row["id"] for row in expected]
         page = results["partial"]
         assert page["rows"] == results["english"]["rows"][3:7]
         assert (page["offset"], page["limit"], page["nextOffset"], page["total"]) == (3, 4, 7, len(ids))
