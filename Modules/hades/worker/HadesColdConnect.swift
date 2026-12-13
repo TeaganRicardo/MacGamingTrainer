@@ -1,13 +1,23 @@
 import CoreFoundation
 import Foundation
 
-/// A cold Connect and subsequent reads on an already selected, build-verified target.
+/// A cold Connect and subsequent exchanges on an already selected, build-verified target.
 /// The caller owns the transport and lease. Nothing here launches or discovers
 /// a process. A clean debugger release and a verified Ping are not game state.
 final class HadesColdConnect {
-    enum Read: String {
-        case configure, status
-        var method: String { self == .configure ? "connect" : "status" }
+    enum Exchange {
+        case configure, status, command(String)
+        var wireMethod: String {
+            switch self {
+            case .configure: return "configure"
+            case .status: return "status"
+            case .command(let method): return method
+            }
+        }
+        var method: String {
+            if case .configure = self { return "connect" }
+            return wireMethod
+        }
     }
 
     struct Observation {
@@ -17,10 +27,10 @@ final class HadesColdConnect {
         let heroID: String
         let ready: Bool
 
-        init(_ bytes: Data, id: String, read: Read, pid: Int32) throws {
+        init(_ bytes: Data, id: String, read: Exchange, pid: Int32) throws {
             let envelope = try BackendFiles.json(bytes)
             guard Set(envelope.keys) == ["__mgtReceipt", "result"],
-                  envelope["__mgtReceipt"] as? [String: String] == ["id": id, "method": read.rawValue],
+                  envelope["__mgtReceipt"] as? [String: String] == ["id": id, "method": read.wireMethod],
                   let state = envelope["result"] as? [String: Any], state["needsBootstrap"] == nil,
                   let scene = state["scene"] as? String,
                   let hero = state["heroId"] as? String, let owned = state["heroReady"] as? NSNumber,
@@ -54,6 +64,17 @@ final class HadesColdConnect {
             self.scene = scene
             heroID = hero
         }
+    }
+
+    /// Only a verified, pre-effect refusal for this dispatch. Transport
+    /// failures, ambiguous diagnostics and unrelated responses do not qualify.
+    struct Refusal: Error {
+        enum Reason: String {
+            case invalidValue, staleRoom, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
+            case cancelledBeforeStart
+        }
+        let id: String
+        let reason: Reason
     }
 
     struct Receipt {
@@ -132,6 +153,49 @@ final class HadesColdConnect {
         }
     }
 
+    /// One direct status receipt on the previously verified Hero. A response
+    /// that cannot prove this operation must not be acknowledged or retried.
+    func perform(
+        _ method: String, requestID: String? = nil, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        validate: (Observation) -> Bool, dispatch: (String) throws -> Receipt
+    ) throws -> Observation {
+        guard let owner = session.binding, let previous = session.observed, session.ready else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
+        do {
+            try session.observe(previous, for: owner, verifiedReady: false)
+            return try receive(.command(method), owner: owner, valid: valid, requestID: requestID, validate: {
+                $0.ready && $0.heroID.utf8.elementsEqual(previous.heroID.utf8) && validate($0)
+            }, dispatch: dispatch)
+        } catch let refusal as Refusal {
+            // Only verified no-effect failures independent of a stale owner
+            // can keep the preceding observation. Do not manufacture a read.
+            let retainsOwner: Bool
+            switch refusal.reason {
+            case .invalidValue, .unsupportedTrait, .cancelledBeforeStart: retainsOwner = true
+            case .staleRoom, .staleTarget, .worldUnavailable, .runtimeNotReady: retainsOwner = false
+            }
+            if retainsOwner && valid() {
+                do { try session.observe(previous, for: owner, verifiedReady: true) }
+                catch {
+                    if session.binding == owner { detach() }
+                    throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
+                }
+            } else if session.binding == owner { detach() }
+            let key = refusal.reason == .cancelledBeforeStart ? "runtimeNotReady" : refusal.reason.rawValue
+            throw WorkerFailure("runtime_not_ready", "hades.error." + key)
+        } catch {
+            if session.binding == owner { detach() }
+            throw error
+        }
+    }
+
+    func isCurrent(deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?) -> Bool {
+        guard let owner = session.binding else { return false }
+        return isCurrent(owner, deadline: deadline, current: current)
+    }
+
     private func isCurrent(_ owner: Session.Binding, deadline: ContinuousClock.Instant,
                            current: () -> ProcessLifetime?) -> Bool {
         ContinuousClock.now < deadline && current()?.same(owner.lifetime) == true &&
@@ -140,8 +204,10 @@ final class HadesColdConnect {
 
     // Both configure and status can install hooks. Journal the single exchange;
     // never resend a missing reply, even when the caller requested a read.
-    private func receive(_ read: Read, owner: Session.Binding, valid: () -> Bool,
-                         dispatch: (String) throws -> Receipt) throws {
+    @discardableResult
+    private func receive(_ read: Exchange, owner: Session.Binding, valid: () -> Bool,
+                         requestID: String? = nil, validate: (Observation) -> Bool = { _ in true },
+                         dispatch: (String) throws -> Receipt) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
         let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
@@ -155,10 +221,19 @@ final class HadesColdConnect {
             throw disconnected
         }
         let id = pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        guard let receipt = try? dispatch(id), valid(), receipt.sequence > 0,
-              let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid) else { throw unknown }
-        let confirmation: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": receipt.sequence,
+        let receipt: Receipt
+        do { receipt = try dispatch(id) }
+        catch let refusal as Refusal {
+            guard case .command = read, refusal.id == id, valid(),
+                  (try? journal.finish(pending)) == true else { throw unknown }
+            throw refusal
+        } catch { throw unknown }
+        guard valid(), receipt.sequence > 0,
+              let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid),
+              validate(observation) else { throw unknown }
+        var confirmation: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": receipt.sequence,
                                            "connected": true, "heroId": observation.heroID]
+        if let requestID { confirmation["requestId"] = requestID }
         guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else { throw unknown }
         guard valid() else { throw lost }
         do { try receipt.acknowledge() } catch { throw lost }
@@ -166,5 +241,6 @@ final class HadesColdConnect {
         guard valid() else { throw disconnected }
         do { try session.observe(observation, for: owner, verifiedReady: observation.ready) }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+        return observation
     }
 }
