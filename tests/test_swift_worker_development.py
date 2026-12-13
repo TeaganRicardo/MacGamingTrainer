@@ -43,6 +43,48 @@ def exercise(project, binary="reference-worker"):
     return replies
 
 
+def check_mid_build_edits(project):
+    # Run the actual driver, then edit only the disposable checkout before
+    # the builder can accept a no-op or link and publish changed objects.
+    probe = project / "Tools/edit_after_compile.py"
+    probe.write_text('''
+from pathlib import Path
+import runpy
+import sys
+import swift_worker_development as dev
+
+edit = Path(sys.argv.pop(1))
+compile_objects = dev.compile_objects
+
+def compile_then_edit(command):
+    compiled = compile_objects(command)
+    if edit.suffix == ".swift":
+        assert not compiled
+        edit.write_text(edit.read_text().replace("gold = amount", "gold = amount + 1"))
+    else:
+        assert compiled
+        with edit.open("a") as header:
+            print("// changed after compilation", file=header)
+    return compiled
+
+dev.compile_objects = compile_then_edit
+runpy.run_module("build_swift_worker", run_name="__main__")
+''')
+    output = project / "reference-worker"
+    good = output.read_bytes()
+    adapter = project / "Modules" / MODULE_ID / "worker/ReferenceWorker.swift"
+    header = project / "Native" / (
+        "LinuxWorker/LinuxWorker.h" if sys.platform == "linux" else "CommandMailbox/SwiftClient/MailboxClient.h"
+    )
+    for path in (adapter, header):
+        result = tool(project, probe.name, path, MODULE_ID, "--development", "--output", output, check=False)
+        assert result.returncode and "Worker inputs changed during the build" in result.stderr, result
+        assert not (project / ".build/swift-worker" / MODULE_ID / "build.json").exists()
+        assert output.read_bytes() == good and exercise(project)[-1]["result"]["gold"] == 17
+    assert build(project)["action"] == "cold"
+    assert exercise(project)[-1]["result"]["gold"] == 18
+
+
 def run(project, repeats):
     module = create_project(project)
     output = project / "reference-worker"
@@ -137,6 +179,7 @@ def run(project, repeats):
         assert a.result()["action"] == b.result()["action"] == "cold"
         assert a.result()["cache"] != b.result()["cache"]
     assert exercise(second) == expected and exercise(project)[-1]["marker"]
+    check_mid_build_edits(second)
 
 
 if __name__ == "__main__":
