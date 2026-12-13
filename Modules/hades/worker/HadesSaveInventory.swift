@@ -11,7 +11,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         if command == "save_editor_query", let domain = (params["domain"] ?? "resources") as? String,
-           ["resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"].contains(domain) {
+           HadesSaveResources.ordinaryDomains.contains(domain) {
             return try dispatch(command, params: params) { codec, document, generation, _ in
                 try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                     language: params["language"] as? String ?? "en").ownerPage(params, domain: domain)

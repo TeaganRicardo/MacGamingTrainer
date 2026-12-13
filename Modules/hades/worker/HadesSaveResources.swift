@@ -101,8 +101,10 @@ struct HadesSaveResources: SaveEditorCodec {
         if document.explicit { try document.selection?.requireUnlock(in: document.file) }
         return try document.file.encoded()
     }
+    static let ordinaryDomains = ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"]
+
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        ["resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"].map { ["id": $0] }
+        Self.ordinaryDomains.map { ["id": $0] }
     }
 
     private static func metadata(_ name: String, _ language: String) -> SaveObject {
