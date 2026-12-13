@@ -142,6 +142,9 @@ final class BackendClient {
 
     var isRunning: Bool { process.isRunning }
     var isStarted: Bool { process.isStarted }
+    #if MGT_DEVELOPMENT_WORKER
+    var canHandOff: Bool { !hasInFlightRequest && queue.isEmpty && !deliveringReply }
+    #endif
     var hasInFlightRequest: Bool { current != nil }
     var queuedRequestCount: Int { queue.count }
 

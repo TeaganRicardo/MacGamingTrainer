@@ -1,0 +1,139 @@
+import Foundation
+
+@main @MainActor
+enum DevelopmentWorkerRestart {
+    typealias Fields = [String: Any]
+    typealias Failure = DevelopmentWorker.Failure
+
+    static func main() async throws {
+        let samples = try await exercise()
+        let data = try JSONSerialization.data(withJSONObject: ["worker_restart": samples])
+        print(String(decoding: data, as: UTF8.self))
+    }
+
+    static func exercise() async throws -> [[String: Double]] {
+        let args = CommandLine.arguments
+        let worker = URL(fileURLWithPath: args[1])
+        let manifest = URL(fileURLWithPath: args[2])
+        let home = worker.deletingLastPathComponent()
+        let descriptor = GameModuleDescriptor(id: args[3], expectedHostProtocolVersion: Int(args[4])!,
+                                              expectedModuleProtocolVersion: Int(args[5])!)
+        func start(_ process: BackendProcess) throws -> TrainerBackendSession {
+            let session = TrainerBackendSession(client: BackendClient(process: process))
+            try session.start(descriptor: descriptor, backendScriptURL: manifest, applyPayload: { _ in },
+                              resetGameState: {}, log: { print($0) })
+            return session
+        }
+        let a = try start(BackendProcess(executableURL: worker, argumentsPrefix: []))
+        let b = try start(BackendProcess(executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+            argumentsPrefix: ["HOME=\(home.path)/b", "CFFIXED_USER_HOME=\(home.path)/b", worker.path]))
+        let other = b.lifecycleID
+
+        func read(_ session: TrainerBackendSession, _ command: String, _ params: Fields = [:]) async -> BackendReply {
+            await withCheckedContinuation { continuation in
+                session.send(command, params: params.merging(["tickMs": 1]) { old, _ in old },
+                             operation: command, requiresTrustedTarget: command == "set_gold",
+                             reply: { continuation.resume(returning: $0) },
+                             failed: { fatalError("unexpected refusal: \($0)") })
+            }
+        }
+        func expect(_ reason: Failure, open: () -> Bool = { false }) async throws {
+            let id = a.lifecycleID
+            do {
+                _ = try await a.replaceDevelopmentWorker(rollback: false, workspaceOpen: open, willRestart: {})
+                fatalError("expected \(reason)")
+            } catch let error as Failure {
+                precondition(error == reason, "\(error) instead of \(reason)")
+                if reason != .startup { precondition(a.lifecycleID == id && a.isRunning) }
+            }
+        }
+        func requireBlocked() {
+            precondition(a.currentStatus.requiresTargetRestart)
+            var refused = false
+            a.send("set_gold", operation: "must not replay", started: { fatalError("unexpected write") },
+                   failed: { refused = $0.code == "backend_cancelled" })
+            precondition(refused)
+        }
+        let first = await read(a, "connect")
+        let second = await read(b, "connect")
+        precondition(first.result?["revision"] as? Int == 1 && second.success)
+        try await expect(.workspace, open: { true })
+        let barrier = home.appendingPathComponent("release")
+        var completed = false
+        b.send("status", params: ["tickMs": 2, "barrier": barrier.path], operation: "other", timeout: 60,
+               completion: { completed = $0 })
+        var aCompleted = false
+        a.send("status", params: ["tickMs": 2], operation: "busy", completion: { aCompleted = $0 })
+        try await expect(.busy)
+        while !aCompleted { try await Task.sleep(for: .milliseconds(5)) }
+        var samples = [[String: Double]]()
+        for _ in 0..<4 {
+            var timing = try await a.replaceDevelopmentWorker(rollback: false, workspaceOpen: { false }, willRestart: {})
+            let start = BackendOperationProfile.now()
+            let observed = await read(a, "connect")
+            timing["ready_seconds"] = BackendOperationProfile.now() - start
+            precondition(observed.result?["revision"] as? Int == 2 && observed.result?["ready"] as? Bool == true)
+            precondition(!a.acceptsCurrentReply(first) && b.acceptsCurrentReply(second))
+            samples.append(timing)
+        }
+        precondition(b.lifecycleID == other && b.currentStatus.busy && !completed)
+        try Data().write(to: barrier)
+        while !completed { try await Task.sleep(for: .milliseconds(5)) }
+        let independent = await read(b, "set_gold", ["value": 31])
+        precondition(independent.result?["gold"] as? Int == 31 && independent.result?["revision"] as? Int == 1)
+
+        // A workspace can open while the selected worker is building.
+        var admissions = 0
+        try await expect(.workspace, open: { admissions += 1; return admissions == 2 })
+        let lost = await read(a, "set_gold", ["value": 77, "deliverAtMs": 80])
+        precondition(lost.failure?.outcomeUnknown == true)
+        requireBlocked()
+        let before = await read(a, "status")
+        let history = before.result!["sends"] as! [String]
+        precondition(history.last == lost.requestID)
+        _ = try await a.replaceDevelopmentWorker(rollback: false, workspaceOpen: { false }, willRestart: {})
+        requireBlocked()
+        let restored = await read(a, "connect")
+        precondition(restored.result?["sends"] as? [String] == history && restored.result?["gold"] as? Int == 77)
+        precondition(restored.result?["ready"] as? Bool == false)
+        requireBlocked()
+
+        let source = manifest.deletingLastPathComponent().appendingPathComponent("worker/ReferenceWorker.swift")
+        let working = try String(contentsOf: source, encoding: .utf8)
+        let broken = working.replacingOccurrences(of: "let brokenBuild = false", with: "let brokenBuild = true")
+        try broken.write(to: source, atomically: true, encoding: .utf8)
+        let fail = home.appendingPathComponent("a/fail-start")
+        try Data().write(to: fail)
+        try await expect(.startup)
+        precondition(!a.isStarted && !a.canRestart && a.currentStatus.requiresTargetRestart)
+        _ = try await a.replaceDevelopmentWorker(rollback: true, workspaceOpen: { false }, willRestart: {})
+        requireBlocked()
+        // The new source and marker are still broken; rollback must use the retained executable.
+        let after = await read(a, "connect")
+        precondition(after.result?["sends"] as? [String] == history)
+        a.targetLifetimeChanged()
+        let fresh = await read(a, "connect", ["replacement": true])
+        precondition(fresh.result?["generation"] as? Int == 2 && fresh.result?["sends"] as? [String] == history + ["restore"])
+        let write = await read(a, "set_gold", ["value": 42])
+        precondition(write.result?["gold"] as? Int == 42)
+
+        try FileManager.default.removeItem(at: fail)
+        try working.write(to: source, atomically: true, encoding: .utf8)
+        let saved = try Data(contentsOf: manifest)
+        var changed = try JSONSerialization.jsonObject(with: saved) as! Fields
+        changed["protocolVersion"] = descriptor.expectedModuleProtocolVersion + 1
+        try JSONSerialization.data(withJSONObject: changed).write(to: manifest)
+        try await expect(.incompatible)
+        try saved.write(to: manifest)
+        try Data("invalid swift".utf8).write(to: source)
+        try await expect(.build)
+        let survivor = await read(a, "status")
+        precondition(survivor.result?["gold"] as? Int == 42 && b.lifecycleID == other)
+        a.beginTermination()
+        b.beginTermination()
+        a.stop()
+        b.stop()
+        while a.isStarted || b.isStarted { try await Task.sleep(for: .milliseconds(5)) }
+        return samples
+    }
+}

@@ -192,7 +192,12 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }
-    var canTerminate: Bool { !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll }
+    var canTerminate: Bool {
+        #if MGT_DEVELOPMENT_WORKER
+        if session.preparingWorker { return false }
+        #endif
+        return !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll
+    }
 
     /// The App starts a game's worker the first time it is needed, not at
     /// launch (#1205): when its page is selected, which every Host action
@@ -579,6 +584,9 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let terminate: (@escaping () -> Void) -> Void
     private let closeWindows: () -> Void
     private let registerPresentationResolver: (TrainerLocalizationStore) -> Void
+    #if MGT_DEVELOPMENT_WORKER
+    fileprivate let replaceWorker: @MainActor (Bool) async throws -> Void
+    #endif
     private let startBackend: () -> Void
     private var subscription: AnyCancellable?
 
@@ -600,6 +608,19 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         suspendInteraction = context.beginTermination
         registerPresentationResolver = context.registerPresentation
         startBackend = context.startBackendIfNeeded
+        #if MGT_DEVELOPMENT_WORKER
+        replaceWorker = { rollback in
+            // Quit may be waiting for a build that failed before any status change.
+            defer { context.objectWillChange.send() }
+            let times = try await context.session.replaceDevelopmentWorker(
+                rollback: rollback,
+                workspaceOpen: { context.saveManager.busy || context.toolWindows.hasOpenWindows },
+                willRestart: context.model.backendWillRestart
+            )
+            context.model.backendDidStart()
+            context.services.logSink.append("Development worker replaced: \(times)")
+        }
+        #endif
         subscription = context.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
@@ -668,6 +689,23 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     }
 
     package func context(id: String) -> AnyTrainerGameContext? { contexts.first { $0.id == id } }
+
+    #if MGT_DEVELOPMENT_WORKER
+    package func replaceSelectedWorker(rollback: Bool) {
+        guard !terminationRequested, let selected = context(id: selectedGameID) else { return }
+        Task { @MainActor in
+            do {
+                try await selected.replaceWorker(rollback)
+            } catch {
+                guard !terminationRequested, let window = NSApp.mainWindow else { return }
+                let alert = NSAlert()
+                alert.messageText = selected.descriptor.displayName
+                alert.informativeText = error.localizedDescription
+                alert.beginSheetModal(for: window, completionHandler: nil)
+            }
+        }
+    }
+    #endif
 
     package func prepareForTermination(completion: @escaping () -> Void) {
         terminationCompletion = completion

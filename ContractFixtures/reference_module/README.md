@@ -37,3 +37,26 @@ Pass that stable output path to an offline runner. For an installed source modul
 The development path keeps Swift's dependency graph and per-file objects under `.build/swift-worker/<id>/` in this checkout. The JSON report names the executed compile jobs, whether the builder linked, and the published path. An unchanged build skips both compilation and linking. A module body edit can rebuild one file; shared interfaces invalidate their callers. Manifest and command changes feed the same generated binding as the optimized build. Source-list, toolchain, SDK, native-header or build-configuration changes start cold. Use `--development --clean` to force this. A failed compile or link leaves the previous executable in place.
 
 Run `python3 tests/test_swift_worker_development.py --benchmark` for 20 warm edits with real Reference readbacks. Timings start at builder entry, include input generation, and end at compile completion or atomic executable publication; they exclude Python startup and worker execution. The clean optimized CLI run is timed separately. Compare on the same machine, not against a CI timeout.
+
+### Replace the selected worker in a development Host
+
+On macOS, build the disposable checkout with `bash build.sh --development-worker reference_fixture`.
+Only this opt-in build gets a **Development** menu; the App goes under `.build/development-host`,
+not `dist`. Follow the isolated App smoke procedure in `AGENTS.md` (including a throwaway
+bundle identity). Start that copy's executable from a shell with the repository Python
+and Swift on `PATH` and `MGT_DEVELOPMENT_CHECKOUT` set to the absolute path of the trusted
+checkout. The initial backend is unchanged. Edit that checkout's worker, then choose
+**Rebuild Selected Worker**. This is a development tool, not a product backend switch.
+
+Building and the private compatibility check leave the selected session usable. If a
+request or tool window is active, finish it and try again. After handoff the module
+refreshes normally; **Return to Last Working Worker** restores the previous executable
+even when the candidate cannot start. Neither action retries an unknown write or
+clears the target restart requirement.
+
+For a repeatable, windowless run: `python3 tests/test_development_worker_restart.py`.
+`worker_restart` reports seconds for four idle replacements (one adapter edit, then
+three unchanged builds with fresh output paths). Build includes the Python driver
+and link; preflight includes the disposable hello and exit. Handoff ends when the old
+worker exits, hello ends at the new worker's validated receipt, and ready measures
+the subsequent synthetic connect and observation. None measures a rendered frame.
