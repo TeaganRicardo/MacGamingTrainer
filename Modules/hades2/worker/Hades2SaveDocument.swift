@@ -99,10 +99,14 @@ enum LuaValue {
 
     typealias Lookup = Hades2SaveDocument.Lookup
 
-    private func index(_ key: String, in entries: [Entry]) throws -> Int? {
+    private func index(_ key: Any, in entries: [Entry]) throws -> Int? {
         var found: Int?
         for (i, entry) in entries.enumerated() {
-            guard case .string(let bytes) = entry.key, bytes.elementsEqual(key.utf8) else { continue }
+            switch (key, entry.key) {
+            case (let name as String, .string(let bytes)) where bytes.elementsEqual(name.utf8): break
+            case (let run as Int, .number(let bits)) where Double(bitPattern: bits) == Double(run): break
+            default: continue
+            }
             guard found == nil else { throw Lookup.ambiguous }
             found = i
         }
@@ -126,25 +130,36 @@ enum LuaValue {
         return try value.number(path.dropFirst())
     }
 
-    fileprivate mutating func setNumber(_ number: Double, path: ArraySlice<String>, createParent: Bool) throws {
-        guard let key = path.first else {
-            guard case .number = self else { throw Lookup.unsupported }
-            self = .number(bits: number.bitPattern)
-            return
-        }
-        guard case .table(let array, var entries) = self else { throw Lookup.unsupported }
+    /// Only the codec supplies paths. Run ordinals are numeric Lua keys, not positions
+    /// or strings. Preserve the serialized key and array/hash split on replacement.
+    fileprivate mutating func setScalar(_ scalar: LuaValue?, path: ArraySlice<Any>, createParent: Bool) throws {
+        guard let key = path.first, case .table(var array, var entries) = self else { throw Lookup.unsupported }
         let i = try index(key, in: entries)
-        var value = i.map { entries[$0].value } ?? .null
-        if createParent, path.count == 2, case .null = value {
-            value = .table(array: 0, entries: [])
-        }
-        if path.count == 1, case .null = value, i == nil || createParent {
-            value = .number(bits: number.bitPattern)
+        if path.count == 1 {
+            if let i {
+                if let scalar {
+                    switch (entries[i].value, scalar) {
+                    case (.number, .number), (.boolean, .boolean), (.string, .string): break
+                    case (.null, .number) where createParent: break
+                    default: throw Lookup.unsupported
+                    }
+                    entries[i].value = scalar
+                } else {
+                    entries.remove(at: i)
+                    if i < array { array -= 1 }
+                }
+            } else if let scalar, let name = key as? String {
+                entries.append((.string(Data(name.utf8)), scalar))
+            }
         } else {
-            try value.setNumber(number, path: path.dropFirst(), createParent: createParent)
+            var child = i.map { entries[$0].value } ?? .null
+            if case .null = child, createParent, path.count == 2 {
+                child = .table(array: 0, entries: [])
+            }
+            try child.setScalar(scalar, path: path.dropFirst(), createParent: createParent)
+            if let i { entries[i].value = child }
+            else { entries.append((.string(Data((key as! String).utf8)), child)) }
         }
-        if let i { entries[i].value = value }
-        else { entries.append((.string(Data(key.utf8)), value)) }
         self = .table(array: array, entries: entries)
     }
 }
@@ -202,7 +217,11 @@ struct Hades2SaveDocument {
     }
 
     mutating func setNumber(_ number: Double, path: [String], createParent: Bool = false) throws {
-        try values[0].setNumber(number, path: path[...], createParent: createParent)
+        try setScalar(.number(bits: number.bitPattern), path: path, createParent: createParent)
+    }
+
+    mutating func setScalar(_ value: LuaValue?, path: [Any], createParent: Bool) throws {
+        try values[0].setScalar(value, path: path[...], createParent: createParent)
     }
 
     func encoded() throws -> Data {

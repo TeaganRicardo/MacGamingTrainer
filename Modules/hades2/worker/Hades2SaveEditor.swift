@@ -78,32 +78,43 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
             let rows = try codec.stagedRows(document, entryIDs: drafts, generation: baseline, language: language)
-            let editable = Set(rows.filter { $0["editable"] as! Bool }.map { $0["id"] as! String })
-            var seen = Set<String>()
-            let continuous = drafts.filter { editable.contains($0) && seen.insert($0).inserted }
+            var editable = Set(rows.filter { $0["editable"] as! Bool }.map { Data(($0["id"] as! String).utf8) })
+            let continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
             var result = try dispatch(command, params: input)
             result["continuousDraftEntryIds"] = continuous
             return result
         }
+        if command == "save_editor_stage", let id = input["entryId"] as? String, Hades2SaveHistory.owns(id) {
+            let rows = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language)
+            guard let row = rows.first else {
+                throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
+            }
+            input["value"] = try Hades2SaveHistory.Edit(row: row, operation: input["operation"] as? String,
+                                                       input: input["value"])
+            input["operation"] = "set"
+        }
         let review = try dispatch(command, params: input)
         let pending = review["actions"] as! [SaveObject]
-        let scalar = try pending.contains { !($0["id"] as! String).hasPrefix("gift:") }
-            ? codec.rows(document, language: language) : []
+        let ids = pending.map { $0["id"] as! String }.filter { !$0.hasPrefix("gift:") }
+        let fields = try codec.stagedRows(document, entryIDs: ids, generation: baseline, language: language)
         var changes = [SaveObject]()
         var gifts = [Hades2SaveGift.Change]()
         var actions = try pending.map { action -> SaveObject in
             let id = action["id"] as! String
-            var row: SaveObject
+            let row: SaveObject
             if id.hasPrefix("gift:") {
                 let gift = try Hades2SaveGift(id, in: document.file)
                 gifts.append(.init(field: gift, amount: action["value"] as! Int))
                 row = gift.row(codec.text, language: language)
             } else {
-                row = scalar.first { $0["id"] as? String == id }!
+                guard let field = fields.first(where: { ($0["id"] as! String).utf8.elementsEqual(id.utf8) }) else {
+                    throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
+                }
+                row = field
             }
-            row["mutationKinds"] = row["operations"]
+            let operations = (row["mutationKinds"] ?? row["operations"]) as! [String]
             var change: SaveObject = ["id": id, "domain": row["domain"]!, "rawId": row["rawId"]!,
-                "operation": action["operation"]!, "before": row["value"]!, "after": action["value"]!]
+                "operation": operations == ["setEnum"] ? "setEnum" : action["operation"]!, "before": row["value"]!, "after": action["value"]!]
             changes.append(change)
             if let present = row["beforePresent"] {
                 change["beforePresent"] = present
@@ -112,11 +123,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["entryId"] = id
             change["entityId"] = row["entityId"] ?? "entry:" + id
             change["entityName"] = row["entityName"] ?? row["name"]
-            for field in ["name", "englishName", "valueType", "mutationKinds", "constraints"] {
-                change[field] = row[field]
-            }
-            change["choices"] = [String]()
-            change["choiceNames"] = [String: String]()
+            change["mutationKinds"] = operations
+            for field in ["name", "englishName", "valueType"] { change[field] = row[field] }
+            change["constraints"] = row["constraints"] ?? SaveObject()
+            change["choices"] = row["choices"] ?? [String]()
+            change["choiceNames"] = row["choiceNames"] ?? [String: String]()
             change["choiceDescriptions"] = SaveObject()
             change["content"] = [String]()
             change["hostName"] = NSNull()
@@ -130,7 +141,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let resource = total.owner.resource
             let title = codec.text?.index(language: language).displayNames[resource] ?? resource
             effect["name"] = (language == "zh-CN" ? "赠礼资源累计 · " : "Gift resource total · ") + title
-            let index = actions.firstIndex { $0["id"] as? String == total.owner.id }!
+            let index = actions.firstIndex { ($0["id"] as! String).utf8.elementsEqual(total.owner.id.utf8) }!
             actions[index]["effects"] = [effect]
         }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,

@@ -7,7 +7,7 @@ package enum TrainerJSONNumericInput {
     /// when submitted again, including integers beyond decimal formatter limits.
     package static func numberText(_ value: Double) -> String {
         if value == 0, value.sign == .minus { return "-0" }
-        if let integer = exactIntegerDecimal(value) { return integer }
+        if let integer = TrainerJSON.exactIntegerDecimal(value) { return integer }
         return String(value)
     }
 
@@ -54,40 +54,9 @@ package enum TrainerJSONNumericInput {
         let mantissa = text.lowercased().split(separator: "e")[0]
         if value == 0, mantissa.utf8.contains(where: { (49...57).contains($0) }) { return nil }
         if let integer = integralDecimal(text) {
-            guard integer == exactIntegerDecimal(value) else { return nil }
+            guard integer == TrainerJSON.exactIntegerDecimal(value) else { return nil }
         }
         return value
-    }
-
-    /// Builds the integer from IEEE bits; decimal formatters can round large
-    /// integers even when asked for zero fractional digits.
-    private static func exactIntegerDecimal(_ value: Double) -> String? {
-        if value == 0 { return "0" }
-        let bits = value.bitPattern
-        let exponentBits = Int((bits >> 52) & 0x7ff)
-        guard exponentBits != 0 else { return nil }
-        var significand = (bits & 0x000f_ffff_ffff_ffff) | (UInt64(1) << 52)
-        let exponent = exponentBits - 1023 - 52
-        if exponent < 0 {
-            let shift = -exponent
-            guard shift <= 52 else { return nil }
-            let divisor = UInt64(1) << shift
-            guard significand % divisor == 0 else { return nil }
-            significand /= divisor
-        }
-        // At most 971 doublings and 309 decimal digits for a finite Double.
-        var digits = String(significand).utf8.reversed().map { $0 - 48 }
-        for _ in 0..<max(0, exponent) {
-            var carry: UInt8 = 0
-            for index in digits.indices {
-                let next = digits[index] * 2 + carry
-                digits[index] = next % 10
-                carry = next / 10
-            }
-            if carry != 0 { digits.append(carry) }
-        }
-        let decimal = String(bytes: digits.reversed().map { $0 + 48 }, encoding: .utf8)!
-        return value.sign == .minus ? "-" + decimal : decimal
     }
 
     /// Validates every numeric token, including nested typed table keys/values.
