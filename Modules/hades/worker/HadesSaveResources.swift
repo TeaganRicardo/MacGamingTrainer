@@ -74,7 +74,7 @@ struct HadesSaveResources: SaveEditorCodec {
 
         // A semantic action and a physical occurrence can address the same
         // slot. Keep both review intents, but write a shared value only once.
-        enum Slot: Hashable { case balance(Data), mirror(Data), aspect([HadesCatalogKey]) }
+        enum Slot: Hashable { case balance(Data), mirror(Data), aspect([HadesCatalogKey]), header(String) }
         private var writes = [Slot: (physical: Bool, value: HadesLuaValue)]()
 
         init(file: HadesSaveDocument) { self.file = file }
@@ -82,6 +82,10 @@ struct HadesSaveResources: SaveEditorCodec {
         mutating func claim(_ key: Slot, physical: Bool, value: HadesLuaValue) throws -> Bool {
             if let previous = writes[key], previous.physical != physical {
                 guard previous.value.sameScalar(as: value) else {
+                    if case .header = key {
+                        throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.headerConflict",
+                                          "A staged header field conflicts with its native projection.")
+                    }
                     throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.overlappingActions",
                                       "Two edits target the same stored value.")
                 }
@@ -163,6 +167,12 @@ struct HadesSaveResources: SaveEditorCodec {
         if entryIDs.contains(where: HadesSaveAspects.owns) {
             result += try HadesSaveAspects(file: document, catalog: catalog).rows(language, ids: Set(entryIDs))
         }
+        for id in entryIDs where HadesLuaBrowser.scalarHeader(id) {
+            var row = try browser.detail(id, full: false)
+            // Compare typed input before encoding, not the normalized on-disk integer.
+            row["reviewUsesInput"] = true
+            result.append(row)
+        }
         for id in entryIDs where id.hasPrefix("p:") {
             var row = try browser.detail(id, full: false)
             row["value"] = row.removeValue(forKey: "typedValue")
@@ -184,6 +194,9 @@ struct HadesSaveResources: SaveEditorCodec {
         }
         if entryID.hasPrefix("mirror:") {
             return try HadesSaveMirror.edit(&draft, id: entryID, value: value)
+        }
+        if entryID.hasPrefix("h:") {
+            return try draft.setHeader(entryID, value: .typedScalar(value), projected: false)
         }
         if entryID.hasPrefix("p:") {
             // Core admitted this exact ID against its own generation in stagedRows.
@@ -231,7 +244,7 @@ struct HadesSaveResources: SaveEditorCodec {
             result["actions"] = actions.map { action in
                 let id = action["id"] as! String
                 let fields: SaveObject
-                if HadesSaveAspects.owns(id) || id.hasPrefix("p:") { return row(action) }
+                if HadesSaveAspects.owns(id) || id.hasPrefix("p:") || id.hasPrefix("h:") { return row(action) }
                 if id.hasPrefix("mirror:") { fields = HadesSaveMirror.metadata(language) }
                 else { fields = metadata(action["name"] as! String, language) }
                 return row(action).merging(fields) { original, _ in original }

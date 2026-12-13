@@ -138,8 +138,7 @@ extension HadesLuaBrowser {
 extension HadesLuaBrowser {
     /// Lua loads repeated keys in order. The SGB1 header follows only the
     /// effective last occurrence at every level, not every matching name.
-    func projectHeader(_ id: String, keys: [HadesLuaValue], replacement: HadesLuaValue,
-                       into header: inout HadesSaveDocument.Header) -> SaveObject? {
+    func projectedHeader(_ id: String, keys: [HadesLuaValue], replacement: HadesLuaValue) -> (String, UInt32)? {
         guard (2...3).contains(keys.count), keys[0].display == "GameState" else { return nil }
         func effective() -> Bool {
             var owner = document.values[0], path = prefix + "0"
@@ -151,31 +150,21 @@ extension HadesLuaBrowser {
             }
             return path == id
         }
-        let field: String, before: UInt32, after: UInt32
         switch replacement {
         case .boolean(let enabled):
             guard keys.count == 3, keys[1].display == "Flags", keys[2].display == "HardMode", effective() else { return nil }
-            field = "hard_mode"
-            before = UInt32(header.hardMode)
-            after = enabled ? 1 : 0
-            header.hardMode = UInt8(after)
+            return ("h:hard_mode", enabled ? 1 : 0)
         case .number(let bits):
             guard keys.count == 2, let number = UInt32(exactly: Double(bitPattern: bits)), number <= Int32.max else { return nil }
-            let slot: WritableKeyPath<HadesSaveDocument.Header, UInt32>
+            let field: String
             switch keys[1].display {
-            case "CompletedRunsCache": (field, slot) = ("completed_runs", \.completedRuns)
-            case "AccumulatedMetaPointsCache": (field, slot) = ("accumulated_meta_points", \.accumulatedMetaPoints)
-            case "SpentShrinePointsCache": (field, slot) = ("active_shrine_points", \.activeShrinePoints)
+            case "CompletedRunsCache": field = "h:completed_runs"
+            case "AccumulatedMetaPointsCache": field = "h:accumulated_meta_points"
+            case "SpentShrinePointsCache": field = "h:active_shrine_points"
             default: return nil
             }
-            guard effective() else { return nil }
-            before = header[keyPath: slot]
-            after = number
-            header[keyPath: slot] = number
+            return effective() ? (field, number) : nil
         default: return nil
         }
-        guard before != after else { return nil }
-        return ["id": "h:" + field, "name": Self.labels[field]![language == "zh-CN" ? 0 : 1],
-                "before": String(before), "after": String(after)]
     }
 }
