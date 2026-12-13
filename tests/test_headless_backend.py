@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from shlex import quote
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from Tools.run_backend import difference  # noqa: E402
+from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
 def run(root, *args, code=0):
@@ -86,6 +88,53 @@ def journeys(root, *options):
     assert result["steps"][3]["sameReceipt"]
 
 
+def receipt_contract(root):
+    """Run the same receipt bodies used by the Swift BackendClient callback test."""
+    vectors = json.loads((ROOT / "tests/fixtures/backend_receipts.json").read_text())
+    worker = root / "receipts"
+    script = root / "receipts.py"
+    worker.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} -I -B {quote(str(script))} "$@"\n')
+    worker.chmod(0o700)
+    script.write_text(f"version = {HOST_PROTOCOL_VERSION}\n" + """
+import json, sys
+with open(sys.argv[1]) as handle:
+    module = json.load(handle)
+identity = dict(type="result", gameID=module["id"], protocolVersion=version,
+                moduleProtocolVersion=module["protocolVersion"])
+for line in sys.stdin:
+    request = json.loads(line)
+    receipt = request.get("params", {}).get("receipt", {"ok": True, "result": {}})
+    if request["command"] == "hello":
+        receipt["result"] = {"game": {"id": module["id"], "protocolVersion": module["protocolVersion"]},
+                             "hostProtocolVersion": version}
+    print(json.dumps({**identity, "id": request["id"], **receipt}), flush=True)
+""")
+
+    def check(receipt, code):
+        report = sequence(
+            root,
+            {"id": "probe", "command": "status", "params": {"receipt": receipt}},
+            {"id": "next", "command": "connect"},
+            options=("--implementation", "swift", "--worker", str(worker)),
+            code=code,
+        )
+        commands = [step["request"]["command"] for step in report["steps"]]
+        # The first two are hello and the initial status. A protocol failure
+        # must not dispatch another command or even the final status probe.
+        tail = {0: ["connect", "status"], 1: ["status"], 2: []}[code]
+        assert commands == ["hello", "status", "status", *tail], report
+        return report
+
+    check(vectors["success"], 0)
+    check(vectors["refusal"], 1)
+    for name, receipt in vectors["invalid"].items():
+        report = check(receipt, 2)
+        assert "invalid or mismatched worker receipt" in report["failure"], name
+        assert report["steps"][-1]["reply"]["id"] == "probe"
+    unknown = {"code": "outcome_unknown", "presentation": "Unknown outcome"}
+    assert "unknown outcome" in check({"ok": False, "error": unknown}, 2)["failure"]
+
+
 def main():
     assert difference({"a": False, "b": None}, {"a": 0, "c": None}) == {
         "a": {"before": False, "after": 0},
@@ -95,6 +144,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mgt-runner-test-") as directory:
         root = Path(directory).resolve()
         journeys(root)
+        receipt_contract(root)
         if len(sys.argv) > 1:
             journeys(root, "--implementation", "swift", "--worker", str(Path(sys.argv[1]).resolve()))
 
