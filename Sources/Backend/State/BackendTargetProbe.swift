@@ -120,11 +120,16 @@ struct BackendTargetProbe {
 
     /// Presence only: an observed PID need not have a verifiable start time.
     /// Never hand out the executable or a binding from this query.
-    func observedLifetime() throws -> ProcessLifetime? {
-        let found = try select { pid, start, _ in start ?? ProcessLifetime(pid: pid, identity: nil) }
-        guard let found, found.identity != nil else { return found }
+    func observedApplication() throws -> (lifetime: ProcessLifetime, bundle: URL?)? {
+        let selected = try select { pid, start, executable in
+            (start ?? ProcessLifetime(pid: pid, identity: nil), executable.bundle)
+        }
+        guard let (owner, bundle) = selected else { return nil }
         // A PID recycled during discovery cannot authorize reuse of an earlier snapshot.
-        return identify(found.pid)?.same(found) == true ? found : ProcessLifetime(pid: found.pid, identity: nil)
+        if owner.identity != nil, identify(owner.pid)?.same(owner) != true {
+            return (ProcessLifetime(pid: owner.pid, identity: nil), nil)
+        }
+        return (owner, bundle)
     }
 
     /// The module checks its build evidence using the selected path. Recheck
