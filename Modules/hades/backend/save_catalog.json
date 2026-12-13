@@ -50,6 +50,14 @@
       "RerollPanelMetaUpgrade"
     ]
   ],
+  "weaponOrder": [
+    "SwordWeapon",
+    "SpearWeapon",
+    "GunWeapon",
+    "BowWeapon",
+    "ShieldWeapon",
+    "FistWeapon"
+  ],
   "weapons": {
     "SwordWeapon": [
       {

@@ -16,7 +16,7 @@ final class HadesWorker: WorkerAdapter {
     init(dataDirectory: URL) throws {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         catalog = try HadesCatalog(directory: module.appendingPathComponent("backend"))
-        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog.resources),
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
                                provider: HadesSaveProvider())
         profiles = HadesPreferences.profiles(in: dataDirectory.appendingPathComponent("profiles"))
         preferencesPath = dataDirectory.appendingPathComponent("preferences.json")
