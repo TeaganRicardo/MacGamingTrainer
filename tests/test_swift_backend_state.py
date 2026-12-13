@@ -85,23 +85,25 @@ let probe = try BackendTargetProbe(targetApplication: manifest,
 try require(try probe.isRunning())
 let target = try probe.locate { try require($0.executable.url.lastPathComponent == "Sample") }!
 try require(target.lifetime.pid == 12)
-try require(try probe.observedLifetime() == target.lifetime)
+let selectedApp = try probe.observedApplication()
+try require(selectedApp?.lifetime == target.lifetime && selectedApp?.bundle == target.executable.bundle)
 let unverified = try BackendTargetProbe(targetApplication: manifest,
     candidates: { [.init(pid: 12, command: "Sample")] }, path: { probes[$0] }, identify: { _ in nil })
-try require(try unverified.observedLifetime() == ProcessLifetime(pid: 12, identity: nil))
+try require(try unverified.observedApplication()?.lifetime == ProcessLifetime(pid: 12, identity: nil))
 do { _ = try unverified.locate { _ in fatalError("verified unknown owner") }; fatalError("accepted unknown owner") }
 catch BackendTargetError.identityUnavailable {}
 let recycled = try BackendTargetProbe(targetApplication: manifest,
     candidates: { [.init(pid: 12, command: "Sample")] }, path: { start = "reused"; return probes[$0] },
     identify: { ProcessLifetime(pid: $0, identity: start) })
-try require(try recycled.observedLifetime() == ProcessLifetime(pid: 12, identity: nil))
+let changedApp = try recycled.observedApplication()
+try require(changedApp?.lifetime == ProcessLifetime(pid: 12, identity: nil) && changedApp?.bundle == nil)
 probes[14] = app
 do { _ = try probe.locate { _ in }; fatalError("accepted two targets") } catch BackendTargetError.ambiguous {}
-do { _ = try probe.observedLifetime(); fatalError("observed ambiguous owner") } catch BackendTargetError.ambiguous {}
+do { _ = try probe.observedApplication()?.lifetime; fatalError("observed ambiguous owner") } catch BackendTargetError.ambiguous {}
 probes[14] = nil
 do { _ = try probe.locate { _ in probes[12] = nil }; fatalError("accepted unreadable executable") }
 catch BackendTargetError.replaced {}
-try require(try probe.observedLifetime() == nil)
+try require(try probe.observedApplication()?.lifetime == nil)
 probes[12] = app
 do { _ = try probe.locate { _ in start = "other" }; fatalError("PID reused while verifying") }
 catch BackendTargetError.replaced {}

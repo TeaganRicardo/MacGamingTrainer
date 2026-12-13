@@ -14,6 +14,6 @@ extension Hades2Worker {
         let saves = try WorkerSave(dataDirectory: dataDirectory, codec: codec,
                                    provider: installation.provider)
         self.init(reader: nil, presence: presence, saves: (saves, codec),
-                  profiles: try Hades2Profiles(directory: dataDirectory, manifest: manifest, recovery: presence.recovery()))
+                  profiles: try Hades2Profiles(directory: dataDirectory, home: home, manifest: manifest, recovery: presence.recovery()))
     }
 }

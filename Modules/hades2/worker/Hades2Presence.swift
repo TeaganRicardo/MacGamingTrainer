@@ -53,9 +53,9 @@ struct Hades2Presence {
         catch { return ["outcome": "unavailable", "presentation": "hades2.error.recoveryFailed"] }
     }
 
-    private func observedLifetime() throws -> ProcessLifetime? {
+    func observedApplication() throws -> (lifetime: ProcessLifetime, bundle: URL?)? {
         let name = WorkerConfiguration.displayName
-        do { return try probe.observedLifetime() }
+        do { return try probe.observedApplication() }
         catch BackendTargetError.ambiguous {
             throw WorkerFailure("invalid_request", "hades2.error.multipleProcesses",
                                 diagnostic: "检测到多个 \(name) 进程，请保留一个。", arguments: [name])
@@ -68,8 +68,13 @@ struct Hades2Presence {
         }
     }
 
+    func requiresImage(_ owner: ProcessLifetime?) -> Bool {
+        guard let refusedImage, let owner else { return false }
+        return owner.pid == refusedImage.pid && !owner.replaces(refusedImage)
+    }
+
     func observe(_ latest: Snapshot?) throws -> WorkerReply {
-        let owner = try observedLifetime()
+        let owner = try observedApplication()?.lifetime
         let pid = owner?.pid
         let current = latest.flatMap { owner?.same($0.owner) == true ? $0 : nil }
         var state: [String: Any] = current?.projected() ?? [
@@ -85,9 +90,7 @@ struct Hades2Presence {
         } else {
             state["recovery"] = NSNull()
         }
-        if let refusedImage, let owner {
-            state["runtimeImageRequired"] = owner.pid == refusedImage.pid && !owner.replaces(refusedImage)
-        } else { state["runtimeImageRequired"] = false }
+        state["runtimeImageRequired"] = requiresImage(owner)
         let target: [String: Any] = pid.map { ["kind": "process", "pid": $0] } ?? ["kind": "observation"]
         return WorkerReply(state, target: target)
     }

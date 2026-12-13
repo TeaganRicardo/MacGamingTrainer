@@ -44,8 +44,10 @@ final class Hades2Worker: WorkerAdapter {
 
     private func configuration(_ action: SelectedWorkerCommand, _ params: Object) throws -> WorkerReply {
         guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
-        do { return try profiles.run(action, params) }
-        catch {
+        do {
+            if action == .scan { return try profiles.refresh(presence) }
+            return try profiles.run(action, params)
+        } catch {
             previous = nil
             profileError = profiles.observation()
             throw error
@@ -63,7 +65,7 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         }
         switch action {
-        case .reloadPreferences, .resetDesired:
+        case .scan, .reloadPreferences, .resetDesired:
             return try publish(configuration(action, params), full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
             return try publish(configuration(action, params), full: false)

@@ -57,6 +57,25 @@ private final class RecordedReads: Hades2ResidentSource {
 extension Hades2Worker {
     convenience init(dataDirectory: URL) throws {
         let root = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+        let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        let scans = root.appendingPathComponent("scans.json")
+        if FileManager.default.fileExists(atPath: scans.path) {
+            var frames = try JSONDecoder().decode([[String: String]?].self, from: Data(contentsOf: scans)).makeIterator()
+            var selected = [String: String]()
+            let probe = try BackendTargetProbe(targetApplication: manifest["targetApplication"] as! Object,
+                candidates: {
+                    guard let rows = frames.next()! else {
+                        throw NSError(domain: NSPOSIXErrorDomain, code: 5,
+                                      userInfo: [NSLocalizedDescriptionKey: "[Errno 5] fixture"])
+                    }
+                    selected = rows
+                    return rows.keys.map { .init(pid: Int32($0)!, command: "Hades II") }
+                }, path: { selected[String($0)]! + "/Contents/MacOS/Hades II" }, identify: { _ in nil })
+            let presence = Hades2Presence(directory: dataDirectory, probe: probe)
+            self.init(reader: nil, presence: presence,
+                      profiles: try Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()))
+            return
+        }
         let transcript = root.appendingPathComponent("transcript.json")
         let owned = FileManager.default.fileExists(atPath: root.appendingPathComponent("child").path)
         let recorded = !owned && FileManager.default.fileExists(atPath: transcript.path) ? try RecordedReads(transcript) : nil
@@ -77,9 +96,8 @@ extension Hades2Worker {
         } else if let recorded {
             source = recorded
         } else {
-            let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
             self.init(reader: nil, presence: presence,
-                      profiles: try Hades2Profiles(directory: dataDirectory, manifest: manifest, recovery: presence.recovery()))
+                      profiles: try Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()))
             return
         }
         let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
