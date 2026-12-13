@@ -88,7 +88,6 @@ _ATTEMPT_ERRORS = {
     "shop_restock_unavailable": "shopRestockUnavailable",
     "outfit_unavailable": "outfitUnavailable",
     "head_unavailable": "headUnavailable",
-    "outcome_unknown": "unknownOutcome",
 }
 
 
@@ -667,8 +666,6 @@ class DeadCellsLiveSession:
     def _attempt(self, operation, value, payload, target=0):
         reply = self._request(operation, value, payload, target, include_result=True)
         outcome, detail = reply.pop("result")
-        if outcome == "outcome_unknown":
-            self._unknown_outcome()
         if outcome in ("stale_scene", "stale_item", "outfit_unavailable", "head_unavailable"):
             raise LiveTargetChanged(reply, outcome, _ATTEMPT_ERRORS[outcome])
         if outcome != "ok":
@@ -700,32 +697,13 @@ class DeadCellsLiveSession:
             try:
                 numbers = response.read_text(encoding="ascii").split()
                 if len(numbers) == 2 + len(FIELDS) + 14 + len(EQUIPMENT_SLOTS) and int(numbers[0]) == self.sequence:
-                    observation, outcome, detail = _observation(numbers)
-                    run_changed = operation != 0 and issued_run != observation["runId"]
-                    if include_result:
-                        if outcome == "outcome_unknown":
-                            self._unknown_outcome()
-                        # The native handler lowers an old-run action to a
-                        # status request; only this mismatch permits "-" here.
-                        if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
-                            raise ValueError("Unrecognized action receipt")
-                    if not operation or run_changed:
-                        observation["blueprintDiscovery"] = {"choiceIDs": _identifiers(detail)}
-                    elif (
-                        self.observed
-                        and self.observed["permanentRunes"]["profileGeneration"]
-                        == observation["permanentRunes"]["profileGeneration"]
-                        and "blueprintDiscovery" in self.observed
-                    ):
-                        observation["blueprintDiscovery"] = self.observed["blueprintDiscovery"]
-                    self.run_id = observation["runId"]
-                    self.observed = observation
-                    reply = {"phase": "ready", "pid": self.process.pid, **observation}
-                    if run_changed:
-                        raise LiveTargetChanged(reply, "stale_run", "staleRun")
-                    if include_result:
-                        reply["result"] = (outcome, detail)
-                    return reply
+                    return self._accept_receipt(
+                        numbers,
+                        pid=self.process.pid,
+                        operation=operation,
+                        issued_run=issued_run,
+                        include_result=include_result,
+                    )
             except (FileNotFoundError, UnicodeError, ValueError, KeyError):
                 pass
             except OSError:
@@ -744,6 +722,39 @@ class DeadCellsLiveSession:
             # A read miss provides no evidence of a new run or disabled effects.
             return {"phase": "stale", "pid": self.process.pid, "runId": self.run_id, "rows": []}
         return self._waiting()
+
+    def _accept_receipt(
+        self, numbers: list[str], *, pid: int, operation: int, issued_run: int | None, include_result: bool
+    ) -> dict[str, Any]:
+        """Validate a sequence-matched reply before replacing the confirmed observation."""
+        observation, outcome, detail = _observation(numbers)
+        run_changed = operation != 0 and issued_run != observation["runId"]
+        # A matching readback is not an acknowledgement. Scalar changes and
+        # Disable have no result payload, but still own a mutation receipt.
+        if operation and outcome == "outcome_unknown":
+            self._unknown_outcome()
+        if include_result:
+            # The native handler lowers an old-run action to a
+            # status request; only this mismatch permits "-" here.
+            if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
+                raise ValueError("Unrecognized action receipt")
+        if not operation or run_changed:
+            observation["blueprintDiscovery"] = {"choiceIDs": _identifiers(detail)}
+        elif (
+            self.observed
+            and self.observed["permanentRunes"]["profileGeneration"]
+            == observation["permanentRunes"]["profileGeneration"]
+            and "blueprintDiscovery" in self.observed
+        ):
+            observation["blueprintDiscovery"] = self.observed["blueprintDiscovery"]
+        self.run_id = observation["runId"]
+        self.observed = observation
+        reply = {"phase": "ready", "pid": pid, **observation}
+        if run_changed:
+            raise LiveTargetChanged(reply, "stale_run", "staleRun")
+        if include_result:
+            reply["result"] = (outcome, detail)
+        return reply
 
     def _unknown_outcome(self):
         # The last confirmed observation remains useful for read-only status.

@@ -45,6 +45,7 @@ class GameFixture:
         self.preferences = {}
         self.confirm_preferences = True
         self.drop_preferences_receipt = False
+        self.unknown_operation = None
         self.packed_multipliers = None
         self.malaise = "-"
         self.immune_malaise = False
@@ -377,6 +378,8 @@ class GameFixture:
                     str(not self.collector_purchased and self.collector_unlocked_prerequisite).lower(),
                 ))
                 wardrobe = f"{self.appearance_generation},{self.current_outfit},{self.current_head}"
+                if operation == self.unknown_operation:
+                    outcome = "outcome_unknown"
                 receipt = " ".join([
                     str(sequence), str(self.run_id), *observations, spawned, spawned_level, outcome, detail,
                     self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
@@ -830,6 +833,43 @@ class DeadCellsLiveTests(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 test.change("money", 123)
             assert (root / "request").read_bytes() == previous
+
+    def test_explicit_unknown_beats_matching_readback_and_locks_the_process(self):
+        for command, params, operation in (
+            ("live_set", {"field": "money", "value": 73}, EDITABLE["money"][0]),
+            ("live_disable", {"resetDesired": True}, DISABLE_EFFECTS),
+        ):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {}, home=root)
+                adapter = DeadCellsAdapter(context)
+                adapter.desired["gameSpeed"] = 2.0
+                router = JsonlRequestRouter(adapter, save_data_root=root, target_running_probe=lambda: False)
+                session = adapter.live
+                session.directory = root
+                session.process = game = GameFixture(root)
+                game.apply_money = True
+                game.unknown_operation = operation
+                session.state()
+                previous = session.observed
+                request = {"id": "change", "command": command, "params": params}
+                with patch("logging.exception"):
+                    refused = router.handle(request)
+                self.assertFalse(refused["ok"])
+                self.assertEqual(refused["error"]["code"], "outcome_unknown")
+                self.assertTrue(session.uncertain)
+                self.assertIs(session.observed, previous)
+                self.assertEqual(adapter.desired["gameSpeed"], 2.0)
+                self.assertEqual(router.handle(request), refused)
+                if command == "live_set":
+                    self.assertEqual(game.money, 73)  # Matching bytes cannot authorize acceptance.
+                game.run_id += 1
+                status = router.handle({"id": "read", "command": "live_state", "params": {"readOnly": True}})
+                self.assertEqual(status["result"]["live"]["runId"], game.run_id)
+                with patch("logging.exception"):
+                    blocked = router.handle({**request, "id": "new"})
+                self.assertEqual(blocked["error"]["code"], "outcome_unknown")
+                self.assertEqual([op for op, _ in game.operations], [0, operation, 0])
 
     def test_read_only_status_still_reads_while_unknown_mutation_stays_blocked(self):
         with tempfile.TemporaryDirectory() as directory:
