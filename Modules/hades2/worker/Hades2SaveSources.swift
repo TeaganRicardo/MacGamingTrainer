@@ -16,7 +16,8 @@ struct Hades2SaveSources {
 
     private var quests = Definitions()
     private var resources = Definitions()
-    private var verifiedOwners: [String: String]?
+    private var rewardOwners: Result<[String: String], SaveFailure> = .failure(
+        Hades2SaveSources.invalid("Save Editor quest reward mutation owners have no verified supported-build source hashes."))
 
     private struct Manifest: Decodable {
         struct Owner: Decodable { let files: [String: String] }
@@ -61,12 +62,11 @@ struct Hades2SaveSources {
     static func hasStoryDeclaration(_ reference: URL?) -> Bool { declaration(reference) != nil }
 
     init(game: URL, reference: URL) throws {
-        guard let manifest = Self.declaration(reference), let reset = manifest.owners["storyReset"]?.files,
-              let declared = manifest.owners["questRewardOwners"]?.files,
-              Set(["ResourceData.lua", "ResourceLogic.lua", "QuestLogLogic.lua"]).isSubset(of: declared.keys) else {
+        guard let manifest = Self.declaration(reference), let reset = manifest.owners["storyReset"]?.files else {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
                               "Missing or invalid Hades II supported source declaration.")
         }
+        let declared = manifest.owners["questRewardOwners"]?.files
         let pairs = [("Contents/Resources/Content", "Game/Text"), ("Contents/Resources", "Game/Text"),
                      ("Content", "Game/Text"), ("sources", "Text")]
         let fs = FileManager.default
@@ -86,7 +86,7 @@ struct Hades2SaveSources {
         for name in filenames.sorted()
             where name.hasSuffix(".lua") && !name.hasPrefix("._") {
             guard let data = fs.contents(atPath: root.appendingPathComponent(name).path) else { continue }
-            if reset[name] != nil || declared[name] != nil { digests[name] = saveHash(data) }
+            if reset[name] != nil || declared?[name] != nil { digests[name] = saveHash(data) }
             guard let raw = String(data: data, encoding: .utf8),
                   raw.contains("QuestData") || raw.contains("ResourceData") else { continue }
             scan(raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw)
@@ -96,15 +96,18 @@ struct Hades2SaveSources {
         }
         // StoryReset admits authored quest search. Only a complete match of
         // the separate mutation owners can authorize a grant from this capture.
-        if declared.allSatisfy({ digests[$0.key] == $0.value }) {
-            verifiedOwners = declared
+        guard let declared else { return }
+        if !Set(["ResourceData.lua", "ResourceLogic.lua", "QuestLogLogic.lua"]).isSubset(of: declared.keys) {
+            rewardOwners = .failure(Self.invalid("Save Editor quest reward mutation owners have incomplete supported-build source hashes."))
+        } else if !declared.allSatisfy({ digests[$0.key] == $0.value }) {
+            rewardOwners = .failure(Self.invalid("Save Editor quest reward mutation owners do not match their verified source capture."))
+        } else {
+            rewardOwners = .success(declared)
         }
     }
 
     func reward(for id: String) throws -> Reward {
-        guard let owners = verifiedOwners else {
-            throw Self.invalid("Save Editor quest reward mutation owners do not match their verified source capture.")
-        }
+        let owners = try rewardOwners.get()
         guard Hades2SaveCodec.questIDs.contains(id) else { throw Self.invalid("Unknown quest: " + id) }
         let rule = try quests.fields(id)
         guard let resource = rule["RewardResourceName"].map(Self.scalar),
