@@ -16,7 +16,7 @@ struct Hades2SaveSources {
 
     private var quests = Definitions()
     private var resources = Definitions()
-    private let owners: [String: String]
+    private var verifiedOwners: [String: String]?
 
     private struct Manifest: Decodable {
         struct Owner: Decodable { let files: [String: String] }
@@ -67,7 +67,6 @@ struct Hades2SaveSources {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
                               "Missing or invalid Hades II supported source declaration.")
         }
-        owners = declared
         let pairs = [("Contents/Resources/Content", "Game/Text"), ("Contents/Resources", "Game/Text"),
                      ("Content", "Game/Text"), ("sources", "Text")]
         let fs = FileManager.default
@@ -95,12 +94,17 @@ struct Hades2SaveSources {
         guard reset.allSatisfy({ digests[$0.key] == $0.value }) else {
             throw Self.invalid("Unverified StoryResetData.lua.")
         }
-        guard declared.allSatisfy({ digests[$0.key] == $0.value }) else {
-            throw Self.invalid("Save Editor quest reward mutation owners do not match their verified source capture.")
+        // StoryReset admits authored quest search. Only a complete match of
+        // the separate mutation owners can authorize a grant from this capture.
+        if declared.allSatisfy({ digests[$0.key] == $0.value }) {
+            verifiedOwners = declared
         }
     }
 
     func reward(for id: String) throws -> Reward {
+        guard let owners = verifiedOwners else {
+            throw Self.invalid("Save Editor quest reward mutation owners do not match their verified source capture.")
+        }
         guard Hades2SaveCodec.questIDs.contains(id) else { throw Self.invalid("Unknown quest: " + id) }
         let rule = try quests.fields(id)
         guard let resource = rule["RewardResourceName"].map(Self.scalar),

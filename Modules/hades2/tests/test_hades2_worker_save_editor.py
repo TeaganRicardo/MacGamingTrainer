@@ -297,9 +297,33 @@ try original.write(to: source, atomically: true, encoding: .utf8)
 let owner = content.appendingPathComponent("Scripts/ResourceLogic.lua")
 let bytes = try Data(contentsOf: owner)
 try Data("-- changed".utf8).write(to: owner)
+let questSave = root.appendingPathComponent("saves/Profile10.sav")
+let beforeDenial = try Data(contentsOf: questSave)
 request("reward-owner", "save_editor_apply", quests, failure: true)
+request("reward-owner-review", "save_editor_review", quests, failure: true)
+request("reward-owner-stage", "save_editor_stage", quests,
+    ["entryId": "questClaim:QuestUnlockMoros", "operation": "set", "value": true], failure: true)
 request("reward-denied", "save_editor_query", quests, page)
+let authored: Object = ["domain": "entities", "scope": "story", "search": "BaseGrant"]
+for language in ["en", "zh-CN"] {
+    var query = authored
+    query["language"] = language
+    request("authored-" + language, "save_editor_query", quests, query)
+}
 try bytes.write(to: owner)
+let reset = content.appendingPathComponent("Scripts/StoryResetData.lua")
+let resetBytes = try Data(contentsOf: reset)
+try Data("-- changed reset".utf8).write(to: reset)
+request("authored-unverified", "save_editor_query", quests, authored)
+request("reset-denied", "save_editor_review", quests, failure: true)
+try resetBytes.write(to: reset)
+let declaration = root.appendingPathComponent("hades2.installed_source_hashes.json")
+let declarationBytes = try Data(contentsOf: declaration)
+try Data("{}".utf8).write(to: declaration)
+request("authored-undeclared", "save_editor_query", quests, authored)
+try declarationBytes.write(to: declaration)
+let afterDenial = try Data(contentsOf: questSave)
+precondition(beforeDenial == afterDenial)
 try (decorated + "\nOverwriteTableKeys(QuestData, { Other = { QuestHelpDora = {} } })\n-- source comment").write(to: source, atomically: true, encoding: .utf8)
 try Data("Id=\"Other\" DisplayName=\"Updated\"".utf8).write(to: content.appendingPathComponent("Game/Text/en/Other.sjson"))
 request("reward-retry", "save_editor_review", quests, ["language": "en"])
@@ -635,8 +659,20 @@ def check_rewards(root, answers, workspace):
     for action in ("-stale", "-apply"):
         assert answers["quoted" + action]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
         assert answers["inline" + action]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
-    assert answers["reward-owner"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
+    for key in ("reward-owner", "reward-owner-review", "reward-owner-stage", "reset-denied"):
+        assert answers[key]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
     assert not claim("reward-denied")["editable"]
+    # The token occurs only in QuestData.lua. Both localized pages must still
+    # find the authored quests while their separate grant actions are blocked.
+    with patch.dict(workspace._investigation.reward_owner_hashes, {"ResourceLogic.lua": hashlib.sha256(b"-- changed").hexdigest()}):
+        for language in ("en", "zh-CN"):
+            expected = workspace.query(domain="entities", scope="story", search="BaseGrant", language=language)
+            actual = answers["authored-" + language]
+            assert actual["total"] == expected["total"] == 2
+            assert actual["entities"] == expected["entities"]
+            assert actual["nativeEvidenceUnavailable"] is expected["nativeEvidenceUnavailable"] is False
+    for key, warning in (("authored-unverified", False), ("authored-undeclared", True)):
+        assert answers[key]["entities"] == [] and answers[key]["nativeEvidenceUnavailable"] is warning
     batch = workspace.stage("questClaim:QuestUnlockMoros", "set", True, language="zh-CN")
     assert answers["reward-batch"] == dict(batch, baselineGeneration=baseline)
     status = workspace.stage("quest:QuestCatchFish", "setEnum", "Unlocked", language="en")
