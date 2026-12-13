@@ -57,21 +57,28 @@ def reward_journey(game, step, *, post_effect):
     assert game.value("pickup()") == "GemDrop:nil:true"
     step(SPAWN, "house-loot", dict(hub, reward="HermesUpgrade"))
     assert game.value("exitCounts()") == "3:2:1"
+    # No poll: the same Hero owns a roomless pickup across both hubs.
+    for name, scene in (("RoomPreRun", "courtyard"), ("DeathArea", "house")):
+        game.native('CurrentDeathAreaRoom = { Name = "' + name + '" }')
+        moved = step(SPAWN, "to-" + scene, hub)
+        assert moved["target"] == house["target"] and moved["scene"] == scene and "world" not in moved
+        assert game.value("pickup()") == "GemDrop:nil:true"
+    assert game.value("exitCounts()") == "5:4:1"
     game.native('CurrentDeathAreaRoom = { Name = "RoomPreRun" }')
     court = step("status", "courtyard")
     assert court["scene"] == "courtyard" and "world" not in court
     step(SPAWN, "court-loot", dict(hub, reward="ZeusUpgrade", roomId=None))
-    assert game.value("exitCounts()") == "4:2:2"
+    assert game.value("exitCounts()") == "6:4:2"
     step("connect", "reconnect", detach=True)
     step(SPAWN, "court-loot", dict(hub, reward="ZeusUpgrade", roomId=None), swift_send=False)
-    assert game.value("exitCounts()") == "4:2:2"
+    assert game.value("exitCounts()") == "6:4:2"
     # The inverse race: a hub request must not inherit a newly active room.
     game.native("CurrentDeathAreaRoom = nil")
     step(SPAWN, "returned", hub, race=True, error="hades.error.staleRoom")
-    assert game.effects == ["4:2:2"] * 2
+    assert game.effects == ["6:4:2"] * 2
     resumed = step("connect", "run-again", detach=True)
     assert resumed["scene"] == "run" and resumed["target"] == house["target"]
-    assert game.value("exitCounts()") == "4:2:2"
+    assert game.value("exitCounts()") == "6:4:2"
 
 
 def reward_faults(steps):
@@ -81,8 +88,8 @@ def reward_faults(steps):
             path = deepcopy(steps[:index + 1])
             state = path[-1]["raw"]["result"]
             if fault == "otherScope":
-                next_scene = "courtyard" if action == "house-gem" else "house"
-                observed = next(row for row in steps if row["request"]["id"] == next_scene)
+                destination = "house" if action == "run-gem" else "open"
+                observed = next(row for row in steps if row["request"]["id"] == destination)
                 path[-1]["raw"]["result"] = deepcopy(observed["raw"]["result"])
                 assert path[-1]["raw"]["result"]["heroId"] == state["heroId"]
             elif fault == "wrongHero":

@@ -44,8 +44,9 @@ extension HadesColdConnect {
             // must not use the old room token, eligibility or multiplier.
             func ownsReward(_ state: Observation) -> Bool {
                 if !roomless { return ownedWorld(state) != nil }
-                return state.scene == prior.scene && ["house", "courtyard"].contains(state.scene)
-                    && state.fields["world"] == nil
+                // perform verifies the same Hero and lifetime. Walking between
+                // the House and Courtyard does not change this ownership.
+                return ["house", "courtyard"].contains(state.scene) && state.fields["world"] == nil
             }
             // The resident returns status, not an ID for the spawned pickup.
             guard ownsReward(prior) else { throw stale }
