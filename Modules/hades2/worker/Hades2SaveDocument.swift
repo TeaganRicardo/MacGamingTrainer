@@ -238,8 +238,13 @@ struct Hades2SaveDocument {
         var current: LuaValue? = values[0]
         for step in path {
             do { current = try current?.child(step) }
-            catch Lookup.ambiguous { throw Hades2SaveSources.invalid("Save Editor ambiguous Lua table key: '\(step)'") }
-            catch Lookup.unsupported { throw Hades2SaveSources.invalid("Save Editor Lua path crosses a non-table value.") }
+            catch Lookup.ambiguous {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                  "Save Editor ambiguous Lua table key: '\(step)'")
+            } catch Lookup.unsupported {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                  "Save Editor Lua path crosses a non-table value.")
+            }
         }
         return current
     }
