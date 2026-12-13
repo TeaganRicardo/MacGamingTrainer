@@ -359,7 +359,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     # Explicit nulls cleared to zero, missing fields stayed absent. Clearing again is a no-op.
     send("workshop_catalog", source=str(cleared))
     send("export_workshop", source=str(cleared), changes=clear_rules, destination=str(target))
-    rejected, exported, *catalogs, repeated, no_op = launch(root, requests, "deadcells_swift_wide")
+    nested = root / "nested.pak"
+    nested_data = stamped_pak(database().replace(b'"exitsLocked":null', b'"exitsLocked":[null]'))
+    nested.write_bytes(nested_data)
+    send("export_workshop", source=str(nested), changes={"openDifficultyExits": True}, destination=str(target))
+    rejected, exported, *catalogs, repeated, no_op, invalid = launch(root, requests, "deadcells_swift_wide")
+    assert invalid["error"]["code"] == "workshop_export_failed" and nested.read_bytes() == nested_data
     assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
     assert no_op["error"]["code"] == "workshop_export_failed"
     assert not rejected["ok"] and rejected["error"]["code"] == "workshop_export_failed", rejected
