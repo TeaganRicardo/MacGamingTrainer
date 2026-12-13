@@ -161,6 +161,16 @@ struct HadesLuaBrowser {
             default: break
             }
         }
+        if keys.count >= 3, keys[0].display == "GameState",
+           ["WeaponUnlocks", "LastWeaponUpgradeData", "LastInteractedWeaponUpgrade"].contains(keys[1].display) {
+            // The Equipment descriptor above admits only exact catalog text
+            // keys and one-based aspect indexes on these three paths.
+            let address = keys.map { key -> HadesCatalogKey in
+                if case .number(let bits) = key { return .index(Int(Double(bitPattern: bits))) }
+                return .text(Data(key.display.utf8))
+            }
+            guard try draft.claim(.aspect(address), physical: true, value: replacement) else { return }
+        }
         _ = projectHeader(id, keys: keys, replacement: replacement, into: &draft.file.header)
         draft.file.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
     }

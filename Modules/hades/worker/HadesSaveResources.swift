@@ -2,7 +2,7 @@ import Foundation
 
 /// Only semantic catalog paths use these two key kinds. Boolean and
 /// string keys that look like a rank index must remain separate entries.
-enum HadesCatalogKey: ExpressibleByStringLiteral {
+enum HadesCatalogKey: ExpressibleByStringLiteral, Hashable {
     case text(Data), index(Int)
     init(stringLiteral value: String) { self = .text(Data(value.utf8)) }
 
@@ -74,7 +74,7 @@ struct HadesSaveResources: SaveEditorCodec {
 
         // A semantic action and a physical occurrence can address the same
         // slot. Keep both review intents, but write a shared value only once.
-        enum Slot: Hashable { case balance(Data), mirror(Data) }
+        enum Slot: Hashable { case balance(Data), mirror(Data), aspect([HadesCatalogKey]) }
         private var writes = [Slot: (physical: Bool, value: HadesLuaValue)]()
 
         init(file: HadesSaveDocument) { self.file = file }

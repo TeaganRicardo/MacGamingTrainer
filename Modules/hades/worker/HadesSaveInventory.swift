@@ -11,7 +11,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         if command == "save_editor_query", let domain = (params["domain"] ?? "resources") as? String,
-           ["resources", "progression", "relationships", "narrative", "statistics", "history"].contains(domain) {
+           ["resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"].contains(domain) {
             return try dispatch(command, params: params) { codec, document, generation, _ in
                 try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                     language: params["language"] as? String ?? "en").ownerPage(params, domain: domain)
@@ -33,30 +33,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         var input = params
-        if command == "save_editor_query" {
-            if input["limit"] == nil { input["limit"] = 100 }
-            if input["domain"] as? String == "equipment", let text = input["query"] as? String, !text.isEmpty {
-                guard text.unicodeScalars.count <= 256,
-                      let offset = BackendFiles.integer(input["offset"] ?? 0), offset >= 0,
-                      let limit = BackendFiles.integer(input["limit"]), (1...200).contains(limit) else {
-                    throw WorkerFailure.invalid("Invalid search or page.")
-                }
-                // Core searches rows individually. For the six weapon groups
-                // a hit on one trait must include its selector and siblings.
-                input["query"] = ""
-                input["offset"] = 0
-                input["limit"] = 200
-                var page = try dispatch(command, params: input)
-                let result = try HadesSaveAspects.filtered(page["rows"] as! [SaveObject], query: text,
-                                                          offset: offset, limit: limit)
-                page["rows"] = result.rows
-                page["total"] = result.total
-                page["offset"] = result.start
-                page["limit"] = result.rows.count
-                page["nextOffset"] = result.start + result.rows.count
-                return HadesSaveResources.hostReply(page, language: input["language"] as? String ?? "en")
-            }
-        }
+        if command == "save_editor_query", input["limit"] == nil { input["limit"] = 100 }
         if command == "save_editor_inventory" || command == "save_editor_open" {
             if let snapshot = params["snapshotId"], !(snapshot is NSNull || snapshot is String) {
                 throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.operationFailed",
@@ -115,7 +92,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             // intent, even when a second entry has already moved that value.
             guard let id = input["entryId"] as? String else { throw error }
             let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
-                if id.hasPrefix("aspectSelection:") {
+                if HadesSaveAspects.owns(id) {
                     return ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
                 }
                 if id.hasPrefix("mirror:") {
