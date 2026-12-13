@@ -144,14 +144,21 @@ def verify(root, run_worker):
 
     for mode, steps in (("tray", 6), ("receipt", 5)):
         _, rows = journey(mode, [read(1), VALUE, read(2), RESTORE, read(3)], range(1, steps + 1))
-        assert rows[1]["result"]["applied"] and count(rows[2]) == 123 and count(rows[4]) == 100
+        assert count(rows[2]) == 123 and count(rows[4]) == 100
         if mode == "receipt":
-            assert "resources" not in rows[1]["result"] and rows[1]["result"]["duplicate"] is False
+            assert rows[1]["error"]["code"] == "action_observation_failed"
+            state = rows[1]["state"]
+            assert state["applied"] and state["duplicate"] is False
+            assert state["resources"] == rows[0]["result"]["resources"]  # Last observed, not updated by the receipt.
+        else:
+            assert rows[1]["result"]["applied"]
 
     for mode in ("unknown", "mismatch"):
         _, rows = journey(mode, [read(1), VALUE, VALUE, read(2), RESTORE], [1, 2])
         assert rows[1] == rows[2] and rows[1]["error"]["code"] == "outcome_unknown"
-        assert all(row["error"]["code"] == "restart_required" for row in rows[3:])
+        # The same unresolved action blocks both commands before a new execution.
+        assert all(row["error"]["code"] == "outcome_unknown" and
+                   row["error"]["presentation"] == "hades2.error.outcomeUnknownGeneric" for row in rows[3:])
 
 
 def verify_owned_mailbox(root, run_worker):

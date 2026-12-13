@@ -19,12 +19,12 @@ def check_connect(root, run):
     attempt = [*ping, "lease", "status:0"]
     acknowledged = [*attempt, "ack"]
 
-    def check(mode, expected, failure=None, prior=None):
+    def check(mode, expected, failure=None, prior=None, method="set_resource"):
         trace.unlink(missing_ok=True)
         closed.unlink(missing_ok=True)
         journal.unlink(missing_ok=True)
         if prior:
-            previous = dict(id="prior", method="set_resource", requestId="before", outcome=prior,
+            previous = dict(id="prior", method=method, requestId="before", outcome=prior,
                             receipt={"applied": True} if prior == "confirmed" else None)
             journal.write_text(json.dumps(dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[previous])))
         first = dict(row)
@@ -81,7 +81,8 @@ def check_connect(root, run):
     assert not check("replacedLease", [*ping, "lease", "close"], "disconnected")
     assert not check("taintedLease", [*ping, "lease", "close"], "restart_required")
     assert not check("tainted", ping, "restart_required")
-    prior = check("ready", [], "restart_required", prior="unknown")
+    check("ready", [], "restart_required", prior="unknown", method="transport.bootstrap_mailbox")
+    prior = check("ready", [], "outcome_unknown", prior="unknown")
     assert len(prior) == 1 and prior[0]["id"] == "prior" and prior[0]["outcome"] == "unknown"
     pending = check("pending", bootstrap, "outcome_unknown", prior="confirmed")
     assert [(r["method"], r["outcome"]) for r in pending] == [

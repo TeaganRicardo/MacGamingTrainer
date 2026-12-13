@@ -391,4 +391,6 @@ if __name__ == "__main__":
         check_observations(root)
         from hades2_worker_connect import check_connect
         check_connect(root, run)
+        from hades2_worker_recovery import check_recovery
+        check_recovery(root, run)
         verify_owned_mailbox(root, run)
