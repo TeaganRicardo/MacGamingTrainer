@@ -40,6 +40,8 @@
     "hades2.diagnostics.check.lldbPython": "调试工作进程的 LLDB Python 绑定",
     "hades2.diagnostics.check.luaConnection": "Lua 连接",
     "hades2.diagnostics.check.luaRevision": "Lua runtime revision",
+    "hades2.diagnostics.check.nativeDebugger": "原生调试工作进程",
+    "hades2.diagnostics.check.nativeRuntime": "Swift 运行环境",
     "hades2.diagnostics.check.officialText": "官方中文文本",
     "hades2.diagnostics.check.process": "{0} 进程",
     "hades2.diagnostics.check.protocolVersion": "协议版本",

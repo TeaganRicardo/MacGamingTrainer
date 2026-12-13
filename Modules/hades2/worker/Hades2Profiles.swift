@@ -9,7 +9,7 @@ final class Hades2Profiles {
     private let profiles: ProfileStore
     private let legacy: Hades2LegacyData
     private let desired: VersionedDocumentStore
-    private var scan: Hades2DetachedScan
+    private(set) var scan: Hades2DetachedScan
     private var writeFailure: WorkerFailure?
     private var values: Fields = [:]
 

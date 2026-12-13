@@ -78,6 +78,10 @@ final class Hades2Worker: WorkerAdapter {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             previous = nil
             return try configuration(action, params)
+        case .diagnostics where reader == nil:
+            previous = nil
+            guard let profiles, let saves else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+            return profiles.scan.diagnostics(installation: saves.codec.installation, service: saves.worker.service)
         case .observeStatus:
             previous = nil
             return try presence.observe(reader?.latest)
