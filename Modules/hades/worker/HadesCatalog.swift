@@ -6,6 +6,7 @@ struct HadesCatalog {
     private let entries: [Row]
     private let traitsByID: [String: Row]
     let resources: [Row]
+    let rewardIDs: Set<Data>
     let resourceNames: [Data: [String: String]]
     private let common: Row
     private let descriptions: [String: Row]
@@ -30,6 +31,7 @@ struct HadesCatalog {
             throw CocoaError(.fileReadCorruptFile)
         }
         self.entries = entries
+        rewardIDs = Set(rewards.keys.map { Data($0.utf8) })
         var indexed = [String: Row]()
         var lookup = traitDescriptions
         for entry in entries {
