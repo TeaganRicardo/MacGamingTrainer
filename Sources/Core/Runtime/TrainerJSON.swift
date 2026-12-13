@@ -65,20 +65,47 @@ enum TrainerJSON {
             }
         }
         let object = try JSONSerialization.jsonObject(with: Data(result), options: [.fragmentsAllowed])
-        func restore(_ value: Any) -> Any {
-            if let text = value as? String {
-                return String(decoding: text.utf8.dropFirst(2), as: UTF8.self)
-            }
-            if let items = value as? [Any] { return items.map(restore) }
-            if let fields = value as? [String: Any] {
-                if let index = fields["n"] as? String { return numbers[Int(index)!] }
-                return Dictionary(uniqueKeysWithValues: fields.map {
-                    (String(decoding: $0.key.utf8.dropFirst(2), as: UTF8.self), restore($0.value))
-                })
-            }
-            return value
+        // A legal save can nest 250 tables (about 500 JSON containers).
+        // Keep one frame per open container off the Host read queue's stack.
+        struct Frame {
+            let keys: [String]?
+            var values: [Any]
+            var index = 0
         }
-        return restore(object)
+        var parents = [Frame]()
+        var value = object
+        while true {
+            if let text = value as? String {
+                value = String(decoding: text.utf8.dropFirst(2), as: UTF8.self)
+            } else if let items = value as? [Any], !items.isEmpty {
+                parents.append(Frame(keys: nil, values: items))
+                value = items[0]
+                continue
+            } else if let fields = value as? [String: Any], !fields.isEmpty {
+                if let index = fields["n"] as? String {
+                    value = numbers[Int(index)!]
+                } else {
+                    let keys = fields.keys.map { String(decoding: $0.utf8.dropFirst(2), as: UTF8.self) }
+                    let items = Array(fields.values)
+                    parents.append(Frame(keys: keys, values: items))
+                    value = items[0]
+                    continue
+                }
+            }
+            while true {
+                guard let last = parents.indices.last else { return value }
+                let i = parents[last].index
+                parents[last].values[i] = value
+                if i + 1 < parents[last].values.count {
+                    parents[last].index += 1
+                    value = parents[last].values[i + 1]
+                    break
+                }
+                let frame = parents.removeLast()
+                if let keys = frame.keys { value = Dictionary(uniqueKeysWithValues: zip(keys, frame.values)) }
+                else { value = frame.values }
+            }
+        }
     }
 
     /// Builds the integer from IEEE bits; decimal formatters can round large
