@@ -6,6 +6,8 @@ import MachO
 /// Unlike observe_status, it inspects the selected installation and establishes a delta baseline.
 struct Hades2DetachedScan {
     private let source: Hades2InstallSource
+    private var selection: Result<SteamBundleInstall, Error>?
+    let symbols: URL?
     private let expectedVersion: String
     private let expectedBuild: String
     private let expectedUUID: String
@@ -19,6 +21,10 @@ struct Hades2DetachedScan {
         guard let build = manifest["supportedBuild"] as? [String: Any],
               let bundle = build["bundleVersion"] as? String, let steam = build["steamBuildID"] as? String,
               let uuid = build["uuid"] as? String else { throw BackendTargetError.invalidManifest }
+        let backend = manifest["backend"] as? [String: Any]
+        symbols = (backend?["sourceDirectory"] as? String).map {
+            WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent($0 + "/symbols.json")
+        }
         expectedVersion = bundle
         expectedBuild = steam
         expectedUUID = uuid
@@ -28,11 +34,18 @@ struct Hades2DetachedScan {
 
     mutating func refresh(_ presence: Hades2Presence, migrationWarning: Bool) throws {
         // Selection failures preserve the previous scan, including its target scope.
-        let current = try presence.observedApplication()
-        if current != nil && current?.bundle == nil { throw BackendTargetError.replaced }
+        let current: (lifetime: ProcessLifetime, bundle: URL?)?
+        do {
+            current = try presence.observedApplication()
+            if current != nil && current?.bundle == nil { throw BackendTargetError.replaced }
+        } catch {
+            selection = .failure(error)
+            throw error
+        }
         let install = source.resolve(bundle: current?.bundle)
-        let identity: (version: Any?, build: String?, uuid: String)
-        do { identity = try Self.inspect(install) }
+        selection = .success(install)
+        let identity: BuildEvidence
+        do { identity = try inspect(install) }
         catch {
             fields["status"] = (error as? WorkerFailure)?.code == "not_installed" ? "not_installed" : "incompatible"
             throw error
@@ -40,13 +53,8 @@ struct Hades2DetachedScan {
 
         var warnings = migrationWarning ? ["hades2.warning.dataMigrationFailed"] : []
         var arguments: [String: [String]] = [:]
-        let reported = identity.version.map { value in
-            if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
-                return number.boolValue ? "True" : "False"
-            }
-            return String(describing: value)
-        } ?? "None"
-        if identity.version as? String != expectedVersion || identity.build != expectedBuild || identity.uuid != expectedUUID {
+        let reported = identity.version
+        if !identity.verified {
             let key = "hades2.error.unverifiedBuildWarning"
             warnings.append(key)
             arguments[key] = [reported, identity.build ?? "None", identity.uuid]
@@ -72,7 +80,39 @@ struct Hades2DetachedScan {
         }
     }
 
-    private static func inspect(_ install: SteamBundleInstall) throws -> (Any?, String?, String) {
+    // A failed selection leaves the operation snapshot alone but makes its
+    // former installation unsuitable evidence for a fresh diagnostic report.
+    func diagnosticInstall(_ startup: Hades2Installation) -> SteamBundleInstall? {
+        if let selection { return try? selection.get() }
+        switch startup {
+        case let .selected(bundle, _): return source.resolve(bundle: bundle)
+        case .missing: return source.resolve()
+        case .unavailable: return nil
+        }
+    }
+
+    struct BuildEvidence {
+        let rawVersion: Any?
+        let build: String?
+        let uuid: String
+        let verified: Bool
+
+        var version: String {
+            guard let rawVersion else { return "None" }
+            if let number = rawVersion as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return number.boolValue ? "True" : "False"
+            }
+            return String(describing: rawVersion)
+        }
+
+        // Scan preserves the literal metadata; diagnostics mark an empty value as absent.
+        var diagnosticVersion: String {
+            if rawVersion == nil || (rawVersion as? NSNumber) == 0 || (rawVersion as? String) == "" { return "—" }
+            return version
+        }
+    }
+
+    func inspect(_ install: SteamBundleInstall) throws -> BuildEvidence {
         let info = install.bundle.appendingPathComponent("Contents/Info.plist")
         guard [info, install.executable].allSatisfy({
             (try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
@@ -91,6 +131,7 @@ struct Hades2DetachedScan {
             throw WorkerFailure("invalid_request", "hades2.error.uuidLookupFailed",
                                 diagnostic: "找不到匹配架构的 Mach-O UUID（arm64）。", arguments: ["（arm64）"])
         }
-        return (version, build, uuid)
+        let verified = version as? String == expectedVersion && build == expectedBuild && uuid == expectedUUID
+        return BuildEvidence(rawVersion: version, build: build, uuid: uuid, verified: verified)
     }
 }
