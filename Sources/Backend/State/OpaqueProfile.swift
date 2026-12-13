@@ -53,8 +53,8 @@ enum OpaqueProfile {
 
     // Only for versions the ordinary decoder classified as oversized. Reject
     // large floating-point tokens: schema versions must be JSON integers.
-    static func oversizedSchema(in data: Data) throws -> String {
-        guard let range = try ranges("schemaVersion", in: data).last,
+    static func oversizedSchema(_ field: String, in data: Data) throws -> String {
+        guard let range = try ranges(field, in: data).last,
               data[range].allSatisfy({ (48...57).contains($0) }) else { throw BackendStorageError.oversizedVersion }
         let version = String(decoding: data[range], as: UTF8.self)
         guard Int(version) == nil else { throw BackendStorageError.oversizedVersion }
@@ -84,13 +84,30 @@ enum OpaqueProfile {
 }
 
 extension ProfileStore {
-    func managementVersion(_ raw: Fields, in data: Data) throws -> (key: String, version: String)? {
+    func managementVersion(_ raw: Fields, in data: Data, editing: Bool = false) throws -> (key: String, version: String)? {
         do {
-            guard let future = try newer(raw) else { return nil }
-            return (future.key, String(future.version))
+            let version = try BackendFiles.schemaVersion(raw)
+            guard editing || version >= versions.lowerBound else { return nil }
+            if version > versions.upperBound { return ("newerSchemaVersion", String(version)) }
         } catch BackendStorageError.oversizedVersion {
-            return ("newerSchemaVersion", try OpaqueProfile.oversizedSchema(in: data))
+            return ("newerSchemaVersion", try OpaqueProfile.oversizedSchema("schemaVersion", in: data))
         }
+        guard let payloadVersion, let nested = raw[payloadVersion.key] else { return nil }
+        do {
+            let version = try BackendFiles.version(nested)
+            if version > payloadVersion.current { return ("newerPayloadVersion", String(version)) }
+        } catch BackendStorageError.oversizedVersion {
+            return ("newerPayloadVersion", try OpaqueProfile.oversizedSchema(payloadVersion.key, in: data))
+        } catch BackendStorageError.malformed {
+            // Historical envelopes may infer the payload schema. Validate the migrated field in decode.
+            let version = try BackendFiles.schemaVersion(raw)
+            guard version < versions.upperBound, let migrated = try migrate?(raw, version),
+                  let inferred = BackendFiles.integer(migrated[payloadVersion.key]),
+                  (0...payloadVersion.current).contains(inferred) else {
+                throw BackendStorageError.malformed
+            }
+        }
+        return nil
     }
 
     func manageNewer(action: String, identifier: String, name: Any? = nil) throws -> Fields {

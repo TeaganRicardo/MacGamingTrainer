@@ -8,6 +8,8 @@ final class Hades2Worker: WorkerAdapter {
     private var reader: Hades2SnapshotReader?
     typealias Saves = (worker: WorkerSave<Hades2SaveCodec>, codec: Hades2SaveCodec)
     private let saves: Saves?
+    private let profiles: Hades2Profiles?
+    private var profileError: WorkerReply?
     private var previous: Object?
 
     // Keep the published snapshot by value. Untouched collections share the resident's
@@ -35,18 +37,31 @@ final class Hades2Worker: WorkerAdapter {
 
     func replyReplayed() { previous = nil }
 
-    init(reader: Hades2SnapshotReader?, saves: Saves? = nil) {
+    init(reader: Hades2SnapshotReader?, saves: Saves? = nil, profiles: Hades2Profiles? = nil) {
+        self.profiles = profiles
         self.saves = saves
         self.reader = reader
     }
 
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
+        profileError = nil
         if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             replyReplayed()
             defer { saves.codec.finishRequest() }
             return WorkerReply(try saves.worker.hades2(command, params: params))
         }
-        switch SelectedWorkerCommand(rawValue: command) {
+        guard let action = SelectedWorkerCommand(rawValue: command) else {
+            throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
+        }
+        switch action {
+        case .reloadPreferences, .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
+            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+            replyReplayed()
+            do { return try profiles.run(action, params) }
+            catch {
+                profileError = profiles.observation()
+                throw error
+            }
         case .status:
             guard let reader else {
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
@@ -67,12 +82,15 @@ final class Hades2Worker: WorkerAdapter {
                 throw WorkerFailure("invalid_request", "hades2.error.selectResource")
             }
             return try publish(reader.setResource(resource, amount: amount, requestID: requestID), full: false)
-        case nil:
-            throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Unsupported Hades II diagnostic operation.")
         }
+    }
+
+    func stateForError() -> WorkerReply? {
+        defer { profileError = nil }
+        return profileError
     }
 
     func close() {
