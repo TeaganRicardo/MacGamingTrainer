@@ -79,6 +79,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ROOT / "Modules/hades/worker/HadesColdConnect.swift", Path(__file__).parent / "fixtures/ColdConnect.swift",
         "-o", binary,
     ], check=True, timeout=90)
+    launch_worker_fixture([str(binary), "--contract", str(root / "independent")], journey="hades.connect_contract",
+                          budgets={"hades.connect_contract": 15}, stdout=subprocess.DEVNULL, check=True)
     process = launch_worker_fixture([str(binary), str(root)], journey="hades.cold_connect",
                                     budgets={"hades.cold_connect": 15}, capture_output=True, text=True, check=True)
     results = [json.loads(line) for line in process.stdout.splitlines()]
