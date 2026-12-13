@@ -7,6 +7,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 
+sys.path.insert(0, str(ROOT / 'tests'))
+from core import lz4_block
+from save_conformance import check_bytes, require_mismatch
 from hades_save import Entries, RawNumber, build_save, container, lua
 from games.hades.save_document import HadesSaveDocument, LuaTable, SaveFormatError, AmbiguousKeyError, encode_lua, decode_lua
 from games.hades import save_values as values
@@ -43,6 +46,18 @@ for name in ('NegativeZero', 'SignalingNaN'):
     assert parsed.lua_state['Physical'][name].raw == table[name].raw
 assert encode_lua([parsed.lua_state['Physical']]) == encode_lua([table])
 assert original_lua != encode_lua(parsed.lua_values)
+
+
+def edited_payload(entries):
+    return b'\x02' + lua(Entries([('Physical', entries), ('Other', 44)])) + lua(b'\x81\x00')
+
+
+# Do not round-trip through the production Lua reader to construct the oracle.
+offset = len(container(b'', compressed=b''))
+expected = edited_payload(physical)
+check_bytes('one-field edit', lz4_block.decompress(changed[offset:], 4096), expected)
+coalesced = Entries(physical.entries[1:])
+require_mismatch('duplicate coalesced', check_bytes, edited_payload(coalesced), expected)
 
 # Physical paths distinguish duplicate/typed keys and permit table-key content repair.
 cloned = HadesSaveDocument.from_bytes(raw)

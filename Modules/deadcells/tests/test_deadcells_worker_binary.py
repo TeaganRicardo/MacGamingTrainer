@@ -17,7 +17,7 @@ from games.deadcells.editor.settings import SettingsCodec, SettingsFormatError  
 from games.deadcells.editor.binary.save_container import SaveContainer, SaveFormatError  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
-from test_deadcells_binary_editor import _hxs, _int, _save, _string, slot  # noqa: E402
+from test_deadcells_binary_editor import _hxs, _int, _save, _string, check_scalar_edit, scalar_slot, slot  # noqa: E402
 
 HARNESS = r'''
 import Foundation
@@ -129,7 +129,9 @@ progression = {
 checkpoint = {
     "checkpoint.money": 4321, "checkpoint.cells": 22, "checkpoint.life": 120, "checkpoint.maxLife": 200,
 }
+scalar_input = scalar_slot(17)
 cases = [
+    (scalar_input, {"progression.deathCells": 300}),
     (inline_fields(), {"progression.deathCells": 99999}),
     (scalar_field(b"\x01", _int(2) + bytes(8)), {"progression.deathCells": 3}),
     (scalar_field(b"\x01", _int(2) + b"\x99"), {}),
@@ -248,7 +250,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
             assert output == payload
         # Includes both checkpoint copies, opaque scene suffix and unknown chunks.
         assert SaveContainer.decode(output).chunks == candidate.container.chunks, i
-    assert accepted == 12
+        if payload == scalar_input:
+            check_scalar_edit(output)
+    assert accepted == 13
     assert len(settings) == len(changes)
     for i, (path, payload, edits) in enumerate(changes):
         try:

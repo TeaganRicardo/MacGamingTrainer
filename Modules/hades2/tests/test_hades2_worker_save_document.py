@@ -14,6 +14,7 @@ from games.hades2.save_document import (
     Hades2SaveDocument, Hades2SaveHeader, HadesSaveError, LuaTable, _MAX_DECOMPRESSED_BYTES,
     _compress_lz4_block, _encode_container, _encode_luabins,
 )
+import hades2_raw_corpus as corpus
 from macos_fixture_policy import launch_fixture
 from swift_test_compiler import compile_swift_test
 
@@ -30,7 +31,18 @@ for name in names.sorted() {
         precondition(!name.hasPrefix("reject-"), name)
         let original = try doc.encoded()
         precondition(raw == original, name)
-        if name.hasPrefix("edit-") {
+        if name.hasPrefix("physical-") {
+            for key in ["Echo", 1] as [Any] {
+                do {
+                    try doc.setScalar(.boolean(false), path: [key], createParent: false)
+                    fatalError("Accepted ambiguous key")
+                } catch Hades2SaveDocument.Lookup.ambiguous {}
+            }
+            let afterRefusals = try doc.encoded()
+            precondition(afterRefusals == raw)
+            try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
+            try doc.encoded().write(to: file.appendingPathExtension("edited"))
+        } else if name.hasPrefix("edit-") {
             try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
             try doc.setNumber(53, path: ["GameState", "TotalRequiredEnemyKills"])
             try doc.encoded().write(to: file.appendingPathExtension("edited"))
@@ -89,6 +101,7 @@ if __name__ == "__main__":
         cases = base / "cases"
         cases.mkdir()
         for version in (17, 18):
+            (cases / f"physical-{version}").write_bytes(corpus.original(version))
             (cases / f"edit-{version}").write_bytes(synthetic(version).to_bytes())
         (cases / "max-length").write_bytes(bounded_document(_MAX_DECOMPRESSED_BYTES))
         (cases / "empty-root").write_bytes(Hades2SaveDocument(header(17), [LuaTable()]).to_bytes())
@@ -108,6 +121,7 @@ if __name__ == "__main__":
         ])
         launch_fixture([binary, cases], journey="hades2.save_document_worker", provisional=True, check=True)
         for version in (17, 18):
+            corpus.check_edit(version, (cases / f"physical-{version}.edited").read_bytes())
             expected = synthetic(version)
             expected.lua_state["GameState"]["GameplayTime"] = 1.25
             expected.lua_state["GameState"]["TotalRequiredEnemyKills"] = 53

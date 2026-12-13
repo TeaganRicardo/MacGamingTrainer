@@ -7,10 +7,12 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
+import hades2_raw_corpus as corpus  # noqa: E402
 
 from core import lz4_block  # noqa: E402
 from games.hades2.save_document import (  # noqa: E402
+    AmbiguousLuaKeyError,
     Hades2SaveDocument,
     Hades2SaveHeader,
     HadesSaveChecksumError,
@@ -109,6 +111,23 @@ def build_save(*, version=0x12, lua_state=None):
     struct.pack_into("<I", data, 4, zlib.adler32(data[8:]) & 0xFFFFFFFF)
     return bytes(data)
 
+
+for version in (17, 18):
+    original = corpus.original(version)
+    document = Hades2SaveDocument.from_bytes(original)
+    assert document.to_bytes() == original
+    assert document.lua_state[True] == "\udcff\x00"
+    for key in ("Echo", 1, 1.0):
+        try:
+            document.lua_state[key] = False
+        except AmbiguousLuaKeyError:
+            pass
+        else:
+            raise AssertionError(f"Ambiguous edit accepted: {key!r}")
+    assert document.to_bytes() == original
+    assert document.lua_state["GameState"]["GameplayTime"] == 7.25
+    document.lua_state["GameState"]["GameplayTime"] = 1.25
+    corpus.check_edit(version, document.to_bytes())
 
 fixture = build_save()
 doc = Hades2SaveDocument.from_bytes(fixture)
