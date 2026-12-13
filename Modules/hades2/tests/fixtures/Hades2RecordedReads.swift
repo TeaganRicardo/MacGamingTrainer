@@ -5,7 +5,9 @@ import Foundation
 /// Only this fixture can turn a synthetic transcript into resident reads.
 private final class RecordedReads: Hades2ResidentSource {
     private struct Transcript: Decodable {
-        let pid: Int
+        let pid: Int32
+        let identity: String?
+        let refused: Bool?
         let resultLimit: Int
         let seconds: Int
         let frames: [[String]]
@@ -14,7 +16,18 @@ private final class RecordedReads: Hades2ResidentSource {
     private let transcript: Transcript
     private var cursor = 0
     var tainted = false
-    var pid: Int { transcript.pid }
+    var lifetime: ProcessLifetime { ProcessLifetime(pid: transcript.pid, identity: transcript.identity) }
+    var refused: ProcessLifetime? { transcript.refused == true ? lifetime : nil }
+
+    func targets() throws -> [String: String?] {
+        let data = read("observe")
+        guard let rows = try JSONDecoder().decode([String: String?]?.self, from: data) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: 5,
+                          userInfo: [NSLocalizedDescriptionKey: "[Errno 5] fixture"])
+        }
+        return rows
+    }
+
     var resultLimit: Int { transcript.resultLimit }
     var pageTimeout: Duration { .seconds(transcript.seconds) }
 
@@ -44,18 +57,33 @@ private final class RecordedReads: Hades2ResidentSource {
 extension Hades2Worker {
     convenience init(dataDirectory: URL) throws {
         let root = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+        let transcript = root.appendingPathComponent("transcript.json")
+        let owned = FileManager.default.fileExists(atPath: root.appendingPathComponent("child").path)
+        let recorded = !owned && FileManager.default.fileExists(atPath: transcript.path) ? try RecordedReads(transcript) : nil
+        var candidates: [String: String?] = [:]
+        let probe = try BackendTargetProbe(targetApplication: ["executablePathSuffix": "Fixture.app/Contents/MacOS/Sample"],
+            candidates: {
+                candidates = try recorded?.targets() ?? [:]
+                return candidates.keys.map { .init(pid: Int32($0)!, command: "Sample") }
+            }, path: { _ in root.appendingPathComponent("Fixture.app/Contents/MacOS/Sample").path },
+            identify: { pid in
+                guard let token = candidates[String(pid)] ?? nil else { return nil }
+                return ProcessLifetime(pid: pid, identity: token)
+            })
+        let presence = Hades2Presence(directory: dataDirectory, probe: probe, refusedImage: recorded?.refused)
         let source: any Hades2ResidentSource
-        if FileManager.default.fileExists(atPath: root.appendingPathComponent("child").path) {
+        if owned {
             source = try Self.ownedMailbox(root)
-        } else if FileManager.default.fileExists(atPath: root.appendingPathComponent("transcript.json").path) {
-            source = try RecordedReads(root.appendingPathComponent("transcript.json"))
+        } else if let recorded {
+            source = recorded
         } else {
             let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
-            self.init(reader: nil, profiles: try Hades2Profiles(directory: dataDirectory, manifest: manifest))
+            self.init(reader: nil, presence: presence,
+                      profiles: try Hades2Profiles(directory: dataDirectory, manifest: manifest, recovery: presence.recovery()))
             return
         }
         let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
-        self.init(reader: Hades2SnapshotReader(source: source, text: text))
+        self.init(reader: Hades2SnapshotReader(source: source, text: text), presence: presence)
     }
 
     private static func ownedMailbox(_ root: URL) throws -> Hades2Mailbox {

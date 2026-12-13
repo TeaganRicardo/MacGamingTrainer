@@ -5,6 +5,8 @@ typealias SelectedWorkerAdapter = Hades2Worker
 
 final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
+    static let actionFields: Set<String> = ["requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId"]
+    private let presence: Hades2Presence
     private var reader: Hades2SnapshotReader?
     typealias Saves = (worker: WorkerSave<Hades2SaveCodec>, codec: Hades2SaveCodec)
     private let saves: Saves?
@@ -22,13 +24,9 @@ final class Hades2Worker: WorkerAdapter {
         guard !full, let previous else { return reply }
         var changed = Object()
         for (key, value) in reply.payload {
-            switch key {
-            case "requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId":
+            if Self.actionFields.contains(key) || (key == "lastAction" && value is Object)
+                || (previous[key] as? NSObject)?.isEqual(value) != true {
                 changed[key] = value
-            case "lastAction" where value is Object:
-                changed[key] = value
-            default:
-                if (previous[key] as? NSObject)?.isEqual(value) != true { changed[key] = value }
             }
         }
         for key in previous.keys where reply.payload[key] == nil { changed[key] = NSNull() }
@@ -37,7 +35,8 @@ final class Hades2Worker: WorkerAdapter {
 
     func replyReplayed() { previous = nil }
 
-    init(reader: Hades2SnapshotReader?, saves: Saves? = nil, profiles: Hades2Profiles? = nil) {
+    init(reader: Hades2SnapshotReader?, presence: Hades2Presence, saves: Saves? = nil, profiles: Hades2Profiles? = nil) {
+        self.presence = presence
         self.profiles = profiles
         self.saves = saves
         self.reader = reader
@@ -71,6 +70,9 @@ final class Hades2Worker: WorkerAdapter {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             previous = nil
             return try configuration(action, params)
+        case .observeStatus:
+            previous = nil
+            return try presence.observe(reader?.latest)
         case .status:
             guard let reader else {
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
@@ -118,6 +120,12 @@ final class Hades2SnapshotReader {
     private let localization: Hades2CatalogLocalization
     private var observation = Hades2ResidentObservation()
     private var connectionError: WorkerFailure?
+
+    // Replaying a response invalidates the delta baseline, never this resident's observation.
+    private var lastObservation: Object?
+    var latest: Hades2Presence.Snapshot {
+        .init(owner: source.lifetime, state: lastObservation, connectionLost: connectionError != nil, tainted: source.tainted)
+    }
 
     init(source: any Hades2ResidentSource, text: Hades2InstalledText) {
         self.source = source
@@ -175,8 +183,8 @@ final class Hades2SnapshotReader {
 
     private func scoped(_ payload: Object) -> WorkerReply {
         var row = payload
-        row["pid"] = source.pid
-        return WorkerReply(row, target: ["kind": "process", "pid": source.pid])
+        row["pid"] = source.lifetime.pid
+        return WorkerReply(row, target: ["kind": "process", "pid": source.lifetime.pid])
     }
 
     func status() throws -> WorkerReply {
@@ -248,18 +256,25 @@ final class Hades2SnapshotReader {
                     throw Hades2ResidentObservation.Failure("Resource response generation changed")
                 }
             }
-            let action = state["lastAction"] as? Object
-            let unknown = wire["runtimeOutcomeUnknown"] as? NSNumber
-            if unknown === kCFBooleanTrue || action?["outcome"] as? String == "outcome_unknown" {
-                throw Hades2ResidentObservation.Failure("Unresolved action receipt")
-            }
         } catch {
             throw unresolved()
         }
-        try release(receipt)
-        if wire["__trainerActionObservationError"] != nil {
-            return WorkerReply(state, target: ["kind": "process", "pid": source.pid])
+        if wire["__trainerActionObservationError"] == nil {
+            // Decoding is complete even if the action remains unknown or release fails.
+            state = residentState(state)
+            lastObservation = state
         }
+        let action = state["lastAction"] as? Object
+        let unknown = wire["runtimeOutcomeUnknown"] as? NSNumber
+        if unknown === kCFBooleanTrue || action?["outcome"] as? String == "outcome_unknown" {
+            throw unresolved()
+        }
+        try release(receipt)
+        return WorkerReply(state, target: ["kind": "process", "pid": source.lifetime.pid])
+    }
+
+    private func residentState(_ payload: Object) -> Object {
+        var state = payload
         var capabilities = state["capabilities"] as? Object ?? [:]
         capabilities["hotBackup"] = true
         capabilities["hotRestore"] = false
@@ -267,7 +282,8 @@ final class Hades2SnapshotReader {
         state["connected"] = true
         state["catalogGeneration"] = observation.generation ?? NSNull() as Any
         state["error"] = nil
-        return scoped(state)
+        state["pid"] = source.lifetime.pid
+        return state
     }
 
     func catalog(_ generation: String) throws -> WorkerReply? {

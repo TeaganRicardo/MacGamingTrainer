@@ -51,7 +51,8 @@ def check_profiles(root, run):
         actual = run(root, "swift", journey="hades2.worker.profiles")
         session = FakeResidentSession()
         session.detach()
-        with patch("logging.exception"), patch("logging.error"), patch("logging.warning"):
+        with (patch("logging.exception"), patch("logging.error"), patch("logging.warning"),
+              patch("games.hades2.adapter.locate_target", return_value=None)):
             adapter = Hades2Adapter(context=oracle, resident_session=session, time_warp_controller=FakeTimeWarpController())
             router = JsonlRequestRouter(adapter, save_data_root=root / "save", target_running_probe=lambda: False)
             for item, result in zip(batch, actual, strict=True):
@@ -158,7 +159,10 @@ def check_desired(contexts, request, compare, desired, wide):
         dict(first, params={"feature": "infiniteMoney", "value": False}), setting("infiniteMoney", False),
         request("save_profile", "Locks"), setting("gameSpeed", 0), request("load_profile", "Locks"),
         setting("gameSpeed", 10), request("reset_desired"), setting("gameSpeed", 1),
+        request("observe_status"), setting("gameSpeed", 1),
     )
+    assert replies[-2]["result"]["status"] == "not_running"
+    assert replies[-1]["result"] == replies[12]["result"]
     assert replies[0]["result"]["desiredLocks"]["resources"] == {"Ashes": 9}
     assert replies[0]["result"]["desiredLocks"]["rerolls"] == 7
     assert replies[2]["result"]["desiredLocks"]["rerolls"] is None

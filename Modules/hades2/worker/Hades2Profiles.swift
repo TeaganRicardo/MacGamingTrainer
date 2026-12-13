@@ -14,14 +14,11 @@ final class Hades2Profiles {
     private var writeFailure: WorkerFailure?
     private var values: Fields = [:]
 
-    init(directory: URL, manifest: Fields) throws {
+    init(directory: URL, manifest: Fields, recovery: Fields?) throws {
         guard let build = manifest["supportedBuild"] as? Fields, let bundle = build["bundleVersion"] as? String
         else { throw BackendTargetError.invalidManifest }
         version = "1." + bundle
-        let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
-                                             codec: JournalFormat.receipts(version: 1))
-        do { recovery = try journal.describe() }
-        catch { recovery = ["outcome": "unavailable", "presentation": "hades2.error.recoveryFailed"] }
+        self.recovery = recovery
         legacy = Hades2LegacyData(directory: directory)
         desired = VersionedDocumentStore(path: directory.appendingPathComponent("desired-state.json"),
                                          versions: Hades2Preferences.versions, quarantineCorrupt: true)
