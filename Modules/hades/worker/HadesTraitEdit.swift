@@ -80,7 +80,6 @@ struct HadesTraitEdit {
             return scoped(after, expiring: expiring)
         }
         var input: Row = ["instanceId": id]
-        var canKeepOwner = false
         switch action {
         case .updateTrait:
             guard let rarity = params["rarity"] as? String,
@@ -89,14 +88,14 @@ struct HadesTraitEdit {
             guard allowed("canEdit") else { throw unsupported }
             input["rarity"] = rarity
             input["level"] = Int(level)
-            let noOp = equipment && level == 1 &&
-                selected["rarity"] as? String == rarity && (try? HadesPreferences.number(selected["level"], 1...1)) != nil
-            canKeepOwner = noOp
+            if equipment, let kind = selectedKind {
+                guard level == 1 else { throw WorkerFailure("runtime_not_ready", "hades.error.invalidValue") }
+                values = input
+                (noOpOwner, matches) = try Self.equipment(before, kind: kind, name: name, rarity: rarity, catalog: catalog)
+                return
+            }
             matches = { after in
-                guard scoped(after, replacement: after[key] == nil) else { return false }
-                if let same = after[key] {
-                    return noOp && NSDictionary(dictionary: selected).isEqual(NSDictionary(dictionary: same))
-                }
+                guard after[key] == nil, scoped(after, replacement: true) else { return false }
                 let replacements = after.filter { before[$0.key] == nil && $0.value["name"] as? String == name }
                 guard replacements.count == 1, let row = replacements.first?.value else { return false }
                 return row["rarity"] as? String == rarity &&
@@ -131,7 +130,7 @@ struct HadesTraitEdit {
         default: throw invalid
         }
         values = input
-        noOpOwner = canKeepOwner ? id : nil
+        noOpOwner = nil
     }
 }
 
@@ -158,6 +157,50 @@ extension HadesTraitEdit {
         return groups
     }
 
+    /// Selection and rank changes both re-equip through a fresh physical
+    /// instance. The opposite slot must still belong to its previous owner.
+    private static func equipment(_ before: Index, kind: String, name: String, rarity: String,
+                                  catalog: HadesCatalog) throws -> (String?, (Index) -> Bool) {
+        func slot(_ rows: Index, _ slot: String) -> Index {
+            rows.filter { _, row in
+                guard let id = row["name"] as? String else { return false }
+                return catalog.traitEntry(id)?["kind"] as? String == slot
+            }
+        }
+        let other = kind == "keepsake" ? "companion" : "keepsake"
+        let previous = slot(before, kind)
+        let sibling = slot(before, other)
+        guard previous.count <= 1, sibling.count <= 1, let groups = membership(before),
+              previous.keys.allSatisfy({ groups[$0]?.count == 1 }), sibling.keys.allSatisfy({ groups[$0]?.count == 1 }) else {
+            throw WorkerFailure("runtime_not_ready", "hades.error.unsupportedTrait")
+        }
+        let live = Set(groups.values.joined())
+        let noOp = previous.values.first {
+            $0["name"] as? String == name && $0["rarity"] as? String == rarity
+        }?["instanceId"] as? String
+        return (noOp, { after in
+            let selected = slot(after, kind)
+            let preserved = slot(after, other)
+            guard selected.count == 1, let (id, item) = selected.first,
+                  item["name"] as? String == name, item["rarity"] as? String == rarity,
+                  let current = membership(after), let members = current[id], members.count == 1,
+                  preserved.keys == sibling.keys else { return false }
+            // The ID already binds the name and member list. Cooldowns and
+            // counters in the opposite slot may advance while a grant yields.
+            for (key, row) in sibling {
+                guard let rank = row["rarity"] as? String, preserved[key]?["rarity"] as? String == rank else { return false }
+            }
+            // The deferred reader requires an unstarted, unchanged observation
+            // for a no-op and forbids retaining this ID after mutation starts.
+            if let noOp, id == Data(noOp.utf8) { return true }
+            guard members.isDisjoint(with: live) else { return false }
+            if let old = previous.keys.first, let retired = groups[old] {
+                return current.values.allSatisfy { $0.isDisjoint(with: retired) }
+            }
+            return true
+        })
+    }
+
     /// A grant has no selected group. Compare the affected groups to the
     /// previous observation instead of accepting any row with the right name.
     init(grant action: SelectedWorkerCommand, params: Row, previous: HadesColdConnect.Observation,
@@ -176,6 +219,12 @@ extension HadesTraitEdit {
         func same(_ row: Row, _ other: Row?) -> Bool {
             guard let other else { return false }
             return NSDictionary(dictionary: row).isEqual(NSDictionary(dictionary: other))
+        }
+        if !pair && (kind == "keepsake" || kind == "companion") {
+            guard count == 1 else { throw invalid }
+            values = ["trait": name, "rarity": rarity, "level": 1]
+            (noOpOwner, matches) = try Self.equipment(before, kind: kind, name: name, rarity: rarity, catalog: catalog)
+            return
         }
         guard let priorGroups = Self.membership(before) else {
             throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
@@ -209,19 +258,6 @@ extension HadesTraitEdit {
         guard count == 1 || entry["supportsLevel"] as? Bool == true else { throw invalid }
         values = ["trait": name, "rarity": rarity, "level": Int(count)]
         let prior = before.filter { $0.value["name"] as? String == name }
-        if kind == "keepsake" || kind == "companion" {
-            noOpOwner = prior.values.first { $0["rarity"] as? String == rarity }?["instanceId"] as? String
-            matches = { after in
-                let slot = after.values.filter { row in
-                    guard let id = row["name"] as? String else { return false }
-                    return catalog.traitEntry(id)?["kind"] as? String == kind
-                }
-                guard slot.count == 1, let item = slot.first else { return false }
-                return item["name"] as? String == name && item["rarity"] as? String == rarity &&
-                    (try? HadesPreferences.number(item["level"], 1...1)) != nil
-            }
-            return
-        }
         noOpOwner = nil
         matches = { after in
             let current = after.filter { $0.value["name"] as? String == name }

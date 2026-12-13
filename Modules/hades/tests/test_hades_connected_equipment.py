@@ -37,6 +37,12 @@ class Captured(PersistentGameLua):
             CurrentDeathAreaRoom = { Name = 'DeathArea' }
             CurrentRun.CurrentRoom = { Name = 'A_Combat01' }
             local equip = EquipAssist
+            function restoreEquipment()
+                CurrentRun.Hero.Traits = {}
+                CurrentRun.Hero.AssistWeapons = {}
+                EquipKeepsake(CurrentRun.Hero, GameState.LastAwardTrait)
+                equip(CurrentRun.Hero, GameState.LastAssistTrait)
+            end
             function EquipAssist(...) coroutine.yield(); return equip(...) end
             function IsScreenOpen(name) return ActiveScreens[name] ~= nil end
             function thread(callback) callback() end
@@ -53,7 +59,7 @@ class Captured(PersistentGameLua):
         return reply
 
 
-def capture(home):
+def capture(home, *, switching=False):
     adapter, _, game, _ = adapter_for(home, Captured())
     router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
     rows = []
@@ -107,6 +113,9 @@ def capture(home):
                 assert game.frames[1]["mutationStarted"] is True and game.frames[2]["mutationStarted"] is True
             assert state["traits"][-1]["name"] == name, state
         assert game.value("GameState.LastAwardTrait, GameState.LastAssistTrait") == "ReincarnationTrait\tFuryAssistTrait"
+        if switching:
+            switch_equipment(game, step, refusal_case, house["target"], state["traits"])
+            return rows
         game.native("CurrentDeathAreaRoom = nil; CurrentRun.Hero.ObjectId = 22")
         run = step("status")
         assert run["canOpenSellTraits"] and run["target"] != house["target"]
@@ -236,6 +245,61 @@ def capture(home):
         adapter.close()
 
 
+def switch_equipment(game, step, refusal_case, target, original):
+    game.native("""
+        ownerSave = GameState
+        TraitData.BonusMoneyTrait = { Name = "BonusMoneyTrait", Slot = "Keepsake", ChamberThresholds = { 25, 50 },
+            RarityLevels = { Common = {}, Rare = {}, Epic = {} } }
+        TraitData.DusaAssistTrait = { Name = "DusaAssistTrait", Slot = "Assist",
+            AddAssist = { WeaponName = "DusaAssistWeapon" }, RarityLevels = { Common = {}, Rare = {} },
+            KeepsakeRarityGameStateRequirements = {
+                { AssistUpgradeLevel = { Name = "DusaAssistTrait", Level = 0 } },
+                { AssistUpgradeLevel = { Name = "DusaAssistTrait", Level = 1 } },
+            } }
+    """)
+    keep, assist = "BonusMoneyTrait", "DusaAssistTrait"
+    prior_assist, new_keep = step("add_trait", trait=keep, rarity="Rare", level=1, target=target)["traits"]
+    assert prior_assist == original[1] and new_keep["name"] == keep and new_keep["rarity"] == "Rare"
+    preserved, new_assist = step("add_trait", trait=assist, rarity="Rare", level=1, target=target)["traits"]
+    assert preserved == new_keep and new_assist["name"] == assist and new_assist["rarity"] == "Rare"
+    unchanged, upgraded = step("update_trait", instanceId=new_keep["instanceId"], rarity="Epic",
+                               level=1, target=target)["traits"]
+    assert unchanged == new_assist and upgraded["instanceId"] != new_keep["instanceId"]
+    assert upgraded["name"] == keep and upgraded["rarity"] == "Epic"
+    game.native("""
+        assert(GameState == ownerSave and GameState.LastAwardTrait == "BonusMoneyTrait")
+        assert(GameState.LastAssistTrait == "DusaAssistTrait" and GameState.AssistUnlocks.DusaAssistTrait == 1)
+        assert(GameState.KeepsakeChambers.BonusMoneyTrait == 75)
+        assert(#CurrentRun.Hero.AssistWeapons == 1 and CurrentRun.Hero.AssistWeapons[1].TraitName == "DusaAssistTrait")
+        assert(GameState.KeepsakeChambers.ReincarnationTrait == 25 and GameState.AssistUnlocks.FuryAssistTrait == 4)
+        CurrentDeathAreaRoom = nil; CurrentRun.Hero.ObjectId = 80
+    """)
+    run = step("status")
+    game.native('CurrentDeathAreaRoom = { Name = "DeathArea" }; CurrentRun.Hero.ObjectId = 81; restoreEquipment()')
+    back = step("status")
+    assert run["scene"] == "run" and back["scene"] == "house" and run["target"] != back["target"]
+    assert [(row["name"], row["rarity"]) for row in back["traits"]] == [(keep, "Epic"), (assist, "Rare")]
+    assert {t["instanceId"] for t in run["traits"]}.isdisjoint(t["instanceId"] for t in back["traits"])
+    same = step("add_trait", trait=assist, rarity="Rare", level=1, target=back["target"])
+    assert same["traits"] == back["traits"] and game.frames[-1]["mutationStarted"] is False
+
+    # Same Hero and same visible selection, but the native ledger's owner
+    # changes while the tray is being closed, before a mutation starts.
+    game.native("""
+        ScreenAnchors = { TraitTrayScreen = { CanClose = true } }
+        function CloseAdvancedTooltipScreen()
+            ScreenAnchors.TraitTrayScreen = nil
+            local replacement = {}
+            for k, v in pairs(GameState) do replacement[k] = v end
+            GameState = replacement
+        end
+    """)
+    refusal_case("add_trait", "hades.error.staleTrait", trait="ReincarnationTrait", rarity="Epic",
+                 level=1, target=back["target"])
+    assert game.value("GameState ~= ownerSave, GameState.LastAwardTrait, GameState.KeepsakeChambers.ReincarnationTrait") == \
+        "true\tBonusMoneyTrait\t25"
+
+
 with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp):
     root = Path(tmp)
     rows = capture(root)
@@ -293,4 +357,24 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
             assert pending["outcome"] == "confirmed" and pending["receipt"]["requestId"] == request["id"]
         else:
             assert pending["outcome"] == "unknown" and pending["receipt"] is None
+    switching = root / "switching"
+    switching.mkdir()
+    journey = capture(switching, switching=True)
+    (switching / "rows.json").write_text(json.dumps(journey))
+    result = launch_worker_fixture([str(binary), str(switching), str(MODULE / "backend"), "switching"],
+                                   journey="hades.equipment", budgets={"hades.equipment": 15},
+                                   capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "normal 8 21", lines
+    assert {line.split()[0] for line in lines[1:]} == {
+        "retiredOwner-3", "borrowSibling-4", "dropSibling-3", "dropSibling-4", "duplicate-4",
+        "changedRank-4", "retiredElsewhere-3", "retiredOwner-5", "dropSibling-5", "oldRows-4", "wrongHero-3", "lostAck-4",
+    }
+    for line in lines[1:]:
+        label, sends, acks = line.split()
+        index = int(label.split("-")[-1])
+        assert int(sends) == index and int(acks) == sum(len(r["frames"]) for r in journey[:index + 1]) - 1
+        marker = HadesRecoveryJournal(switching / label).describe()
+        assert marker["outcome"] == ("confirmed" if label.startswith("lostAck") else "unknown")
     print("hades_connected_equipment_ok")
