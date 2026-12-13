@@ -1,0 +1,76 @@
+import CoreFoundation
+import Foundation
+
+extension HadesColdConnect {
+    /// Reconcile once after a verified configure, not on every status poll.
+    /// The caller supplies the durable document, never a one-shot action.
+    func restoreLocks(
+        _ preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant,
+        current: () -> ProcessLifetime?, dispatch: (String, HadesPreferences.Fields) throws -> Receipt
+    ) throws -> Observation {
+        let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
+        guard let desired = try? LockSettings(preferences) else { throw invalid }
+        guard let before = observed, ready, isCurrent(deadline: deadline, current: current) else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        guard let existing = try? LockSettings(observed: before.fields) else {
+            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+        }
+        let includeResources = !existing.resources.isEmpty || !desired.resources.isEmpty
+        guard !includeResources || before.fields["resourcesReady"] as? Bool == true else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        // A stale configure must not pair a fixed value with an infinite toggle.
+        let features = before.fields["features"] as? HadesPreferences.Fields
+        for (value, toggle) in [(desired.money, "moneyNoDecrease"), (desired.rerolls, "rerollsNoDecrease")]
+            where value != nil {
+            guard let enabled = features?[toggle] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID(),
+                  !enabled.boolValue else { throw invalid }
+        }
+        if existing == desired { return before }
+        var params: HadesPreferences.Fields = ["health": preferences["healthLock"]!, "money": preferences["moneyLock"]!,
+                                              "rerolls": preferences["rerollsLock"]!]
+        if includeResources { params["resourceLocks"] = desired.resources }
+        return try perform("configure_locks", deadline: deadline, current: current, validate: {
+            (try? LockSettings(observed: $0.fields)) != nil && (!includeResources || $0.fields["resourcesReady"] as? Bool == true)
+        }, dispatch: { try dispatch($0, params) })
+    }
+}
+
+/// Missing flags are not a clear. Require a complete, valid snapshot before
+/// deciding that a lock is absent or acknowledging a new observation.
+private struct LockSettings: Equatable {
+    let health: [String: Double]?
+    let money: Int?
+    let rerolls: Int?
+    let resources: [String: Int]
+
+    init(_ settings: HadesPreferences.Fields) throws {
+        let values = try HadesPreferences.normalize(settings, HadesPreferences.versions.upperBound)
+        if let pair = values["healthLock"] as? HadesPreferences.Fields {
+            health = try pair.mapValues { try HadesPreferences.number($0, 1...Double.greatestFiniteMagnitude) }
+        } else { health = nil }
+        money = values["moneyLock"] as? Int
+        rerolls = values["rerollsLock"] as? Int
+        resources = values["resourceLocks"] as! [String: Int]
+    }
+
+    init(observed fields: HadesPreferences.Fields) throws {
+        var settings = HadesPreferences.defaults
+        for key in ["healthLock", "moneyLock", "rerollsLock"] {
+            guard let enabled = fields[key + "ed"] as? Bool else { throw BackendStorageError.malformed }
+            if enabled {
+                guard let value = fields[key], !(value is NSNull) else { throw BackendStorageError.malformed }
+                settings[key] = value
+            }
+        }
+        let features = fields["features"] as? HadesPreferences.Fields
+        for (key, toggle) in [("moneyLock", "moneyNoDecrease"), ("rerollsLock", "rerollsNoDecrease")]
+            where !(settings[key] is NSNull) {
+            guard let flag = features?[toggle] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(),
+                  !flag.boolValue else { throw BackendStorageError.malformed }
+        }
+        settings["resourceLocks"] = fields["resourceLocks"]
+        try self.init(settings)
+    }
+}
