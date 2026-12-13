@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "arcana", "relationships", "weapons", "overview", "discover"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -51,11 +51,18 @@ extension Hades2SaveCodec {
             relationships = try labels.counters(document.gameState(), entities: story)
             relationships += try Hades2SaveGift.browse(document, labels)
         }
+        let narrative = Hades2SaveNarrative(zh: zh)
+        let flags = story || domain == "flags" || domain == "discover"
+            ? try narrative.flags(document.gameState()) : []
         var items: [SaveObject]
         if domain == "overview" {
             items = try overview(document.gameState(), pending: pendingCount, zh: zh)
         } else if domain == "quests" {
             items = try quests + Hades2SaveHistory(text: text, zh: zh).objectives(document.gameState(), includeStored: true)
+        } else if domain == "flags" {
+            items = flags
+        } else if domain == "dialogue" {
+            items = try narrative.dialogue(document.gameState())
         } else if domain == "relationships" {
             items = relationships
         } else if domain == "weapons" {
@@ -81,23 +88,25 @@ extension Hades2SaveCodec {
             if scope == "all" || scope == "records" {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
+            items += flags.filter { $0["rawTyped"] == nil }
+            if story && !needle.isEmpty { items += try narrative.dialogue(document.gameState()) }
             items += relationships
             items += quests
             items += equipment.filter { $0["id"] as? String != "familiarSelection" }
             items += cards.filter { $0["rawTyped"] == nil }
             page["scope"] = scope
-            let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit)
+            let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit, zh: zh)
             page["entities"] = entities
             page["total"] = total
             page["hasMore"] = offset < total && total - offset > limit
             return page
         }
         if domain == "discover" {
-            items = try discover(items + cards + relationships + equipment, state: document.gameState(), search: needle, filter: filter, zh: zh)
+            items = try discover(items + cards + flags + relationships + equipment, state: document.gameState(), search: needle, filter: filter, zh: zh)
         } else {
             items.removeAll { row in
-                (domain != "quests" && domain != "arcana" && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
-                    (row[$0] as! String).lowercased().contains(needle)
+                (!["quests", "arcana", "dialogue"].contains(domain) && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
+                    (row[$0] as! String).lowercased().range(of: needle, options: .literal) != nil
                 })
             }
         }
@@ -105,14 +114,15 @@ extension Hades2SaveCodec {
             var row = item
             row["chineseName"] = nil
             row["_search"] = nil
+            Hades2SaveNarrative.present(&row, zh: zh)
             return row
         }
         page["total"] = items.count
         return page
     }
 
-    static func group(_ rows: [SaveObject], search: String, offset: Int, limit: Int) -> (Int, [SaveObject]) {
-        let words = search.split(whereSeparator: \.isWhitespace)
+    static func group(_ rows: [SaveObject], search: String, offset: Int, limit: Int, zh: Bool) -> (Int, [SaveObject]) {
+        let words = search.split(whereSeparator: \.isWhitespace).map(String.init)
         // A saved gift owner is a byte-exact Lua key. Canonically equivalent
         // names still denote two different entities, even across page boundaries.
         let groups = Dictionary(grouping: rows) { row in
@@ -146,9 +156,12 @@ extension Hades2SaveCodec {
                     }
                     terms += (field["_search"] as? [String] ?? []).map { $0.lowercased() }
                 }
-                guard words.allSatisfy({ word in terms.contains { $0.contains(word) } }) else { continue }
-                rank = primary == search ? 0 : primary.hasPrefix(search) ? 1 : primary.contains(search) ? 2
-                    : terms.contains { $0.hasPrefix(search) } ? 3 : 4
+                // Existing scene IDs can be visually equal and byte-distinct.
+                guard words.allSatisfy({ word in terms.contains { $0.range(of: word, options: .literal) != nil } }) else { continue }
+                if primary.utf8.elementsEqual(search.utf8) { rank = 0 }
+                else if primary.utf8.starts(with: search.utf8) { rank = 1 }
+                else if primary.range(of: search, options: .literal) != nil { rank = 2 }
+                else if terms.contains(where: { $0.utf8.starts(with: search.utf8) }) { rank = 3 }
             }
             ranked.append((rank, primary, key))
         }
@@ -166,6 +179,7 @@ extension Hades2SaveCodec {
                 var row = item
                 row["chineseName"] = nil
                 row["_search"] = nil
+                Hades2SaveNarrative.present(&row, zh: zh)
                 return row
             }
             return ["id": key, "name": title, "items": fields]
@@ -224,10 +238,10 @@ extension Hades2SaveCodec {
         for var row in rows {
             let terms = ["name", "rawId", "englishName", "chineseName", "group"].compactMap { row[$0] as? String }
             let aliases = row["_search"] as? [String] ?? []
-            if !search.isEmpty && !(terms + aliases).contains(where: { $0.lowercased().contains(search) }) { continue }
+            if !search.isEmpty && !(terms + aliases).contains(where: { $0.lowercased().range(of: search, options: .literal) != nil }) { continue }
             let owner: String
             if let blocked = row["ownerState"] as? String { owner = blocked }
-            else if ["weapons", "relationships"].contains(row["domain"] as! String) {
+            else if ["weapons", "relationships", "flags"].contains(row["domain"] as! String) {
                 let path = row["path"] as! [String]
                 var item: LuaValue? = state
                 var unknown = false
@@ -246,7 +260,7 @@ extension Hades2SaveCodec {
             }
             else if let present = row["beforePresent"] as? Bool { owner = present ? "observed" : "absent" }
             else { owner = try state.child(row["rawId"] as! String) == nil ? "absent" : "observed" }
-            let editable = row["editable"] as! Bool
+            let editable = row["domain"] as? String != "flags" && (row["editable"] as! Bool)
             if filter == "all" {
                 if search.isEmpty && owner != "observed" { continue }
             } else if filter != owner && filter != (editable ? "editable" : "readOnly") { continue }

@@ -380,6 +380,8 @@ request("after-repair", "save_editor_query", repaired, ["domain": "weapons"])
 request("bad-revoke", "save_editor_stage", repaired, gear("aspect:BaseStaffAspect", 0), failure: true)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile11.sav")).write(to: root.appendingPathComponent("repaired.sav"))
 let duplicateRoot = request("duplicate-root", "save_editor_open", [:], ["source": key(13), "target": key(13)])
+request("duplicate-default", "save_editor_query", duplicateRoot, ["domain": "discover", "limit": 200])
+request("duplicate-readonly", "save_editor_query", duplicateRoot, ["domain": "discover", "stateFilter": "readOnly", "limit": 200])
 let equipCard = card("ChanneledCast:Equipped", true)
 let give = gift("Hecate", "GiftPoints", 8)
 for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [equipCard, claim]].enumerated() {
@@ -390,6 +392,13 @@ for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [eq
 }
 try Data(contentsOf: root.appendingPathComponent("saves/Profile13.sav")).write(to: root.appendingPathComponent("duplicate.sav"))
 let social = request("social-open", "save_editor_open", [:], ["source": key(12), "target": key(12)])
+request("flags", "save_editor_query", social, ["domain": "flags", "language": "zh-CN"])
+request("dialogue", "save_editor_query", social, ["domain": "dialogue", "language": "en"])
+request("scene", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "zh-CN", "search": "Café"])
+for filter in ["readOnly", "editable"] {
+    request("flag-\(filter)", "save_editor_query", social, ["domain": "discover", "search": "HasPinnedAnyBoon",
+        "stateFilter": filter, "language": "en"])
+}
 request("social-list", "save_editor_query", social, ["domain": "relationships", "language": "en", "limit": 200])
 request("story-gifts", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "en", "search": "Gift"])
 request("story-alias", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "en", "search": "捉迷藏"])
@@ -400,7 +409,9 @@ for (i, params) in [
 ].enumerated() {
     request("social-\(i)", "save_editor_stage", social, params)
 }
-for (i, params) in [gear(talk, true), gear(talk, 1.5), gear("interaction:Absent", 1), gear(raw, false)].enumerated() {
+for (i, params) in [gear(talk, true), gear(talk, 1.5), gear("interaction:Absent", 1), gear(raw, false),
+                    gear("flag:HasPinnedAnyBoon", false), gear("dialogue:Café", false),
+                    gear("dialogueChoice:Café", "B"), gear("dialogueReset:Café", false)].enumerated() {
     request("bad-social-\(i)", "save_editor_stage", social, params, failure: true)
 }
 request("social-review", "save_editor_review", social, ["language": "en"])
@@ -730,6 +741,12 @@ def exercise(root):
     social.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
     for name in ("Café", "Cafe\u0301"):
         social.lua_state["GameState"]["GiftRecord"][name] = table({"GiftPoints": 2})
+    state = social.lua_state["GameState"]
+    state["Flags"] = table({"HasPinnedAnyBoon": True, "UnknownFlag": False, "SeenUnityBoons": 1})
+    state["TextLinesRecord"] = LuaTable(0, 6, [("Café", True), ("Cafe\u0301", False), ("NPC's\tline", True),
+                                                  ("NPC's\tline", False), (True, False), (1, True)])
+    state["TextLinesChoiceRecord"] = table({"Café": "  A  ", "Cafe\u0301": "B", "Hidden": "\udcff\x00",
+                                             "不可见\udcff": "text", "": -0.0})
     (saves / "Profile12.sav").write_bytes(social.to_bytes())
     # With an existing layout, only the two missing derived cost caches
     # would change the duplicated owner's key sequence during finalization.
@@ -740,6 +757,7 @@ def exercise(root):
     state["MetaUpgradeCardLayout"] = table({i: table(dict(enumerate(row, 1))) for i, row in enumerate(LAYOUT, 1)})
     state["MetaUpgradeLimitLevel"] = state["MetaUpgradeMaxLevelCountCache"] = 0
     state["MetaUpgradeUnlockedCountCache"] = len(CARDS)
+    state["Flags"] = LuaTable(0, 3, [("", True), ("HasPinnedAnyBoon", True), ("", False)])
     fields = [*state.entries(), ("Duplicate", 1), ("Duplicate", 2)]
     deck.lua_state["GameState"] = LuaTable(0, len(fields), fields)
     (saves / "Profile13.sav").write_bytes(deck.to_bytes())
@@ -880,6 +898,11 @@ def exercise(root):
     for i in range(4):
         assert answers[f"overlap-{i}"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
         assert answers[f"prior-{i}"] == answers[f"retained-{i}"]
+    observed = {row["id"] for row in answers["duplicate-default"]["items"]}
+    assert "flag:HasPinnedAnyBoon" in observed and "flag:" not in observed
+    blocked, = [row for row in answers["duplicate-readonly"]["items"] if row["id"] == "flag:"]
+    assert blocked["state"] == "ambiguous" and blocked["reasonCode"] == "ambiguousOwner"
+    assert not blocked["editable"] and not blocked["mutationKinds"] and blocked["value"] is None
     assert (root / "duplicate.sav").read_bytes() == initial["Profile13.sav"]
     assert answers["gift-overlap"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
     assert answers["prior-gift"] == answers["retained-gift"]
@@ -891,6 +914,28 @@ def exercise(root):
     check_equipment(root, answers, quests)
     key = {"rootId": "main", "relativePath": "Profile12.sav"}
     social = Hades2SaveWorkspace.open(service, source=key, target=key, game_path=game)
+    # Compare the source descriptors independently of native write admission.
+    def readable(rows, language):
+        for row in rows:
+            if row["editable"]:
+                row.update(editable=False, mutationKinds=[])
+                if "reasonCode" in row:
+                    row["reasonCode"] = "readOnly"
+                row["readOnlyReason"] = "原生存档编辑器暂时只支持查看这条记录。" if language == "zh-CN" else (
+                    "Native Save Editor can currently only display this record.")
+        return rows
+
+    assert answers["flags"]["items"] == readable(social.query(domain="flags", language="zh-CN")["items"], "zh-CN")
+    assert answers["dialogue"]["items"] == readable(social.query(domain="dialogue", language="en")["items"], "en")
+    entities = answers["scene"]["entities"]
+    assert {row["id"] for row in entities} == {"scene:Café", "person:Café"}
+    scene = next(row for row in entities if row["id"] == "scene:Café")
+    assert scene["id"] == "scene:Café"
+    assert [row["value"] for row in scene["items"]] == [True, "  A  "]
+    assert not any(row["editable"] or row["mutationKinds"] for row in scene["items"])
+    assert not answers["flag-editable"]["items"]
+    flag, = answers["flag-readOnly"]["items"]
+    assert flag["id"] == "flag:HasPinnedAnyBoon" and flag["reasonCode"] == "readOnly" and flag["value"] is True
     assert answers["social-list"]["items"] == social.query(domain="relationships", language="en", limit=200)["items"]
     gifts = social.query(domain="entities", scope="story", language="en", search="Gift")
     assert answers["story-gifts"]["entities"] == gifts["entities"]
