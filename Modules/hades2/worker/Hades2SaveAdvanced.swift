@@ -81,13 +81,7 @@ struct Hades2SaveAdvanced {
         }
         for component in components {
             let key = try Key(component: component)
-            let target = key.lookup
-            var next: LuaValue?
-            for entry in owner.entries where Key(entry.key) == target {
-                guard next == nil else { throw Self.invalid }
-                next = entry.value
-            }
-            guard let next else { throw Self.invalid }
+            guard let next = try Self.child(key, of: owner) else { throw Self.invalid }
             prefix.append(key)
             owner = next
         }
@@ -109,6 +103,36 @@ struct Hades2SaveAdvanced {
             include(2, .text("main"), owner, labels: ("Main Lua root · structure", "主 Lua 根 · 结构编辑"), root: true)
         }
         return (items, total)
+    }
+
+    // Header and extra payloads are namespaces, never keys under the main Lua root.
+    // Keep the same ordered field list (including optional cosmetics) as Query.
+    static func containerView(_ document: Hades2SaveDocument) -> LuaValue {
+        func string(_ text: String) -> LuaValue { .string(Data(text.utf8)) }
+        func vector(_ values: [LuaValue]) -> LuaValue {
+            .table(array: values.count, entries: values.enumerated().map {
+                (.number(bits: Double($0.offset + 1).bitPattern), $0.element)
+            })
+        }
+        let fields = headerFields(document.header).map { field -> LuaValue.Entry in
+            let value = field.key == "notable_lua_data" ? vector(document.header.notable.map(string)) : field.value
+            return (string(field.key), value)
+        }
+        return .table(array: 0, entries: [
+            (string("header"), .table(array: 0, entries: fields)),
+            (string("payload"), vector(Array(document.values.dropFirst()))),
+            (string("main"), document.values[0]),
+        ])
+    }
+
+    static func child(_ key: Key, of owner: LuaValue) throws -> LuaValue? {
+        guard case .table(_, let entries) = owner else { throw invalid }
+        var found: LuaValue?
+        for entry in entries where Key(entry.key) == key.lookup {
+            guard found == nil else { throw invalid }
+            found = entry.value
+        }
+        return found
     }
 
     private static let notable: Names = ("Notable Lua data names", "关键 Lua 数据名称")
