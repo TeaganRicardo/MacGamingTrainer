@@ -8,7 +8,8 @@ struct HadesSaveCatalog: Decodable {
         let trait: String
     }
     struct NativeIDs: Decodable {
-        let characters, traits, diagnostics: Set<String>
+        let characters, traits, diagnostics, quests, flags, cosmetics, chapters: Set<String>
+        let codex: [String: Set<String>]
     }
     let nativeIds: NativeIDs
     let mirrorRows: [[String]]

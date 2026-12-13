@@ -34,8 +34,22 @@ extension HadesLuaValue {
 /// Relationship identity belongs to the physical occurrence (including duplicates), not the NPC name.
 /// Only catalogue-backed records may enter the ordinary domain; unknown fields stay in Advanced.
 extension HadesLuaBrowser {
-    private static let owners = ["Gift", "NPCInteractions", "AssistUnlocks"]
+    private static let relationshipRoots = ["Gift", "NPCInteractions", "AssistUnlocks"]
     private static let labels = [
+        "TextLinesRecord": ["已发生剧情", "Recorded scenes"],
+        "CodexStatus": ["冥界宝典记录", "Codex records"],
+        "SelectedChapterName": ["当前宝典章节", "Selected Codex chapter"],
+        "SelectedEntryNames": ["各章当前宝典条目", "Selected Codex entries by chapter"],
+        "Amount": ["宝典累计进度", "Codex accumulated progress"],
+        "Unlocked": ["已解锁", "Unlocked"],
+        "Flags": ["剧情标志", "Story flags"],
+        "HardMode": ["地狱模式", "Hell Mode"],
+        "FistUnlocked": ["拳套解锁剧情标志", "Twin Fists unlock story flag"],
+        "GunUnlocked": ["坚炮解锁剧情标志", "Adamant Rail unlock story flag"],
+        "AspectsUnlocked": ["形态解锁剧情标志", "Aspect unlock story flag"],
+        "QuestStatus": ["命运清单进度", "Prophecy progress"],
+        "Cosmetics": ["房屋修整", "House renovations"],
+        "CosmeticsAdded": ["已购房屋修整", "Purchased renovations"],
         "GameState": ["长期进度", "Persistent progress"],
         "Gift": ["关系与赠礼", "Relationships and gifts"],
         "Value": ["赠礼进度", "Gift progress"],
@@ -44,14 +58,14 @@ extension HadesLuaBrowser {
         "AssistUnlocks": ["伙伴解锁", "Companion unlocks"],
     ]
 
-    private func label(_ key: HadesLuaValue, _ locale: String, _ catalog: HadesSaveCatalog) -> String {
+    func label(_ key: HadesLuaValue, _ locale: String, _ catalog: HadesSaveCatalog) -> String {
         let name = key.display
         return catalog.names[name]?[locale] ?? Self.labels[name]?[locale == "zh-CN" ? 0 : 1] ?? name
     }
 
     func relationship(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
         guard (2...5).contains(keys.count), case .string(let state) = keys[0], state.elementsEqual("GameState".utf8),
-              case .string(let ownerKey) = keys[1], let root = Self.owners.first(where: { ownerKey.elementsEqual($0.utf8) })
+              case .string(let ownerKey) = keys[1], let root = Self.relationshipRoots.first(where: { ownerKey.elementsEqual($0.utf8) })
         else { return nil }
         let catalog = try HadesSaveCatalog.shared.get()
         let ids = catalog.nativeIds
@@ -91,9 +105,15 @@ extension HadesLuaBrowser {
         return row
     }
 
-    func relationships(_ params: SaveObject) throws -> SaveObject {
+    func ordinaryRow(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
+        try relationship(item, path: path, keys: keys, full: full)
+            ?? narrative(item, path: path, keys: keys, full: full)
+    }
+
+    func ownerPage(_ params: SaveObject, domain: String) throws -> SaveObject {
+        let story = domain == "narrative"
         let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery",
-                                  "Invalid relationship query, owner or page.")
+                                  "Invalid query, owner or page.")
         guard let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
               let limit = BackendFiles.integer(params["limit"] ?? 100), (1...200).contains(limit),
               let query = (params["query"] ?? "") as? String, query.unicodeScalars.count <= 256 else { throw invalid }
@@ -102,7 +122,9 @@ extension HadesLuaBrowser {
         var breadcrumbs = [[String: String]]()
         var groups = [String: [SaveObject]](), order = [String](), matches = Set<String>()
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
-            guard let row = try relationship(node, path: path, keys: keys, full: false) else {
+            let fields = try story ? narrative(node, path: path, keys: keys, full: false)
+                                   : relationship(node, path: path, keys: keys, full: false)
+            guard let row = fields else {
                 if !include { throw invalid }
                 return
             }
@@ -113,7 +135,8 @@ extension HadesLuaBrowser {
                 if !words.isEmpty && !matches.contains(owner) {
                     var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
                     for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
-                    if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
+                    if story { try appendNarrativeText(&terms, keys: keys) }
+                    else if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
                     let text = HadesCatalog.folded(terms.joined(separator: " "))
                     if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
                 }
@@ -140,8 +163,14 @@ extension HadesLuaBrowser {
                 return ("/\(i * 2 + 1)", entries[i].value)
             }
             let root = prefix + "0"
+            if story {
+                for key in ["TextLinesRecord", "CodexStatus"] {
+                    guard let (slot, node) = unique(document.values[0], key) else { continue }
+                    try visit(node, [root, root + slot], [.string(Data(key.utf8))], depth: 2, include: true)
+                }
+            }
             if let (slot, state) = unique(document.values[0], "GameState") {
-                for key in Self.owners {
+                for key in story ? Self.narrativeRoots : Self.relationshipRoots {
                     guard let (child, node) = unique(state, key) else { continue }
                     try visit(node, [root, root + slot, root + slot + child],
                               [.string(Data("GameState".utf8)), .string(Data(key.utf8))], depth: 2, include: true)
