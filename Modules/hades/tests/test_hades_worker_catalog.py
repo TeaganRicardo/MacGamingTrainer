@@ -29,6 +29,7 @@ from swift_test_compiler import compile_swift_test, main_actor_entrypoint, porta
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
 from hades_worker_profiles import check_profile_worker
+from hades_worker_recovery import check_recovery_worker
 from unittest.mock import patch
 
 
@@ -56,6 +57,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     source = root / "main.swift"
     source.write_text("import Foundation\n" + main_actor_entrypoint(r"""
     let args = CommandLine.arguments
+    if args.count == 1 {
+        // An inert copy holds one synthetic lifetime across worker restarts.
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        return
+    }
     let requests = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[3]))) as! [[String: Any]]
     let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [])
     var replies = [[String: Any]]()
@@ -258,6 +264,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         run(version + 3, read, records[str(version)], installed=True)
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
     run(9, [*read, *detached], records["Current"], installed=True, selected=True)
+    check_recovery_worker(root, manifest, host, invoke, suffix)
     check_profile_worker(root, manifest, host, invoke, records)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
 

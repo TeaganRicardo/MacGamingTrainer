@@ -78,10 +78,33 @@ final class HadesWorker: WorkerAdapter {
              .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait, .addChaosPair, .openSellTraits:
             // A detected game is not a session. Detached actions never enter the desired settings.
             throw WorkerFailure("not_connected", "hades.error.notConnected")
+        case .connect:
+            try checkDetachedConnect()
+            fallthrough
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Hades Swift worker does not implement \(command) yet.")
         }
+    }
+
+    // Match pre-session refusals only. A diagnostic probe cannot retire a previous
+    // owner's journal, claim a live session, or publish a new observation on error.
+    private func checkDetachedConnect() throws {
+        let current = try presence.observe()
+        if current.ambiguous { throw WorkerFailure("ambiguous_target", "hades.error.ambiguousTarget") }
+        guard let owner = current.lifetime else {
+            throw WorkerFailure("game_not_running", "hades.error.notRunning")
+        }
+        loadedPreferences = try HadesPreferences.load(from: preferenceStore)
+        let pending: RecoveryDocument?
+        do { pending = try recovery.read() }
+        catch {
+            throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
+        }
+        guard let pending, !owner.replaces(pending.lifetime) else { return }
+        let confirmed = owner.same(pending.lifetime) && pending.requests.first?.outcome == .confirmed
+        throw WorkerFailure("restart_required", confirmed ? "hades.error.commandResultConnectionLost"
+                                                         : "hades.error.restartRequired")
     }
 
     private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil) throws -> WorkerReply {
