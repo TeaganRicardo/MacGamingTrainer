@@ -4,6 +4,7 @@ import Foundation
 struct HadesCatalog {
     typealias Row = [String: Any]
     private let entries: [Row]
+    private let traitsByID: [String: Row]
     let resources: [Row]
     let resourceNames: [Data: [String: String]]
     private let common: Row
@@ -29,12 +30,16 @@ struct HadesCatalog {
             throw CocoaError(.fileReadCorruptFile)
         }
         self.entries = entries
+        var indexed = [String: Row]()
         var lookup = traitDescriptions
         for entry in entries {
-            if let id = entry["id"] as? String, let pair = entry["descriptions"] as? Row {
+            guard let id = entry["id"] as? String else { throw CocoaError(.fileReadCorruptFile) }
+            indexed[id] = entry
+            if let pair = entry["descriptions"] as? Row {
                 lookup[id] = pair
             }
         }
+        traitsByID = indexed
         self.descriptions = lookup
         resources = try load("resource_catalog.json")
         var names = [Data: [String: String]]()
@@ -47,6 +52,10 @@ struct HadesCatalog {
         resourceNames = names
         common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
                   "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
+    }
+
+    func traitEntry(_ id: String) -> Row? {
+        traitsByID[id]
     }
 
     func traitDescription(_ id: String) -> Row {

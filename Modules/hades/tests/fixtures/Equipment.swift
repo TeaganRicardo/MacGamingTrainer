@@ -1,0 +1,193 @@
+import Foundation
+
+private typealias Row = [String: Any]
+
+/// The only exchange source is the recorded resident fixture. Keep the
+/// request and dispatch IDs distinct, including on terminal ACK failure.
+private final class EquipmentReplay: WorkerAdapter {
+    let session: HadesColdConnect
+    let journal: RuntimeRecoveryJournal
+    let owner = ProcessLifetime(pid: 42, identity: "equipment-fixture")
+    let catalog: HadesCatalog
+    var frames: [Row] = []
+    var mode = "normal"
+    var sends = 0
+    var acks = 0
+    var sequence: UInt64 = 0
+
+    init(dataDirectory directory: URL) throws {
+        journal = RuntimeRecoveryJournal(path: directory, codec: JournalFormat.singleRequest(version: 2))
+        session = HadesColdConnect(journal: journal)
+        catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
+    }
+
+    func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
+        let action = SelectedWorkerCommand(rawValue: command)!
+        let deadline = ContinuousClock.now.advanced(by: .seconds(action.timeout))
+        func next(_ id: String) throws -> HadesColdConnect.Receipt {
+            let marker = try journal.read()!.requests[0]
+            precondition(marker.outcome == .unknown && marker.method == command && !session.ready)
+            var row = frames.removeFirst()
+            let direct = row["__mgtReceipt"] != nil
+            let state = row["state"] as? String
+            let waiting = state == "pending" || state == "running"
+            if mode == "badPending" && waiting {
+                row["mutationStarted"] = true
+                frames = [["state": "cancelled", "mutationStarted": false]]
+            }
+            if mode == "regressed" && state == "complete" { row["mutationStarted"] = false }
+            if mode == "dropped" && !waiting { row.removeValue(forKey: "result") }
+            let cancelled = !waiting && (mode == "cancelled" || mode == "started")
+            if cancelled { row = ["state": "cancelled", "mutationStarted": mode == "started"] }
+            if direct {
+                var stamp = row["__mgtReceipt"] as! [String: String]
+                stamp["id"] = id
+                row["__mgtReceipt"] = stamp
+            } else {
+                row["id"] = mode == "stale" && !waiting ? "old" : id
+            }
+            if !waiting, var result = row["result"] as? Row {
+                switch mode {
+                case "wrongEquipment": result["traits"] = [Row]()
+                case "duplicate": result["traits"] = (result["traits"] as! [Row]) + (result["traits"] as! [Row])
+                case "wrongHero": result["heroId"] = "other"
+                case "unchanged": result["canOpenSellTraits"] = true
+                default: break
+                }
+                row["result"] = result
+            }
+            sequence += 1
+            return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: sequence) { [self] in
+                let pending = try journal.read()!.requests[0]
+                if waiting || cancelled || state == "error" {
+                    precondition(pending.outcome == .unknown)
+                } else {
+                    precondition(pending.outcome == .confirmed && pending.receipt?["ackId"] as? String == id)
+                    if mode == "lostAck" { throw BackendStorageError.malformed }
+                }
+                acks += 1
+            }
+        }
+        switch action {
+        case .connect:
+            let target = BackendTarget(lifetime: owner, executable: TrainerTargetExecutable("/fixture"))
+            try session.connect(target, socketPath: "/fixture", deadline: deadline, current: { owner },
+                bootstrap: { request in
+                    ["id": request.id, "result": true, "state": ["pid": NSNull(), "pendingResumePid": NSNull(),
+                        "tainted": false, "cleanupPending": false] as Row]
+                }, verifiedPing: { _, peer in peer == owner }, configure: next)
+        case .status:
+            try session.status(deadline: deadline, current: { owner }, read: next)
+        default:
+            var active: String?
+            _ = try session.equipmentAction(action, params: params, requestID: requestID, catalog: catalog,
+                deadline: deadline, current: { owner }, exchange: { id, step in
+                    switch step {
+                    case .submit(let method, let values):
+                        precondition(active == nil && method == action && id != requestID)
+                        precondition(NSDictionary(dictionary: values).isEqual(to: params.merging(["requestId": requestID]) { _, b in b }))
+                        active = id
+                        sends += 1
+                    case .poll:
+                        precondition(active == id && action == .addTrait)
+                    }
+                    return try next(id)
+                })
+        }
+        return session.observed!.sceneReply()
+    }
+
+    func close() { session.detach() }
+}
+
+@main
+enum Equipment {
+    static func main() throws {
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+        let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("rows.json"))) as! [Row]
+        for (mode, index) in [("normal", -1), ("badPending", 1), ("dropped", 1), ("stale", 1),
+                              ("wrongEquipment", 1), ("duplicate", 1), ("cancelled", 1), ("started", 1),
+                              ("wrongHero", 1), ("lostAck", 1), ("regressed", 2), ("unchanged", 4), ("lostAck", 4)] {
+            let label = index < 0 ? mode : "\(mode)-\(index)"
+            let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
+            let router = try WorkerRouter(adapter: fixture)
+            for (i, row) in rows.enumerated() {
+                let request = row["request"] as! Row
+                let action = SelectedWorkerCommand(rawValue: request["command"] as! String)!
+                precondition(action.timeout == row["timeout"] as! Double)
+                if i == 1 {
+                    let input = request["params"] as! Row
+                    for (k, v): (String, Any) in [("level", true), ("trait", "Unknown"), ("level", 2), ("rarity", "Missing")] {
+                        var bad = input
+                        bad[k] = v
+                        let check = try BackendFiles.json(router.route(["id": "invalid-\(k)-\(v)", "command": action.rawValue, "params": bad]))
+                        precondition((check["error"] as? Row)?["code"] as? String == "invalid_value")
+                    }
+                }
+                if i == 1 || i == 4 {
+                    for hero in ["", "stale"] {
+                        var invalid = request["params"] as! Row
+                        invalid["target"] = ["heroId": hero]
+                        let stale = try BackendFiles.json(router.route(["id": "bad-\(i)-\(hero)", "command": action.rawValue,
+                                                                       "params": invalid]))
+                        let error = stale["error"] as! Row
+                        precondition(error["code"] as? String == (hero.isEmpty ? "stale_target" : "runtime_not_ready"))
+                        precondition(error["presentation"] as? String == "hades.error.staleTarget")
+                    }
+                }
+                if i == index { fixture.mode = mode }
+                fixture.frames = row["frames"] as! [Row]
+                let raw = try router.route(request)
+                let repeated = try router.route(request)
+                precondition(raw == repeated)
+                if mode == "badPending" && i == index {
+                    precondition(fixture.frames.count == 1)
+                } else { precondition(fixture.frames.isEmpty) }
+                if action == .addTrait || action == .openSellTraits {
+                    var changed = request
+                    changed["params"] = ["target": ["heroId": "conflict"]]
+                    let collision = try BackendFiles.json(router.route(changed))
+                    precondition((collision["error"] as? Row)?["code"] as? String == "duplicate_conflict")
+                }
+                let reply = try BackendFiles.json(raw)
+                let error = (reply["error"] as? Row)?["code"] as? String
+                if i == index {
+                    if mode == "cancelled" {
+                        let marker = try fixture.journal.read()
+                        precondition(error == "runtime_not_ready" && marker == nil && fixture.session.ready)
+                        precondition((reply["error"] as? Row)?["presentation"] as? String == "hades.error.runtimeNotReady")
+                        break
+                    }
+                    precondition(error == (mode == "lostAck" ? "restart_required" : "outcome_unknown"))
+                    precondition(!fixture.session.ready && fixture.session.observed == nil)
+                    let fresh = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
+                    let restarted = try WorkerRouter(adapter: fresh)
+                    let refused = try BackendFiles.json(restarted.route(rows[0]["request"] as! Row))
+                    precondition((refused["error"] as? Row)?["code"] as? String == "restart_required")
+                    precondition(fresh.sequence == 0 && fresh.sends == 0)
+                    break
+                }
+                let state = reply["result"] as! Row
+                let expected = row["expected"] as! Row
+                for key in ["traits", "target", "canOpenSellTraits", "scene"] {
+                    precondition((state[key] as! NSObject).isEqual(expected[key]))
+                }
+                let saved = try fixture.journal.read()
+                precondition(saved == nil && fixture.session.ready)
+                if mode == "normal", let rejected = row["refusal"] as? Row {
+                    fixture.frames = rejected["frames"] as! [Row]
+                    let original = rejected["request"] as! Row
+                    let bytes = try router.route(original)
+                    let again = try router.route(original)
+                    let failure = try BackendFiles.json(bytes)["error"] as! Row
+                    let expected = rejected["error"] as! Row
+                    precondition(failure["code"] as? String == expected["code"] as? String)
+                    precondition(failure["presentation"] as? String == expected["presentation"] as? String)
+                    let marker = try fixture.journal.read()
+                    precondition(bytes == again && fixture.frames.isEmpty && marker == nil && fixture.session.ready)
+                }
+            }
+            print(label, fixture.sends, fixture.acks)
+        }
+    }
+}
