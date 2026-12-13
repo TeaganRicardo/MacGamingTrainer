@@ -339,10 +339,44 @@ for (id, variant) in [("quoted", quoted), ("inline", duplicate)] {
 try original.write(to: source, atomically: true, encoding: .utf8)
 let owner = content.appendingPathComponent("Scripts/ResourceLogic.lua")
 let bytes = try Data(contentsOf: owner)
-try Data("-- changed".utf8).write(to: owner)
-request("reward-owner", "save_editor_apply", quests, failure: true)
-request("reward-denied", "save_editor_query", quests, page)
-try bytes.write(to: owner)
+let questSave = root.appendingPathComponent("saves/Profile10.sav")
+let beforeDenial = try Data(contentsOf: questSave)
+let declaration = root.appendingPathComponent("hades2.installed_source_hashes.json")
+let declarationBytes = try Data(contentsOf: declaration)
+let authored: Object = ["domain": "entities", "scope": "story", "search": "BaseGrant"]
+for variant in ["drift", "missing", "incomplete"] {
+    if variant == "drift" {
+        try Data("-- changed".utf8).write(to: owner)
+        request("reward-denied", "save_editor_query", quests, page)
+    } else {
+        try Data(contentsOf: root.appendingPathComponent(variant + ".json")).write(to: declaration)
+    }
+    request(variant + "-apply", "save_editor_apply", quests, failure: true)
+    request(variant + "-review", "save_editor_review", quests, failure: true)
+    request(variant + "-stage", "save_editor_stage", quests,
+        ["entryId": "questClaim:QuestUnlockMoros", "operation": "set", "value": true], failure: true)
+    for language in ["en", "zh-CN"] {
+        var query = authored
+        query["language"] = language
+        request("authored-" + variant + "-" + language, "save_editor_query", quests, query)
+    }
+    let afterDenial = try Data(contentsOf: questSave)
+    precondition(beforeDenial == afterDenial)
+    try bytes.write(to: owner)
+}
+try declarationBytes.write(to: declaration)
+let reset = content.appendingPathComponent("Scripts/StoryResetData.lua")
+let resetBytes = try Data(contentsOf: reset)
+try Data("-- changed reset".utf8).write(to: reset)
+request("authored-unverified", "save_editor_query", quests, authored)
+request("reset-denied", "save_editor_review", quests, failure: true)
+try resetBytes.write(to: reset)
+try Data(contentsOf: root.appendingPathComponent("empty.json")).write(to: declaration)
+request("authored-undeclared", "save_editor_query", quests, authored)
+request("empty-denied", "save_editor_review", quests, failure: true)
+try declarationBytes.write(to: declaration)
+let afterDenial = try Data(contentsOf: questSave)
+precondition(beforeDenial == afterDenial)
 try (decorated + "\nOverwriteTableKeys(QuestData, { Other = { QuestHelpDora = {} } })\n-- source comment").write(to: source, atomically: true, encoding: .utf8)
 try Data("Id=\"Other\" DisplayName=\"Updated\"".utf8).write(to: content.appendingPathComponent("Game/Text/en/Other.sjson"))
 request("reward-retry", "save_editor_review", quests, ["language": "en"])
@@ -669,9 +703,15 @@ def reward_sources(root, game):
     hashes = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in files.items()}
     reset = hashes.pop("StoryResetData.lua")
     del hashes["QuestData.lua"]
-    (root / "hades2.installed_source_hashes.json").write_text(json.dumps({"owners": {
-        "storyReset": {"files": {"StoryResetData.lua": reset}}, "questRewardOwners": {"files": hashes},
-    }}))
+    owners = {"storyReset": {"files": {"StoryResetData.lua": reset}}}
+    (root / "missing.json").write_text(json.dumps({"owners": owners}))
+    for name, group in [
+        ("empty.json", {}),
+        ("incomplete.json", {k: v for k, v in hashes.items() if k != "ResourceLogic.lua"}),
+        ("drift.json", {**hashes, "ResourceLogic.lua": hashlib.sha256(b"-- changed").hexdigest()}),
+        ("hades2.installed_source_hashes.json", hashes),
+    ]:
+        (root / name).write_text(json.dumps({"owners": dict(owners, questRewardOwners={"files": group})}))
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)
     investigation.reward_owner_hashes = hashes
     return investigation
@@ -719,8 +759,28 @@ def check_rewards(root, answers, workspace):
     for action in ("-stale", "-apply"):
         assert answers["quoted" + action]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
         assert answers["inline" + action]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
-    assert answers["reward-owner"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
     assert not claim("reward-denied")["editable"]
+    # The token occurs only in QuestData.lua. Both localized pages must still
+    # find the authored quests while their separate grant actions are blocked.
+    for variant in ("drift", "missing", "incomplete"):
+        for verb in ("stage", "review", "apply"):
+            assert answers[f"{variant}-{verb}"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
+        # Resolve the synthetic declaration through the Python owner verifier.
+        with patch.object(workspace._investigation, "reward_owner_hashes", None), patch(
+            "games.hades2.config.supported_reference_path", return_value=root / f"{variant}.json"
+        ):
+            for language in ("en", "zh-CN"):
+                expected = workspace.query(domain="entities", scope="story", search="BaseGrant", language=language)
+                actual = answers[f"authored-{variant}-{language}"]
+                assert actual["total"] == expected["total"] == 2
+                assert actual["entities"] == expected["entities"]
+                assert actual["nativeEvidenceUnavailable"] is expected["nativeEvidenceUnavailable"] is False
+                grants = [row for e in actual["entities"] for row in e["items"] if row["domain"] == "questRewards"]
+                assert len(grants) == 2 and all(not row["editable"] and not row["mutationKinds"] for row in grants)
+    assert answers["reset-denied"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
+    assert answers["empty-denied"]["presentation"] == "hades2.saveEditor.error.evidenceUnavailable"
+    for key, warning in (("authored-unverified", False), ("authored-undeclared", True)):
+        assert answers[key]["entities"] == [] and answers[key]["nativeEvidenceUnavailable"] is warning
     batch = workspace.stage("questClaim:QuestUnlockMoros", "set", True, language="zh-CN")
     assert answers["reward-batch"] == dict(batch, baselineGeneration=baseline)
     status = workspace.stage("quest:QuestCatchFish", "setEnum", "Unlocked", language="en")
