@@ -208,13 +208,13 @@ struct Hades2SaveHistory {
         }
     }
 
-    static func owns(_ id: String) -> Bool { id.hasPrefix("history:") || id.hasPrefix("objective:") }
+    static func owns(_ id: String) -> Bool { id.hasPrefix("history:") || id.hasPrefix("objective:") || Hades2SaveRelationships.owns(id) }
 
     /// Only the module resolves the mixed string/number path, on the pinned source.
     /// Core stores this as a set; the Host still sees setEnum and its original choices.
     struct Edit {
         let path: [Any]
-        let objective: Bool
+        let createParent: Bool
         let value: LuaValue?
 
         init(row: SaveObject, operation: String?, input: Any?) throws {
@@ -222,12 +222,12 @@ struct Hades2SaveHistory {
                                       "Expected a writable Hades II record and a matching typed value.")
             guard let operation, row["mutationKinds"] as? [String] == [operation] else { throw invalid }
             path = row["path"] as! [Any]
-            objective = row["domain"] as? String == "progression" && row["rawTyped"] == nil
-            if objective {
+            createParent = ["progression", "relationships"].contains(row["domain"] as! String) && row["rawTyped"] == nil
+            if createParent {
                 guard let count = BackendFiles.integer(input), (0...Hades2SaveCodec.maxInteger).contains(count) else {
                     throw invalid
                 }
-                // A zero objective removes that key; a zero FishingFails explicitly stores it.
+                // A zero native interaction or objective removes that key; a zero FishingFails explicitly stores it.
                 value = count == 0 ? nil : .number(bits: Double(count).bitPattern)
                 return
             }

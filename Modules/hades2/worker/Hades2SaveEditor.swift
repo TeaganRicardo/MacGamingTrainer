@@ -94,7 +94,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             codec.equipmentDrafts = continuous.filter(Hades2SaveEquipment.owns)
             var result = try dispatch(command, params: input)
             result["continuousDraftEntryIds"] = continuous.filter {
-                !Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0)
+                codec.removedInteractions[$0] == nil && (!Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0))
             }
             return result
         }
@@ -199,7 +199,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["choiceNames"] = row["choiceNames"] ?? [String: String]()
             change["choiceDescriptions"] = row["choiceDescriptions"] ?? SaveObject()
             change["content"] = [String]()
-            change["hostName"] = NSNull()
+            change["hostName"] = row["hostName"] ?? NSNull()
             change["effects"] = [SaveObject]()
             return change
         }

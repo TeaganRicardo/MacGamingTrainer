@@ -19,6 +19,7 @@ from build_inputs import runtime_source_files
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
+from games.hades2.save_arcana import CARDS, LAYOUT
 from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import RESOURCE_IDS
@@ -319,6 +320,8 @@ for (i, batch) in [mixedCards, Array(mixedCards.reversed())].enumerated() {
 }
 let malformed = request("bad-arcana", "save_editor_open", [:], ["source": key(4), "target": key(4)])
 request("prior-gift", "save_editor_stage", malformed, gift("Hecate", "GiftPoints", 4))
+request("gift-overlap", "save_editor_stage", malformed, claim, failure: true)
+request("retained-gift", "save_editor_review", malformed, ["language": "en"])
 request("prior-status", "save_editor_stage", malformed, status("QuestHelpDora", "Complete"))
 request("duplicate-bonus", "save_editor_stage", malformed, card("ChanneledCast:Level", 3), failure: true)
 request("original-level", "save_editor_stage", malformed, card("ChanneledCast:Level", 2))
@@ -376,6 +379,33 @@ let repaired = request("gear-repaired", "save_editor_apply", damaged, ["draftEnt
 request("after-repair", "save_editor_query", repaired, ["domain": "weapons"])
 request("bad-revoke", "save_editor_stage", repaired, gear("aspect:BaseStaffAspect", 0), failure: true)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile11.sav")).write(to: root.appendingPathComponent("repaired.sav"))
+let duplicateRoot = request("duplicate-root", "save_editor_open", [:], ["source": key(13), "target": key(13)])
+let equipCard = card("ChanneledCast:Equipped", true)
+let give = gift("Hecate", "GiftPoints", 8)
+for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [equipCard, claim]].enumerated() {
+    request("prior-\(i)", "save_editor_stage", duplicateRoot, edits[0])
+    request("overlap-\(i)", "save_editor_stage", duplicateRoot, edits[1], failure: true)
+    request("retained-\(i)", "save_editor_review", duplicateRoot, ["language": "en"])
+    request("clear-\(i)", "save_editor_cancel", duplicateRoot)
+}
+try Data(contentsOf: root.appendingPathComponent("saves/Profile13.sav")).write(to: root.appendingPathComponent("duplicate.sav"))
+let social = request("social-open", "save_editor_open", [:], ["source": key(12), "target": key(12)])
+request("social-list", "save_editor_query", social, ["domain": "relationships", "language": "en", "limit": 200])
+request("story-gifts", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "en", "search": "Gift"])
+request("story-alias", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "en", "search": "捉迷藏"])
+let talk = "interaction:NPC_Hecate_01", excluded = "interaction:NPC_HorseAndChariot_01", raw = "interaction:Future"
+for (i, params) in [
+    gear(talk, 0), gear("interaction:NPC_Hecate_Story_01", 9), gear("specialInteraction:NPC_Hecate_01", 7),
+    gear(excluded, 0), gear(raw, 0), gift("Hecate", "GiftPoints", 5)
+].enumerated() {
+    request("social-\(i)", "save_editor_stage", social, params)
+}
+for (i, params) in [gear(talk, true), gear(talk, 1.5), gear("interaction:Absent", 1), gear(raw, false)].enumerated() {
+    request("bad-social-\(i)", "save_editor_stage", social, params, failure: true)
+}
+request("social-review", "save_editor_review", social, ["language": "en"])
+request("social-apply", "save_editor_apply", social, ["draftEntryIds": [talk, excluded, raw]])
+try Data(contentsOf: root.appendingPathComponent("saves/Profile12.sav")).write(to: root.appendingPathComponent("social.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -681,6 +711,9 @@ def exercise(root):
     gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
     (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
+    # A direct status can share this malformed root with a gift if its
+    # completion owner exists. A payout would add the last-resource field.
+    duplicate.lua_state["GameState"]["QuestsCompleted"] = table({})
     duplicate.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
     duplicate.lua_state["GameState"]["MetaUpgradeState"]["ChanneledCast"]["AdjacencyBonuses"] = LuaTable(
         0, 2, [("CustomMultiplier", 2), ("CustomMultiplier", 3)])
@@ -692,6 +725,24 @@ def exercise(root):
     damaged.lua_state["GameState"]["WorldUpgradesAdded"] = LuaTable(
         0, 2, [("StaffRaiseDeadAspect", True), ("StaffRaiseDeadAspect", False)])
     (saves / "Profile11.sav").write_bytes(damaged.to_bytes())
+    social = Hades2SaveDocument.from_bytes(document(120, "social"))
+    social.lua_state["GameState"]["NPCInteractions"] = table({"NPC_Hecate_01": 1, "NPC_HorseAndChariot_01": 3, "Future": 8})
+    social.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
+    for name in ("Café", "Cafe\u0301"):
+        social.lua_state["GameState"]["GiftRecord"][name] = table({"GiftPoints": 2})
+    (saves / "Profile12.sav").write_bytes(social.to_bytes())
+    # With an existing layout, only the two missing derived cost caches
+    # would change the duplicated owner's key sequence during finalization.
+    deck = Hades2SaveDocument.from_bytes(document(130, "duplicate root"))
+    state = deck.lua_state["GameState"]
+    state["GiftRecord"]["Hecate"] = table({"GiftPoints": 7})
+    state["MetaUpgradeState"] = table({name: table({"Unlocked": True, "Level": 1}) for name in CARDS})
+    state["MetaUpgradeCardLayout"] = table({i: table(dict(enumerate(row, 1))) for i, row in enumerate(LAYOUT, 1)})
+    state["MetaUpgradeLimitLevel"] = state["MetaUpgradeMaxLevelCountCache"] = 0
+    state["MetaUpgradeUnlockedCountCache"] = len(CARDS)
+    fields = [*state.entries(), ("Duplicate", 1), ("Duplicate", 2)]
+    deck.lua_state["GameState"] = LuaTable(0, len(fields), fields)
+    (saves / "Profile13.sav").write_bytes(deck.to_bytes())
     (saves / "Profile5.sav").write_bytes(b"corrupt but a replaceable target")
     (saves / "Profile4.v.sav").write_bytes(b"marker")
     (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
@@ -826,12 +877,37 @@ def exercise(root):
     assert {file.name: file.read_bytes() for file in saves.iterdir()} == initial
     assert all(row["valid"] for row in service.list_state()["snapshots"])
     check_rewards(root, answers, quests)
+    for i in range(4):
+        assert answers[f"overlap-{i}"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+        assert answers[f"prior-{i}"] == answers[f"retained-{i}"]
+    assert (root / "duplicate.sav").read_bytes() == initial["Profile13.sav"]
+    assert answers["gift-overlap"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    assert answers["prior-gift"] == answers["retained-gift"]
     assert answers["duplicate-bonus"]["presentation"] == "hades2.saveEditor.error.invalidMutation"
     assert answers["original-level"] == answers["prior-status"]
     assert [row["after"] for row in answers["retry-gift"]["actions"]] == [5, "Complete"]
     assert (root / "bad-cards.sav").read_bytes() == initial["Profile4.sav"]
     check_arcana(root, answers, quests)
     check_equipment(root, answers, quests)
+    key = {"rootId": "main", "relativePath": "Profile12.sav"}
+    social = Hades2SaveWorkspace.open(service, source=key, target=key, game_path=game)
+    assert answers["social-list"]["items"] == social.query(domain="relationships", language="en", limit=200)["items"]
+    gifts = social.query(domain="entities", scope="story", language="en", search="Gift")
+    assert answers["story-gifts"]["entities"] == gifts["entities"]
+    story = social.query(domain="entities", scope="story", language="en", search="捉迷藏")
+    assert answers["story-alias"]["entities"] == story["entities"] and story["total"] > 0
+    talk, raw = "interaction:NPC_Hecate_01", "interaction:Future"
+    for entry, value in [(talk, 0), ("interaction:NPC_Hecate_Story_01", 9), ("specialInteraction:NPC_Hecate_01", 7),
+                         ("interaction:NPC_HorseAndChariot_01", 0), (raw, 0), ("gift:Hecate:GiftPoints", 5)]:
+        social.stage(entry, "set", value, language="en")
+    baseline = answers["social-open"]["baselineGeneration"]
+    assert answers["social-review"] == dict(social.review(language="en"), baselineGeneration=baseline)
+    assert answers["social-apply"]["continuousDraftEntryIds"] == [talk, raw]
+    social.apply()
+    applied = Hades2SaveDocument.load(root / "social.sav")
+    assert _encode_luabins(applied.lua_values) == _encode_luabins(social.document.lua_values)
+    counts = applied.lua_state["GameState"]["NPCInteractions"]
+    assert "NPC_Hecate_01" not in counts and "NPC_HorseAndChariot_01" not in counts and counts["Future"] == 0
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
 
 
