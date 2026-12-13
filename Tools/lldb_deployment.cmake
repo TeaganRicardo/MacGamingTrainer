@@ -1,8 +1,12 @@
 # Opt-in for clean Apple Silicon debugger builds only. Export the absolute
 # CMAKE_TOOLCHAIN_FILE through configure *and* build so nested CMake runs see it.
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../app.json" _mgt_product)
+string(JSON _mgt_type TYPE "${_mgt_product}" minimumMacOS)
+if(NOT _mgt_type STREQUAL "STRING")
+    message(FATAL_ERROR "Invalid minimumMacOS in app.json: expected a string")
+endif()
 string(JSON _mgt_minimum GET "${_mgt_product}" minimumMacOS)
-if(NOT _mgt_minimum MATCHES "^[0-9]+[.][0-9]+([.][0-9]+)?$")
+if(NOT _mgt_minimum MATCHES "^[0-9][0-9]?[.][0-9][0-9]?([.][0-9][0-9]?)?$")
     message(FATAL_ERROR "Invalid minimumMacOS in app.json")
 endif()
 if((DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT CMAKE_OSX_DEPLOYMENT_TARGET STREQUAL _mgt_minimum)
@@ -11,5 +15,6 @@ if((DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT CMAKE_OSX_DEPLOYMENT_TARGET STRE
 endif()
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Debugger host architecture")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "${_mgt_minimum}" CACHE STRING "Debugger minimum macOS")
+unset(_mgt_type)
 unset(_mgt_minimum)
 unset(_mgt_product)
