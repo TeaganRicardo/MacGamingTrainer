@@ -26,6 +26,9 @@ final class HadesColdConnect {
         let scene: String
         let heroID: String
         let ready: Bool
+        var hasLoadedResources: Bool {
+            fields["resourcesReady"] as? Bool == true && ["house", "courtyard", "run", "loading"].contains(scene)
+        }
 
         init(_ bytes: Data, id: String, read: Exchange, pid: Int32) throws {
             let envelope = try BackendFiles.json(bytes)
@@ -71,7 +74,7 @@ final class HadesColdConnect {
     struct Refusal: Error {
         enum Reason: String {
             case invalidValue, staleRoom, staleDoor, staleTrait, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
-            case cancelledBeforeStart
+            case resourcesNotReady, cancelledBeforeStart
         }
         let id: String
         let reason: Reason
@@ -153,20 +156,23 @@ final class HadesColdConnect {
         }
     }
 
-    /// One direct status receipt on the previously verified Hero. A response
-    /// that cannot prove this operation must not be acknowledged or retried.
+    /// Only set_resource follows the loaded save rather than a verified Hero.
+    /// A response that cannot prove its owner must not be acknowledged or retried.
     func perform(
         _ method: String, requestID: String? = nil, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         validate: (Observation) -> Bool, dispatch: (String) throws -> Receipt
     ) throws -> Observation {
-        guard let owner = session.binding, let previous = session.observed, session.ready else {
+        let permanent = method == SelectedWorkerCommand.setResource.rawValue
+        guard let owner = session.binding, let previous = session.observed,
+              permanent ? previous.hasLoadedResources : session.ready else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
         do {
             try session.observe(previous, for: owner, verifiedReady: false)
             return try receive(.command(method), owner: owner, valid: valid, requestID: requestID, validate: {
-                $0.ready && $0.heroID.utf8.elementsEqual(previous.heroID.utf8) && validate($0)
+                if permanent { return $0.hasLoadedResources && validate($0) }
+                return $0.ready && $0.heroID.utf8.elementsEqual(previous.heroID.utf8) && validate($0)
             }, dispatch: dispatch)
         } catch let refusal as Refusal {
             // Only verified no-effect failures independent of a stale owner
@@ -174,10 +180,11 @@ final class HadesColdConnect {
             let retainsOwner: Bool
             switch refusal.reason {
             case .invalidValue, .unsupportedTrait, .cancelledBeforeStart: retainsOwner = true
-            case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable, .runtimeNotReady: retainsOwner = false
+            case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable,
+                 .resourcesNotReady, .runtimeNotReady: retainsOwner = false
             }
             if retainsOwner && valid() {
-                do { try session.observe(previous, for: owner, verifiedReady: true) }
+                do { try session.observe(previous, for: owner, verifiedReady: previous.ready) }
                 catch {
                     if session.binding == owner { detach() }
                     throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
