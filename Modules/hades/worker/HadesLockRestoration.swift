@@ -6,7 +6,8 @@ extension HadesColdConnect {
     /// The caller supplies the durable document, never a one-shot action.
     func restoreLocks(
         _ preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant,
-        current: () -> ProcessLifetime?, dispatch: (String, HadesPreferences.Fields) throws -> Receipt
+        current: () -> ProcessLifetime?, validate: (Observation) -> Bool = { _ in true },
+        dispatch: (String, HadesPreferences.Fields) throws -> Receipt
     ) throws -> Observation {
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         guard let desired = try? LockSettings(preferences) else { throw invalid }
@@ -32,7 +33,8 @@ extension HadesColdConnect {
                                               "rerolls": preferences["rerollsLock"]!]
         if includeResources { params["resourceLocks"] = desired.resources }
         return try perform("configure_locks", deadline: deadline, current: current, validate: {
-            (try? LockSettings(observed: $0.fields)) != nil && (!includeResources || $0.fields["resourcesReady"] as? Bool == true)
+            (try? LockSettings(observed: $0.fields)) != nil && validate($0) &&
+                (!includeResources || $0.fields["resourcesReady"] as? Bool == true)
         }, dispatch: { try dispatch($0, params) })
     }
 }
