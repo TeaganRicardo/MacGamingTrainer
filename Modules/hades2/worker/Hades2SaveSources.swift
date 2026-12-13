@@ -118,6 +118,8 @@ struct Hades2SaveSources {
     private static let mask = try! NSRegularExpression(pattern: ignored)
     private static let assignment = try! NSRegularExpression(pattern:
         #"(?m)(?:^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?|\bOverwriteTableKeys\s*\(\s*(QuestData|ResourceData)\s*,\s*)\{"#)
+    private static let inlineMember = try! NSRegularExpression(pattern:
+        #"(?<=[{,;])[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?\{"#)
     private static let tokens = try! NSRegularExpression(pattern: ignored + #"|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[^\s]"#)
 
     private mutating func scan(_ source: String) {
@@ -133,10 +135,14 @@ struct Hades2SaveSources {
             let group = match.range(at: 1).location == NSNotFound ? 2 : 1
             named[NSMaxRange(match.range) - 1] = text.substring(with: match.range(at: group))
         }
+        var members = [Int: String]()
+        for match in Self.inlineMember.matches(in: scan, range: bounds) {
+            members[NSMaxRange(match.range) - 1] = text.substring(with: match.range(at: 1))
+        }
         var opens = [Int]()
         for (i, c) in masked.enumerated() {
             if c == 123 { opens.append(i) }
-            if c == 125, let start = opens.popLast(), let parent = opens.last, let id = named[start] {
+            if c == 125, let start = opens.popLast(), let parent = opens.last, let id = named[start] ?? members[start] {
                 let body = NSRange(location: start, length: i - start + 1)
                 switch named[parent] {
                 case "QuestData": quests.entries[id, default: []].append(text.substring(with: body))
@@ -164,13 +170,14 @@ struct Hades2SaveSources {
                 .map { raw.substring(with: $0.range) }.filter { !$0.hasPrefix("--") }
             var local = [String: String]()
             var parents = [String]()
-            var seen = [Set<String>()]
+            var depth = 1
+            var seen = Set<String>()
             let keys = ["InheritFrom", "RewardResourceName", "RewardResourceAmount", "OnAddedFunctionName",
                         "IgnoreAsLastResourceGained"]
             var pending: (key: String, start: Int)?
             for i in words.indices.dropFirst() {
                 let token = words[i]
-                if seen.count == 1, let (key, start) = pending, [",", ";", "}"].contains(token) {
+                if depth == 1, let (key, start) = pending, [",", ";", "}"].contains(token) {
                     guard start < i else { throw invalid("Missing value for " + key) }
                     let value = words[start..<i]
                     if key == "InheritFrom" {
@@ -183,13 +190,20 @@ struct Hades2SaveSources {
                     }
                     pending = nil
                 }
-                if token == "{" { seen.append([]) }
-                if token == "}" { seen.removeLast() }
-                guard keys.contains(token), i + 1 < words.count, words[i + 1] == "=" else { continue }
-                guard seen[seen.count - 1].insert(token).inserted else {
-                    throw invalid("Save Editor native source has a duplicate field: " + token)
+                if token == "{" { depth += 1 }
+                if token == "}" { depth -= 1 }
+                guard depth == 1 else { continue }
+                var key = token, end = i + 1
+                if token == "[", ["{", ",", ";"].contains(words[i - 1]),
+                   i + 2 < words.count, words[i + 2] == "]", ["'", "\""].contains(words[i + 1].prefix(1)) {
+                    key = String(words[i + 1].dropFirst().dropLast())
+                    end += 2
                 }
-                if seen.count == 1 { pending = (token, i + 2) }
+                guard keys.contains(key), end < words.count, words[end] == "=" else { continue }
+                guard seen.insert(key).inserted else {
+                    throw invalid("Save Editor native source has a duplicate field: " + key)
+                }
+                pending = (key, end + 1)
             }
             var resolved = [String: String]()
             for parent in parents {
