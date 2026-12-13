@@ -72,13 +72,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     let deadline = Date().addingTimeInterval(15)
     for (index, original) in requests.enumerated() {
         var request = original
-        if request["id"] as? String == "refresh-diagnose" {
+        let step = request["id"] as? String
+        if step == "refresh-diagnose" || step == "changed-receipt" {
             while replies.count < index && !exited && Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.005))
             }
             precondition(replies.count == index)
-            let contents = URL(fileURLWithPath: args[0]).deletingLastPathComponent().deletingLastPathComponent()
-            try Data("changed-build".utf8).write(to: contents.appendingPathComponent("Resources/Content/buildinfo.txt"))
+            if step == "changed-receipt" {
+                // Publish a new synthetic request between two replies in this worker.
+                let path = URL(fileURLWithPath: args[5])
+                try Data(contentsOf: path.appendingPathExtension("next")).write(to: path, options: .atomic)
+            } else {
+                let contents = URL(fileURLWithPath: args[0]).deletingLastPathComponent().deletingLastPathComponent()
+                try Data("changed-build".utf8).write(to: contents.appendingPathComponent("Resources/Content/buildinfo.txt"))
+            }
         }
         // Resolve fixture references only in the Host. The worker sees the real
         // identity returned by Open or Apply for the specific document.
@@ -128,11 +135,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     symbols = root / "backend/symbols.json"
     symbols.write_text(json.dumps({"symbols": {"marker": 1}}))
 
-    def invoke(home, launcher, batch):
+    def invoke(home, launcher, batch, *, replace_journal=None):
         inputs, output = home / "requests", home / "replies"
         inputs.write_text(json.dumps(batch))
+        extra = [str(replace_journal)] if replace_journal else []
         launch_fixture(
-            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
+            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output), *extra],
             check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
         )
@@ -215,6 +223,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                         reference["status"] = "unknown"
                 assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
+        return home, launcher
 
     run(0, requests)
     current = default_preferences()
@@ -282,5 +291,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     fixture.write_text(json.dumps(metadata))
     with patch.dict(config.SUPPORTED_BUILD, uuid=uuid):
         refreshed = [*read, dict(read[-1], id="refresh-diagnose")]
-        run(10, refreshed, records["Current"], installed=True, selected=True)
+        home, launcher = run(10, refreshed, records["Current"], installed=True, selected=True)
+        # A compatible Intel slice with advisory metadata drift must not be
+        # refused as incompatible, or mistaken for a connected game.
+        observed, refused = invoke(home, launcher, [
+            {"id": "selected", "command": "status"}, {"id": "attempt", "command": "connect"},
+        ])["replies"]
+        assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
+        assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
     print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 2 * len(detached) + 1} full Host receipt comparisons match")
