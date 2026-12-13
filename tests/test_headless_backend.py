@@ -1,0 +1,122 @@
+"""Exercise the real terminal entry point, including transport and cleanup."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from Tools.run_backend import difference  # noqa: E402
+
+
+def run(root, *args, code=0):
+    scratch = root / "tmp"
+    scratch.mkdir(exist_ok=True)
+    env = dict(os.environ, TMPDIR=str(scratch), HOME=str(root / "unused"), CFFIXED_USER_HOME=str(root / "unused"))
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", ROOT / "Tools/run_backend.py", *args],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        timeout=45,
+    )
+    assert result.returncode == code, (result.stderr, result.stdout[:2000])
+    assert not list(scratch.iterdir()) and not (root / "unused").exists()
+    report = json.loads(result.stdout)
+    assert report["ok"] is (code == 0)
+    return report
+
+
+def sequence(root, *requests, options=(), **kwargs):
+    return run(root, *options, *(arg for request in requests for arg in ("--request", json.dumps(request))), **kwargs)
+
+
+def journeys(root, *options):
+    report = run(root, *options, "--scenario", "reference-smoke")
+    assert report["stateDiff"] == {"connected": {"before": False, "after": True}, "gold": {"after": 42}}
+    assert report["cleanShutdown"] and report["startupThroughHelloSeconds"] > 0 and report["warmSeconds"] > 0
+    steps = report["steps"]
+    assert [s["request"]["command"] for s in steps] == ["hello", "status", "connect", "set_gold", "status"]
+    assert steps[-1]["reply"]["targetScope"] == {"kind": "observation"}
+    assert steps[-1]["reply"]["result"]["gold"] == 42
+    if not options:
+        assert "backend.adapter_dispatch" in {p["phase"] for p in steps[3]["phases"]}
+
+    report = run(root, *options, "--scenario", "reference-save")
+    opened, query, close = report["steps"][2:5]
+    assert query["request"]["params"]["workspaceId"] == opened["reply"]["result"]["workspaceId"]
+    assert query["reply"]["result"]["rows"][0]["value"] == 12
+    assert close["reply"]["result"]["closed"] and report["cleanShutdown"]
+
+    bad = {"id": "bad", "command": "status", "params": None}
+    invalid = sequence(root, bad, {"command": "connect"}, options=options, code=1)
+    assert invalid["steps"][2]["request"] == bad
+    assert invalid["steps"][2]["reply"]["id"] == "bad"
+    assert invalid["steps"][2]["reply"]["error"]["code"] == "invalid_request"
+    assert "targetScope" not in invalid["steps"][2]["reply"]
+    assert invalid["stateDiff"] == {} and len(invalid["steps"]) == 4 and invalid["cleanShutdown"]
+
+    old = {"id": "old", "command": "set_gold", "params": {"value": 0}}
+    conflict = {**old, "params": {"value": False}}
+    report = sequence(
+        root,
+        {"command": "connect"},
+        old,
+        {"command": "set_gold", "params": {"value": 25}},
+        old,
+        conflict,
+        options=options,
+        code=1,
+    )
+    original, _, repeated, rejected = report["steps"][3:7]
+    assert repeated["previousStep"] == 3 and repeated["sameReceipt"]
+    assert original["reply"] == repeated["reply"]
+    assert not rejected["sameReceipt"] and rejected["reply"]["error"]["code"] == "duplicate_conflict"
+    assert report["stateDiff"]["gold"] == {"after": 25}  # Do not treat a frozen replay as current state.
+
+    shortcuts = {f"Key{i}": {"keyCode": i, "modifiers": 256, "keyLabel": "名字"} for i in range(300)}
+    profile = {"command": "save_profile", "id": "large", "params": {"name": "fixture", "shortcuts": shortcuts}}
+    result = sequence(root, profile, profile, options=options)
+    for step in result["steps"][2:4]:
+        assert step["requestFramed"] and step["replyFramed"]
+        assert step["reply"]["result"]["profiles"][0]["shortcuts"] == shortcuts
+    assert result["steps"][3]["sameReceipt"]
+
+
+def main():
+    assert difference({"a": False, "b": None}, {"a": 0, "c": None}) == {
+        "a": {"before": False, "after": 0},
+        "b": {"before": None},
+        "c": {"after": None},
+    }
+    with tempfile.TemporaryDirectory(prefix="mgt-runner-test-") as directory:
+        root = Path(directory).resolve()
+        journeys(root)
+        if len(sys.argv) > 1:
+            journeys(root, "--implementation", "swift", "--worker", str(Path(sys.argv[1]).resolve()))
+
+        dead = root / "abrupt"
+        dead.write_text("#!/bin/sh\nexit 7\n")
+        dead.chmod(0o700)
+        failed = run(root, "--implementation", "swift", "--worker", dead, "--scenario", "reference-smoke", code=2)
+        assert "no retry" in failed["failure"] and len(failed["steps"]) == 1 and not failed["cleanShutdown"]
+        dead.write_text("""#!/bin/sh
+read request
+echo '{"type":"result","id":"unrelated","ok":true,"result":{}}'
+""")
+        mismatch = run(root, "--implementation", "swift", "--worker", dead, "--scenario", "reference-smoke", code=2)
+        assert "mismatched" in mismatch["failure"] and len(mismatch["steps"]) == 1
+        for raw in (
+            '{"command":"status","type":"mgt.file"}',
+            '{"command":"status","params":NaN}',
+            '{"command":"bogus"}',
+        ):
+            assert not run(root, "--request", raw, code=2).get("steps")
+
+
+if __name__ == "__main__":
+    main()
+    print("headless_backend_ok")
