@@ -8,6 +8,7 @@ final class Hades2Worker: WorkerAdapter {
     static let actionFields: Set<String> = ["requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId"]
     private let presence: Hades2Presence
     private var reader: Hades2SnapshotReader?
+    private var connection: Hades2Connection?
     typealias Saves = (worker: WorkerSave<Hades2SaveCodec>, codec: Hades2SaveCodec)
     private let saves: Saves?
     private let profiles: Hades2Profiles?
@@ -35,7 +36,9 @@ final class Hades2Worker: WorkerAdapter {
 
     func replyReplayed() { previous = nil }
 
-    init(reader: Hades2SnapshotReader?, presence: Hades2Presence, saves: Saves? = nil, profiles: Hades2Profiles? = nil) {
+    init(reader: Hades2SnapshotReader?, presence: Hades2Presence, saves: Saves? = nil, profiles: Hades2Profiles? = nil,
+         connection: Hades2Connection? = nil) {
+        self.connection = connection
         self.presence = presence
         self.profiles = profiles
         self.saves = saves
@@ -69,6 +72,21 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         }
         switch action {
+        case .connect where connection != nil:
+            guard let attempt = connection, reader == nil else { throw WorkerFailure.invalid("Already connected") }
+            for key in ["probeRuntime", "recoverLostAttach"] {
+                if let value = params[key], (value as? NSNumber) !== kCFBooleanTrue, (value as? NSNumber) !== kCFBooleanFalse {
+                    throw WorkerFailure("invalid_request", "hades2.error.\(key)Boolean")
+                }
+            }
+            guard params["probeRuntime"] as? Bool != false else {
+                throw WorkerFailure.invalid("An initial resident observation is required")
+            }
+            previous = nil
+            connection = nil
+            let accepted = try attempt.connect()
+            reader = accepted.reader
+            return publish(accepted.reply, full: true)
         case .disconnect where reader == nil, .runtimeReset where reader == nil:
             return try publish(configuration(action, params), full: true)
         case .scan, .reloadPreferences, .resetDesired:
@@ -177,7 +195,13 @@ final class Hades2SnapshotReader {
         ]
     }
 
-    private func snapshot(_ first: Data, catalogGeneration: String?) throws -> Object {
+    struct InitialStatus {
+        let deadline: ContinuousClock.Instant
+        let requireLease: () throws -> Void
+        let confirm: () throws -> Void
+    }
+
+    private func snapshot(_ first: Data, catalogGeneration: String?, initial: InitialStatus? = nil) throws -> Object {
         func decode(_ data: Data) throws -> Object {
             guard let row = try TrainerJSON.request(with: data) as? Object else {
                 throw Hades2ResidentObservation.Failure("Expected a resident snapshot object")
@@ -190,12 +214,15 @@ final class Hades2SnapshotReader {
         let result = Result { () throws -> Object in
             let row = try decode(first)
             guard row["__trainerStatusPage"] != nil else { return row }
+            let pageLimit = ContinuousClock.now.advanced(by: source.pageTimeout)
             let bytes = try Hades2ResidentObservation.readPages(
-                first: row, resultLimit: source.resultLimit, deadline: .now.advanced(by: source.pageTimeout),
+                first: row, resultLimit: source.resultLimit, deadline: min(initial?.deadline ?? pageLimit, pageLimit),
                 acknowledge: {
+                    try initial?.requireLease()
                     pending = false
                     try release()
                 }, readNext: { offset in
+                    try initial?.requireLease()
                     let data = try self.source.page(offset: offset, catalogGeneration: catalogGeneration)
                     pending = true
                     return try decode(data)
@@ -227,9 +254,10 @@ final class Hades2SnapshotReader {
         return WorkerReply(row, target: ["kind": "process", "pid": source.lifetime.pid])
     }
 
-    func status() throws -> WorkerReply {
+    func status(initial: InitialStatus? = nil) throws -> WorkerReply {
         if let connectionError { throw connectionError }
-        return try accept(decodeSnapshot(source.status(acknowledgedRevision: observation.revision)))
+        let raw = try source.status(acknowledgedRevision: observation.revision)
+        return try accept(decodeSnapshot(raw, initial: initial), initial: initial)
     }
 
     func setResource(_ resource: String, amount: Int, requestID: String) throws -> WorkerReply {
@@ -264,8 +292,8 @@ final class Hades2SnapshotReader {
         }
     }
 
-    private func decodeSnapshot(_ raw: Data) throws -> Object {
-        do { return try snapshot(raw, catalogGeneration: nil) }
+    private func decodeSnapshot(_ raw: Data, initial: InitialStatus? = nil) throws -> Object {
+        do { return try snapshot(raw, catalogGeneration: nil, initial: initial) }
         catch { throw unresolved() }
     }
 
@@ -276,7 +304,8 @@ final class Hades2SnapshotReader {
                              diagnostic: "游戏调用结果不明，未自动重试；请检查游戏并重启。")
     }
 
-    private func accept(_ wire: Object, change: Hades2ResourceChange? = nil) throws -> WorkerReply {
+    private func accept(_ wire: Object, change: Hades2ResourceChange? = nil,
+                        initial: InitialStatus? = nil) throws -> WorkerReply {
         var state: Object
         let receipt: Object?
         do {
@@ -308,6 +337,14 @@ final class Hades2SnapshotReader {
         let unknown = wire["runtimeOutcomeUnknown"] as? NSNumber
         if unknown === kCFBooleanTrue || action?["outcome"] as? String == "outcome_unknown" {
             throw unresolved()
+        }
+        if let initial {
+            let capabilities = state["capabilities"] as? Object
+            guard observation.generation != nil, observation.revision != nil,
+                  let status = state["status"] as? String, ["ready", "waiting"].contains(status),
+                  (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else { throw unresolved() }
+            try initial.confirm()
+            try initial.requireLease()
         }
         try release(receipt)
         return WorkerReply(state, target: ["kind": "process", "pid": source.lifetime.pid])
