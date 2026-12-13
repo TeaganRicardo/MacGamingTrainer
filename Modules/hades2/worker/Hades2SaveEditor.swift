@@ -78,9 +78,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
             let rows = try codec.stagedRows(document, entryIDs: drafts, generation: baseline, language: language)
-            let editable = Set(rows.filter { $0["editable"] as! Bool }.map { $0["id"] as! String })
-            var seen = Set<String>()
-            let continuous = drafts.filter { editable.contains($0) && seen.insert($0).inserted }
+            var editable = Set(rows.filter { $0["editable"] as! Bool }.map { Data(($0["id"] as! String).utf8) })
+            let continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
             var result = try dispatch(command, params: input)
             result["continuousDraftEntryIds"] = continuous
             return result
@@ -142,7 +141,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let resource = total.owner.resource
             let title = codec.text?.index(language: language).displayNames[resource] ?? resource
             effect["name"] = (language == "zh-CN" ? "赠礼资源累计 · " : "Gift resource total · ") + title
-            let index = actions.firstIndex { $0["id"] as? String == total.owner.id }!
+            let index = actions.firstIndex { ($0["id"] as! String).utf8.elementsEqual(total.owner.id.utf8) }!
             actions[index]["effects"] = [effect]
         }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,

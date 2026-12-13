@@ -61,6 +61,12 @@ private struct SaveTarget {
     var digest: String
 }
 
+// Module entry IDs address physical records. Canonically equivalent Unicode
+// strings can name two different records, even in the same document.
+private func matchesEntry(_ row: SaveObject, _ id: String) -> Bool {
+    (row["id"] as? String)?.utf8.elementsEqual(id.utf8) == true
+}
+
 private struct SaveEdit {
     let id: String
     let operation: String
@@ -226,17 +232,17 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         let after = try doc.codec.stagedRows(draft, entryIDs: ids, generation: doc.generation, language: language)
         // Validate dependent edits together. A setter can also synchronize
         // other copies, so only the selected field determines a no-op.
-        if let id, let oldRow = before.first(where: { $0["id"] as? String == id }),
-           let newRow = after.first(where: { $0["id"] as? String == id }),
+        if let id, let oldRow = before.first(where: { matchesEntry($0, id) }),
+           let newRow = after.first(where: { matchesEntry($0, id) }),
            (saveBool(oldRow["beforePresent"]) ?? true) == (saveBool(newRow["beforePresent"]) ?? true),
            let old = oldRow["value"] as? NSObject, let new = newRow["value"],
            saveBool(old) == saveBool(new), old.isEqual(new) {
-            doc.edits.removeAll { $0.id == id }
+            doc.edits.removeAll { $0.id.utf8.elementsEqual(id.utf8) }
             return try review(doc, language)
         }
         let actions = try doc.edits.map { edit -> SaveObject in
-            guard let old = before.first(where: { $0["id"] as? String == edit.id }),
-                  let new = after.first(where: { $0["id"] as? String == edit.id }) else {
+            guard let old = before.first(where: { matchesEntry($0, edit.id) }),
+                  let new = after.first(where: { matchesEntry($0, edit.id) }) else {
                 throw SaveFailure.value("A staged entry disappeared.")
             }
             // A typed editor may need the original input representation to reopen
@@ -349,7 +355,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         case "save_editor_detail":
             if let inspect { return try inspect(doc.codec, doc.original, doc.generation, doc.edits.count) }
             guard let id = params["entryId"] as? String,
-                  let row = try rows(doc, language).first(where: { $0["id"] as? String == id }) else {
+                  let row = try rows(doc, language).first(where: { matchesEntry($0, id) }) else {
                 throw SaveFailure.value("Unknown entry.")
             }
             return ["row": row]
@@ -360,20 +366,20 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             if command == "save_editor_cancel" { doc.edits.removeAll() }
             else {
                 guard let id = params["entryId"] as? String, !id.isEmpty else { throw SaveFailure.value("Invalid entry.") }
-                if command == "save_editor_unstage" { doc.edits.removeAll { $0.id == id } }
+                if command == "save_editor_unstage" { doc.edits.removeAll { $0.id.utf8.elementsEqual(id.utf8) } }
                 else {
                     guard let operation = params["operation"] as? String, ["set", "unset"].contains(operation) else {
                         throw SaveFailure.editor("Unsupported edit.")
                     }
                     let rows = try doc.codec.stagedRows(doc.original, entryIDs: [id], generation: doc.generation,
                                                         language: language)
-                    guard let row = rows.first(where: { $0["id"] as? String == id }),
+                    guard let row = rows.first(where: { matchesEntry($0, id) }),
                           (row["operations"] as? [String])?.contains(operation) == true else {
                         throw SaveFailure.value("Unknown or read-only entry.")
                     }
                     let update = SaveEdit(id: id, operation: operation, value: params["value"])
                     if operation == "set" { stagedSet = id }
-                    if let i = doc.edits.firstIndex(where: { $0.id == id }) { doc.edits[i] = update }
+                    if let i = doc.edits.firstIndex(where: { $0.id.utf8.elementsEqual(id.utf8) }) { doc.edits[i] = update }
                     else { doc.edits.append(update) }
                 }
             }

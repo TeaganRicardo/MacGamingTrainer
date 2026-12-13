@@ -190,7 +190,8 @@ for (id, operation, value) in [
 request("records-zh", "save_editor_review", records, ["language": "zh-CN"])
 request("records-target", "save_editor_target", records, ["target": key(9)])
 let applied = request("records-apply", "save_editor_apply", records,
-    ["draftEntryIds": ["history:run:1:GameplayTime", "history:run:1:trait:Missing", "objective:UseSurfaceDoor"]])
+    ["draftEntryIds": ["history:run:1:GameplayTime", "history:run:1:trait:Missing", "objective:UseSurfaceDoor",
+                       "history:run:1:trait:Café", "history:run:1:trait:Cafe\u{0301}", "history:run:1:trait:Café"]])
 try Data(contentsOf: root.appendingPathComponent("saves/Profile9.sav")).write(
     to: root.appendingPathComponent("records-edited.sav"))
 request("records-stale", "save_editor_stage", records, edits[0], failure: true)
@@ -238,6 +239,7 @@ def record_edits():
         ("history:run:1:trait:KnownBoon", 9), ("history:trait:KnownBoon:ClearCount", 3),
         ("history:run:1:EndingRoomName", "Room_B"), ("history:gathering:fishing:FishingFails", 0),
         ("history:collection:ExorcisedNames:KnownBoon", False),
+        ("history:run:1:trait:Café", 7), ("history:run:1:trait:Cafe\u0301", 8),
     ]:
         yield dict(entryId=entry, operation="setEnum" if entry.endswith(":RunResult") else "set",
                    value=value, language="en")
@@ -263,7 +265,8 @@ def check_records(answers, editor, root):
         assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
     assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
     assert answers["records-apply"]["continuousDraftEntryIds"] == [
-        "history:run:1:GameplayTime", "objective:UseSurfaceDoor"]
+        "history:run:1:GameplayTime", "objective:UseSurfaceDoor",
+        "history:run:1:trait:Café", "history:run:1:trait:Cafe\u0301"]
     reference = Hades2SaveDocument.from_bytes(editor.document.to_bytes())
     editor._apply_and_validate_intents(reference, editor._pending.values())
     actual = Hades2SaveDocument.load(root / "records-edited.sav")
@@ -317,7 +320,7 @@ def exercise(root):
     state = records.lua_state["GameState"]
     state["RunHistory"] = table({8: table({"RunResult": 999}), 1: table({
         "GameplayTime": 0.5, "RunResult": 2, "EndingRoomName": "Room_A",
-        "TraitCache": table({"FutureTrait": 1, "KnownBoon": 2})})})
+        "TraitCache": table({"FutureTrait": 1, "KnownBoon": 2, "Café": 1, "Cafe\u0301": 2})})})
     state["FishCaught"] = False
     state["ExorcisedNames"] = table({"KnownBoon": True})
     state["LifetimeTraitStats"] = table({"KnownBoon": LuaTable(0, 3, [
