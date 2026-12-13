@@ -74,7 +74,7 @@ final class HadesColdConnect {
     struct Refusal: Error {
         enum Reason: String {
             case invalidValue, staleRoom, staleDoor, staleTrait, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
-            case resourcesNotReady, cancelledBeforeStart
+            case resourcesNotReady, traitSlotOccupied, traitWeaponRequired, cancelledBeforeStart
         }
         let id: String
         let reason: Reason
@@ -179,7 +179,8 @@ final class HadesColdConnect {
             // can keep the preceding observation. Do not manufacture a read.
             let retainsOwner: Bool
             switch refusal.reason {
-            case .invalidValue, .unsupportedTrait, .cancelledBeforeStart: retainsOwner = true
+            case .invalidValue, .unsupportedTrait, .cancelledBeforeStart, .traitSlotOccupied, .traitWeaponRequired:
+                retainsOwner = true
             case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable,
                  .resourcesNotReady, .runtimeNotReady: retainsOwner = false
             }

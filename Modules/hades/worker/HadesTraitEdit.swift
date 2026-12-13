@@ -134,3 +134,110 @@ struct HadesTraitEdit {
         noOpOwner = canKeepOwner ? id : nil
     }
 }
+
+extension HadesTraitEdit {
+    /// The resident's traitGroups IDs encode the physical members, not just
+    /// a display row. No member can belong to two groups in one observation.
+    private static func membership(_ rows: Index) -> [Data: Set<UInt64>]? {
+        var groups = [Data: Set<UInt64>]()
+        var seen = Set<UInt64>()
+        for (key, row) in rows {
+            guard let name = row["name"] as? String, let id = row["instanceId"] as? String else { return nil }
+            let prefix = "trait:" + name + ":"
+            guard id.hasPrefix(prefix) else { return nil }
+            var members = Set<UInt64>()
+            for token in id.dropFirst(prefix.count).split(separator: ",", omittingEmptySubsequences: false) {
+                guard let number = UInt64(token), number > 0, String(number) == token,
+                      seen.insert(number).inserted else { return nil }
+                members.insert(number)
+            }
+            let level = Double(members.count)
+            guard !members.isEmpty, (try? HadesPreferences.number(row["level"], level...level)) != nil else { return nil }
+            groups[key] = members
+        }
+        return groups
+    }
+
+    /// A grant has no selected group. Compare the affected groups to the
+    /// previous observation instead of accepting any row with the right name.
+    init(grant action: SelectedWorkerCommand, params: Row, previous: HadesColdConnect.Observation,
+         catalog: HadesCatalog) throws {
+        let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
+        let pair = action == .addChaosPair
+        guard action == .addTrait || pair,
+              let name = params[pair ? "blessing" : "trait"] as? String, let entry = catalog.traitEntry(name),
+              let kind = entry["kind"] as? String, entry["acquirable"] as? Bool != false,
+              let rarity = params["rarity"] as? String, (entry["rarities"] as? [String])?.contains(rarity) == true,
+              let count = try? HadesPreferences.number(params[pair ? "encounters" : "level"], 1...100, integral: true)
+        else { throw invalid }
+        guard let before = Self.index(previous.fields["traits"]) else {
+            throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+        }
+        func same(_ row: Row, _ other: Row?) -> Bool {
+            guard let other else { return false }
+            return NSDictionary(dictionary: row).isEqual(NSDictionary(dictionary: other))
+        }
+        guard let priorGroups = Self.membership(before) else {
+            throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+        }
+        let live = Set(priorGroups.values.joined())
+        if pair {
+            guard kind == "chaos", let curse = params["curse"] as? String,
+                  catalog.traitEntry(curse)?["kind"] as? String == "curse" else { throw invalid }
+            values = ["blessing": name, "curse": curse, "rarity": rarity, "encounters": Int(count)]
+            noOpOwner = nil
+            func related(_ row: Row) -> Bool {
+                row["name"] as? String == curse || row["name"] as? String == name ||
+                    row["curse"] as? String == curse || row["blessing"] as? String == name
+            }
+            matches = { after in
+                guard before.allSatisfy({ !related($0.value) || same($0.value, after[$0.key]) }) else { return false }
+                let added = after.filter { related($0.value) && !same($0.value, before[$0.key]) }
+                guard added.count == 1, let (id, row) = added.first, before[id] == nil,
+                      let members = Self.membership(after)?[id], members.isDisjoint(with: live),
+                      let expiry = row["canExpire"] as? NSNumber, CFGetTypeID(expiry) == CFBooleanGetTypeID(),
+                      expiry.boolValue else { return false }
+                // The resident exposes the curse now. Rarity belongs to the
+                // deferred blessing and cannot be inferred from the curse.
+                return row["name"] as? String == curse && row["curse"] as? String == curse &&
+                    row["blessing"] as? String == name &&
+                    (try? HadesPreferences.number(row["level"], 1...1)) != nil &&
+                    (try? HadesPreferences.number(row["remainingUses"], count...count)) != nil
+            }
+            return
+        }
+        guard count == 1 || entry["supportsLevel"] as? Bool == true else { throw invalid }
+        values = ["trait": name, "rarity": rarity, "level": Int(count)]
+        let prior = before.filter { $0.value["name"] as? String == name }
+        if kind == "keepsake" || kind == "companion" {
+            noOpOwner = prior.values.first { $0["rarity"] as? String == rarity }?["instanceId"] as? String
+            matches = { after in
+                let slot = after.values.filter { row in
+                    guard let id = row["name"] as? String else { return false }
+                    return catalog.traitEntry(id)?["kind"] as? String == kind
+                }
+                guard slot.count == 1, let item = slot.first else { return false }
+                return item["name"] as? String == name && item["rarity"] as? String == rarity &&
+                    (try? HadesPreferences.number(item["level"], 1...1)) != nil
+            }
+            return
+        }
+        noOpOwner = nil
+        matches = { after in
+            let current = after.filter { $0.value["name"] as? String == name }
+            let fresh = current.filter { before[$0.key] == nil }
+            guard fresh.count == 1, let (id, item) = fresh.first, item["rarity"] as? String == rarity,
+                  item["curse"] == nil, item["blessing"] == nil,
+                  let members = Self.membership(after)?[id],
+                  current.allSatisfy({ before[$0.key] == nil || same($0.value, prior[$0.key]) }) else { return false }
+            let retired = prior.filter { current[$0.key] == nil }
+            let retained = members.intersection(live)
+            // A new group cannot reuse any live member. A grown stack can
+            // inherit exactly one retired group, never a surviving sibling.
+            guard members.count - retained.count == Int(count) else { return false }
+            guard let (oldID, old) = retired.first else { return retained.isEmpty }
+            return retired.count == 1 && after[oldID] == nil && old["rarity"] as? String == rarity &&
+                priorGroups[oldID] == retained
+        }
+    }
+}
