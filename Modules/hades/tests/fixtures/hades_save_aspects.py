@@ -6,7 +6,7 @@ from pathlib import Path
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save, environment
+from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
 def check_aspects(home, saves, service, request, run):
@@ -29,51 +29,28 @@ def check_aspects(home, saves, service, request, run):
         return edit(label, "stage", entryId=key, operation="set",
                     value={"luaType": "number", "encoding": "ieee754", "value": bits})
 
-    def compare(game, batch, *, apply=False):
-        game["Opaque"] = Entries([("twice", 5), ("twice", 6), (True, b"\xff")])
-        raw = build_save(state={"GameState": game}, extra=(RawNumber("010000000000f87f"), None))
+    def compare(game, batch, *, apply=False, hero=None, invalid=()):
+        game = {**game, "Opaque": Entries([("twice", 5), ("twice", 6), (True, b"\xff")])}
+        state = {"GameState": game}
+        if hero is not None:
+            state["CurrentRun"] = {"Hero": hero, "Money": 30}
+        raw = build_save(state=state, extra=(RawNumber("010000000000f87f"), None))
         previous = build_save(999)
         for folder in (oracle, saves):
             (folder / "Profile1.sav").write_bytes(raw)
             (folder / "Profile2.sav").write_bytes(previous)
         commit = edit("apply", "apply", draftEntryIds=[rank, "aspectRank:FistWeapon:4", "p:old:0/1"])
-        opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch,
+        opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch, *invalid,
                                *([commit, commit, stage("stale", rank, 1)] if apply else []))
         actual = {r["id"]: r for r in replies}
-        baseline = opened["result"]["baselineGeneration"]
         ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
         generation = ws.baseline_generation
-
-        def normalized(value):
-            return json.loads(json.dumps(value).replace(generation, baseline))
-
         for item in batch:
-            label, params = item["id"], item["params"].copy()
-            op = item["command"].removeprefix("save_editor_")
-            del params["workspaceId"], params["baselineGeneration"]
-            reply = actual[label]
-            if op == "query":
-                page = ws.query(**params)
-                rows = [row for row in page["rows"] if row["id"].startswith("aspect")]
-                result = reply["result"]
-                assert result["rows"] == normalized(rows), (label, [r["id"] for r in result["rows"]])
-                if page["total"] <= 30 and len(rows) == page["limit"]:
-                    assert result == normalized(dict(page, workspaceId=opened["result"]["workspaceId"])), label
-                continue
             try:
-                if op == "detail":
-                    expected = ws.detail(params["entryId"], params["language"])
-                elif op == "review":
-                    expected = ws.review(**params)
-                elif op == "stage":
-                    expected = ws.stage(params["entryId"], "set", params["value"], baseline_generation=generation)
-                else:
-                    assert op == "unstage"
-                    expected = ws.unstage(params["entryId"], baseline_generation=generation)
+                compare_stored_rows(ws, opened, [item], actual)
             except ValueError:
-                assert not reply["ok"], (label, reply)
-            else:
-                assert reply["ok"] and reply["result"] == normalized(expected), (label, reply, expected)
+                assert not actual[item["id"]]["ok"], item["id"]
+        assert not [item["id"] for item in invalid if actual[item["id"]]["ok"]]
         assert (saves / "Profile1.sav").read_bytes() == raw
         if apply:
             assert replies[-3] == replies[-2] and replies[-1]["error"]["code"] == "stale_baseline"
@@ -169,4 +146,56 @@ def check_aspects(home, saves, service, request, run):
                   {"LastWeaponUpgradeData": {"SwordWeapon": 2}},
                   {"LastInteractedWeaponUpgrade": 7}):
         compare(owner, [query("check"), stage("rank", rank, 1), edit("review", "review")])
-    print("Hades Swift Save: six next-equip selectors, 24 ranks, linked effects and hot checkpoints verified")
+    # Stored progression and the next-equip controls intentionally expose the
+    # same slots. Exercise both write orders as well as a shared, unchanged link.
+    game = {
+        "WeaponsUnlocked": {weapon: True for weapon in weapons},
+        "WeaponUnlocks": levels,
+        **recorded,
+        "KeepsakeChambers": Entries([("MaxHealthKeepsakeTrait", 6), ("MaxHealthKeepsakeTrait", 1),
+                                     ("UnknownTrait", 7), (b"\xff", 1), ("\ufeffMaxHealthKeepsakeTrait", 3)]),
+        "LastAwardTrait": "MaxHealthKeepsakeTrait", "LastAssistTrait": "FuryAssistTrait",
+    }
+    hero = {"Name": "Hero", "Weapons": {"SwordWeapon": True}, "Health": 34, "MaxHealth": 50,
+            "Traits": [{"Name": "Keepsake", "Rarity": "Rare", "Ignore": 42}]}
+    root = "p:$open:0/1/"
+    level, selected, recent, name = (root + p for p in ("3/1/3", "5/1/1", "7/1", "7/3"))
+    current = "p:$open:0/3/1"
+    edits = [
+        query("equipment", limit=200), query("cn", limit=200, language="zh-CN"),
+        query("mid", offset=46, limit=2), query("none", offset=500, limit=1),
+        query("hero", parentId=current), query("trait", parentId=current + "/9/1", language="zh-CN"),
+        query("nested", parentId=root + "3/1", language="zh-CN"),
+        query("weapon", query="冥府兵器"), query("search", query=searches[0][1]),
+        query("effect", query="祝福与效果 #1"), query("equipped", query="Zagreus", language="zh-CN"),
+        *(edit("rank" + str(i), "detail", entryId=root + f"3/{i // 4 * 2 + 1}/{i % 4 * 2 + 1}")
+          for i in range(24)),
+        stage("physical", level, 3), stage("conflict", rank, 2), stage("alias", rank, 3),
+        stage("withdraw", level, 0), stage("reverse", level, 4), stage("sameLevel", level, 3),
+        edit("dropAlias", "unstage", entryId=rank),
+        stage("select", selector, 2), stage("disagree", selected, 3), stage("agree", selected, 2),
+        stage("badRecent", recent, 3), stage("unchangedLink", name, "BowWeapon"), stage("paired", recent, 2),
+        edit("dropSelection", "unstage", entryId=selector), stage("conflictingChoice", selector, 3),
+        stage("restoreChoice", selector, 2), stage("relock", level, 0),
+        stage("weaponFlag", root + "1/1", False), stage("chambers", root + "9/3", 24),
+        stage("award", root + "11", "OtherKeepsake"), stage("assist", root + "13", "\udc80\x00"),
+        stage("sword", current + "/3/1", False), stage("rarity", current + "/9/1/3", "Epic"),
+        edit("review", "review", language="zh-CN"),
+    ]
+    invalid = [stage(f"unknown{i}", path, 5) for i, path in enumerate(
+        [root + "9/5", root + "9/7", root + "9/9", current + "/9/1/5"])]
+    results = compare(game, edits, apply=True, hero=hero, invalid=invalid)
+    for label in ("conflict", "reverse", "disagree", "badRecent", "unchangedLink", "conflictingChoice"):
+        assert results[label]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions", label
+    assert results["relock"]["error"]["presentation"] == "hades.saveEditor.error.aspectRequiresUnlock"
+
+    # Duplicate rank occurrences remain independent; numeric strings, booleans,
+    # fractions and out-of-range slots never masquerade as one-based indexes.
+    duplicates = {"WeaponUnlocks": {"SwordWeapon": Entries([
+        (2, 1), (2, 2), ("2", 3), (True, 1), (0, 5), (1.5, 6), (5, 3)])}}
+    rejected = [stage("fake" + str(i), root + f"1/1/{i}", 1) for i in range(5, 14, 2)]
+    checked = compare(duplicates, [query("duplicates"), stage("ambiguous", rank, 2),
+                                   stage("first", root + "1/1/1", 3), stage("second", root + "1/1/3", 4)],
+                      apply=True, invalid=rejected)
+    assert not checked["ambiguous"]["ok"]
+    print("Hades Swift Save: eight equipment roots, 24 ranks, linked effects and hot checkpoints verified")
