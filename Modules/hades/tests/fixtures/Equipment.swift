@@ -36,6 +36,9 @@ private final class EquipmentReplay: WorkerAdapter {
                 frames = [["state": "cancelled", "mutationStarted": false]]
             }
             if mode == "regressed" && state == "complete" { row["mutationStarted"] = false }
+            if mode == "startedNoOp" && state == "complete" { row["mutationStarted"] = true }
+            if mode == "staleStarted" && state == "error" { row["mutationStarted"] = true }
+            if mode == "staleMissing" && state == "error" { row.removeValue(forKey: "mutationStarted") }
             if mode == "dropped" && !waiting { row.removeValue(forKey: "result") }
             let cancelled = !waiting && (mode == "cancelled" || mode == "started")
             if cancelled { row = ["state": "cancelled", "mutationStarted": mode == "started"] }
@@ -51,6 +54,25 @@ private final class EquipmentReplay: WorkerAdapter {
                 case "wrongEquipment": result["traits"] = [Row]()
                 case "duplicate": result["traits"] = (result["traits"] as! [Row]) + (result["traits"] as! [Row])
                 case "wrongHero": result["heroId"] = "other"
+                case "oldRows": result["traits"] = session.observed!.fields["traits"]
+                case "lostBlessing": result["traits"] = Array((result["traits"] as! [Row]).dropLast())
+                case "lostExisting":
+                    var traits = result["traits"] as! [Row]
+                    traits.remove(at: 1)
+                    result["traits"] = traits
+                case "wrongPair", "missingPair":
+                    var traits = result["traits"] as! [Row]
+                    let last = traits.count - 1
+                    traits[last]["blessing"] = mode == "wrongPair" ? "Other" : nil
+                    result["traits"] = traits
+                case "extra":
+                    var traits = result["traits"] as! [Row]
+                    var extra = action == .setTraitUses && (params["uses"] as? Int) == 4 || action == .updateTrait
+                        ? traits.first! : traits.last!
+                    extra["instanceId"] = "another-physical-copy"
+                    traits.append(extra)
+                    result["traits"] = traits
+                case "lostSibling": result["traits"] = (result["traits"] as! [Row]).suffix(1).map { $0 }
                 case "unchanged": result["canOpenSellTraits"] = true
                 default: break
                 }
@@ -80,7 +102,7 @@ private final class EquipmentReplay: WorkerAdapter {
             try session.status(deadline: deadline, current: { owner }, read: next)
         default:
             var active: String?
-            _ = try session.equipmentAction(action, params: params, requestID: requestID, catalog: catalog,
+            _ = try session.traitAction(action, params: params, requestID: requestID, catalog: catalog,
                 deadline: deadline, current: { owner }, exchange: { id, step in
                     switch step {
                     case .submit(let method, let values):
@@ -89,7 +111,7 @@ private final class EquipmentReplay: WorkerAdapter {
                         active = id
                         sends += 1
                     case .poll:
-                        precondition(active == id && action == .addTrait)
+                        precondition(active == id && action != .openSellTraits)
                     }
                     return try next(id)
                 })
@@ -107,7 +129,12 @@ enum Equipment {
         let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("rows.json"))) as! [Row]
         for (mode, index) in [("normal", -1), ("badPending", 1), ("dropped", 1), ("stale", 1),
                               ("wrongEquipment", 1), ("duplicate", 1), ("cancelled", 1), ("started", 1),
-                              ("wrongHero", 1), ("lostAck", 1), ("regressed", 2), ("unchanged", 4), ("lostAck", 4)] {
+                              ("wrongHero", 1), ("lostAck", 1), ("regressed", 2), ("unchanged", 4), ("lostAck", 4),
+                              ("regressed", 1), ("oldRows", 9), ("oldRows", 10), ("oldRows", 11), ("lostSibling", 12),
+                              ("oldRows", 13), ("oldRows", 14), ("lostAck", 14), ("lostBlessing", 16),
+                              ("wrongPair", 16), ("missingPair", 16), ("extra", 16), ("extra", 11), ("extra", 13),
+                              ("extra", 7), ("startedNoOp", 7), ("staleStarted", 13), ("staleMissing", 13),
+                              ("extra", 18), ("lostBlessing", 20), ("extra", 20), ("lostExisting", 20)] {
             let label = index < 0 ? mode : "\(mode)-\(index)"
             let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
             let router = try WorkerRouter(adapter: fixture)
@@ -135,15 +162,24 @@ enum Equipment {
                         precondition(error["presentation"] as? String == "hades.error.staleTarget")
                     }
                 }
+                if i == 10 {
+                    let retired = (rows[9]["request"] as! Row)["params"] as! Row
+                    let stale = try BackendFiles.json(router.route(["id": "retired", "command": action.rawValue, "params": retired]))
+                    precondition((stale["error"] as? Row)?["presentation"] as? String == "hades.error.staleTrait")
+                }
                 if i == index { fixture.mode = mode }
                 fixture.frames = row["frames"] as! [Row]
+                if i == index && (mode == "staleStarted" || mode == "staleMissing") {
+                    let stale = rows.last!["refusal"] as! Row
+                    fixture.frames = stale["frames"] as! [Row]
+                }
                 let raw = try router.route(request)
                 let repeated = try router.route(request)
                 precondition(raw == repeated)
                 if mode == "badPending" && i == index {
                     precondition(fixture.frames.count == 1)
                 } else { precondition(fixture.frames.isEmpty) }
-                if action == .addTrait || action == .openSellTraits {
+                if action != .connect && action != .status {
                     var changed = request
                     changed["params"] = ["target": ["heroId": "conflict"]]
                     let collision = try BackendFiles.json(router.route(changed))
@@ -167,7 +203,7 @@ enum Equipment {
                     precondition(fresh.sequence == 0 && fresh.sends == 0)
                     break
                 }
-                let state = reply["result"] as! Row
+                guard let state = reply["result"] as? Row else { fatalError("\(label) \(i) \(reply)") }
                 let expected = row["expected"] as! Row
                 for key in ["traits", "target", "canOpenSellTraits", "scene"] {
                     precondition((state[key] as! NSObject).isEqual(expected[key]))
@@ -184,7 +220,10 @@ enum Equipment {
                     precondition(failure["code"] as? String == expected["code"] as? String)
                     precondition(failure["presentation"] as? String == expected["presentation"] as? String)
                     let marker = try fixture.journal.read()
-                    precondition(bytes == again && fixture.frames.isEmpty && marker == nil && fixture.session.ready)
+                    precondition(bytes == again && fixture.frames.isEmpty && marker == nil)
+                    let stale = expected["presentation"] as? String == "hades.error.staleTrait"
+                    precondition(fixture.session.ready == !stale)
+                    if stale { precondition(fixture.session.observed == nil) }
                 }
             }
             print(label, fixture.sends, fixture.acks)
