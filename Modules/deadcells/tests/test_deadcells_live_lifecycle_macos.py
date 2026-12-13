@@ -36,6 +36,7 @@ from games.deadcells.runtime.fields import FIELDS
 from games.deadcells.runtime.session import _observation
 sys.path.insert(0, str(root / "Modules/deadcells/tests"))
 from test_deadcells_live import GameFixture
+from test_deadcells_transitions import TransitionGame
 
 home = Path.home()
 pid = 1234
@@ -56,7 +57,7 @@ added = []
 
 
 def native_fixture():
-    return mode.startswith(("held-", "restore-")) or (home / "process-exited").exists()
+    return mode == "transitions" or mode.startswith(("held-", "restore-")) or (home / "process-exited").exists()
 
 
 def ready(adapter):
@@ -89,7 +90,7 @@ class LifecycleFixture(DeadCellsAdapter):
             if command == "live_launch":
                 game_dir = home / "native-mailbox"
                 game_dir.mkdir()
-                game = GameFixture(game_dir)
+                game = TransitionGame(game_dir) if mode == "transitions" else GameFixture(game_dir)
                 game.preferences["gameSpeed"] = "1"
                 game.confirm_preferences = mode != "restore-mismatch"
                 self.live.process = game
@@ -101,7 +102,7 @@ class LifecycleFixture(DeadCellsAdapter):
                 else:
                     (home / "native.pid").write_text(str(game.pid), encoding="ascii")
                 with patch.object(self.live, "launch", return_value=self.live._waiting()), patch(
-                    "games.deadcells.workshop.live_catalog.read_live_catalog", return_value={}
+                    "games.deadcells.workshop.live_catalog.read_live_catalog", return_value=game.catalog if mode == "transitions" else {}
                 ):
                     return super().dispatch(command, params, request_id)
             return super().dispatch(command, params, request_id)
@@ -181,7 +182,19 @@ for line in sys.stdin:
         with (home / "live-requests.log").open("a", encoding="ascii") as trace:
             suffix = ":readOnly" if request["params"] == {"readOnly": True} else ""
             trace.write(request["command"] + suffix + "\n")
+    step = None
+    if mode == "transitions" and request["command"] == "live_state" and (home / "advance").exists():
+        step = (home / "advance").read_text(encoding="ascii")
+        (home / "advance").unlink()
+        adapter.live.process.advance(step)
     encoded = router.handle_encoded(request)
+    if step:
+        # Hold an already encoded shipping reply, not a hand-authored model payload.
+        (home / f"held-{step}").touch()
+        deadline = time.monotonic() + 8
+        while not (home / f"release-{step}").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert (home / f"release-{step}").exists(), step
     if mode.startswith("held-") and request["command"] in ("disable_all", "load_profile"):
         desired = json.loads(encoded)["result"]["desired"]
         assert desired == adapter.desired and desired["infiniteHealth"] is False
@@ -268,6 +281,68 @@ for (feature, _) in liveToggles {
     precondition(model.liveToggleUnavailableReason(feature) == nil)
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
+}
+if mode == "transitions" {
+    waitForLaunchAdmission()
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("the generated owner never became ready") { model.liveReady && !model.busy }
+    func checkOwner(_ run: Int, _ profile: Int, _ gold: Double, _ choices: [String]) {
+        precondition(model.live?.pid == 1234 && model.live?.runId == run)
+        precondition(model.livePermanentRunes?.profileGeneration == profile && model.liveValue("money") == gold)
+        precondition(model.liveDiscoveryChoices?.map(\.id) == choices)
+    }
+    func refresh(_ step: String, draft: Double? = nil) throws {
+        let oldGold = model.liveValue("money")
+        try step.write(to: home.appendingPathComponent("advance"), atomically: true, encoding: .ascii)
+        model.refreshFromHost()
+        wait("missing held read: \(step)") {
+            model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("held-" + step).path)
+        }
+        if let draft {
+            precondition(model.canKeepLiveDraft)
+            model.commitValueEdit(.value("money", draft))
+            precondition(model.liveValue("money") == oldGold, "draft replaced observation before receipt")
+        }
+        if step == "slot" { model.selectedEquipmentSlot = .backpack }
+        try Data().write(to: home.appendingPathComponent("release-" + step))
+        wait("read did not settle: \(step)") { !model.busy && (step != "slot" || model.liveValue("money") == 73) }
+    }
+    let owner = model.progressionOwner
+    let original = model.selectedLiveEquipment!
+    precondition(original.token == 2 && original.slot == "weapon1")
+    checkOwner(12, 41, 7, ["IceShield", "Whip"])
+    try refresh("discovery")
+    checkOwner(12, 41, 7, ["IceShield"])
+    try refresh("slot", draft: 73)
+    checkOwner(12, 41, 73, ["IceShield"])
+    precondition(model.progressionOwner == owner && model.selectedEquipmentSlot == .backpack)
+    precondition(model.selectedLiveEquipment?.token == 3 && !model.liveEquipment.contains(original))
+    model.selectedEquipmentSlot = .primary
+    precondition(model.selectedLiveEquipment?.token == 8 && model.selectedLiveEquipment?.itemId == "IceShield")
+    model.setLiveGearLevel(9, item: original)
+    precondition(!model.busy, "retired slot action was admitted")
+    model.selectedEquipmentSlot = .backpack
+    try refresh("profile", draft: 74)
+    checkOwner(12, 42, 73, ["Whip"])
+    precondition(model.progressionOwner != owner && model.runGeneration == owner.run)
+    precondition(model.selectedEquipmentSlot == .backpack)
+    try refresh("run", draft: 75)
+    checkOwner(13, 42, 11, ["IceShield", "Whip"])
+    precondition(model.runGeneration != owner.run && model.selectedEquipmentSlot == .primary)
+    precondition(model.liveEquipment.map(\.token) == [8] && model.selectedLiveEquipment?.token == 8)
+    try refresh("exit", draft: 76)
+    precondition(model.live == nil && !model.connected && model.selectedEquipmentSlot == nil)
+    precondition(model.liveEquipment.isEmpty && model.liveDiscoveryChoices == nil)
+    try FileManager.default.removeItem(at: home.appendingPathComponent("native.pid"))
+    monitor.refresh()
+    waitForLaunchAdmission()
+    precondition(requests().filter { !$0.hasPrefix("live_state") } == ["live_launch", "live_set"])
+    context.beginTermination()
+    var ended = false
+    context.prepareForTermination { ended = true }
+    wait("settle transition journey") { ended }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
 }
 if mode.hasPrefix("restore-") {
     model.setLocalMultiplier(.movementSpeed, 1.75)
@@ -733,7 +808,7 @@ def main() -> None:
         )
         for mode in (
             "clean", "unknown", "scroll-unknown", "scroll-unknown-card", "scroll-replaced",
-            "held-reset", "held-profile", "held-newer", "occupied",
+            "held-reset", "held-profile", "held-newer", "occupied", "transitions",
             "restore-success", "restore-mismatch", "restore-lost", "restore-read-lost",
         ):
             home = temp / mode
@@ -766,6 +841,12 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode == "transitions":
+                from test_deadcells_live import EDITABLE
+
+                operations = json.loads((home / "native-operations.json").read_text())
+                assert [op for op in operations if op[0]] == [[EDITABLE["money"][0], 73]], operations
+                continue
             if mode.startswith("restore-"):
                 from test_deadcells_live import APPLY_PREFERENCES, DISABLE_EFFECTS
 
