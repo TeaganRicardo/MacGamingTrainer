@@ -1,7 +1,5 @@
 """Existing Python and Swift workers exchange the same disposable storage."""
 
-MGT_PLATFORM = "macos"
-
 from base64 import b64decode
 from unittest.mock import patch
 import json
@@ -11,13 +9,12 @@ import subprocess
 import sys
 import tempfile
 
-from macos_fixture_policy import launch_fixture
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
+from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 
 from core.persistence import ProfileStore, VersionedDocumentStore, normalize_shortcut_map
 from core.runtime_recovery import ProcessLifetime, RecoveryDocument, RuntimeRecoveryJournal, process_identity
+
+MGT_PLATFORM = "both"
 
 
 class FixtureCodec:
@@ -66,10 +63,18 @@ if CommandLine.arguments.count == 3 {
     exit(0)
 }
 let inputs = try BackendFiles.json(Data(contentsOf: path("inputs.json")))
+#if canImport(Darwin)
 let parent = ProcessLifetime.identify(getppid())
 try require(parent?.identity == inputs["identity"] as? String)
 let executable = TrainerTargetExecutable.path(for: getpid())!
 try require(executable.hasSuffix("/StateProbe"))
+#else
+try require(ProcessLifetime.identify(getppid()) == nil && TrainerTargetExecutable.path(for: getpid()) == nil)
+do {
+    _ = try BackendTargetProbe(targetApplication: ["bundleIdentifier": "org.example.Fixture"]).isRunning()
+    fatalError("live process discovery must be unavailable")
+} catch BackendTargetError.identityUnavailable {}
+#endif
 let manifest = ["processName": "Sample", "bundleIdentifier": "org.example.Fixture"]
 let app = path("Sample.app/Contents/MacOS/Sample").path
 var probes = [Int32(12): app, 13: path("Decoy.app/Contents/MacOS/Sample").path]
@@ -248,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         "invalid": {"keyCode": True, "modifiers": 0, "keyLabel": "no"},
     }
     (root / "inputs.json").write_text(json.dumps({
-        "identity": process_identity(os.getpid(), 2),
+        "identity": process_identity(os.getpid(), 2) if sys.platform == "darwin" else None,
         "single": single.version, "multi": multi.version, "shortcuts": normalize_shortcut_map(shortcuts),
     }))
     def settings(version):
@@ -293,7 +298,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     main.write_text(HARNESS)
     binary = root / "StateProbe"
     subprocess.run([
-        "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+        "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
         ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")), main, "-o", binary,
     ], check=True, timeout=90)
@@ -312,7 +317,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         def handover(path, *args, **kwargs):
             previous = read_text(path, *args, **kwargs)
             if path == target:
-                launch_fixture([str(binary), str(root), kind], journey="native.swift_backend_state",
+                launch_worker_fixture([str(binary), str(root), kind], journey="native.swift_backend_state",
                                budgets={"native.swift_backend_state": 15.0}, check=True)
             return previous
         with patch.object(Path, "read_text", handover):
@@ -320,7 +325,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         if not target.exists() or json.loads(target.read_text())["schemaVersion"] != 2:
             stale.append(kind)
     assert not stale, f"quarantined the replacement: {stale}"
-    launch_fixture([str(binary), str(root)], journey="native.swift_backend_state",
+    launch_worker_fixture([str(binary), str(root)], journey="native.swift_backend_state",
                    budgets={"native.swift_backend_state": 15.0}, check=True)
     assert (root / "huge.json").read_bytes() == huge_bytes
     assert wide.path("wide").read_bytes() == wide_bytes

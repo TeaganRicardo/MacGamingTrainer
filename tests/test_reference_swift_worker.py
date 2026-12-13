@@ -1,20 +1,23 @@
-"""Drive the same Reference journeys over both production Host pipes."""
-
-MGT_PLATFORM = "macos"
+"""Drive the real Reference worker on both platforms and both production Host pipes on macOS."""
 
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
 import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from portable_worker_fixture import launch_worker_fixture, worker_exchange
 from reference_module_project import MODULE_ID, create_project, tool
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
+
+MGT_PLATFORM = "both"
+
 
 # Exercise unusual receipts and abrupt exits without adding test commands to
 # either module contract. Only the disposable fixture copies receive probes.
@@ -264,35 +267,8 @@ precondition(worker.status == 0 && FileManager.default.fileExists(atPath: marker
 print("reference_swift_worker_ok")
 ''')
 
-with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
-    root = Path(directory)
-    checkout = root / "project"
-    module = create_project(checkout)
-    with (module / "backend/adapter.py").open("a") as adapter:
-        adapter.write(PYTHON_PROBES)
-    adapter = module / "worker/ReferenceWorker.swift"
-    source = adapter.read_text().replace("func close() {", """
-    private var lease: Int32 = -1
-    private var closeMarker: URL?
-    func close() {
-        if let closeMarker {
-            try! Data("closed".utf8).write(to: closeMarker, options: .withoutOverwriting)
-            Darwin.close(lease)
-        }
-    """)
-    start = source.index("{", source.index("func dispatch(")) + 1
-    source = source[:start] + SWIFT_PROBES + source[start:]
-    adapter.write_text(source.rstrip()[:-1] + """
-    private var currentError: WorkerReply?
-    func stateForError() -> WorkerReply? { currentError }
-}
-""")
-    worker = root / "SwiftWorker"
-    tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
-    home = root / "home"
-    home.mkdir()
-    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    manifest = module / "module.json"
+
+def exercise_host(root, checkout, worker, manifest, env):
     host = root / "host"
     main = root / "main.swift"
     main.write_text(HOST)
@@ -334,6 +310,75 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
         replies.append(json.loads(ordered, object_hook=normalized))
     assert replies[0] == replies[1], [(a, b) for a, b in zip(*replies) if a != b]
 
+
+with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
+    root = Path(directory)
+    checkout = root / "project"
+    module = create_project(checkout)
+    with (module / "backend/adapter.py").open("a") as adapter:
+        adapter.write(PYTHON_PROBES)
+    adapter = module / "worker/ReferenceWorker.swift"
+    source = adapter.read_text().replace("func close() {", """
+    private var lease: Int32 = -1
+    private var closeMarker: URL?
+    func close() {
+        if let closeMarker {
+            try! Data("closed".utf8).write(to: closeMarker, options: .withoutOverwriting)
+            #if canImport(Darwin)
+            Darwin.close(lease)
+            #else
+            Glibc.close(lease)
+            #endif
+        }
+    """)
+    start = source.index("{", source.index("func dispatch(")) + 1
+    source = source[:start] + SWIFT_PROBES + source[start:]
+    adapter.write_text(source.rstrip()[:-1] + """
+    private var currentError: WorkerReply?
+    func stateForError() -> WorkerReply? { currentError }
+}
+""")
+    worker = root / "SwiftWorker"
+    tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
+    home = root / "home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+    manifest = module / "module.json"
+    if sys.platform == "darwin":
+        exercise_host(root, checkout, worker, manifest, env)
+
+    # Kill the worker after reserving a mutation, then restart with the same
+    # home and synthetic lifetime. Unknown is a durable receipt, not a replay.
+    scratch = root / "restart"
+    scratch.mkdir()
+    name = "临时档案"
+    requests = [
+        {"id": "hello", "command": "hello"},
+        {"id": "initial", "command": "status"},
+        {"id": "on", "command": "set_enabled", "params": {"value": True}},
+        {"id": "save", "command": "save_profile", "params": {"name": name}},
+        {"id": "nullable", "command": "status", "params": {"note": None}},
+        {"id": "nullable", "command": "status", "params": {}},
+        {"id": "invalid", "command": "status", "params": None},
+        {"id": "lost", "command": "set_gold", "params": {"probe": "lose-mutation", "root": str(scratch)}},
+    ]
+    before = worker_exchange(worker, manifest, home, requests, expected=-signal.SIGKILL)
+    assert [row["id"] for row in before] == [row["id"] for row in requests[:-1]]
+    assert before[0]["gameID"] == MODULE_ID and before[0]["result"]["game"]["id"] == MODULE_ID
+    assert before[1]["result"] == {"connected": False, "enabled": False}
+    assert before[2]["result"]["enabled"] is True and before[3]["ok"] and before[4]["ok"]
+    assert before[5]["error"]["code"] == "duplicate_conflict"
+    assert before[6]["error"]["code"] == "invalid_request"
+    assert not (scratch / "closed").exists()
+    loaded, observed = worker_exchange(worker, manifest, home, [
+        {"id": "load", "command": "load_profile", "params": {"name": name}},
+        {"id": "observe", "command": "status", "params": {"probe": "lease", "root": str(scratch)}},
+    ])
+    assert loaded["result"]["enabled"] is True
+    pending = observed["result"]["pending"]
+    assert pending["requestId"] == "lost" and pending["outcome"] == "unknown" and pending["receipt"] is None
+    assert (scratch / "closed").read_bytes() == b"closed"
+
     # Controls a real Host won't send. A rejected line must leave the next request intact.
     session = root / "session"
     session.mkdir(mode=0o700)
@@ -365,7 +410,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
                     b'{"id":"14","command":"set_gold","params":{"value":0}}\n'
                     b'{"id":"end","command":"status"}\n')
     with raw.open("rb") as stdin:
-        result = launch_fixture([str(worker), str(manifest), "--game", MODULE_ID], env=env,
+        result = launch_worker_fixture([str(worker), str(manifest), "--game", MODULE_ID], env=env,
                                 stdin=stdin, capture_output=True, check=True,
                                 journey="native.reference_swift_worker_controls", budgets=JOURNEY_BUDGETS)
     rows = [json.loads(line) for line in result.stdout.splitlines()]

@@ -134,8 +134,15 @@ def check_scenarios(root: Path) -> None:
     assert proposed_tests(mixed_change, FULL, root)[0] == FULL
     assert builds(mixed_change) == FULL_BUILD, "a folder without a manifest is an uncertain build input"
 
+    # Swift worker sources follow the same ownership as Python backend sources.
+    write("Modules/alpha/worker/Adapter.swift", "struct Adapter {}\n")
+    worker_change = commit()
+    assert proposed_tests(unknown_change, FULL, root)[0] == ALPHA_ONLY
+    write("Sources/Backend/WorkerRouter.swift", "struct WorkerRouter {}\n")
+    previous = commit()
+    assert proposed_tests(worker_change, FULL, root)[0] == FULL
+
     # Each kind of module-owned test resource stays isolated to that single module.
-    previous = unknown_change
     for owner, expected in (("alpha", ALPHA_ONLY), ("beta", BETA_ONLY)):
         for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py"):
             write(f"Modules/{owner}/tests/{resource}", "{}\n")
@@ -375,6 +382,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     assert select_tests("macos", root, scope="core") == []
     assert select_tests("macos", root, scope="alpha") == [local]
     assert estimated_seconds([local]) == 5
+    (root / shared).write_text('MGT_PLATFORM = "both"\n')
+    for lane in ("linux", "macos"):
+        assert select_tests(lane, root, scope="core") == [shared]
+        assert shared not in select_tests(lane, root, scope="alpha")
 
 evidence = compare_test_run(FULL, ALPHA_ONLY, {
     ALPHA: "pass", BETA: "fail", SHARED: "fail", "tests/other.py": "pass",

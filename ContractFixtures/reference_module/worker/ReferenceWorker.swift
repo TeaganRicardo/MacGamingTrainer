@@ -12,7 +12,12 @@ final class ReferenceWorker: WorkerAdapter {
     private let profiles: ReferenceProfiles
 
     init(dataDirectory: URL) throws {
+        #if os(Linux)
+        // Only this synthetic module owns an explicitly stopped offline target.
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: ReferenceSaveCodec(), running: { false })
+        #else
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: ReferenceSaveCodec())
+        #endif
         profiles = ReferenceProfiles(dataDirectory: dataDirectory)
     }
 

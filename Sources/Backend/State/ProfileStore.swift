@@ -1,4 +1,6 @@
+#if canImport(Darwin)
 import CryptoKit
+#endif
 import Foundation
 
 enum ProfileFailure: Error {

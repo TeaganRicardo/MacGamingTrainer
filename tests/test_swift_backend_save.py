@@ -1,21 +1,18 @@
 """Exercise atomic Save recovery and marker interchange on synthetic trees only."""
 
-MGT_PLATFORM = "macos"
-
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
-from macos_fixture_policy import launch_fixture
+from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
 from core.structured_save_edit import StructuredSaveEligibility
+
+MGT_PLATFORM = "both"
 
 
 def service(home):
@@ -94,15 +91,16 @@ def main():
         root = Path(temporary).resolve()
         binary = root / "SaveProbe"
         subprocess.run([
-            "swiftc", "-swift-version", "6", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+            "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
+            ROOT / "Sources/Backend/State/LinuxSHA256.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
             ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
 
         def run(home, action, expected=0):
-            result = launch_fixture([str(binary), str(home), action], journey="native.swift_save_transactions",
+            result = launch_worker_fixture([str(binary), str(home), action], journey="native.swift_save_transactions",
                                     budgets={"native.swift_save_transactions": 20.0})
             assert result.returncode == expected, (action, result.returncode)
 

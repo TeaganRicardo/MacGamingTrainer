@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every macOS test (MGT_PLATFORM = "macos"). Tests get a private HOME and
+# Run every macOS test (MGT_PLATFORM = "macos" or "both"). Tests get a private HOME and
 # TMPDIR so nothing can reach real saves or ~/Library. Only git-tracked tests
 # run, one at a time. --shard K/N runs part K of N parts with similar run time,
 # so CI can split the lane across runners.

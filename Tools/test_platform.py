@@ -55,10 +55,10 @@ def platform_for_test(path):
     if platforms and (
         len(platforms) != 1
         or not isinstance(platforms[0], ast.Constant)
-        or platforms[0].value != 'macos'
+        or platforms[0].value not in ('macos', 'both')
     ):
-        raise ValueError(f"{path}: expected one literal MGT_PLATFORM = 'macos' declaration")
-    return 'macos' if platforms else 'linux'
+        raise ValueError(f"{path}: expected one literal MGT_PLATFORM = 'macos' or 'both' declaration")
+    return platforms[0].value if platforms else 'linux'
 
 
 def shard(paths, part, parts):
@@ -107,7 +107,7 @@ def select_tests(platform, root=ROOT, scope='all'):
     """Discover one lane before sharding; a rename preserves its declarations."""
     selected = []
     for path in tracked_tests(root, scope=scope):
-        if platform_for_test(Path(root) / path) == platform:
+        if platform_for_test(Path(root) / path) in (platform, 'both'):
             selected.append(path)
     return selected
 
