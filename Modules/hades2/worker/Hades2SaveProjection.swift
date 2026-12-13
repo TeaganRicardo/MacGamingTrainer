@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "overview", "discover"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "arcana", "overview", "discover"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -12,7 +12,7 @@ extension Hades2SaveCodec {
         guard let domain = params["domain"] as? String,
               Self.projectedDomains.contains(domain),
               let scope = (params["scope"] ?? "all") as? String,
-              ["records", "resources", "story", "all"].contains(scope),
+              ["records", "resources", "story", "growth", "all"].contains(scope),
               let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty,
               let filter = (params["stateFilter"] ?? "all") as? String,
               filter == "all" || (domain == "discover" && Self.discoveryFilters.contains(filter)),
@@ -35,12 +35,20 @@ extension Hades2SaveCodec {
             quests += try Hades2SaveReward.rows(file: document, source: source,
                 labels: text?.index(language: language).displayNames ?? [:], zh: zh, search: !needle.isEmpty)
         }
+        var cards = [SaveObject]()
+        if domain == "arcana" || domain == "discover" || domain == "entities" && ["all", "growth"].contains(scope) {
+            if domain == "arcana" { page["nativeEvidenceUnavailable"] = !hasStoryDeclaration }
+            cards = try Hades2SaveArcana.rows(document.gameState(), labels: .init(text, language),
+                                              search: domain != "discover" && !needle.isEmpty)
+        }
         var items: [SaveObject]
         if domain == "overview" {
             items = try overview(document.gameState(), pending: pendingCount, zh: zh)
         } else if domain == "quests" {
             items = try quests + Hades2SaveHistory(text: text, zh: zh).objectives(document.gameState(), includeStored: true)
-        } else if domain == "entities" && scope == "story" {
+        } else if domain == "arcana" {
+            items = cards
+        } else if domain == "entities" && (scope == "story" || scope == "growth") {
             items = []
         } else {
             items = try rows(document, language: language).map { raw in
@@ -60,6 +68,7 @@ extension Hades2SaveCodec {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
             items += quests
+            items += cards.filter { $0["rawTyped"] == nil }
             page["scope"] = scope
             let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit)
             page["entities"] = entities
@@ -68,10 +77,10 @@ extension Hades2SaveCodec {
             return page
         }
         if domain == "discover" {
-            items = try discover(items, state: document.gameState(), search: needle, filter: filter, zh: zh)
+            items = try discover(items + cards, state: document.gameState(), search: needle, filter: filter, zh: zh)
         } else {
             items.removeAll { row in
-                (domain != "quests" && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
+                (domain != "quests" && domain != "arcana" && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
                     (row[$0] as! String).lowercased().contains(needle)
                 })
             }
@@ -97,6 +106,7 @@ extension Hades2SaveCodec {
             let primary = title.lowercased()
             var rank = 4
             if words.isEmpty {
+                if key.hasPrefix("arcana:"), !entries.contains(where: { $0["editable"] as? Bool == true }) { continue }
                 // Keep a whole recorded run even when every measure is zero.
                 // Other identities need a populated balance, statistic or objective.
                 guard entries.contains(where: { row in
@@ -166,7 +176,7 @@ extension Hades2SaveCodec {
     /// Raw, narrative and other domain-specific paths stay in the Python workspace.
     private func discover(_ rows: [SaveObject], state: LuaValue, search: String,
                           filter: String, zh: Bool) throws -> [SaveObject] {
-        let rank = ["observed": 0, "absent": 1, "ambiguous": 2]
+        let rank = ["observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3]
         let messages = [
             "editable": ("已记录，并且原生所有权已验证，可安全编辑。", "Observed with verified native ownership; supported for editing."),
             "editableAbsent": ("原生已知项目当前未记录；其所有权已验证，可通过受支持操作写入。",
@@ -177,11 +187,17 @@ extension Hades2SaveCodec {
         ]
         var matches = [SaveObject]()
         for var row in rows {
-            if !search.isEmpty && !["name", "rawId", "englishName", "chineseName"].contains(where: {
-                (row[$0] as? String)?.lowercased().contains(search) == true
-            }) { continue }
+            let terms = ["name", "rawId", "englishName", "chineseName", "group"].compactMap { row[$0] as? String }
+            let aliases = row["_search"] as? [String] ?? []
+            if !search.isEmpty && !(terms + aliases).contains(where: { $0.lowercased().contains(search) }) { continue }
             let owner: String
             if let blocked = row["ownerState"] as? String { owner = blocked }
+            else if (row["id"] as! String).hasPrefix("card:") {
+                let path = row["path"] as! [String]
+                let record = try state.child(path[1])?.child(path[2])
+                if case .null = record { owner = "unknown" }
+                else { owner = try record?.child(path[3]) != nil || (row["value"] as? NSNumber)?.doubleValue != 0 ? "observed" : "absent" }
+            }
             else if let present = row["beforePresent"] as? Bool { owner = present ? "observed" : "absent" }
             else { owner = try state.child(row["rawId"] as! String) == nil ? "absent" : "observed" }
             let editable = row["editable"] as! Bool
@@ -195,9 +211,9 @@ extension Hades2SaveCodec {
             row["reason"] = zh ? label.0 : label.1
             matches.append(row)
         }
-        func key(_ row: SaveObject) -> (Int, Int, String, String) {
+        func key(_ row: SaveObject) -> (Int, Int, String, String, String) {
             (rank[row["state"] as! String] ?? 4, row["editable"] as! Bool ? 0 : 1,
-             (row["name"] as! String).lowercased(), (row["rawId"] as! String).lowercased())
+             (row["group"] as? String ?? "").lowercased(), (row["name"] as! String).lowercased(), (row["rawId"] as! String).lowercased())
         }
         return matches.sorted { key($0) < key($1) }
     }

@@ -113,9 +113,25 @@ enum LuaValue {
         return found
     }
 
-    func child(_ key: String) throws -> LuaValue? {
+    func child(_ key: Any) throws -> LuaValue? {
         guard case .table(_, let entries) = self else { throw Lookup.unsupported }
         return try index(key, in: entries).map { entries[$0].value }
+    }
+
+    // An owner may replace a whole derived field (including a table), unlike
+    // setScalar, which only edits a matching scalar type on its physical path.
+    mutating func assign(_ key: String, _ value: LuaValue?) throws {
+        guard case .table(var array, var entries) = self else { throw Lookup.unsupported }
+        if let i = try index(key, in: entries) {
+            if let value { entries[i].value = value }
+            else {
+                entries.remove(at: i)
+                if i < array { array -= 1 }
+            }
+        } else if let value {
+            entries.append((.string(Data(key.utf8)), value))
+        }
+        self = .table(array: array, entries: entries)
     }
 
     fileprivate func number(_ path: ArraySlice<String>) throws -> Double? {
@@ -196,6 +212,8 @@ struct Hades2SaveDocument {
         guard let state = try values[0].child("GameState"), case .table = state else { throw Lookup.unsupported }
         return state
     }
+
+    mutating func replaceGameState(_ state: LuaValue) throws { try values[0].assign("GameState", state) }
 
     func number(path: [String]) throws -> Double? { try values[0].number(path[...]) }
 

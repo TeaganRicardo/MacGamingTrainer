@@ -391,7 +391,7 @@ struct Hades2SaveHistory {
     }
 }
 
-private extension LuaValue {
+extension LuaValue {
     var isNil: Bool {
         if case .null = self { return true }
         return false
