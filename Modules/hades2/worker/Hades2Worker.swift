@@ -82,8 +82,9 @@ final class Hades2Worker: WorkerAdapter {
             previous = nil
             guard let profiles, let saves else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             return profiles.scan.diagnostics(installation: saves.codec.installation, service: saves.worker.service)
-        case .observeStatus:
+        case .observeStatus, .runtimeReset:
             previous = nil
+            if action == .runtimeReset { reader?.invalidateGeneration() }
             return try presence.observe(reader?.latest)
         case .status:
             guard let reader else {
@@ -149,6 +150,20 @@ final class Hades2SnapshotReader {
         localization = Hades2CatalogLocalization(
             text: text, terminology: module.appendingPathComponent("ui_terminology.json"),
             displayName: WorkerConfiguration.displayName)
+    }
+
+    // A run-log reset retires the generation, not the attachment or its recovery
+    // obligations. Only a fresh resident status can supply another baseline.
+    func invalidateGeneration() {
+        observation.invalidate()
+        text.revalidate()
+        guard lastObservation != nil else { return }
+        lastObservation = [
+            "pid": source.lifetime.pid, "connected": true, "status": "waiting", "scene": "loading",
+            "hasCurrentRuntimeObservations": false, "catalogGeneration": NSNull(),
+            "activeFeatures": Hades2Preferences.inactiveFeatures,
+            "capabilities": Hades2Preferences.disconnectedCapabilities,
+        ]
     }
 
     private func snapshot(_ first: Data, catalogGeneration: String?) throws -> Object {
@@ -217,7 +232,7 @@ final class Hades2SnapshotReader {
             let raw: Data
             do { raw = try source.setResource(change, acknowledgedRevision: revision) }
             catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
-                observation.invalidate()
+                invalidateGeneration()
                 throw failure
             }
             let wire = try decodeSnapshot(raw)
