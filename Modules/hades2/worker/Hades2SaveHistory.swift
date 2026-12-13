@@ -220,10 +220,16 @@ struct Hades2SaveHistory {
         init(row: SaveObject, operation: String?, input: Any?) throws {
             let invalid = SaveFailure("invalid_request", "hades2.saveEditor.error.invalidMutation",
                                       "Expected a writable Hades II record and a matching typed value.")
+            let domain = row["domain"] as! String
+            let narrative = domain == "flags" || domain == "dialogue"
+            if narrative, let reason = row["blockReasonDiagnostic"] as? String {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation", reason)
+            }
             guard let operation, row["mutationKinds"] as? [String] == [operation] else { throw invalid }
             path = row["path"] as! [Any]
-            createParent = ["progression", "relationships"].contains(row["domain"] as! String) && row["rawTyped"] == nil
-            if createParent {
+            let counter = ["progression", "relationships"].contains(domain) && row["rawTyped"] == nil
+            createParent = counter || narrative
+            if counter {
                 guard let count = BackendFiles.integer(input), (0...Hades2SaveCodec.maxInteger).contains(count) else {
                     throw invalid
                 }
@@ -231,9 +237,11 @@ struct Hades2SaveHistory {
                 value = count == 0 ? nil : .number(bits: Double(count).bitPattern)
                 return
             }
+            let kind = row["valueType"] as! String
             let wrongType = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
-                                        "Value does not match the stored Lua type.")
-            switch row["valueType"] as! String {
+                                        narrative ? "Save Editor value does not match its writable Lua type: " + kind
+                                                  : "Value does not match the stored Lua type.")
+            switch kind {
             case "boolean":
                 guard let flag = saveBool(input) else { throw wrongType }
                 value = .boolean(flag)
