@@ -3,7 +3,8 @@ import Foundation
 extension WorkerSave where Codec == HadesSaveResources {
     func hades(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
-        if command == "save_editor_detail", let id = params["entryId"] as? String, id.hasPrefix("p:") {
+        if command == "save_editor_detail", let id = params["entryId"] as? String,
+           id.hasPrefix("p:") || id.hasPrefix("h:") {
             return try dispatch(command, params: params) { codec, document, generation, _ in
                 let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                               language: params["language"] as? String ?? "en")
@@ -19,17 +20,8 @@ extension WorkerSave where Codec == HadesSaveResources {
         }
         if command == "save_editor_query", params["domain"] as? String == "advanced" {
             return try dispatch(command, params: params) { codec, document, generation, _ in
-                guard let parent = params["parentId"] as? String, (params["query"] ?? "") as? String == "",
-                      let offset = BackendFiles.integer(params["offset"] ?? 0),
-                      let limit = BackendFiles.integer(params["limit"] ?? 100) else {
-                    throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery",
-                                      "Select a physical table for direct browsing.")
-                }
-                let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
-                                              language: params["language"] as? String ?? "en")
-                var page = try browser.children(parent, offset: offset, limit: limit)
-                page["workspaceId"] = params["workspaceId"]
-                return page
+                try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
+                                    language: params["language"] as? String ?? "en").advancedPage(params)
             }
         }
         var input = params

@@ -34,7 +34,7 @@ extension HadesLuaValue {
 /// Relationship identity belongs to the physical occurrence (including duplicates), not the NPC name.
 /// Only catalogue-backed records may enter the ordinary domain; unknown fields stay in Advanced.
 extension HadesLuaBrowser {
-    private static let relationshipRoots = ["Gift", "NPCInteractions", "AssistUnlocks"]
+    static let relationshipRoots = ["Gift", "NPCInteractions", "AssistUnlocks"]
     static let labels = [
         "MetaUpgrades": ["夜之圣镜 · 当前等级", "Mirror of Night · active ranks"],
         "MetaUpgradesUnlocked": ["夜之圣镜 · 已解锁天赋", "Mirror of Night · unlocked talents"],
@@ -98,6 +98,13 @@ extension HadesLuaBrowser {
         "TargetShrinePointThreshold": ["挑战目标热度", "Target Heat threshold"],
         "SquelchedHermes": ["已关闭赫尔墨斯对白", "Hermes dialogue silenced"],
         "RunClearMessage": ["逃脱结果消息", "Escape result message"],
+        "Level": ["等级", "Rank"],
+        "timestamp": ["保存时间戳", "Save timestamp"],
+        "location": ["保存地点", "Save location"],
+        "easy_mode": ["神力模式 · 文件头", "God Mode · file header"],
+        "notable_lua_data": ["摘要标签 · 文件头", "Summary labels · file header"],
+        "map_name": ["当前地图 · 文件头", "Current map · file header"],
+        "next_map_name": ["下一地图 · 文件头", "Next map · file header"],
         "completed_runs": ["挑战次数 · 文件头", "Run count · file header"],
         "accumulated_meta_points": ["黑暗累计值 · 文件头", "Accumulated Darkness · file header"],
         "active_shrine_points": ["热度 · 文件头", "Heat · file header"],
@@ -127,6 +134,9 @@ extension HadesLuaBrowser {
     func label(_ key: HadesLuaValue, _ locale: String, _ catalog: HadesSaveCatalog) -> String {
         if case .string(let raw) = key, let name = codec.catalog.resourceNames[raw]?[locale] { return name }
         let name = key.display
+        // All known IDs are ASCII. Swift would otherwise display e.g.
+        // FistKillTrait as FistKillTrait, despite different Lua bytes.
+        guard name.utf8.allSatisfy({ $0 < 128 }) else { return name }
         return catalog.names[name]?[locale] ?? Self.labels[name]?[locale == "zh-CN" ? 0 : 1] ?? name
     }
 
@@ -210,6 +220,32 @@ extension HadesLuaBrowser {
             ?? runRecord(item, path: path, keys: keys, full: full)
     }
 
+    func matchesSearch(_ row: SaveObject, keys: [HadesLuaValue], words: [Substring],
+                       catalog: HadesSaveCatalog, known: Bool = true) throws -> Bool {
+        if words.isEmpty { return true }
+        var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
+        for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
+        // Add purpose-specific terms only for recognized records, never
+        // for a raw occurrence with a similarly named or invalid field.
+        if known {
+            let root = keys.first?.display == "GameState" ? keys.dropFirst().first?.display : keys.first?.display
+            switch root {
+            case "TextLinesRecord" where row["content"] != nil, "CodexStatus": try appendNarrativeText(&terms, keys: keys)
+            case "MetaUpgradesSelected":
+                if keys.count == 3, case .number(let bits) = keys[2] {
+                    terms.append(Self.mirrorSlot(Int(Double(bitPattern: bits))).zh)
+                }
+            case "Gift":
+                if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
+            case "RunHistory", "CurrentRun", "RecordLastClearedShrineReward":
+                if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
+            default: break
+            }
+        }
+        let text = HadesCatalog.folded(terms.joined(separator: " "))
+        return words.allSatisfy { text.range(of: $0, options: .literal) != nil }
+    }
+
     func ownerPage(_ params: SaveObject, domain: String) throws -> SaveObject {
         let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery",
                                   "Invalid query, owner or page.")
@@ -224,25 +260,8 @@ extension HadesLuaBrowser {
             let owner = row["ownerId"] as! String
             if groups[owner] == nil { order.append(owner) }
             groups[owner, default: []].append(row)
-            if !words.isEmpty && !matches.contains(owner) {
-                var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
-                for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
-                // All uses the same indexed purposes and scene text as the individual pages.
-                let root = keys.first?.display == "GameState" ? keys.dropFirst().first?.display : keys.first?.display
-                switch root {
-                case "TextLinesRecord", "CodexStatus": try appendNarrativeText(&terms, keys: keys)
-                case "MetaUpgradesSelected":
-                    if keys.count == 3, case .number(let bits) = keys[2] {
-                        terms.append(Self.mirrorSlot(Int(Double(bitPattern: bits))).zh)
-                    }
-                case "Gift":
-                    if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
-                case "RunHistory", "CurrentRun", "RecordLastClearedShrineReward":
-                    if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
-                default: break
-                }
-                let text = HadesCatalog.folded(terms.joined(separator: " "))
-                if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
+            if !words.isEmpty, !matches.contains(owner), try matchesSearch(row, keys: keys, words: words, catalog: catalog) {
+                matches.insert(owner)
             }
         }
         // A more specific root (Hero, GameplayTime) precedes CurrentRun and
