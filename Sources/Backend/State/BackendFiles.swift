@@ -1,4 +1,9 @@
+import CoreFoundation
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 enum BackendStorageError: Error, Equatable {
@@ -78,8 +83,12 @@ enum BackendFiles {
 
     // Foundation will otherwise bridge true or 1.0 to an Int.
     static func integer(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              !CFNumberIsFloatType(number) else { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        #if canImport(Darwin)
+        guard !CFNumberIsFloatType(number) else { return nil }
+        #else
+        guard !["f", "d"].contains(String(cString: number.objCType)) else { return nil }
+        #endif
         return Int(exactly: number)
     }
 

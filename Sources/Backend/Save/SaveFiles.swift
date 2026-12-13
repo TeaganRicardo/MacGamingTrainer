@@ -1,5 +1,10 @@
+import CoreFoundation
+#if canImport(Darwin)
 import CryptoKit
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 struct SaveKey: Hashable, Comparable {
@@ -142,7 +147,7 @@ func saveDirectory(_ url: URL, create: Bool = false) throws -> Bool {
 
 func saveHash(_ data: Data) -> String { SHA256.hash(data: data).saveHex }
 
-extension SHA256.Digest {
+private extension Sequence where Element == UInt8 {
     var saveHex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
@@ -158,7 +163,7 @@ final class SaveDirectory {
             throw SaveFailure.unsafe("Missing save directory.")
         }
         let flags = O_RDONLY | O_NOFOLLOW | O_DIRECTORY
-        var parent = Darwin.open(root.path, flags)
+        var parent = open(root.path, flags)
         guard parent >= 0 else { throw savePOSIXError() }
         var path = root
         var metadata = stat()
@@ -219,17 +224,21 @@ final class SaveDirectory {
         let source = try openFile(name)
         var metadata = stat()
         guard fstat(source.fileDescriptor, &metadata) == 0 else { throw savePOSIXError() }
-        return (metadata.st_ino, metadata.st_size, try saveDigest(source))
+        return (metadata.st_ino, Int64(metadata.st_size), try saveDigest(source))
     }
 }
 
 func saveDigest(_ source: FileHandle) throws -> String {
     // FileHandle.read(upToCount:) retained autoreleased chunks until the
     // whole operation completed. Reuse one buffer for every streamed pass.
+    #if os(Linux)
+    let hash = SHA256()
+    #else
     var hash = SHA256()
+    #endif
     try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 128 * 1024) { buffer in
         while true {
-            let count = Darwin.read(source.fileDescriptor, buffer.baseAddress, buffer.count)
+            let count = read(source.fileDescriptor, buffer.baseAddress, buffer.count)
             if count < 0 && errno == EINTR { continue }
             guard count >= 0 else { throw savePOSIXError() }
             if count == 0 { break }

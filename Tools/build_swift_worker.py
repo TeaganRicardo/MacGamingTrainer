@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from build_inputs import runtime_source_files
@@ -42,7 +43,7 @@ enum WorkerConfiguration {{
         subprocess.run([
             "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library",
             *(["-O", "-whole-module-optimization"] if optimize else []),
-            "-I", ROOT / "Native/CommandMailbox/SwiftClient",
+            "-I", ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient"),
             *sources, generated, "-o", output,
         ], check=True)
 

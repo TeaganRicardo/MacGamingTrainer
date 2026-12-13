@@ -110,6 +110,7 @@ import Foundation
         try value(2).write(to: other)
         try value(3).write(to: extra)
         guard chmod(file.url.path, 0o640) == 0 else { throw savePOSIXError() }
+        #if canImport(Darwin)
         let attribute = "com.macgamingtrainer.fixture"
         var tag: UInt32 = 0x12345678
         guard setxattr(file.url.path, attribute, &tag, 4, 0, 0) == 0 else { throw savePOSIXError() }
@@ -119,12 +120,15 @@ import Foundation
                 throw SaveFailure.restore("binary metadata lost")
             }
         }
+        #endif
         let manual = try service.backup(name: "手动")
         try require(manual.files.count == 3, "multi-file capture")
         try require(manual.manifest["hot"] as? Bool == true, "hot backup")
         _ = try service.configureRetention(["maxCount": 1, "maxBytes": 1_000_000])
         let first = try replace(11)
+        #if canImport(Darwin)
         try checkTag()
+        #endif
         let firstID = first["previousSnapshotId"] as! String
         try require(service.read(key, snapshotID: firstID) == value(1), "first checkpoint")
         try require(try saveStat(file.url)!.st_mode & 0o777 == 0o640, "mode")
@@ -175,7 +179,9 @@ import Foundation
         try require(try Data(contentsOf: extra) == value(3), "restore missing member")
         try require(try Data(contentsOf: other) == value(2), "restore sibling")
         try require(service.recoveryFolders().isEmpty, "completed rollback residue")
+        #if canImport(Darwin)
         try checkTag()
+        #endif
         print("save-transaction-ok")
     }
 }
