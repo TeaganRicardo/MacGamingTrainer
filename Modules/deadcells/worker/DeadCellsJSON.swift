@@ -1,7 +1,7 @@
 import Foundation
 
 /// Preserve unknown fields, numeric spellings and document order when editing
-/// CastleDB or Save settings. Foundation decodes structure; numeric/Boolean
+/// CastleDB or Save settings. Foundation decodes structure; numeric/Boolean/null
 /// leaves become offsets into the original byte spans.
 struct DeadCellsJSON {
     enum Failure: Error { case invalid, nonFinite, duplicate }
@@ -37,7 +37,7 @@ struct DeadCellsJSON {
                     if byte == 34 { break }
                     if byte == 92 { index += 1 }
                 }
-            case 45, 48...57, 116, 102:
+            case 45, 48...57, 116, 102, 110:
                 tree.append(contentsOf: bytes[start..<index])
                 let begin = index
                 while index < bytes.count, ![9, 10, 13, 32, 44, 93, 125].contains(bytes[index]) { index += 1 }
@@ -45,6 +45,9 @@ struct DeadCellsJSON {
                 let number: NSNumber?
                 if token == "true" || token == "false" {
                     number = NSNumber(value: token == "true")
+                } else if token == "null" {
+                    // A clear rule can replace an explicit null without creating an omitted field.
+                    number = nil
                 } else if let integer = Int(token), token == String(integer) || token == "-0" {
                     number = NSNumber(value: integer)
                 } else if token.wholeMatch(of: #/-?[1-9][0-9]{18,}/#) != nil {
@@ -86,10 +89,12 @@ struct DeadCellsJSON {
 
     subscript(_ index: Int) -> NSNumber? { values[index] }
 
-    func comparedToZero(_ index: Int) -> ComparisonResult {
+    func comparedToZero(_ index: Int) -> ComparisonResult? {
         // Opaque integers are nonzero; their leading sign is still exact.
         if let number = values[index] { return number.compare(0) }
-        return source[ranges[index].lowerBound] == 45 ? .orderedAscending : .orderedDescending
+        let first = source[ranges[index].lowerBound]
+        if first == 110 { return nil } // null has no numeric value
+        return first == 45 ? .orderedAscending : .orderedDescending
     }
 
     mutating func replace(_ index: Int, with value: NSNumber) {

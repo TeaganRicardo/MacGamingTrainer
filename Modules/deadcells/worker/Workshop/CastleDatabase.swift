@@ -54,8 +54,8 @@ struct CastleDatabase {
                       [0, 1, 2, 3].contains(value.doubleValue) else { continue }
             }
             if rule.name == "normalScrolls" || rule.name == "dualScrolls" {
-                let triple = (row["tripleUps"] as? Int).map(values.comparedToZero) ?? .orderedSame
-                let dual = (row["doubleUps"] as? Int).map(values.comparedToZero) ?? .orderedSame
+                let triple = (row["tripleUps"] as? Int).flatMap(values.comparedToZero) ?? .orderedSame
+                let dual = (row["doubleUps"] as? Int).flatMap(values.comparedToZero) ?? .orderedSame
                 guard (triple == .orderedSame ? dual : triple) == .orderedDescending else { continue }
             }
             result += targets(row, rule.path[...])
@@ -103,13 +103,16 @@ struct CastleDatabase {
                 if let original = values[index] {
                     result = try rule.modify(original, value)
                     if result == original { continue }
-                } else if rule.operation == .clear {
+                } else if rule.operation == .clear, target is Int || values.comparedToZero(index) != nil {
+                    // Only a scalar field can be cleared from null. Arrays still require numeric leaves.
                     result = 0
-                } else if [.scale, .chance, .discount].contains(rule.operation),
-                          values.comparedToZero(index) == .orderedAscending {
-                    continue // These operations leave negative sentinels untouched.
-                } else {
+                } else if let sign = values.comparedToZero(index) {
+                    if sign == .orderedAscending, [.scale, .chance, .discount].contains(rule.operation) {
+                        continue // These operations leave negative sentinels untouched.
+                    }
                     throw WorkshopRule.OutOfRange("Integer outside the supported range for Workshop rule \(rule.name).")
+                } else {
+                    throw WorkshopError("Workshop rule expected a numeric CastleDB value.")
                 }
                 edited = true
                 replacements.append((index, result))
