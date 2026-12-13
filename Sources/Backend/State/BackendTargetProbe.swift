@@ -106,19 +106,35 @@ struct BackendTargetProbe {
         }
     }
 
-    /// The module checks its build evidence using the selected path. Recheck
-    /// lifetime and path after that work, before handing off the verified target.
-    func locate(verifyBuild: (BackendTarget) throws -> Void) throws -> BackendTarget? {
-        var found: BackendTarget?
+    private func select<T>(_ project: (pid_t, ProcessLifetime?, TrainerTargetExecutable) throws -> T) throws -> T? {
+        var found: T?
         for row in try candidates() where matches(row) {
             let start = identify(row.pid)
             guard let executable = resolve(row),
                   executable.matches(suffix: suffix, bundleID: bundleID, processName: processName) else { continue }
             guard found == nil else { throw BackendTargetError.ambiguous }
-            guard let start else { throw BackendTargetError.identityUnavailable }
-            found = BackendTarget(lifetime: start, executable: executable)
+            found = try project(row.pid, start, executable)
         }
-        guard let found else { return nil }
+        return found
+    }
+
+    /// Presence only: an observed PID need not have a verifiable start time.
+    /// Never hand out the executable or a binding from this query.
+    func observedLifetime() throws -> ProcessLifetime? {
+        let found = try select { pid, start, _ in start ?? ProcessLifetime(pid: pid, identity: nil) }
+        guard let found, found.identity != nil else { return found }
+        // A PID recycled during discovery cannot authorize reuse of an earlier snapshot.
+        return identify(found.pid)?.same(found) == true ? found : ProcessLifetime(pid: found.pid, identity: nil)
+    }
+
+    /// The module checks its build evidence using the selected path. Recheck
+    /// lifetime and path after that work, before handing off the verified target.
+    func locate(verifyBuild: (BackendTarget) throws -> Void) throws -> BackendTarget? {
+        let selected = try select { _, start, executable in
+            guard let start else { throw BackendTargetError.identityUnavailable }
+            return BackendTarget(lifetime: start, executable: executable)
+        }
+        guard let found = selected else { return nil }
         try verifyBuild(found)
         guard let current = identify(found.lifetime.pid), current.same(found.lifetime),
               let executable = path(current.pid), TrainerTargetExecutable(executable).url == found.executable.url else {

@@ -69,6 +69,9 @@ extension Hades2Worker {
         let service = try CoreSaveService(gameID: "hades2", spec: spec, dataDirectory: dataDirectory,
             home: base, provider: VerifyOnce(base: base, installation: installation), running: { true })
         let codec = Hades2SaveCodec(installation: installation, manifest: raw)
-        self.init(reader: nil, saves: (WorkerSave(fixture: service, codec: codec), codec))
+        let idle = try BackendTargetProbe(targetApplication: target, candidates: { [] },
+                                          path: { _ in nil }, identify: { _ in nil })
+        self.init(reader: nil, presence: Hades2Presence(directory: dataDirectory, probe: idle),
+                  saves: (WorkerSave(fixture: service, codec: codec), codec))
     }
 }

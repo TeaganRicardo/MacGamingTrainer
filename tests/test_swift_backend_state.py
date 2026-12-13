@@ -85,9 +85,24 @@ let probe = try BackendTargetProbe(targetApplication: manifest,
 try require(try probe.isRunning())
 let target = try probe.locate { try require($0.executable.url.lastPathComponent == "Sample") }!
 try require(target.lifetime.pid == 12)
+try require(try probe.observedLifetime() == target.lifetime)
+let unverified = try BackendTargetProbe(targetApplication: manifest,
+    candidates: { [.init(pid: 12, command: "Sample")] }, path: { probes[$0] }, identify: { _ in nil })
+try require(try unverified.observedLifetime() == ProcessLifetime(pid: 12, identity: nil))
+do { _ = try unverified.locate { _ in fatalError("verified unknown owner") }; fatalError("accepted unknown owner") }
+catch BackendTargetError.identityUnavailable {}
+let recycled = try BackendTargetProbe(targetApplication: manifest,
+    candidates: { [.init(pid: 12, command: "Sample")] }, path: { start = "reused"; return probes[$0] },
+    identify: { ProcessLifetime(pid: $0, identity: start) })
+try require(try recycled.observedLifetime() == ProcessLifetime(pid: 12, identity: nil))
 probes[14] = app
 do { _ = try probe.locate { _ in }; fatalError("accepted two targets") } catch BackendTargetError.ambiguous {}
+do { _ = try probe.observedLifetime(); fatalError("observed ambiguous owner") } catch BackendTargetError.ambiguous {}
 probes[14] = nil
+do { _ = try probe.locate { _ in probes[12] = nil }; fatalError("accepted unreadable executable") }
+catch BackendTargetError.replaced {}
+try require(try probe.observedLifetime() == nil)
+probes[12] = app
 do { _ = try probe.locate { _ in start = "other" }; fatalError("PID reused while verifying") }
 catch BackendTargetError.replaced {}
 let alias = try BackendTargetProbe(
