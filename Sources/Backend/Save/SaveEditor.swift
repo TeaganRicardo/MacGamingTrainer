@@ -11,6 +11,7 @@ protocol SaveEditorCodec {
     func sources(_ files: [SaveFile]) throws -> [SaveObject]
     func targets(_ files: [SaveFile]) throws -> [SaveObject]
     func defaultSource(_ files: [SaveFile]) throws -> SaveKey?
+    var noDefaultSourceFailure: SaveFailure { get }
     func decode(_ bytes: Data) throws -> Document
     func encode(_ document: Document) throws -> Data
     func domains(_ document: Document, language: String) throws -> [SaveObject]
@@ -23,6 +24,7 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
+    var noDefaultSourceFailure: SaveFailure { .editor("Choose a source file.") }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
     func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
@@ -163,7 +165,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         let key: SaveKey
         if let raw = params["source"], !(raw is NSNull) { key = try SaveKey(selection: raw) }
         else if let preferred = try codec.defaultSource(files) { key = preferred }
-        else { throw SaveFailure.editor("Choose a source file.") }
+        else { throw codec.noDefaultSourceFailure }
         guard try codec.sources(files).contains(where: { SaveKey(row: $0) == key }) else {
             throw SaveFailure.editor("Missing or unsupported source.")
         }
