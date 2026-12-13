@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "progression", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -27,16 +27,25 @@ extension Hades2SaveCodec {
         if domain != "discover" { page["nativeEvidenceUnavailable"] = false }
         let story = domain == "entities" && ["story", "all"].contains(scope)
         var quests = [SaveObject]()
-        if story || domain == "quests" {
+        let progress = domain == "progression"
+        if story || domain == "quests" || progress {
             let source = Result { try rewardSources() }
-            if case .failure = source { page["nativeEvidenceUnavailable"] = true }
+            let captured = try? source.get()
+            page["nativeEvidenceUnavailable"] = captured == nil
             quests = try Hades2SaveQuest.rows(document.gameState(), .init(text, language),
-                story: story, search: !needle.isEmpty, source: try? source.get())
-            quests += try Hades2SaveReward.rows(file: document, source: source,
-                labels: text?.index(language: language).displayNames ?? [:], zh: zh, search: !needle.isEmpty)
+                story: story, includeAbsent: story && !needle.isEmpty, source: captured)
+            // An absent packaged declaration omits grants. A failed lookup with a
+            // valid declaration still explains why this particular grant is unavailable.
+            if captured != nil || hasStoryDeclaration {
+                quests += try Hades2SaveReward.rows(file: document, source: source,
+                    labels: text?.index(language: language).displayNames ?? [:], zh: zh, search: !needle.isEmpty)
+            }
+        } else if domain == "discover" {
+            quests = try Hades2SaveQuest.rows(document.gameState(), .init(text, language),
+                story: false, includeAbsent: true, source: nil)
         }
         var cards = [SaveObject]()
-        if domain == "arcana" || domain == "discover" || domain == "entities" && ["all", "growth"].contains(scope) {
+        if progress || domain == "arcana" || domain == "discover" || domain == "entities" && ["all", "growth"].contains(scope) {
             if domain == "arcana" { page["nativeEvidenceUnavailable"] = !hasStoryDeclaration }
             cards = try Hades2SaveArcana.rows(document.gameState(), labels: .init(text, language),
                                               search: domain != "discover" && !needle.isEmpty)
@@ -57,8 +66,10 @@ extension Hades2SaveCodec {
         var items: [SaveObject]
         if domain == "overview" {
             items = try overview(document.gameState(), pending: pendingCount, zh: zh)
-        } else if domain == "quests" {
-            items = try quests + Hades2SaveHistory(text: text, zh: zh).objectives(document.gameState(), includeStored: true)
+        } else if domain == "quests" || progress {
+            // Keep Python's order across page boundaries: statuses, grants, cards, counters.
+            let history = Hades2SaveHistory(text: text, zh: zh)
+            items = try quests + cards + history.objectives(document.gameState(), includeStored: true)
         } else if domain == "flags" {
             items = flags
         } else if domain == "dialogue" {
@@ -102,10 +113,13 @@ extension Hades2SaveCodec {
             return page
         }
         if domain == "discover" {
-            items = try discover(items + cards + flags + relationships + equipment, state: document.gameState(), search: needle, filter: filter, zh: zh)
+            let state = try document.gameState()
+            items += quests + cards
+            items += try Hades2SaveHistory(text: text, zh: zh).objectives(state, includeStored: true, discovery: true)
+            items = try discover(items + flags + relationships + equipment, state: state, search: needle, filter: filter, zh: zh)
         } else {
             items.removeAll { row in
-                (!["quests", "arcana", "dialogue"].contains(domain) && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
+                (!["progression", "quests", "arcana", "dialogue"].contains(domain) && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
                     (row[$0] as! String).lowercased().range(of: needle, options: .literal) != nil
                 })
             }
@@ -234,11 +248,15 @@ extension Hades2SaveCodec {
         ]
         var matches = [SaveObject]()
         for var row in rows {
-            let terms = ["name", "rawId", "englishName", "chineseName", "group"].compactMap { row[$0] as? String }
+            let absentQuest = row["state"] as? String == "absent" && (row["id"] as! String).hasPrefix("quest:")
+            let fields = absentQuest ? ["name", "rawId", "englishName"] : ["name", "rawId", "englishName", "chineseName", "group"]
+            let terms = fields.compactMap { row[$0] as? String }
             let aliases = row["_search"] as? [String] ?? []
             if !search.isEmpty && !(terms + aliases).contains(where: { $0.lowercased().range(of: search, options: .literal) != nil }) { continue }
             let owner: String
-            if let blocked = row["ownerState"] as? String { owner = blocked }
+            if let precise = row["state"] as? String { owner = precise }
+            else if let blocked = row["ownerState"] as? String { owner = blocked }
+            else if (row["id"] as! String).hasPrefix("quest:") { owner = "observed" }
             else if ["weapons", "relationships", "flags"].contains(row["domain"] as! String) {
                 let path = row["path"] as! [String]
                 var item: LuaValue? = state
@@ -262,6 +280,11 @@ extension Hades2SaveCodec {
             if filter == "all" {
                 if search.isEmpty && owner != "observed" { continue }
             } else if filter != owner && filter != (editable ? "editable" : "readOnly") { continue }
+            // Known, unstored quests retain their direct-status explanation.
+            if absentQuest {
+                matches.append(row)
+                continue
+            }
             let code = row["blockReasonCode"] as? String ?? (owner == "observed" ? "editable" : "editableAbsent")
             let label = messages[code] ?? messages["readOnly"]!
             row["state"] = owner
