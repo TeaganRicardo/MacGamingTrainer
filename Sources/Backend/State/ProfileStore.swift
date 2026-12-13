@@ -52,6 +52,7 @@ struct ProfileStore {
     let includeShortcuts: Bool
     let quarantineCorrupt: Bool
     let requireSupportedVersionForEdit: Bool
+    let futureError: ((String, String) -> Error)?
     let migrate: Migration?
     let normalize: Migration
 
@@ -60,6 +61,7 @@ struct ProfileStore {
         slugLength: Int = 64, payloadVersion: (key: String, current: Int)? = nil,
         retiredActions: Set<String> = [], includeShortcuts: Bool = true,
         quarantineCorrupt: Bool = false, requireSupportedVersionForEdit: Bool = false,
+        futureError: ((String, String) -> Error)? = nil,
         migrate: Migration? = nil, normalize: @escaping Migration
     ) {
         self.root = root
@@ -72,6 +74,7 @@ struct ProfileStore {
         self.includeShortcuts = includeShortcuts
         self.quarantineCorrupt = quarantineCorrupt
         self.requireSupportedVersionForEdit = requireSupportedVersionForEdit
+        self.futureError = futureError
         self.migrate = migrate
         self.normalize = normalize
     }
@@ -91,20 +94,15 @@ struct ProfileStore {
 
     var writerLock: URL { root.appendingPathComponent(".profiles.lock") }
 
-    func newer(_ raw: Fields) throws -> (key: String, version: Int)? {
-        let version = try BackendFiles.schemaVersion(raw)
-        if version > versions.upperBound { return ("newerSchemaVersion", version) }
-        if let payloadVersion, let rawVersion = raw[payloadVersion.key] {
-            let nested = try BackendFiles.version(rawVersion)
-            if nested > payloadVersion.current { return ("newerPayloadVersion", nested) }
-        }
-        return nil
+    private func unsupported(_ future: (key: String, version: String)) -> Error {
+        if let futureError { return futureError(future.key, future.version) }
+        guard let value = Int(future.version) else { return BackendStorageError.oversizedVersion }
+        return BackendStorageError.unsupportedVersion(value)
     }
 
     private func decode(_ raw: Fields, at url: URL) throws -> Fields {
         let version = try BackendFiles.schemaVersion(raw)
         guard versions.contains(version) else { throw BackendStorageError.unsupportedVersion(version) }
-        if let newer = try newer(raw) { throw BackendStorageError.unsupportedVersion(newer.version) }
         let fields = version < versions.upperBound ? try migrate?(raw, version) ?? raw : raw
         var expected: Set<String> = ["schemaVersion", "name", "updatedAt", payloadKey]
         if let gameID {
@@ -142,7 +140,8 @@ struct ProfileStore {
         do {
             let raw = try BackendFiles.json(data)
             let id = url.deletingPathExtension().lastPathComponent
-            if listing, let future = try managementVersion(raw, in: data), try !OpaqueProfile.isLink(url) {
+            if let future = try managementVersion(raw, in: data) {
+                guard listing, try !OpaqueProfile.isLink(url) else { throw unsupported(future) }
                 let updated = raw["updatedAt"] as? String ?? ""
                 let display = (try? Self.name(raw["name"])) ?? id
                 let valid = updated.unicodeScalars.count <= 128 && !updated.unicodeScalars.contains {
@@ -193,7 +192,7 @@ struct ProfileStore {
 
     private func editable(_ data: Data) throws -> Fields {
         let raw = try BackendFiles.json(data)
-        if let future = try newer(raw) { throw BackendStorageError.unsupportedVersion(future.version) }
+        if let future = try managementVersion(raw, in: data, editing: true) { throw unsupported(future) }
         if requireSupportedVersionForEdit, try BackendFiles.schemaVersion(raw) < versions.lowerBound {
             throw BackendStorageError.malformed
         }
