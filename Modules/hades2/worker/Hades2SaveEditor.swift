@@ -91,8 +91,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 }
             }
             let continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
+            codec.equipmentDrafts = continuous.filter(Hades2SaveEquipment.owns)
             var result = try dispatch(command, params: input)
-            result["continuousDraftEntryIds"] = continuous
+            result["continuousDraftEntryIds"] = continuous.filter {
+                !Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0)
+            }
             return result
         }
         if command == "save_editor_stage", let id = input["entryId"] as? String, Hades2SaveHistory.owns(id) {
@@ -105,6 +108,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             input["operation"] = "set"
         }
         var verb = command
+        if command == "save_editor_stage", let id = input["entryId"] as? String, Hades2SaveEquipment.owns(id) {
+            guard let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
+                else { throw Hades2SaveEquipment.invalid }
+            let edit = try Hades2SaveEquipment.Edit(row, input["operation"] as? String, input["value"])
+            if Hades2SaveEquipment.same(row["value"]!, edit.value) { verb = "save_editor_unstage" }
+            else { input["value"] = edit }
+            input["operation"] = "set"
+        }
         if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("card:") {
             guard input["operation"] as? String == "set",
                   let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
@@ -136,7 +147,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
             input["operation"] = "set"
         }
-        codec.arcanaReview = (language, [])
+        codec.review = (language, [], [])
         let review = try dispatch(verb, params: input)
         let pending = review["actions"] as! [SaveObject]
         if let reset, reset.ownsGrantPath, pending.contains(where: { $0["id"] as? String == "questClaim:" + reset.name }) {
@@ -186,7 +197,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["constraints"] = row["constraints"] ?? SaveObject()
             change["choices"] = row["choices"] ?? [String]()
             change["choiceNames"] = row["choiceNames"] ?? [String: String]()
-            change["choiceDescriptions"] = SaveObject()
+            change["choiceDescriptions"] = row["choiceDescriptions"] ?? SaveObject()
             change["content"] = [String]()
             change["hostName"] = NSNull()
             change["effects"] = [SaveObject]()
@@ -205,7 +216,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let index = actions.firstIndex { $0["id"] as? String == receipt.claim.id }!
             actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [receipt.localized(codec.text, language)]
         }
-        for effect in codec.arcanaReview!.effects {
+        for effect in codec.review!.arcana {
             let index = actions.firstIndex { $0["id"] as? String == effect.owner } ?? (actions.count - 1)
             changes.append(effect.raw)
             actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect.localized]
@@ -219,6 +230,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             effect["name"] = (language == "zh-CN" ? "赠礼资源累计 · " : "Gift resource total · ") + title
             let index = actions.firstIndex { ($0["id"] as! String).utf8.elementsEqual(total.owner.id.utf8) }!
             actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect]
+        }
+        for effect in codec.review!.equipment {
+            let index = actions.firstIndex { $0["id"] as? String == effect.owner } ?? (actions.count - 1)
+            changes.append(effect.raw)
+            actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect.localized]
         }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,
                 "physicalChangeCount": changes.count, "actionCount": actions.count,

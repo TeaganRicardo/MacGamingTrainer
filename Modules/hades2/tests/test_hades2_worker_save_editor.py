@@ -333,6 +333,49 @@ request("reassign", "save_editor_stage", removed, card("ChanneledCast:Equipped",
 let cards = request("cards-apply", "save_editor_apply", removed)
 request("loadout", "save_editor_query", cards, ["domain": "arcana", "language": "en"])
 try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("cards.sav"))
+request("equipment", "save_editor_query", cards, ["domain": "weapons", "language": "en"])
+func gear(_ id: String, _ value: Any, _ operation: String = "set") -> Object {
+    ["entryId": id, "operation": operation, "value": value, "language": "zh-CN"]
+}
+let pet = gear("familiarSelected:CatFamiliar", true)
+request("cat", "save_editor_stage", cards, pet)
+request("opposed-pet", "save_editor_stage", cards, gear("familiarSelected:FrogFamiliar", true), failure: true)
+request("pet-kept", "save_editor_review", cards)
+request("cat-cleared", "save_editor_stage", cards, gear("familiarSelected:CatFamiliar", false))
+for (i, params) in [
+    gear("aspect:StaffClearCastAspect", true), gear("aspect:StaffClearCastAspect", 6),
+    gear("tool:ToolShovel", 3), gear("toolSelection:ToolShovel", true), gear("familiarUpgrade:CatUses", 4),
+    gear("weapon:WeaponStaffSwing", 1), gear("aspectSelection:WeaponStaffSwing", "StaffClearCastAspect"),
+    gear("aspectSelection:WeaponStaffSwing", "DaggerBlockAspect", "setEnum")
+].enumerated() {
+    request("bad-gear-\(i)", "save_editor_stage", cards, params, failure: true)
+}
+for (i, params) in [
+    gear("familiarUpgrade:CatUses", 3), gear("familiarSelection", "CatFamiliar", "setEnum"),
+    gear("tool:ToolShovel", 2), gear("aspectSelection:WeaponStaffSwing", "StaffClearCastAspect", "setEnum"),
+    gear("aspect:StaffClearCastAspect", 5)
+].enumerated() {
+    request("equip-\(i)", "save_editor_stage", cards, params)
+}
+let equipped = request("gear-apply", "save_editor_apply", cards)
+request("equipped", "save_editor_query", equipped, ["domain": "entities", "scope": "growth", "language": "zh-CN"])
+try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("equipped.sav"))
+request("retire-weapon", "save_editor_stage", equipped, gear("weapon:WeaponStaffSwing", false))
+request("retire-pet", "save_editor_stage", equipped, gear("familiar:CatFamiliar", false))
+request("retire-gear", "save_editor_apply", equipped)
+try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("retired.sav"))
+let damaged = request("gear-owner", "save_editor_open", [:], ["source": key(11), "target": key(11)])
+let choice = "aspectSelection:WeaponStaffSwing"
+let remaining = [choice, "weapon:WeaponStaffSwing", "aspect:StaffClearCastAspect", "tool:ToolPickaxe"]
+request("choose-staff", "save_editor_stage", damaged, gear(choice, "StaffClearCastAspect", "setEnum"))
+request("raise-staff", "save_editor_stage", damaged, gear("aspect:StaffClearCastAspect", 4))
+request("bad-selector", "save_editor_stage", damaged, gear("weapon:WeaponDagger", true), failure: true)
+request("kept-staff", "save_editor_review", damaged)
+request("repair-selector", "save_editor_stage", damaged, gear("aspectSelection:WeaponDagger", "DaggerBlockAspect", "setEnum"))
+let repaired = request("gear-repaired", "save_editor_apply", damaged, ["draftEntryIds": remaining])
+request("after-repair", "save_editor_query", repaired, ["domain": "weapons"])
+request("bad-revoke", "save_editor_stage", repaired, gear("aspect:BaseStaffAspect", 0), failure: true)
+try Data(contentsOf: root.appendingPathComponent("saves/Profile11.sav")).write(to: root.appendingPathComponent("repaired.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -504,7 +547,7 @@ def check_arcana(root, answers, workspace):
     baseline = answers["unrecord-apply"]["baselineGeneration"]
     assert answers["arcana"]["items"] == workspace.query(domain="arcana", search="CardDraw", language="en")["items"]
     growth = workspace.query(domain="entities", scope="growth", language="en")["entities"]
-    assert answers["growth"]["entities"] == [entity for entity in growth if entity["id"].startswith("arcana:")]
+    assert answers["growth"]["entities"] == growth
 
     def stage(key, card, value):
         review = workspace.stage("card:" + card, "set", value, language="en")
@@ -539,6 +582,61 @@ def check_arcana(root, answers, workspace):
     assert "Equipped" not in cards["ChanneledCast"] and cards["ChanneledCast"]["Level"] == 3
     assert cards["CardDraw"]["Equipped"] and cards["HealthRegen"]["Equipped"]
     assert answers["loadout"]["items"] == workspace.query(domain="arcana", language="en")["items"]
+
+
+def check_equipment(root, answers, workspace):
+    baseline = answers["cards-apply"]["baselineGeneration"]
+    assert answers["equipment"]["items"] == workspace.query(domain="weapons", language="en")["items"]
+
+    def stage(key, entry, value, operation="set"):
+        result = workspace.stage(entry, operation, value, language="zh-CN")
+        assert answers[key] == dict(result, baselineGeneration=baseline), key
+
+    def apply(name):
+        workspace.apply()
+        actual = Hades2SaveDocument.load(root / name)
+        assert actual.header == workspace.document.header
+        assert _encode_luabins(actual.lua_values) == _encode_luabins(workspace.document.lua_values)
+        return actual.lua_state["GameState"]
+
+    stage("cat", "familiarSelected:CatFamiliar", True)
+    try:
+        workspace.stage("familiarSelected:FrogFamiliar", "set", True, language="zh-CN")
+    except ValueError as conflict:
+        assert answers["opposed-pet"]["presentation"] == conflict.presentation
+        assert answers["opposed-pet"]["arguments"] == conflict.arguments
+    else:
+        raise AssertionError("Only one familiar may be selected")
+    assert answers["pet-kept"] == dict(workspace.review(language="zh-CN"), baselineGeneration=baseline)
+    stage("cat-cleared", "familiarSelected:CatFamiliar", False)
+    stage("equip-0", "familiarUpgrade:CatUses", 3)
+    stage("equip-1", "familiarSelection", "CatFamiliar", "setEnum")
+    stage("equip-2", "tool:ToolShovel", 2)
+    stage("equip-3", "aspectSelection:WeaponStaffSwing", "StaffClearCastAspect", "setEnum")
+    stage("equip-4", "aspect:StaffClearCastAspect", 5)
+    equipped = apply("equipped.sav")
+    assert equipped["FamiliarUpgrades"]["CatUses3"] and equipped["WeaponsUnlocked"]["StaffClearCastAspect5"]
+    assert answers["equipped"]["entities"] == workspace.query(domain="entities", scope="growth", language="zh-CN")["entities"]
+    baseline = answers["gear-apply"]["baselineGeneration"]
+    stage("retire-weapon", "weapon:WeaponStaffSwing", False)
+    stage("retire-pet", "familiar:CatFamiliar", False)
+    retired = apply("retired.sav")
+    assert "EquippedFamiliar" not in retired and "WeaponStaffSwing" not in retired["LastWeaponUpgradeName"]
+    assert "CatUses3" not in retired["FamiliarUpgrades"] and "StaffClearCastAspect5" not in retired["WeaponsUnlocked"]
+    assert retired["WorldUpgradesAdded"]["CatUses3"] and retired["WorldUpgradesAdded"]["StaffClearCastAspect5"]
+
+    # Re-select the malformed slot without coercing it to a name. Acquiring
+    # the staff exposes a duplicate sibling marker, so the *next* revoke is
+    # unavailable; this does not discard the accepted selector or rank.
+    assert answers["bad-selector"]["presentation"] == answers["bad-revoke"]["presentation"] == "hades2.saveEditor.error.invalidMutation"
+    assert answers["kept-staff"] == answers["raise-staff"]
+    assert answers["repair-selector"]["actions"][-1]["before"] == 3
+    assert answers["gear-repaired"]["continuousDraftEntryIds"] == ["aspect:StaffClearCastAspect", "tool:ToolPickaxe"]
+    assert "aspectSelection:WeaponStaffSwing" not in {row["id"] for row in answers["after-repair"]["items"]}
+    repaired = Hades2SaveDocument.load(root / "repaired.sav").lua_state["GameState"]
+    assert repaired["LastWeaponUpgradeName"]["WeaponStaffSwing"] == "StaffClearCastAspect"
+    assert repaired["LastWeaponUpgradeName"]["WeaponDagger"] == "DaggerBlockAspect"
+    assert repaired["WeaponsUnlocked"]["StaffClearCastAspect4"]
 
 
 def exercise(root):
@@ -589,6 +687,11 @@ def exercise(root):
     fields = list(duplicate.lua_state["GameState"].entries()) + [("GameplayTime", 55.5)]
     duplicate.lua_state["GameState"] = LuaTable(0, len(fields), fields)
     (saves / "Profile4.sav").write_bytes(duplicate.to_bytes())
+    damaged = Hades2SaveDocument.from_bytes(document(110, "damaged selector and sibling marker"))
+    damaged.lua_state["GameState"]["LastWeaponUpgradeName"]["WeaponDagger"] = 3
+    damaged.lua_state["GameState"]["WorldUpgradesAdded"] = LuaTable(
+        0, 2, [("StaffRaiseDeadAspect", True), ("StaffRaiseDeadAspect", False)])
+    (saves / "Profile11.sav").write_bytes(damaged.to_bytes())
     (saves / "Profile5.sav").write_bytes(b"corrupt but a replaceable target")
     (saves / "Profile4.v.sav").write_bytes(b"marker")
     (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
@@ -728,6 +831,7 @@ def exercise(root):
     assert [row["after"] for row in answers["retry-gift"]["actions"]] == [5, "Complete"]
     assert (root / "bad-cards.sav").read_bytes() == initial["Profile4.sav"]
     check_arcana(root, answers, quests)
+    check_equipment(root, answers, quests)
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
 
 
