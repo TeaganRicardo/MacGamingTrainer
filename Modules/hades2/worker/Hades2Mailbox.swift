@@ -15,6 +15,7 @@ protocol Hades2ResidentSource: AnyObject {
     func page(offset: Int, catalogGeneration: String?) throws -> Data
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data
     func acknowledge(_ receipt: [String: Any]?) throws
+    func close(allowSpeedReset: Bool) throws
 }
 
 /// A value change belongs to the generation from which it was chosen.
@@ -234,8 +235,8 @@ extension Hades2Mailbox {
         return reply.number
     }
 
-    func close() throws {
-        if needsSpeedReset && !tainted && endpoint.isCurrent() {
+    func close(allowSpeedReset: Bool = true) throws {
+        if allowSpeedReset && needsSpeedReset && !tainted && endpoint.isCurrent() {
             do { _ = try setSpeed(1) }
             catch {
                 try mailbox.close()

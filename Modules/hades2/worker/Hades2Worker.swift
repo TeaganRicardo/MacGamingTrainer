@@ -120,9 +120,14 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     func close() {
+        let retiring = reader
         reader = nil
         previous = nil
         saves?.worker.editor.close()
+        // WorkerMain calls this on the serial request thread at EOF. Never retry
+        // an uncertain release; the existing recovery journal owns its outcome.
+        do { try retiring?.close() }
+        catch { FileHandle.standardError.write(Data("Hades II resident release failed: \(error)\n".utf8)) }
     }
 }
 
@@ -140,6 +145,12 @@ final class Hades2SnapshotReader {
     private var lastObservation: Object?
     var latest: Hades2Presence.Snapshot {
         .init(owner: source.lifetime, state: lastObservation, connectionLost: connectionError != nil, tainted: source.tainted)
+    }
+
+    func close() throws {
+        // An accepted result with a lost ACK is terminal even when the source
+        // has not marked its own transport tainted.
+        try source.close(allowSpeedReset: connectionError == nil && !source.tainted)
     }
 
     init(source: any Hades2ResidentSource, text: Hades2InstalledText) {
