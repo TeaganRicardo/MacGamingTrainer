@@ -16,14 +16,17 @@ interpreter library directly. It leaves no ordinary Mach-O link to Python.
 Use a signed Apple Silicon App with the [provisioned debugger](../../../Modules/hades/evidence/1263-rosetta-cache/README.md),
 its matching CMake build tree and patched sources, Xcode and Rosetta. The
 driver and original control use Python. Build a second `liblldb` in a clean
-directory using the same patched source tree, dependency prefixes, deployment
-target and compiler as the first build. For example, with the variables in the
-provisioning instructions:
+directory using the same patched source tree, dependency prefixes and compiler
+as the first build. For a deployment candidate, build **all** dependencies
+(including LLVM and Clang) and the matching App debugger at the product
+target first. Lowering just the probe's target cannot lower a library's
+minimum. With the variables in the provisioning instructions:
 
 ```sh
+minimum=$(python3.15 -c 'import json; print(json.load(open("app.json"))["minimumMacOS"])')
 cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$NATIVE_BUILD" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET="$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:[^=]*=//p' "$LLDB_BUILD/CMakeCache.txt")" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$minimum" \
   -DLLVM_DIR="$DEPS/llvm/lib/cmake/llvm" -DClang_DIR="$DEPS/llvm/lib/cmake/clang" \
   -DCMAKE_PREFIX_PATH="$DEPS/zstd;$DEPS/z3;$DEPS/xz" \
   -DLLVM_LINK_LLVM_DYLIB=ON -DCLANG_LINK_CLANG_DYLIB=ON \
@@ -272,6 +275,21 @@ The fixture SDK is not a release artifact. On the tested macOS 27.0.1 Mac,
 `vtool -show-build` reported minimum OS 27.2 for LLVM and Clang, 27.0 for
 LLDB, zstd, z3 and xz, versus 26.0 in the tested App manifest. Successful
 local execution does not establish the lower deployment target.
+
+To check a candidate without running a debugger or heartbeat, use:
+
+```sh
+python3.15 -B tests/fixtures/lldb_worker/measure.py "$APP" "$LLDB_BUILD" \
+  --native-build "$NATIVE_BUILD" --check-deployment
+```
+
+This links the probe for the minimum in `app.json`, then reads the actual
+macOS load command on the worker and each debugger library after extraction.
+The final JSON line lists the required versions and all images newer than the
+product target. A non-empty list fails the check; rebuild those dependencies
+at the declared target. Passing only verifies this deployment constraint,
+not release provenance, runtime compatibility or either game connection.
+Ordinary timing runs still allow local-only toolchains.
 
 Build the payload once per SDK revision, outside normal PR jobs. Pin the
 source archives and hashes for every dependency, the two patch digests,
