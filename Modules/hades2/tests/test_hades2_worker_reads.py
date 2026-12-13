@@ -177,6 +177,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-h2-", dir="/tmp") as directory:
         root = Path(directory).resolve()
         build(root)
+        from hades2_worker_profiles import check_profiles
+        check_profiles(root, run)
         fixture(root)
         expected, actual = run(root, "python"), run(root, "swift")
         for index, (left, right) in enumerate(zip(expected, actual, strict=True)):

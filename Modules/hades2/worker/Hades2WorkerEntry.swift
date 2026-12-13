@@ -10,6 +10,7 @@ extension Hades2Worker {
         let codec = Hades2SaveCodec(installation: installation, manifest: manifest)
         let saves = try WorkerSave(dataDirectory: dataDirectory, codec: codec,
                                    provider: installation.provider)
-        self.init(reader: nil, saves: (saves, codec))
+        self.init(reader: nil, saves: (saves, codec),
+                  profiles: try Hades2Profiles(directory: dataDirectory, manifest: manifest))
     }
 }

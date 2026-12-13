@@ -47,8 +47,12 @@ extension Hades2Worker {
         let source: any Hades2ResidentSource
         if FileManager.default.fileExists(atPath: root.appendingPathComponent("child").path) {
             source = try Self.ownedMailbox(root)
-        } else {
+        } else if FileManager.default.fileExists(atPath: root.appendingPathComponent("transcript.json").path) {
             source = try RecordedReads(root.appendingPathComponent("transcript.json"))
+        } else {
+            let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+            self.init(reader: nil, profiles: try Hades2Profiles(directory: dataDirectory, manifest: manifest))
+            return
         }
         let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
         self.init(reader: Hades2SnapshotReader(source: source, text: text))
