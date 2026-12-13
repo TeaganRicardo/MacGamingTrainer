@@ -99,6 +99,46 @@ struct Hades2SaveReward {
         return row
     }
 
+    // These are stored observations, not permission to grant a reward or
+    // edit arbitrary Lua keys. Keep the same occurrence IDs as Advanced.
+    static func records(_ file: Hades2SaveDocument, text: Hades2InstalledText?, zh: Bool) -> [SaveObject] {
+        typealias Key = Hades2SaveAdvanced.Key
+        let browser = Hades2SaveAdvanced(zh: zh)
+        let owners: [(path: [String], field: String?, en: String, cn: String)] = [
+            (["GameState", "LifetimeResourcesGained"], nil, "Lifetime gains", "累计获得"),
+            (["CurrentRun", "ResourcesGained"], nil, "Current-run gains", "本轮获得"),
+            (Array(last.dropLast()), last.last, "Last unviewed resource reward", "待查看的最近资源奖励"),
+        ]
+        let known = Set(Hades2SaveCodec.resourceIDs)
+        let en = text?.index(language: "en").displayNames ?? [:]
+        let cn = text?.index(language: "zh-CN").displayNames ?? [:]
+        var rows = [SaveObject]()
+        for owner in owners {
+            // A missing or ambiguous owner cannot identify its children.
+            guard let table = try? file.claimField(owner.path), case .table(_, let entries) = table else { continue }
+            let prefix = owner.path.map(Key.text)
+            let duplicates = Hades2SaveAdvanced.duplicateKeys(entries)
+            for (i, entry) in entries.enumerated() {
+                guard case .string = entry.key, owner.field == nil || entry.key.text == owner.field else { continue }
+                let key = Key(entry.key)
+                var row = browser.physical(prefix, i, key, entry.value, duplicates.contains(key))
+                let raw = key.display
+                func title(_ label: String, _ names: [String: String]) -> String {
+                    guard owner.field == nil else { return label }
+                    guard known.contains(raw), let name = names[raw], !name.isEmpty else { return label + " · " + raw }
+                    return label + " · " + name
+                }
+                let english = title(owner.en, en), chinese = title(owner.cn, cn)
+                row["name"] = zh ? chinese : english
+                row["englishName"] = owner.field == nil ? owner.en + " · " + raw : owner.en
+                row["group"] = zh ? "奖励记录" : "Reward records"
+                row["_search"] = [zh ? english : chinese, zh ? "Reward records" : "奖励记录"]
+                rows.append(row)
+            }
+        }
+        return rows
+    }
+
     static func rows(file: Hades2SaveDocument, source: Result<Hades2SaveSources, Error>,
                      labels: [String: String], zh: Bool, search: Bool) throws -> [SaveObject] {
         let statuses = try? file.gameState().child("QuestStatus")
