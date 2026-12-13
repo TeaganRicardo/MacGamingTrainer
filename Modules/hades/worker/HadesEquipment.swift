@@ -29,8 +29,7 @@ extension HadesColdConnect {
         var values: [String: Any] = ["target": ["heroId": hero], "requestId": requestID]
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         guard WorkerRouter.validID(requestID) != nil else { throw invalid }
-        let validate: (Observation) -> Bool
-        let noOpOwner: String?
+        let edit: HadesTraitEdit
         switch action {
         case .openSellTraits:
             guard previous.scene == "run" else {
@@ -42,41 +41,17 @@ extension HadesColdConnect {
             return try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
                 validate: { $0.scene == "run" && $0.fields["canOpenSellTraits"] as? Bool == false },
                 dispatch: { try exchange($0, .submit(action, values)) })
-        case .addTrait:
-            guard let name = params["trait"] as? String, let entry = catalog.traitEntry(name),
-                  let kind = entry["kind"] as? String, ["keepsake", "companion"].contains(kind),
-                  entry["acquirable"] as? Bool != false,
-                  let rarity = params["rarity"] as? String,
-                  (entry["rarities"] as? [String])?.contains(rarity) == true,
-                  (try? HadesPreferences.number(params["level"], 1...1)) != nil else { throw invalid }
-            values["trait"] = name
-            values["rarity"] = rarity
-            values["level"] = 1
-            noOpOwner = (previous.fields["traits"] as? [[String: Any]])?.first {
-                $0["name"] as? String == name && $0["rarity"] as? String == rarity
-            }?["instanceId"] as? String
-            validate = { observation in
-                guard let traits = observation.fields["traits"] as? [[String: Any]] else { return false }
-                let slot = traits.filter { row in
-                    guard let id = row["name"] as? String else { return false }
-                    return catalog.traitEntry(id)?["kind"] as? String == kind
-                }
-                guard slot.count == 1, let item = slot.first else { return false }
-                return item["name"] as? String == name && item["rarity"] as? String == rarity &&
-                    (item["instanceId"] as? String)?.isEmpty == false &&
-                    (try? HadesPreferences.number(item["level"], 1...1)) != nil
-            }
+        case .addTrait, .addChaosPair:
+            edit = try HadesTraitEdit(grant: action, params: params, previous: previous, catalog: catalog)
         case .updateTrait, .removeTrait, .expireTrait, .setTraitUses, .refreshTrait:
-            let edit = try HadesTraitEdit(action, params: params, previous: previous, catalog: catalog)
-            values.merge(edit.values) { _, new in new }
-            validate = edit.confirmed
-            noOpOwner = edit.noOpOwner
+            edit = try HadesTraitEdit(action, params: params, previous: previous, catalog: catalog)
         default: throw invalid
         }
+        values.merge(edit.values) { _, new in new }
         return try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
-            validate: validate, dispatch: { id in
+            validate: edit.confirmed, dispatch: { id in
                 let submitted = try exchange(id, .submit(action, values))
-                return try traitCompletion(submitted, id: id, action: action, noOpOwner: noOpOwner,
+                return try traitCompletion(submitted, id: id, action: action, noOpOwner: edit.noOpOwner,
                     deadline: deadline, current: current, poll: { try exchange(id, .poll) })
             })
     }
@@ -138,6 +113,8 @@ extension HadesColdConnect {
                     switch detail.components(separatedBy: ": ").last {
                     case "hades.error.staleTarget": reason = .staleTarget
                     case "hades.error.staleTrait": reason = .staleTrait
+                    case "hades.error.traitWeaponRequired": reason = .traitWeaponRequired
+                    case "hades.error.traitSlotOccupied": reason = .traitSlotOccupied
                     case "hades.error.unsupportedTrait": reason = .unsupportedTrait
                     case "hades.error.invalidValue": reason = .invalidValue
                     default: throw unknown

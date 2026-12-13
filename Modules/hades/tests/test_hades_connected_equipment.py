@@ -69,6 +69,19 @@ def capture(home):
         rows.append(dict(request=request, expected=result, frames=frames, timeout=COMMAND_SPECS[command].timeout_seconds))
         return result
 
+    def invalid_inputs(*overrides):
+        row = rows[-1]
+        sent = row["request"]
+        samples = []
+        for index, changed in enumerate(overrides):
+            game.frames.clear()
+            request = dict(id=f"invalid-{sent['id']}-{index}", command=sent["command"],
+                           params={**sent["params"], **changed})
+            reply = router.handle(request)
+            assert reply["error"]["code"] == "invalid_value" and game.frames == []
+            samples.append(dict(request=request, error=reply["error"]))
+        row["invalid"] = samples
+
     def refusal_case(command, presentation, **params):
         game.frames.clear()
         refusal = dict(id=f"refused-{len(rows)}", command=command, params=params)
@@ -165,6 +178,55 @@ def capture(home):
         granted = step("set_trait_uses", instanceId=zero["instanceId"], uses=0, target=target)["traits"]
         assert granted[:-1] == cancelled["traits"] and granted[-1]["instanceId"] != blessed["instanceId"]
         assert granted[-1]["blessing"] == blessed["name"] and granted[-1]["curse"] == curse["name"]
+        game.native("""
+            TraitData.TrapDamageTrait = { Name = "TrapDamageTrait", Slot = "Melee", RarityLevels = { Common = {}, Rare = {} } }
+            TraitData.ZeusWeaponTrait = { Name = "ZeusWeaponTrait", RequiredWeapon = "Missing", Slot = "Melee",
+                                          RarityLevels = { Common = {} } }
+            local curse, blessing = "ChaosCurseTrapDamageTrait", "ChaosBlessingAlphaStrikeTrait"
+            TraitData[blessing] = { Name = blessing, RarityLevels = { Epic = {} } }
+            LootData = { TrialUpgrade = { PermanentTraits = { blessing }, TemporaryTraits = { curse } } }
+            local process = GetProcessedTraitData
+            local nextID = 0
+            function GetProcessedTraitData(args)
+                local row = process(args)
+                if args.TraitName == curse or args.TraitName == blessing then
+                    nextID = nextID + 1
+                    row.Id = "generated-" .. nextID
+                end
+                return row
+            end
+        """)
+        refusal_case("add_trait", "hades.error.traitWeaponRequired", trait="ZeusWeaponTrait",
+                     rarity="Common", level=1, target=target)
+        boon = dict(trait="TrapDamageTrait", rarity="Rare", target=target)
+        first_grant = step("add_trait", level=2, **boon)["traits"][-1]
+        assert first_grant["level"] == 2 and first_grant["rarity"] == "Rare"
+        invalid_inputs(dict(trait="ChaosCurseTrapDamageTrait", rarity="Common", level=1),
+                       dict(trait="ChaosBlessingAlphaStrikeTrait"), dict(level=0), dict(level=101), dict(level=True))
+        game.native("TraitData.ZeusWeaponTrait.RequiredWeapon = nil")
+        refusal_case("add_trait", "hades.error.traitSlotOccupied", trait="ZeusWeaponTrait",
+                     rarity="Common", level=1, target=target)
+        second_grant = step("add_trait", level=1, **boon)["traits"][-1]
+        assert second_grant["level"] == 3 and first_grant["instanceId"] != second_grant["instanceId"]
+        pair = dict(blessing="ChaosBlessingAlphaStrikeTrait", curse="ChaosCurseTrapDamageTrait",
+                    rarity="Epic", encounters=4, target=target)
+        first_pair = step("add_chaos_pair", **pair)["traits"][-1]
+        assert first_pair["name"] == first_pair["curse"] == pair["curse"]
+        assert first_pair["blessing"] == pair["blessing"] and first_pair["remainingUses"] == 4
+        invalid_inputs(dict(blessing=boon["trait"]), dict(curse=boon["trait"]), dict(rarity="Heroic"),
+                       dict(encounters=0), dict(encounters=101), dict(encounters=False), dict(encounters=2.5))
+        second_pair = step("add_chaos_pair", **pair)["traits"]
+        assert second_pair[-2] == first_pair and second_pair[-1]["instanceId"] != first_pair["instanceId"]
+        # The curse itself is Common. Only expiry reveals the paired blessing's rarity.
+        assert first_pair["rarity"] == "Common"
+        revealed = step("expire_trait", instanceId=first_pair["instanceId"], target=target)["traits"]
+        assert revealed[-2] == second_pair[-1]
+        assert revealed[-1]["name"] == pair["blessing"] and revealed[-1]["rarity"] == pair["rarity"]
+        assert revealed[-1]["curse"] == pair["curse"]
+        game.native('TraitData.ChaosBlessingAmmoTrait = { Name = "ChaosBlessingAmmoTrait", RarityLevels = { Epic = {} } }')
+        direct = step("add_trait", trait="ChaosBlessingAmmoTrait", rarity="Epic", level=1, target=target)["traits"]
+        assert direct[:-1] == revealed and direct[-1]["name"] == "ChaosBlessingAmmoTrait"
+        assert "curse" not in direct[-1] and "blessing" not in direct[-1]
         # The last valid snapshot still advertises the cooldown, but the
         # physical owner has since expired in the resident.
         game.native("CurrentRun.Hero.Traits = {}")
@@ -208,6 +270,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         "lostBlessing-16", "wrongPair-16", "missingPair-16", "extra-16", "extra-11", "extra-13",
         "extra-7", "startedNoOp-7", "staleStarted-13", "staleMissing-13", "extra-18", "lostBlessing-20",
         "extra-20", "lostExisting-20",
+        "oldRows-21", "regressed-21", "wrongLevel-22", "wrongRarity-22",
+        "wrongHero-23", "wrongPair-23", "wrongDuration-23", "earlyBlessing-23",
+        "overlap-22", "borrowed-22", "departed-22", "pairedOnly-26",
+        "foreignStack-22", "inertCurse-23", "oldRows-24", "extra-24", "lostPriorPair-24", "lostAck-24",
     }, counts
     for line in counts[1:]:
         label, sends, acks = line.split()
