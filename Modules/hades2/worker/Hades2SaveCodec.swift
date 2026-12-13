@@ -16,10 +16,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
     // The serial worker clears this after every dispatch, including failures.
     // One transaction sees one source observation across all Core callbacks.
     private var capture: Result<Hades2SaveSources, Error>?
-    var arcanaReview: (language: String, effects: [Hades2SaveArcana.Effect])?
+    var review: (language: String, arcana: [Hades2SaveArcana.Effect], equipment: [Hades2SaveEquipment.Effect])?
+    var equipmentDrafts = [String]()
     func finishRequest() {
         capture = nil
-        arcanaReview = nil
+        review = nil
+        equipmentDrafts = []
     }
 
     func rewardSources() throws -> Hades2SaveSources {
@@ -76,6 +78,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
+        var equipment = [Hades2SaveEquipment.Edit]()
         var cards = [Hades2SaveArcana.Edit]()
     }
 
@@ -83,17 +86,36 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     func encode(_ document: Document) throws -> Data {
         var file = document.file
+        // Equipment inserts owner tables on its first write. Interleave its
+        // direct edits with cards and scalars in the same physical ID order.
+        let gear = document.equipment.sorted { $0.id < $1.id }
+        var pending = gear[...]
+        func equipment(before id: String? = nil) throws {
+            func precedes(_ edit: Hades2SaveEquipment.Edit) -> Bool {
+                id.map { edit.id.utf8.lexicographicallyPrecedes($0.utf8) } ?? true
+            }
+            guard let next = pending.first, precedes(next) else { return }
+            var purchases = try Hades2SaveEquipment.Purchases(state: file.gameState())
+            do {
+                while let edit = pending.first, precedes(edit) {
+                    try purchases.apply(edit)
+                    pending.removeFirst()
+                }
+                try file.replaceGameState(purchases.state)
+            } catch is LuaValue.Lookup { throw Hades2SaveEquipment.invalid }
+        }
         let plan: Hades2SaveArcana.Plan?
         if document.cards.isEmpty { plan = nil }
         else {
+            try equipment(before: "card:")
             var state = try file.gameState()
             do {
                 let arcana = try Hades2SaveArcana.Plan(state, edits: document.cards)
                 // Resolve physical linkage while Core can still roll back an
                 // invalid draft. Review describes the same candidate we encode.
-                if let language = arcanaReview?.language {
+                if let language = review?.language {
                     let effects = try Hades2SaveArcana.review(state, .init(text, language), document.cards, arcana)
-                    arcanaReview?.effects = effects
+                    review?.arcana = effects
                 }
                 try state.assign("MetaUpgradeState", arcana.records)
                 try file.replaceGameState(state)
@@ -103,7 +125,29 @@ final class Hades2SaveCodec: SaveEditorCodec {
         // Python applies all direct edits in canonical ID order, then linked gifts.
         // Click order must not change the insertion order of missing Lua keys.
         for write in document.writes.sorted(by: { $0.id.utf8.lexicographicallyPrecedes($1.id.utf8) }) {
+            try equipment(before: write.id)
             try file.setScalar(write.value, path: write.path, createParent: write.createParent)
+        }
+        try equipment()
+        if !gear.isEmpty {
+            let original = try document.file.gameState()
+            let updated = try file.gameState()
+            if !document.gifts.isEmpty, original.ambiguousChange(to: updated) {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                                  "Save Editor gift quantities/aggregate and another action affect the same owner; revise or remove one intent.")
+            }
+            let labels = Hades2SaveEquipment.Labels(text, review?.language ?? "en")
+            do {
+                let current = try Hades2SaveEquipment.validate(updated, gear, labels)
+                if review != nil {
+                    review?.equipment = try Hades2SaveEquipment.review(original, current, document.equipment, labels)
+                } else if !equipmentDrafts.isEmpty {
+                    // Only unsubmitted drafts need fresh authority; the confirmed
+                    // selectors above are already present in the candidate.
+                    let rows = try Hades2SaveEquipment.rows(updated, labels, requested: equipmentDrafts)
+                    equipmentDrafts = rows.filter { $0["editable"] as! Bool }.map { $0["id"] as! String }
+                }
+            } catch is LuaValue.Lookup { throw Hades2SaveEquipment.invalid }
         }
         let sorted = document.gifts.sorted { $0.field.id.utf8.lexicographicallyPrecedes($1.field.id.utf8) }
         for change in sorted {
@@ -127,7 +171,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Insertion/removal needs unique keys; otherwise the change owns
             // the whole table, just like creating that table in the first place.
             let state = try document.file.gameState()
-            if state.entries.count != (try file.gameState()).entries.count, state.hasDuplicateKeys {
+            if try state.ambiguousChange(to: file.gameState()) {
                 throw Hades2SaveReward.conflict
             }
             for write in document.writes {
@@ -159,6 +203,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
                     language: String) throws -> [SaveObject] {
         var entries = try entryIDs.contains { $0.hasPrefix("playerStat:") || $0.hasPrefix("resource:") }
             ? rows(document, language: language) : []
+        let gear = entryIDs.filter(Hades2SaveEquipment.owns)
+        if !gear.isEmpty {
+            entries += try Hades2SaveEquipment.rows(document.file.gameState(), .init(text, language), requested: gear)
+        }
         let cards = entryIDs.filter { $0.hasPrefix("card:") }
         if !cards.isEmpty {
             entries += try Hades2SaveArcana.rows(document.file.gameState(), labels: .init(text, language),
@@ -256,6 +304,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
             if stage.grant && !current.before { draft.claims.append(current) }
             return
         }
+        if let gear = value as? Hades2SaveEquipment.Edit {
+            draft.equipment.append(gear)
+            return
+        }
         if let card = value as? Hades2SaveArcana.Edit {
             draft.cards.append(card)
             return
@@ -285,6 +337,19 @@ final class Hades2SaveCodec: SaveEditorCodec {
 }
 
 private extension LuaValue {
+    // A duplicate key makes structural changes own the entire table. All
+    // semantic owner insertions and removals here use string keys.
+    func ambiguousChange(to other: LuaValue) -> Bool {
+        guard hasDuplicateKeys else { return false }
+        return !entries.elementsEqual(other.entries) { left, right in
+            switch (left.key, right.key) {
+            case (.string(let a), .string(let b)): return a == b
+            case (.string, _), (_, .string): return false
+            default: return true
+            }
+        }
+    }
+
     var hasDuplicateKeys: Bool {
         var names = Set<Data>(), numbers = Set<Double>(), flags = Set<Bool>()
         for (key, _) in entries {
