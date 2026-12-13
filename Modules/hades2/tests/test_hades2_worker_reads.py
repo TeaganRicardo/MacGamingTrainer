@@ -280,6 +280,8 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         build(root)
         from hades2_worker_profiles import check_legacy, check_profiles
+        from hades2_worker_scan import check_scan
+        check_scan(root, run)
         check_legacy(root, run)
         check_profiles(root, run)
         fixture(root)

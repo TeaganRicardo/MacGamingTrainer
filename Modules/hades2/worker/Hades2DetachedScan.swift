@@ -1,0 +1,85 @@
+import CoreFoundation
+import Foundation
+import MachO
+
+/// Scan updates the detached snapshot used by subsequent desired-state replies.
+/// Unlike observe_status, it inspects the selected installation and establishes a delta baseline.
+struct Hades2DetachedScan {
+    private let source: Hades2InstallSource
+    private let expectedVersion: String
+    private let expectedBuild: String
+    private let expectedUUID: String
+    private(set) var version: String
+    private(set) var recovery: [String: Any]?
+    private(set) var fields: [String: Any] = [:]
+    private(set) var pid: Int32?
+
+    init(home: URL, manifest: [String: Any], recovery: [String: Any]?) throws {
+        source = try Hades2InstallSource(home: home, manifest: manifest)
+        guard let build = manifest["supportedBuild"] as? [String: Any],
+              let bundle = build["bundleVersion"] as? String, let steam = build["steamBuildID"] as? String,
+              let uuid = build["uuid"] as? String else { throw BackendTargetError.invalidManifest }
+        expectedVersion = bundle
+        expectedBuild = steam
+        expectedUUID = uuid
+        version = "1." + bundle
+        self.recovery = recovery
+    }
+
+    mutating func refresh(_ presence: Hades2Presence, migrationWarning: Bool) throws {
+        // Selection failures preserve the previous scan, including its target scope.
+        let current = try presence.observedApplication()
+        if current != nil && current?.bundle == nil { throw BackendTargetError.replaced }
+        let install = source.resolve(bundle: current?.bundle)
+        let identity: (version: Any?, build: String?, uuid: String)
+        do { identity = try Self.inspect(install) }
+        catch {
+            fields["status"] = (error as? WorkerFailure)?.code == "not_installed" ? "not_installed" : "incompatible"
+            throw error
+        }
+
+        var warnings = migrationWarning ? ["hades2.warning.dataMigrationFailed"] : []
+        var arguments: [String: [String]] = [:]
+        let reported = identity.version.map { value in
+            if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return number.boolValue ? "True" : "False"
+            }
+            return String(describing: value)
+        } ?? "None"
+        if identity.version as? String != expectedVersion || identity.build != expectedBuild || identity.uuid != expectedUUID {
+            let key = "hades2.error.unverifiedBuildWarning"
+            warnings.append(key)
+            arguments[key] = [reported, identity.build ?? "None", identity.uuid]
+        }
+        version = reported.hasPrefix("1.") ? reported : "1." + reported
+        pid = current?.lifetime.pid
+        recovery = presence.recovery()
+        fields = [
+            "pid": pid as Any? ?? NSNull(), "warnings": warnings, "warningArguments": arguments,
+            "steamBuild": identity.build as Any? ?? NSNull(), "runtimeImageRequired": presence.requiresImage(current?.lifetime),
+            "status": recovery != nil ? "restart_required" : pid == nil ? "not_running" : "disconnected",
+        ]
+    }
+
+    private static func inspect(_ install: SteamBundleInstall) throws -> (Any?, String?, String) {
+        let info = install.bundle.appendingPathComponent("Contents/Info.plist")
+        guard [info, install.executable].allSatisfy({
+            (try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }) else {
+            let name = WorkerConfiguration.displayName
+            throw WorkerFailure("not_installed", "hades2.error.gameNotInstalled",
+                                diagnostic: "\(name) is not installed (expected at \(install.bundle.path)).", arguments: [name])
+        }
+        let data = try Data(contentsOf: info)
+        guard let metadata = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { throw WorkerFailure.invalid("Invalid file") }
+        let version = metadata["CFBundleVersion"]
+        let manifest = (try? Data(contentsOf: install.manifest)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let build = manifest.firstMatch(of: #/\"buildid\"\s+\"([0-9]+)\"/#).map { String($0.1) }
+        guard let uuid = install.sliceUUID(cpu: CPU_TYPE_ARM64) else {
+            throw WorkerFailure("invalid_request", "hades2.error.uuidLookupFailed",
+                                diagnostic: "找不到匹配架构的 Mach-O UUID（arm64）。", arguments: ["（arm64）"])
+        }
+        return (version, build, uuid)
+    }
+}

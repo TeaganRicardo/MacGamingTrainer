@@ -9,16 +9,12 @@ final class Hades2Profiles {
     private let profiles: ProfileStore
     private let legacy: Hades2LegacyData
     private let desired: VersionedDocumentStore
-    private let version: String
-    private let recovery: Fields?
+    private var scan: Hades2DetachedScan
     private var writeFailure: WorkerFailure?
     private var values: Fields = [:]
 
-    init(directory: URL, manifest: Fields, recovery: Fields?) throws {
-        guard let build = manifest["supportedBuild"] as? Fields, let bundle = build["bundleVersion"] as? String
-        else { throw BackendTargetError.invalidManifest }
-        version = "1." + bundle
-        self.recovery = recovery
+    init(directory: URL, home: URL, manifest: Fields, recovery: Fields?) throws {
+        scan = try Hades2DetachedScan(home: home, manifest: manifest, recovery: recovery)
         legacy = Hades2LegacyData(directory: directory)
         desired = VersionedDocumentStore(path: directory.appendingPathComponent("desired-state.json"),
                                          versions: Hades2Preferences.versions, quarantineCorrupt: true)
@@ -91,10 +87,17 @@ final class Hades2Profiles {
     }
 
     func observation(_ extra: Fields = [:]) -> WorkerReply {
-        var state = Hades2Preferences.detached(values, version: version, recovery: recovery)
+        var state = Hades2Preferences.detached(values, version: scan.version, recovery: scan.recovery)
         if legacy.warning { state["warnings"] = ["hades2.warning.dataMigrationFailed"] }
+        for (key, value) in scan.fields { state[key] = value }
         for (key, value) in extra { state[key] = value }
-        return WorkerReply(state, target: ["kind": "observation"])
+        let target: Fields = scan.pid.map { ["kind": "process", "pid": $0] } ?? ["kind": "observation"]
+        return WorkerReply(state, target: target)
+    }
+
+    func refresh(_ presence: Hades2Presence) throws -> WorkerReply {
+        try scan.refresh(presence, migrationWarning: legacy.warning)
+        return observation()
     }
 
     private func commit(_ next: Fields) throws {

@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(MachO)
+import MachO
+import MachO.dyld.utils
+#endif
 
 /// An explicit process selection wins. Otherwise prefer the library advertising
 /// this app, then the first complete bundle. A fallback path is not proof that
@@ -114,6 +118,37 @@ struct SteamBundleInstall {
         return (preferred + other + [root]).filter { seen.insert($0.path).inserted }
     }
 }
+
+#if canImport(MachO)
+extension SteamBundleInstall {
+    // Let dyld select slices, including universal files. Read only the requested
+    // load commands without executing the image or opening a debugger session.
+    func sliceUUID(cpu: cpu_type_t) -> String? {
+        var id: String?
+        _ = macho_for_each_slice(executable.path) { header, _, size, stop in
+            var cursor = MemoryLayout<mach_header_64>.size
+            guard size >= cursor, header.pointee.magic == MH_MAGIC_64,
+                  header.pointee.cputype == cpu else { return }
+            stop.pointee = true
+            let end = cursor + Int(header.pointee.sizeofcmds)
+            guard end <= size else { return }
+            let bytes = UnsafeRawPointer(header)
+            for _ in 0..<header.pointee.ncmds {
+                guard cursor + MemoryLayout<load_command>.size <= end else { return }
+                let command = bytes.loadUnaligned(fromByteOffset: cursor, as: load_command.self)
+                let length = Int(command.cmdsize)
+                guard length >= MemoryLayout<load_command>.size, cursor + length <= end else { return }
+                if command.cmd == LC_UUID, length == MemoryLayout<uuid_command>.size {
+                    id = UUID(uuid: bytes.loadUnaligned(fromByteOffset: cursor, as: uuid_command.self).uuid).uuidString
+                    return
+                }
+                cursor += length
+            }
+        }
+        return id
+    }
+}
+#endif
 
 /// Valve KeyValues has quoted and bare words, line comments, escaped paths,
 /// case-insensitive keys and ordered library entries. Preserve that order.

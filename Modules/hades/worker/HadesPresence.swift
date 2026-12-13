@@ -1,6 +1,5 @@
 import Foundation
 import MachO
-import MachO.dyld.utils
 
 /// Detached observations use the selected executable first. A Steam build update
 /// is advisory; matching the supported Intel slice is the game's compatibility rule.
@@ -88,37 +87,10 @@ struct HadesPresence {
                 warnings.append("steamBuildID \(build) != \(supportedSteamBuild)")
             }
             result.warnings = warnings
-            if !exists || Self.intelUUID(install.executable) != supportedUUID { result.status = "incompatible" }
+            if !exists || install.sliceUUID(cpu: CPU_TYPE_X86_64) != supportedUUID { result.status = "incompatible" }
         } else if target == nil {
             result.status = exists ? "not_running" : "not_installed"
         }
         return result
-    }
-
-    // Let dyld select slices, including universal files. Read only the Intel load
-    // commands; this never executes the image or creates a debugger session.
-    static func intelUUID(_ executable: URL) -> String? {
-        var id: String?
-        _ = macho_for_each_slice(executable.path) { header, _, size, stop in
-            var cursor = MemoryLayout<mach_header_64>.size
-            guard size >= cursor, header.pointee.magic == MH_MAGIC_64,
-                  header.pointee.cputype == CPU_TYPE_X86_64 else { return }
-            stop.pointee = true
-            let end = cursor + Int(header.pointee.sizeofcmds)
-            guard end <= size else { return }
-            let bytes = UnsafeRawPointer(header)
-            for _ in 0..<header.pointee.ncmds {
-                guard cursor + MemoryLayout<load_command>.size <= end else { return }
-                let command = bytes.loadUnaligned(fromByteOffset: cursor, as: load_command.self)
-                let length = Int(command.cmdsize)
-                guard length >= MemoryLayout<load_command>.size, cursor + length <= end else { return }
-                if command.cmd == LC_UUID, length == MemoryLayout<uuid_command>.size {
-                    id = UUID(uuid: bytes.loadUnaligned(fromByteOffset: cursor, as: uuid_command.self).uuid).uuidString
-                    return
-                }
-                cursor += length
-            }
-        }
-        return id
     }
 }
