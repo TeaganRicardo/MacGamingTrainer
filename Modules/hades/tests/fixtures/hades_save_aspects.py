@@ -189,6 +189,24 @@ def check_aspects(home, saves, service, request, run):
         assert results[label]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions", label
     assert results["relock"]["error"]["presentation"] == "hades.saveEditor.error.aspectRequiresUnlock"
 
+    # Restore only the revised entry. The other alias continues to own the
+    # rank, and a separate flag must survive the conflict, revision and Apply.
+    for initial, bits in [(0, zero), (-0.0, "0000000000000080"), (1, one), (2, "0000000000000040")]:
+        owner = {"WeaponsUnlocked": {"SwordWeapon": True}, "WeaponUnlocks": {"SwordWeapon": {1: 1, 2: initial}}}
+        revised = compare(owner, [
+            stage("flag", root + "1/1", False),
+            stage("rawFirst", level, 3), stage("rankSecond", rank, 3),
+            stage("withdrawRank", rank, initial), stage("restoreRank", rank, 3),
+            ieee("withdrawRaw", level, bits), stage("withdrawBoth", rank, initial),
+            stage("rankFirst", rank, 3), stage("rawSecond", level, 3),
+            stage("withdrawRawAgain", level, initial), stage("restoreRaw", level, 3),
+            ieee("different", rank, zero if bits != zero else "0000000000000080"),
+            ieee("withdrawRankAgain", rank, bits), edit("kept", "review"),
+        ], apply=True)
+        assert revised["different"]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions"
+        assert revised["withdrawBoth"]["result"]["count"] == 1
+        assert [row["id"].split(":")[0] for row in revised["kept"]["result"]["actions"]] == ["p", "p"]
+
     # Duplicate rank occurrences remain independent; numeric strings, booleans,
     # fractions and out-of-range slots never masquerade as one-based indexes.
     duplicates = {"WeaponUnlocks": {"SwordWeapon": Entries([

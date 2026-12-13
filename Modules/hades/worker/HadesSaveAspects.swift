@@ -206,10 +206,15 @@ struct HadesSaveAspects {
         }
     }
 
-    /// Core admits and validates the selector ID before reporting any
+    /// Core admits and validates the aspect ID before reporting any
     /// overlap. A fully unchanged baseline assignment owns no writes.
     static func unchanged(_ id: String, value: Any?, baseline: HadesSaveDocument) throws -> Bool {
-        let choice = try Change(id, value, baseline).choice
+        let change = try Change(id, value, baseline)
+        let choice = change.choice
+        if let rank = change.rank {
+            // An absent rank displays 0 but has no stored bits to match.
+            return try Selection.original(choice.rankPath, baseline).sameScalar(as: .number(bits: rank.bitPattern))
+        }
         guard try !choice.links(baseline, "en").contains(where: \.changed) else { return false }
         try choice.requireUnlock(in: baseline)
         return true

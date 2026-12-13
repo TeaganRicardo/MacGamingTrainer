@@ -92,7 +92,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             // intent, even when a second entry has already moved that value.
             guard let id = input["entryId"] as? String else { throw error }
             let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
-                if id.hasPrefix("aspectSelection:") {
+                if HadesSaveAspects.owns(id) {
                     return ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
                 }
                 if id.hasPrefix("mirror:") {
