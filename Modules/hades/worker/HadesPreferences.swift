@@ -14,6 +14,9 @@ enum HadesPreferences {
     static let multipliers: Set<String> = [
         "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
     ]
+    private static let featureKeys = toggles.union(multipliers).union([
+        "dashBonus", "moneyMultiplier", "resourceMultiplier",
+    ])
     static let resources: Set<String> = [
         "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
     ]
@@ -131,9 +134,33 @@ enum HadesPreferences {
         return values
     }
 
+    static func edit(_ values: Fields, action: SelectedWorkerCommand, params: Fields) throws -> Fields {
+        var next = values
+        let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
+        switch action {
+        case .setFeature:
+            guard let key = params["feature"] as? String, featureKeys.contains(key) || key == "gameSpeed"
+            else { throw invalid }
+            next[key] = params["value"]
+            if params["value"] as? Bool == true {
+                if key == "infiniteMoney" { next["moneyLock"] = NSNull() }
+                if key == "infiniteRerolls" { next["rerollsLock"] = NSNull() }
+            }
+        case .setBoonRarity:
+            next["boonRarityTarget"] = params["target"]
+            next["boonForceLegendary"] = params["forceLegendary"]
+            next["boonForceDuo"] = params["forceDuo"]
+        case .setFishingChance, .setChaosGateChance:
+            // An explicit null clears the override. A missing key fails the document shape check.
+            next[action == .setFishingChance ? "fishingChance" : "chaosGateChance"] = params["chance"]
+        default: preconditionFailure("Not a preference edit")
+        }
+        do { return try normalize(next, versions.upperBound) }
+        catch BackendStorageError.malformed { throw invalid }
+    }
+
     static func detached(_ values: Fields) -> Fields {
-        var features = values.filter { toggles.contains($0.key) || multipliers.contains($0.key) ||
-            ["dashBonus", "moneyMultiplier", "resourceMultiplier"].contains($0.key) }
+        var features = values.filter { featureKeys.contains($0.key) }
         features["gameSpeed"] = ["desired": values["gameSpeed"]!, "actual": NSNull(), "active": NSNull(),
                                  "errorPresentation": NSNull(), "errorArguments": [String]()] as Fields
         var state: Fields = ["connected": false, "heroReady": false, "resourcesReady": false, "invincible": false,

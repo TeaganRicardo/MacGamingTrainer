@@ -11,7 +11,8 @@ final class HadesWorker: WorkerAdapter {
     private let recovery: RuntimeRecoveryJournal
     private let presence: HadesPresence
     private var last = HadesPresence.Observation()
-    private var preferences = HadesPreferences.defaults
+    private var loadedPreferences: HadesPreferences.Fields?
+    private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
 
     init(dataDirectory: URL) throws {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -31,10 +32,10 @@ final class HadesWorker: WorkerAdapter {
     private func reload() {
         // Read-only observation uses neutral values for an unreadable document.
         // No partial update may ever be saved from that projection.
-        do { preferences = try HadesPreferences.load(from: preferenceStore) }
+        do { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
         catch {
             FileHandle.standardError.write(Data("Hades preferences unavailable: \(error)\n".utf8))
-            preferences = HadesPreferences.defaults
+            loadedPreferences = nil
         }
     }
 
@@ -54,12 +55,31 @@ final class HadesWorker: WorkerAdapter {
         case .observeStatus where params["diagnostics"] as? Bool != true:
             let current = try presence.observe()
             return current.reply(preferences: preferences, recovery: describeRecovery(observing: current.lifetime))
+        case .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance:
+            if loadedPreferences == nil { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
+            return try commitDetached(HadesPreferences.edit(preferences, action: action, params: params))
+        case .disableAll:
+            // Reset the in-memory intent even if storage refuses the write.
+            if loadedPreferences != nil { loadedPreferences = HadesPreferences.defaults }
+            return try commitDetached(HadesPreferences.defaults)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profileCommand(action, params)
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Hades Swift worker does not implement \(command) yet.")
         }
+    }
+
+    private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil) throws -> WorkerReply {
+        let current = try presence.observe()
+        try HadesPreferences.save(features, to: preferenceStore)
+        loadedPreferences = features
+        last = current
+        let reply = last.reply(preferences: features, recovery: describeRecovery())
+        guard let shortcuts else { return reply }
+        var state = reply.payload
+        state["shortcuts"] = shortcuts
+        return WorkerReply(state, target: reply.target)
     }
 
     private func profileCommand(_ action: SelectedWorkerCommand, _ params: [String: Any]) throws -> WorkerReply {
@@ -73,15 +93,7 @@ final class HadesWorker: WorkerAdapter {
                 return WorkerReply(["profiles": try profiles.save(name, payload: features, shortcuts: params["shortcuts"])])
             case .loadProfile:
                 let record = try profiles.load(name)
-                let features = record["features"] as! [String: Any]
-                let current = try presence.observe()
-                try HadesPreferences.save(features, to: preferenceStore)
-                preferences = features
-                last = current
-                let reply = last.reply(preferences: preferences, recovery: describeRecovery())
-                var state = reply.payload
-                state["shortcuts"] = record["shortcuts"]
-                return WorkerReply(state, target: reply.target)
+                return try commitDetached(record["features"] as! HadesPreferences.Fields, shortcuts: record["shortcuts"])
             case .deleteProfile: return WorkerReply(["profiles": try profiles.delete(name)])
             case .manageNewerProfile:
                 return WorkerReply(try profiles.manageNewer(action: params["action"] as? String ?? "",
