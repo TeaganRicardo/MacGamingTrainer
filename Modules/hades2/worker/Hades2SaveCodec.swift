@@ -1,10 +1,27 @@
 import Foundation
 
-/// Scalar statistics, persistent inventory balances and stored gift and history records.
+/// Scalar statistics, persistent inventory balances, gift and history records, and offline grants.
 /// A confirmed inventory edit may create Resources, never a missing GameState.
-struct Hades2SaveCodec: SaveEditorCodec {
+final class Hades2SaveCodec: SaveEditorCodec {
     let installation: Hades2Installation
     var text: Hades2InstalledText? { installation.text }
+
+    private let reference: URL?
+    init(installation: Hades2Installation, manifest: SaveObject) {
+        self.installation = installation
+        reference = Hades2SaveSources.reference(in: manifest)
+    }
+
+    // The serial worker clears this after every dispatch, including failures.
+    // One transaction sees one source observation across all Core callbacks.
+    private var capture: Result<Hades2SaveSources, Error>?
+    func finishRequest() { capture = nil }
+    func rewardSources() throws -> Hades2SaveSources {
+        if let capture { return try capture.get() }
+        let result = Result { try Hades2SaveSources(installation: installation, reference: reference) }
+        capture = result
+        return try result.get()
+    }
 
     private struct Field {
         let name: String
@@ -52,6 +69,7 @@ struct Hades2SaveCodec: SaveEditorCodec {
         var file: Hades2SaveDocument
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
+        var claims = [Hades2SaveReward]()
     }
 
     func decode(_ bytes: Data) throws -> Document { try Document(file: Hades2SaveDocument(bytes)) }
@@ -70,6 +88,11 @@ struct Hades2SaveCodec: SaveEditorCodec {
         for total in try Hades2SaveGift.totals(sorted) {
             try file.setNumber(Double(total.after), path: total.path, createParent: true)
         }
+        for claim in document.claims where document.writes.contains(where: { $0.id == "resource:" + claim.resource }) {
+            throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                              "Save Editor explicit reward and another action affect the same saved owner; revise or remove one intent.")
+        }
+        _ = try Hades2SaveReward.project(document.claims, in: &file)
         return try file.encoded()
     }
 
@@ -96,6 +119,10 @@ struct Hades2SaveCodec: SaveEditorCodec {
             if let gift = try? Hades2SaveGift(id, in: document.file) {
                 entries.append(gift.row(text, language: language))
             }
+        }
+        for id in entryIDs where id.hasPrefix("questClaim:") {
+            let claim = try Hades2SaveReward(id, file: document.file, source: rewardSources())
+            entries.append(claim.row(text, language))
         }
         return entries
     }
@@ -146,6 +173,18 @@ struct Hades2SaveCodec: SaveEditorCodec {
     }
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+        if let stage = value as? Hades2SaveReward.Stage {
+            let current = try Hades2SaveReward(entryID, file: draft.file, source: rewardSources())
+            guard current.policy == stage.evidence else {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                                  "Save Editor staged reward source has changed; remove and stage the claim again.")
+            }
+            guard !current.before || stage.grant else {
+                throw Hades2SaveSources.invalid("Direct quest status edits do not refund rewards.")
+            }
+            if stage.grant && !current.before { draft.claims.append(current) }
+            return
+        }
         if let record = value as? Hades2SaveHistory.Edit {
             draft.writes.append((entryID, record.path, record.value, record.objective))
             return
