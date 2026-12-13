@@ -13,6 +13,11 @@ interpreter library directly. It leaves no ordinary Mach-O link to Python.
 
 ## Reproduce
 
+For a clean rebuild, use the [Apple Silicon dependency environment](../../../Modules/hades/evidence/1263-rosetta-cache/README.md#provision-once-on-apple-silicon)
+for both LLDB builds and every dependency prefix. Re-export it in this shell
+if you left that environment to build the App. A prebuilt library retains its
+own deployment target regardless of the worker's compiler flags.
+
 Use a signed Apple Silicon App with the [provisioned debugger](../../../Modules/hades/evidence/1263-rosetta-cache/README.md),
 its matching CMake build tree and patched sources, Xcode and Rosetta. The
 driver and original control use Python. Build a second `liblldb` in a clean

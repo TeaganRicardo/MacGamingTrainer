@@ -6,7 +6,19 @@ The debugger uses the normal LLDB attach API with Apple's installed Rosetta debu
 
 ## Provision once on Apple Silicon
 
-The paired local LLVM 23.1.7 build targets current macOS on the owner's Mac. Use the upstream LLVM source archive and check its SHA-256 against the [release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.7) (`dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c` for the source used here). Prepare arm64 dependency prefixes under `$DEPS` named `llvm` (23.1.7), `lldb` (upstream license), `zstd` (1.6.0), `z3` (5.5.0), and `xz` (5.8.5). Use a compatible Python 3.15, CMake, Ninja, and SWIG 4.5.1 with its library path available. `$MGT_REPO`, `$LLVM_SOURCE`, and `$LLDB_BUILD` are absolute paths to the checkout, extracted source root, and a separate build directory.
+The original local build targeted the owner's Mac. For a new build, target the product minimum instead. Use the upstream LLVM source archive and check its SHA-256 against the [release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.7) (`dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c` for the source used here). Prepare arm64 dependency prefixes under `$DEPS` named `llvm` (23.1.7), `lldb` (upstream license), `zstd` (1.6.0), `z3` (5.5.0), and `xz` (5.8.5). Use a compatible Python 3.15, CMake, Ninja, and SWIG 4.5.1 with its library path available. `$MGT_REPO`, `$LLVM_SOURCE`, and `$LLDB_BUILD` are absolute paths to the checkout, extracted source root, and a separate build directory.
+
+Before building **any** dependency, open a dedicated Apple Silicon shell with CMake 3.21 or later. Set the following for this shell only:
+
+```bash
+export CMAKE_TOOLCHAIN_FILE="$MGT_REPO/Tools/lldb_deployment.cmake"
+MACOSX_DEPLOYMENT_TARGET=$(python3.15 -c 'import json, sys; print(json.load(open(sys.argv[1]))["minimumMacOS"])' "$MGT_REPO/app.json")
+export MACOSX_DEPLOYMENT_TARGET
+```
+
+Use empty build trees and prefixes. Rebuild xz, zstd, z3 and LLVM/Clang from source into `$DEPS`, then build LLDB. Build the shared LLVM and Clang libraries in the same prefix as their matching headers and CMake packages.
+
+Keep both exports during **configure and build**, including the separate [Python-disabled pilot](../../../../docs/reference/core/lldb-worker-feasibility.md). A parent `-D` setting alone does not reach independent CMake projects configured at build time. The [toolchain environment variable](https://cmake.org/cmake/help/latest/envvar/CMAKE_TOOLCHAIN_FILE.html) applies to fresh CMake trees without their own toolchain; the deployment environment also covers compiler invocations that honor it. Neither export retargets prebuilt libraries. A cached or explicitly selected toolchain can take precedence, and a build that drops the environment needs its own explicit configuration.
 
 ```bash
 patchdir="$MGT_REPO/Modules/hades/evidence/1263-rosetta-cache"
@@ -14,8 +26,7 @@ patches=("$patchdir/llvm-23.1.7-rosetta-cache.patch" "$patchdir/llvm-23.1.7-atta
 (cd "$LLVM_SOURCE" && git apply --check "${patches[@]}" && git apply "${patches[@]}")
 
 cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$LLDB_BUILD" \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+  -DCMAKE_BUILD_TYPE=Release \
   -DLLVM_DIR="$DEPS/llvm/lib/cmake/llvm" -DClang_DIR="$DEPS/llvm/lib/cmake/clang" \
   -DCMAKE_PREFIX_PATH="$DEPS/zstd;$DEPS/z3;$DEPS/xz" \
   -DLLVM_LINK_LLVM_DYLIB=ON -DCLANG_LINK_CLANG_DYLIB=ON \
@@ -24,7 +35,14 @@ cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$LLDB_BUILD" \
   -DLLDB_ENABLE_DYNAMIC_SCRIPTINTERPRETERS=ON -DLLDB_ENABLE_BOUNDS_SAFETY_RUNTIME=OFF \
   -DLLDB_INCLUDE_TESTS=OFF -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LUA=OFF
 cmake --build "$LLDB_BUILD" --target lldb lldb-python-scripts lldbPluginScriptInterpreterPython lldb-argdumper
+```
 
+Before preparation, check each linked library selected by `Tools/bundled_lldb_runtime.py` (`LIBRARIES`) with `xcrun vtool -arch arm64 -show-build "$image"`. Check the **minos** field against `app.json`, not the linked SDK. A higher minimum requires rebuilding that dependency and its consumers. The local recipe does not pin archive digests for xz, zstd or z3, the compiler/SDK identity or a signed payload inventory; it is not a release recipe.
+
+Clear the dependency overrides before staging the regular App:
+
+```bash
+unset CMAKE_TOOLCHAIN_FILE MACOSX_DEPLOYMENT_TARGET
 cd "$MGT_REPO"
 python3.15 Tools/bundled_lldb_runtime.py prepare "$LLDB_BUILD" "$DEPS"
 ./build.sh --all
