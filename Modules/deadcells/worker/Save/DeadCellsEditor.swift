@@ -38,6 +38,10 @@ struct DeadCellsEditor: SaveEditorCodec {
         files.filter { Provider.kind($0.key) != nil }.map(\.key.identity)
     }
 
+    var noDefaultSourceFailure: SaveFailure {
+        SaveFailure("invalid_value", "deadcells.error.invalidValue", "Select one Dead Cells save or settings document.")
+    }
+
     func defaultSource(_ files: [SaveFile]) -> SaveKey? {
         let keys = files.map(\.key).filter { Provider.kind($0) != nil }
         for preferred in [Provider.Kind.slot, .options] {
