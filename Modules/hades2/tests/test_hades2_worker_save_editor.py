@@ -173,6 +173,8 @@ let records = request("records", "save_editor_open", [:], ["source": key(9)])
 // Changing the underlying file must not change the open document or its generation.
 try newer.write(to: root.appendingPathComponent("saves/Profile9.sav"), options: .atomic)
 request("damaged-progress", "save_editor_query", records, ["domain": "progression", "language": "en", "search": "Quest"])
+request("raw-discovery", "save_editor_query", records,
+    ["domain": "discover", "search": "foo", "stateFilter": "editable", "language": "en"])
 let pages = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("pages.json"))) as! [Object]
 for (i, query) in pages.enumerated() {
     request("page-\(i)", "save_editor_query", records, query)
@@ -472,6 +474,7 @@ def record_edits():
         ("objective:TimeChallengeValue", 7), ("objective:ActivateCatFamiliar", 9007199254740991),
         ("history:run:1:RunResult", "3"), ("history:run:8:RunResult", 4),
         ("history:run:1:trait:FutureTrait", 5), ("objective:FutureObjective", 0),
+        ("objective:\u0301foo", 53),
         ("history:run:1:trait:KnownBoon", 9), ("history:trait:KnownBoon:ClearCount", 3),
         ("history:run:1:EndingRoomName", "Room_B"), ("history:gathering:fishing:FishingFails", 0),
         ("history:collection:ExorcisedNames:KnownBoon", False),
@@ -495,6 +498,9 @@ def check_records(answers, editor, root):
         assert fields(actual) == fields(expected), query
         if query["search"] == "月辉":
             assert actual["total"] > 0
+    raw, = answers["raw-discovery"]["items"]
+    assert [raw] == editor.query(domain="discover", search="foo", stateFilter="editable", language="en")["items"]
+    assert raw["id"] == "objective:\u0301foo" and raw["rawTyped"] and raw["mutationKinds"] == ["set"]
     damaged = editor.query(domain="progression", search="Quest", language="en")["items"]
     assert answers["damaged-progress"]["items"] == damaged
     grants = [row for row in damaged if row["domain"] == "questRewards"]
@@ -825,7 +831,7 @@ def exercise(root):
     state["ExorcisedNames"] = table({"KnownBoon": True})
     state["LifetimeTraitStats"] = table({"KnownBoon": LuaTable(0, 3, [
         ("UseCount", 5), ("UseCount", 7), ("ClearCount", 1)])})
-    state["ObjectivesCompleted"] = LuaTable(1, 1, [("UseSurfaceDoor", 3), ("FutureObjective", 4)])
+    state["ObjectivesCompleted"] = LuaTable(1, 2, [("UseSurfaceDoor", 3), ("FutureObjective", 4), ("\u0301foo", 2)])
     state["QuestStatus"] = LuaTable(0, 3, [
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
