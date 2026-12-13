@@ -81,3 +81,34 @@ offline. The CLI never starts a product Python backend.
   measures the exchange through the control frame. Python also reports available
   correlated `phases`; nested intervals are not additive. Timings are diagnostic,
   not machine-specific test gates.
+
+## Synthetic transition replay
+
+From a Linux or macOS checkout with Swift and Lua 5.2 (or `MGT_LUA52` pointing
+at that interpreter), select one fixed sequence without a worker or input file:
+
+```sh
+python3 Tools/run_backend.py --scenario reference-recovery
+python3 Tools/run_backend.py --scenario hades2-journey
+```
+
+Each case owns its disposable home, target generations and logical clock.
+The report contains `initial`, ordered `steps` with the request ID, tick and
+checked observations, and `warmSeconds`: elapsed time inside the steps, excluding
+compilation, process creation and Reference handshakes. Compare the steps, not
+the duration. A divergence stops the case at the first request and reports the
+expected and observed values. Expected refusals count as a match, not a CLI error.
+
+- Reference builds a temporary binding around the real Swift adapter, router,
+  target session and recovery journal. A synthetic target keeps its own values
+  and send history across worker restarts. The lost one-shot changes gold once.
+  A read, a late receipt from an old binding and a new worker cannot clear the
+  unknown outcome. The second context remains independent. A replacement with
+  the same PID restores only the durable setting, never the one-shot.
+- Hades II runs its Python router and adapter against the shipped resident in
+  a local Lua pipe. Synthetic engine changes drive the Crossroads, first room,
+  boon picker, Trait Tray, death, slot change and exit. The fixture records
+  the tray close and the single edit in order. No runtime discovery, game,
+  installed text, existing saves or captured Host replies are used.
+
+Neither scenario exercises the native transport, App rendering or a real game.
