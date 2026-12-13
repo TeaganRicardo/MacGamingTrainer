@@ -1,6 +1,5 @@
 """Modify Exit cancellation preserves current native and forced reroll ownership."""
 
-import ast
 from pathlib import Path
 import subprocess
 import sys
@@ -11,12 +10,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 from games.hades.lldb_worker import lua_literal
 from games.hades.world import runtime_definitions
 from lua_runtime_support import require_lua52
+from hades_exit_choices import exit_fixture
 
-module = ast.parse((ROOT / "Modules/hades/tests/test_hades_world_workflows.py").read_text())
-fixture = next(ast.literal_eval(node.value) for node in module.body
-               if isinstance(node, ast.Assign) and any(
-                   isinstance(target, ast.Name) and target.id == "harness" for target in node.targets))
-fixture = fixture.split("\nlocal runtime = assert(loadfile(RUNTIME))()", 1)[0]
+fixture = exit_fixture()
 journey = r'''
 local nativeSelected = false
 function IsMetaUpgradeSelected(name)
