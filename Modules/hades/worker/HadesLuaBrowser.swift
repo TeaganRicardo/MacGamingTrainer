@@ -152,9 +152,7 @@ struct HadesLuaBrowser {
                               "Select a supported physical scalar.")
         }
         var draft = document
-        if case .boolean(let enabled) = replacement, let projected = projectedHardMode(id, enabled) {
-            draft.header.hardMode = projected
-        }
+        _ = projectHeader(id, keys: keys, replacement: replacement, into: &draft.header)
         draft.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
         return draft
     }

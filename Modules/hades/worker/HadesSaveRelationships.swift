@@ -35,7 +35,54 @@ extension HadesLuaValue {
 /// Only catalogue-backed records may enter the ordinary domain; unknown fields stay in Advanced.
 extension HadesLuaBrowser {
     private static let relationshipRoots = ["Gift", "NPCInteractions", "AssistUnlocks"]
-    private static let labels = [
+    static let labels = [
+        "CurrentRun": ["当前挑战", "Current run"],
+        "RunHistory": ["挑战历史", "Run history"],
+        "Hero": ["扎格列欧斯", "Zagreus"],
+        "Weapons": ["已装备兵器", "Equipped weapons"],
+        "Traits": ["祝福与效果", "Boons and effects"],
+        "MaxHealth": ["生命上限", "Maximum life"],
+        "Health": ["生命值", "Life"],
+        "Money": ["卡戎金币", "Charon’s Obol"],
+        "NumRerolls": ["重掷次数", "Rerolls"],
+        "Name": ["名称", "Name"],
+        "Rarity": ["稀有度", "Rarity"],
+        "Cleared": ["已成功逃脱", "Escaped"],
+        "TimesCleared": ["成功逃脱次数", "Escape count"],
+        "TimesClearedWeapon": ["各兵器成功逃脱次数", "Escapes by weapon"],
+        "WeaponRecordsClearTime": ["各兵器最快逃脱时间", "Fastest escapes by weapon"],
+        "WeaponRecordsShrinePoints": ["各兵器最高热度", "Highest Heat by weapon"],
+        "ConsecutiveClears": ["连续成功逃脱次数", "Consecutive escapes"],
+        "ConsecutiveClearsRecord": ["连续逃脱纪录", "Consecutive escape record"],
+        "CompletedRunsCache": ["挑战次数缓存", "Completed run count cache"],
+        "AccumulatedMetaPointsCache": ["黑暗累计值缓存", "Accumulated Darkness cache"],
+        "SpentShrinePointsCache": ["已投入热度缓存", "Spent Heat cache"],
+        "GameplayTime": ["本次挑战时间（秒）", "Current-run time (seconds)"],
+        "TotalRequiredEnemyKills": ["必要敌人击杀数", "Required enemy kills"],
+        "RecordClearedShrineThreshold": ["各兵器与首领的热度纪录", "Heat records by weapon and boss chamber"],
+        "RecordLastClearedShrineReward": ["各兵器与首领的热度奖励记录", "Heat reward records by weapon and boss chamber"],
+        "ClearedWithMetaUpgrades": ["成功逃脱时的圣镜等级纪录", "Mirror rank records on escape"],
+        "EncountersOccurredCache": ["遭遇发生次数缓存", "Encounter occurrence count cache"],
+        "EncountersCompletedCache": ["遭遇完成次数缓存", "Encounter completion count cache"],
+        "EndingRoomName": ["结束房间", "Ending chamber"],
+        "EndingMoney": ["结束时金币", "Ending Obol"],
+        "WeaponsCache": ["兵器记录", "Recorded weapons"],
+        "TraitCache": ["祝福记录", "Recorded boons"],
+        "MetaUpgradeCache": ["圣镜记录", "Recorded Mirror talents"],
+        "RunDepthCache": ["挑战深度缓存", "Run depth cache"],
+        "RoomCountCache": ["房间计数缓存", "Chamber count cache"],
+        "BiomeDepthCache": ["区域深度缓存", "Biome depth cache"],
+        "MetaPointsCache": ["黑暗记录", "Recorded Darkness"],
+        "ShrinePointsCache": ["热度记录", "Recorded Heat"],
+        "EndingKeepsakeName": ["结束时信物", "Ending keepsake"],
+        "EasyModeLevel": ["神力模式累计强度", "Accumulated God Mode strength"],
+        "TargetShrinePointThreshold": ["挑战目标热度", "Target Heat threshold"],
+        "SquelchedHermes": ["已关闭赫尔墨斯对白", "Hermes dialogue silenced"],
+        "RunClearMessage": ["逃脱结果消息", "Escape result message"],
+        "completed_runs": ["挑战次数 · 文件头", "Run count · file header"],
+        "accumulated_meta_points": ["黑暗累计值 · 文件头", "Accumulated Darkness · file header"],
+        "active_shrine_points": ["热度 · 文件头", "Heat · file header"],
+        "hard_mode": ["地狱模式 · 文件头", "Hell Mode · file header"],
         "TextLinesRecord": ["已发生剧情", "Recorded scenes"],
         "CodexStatus": ["冥界宝典记录", "Codex records"],
         "SelectedChapterName": ["当前宝典章节", "Selected Codex chapter"],
@@ -105,13 +152,42 @@ extension HadesLuaBrowser {
         return row
     }
 
+    /// A stored row belongs to its immediate table unless the editor treats
+    /// an ancestor (e.g. one numbered run) as the whole paging unit.
+    func storedRow(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool,
+                   catalog: HadesSaveCatalog, entity: Int?) -> SaveObject {
+        let depth = keys.count
+        let zh = language == "zh-CN"
+        let titles = keys.map { label($0, language, catalog) }
+        let table = item.kind == "table"
+        var row: SaveObject = [
+            "id": path.last!, "baselineGeneration": generation, "name": titles.last!,
+            "englishName": label(keys.last!, "en", catalog), "groupId": path[depth - 1],
+            "group": titles.dropLast().last ?? (zh ? "全局状态" : "Global state"),
+            "owner": titles.dropLast().joined(separator: " › "), "ownerId": path[depth - 1],
+            "valueType": item.kind, "displayValue": item.display, "hasChildren": table, "editable": !table,
+            "operations": table ? [] : ["set"], "warning": Self.physicalWarning(language),
+        ]
+        if let entity, depth >= entity {
+            let rootDepth = keys[0].display == "GameState" ? 2 : 1
+            row["owner"] = titles[entity - 1]
+            row["ownerId"] = path[entity]
+            if depth <= entity + 1 {
+                row["group"] = titles[rootDepth - 1]
+                row["groupId"] = path[entity]
+            }
+        }
+        if full || !table { row["typedValue"] = item.typed }
+        return row
+    }
+
     func ordinaryRow(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
         try relationship(item, path: path, keys: keys, full: full)
             ?? narrative(item, path: path, keys: keys, full: full)
+            ?? runRecord(item, path: path, keys: keys, full: full)
     }
 
     func ownerPage(_ params: SaveObject, domain: String) throws -> SaveObject {
-        let story = domain == "narrative"
         let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidQuery",
                                   "Invalid query, owner or page.")
         guard let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
@@ -122,8 +198,12 @@ extension HadesLuaBrowser {
         var breadcrumbs = [[String: String]]()
         var groups = [String: [SaveObject]](), order = [String](), matches = Set<String>()
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
-            let fields = try story ? narrative(node, path: path, keys: keys, full: false)
-                                   : relationship(node, path: path, keys: keys, full: false)
+            let fields: SaveObject?
+            switch domain {
+            case "relationships": fields = try relationship(node, path: path, keys: keys, full: false)
+            case "narrative": fields = try narrative(node, path: path, keys: keys, full: false)
+            default: fields = try runRecord(node, path: path, keys: keys, full: false, domain: domain)
+            }
             guard let row = fields else {
                 if !include { throw invalid }
                 return
@@ -135,13 +215,18 @@ extension HadesLuaBrowser {
                 if !words.isEmpty && !matches.contains(owner) {
                     var terms = ["name", "englishName", "owner", "group", "displayValue"].compactMap { row[$0] as? String }
                     for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
-                    if story { try appendNarrativeText(&terms, keys: keys) }
-                    else if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
+                    switch domain {
+                    case "narrative": try appendNarrativeText(&terms, keys: keys)
+                    case "relationships":
+                        if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
+                    default:
+                        if let labels = Self.runIndexNames(keys) { terms.append(labels.zh) }
+                    }
                     let text = HadesCatalog.folded(terms.joined(separator: " "))
                     if words.allSatisfy({ text.range(of: $0, options: .literal) != nil }) { matches.insert(owner) }
                 }
             }
-            guard keys.count < 5, depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
+            guard depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
             for (i, entry) in entries.enumerated() {
                 try visit(entry.value, path + [path.last! + "/\(i * 2 + 1)"], keys + [entry.key], depth: depth - 1, include: true)
             }
@@ -163,18 +248,31 @@ extension HadesLuaBrowser {
                 return ("/\(i * 2 + 1)", entries[i].value)
             }
             let root = prefix + "0"
-            if story {
-                for key in ["TextLinesRecord", "CodexStatus"] {
-                    guard let (slot, node) = unique(document.values[0], key) else { continue }
-                    try visit(node, [root, root + slot], [.string(Data(key.utf8))], depth: 2, include: true)
+            func roots(_ keys: [String], under parent: String? = nil) throws {
+                var owner = document.values[0], path = [root], ancestors = [HadesLuaValue]()
+                if let parent {
+                    guard let (slot, table) = unique(owner, parent) else { return }
+                    owner = table
+                    path.append(root + slot)
+                    ancestors.append(.string(Data(parent.utf8)))
+                }
+                for key in keys {
+                    guard let (child, node) = unique(owner, key) else { continue }
+                    try visit(node, path + [path.last! + child], ancestors + [.string(Data(key.utf8))],
+                              depth: 2, include: true)
                 }
             }
-            if let (slot, state) = unique(document.values[0], "GameState") {
-                for key in story ? Self.narrativeRoots : Self.relationshipRoots {
-                    guard let (child, node) = unique(state, key) else { continue }
-                    try visit(node, [root, root + slot, root + slot + child],
-                              [.string(Data("GameState".utf8)), .string(Data(key.utf8))], depth: 2, include: true)
-                }
+            switch domain {
+            case "relationships": try roots(Self.relationshipRoots, under: "GameState")
+            case "narrative":
+                try roots(["TextLinesRecord", "CodexStatus"])
+                try roots(Self.narrativeRoots, under: "GameState")
+            case "statistics":
+                try roots(Self.statisticsRoots, under: "GameState")
+                try roots(["GameplayTime"], under: "CurrentRun")
+            default:
+                try roots(["RunHistory"], under: "GameState")
+                try roots(["CurrentRun"])
             }
         }
         var rows = [SaveObject](), total = 0, start = offset

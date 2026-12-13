@@ -11,7 +11,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         if command == "save_editor_query", let domain = params["domain"] as? String,
-           domain == "relationships" || domain == "narrative" {
+           ["relationships", "narrative", "statistics", "history"].contains(domain) {
             return try dispatch(command, params: params) { _, document, generation, _ in
                 try HadesLuaBrowser(document: document.file, generation: generation,
                                     language: params["language"] as? String ?? "en").ownerPage(params, domain: domain)
@@ -140,11 +140,10 @@ extension WorkerSave where Codec == HadesSaveResources {
                     guard let id = action["id"] as? String, id.hasPrefix("p:") else { continue }
                     let fields = try browser.detail(id, full: false)
                     for key in ["owner", "group", "operations", "hasChildren", "warning"] { actions[index][key] = fields[key] }
-                    if let value = action["typedValue"] as? SaveObject, value["luaType"] as? String == "boolean",
-                       let enabled = saveBool(value["value"]), let projected = browser.projectedHardMode(id, enabled) {
-                        actions[index]["effects"] = [["id": "h:hard_mode",
-                            "name": language == "zh-CN" ? "地狱模式 · 文件头" : "Hell Mode · file header",
-                            "before": String(document.file.header.hardMode), "after": String(projected)]]
+                    var header = document.file.header
+                    if let effect = try browser.projectHeader(id, keys: browser.resolve(id).keys,
+                                                              replacement: .typedScalar(action["typedValue"]), into: &header) {
+                        actions[index]["effects"] = [effect]
                         paired["effectCount"] = (paired["effectCount"] as! Int) + 1
                     }
                 }
