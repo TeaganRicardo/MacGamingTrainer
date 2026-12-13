@@ -70,6 +70,8 @@ struct Hades2SaveNarrative {
     }
 
     func dialogue(_ state: LuaValue) -> [SaveObject] {
+        typealias Key = Hades2SaveAdvanced.Key
+        let browser = Hades2SaveAdvanced(zh: zh)
         var rows = [SaveObject](), other = [SaveObject]()
         for (owner, prefix) in [("TextLinesRecord", "dialogue"), ("TextLinesChoiceRecord", "dialogueChoice")] {
             // A duplicated container cannot supply a unique set of named scenes.
@@ -94,7 +96,8 @@ struct Hades2SaveNarrative {
             }
             for index in raw {
                 let entry = entries[index]
-                other.append(physical(owner, index, entry, duplicates.contains(Key(entry.key))))
+                let key = Key(entry.key)
+                other.append(browser.physical([.text("GameState"), .text(owner)], index, key, entry.value, duplicates.contains(key)))
             }
         }
         return rows + other

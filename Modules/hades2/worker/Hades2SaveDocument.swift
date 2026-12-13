@@ -185,12 +185,11 @@ struct Hades2SaveDocument {
 
     private static let luaLimit = 3_129_344 * 2
     private let original: Data
-    private let payloadOffset: Int
+    let header: Hades2SaveHeader
     private let originalLua: Data
-    private var values: [LuaValue]
+    private(set) var values: [LuaValue]
 
     init(_ bytes: Data) throws {
-        let header: Hades2SaveHeader
         do { header = try Hades2SaveHeader(bytes) }
         catch { throw invalidDocument("Invalid Hades II header: \(error).") }
         let offset = header.payloadOffset
@@ -198,7 +197,6 @@ struct Hades2SaveDocument {
         let length = bytes.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))) }
         guard length == bytes.count - offset - 4 else { throw invalidDocument("Incorrect compressed length.") }
         original = bytes
-        payloadOffset = offset
         originalLua = try Self.transform(bytes.dropFirst(offset + 4), encode: false)
         var reader = LuaReader(data: originalLua)
         let count = Int(try reader.read() as UInt8)
@@ -268,7 +266,7 @@ struct Hades2SaveDocument {
         guard lua.count <= Self.luaLimit else { throw invalidDocument("Luabins size exceeded.") }
         let block = try Self.transform(lua, encode: true)
         // Header bytes are opaque to these semantic edits, including optional 0x12 cosmetics.
-        var result = Data(original.prefix(payloadOffset))
+        var result = Data(original.prefix(header.payloadOffset))
         result.appendLE(UInt32(block.count))
         result.append(block)
         guard result.count <= 64 * 1024 * 1024 else { throw invalidDocument("Save size exceeded.") }
