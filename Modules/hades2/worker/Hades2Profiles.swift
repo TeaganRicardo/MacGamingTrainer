@@ -100,6 +100,11 @@ final class Hades2Profiles {
         return observation()
     }
 
+    func disconnected(refreshRecoveryFrom presence: Hades2Presence? = nil) -> WorkerReply {
+        scan.disconnect(refreshRecoveryFrom: presence)
+        return observation()
+    }
+
     private func commit(_ next: Fields) throws {
         if legacy.desiredBlocked {
             throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",

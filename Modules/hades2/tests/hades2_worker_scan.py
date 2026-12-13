@@ -7,6 +7,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.protocol import JsonlRequestRouter
@@ -14,7 +15,6 @@ from core.target_probe import AmbiguousTargetError, LocatedTarget
 from games.hades2 import config, preparation
 from games.hades2.adapter import Hades2Adapter
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
-from hades2_resident_session_fakes import FakeResidentSession
 
 
 def check_scan(sandbox, run):
@@ -49,14 +49,17 @@ def check_scan(sandbox, run):
         def compare(*steps):
             nonlocal total
             preparation.invalidate_compatibility_cache()
-            session = FakeResidentSession()
-            session.detach()
+            # Use shipping status/error projection with a transport that has
+            # neither an attachment nor any facility to make one.
+            transport = SimpleNamespace(pid=None, alive=lambda: False)
+            speed = FakeTimeWarpController()
             context = hades2_adapter_context(root / "oracle")
             requests, frames, replies = [], [], []
             with (patch("games.hades2.adapter.locate_target") as locate, patch.object(config, "HOME", root),
                   patch.object(preparation, "locate_target", return_value=None) as discovery,
                   patch.object(preparation, "UUID", build["uuid"]), patch("logging.exception")):
-                adapter = Hades2Adapter(context=context, resident_session=session, time_warp_controller=FakeTimeWarpController())
+                adapter = Hades2Adapter(context=context, transport=transport, time_warp_controller=speed,
+                                        identity=lambda *_: None)
                 router = JsonlRequestRouter(adapter, save_data_root=root / "save", target_running_probe=lambda: False)
                 discovery.side_effect = AssertionError("second lookup")
                 for number, step in enumerate(steps):
@@ -78,7 +81,7 @@ def check_scan(sandbox, run):
                     item.setdefault("id", str(number))
                     requests.append(item)
                     replies.append(router.handle(item))
-            assert not session.calls and locate.call_count == len(frames)
+            assert not speed.calls and locate.call_count == len(frames)
             (root / "scans.json").write_text(json.dumps(frames))
             (root / "requests.json").write_text(json.dumps(requests))
             actual = run(root, "swift", journey="hades2.worker.scan")
@@ -108,6 +111,28 @@ def check_scan(sandbox, run):
         assert replies[4]["result"]["pid"] == 4242 and replies[5]["state"]["status"] == "disconnected"
         assert replies[0] == replies[6] and replies[8]["state"]["status"] == "incompatible"
         assert replies[9]["result"]["status"] == "incompatible" and replies[10]["result"]["status"] == "not_running"
+        reset = {"command": "runtime_reset"}
+        disconnect = {"command": "disconnect"}
+        status = {"command": "status"}
+        catalog = {"command": "catalog", "params": {"generation": "stale"}}
+        observed_files = [hades2_adapter_context(home).data_dir / "desired-state.json"
+                          for home in (root, root / "oracle")]
+        before = [path.read_bytes() for path in observed_files]
+        first, same, retired = compare(status, reset, disconnect)
+        assert first["state"] == same["result"] == retired["result"]
+        assert [path.read_bytes() for path in observed_files] == before
+        replies = compare(reset, [], reset, disconnect, reset, catalog, set_money, selected, status,
+                          set_money, reset, set_money, disconnect, {"command": "status", "id": "8"}, set_money, [])
+        assert "catalogGeneration" not in replies[0]["result"]
+        assert replies[1]["result"] == replies[2]["result"]
+        assert replies[3]["result"] == replies[4]["result"]
+        assert replies[3]["result"]["catalogGeneration"] is None and replies[3]["result"]["status"] == "disconnected"
+        assert replies[5]["result"] == replies[6]["result"] == replies[11]["result"] == {}
+        assert replies[8] == replies[13] and replies[8]["error"]["code"] == "disconnected"
+        assert replies[8]["state"]["pid"] == 4242 and replies[8]["state"]["desiredFeatures"]["infiniteMoney"]
+        assert replies[9]["result"] == replies[10]["result"] == replies[12]["result"] == replies[14]["result"]
+        assert replies[15]["result"]["catalogGeneration"] is None
+
         # Python inspects the expected bundle paths even when discovery falls
         # back to the conventional installation. Resolve only the leaf's kind.
         executable = primary / "Contents/MacOS/Hades II"
@@ -138,8 +163,15 @@ def check_scan(sandbox, run):
         for reply in compare(selected, [(1717, primary)], []):
             assert reply["result"]["status"] == "restart_required"
             assert reply["result"]["recovery"]["receipt"] == {"applied": True}
+        replies = compare(selected, disconnect, reset, status, reset, disconnect)
+        assert replies[1]["result"] == replies[2]["result"] == replies[5]["result"]
+        assert replies[1]["result"]["status"] == "disconnected"
+        assert replies[3]["state"]["status"] == "restart_required"
+        assert replies[3]["state"] == replies[4]["result"] == dict(replies[0]["result"], catalogGeneration=None)
         for home in (root, root / "oracle"):
-            (hades2_adapter_context(home).data_dir / "runtime-recovery.json").unlink()
+            journal = hades2_adapter_context(home).data_dir / "runtime-recovery.json"
+            assert journal.read_text() == json.dumps(pending)
+            journal.unlink()
 
         key = "hades2.error.unverifiedBuildWarning"
         original = build["uuid"]
