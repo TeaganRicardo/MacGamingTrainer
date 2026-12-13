@@ -53,7 +53,19 @@ def run(base: Path) -> None:
         }
         fields["revision"] = 1
         fields["sends"]''',
+    ).replace(
+        "    private let file: URL", "    private let child = MailboxBootstrapChild()\n    private let file: URL",
+    ).replace(
+        "            try session.observe(reply, for: owner, verifiedReady: true)",
+        """            if let mode = params["bootstrap"] as? String {
+                return try probeChild(mode, owner: owner)
+            }
+            try session.observe(reply, for: owner, verifiedReady: true)""",
     )
+    replay += "\n" + fixture.with_name("BootstrapProbe.swift").read_text()
+    child = base / "OwnedBootstrap"
+    subprocess.run(["swiftc", ROOT / "tests/fixtures/swift/BootstrapChild.swift", "-o", child], check=True)
+    child_stat = child.stat()
     source.write_text(source.read_text().replace(
         "typealias SelectedWorkerAdapter = ReferenceWorker", "typealias SelectedWorkerAdapter = ReplayAdapter"
     ) + "\n" + replay)
@@ -82,6 +94,8 @@ def run(base: Path) -> None:
         text=True, capture_output=True,
     )
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    # No module-only build may replace or modify the separately built peer.
+    assert (child.stat().st_ino, child.stat().st_mtime_ns) == (child_stat.st_ino, child_stat.st_mtime_ns)
     assert not list(scratch.glob("mgt-*")), list(scratch.iterdir())
     print(json.dumps(json.loads(result.stdout.splitlines()[-1])))
 
