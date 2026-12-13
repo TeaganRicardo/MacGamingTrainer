@@ -10,6 +10,7 @@ protocol Hades2ResidentSource: AnyObject {
     var resultLimit: Int { get }
     var pageTimeout: Duration { get }
 
+    func requireUsable() throws
     func status(acknowledgedRevision: Int?) throws -> Data
     func catalog(generation: String) throws -> Data
     func page(offset: Int, catalogGeneration: String?) throws -> Data
@@ -38,6 +39,62 @@ struct Hades2ResourceChange {
     }
 }
 
+/// One connected writer. Persist uncertainty before dispatch and a verified
+/// receipt before release. A failed ACK must leave the confirmed row in place.
+final class Hades2ResourceRecovery {
+    private let journal: RuntimeRecoveryJournal
+    private let lifetime: ProcessLifetime
+    private var mutation: RecoveryRequest?
+
+    init(journal: RuntimeRecoveryJournal, lifetime: ProcessLifetime) {
+        self.journal = journal
+        self.lifetime = lifetime
+    }
+
+    /// Match the adapter's durable guard even after a lost reply has
+    /// poisoned the lease. Never probe the resident for an uncertain result.
+    func requireUsable(tainted: Bool) throws {
+        guard tainted else { return }
+        if let document = try? journal.read(), lifetime.same(document.lifetime),
+           document.requests.contains(where: { $0.outcome == .unknown }) {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        }
+        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+    }
+
+    func send(_ change: Hades2ResourceChange, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
+        let request: RecoveryRequest
+        do { request = try journal.begin(lifetime, method: "set_resource", requestID: change.requestID) }
+        catch RecoveryFailure.unknown {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        } catch RecoveryFailure.confirmed {
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        }
+        do {
+            let data = try execute()
+            mutation = request
+            return data
+        } catch {
+            // Core proves refusal or cancellation before claim. A lost/ambiguous result remains durable.
+            if !tainted(), try !journal.finish(request) { throw RecoveryFailure.lifetime }
+            throw error
+        }
+    }
+
+    func acknowledge(_ receipt: [String: Any]?, release: () throws -> Void) throws {
+        if let mutation {
+            guard let receipt, try journal.finish(mutation, outcome: .confirmed, receipt: receipt) else {
+                throw RecoveryFailure.lifetime
+            }
+        }
+        try release()
+        if let mutation {
+            guard try journal.finish(mutation) else { throw RecoveryFailure.lifetime }
+            self.mutation = nil
+        }
+    }
+}
+
 /// A verified, already-bound resident. Discovery and installation are not reader responsibilities.
 /// Core owns the lease and sequence; this layer holds exactly the ticket awaiting decoded acceptance.
 final class Hades2Mailbox: Hades2ResidentSource {
@@ -49,7 +106,7 @@ final class Hades2Mailbox: Hades2ResidentSource {
     private let speedHelper: UUID?
     private var needsSpeedReset = false
     private var ticket: MailboxTicket?
-    private var mutation: RecoveryRequest?
+    private let resourceRecovery: Hades2ResourceRecovery
     var tainted: Bool {
         get { mailbox.tainted }
         set { if newValue { mailbox.poison() } }
@@ -63,6 +120,7 @@ final class Hades2Mailbox: Hades2ResidentSource {
         self.endpoint = endpoint
         self.lifetime = lifetime
         self.journal = journal
+        resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: lifetime)
         self.timeout = timeout
         self.speedHelper = speedHelper
         mailbox = try CommandMailbox(endpoint)
@@ -113,6 +171,8 @@ final class Hades2Mailbox: Hades2ResidentSource {
         return Data(reply.text.utf8)
     }
 
+    func requireUsable() throws { try resourceRecovery.requireUsable(tainted: tainted) }
+
     func status(acknowledgedRevision revision: Int?) throws -> Data {
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let observe = "__MacGamingTrainerV1.observe(\"status\",{includeCatalogs=false},\"\(nonce)\",\(revision.map(String.init) ?? "nil"))"
@@ -130,7 +190,6 @@ final class Hades2Mailbox: Hades2ResidentSource {
     }
 
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
-        guard !mailbox.tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
         let command = """
         local m=__MacGamingTrainerV1
@@ -147,36 +206,14 @@ final class Hades2Mailbox: Hades2ResidentSource {
           {resource=\(literal(change.resource)),amount=\(change.amount),requestId=\(literal(change.requestID)),includeCatalogs=false},
           \(literal(change.generation)),\(acknowledgedRevision)))
         """
-        let request: RecoveryRequest
-        do { request = try journal.begin(lifetime, method: "set_resource", requestID: change.requestID) }
-        catch RecoveryFailure.unknown, RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
-        }
-        do {
-            let data = try execute(command)
-            mutation = request
-            return data
-        } catch {
-            // Core proves refusal or cancellation before claim. A lost/ambiguous result remains durable.
-            if !mailbox.tainted, try !journal.finish(request) { throw RecoveryFailure.lifetime }
-            throw error
-        }
+        return try resourceRecovery.send(change, tainted: { mailbox.tainted }) { try execute(command) }
     }
 
     func acknowledge(_ receipt: [String: Any]?) throws {
         guard let ticket else { throw MailboxFailure.unacknowledged }
         self.ticket = nil
         guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
-        if let mutation {
-            guard let receipt, try journal.finish(mutation, outcome: .confirmed, receipt: receipt) else {
-                throw RecoveryFailure.lifetime
-            }
-        }
-        try mailbox.acknowledge(ticket)
-        if let mutation {
-            guard try journal.finish(mutation) else { throw RecoveryFailure.lifetime }
-            self.mutation = nil
-        }
+        try resourceRecovery.acknowledge(receipt) { try mailbox.acknowledge(ticket) }
     }
 }
 
