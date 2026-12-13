@@ -1,14 +1,46 @@
 import Foundation
 
 extension HadesLuaBrowser {
-    private static let headerIDs = [
+    static let summaryID = "h:notable_lua_data"
+    static let headerIDs = [
         "h:timestamp", "h:location", "h:completed_runs", "h:accumulated_meta_points",
-        "h:active_shrine_points", "h:easy_mode", "h:hard_mode", "h:notable_lua_data",
+        "h:active_shrine_points", "h:easy_mode", "h:hard_mode", summaryID,
         "h:map_name", "h:next_map_name",
     ]
 
-    static func scalarHeader(_ id: String) -> Bool {
-        headerIDs.contains(id) && id != "h:notable_lua_data"
+    // The SGB1 summary is a string vector. Its Lua table shape is part of the
+    // pending edit; only the ordered byte strings are stored in the header.
+    static func summaryLabels(_ wire: Any?) throws -> (arrayCount: Int, labels: [Data]) {
+        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
+                                  "Expected an ordered table with matching array and hash counts.")
+        let invalidList = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
+                                      "Summary labels must be consecutive one-based strings.")
+        guard let table = wire as? SaveObject, table["luaType"] as? String == "table" else { throw invalidList }
+        guard let rows = table["entries"] as? [SaveObject] else { throw invalid }
+        let pairs = table["encoding"] as? String == "pairs"
+        guard pairs ? rows.count.isMultiple(of: 2) : table["encoding"] == nil || table["encoding"] is NSNull else {
+            throw invalid
+        }
+        let count = pairs ? rows.count / 2 : rows.count
+        guard let array = BackendFiles.integer(table["arraySize"] ?? 0), (0...count).contains(array),
+              BackendFiles.integer(table["hashSize"] ?? (count - array)) == count - array else { throw invalid }
+        var labels = [Data]()
+        for index in 0..<count {
+            let key, value: Any
+            if pairs {
+                key = rows[2 * index]
+                value = rows[2 * index + 1]
+            } else {
+                let pair = rows[index]
+                guard pair.count == 2, let k = pair["key"], let v = pair["value"] else { throw invalid }
+                key = k
+                value = v
+            }
+            guard case .number(let bits) = try HadesLuaValue.typedScalar(key), Double(bitPattern: bits) == Double(index + 1),
+                  case .string(let bytes) = try HadesLuaValue.typedScalar(value) else { throw invalidList }
+            labels.append(bytes)
+        }
+        return (array, labels)
     }
 
     func headerValue(_ id: String) throws -> HadesLuaValue {
@@ -22,7 +54,7 @@ extension HadesLuaBrowser {
         case "h:active_shrine_points": value = .number(bits: Double(header.activeShrinePoints).bitPattern)
         case "h:easy_mode": value = .number(bits: Double(header.easyMode).bitPattern)
         case "h:hard_mode": value = .number(bits: Double(header.hardMode).bitPattern)
-        case "h:notable_lua_data":
+        case Self.summaryID:
             value = .table(arrayCount: header.notable.count, entries: header.notable.enumerated().map {
                 (.number(bits: Double($0.offset + 1).bitPattern), .string($0.element))
             })
@@ -36,16 +68,13 @@ extension HadesLuaBrowser {
     func headerRow(_ id: String, catalog: HadesSaveCatalog) throws -> SaveObject {
         let key = HadesLuaValue.string(Data(id.utf8.dropFirst(2)))
         let value = try headerValue(id)
-        let editable = Self.scalarHeader(id)
-        var row: SaveObject = [
+        return [
             "id": id, "baselineGeneration": generation, "name": label(key, language, catalog),
             "englishName": label(key, "en", catalog), "group": language == "zh-CN" ? "文件头" : "File header",
             "owner": "SGB1", "ownerId": "header", "groupId": "header", "valueType": value.kind,
             "displayValue": value.display, "typedValue": value.typed, "hasChildren": false,
-            "editable": editable, "operations": editable ? ["set"] : [],
+            "editable": true, "operations": ["set"], "warning": Self.physicalWarning(language),
         ]
-        if editable { row["warning"] = Self.physicalWarning(language) }
-        return row
     }
 
     // Even unknown fields under a recognized entity keep its group boundary.

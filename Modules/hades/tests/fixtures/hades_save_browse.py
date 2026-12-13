@@ -1,11 +1,11 @@
-"""Physical occurrence reads and SGB1 scalar edit parity against the real Hades workspace and Host worker."""
+"""Physical occurrence reads and SGB1 header edit parity against the real Hades workspace and Host worker."""
 
 from dataclasses import fields
 import json
 
 from games.hades import save_values
 from games.hades.save_workspace import HadesSaveWorkspace
-from games.hades.save_document import HadesSaveValueError
+from games.hades.save_document import HadesSaveValueError, LuaTable
 from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
@@ -39,7 +39,7 @@ def check_browse(home, saves, request, run):
 
     # Preserve all labels and typed data. No mutation instructions for raw records.
     def readonly(row):
-        if row["id"].startswith("h:") and row["id"] != "h:notable_lua_data":
+        if row["id"].startswith("h:"):
             return row
         row.pop("warning")
         row.update(editable=False, operations=[])
@@ -142,11 +142,11 @@ def check_browse(home, saves, request, run):
     replies = {r["id"]: r for r in run(*batch)}
     assert result("touch") == result("retained")
     assert replies["evicted"]["error"]["code"] == "invalid_request"
-    check_header_scalars(home, saves, request, run)
+    check_header_fields(home, saves, request, run)
     print("Hades Swift Save: physical detail, nested owner pages, baseline rotation and MRU verified")
 
 
-def check_header_scalars(home, saves, request, run):
+def check_header_fields(home, saves, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, service = environment(home / "headers", running=True)
@@ -164,6 +164,9 @@ def check_header_scalars(home, saves, request, run):
         return edit(tag, "stage", entryId=key, operation="set", value=save_values.typed(value))
 
     opened = request("open", "save_editor_open", source=source, target=target)
+    labels = "h:notable_lua_data"
+    original = [(1, "SwordWeapon"), (2, b"Trait\xfe".decode("utf-8", "surrogateescape"))]
+    mixed = [(1, "é"), (2, "e\u0301"), (3, ""), (4, b"\xff\x00".decode("utf-8", "surrogateescape"))]
     timestamp = str(0x0102030405060708)
     batch = [set_field("formatted", "h:timestamp", "00" + timestamp), set_field("same", "h:timestamp", timestamp),
              set_field("signed", "h:easy_mode", -0.0), set_field("clear", "h:easy_mode", 0),
@@ -172,12 +175,21 @@ def check_header_scalars(home, saves, request, run):
              set_field("meta", "h:accumulated_meta_points", 2**31), set_field("heat", "h:active_shrine_points", 99),
              set_field("where", "h:location", b"\xef\xbb\xbf\x00\xff".decode("utf-8", "surrogateescape")),
              set_field("map", "h:map_name", "é"), set_field("next", "h:next_map_name", "e\u0301"),
+             set_field("differentShape", labels, LuaTable(0, 2, original)),
+             set_field("sameLabels", labels, LuaTable(2, 0, original)),
+             set_field("empty", labels, LuaTable()), edit("undo", "unstage", entryId=labels),
+             set_field("mixed", labels, LuaTable(4, 0, mixed)),
              edit("cn", "review", language="zh-CN")]
     invalid = [set_field("badStamp", "h:timestamp", str(2**64)), set_field("numeric", "h:timestamp", 12),
                set_field("badMode", "h:hard_mode", 256), set_field("negative", "h:completed_runs", -1),
                set_field("tooBig", "h:active_shrine_points", 2**32), set_field("labels", "h:notable_lua_data", "not a list"),
                set_field("bool", "h:easy_mode", True), set_field("fraction", "h:completed_runs", 2.5),
                set_field("oversize", "h:map_name", "x" * 16384)]
+    invalid += [set_field("labels" + str(i), labels, LuaTable(len(entries), 0, entries))
+                for i, entries in enumerate(([(1, "x"), (1, "y")], [(1, "x"), (3, "y")],
+                                             [(2, "x"), (1, "y")], [(True, "x")], [(1, 2)], [(1, "x" * 16384)]))]
+    invalid += [edit("badCounts", "stage", entryId=labels, operation="set",
+                     value=dict(save_values.typed(LuaTable(4, 0, mixed)), hashSize=1))]
     loaded, *replies = run(opened, *batch, *invalid, edit("retained", "review"), edit("write", "apply"),
                            set_field("stale", "h:timestamp", "1"))
     ws = HadesSaveWorkspace.open(service, source=source, target=target)
@@ -185,12 +197,12 @@ def check_header_scalars(home, saves, request, run):
     compare_stored_rows(ws, loaded, batch, actual)
     assert all(not actual[item["id"]]["ok"] for item in invalid)
     assert actual["stale"]["error"]["code"] == "stale_baseline"
-    assert actual["retained"]["result"] == actual["next"]["result"]
+    assert actual["retained"]["result"] == actual["mixed"]["result"]
     ws.apply(baseline_generation=ws.baseline_generation)
     assert (saves / "Profile2.sav").read_bytes() == (oracle / "Profile2.sav").read_bytes()
     assert (saves / "Profile1.sav").read_bytes() == raw
     applied = actual["write"]["result"]
-    assert applied["verified"] and applied["hot"] and applied["changeCount"] == 9
+    assert applied["verified"] and applied["hot"] and applied["changeCount"] == 10
     sid = applied["previousSnapshotId"]
     restore, = run(request("restore", "core.save.restore", snapshotId=sid, preserveCurrent=True))
     assert restore["result"]["operation"]["restored"] and (saves / "Profile2.sav").read_bytes() == previous
@@ -212,4 +224,4 @@ def check_header_scalars(home, saves, request, run):
     ws = HadesSaveWorkspace.open(service, source=source, target=target)
     compare_stored_rows(ws, loaded, [item for item in batch if item["id"] not in conflicts], actual)
     assert (saves / "Profile2.sav").read_bytes() == previous
-    print("Hades Swift Save: nine fixed SGB1 fields, explicit/projected conflicts, hot Apply and restore verified")
+    print("Hades Swift Save: all ten SGB1 fields, explicit/projected conflicts, hot Apply and restore verified")
