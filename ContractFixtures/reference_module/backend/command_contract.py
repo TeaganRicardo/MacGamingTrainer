@@ -62,7 +62,9 @@ COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
 
 def command_metadata() -> tuple[dict[str, object], ...]:
     """Stable build metadata for the generated Swift command binding."""
-    return _core_command_metadata(_COMMAND_SPECS)
+    from .cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
+
+    return _core_command_metadata(_COMMAND_SPECS, standard_controls=REFERENCE_FIXTURE_CHEAT_CATALOG)
 
 
 def command_budget_audit() -> tuple[dict[str, object], ...]:

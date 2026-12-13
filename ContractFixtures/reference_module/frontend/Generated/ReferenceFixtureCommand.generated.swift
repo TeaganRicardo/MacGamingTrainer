@@ -72,4 +72,28 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
     func requiresTrustedTarget(connected: Bool) -> Bool {
         baseRequiresTrustedTarget && !offlineIntent(connected: connected)
     }
+
+    enum SampleFeature {
+        static let id = "sampleFeature"
+        static let command = ReferenceFixtureCommand.setEnabled
+        static let valueParam = "value"
+        static let defaultValue = false
+        static let labelKey = "referenceFixture.feature.sample"
+        static let shortcutID = "toggleFeature"
+        static func params(_ value: Bool) -> [String: Any] {
+            [valueParam: value]
+        }
+    }
+
+    enum Gold {
+        static let id = "gold"
+        static let command = ReferenceFixtureCommand.setGold
+        static let valueParam = "value"
+        static let defaultValue = 0
+        static let labelKey = "referenceFixture.metric.gold"
+        static let bounds = 0 ... 9999
+        static func params(_ value: Int) -> [String: Any] {
+            [valueParam: value]
+        }
+    }
 }

@@ -49,6 +49,6 @@
     "referenceFixture.metric.gold": "金币",
     "referenceFixture.feature.goldPreset": "设置金币",
     "referenceFixture.feature.current": "当前值",
-    "referenceFixture.error.goldRange": "请输入 0 到 9999 之间的整数。"
+    "referenceFixture.error.goldRange": "请输入 {0} 到 {1} 之间的整数。"
   }
 }

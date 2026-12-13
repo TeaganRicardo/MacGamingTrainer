@@ -38,12 +38,12 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             @MainActor func goldResult(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection)
                 -> TrainerWorkbenchSearchCatalog.Result {
                 .init(id: "referenceFixture.search." + id, title: localization.string(title),
-                      detail: localization.string(section.titleKey), icon: ReferenceFixtureCheats.goldIcon,
+                      detail: localization.string(section.titleKey), icon: ReferenceFixtureCheats.gold.icon,
                       sectionID: section.id, isAvailable: goldIssue == nil,
                       unavailableReason: goldIssue.map { localization.string($0) }, onNavigate: {})
             }
             let valueResults = [
-                goldResult("gold", "referenceFixture.metric.gold", values),
+                goldResult(ReferenceFixtureCheats.gold.id, ReferenceFixtureCheats.gold.label.rawKey, values),
                 TrainerWorkbenchSearchCatalog.Result(
                     id: "referenceFixture.search.profiles",
                     title: localization.string("referenceFixture.metric.profiles"),
