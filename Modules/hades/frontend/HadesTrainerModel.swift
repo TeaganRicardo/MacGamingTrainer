@@ -1000,10 +1000,11 @@ final class HadesTrainerModel: TrainerHostModel {
     }
     /// A Generate row acts for a ready Hero in an observed run room, the House or the Courtyard.
     var canSpawnReward: Bool {
-        canMutate && canQueueAnotherSpawn && (world != nil || isHubScene)
+        canMutate && canQueueAnotherSpawn && scenePolicy.allowsReward(hasWorld: world != nil)
     }
     /// The House and the Courtyard keep the ended run's CurrentRun until the next run starts.
-    private var isHubScene: Bool { scene == "house" || scene == "courtyard" }
+    private var scenePolicy: HadesScenePolicy { HadesScenePolicy(scene: scene) }
+    private var isHubScene: Bool { scenePolicy.isHub }
     var canAcquireExactTrait: Bool { canMutate && canQueueAnotherSpawn }
     /// One Generate row's rewards, in world-catalog order.
     func rewards(in group: HadesRewardGroup) -> [HadesWorldReward] { worldRewards.filter { $0.group == group } }
@@ -1018,7 +1019,7 @@ final class HadesTrainerModel: TrainerHostModel {
                 operation: "hades.spawnReward",
                 repeatableSpawn: true,
                 warnIfRunOwned: true,
-                warningKey: "hades.warning.spawnedRewardReset",
+                warningKey: HadesScenePolicy.rewardReset,
                 completion: completion
             )
         }
@@ -1096,7 +1097,7 @@ final class HadesTrainerModel: TrainerHostModel {
 
     private func isPersistentEquipmentTrait(_ traitID: String) -> Bool {
         guard let kind = catalog.first(where: { $0.id == traitID })?.kind else { return false }
-        return kind == "keepsake" || kind == "companion"
+        return HadesScenePolicy.isEquipment(kind)
     }
 
     @discardableResult
@@ -1251,7 +1252,7 @@ final class HadesTrainerModel: TrainerHostModel {
     private func sendToHero(_ request: HadesRequest, extraParams: [String: Any] = [:], target captured: HadesHeroTarget?,
                             operation: String, repeatableSpawn: Bool = false,
                             warnIfRunOwned: Bool = false,
-                            warningKey: String = "hades.warning.runOwnedReset",
+                            warningKey: String = HadesScenePolicy.temporaryReset,
                             completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canMutate else { return false }
         guard let captured, captured == target else {
@@ -1260,14 +1261,14 @@ final class HadesTrainerModel: TrainerHostModel {
         }
         // In the House and the Courtyard a run-owned change succeeds, but the next
         // run discards it: its success notice is that warning.
-        let warns = warnIfRunOwned && isHubScene
+        let warning = scenePolicy.warning(runOwned: warnIfRunOwned, key: warningKey)
         var payload = extraParams
         payload["target"] = captured.payload
-        send(request, extraParams: payload, operation: operation, announceSuccess: !warns,
-             repeatableSpawn: repeatableSpawn, completion: warns ? { [weak self] success in
-                 if success { self?.presentFeedback(TrainerTextToken(key: warningKey), tone: .warning) }
+        send(request, extraParams: payload, operation: operation, announceSuccess: warning == nil,
+             repeatableSpawn: repeatableSpawn, completion: { [weak self] success in
+                 if success, let warning { self?.presentFeedback(TrainerTextToken(key: warning), tone: .warning) }
                  completion?(success)
-             } : completion)
+             })
         return true
     }
 

@@ -15,7 +15,7 @@ enum HadesPreferences {
     static let multipliers: Set<String> = [
         "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
     ]
-    private static let featureKeys = toggles.union(multipliers).union([
+    static let featureKeys = toggles.union(multipliers).union([
         "dashBonus", "moneyMultiplier", "resourceMultiplier",
     ])
     static let rarities: Set<String> = ["Common", "Rare", "Epic", "Heroic"]

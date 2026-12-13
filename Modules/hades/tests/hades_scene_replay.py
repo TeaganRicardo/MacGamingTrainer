@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).resolve().parent)]
 from replay_trace import Replay, run_isolated  # noqa: E402
 
 
-def run(home):
+def run(home, *, observe=None):
     from hades_lua_fixture import PersistentGameLua, WorkerRuntime
     from core.adapter import GameAdapterContext
     from core.protocol import JsonlRequestRouter
@@ -74,6 +74,8 @@ def run(home):
             hero=owner is not None, resources=True, world=room == "RoomOpening",
             money=money, points=points, desired=True, active=scene == "run", dormant=scene != "run", effects=effects,
         ))
+        if observe is not None:
+            observe(label, adapter, game, commands, reply)
         return reply
 
     with (
