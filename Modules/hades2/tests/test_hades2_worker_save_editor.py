@@ -172,6 +172,7 @@ try Data(contentsOf: root.appendingPathComponent("saves/Profile8.sav")).write(
 let records = request("records", "save_editor_open", [:], ["source": key(9)])
 // Changing the underlying file must not change the open document or its generation.
 try newer.write(to: root.appendingPathComponent("saves/Profile9.sav"), options: .atomic)
+request("damaged-progress", "save_editor_query", records, ["domain": "progression", "language": "en", "search": "Quest"])
 let pages = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("pages.json"))) as! [Object]
 for (i, query) in pages.enumerated() {
     request("page-\(i)", "save_editor_query", records, query)
@@ -234,6 +235,12 @@ request("closed-query", "save_editor_query", records, pages[0], failure: true)
 let quests = request("quests", "save_editor_open", [:], ["source": key(10), "target": key(10)])
 let claim: Object = ["entryId": "questClaim:QuestHelpDora", "operation": "set", "value": true, "language": "en"]
 let page: Object = ["domain": "quests", "language": "en", "search": "QuestHelpDora"]
+let progress: Object = ["domain": "progression", "language": "en", "limit": 200]
+request("progress", "save_editor_query", quests, progress)
+request("objective-discovery", "save_editor_query", quests,
+    ["domain": "discover", "search": "UseSurfaceDoor", "stateFilter": "observed", "language": "en"])
+request("absent-quest", "save_editor_query", quests,
+    ["domain": "discover", "search": "QuestCatchFish", "stateFilter": "absent", "language": "zh-CN"])
 request("reward", "save_editor_query", quests, page)
 request("reward-search", "save_editor_query", quests, ["domain": "entities", "scope": "story", "search": "QuestUnlockMoros"])
 request("reward-bad", "save_editor_stage", quests, ["entryId": claim["entryId"]!, "operation": "set", "value": 1], failure: true)
@@ -242,6 +249,7 @@ func status(_ quest: String, _ value: String) -> Object {
 }
 let direct = status("QuestHelpDora", "CashedOut")
 request("direct", "save_editor_stage", quests, direct)
+request("progress-pending", "save_editor_query", quests, progress)
 request("no-grant", "save_editor_stage", quests,
     ["entryId": claim["entryId"]!, "operation": "set", "value": false, "language": "en"])
 request("direct-conflict", "save_editor_stage", quests, claim, failure: true)
@@ -294,6 +302,8 @@ request("viewed", "save_editor_stage", quests,
 let granted = request("reward-apply", "save_editor_apply", quests,
     ["draftEntryIds": ["questClaim:QuestHelpDora", "questClaim:Unknown", "resource:GiftPoints"]])
 request("claimed", "save_editor_query", granted, page)
+request("progress-applied", "save_editor_query", granted,
+    ["domain": "progression", "language": "zh-CN", "offset": 1, "limit": 5])
 request("claimed-again", "save_editor_stage", granted, claim)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("granted.sav"))
 request("direct-cashed", "save_editor_stage", granted, status("QuestCatchFish", "CashedOut"))
@@ -485,6 +495,10 @@ def check_records(answers, editor, root):
         assert fields(actual) == fields(expected), query
         if query["search"] == "月辉":
             assert actual["total"] > 0
+    damaged = editor.query(domain="progression", search="Quest", language="en")["items"]
+    assert answers["damaged-progress"]["items"] == damaged
+    grants = [row for row in damaged if row["domain"] == "questRewards"]
+    assert len(grants) == 2 and all(not row["editable"] for row in grants)
     generation = answers["records"]["baselineGeneration"]
     for i, edit in enumerate(record_edits()):
         review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
@@ -535,6 +549,22 @@ def reward_sources(root, game):
 
 
 def check_rewards(root, answers, workspace):
+    assert "progression" in answers["quests"]["domains"]
+    assert answers["progress"] == answers["progress-pending"]
+    page = workspace.query(domain="progression", language="en", limit=200)
+
+    def compare_page(reply, source, page):
+        for key in ("profile", "relativePath"):
+            assert answers["quests"][key] == page.pop(key)
+        assert answers[reply] == dict(page, baselineGeneration=answers[source]["baselineGeneration"])
+
+    compare_page("progress", "quests", page)
+    for key, term, state, language in [
+        ("objective-discovery", "UseSurfaceDoor", "observed", "en"),
+        ("absent-quest", "QuestCatchFish", "absent", "zh-CN"),
+    ]:
+        rows = workspace.query(domain="discover", search=term, stateFilter=state, language=language)["items"]
+        assert answers[key]["items"] == rows and rows
     identity = "questClaim:QuestHelpDora"
     rows = workspace.query(domain="quests", language="en", search="QuestHelpDora")["items"]
     assert answers["reward"]["items"] == rows
@@ -573,6 +603,8 @@ def check_rewards(root, answers, workspace):
     assert not claim("claimed")["editable"]
     actual = Hades2SaveDocument.load(root / "granted.sav")
     workspace.apply()
+    page = workspace.query(domain="progression", language="zh-CN", offset=1, limit=5)
+    compare_page("progress-applied", "reward-apply", page)
     expected = Hades2SaveDocument.load(root / "saves/Profile10.sav")
     assert actual.header == expected.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(expected.lua_values)
@@ -717,6 +749,7 @@ def exercise(root):
     investigation = reward_sources(root, game)
     quests = Hades2SaveDocument.from_bytes(document(10, "quests"))
     quests.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
+    quests.lua_state["GameState"]["ObjectivesCompleted"] = table({"UseSurfaceDoor": 0, "FutureObjective": "A"})
     (saves / "Profile10.sav").write_bytes(quests.to_bytes())
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
@@ -793,6 +826,9 @@ def exercise(root):
     state["LifetimeTraitStats"] = table({"KnownBoon": LuaTable(0, 3, [
         ("UseCount", 5), ("UseCount", 7), ("ClearCount", 1)])})
     state["ObjectivesCompleted"] = LuaTable(1, 1, [("UseSurfaceDoor", 3), ("FutureObjective", 4)])
+    state["QuestStatus"] = LuaTable(0, 3, [
+        ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
+    state["QuestsCompleted"] = False
     (root / "edits.json").write_text(json.dumps(list(record_edits())))
     (saves / "Profile9.sav").write_bytes(records.to_bytes())
     (root / "pages.json").write_text(json.dumps(list(record_queries())))
@@ -813,7 +849,7 @@ def exercise(root):
     history = Hades2SaveWorkspace.open(service, source=records_source, game_path=game)
     quest_key = {"rootId": "main", "relativePath": "Profile10.sav"}
     quests = Hades2SaveWorkspace.open(service, source=quest_key, target=quest_key, game_path=game)
-    quests._investigation = investigation
+    history._investigation = quests._investigation = investigation
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
     watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],

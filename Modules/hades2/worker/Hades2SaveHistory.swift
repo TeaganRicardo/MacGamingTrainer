@@ -126,8 +126,9 @@ struct Hades2SaveHistory {
 
     /// The records scope includes objective counters as well as history. Its IDs and
     /// localization keys are generated from the same game catalog as the Python editor.
-    func objectives(_ state: LuaValue, includeStored: Bool = false) throws -> [SaveObject] {
+    func objectives(_ state: LuaValue, includeStored: Bool = false, discovery: Bool = false) throws -> [SaveObject] {
         var issue: String?
+        var missing = "absent"
         var counters = [Data: LuaValue]()
         var duplicates = Set<Data>()
         do {
@@ -138,7 +139,7 @@ struct Hades2SaveHistory {
                         guard case .string(let id) = key else { continue }
                         if counters.updateValue(value, forKey: id) != nil { duplicates.insert(id) }
                     }
-                case .null: break
+                case .null: missing = "unknown"
                 default: issue = "unsupported"
                 }
             }
@@ -172,16 +173,16 @@ struct Hades2SaveHistory {
                 "_search": ["目标统计", "Objective counters"],
                 "constraints": ["min": 0, "integer": true, "max": 9_007_199_254_740_991] as SaveObject]
             var invalid = issue
+            if textID == nil { Self.markRawCounter(&row, zh: zh) }
             if let value = counters[bytes] {
                 if duplicates.contains(bytes) { invalid = "ambiguous" }
                 else if textID == nil {
                     // An uncatalogued stored scalar retains its own type and zero semantics.
-                    row["constraints"] = nil
-                    row["rawTyped"] = true
                     switch value {
-                    case .number(let bits) where Double(bitPattern: bits).isFinite:
-                        row["value"] = Double(bitPattern: bits)
+                    case .number(let bits):
                         row["valueType"] = "number"
+                        let number = Double(bitPattern: bits)
+                        if number.isFinite { row["value"] = number } else { invalid = "unsupported" }
                     case .boolean(let flag):
                         row["value"] = flag
                         row["valueType"] = "boolean"
@@ -197,15 +198,25 @@ struct Hades2SaveHistory {
                 } else { invalid = "unsupported" }
                 if invalid != nil { row["value"] = NSNull() }
             }
+            if row["valueType"] as? String != "integer" { row["constraints"] = nil }
+            if discovery { row["state"] = invalid ?? (counters[bytes] == nil ? missing : "observed") }
             if let invalid {
                 row["ownerState"] = invalid
                 row["blockReasonCode"] = invalid + "Owner"
             } else {
                 row["editable"] = true
                 row["mutationKinds"] = ["set"]
+                if textID == nil { row["warning"] = row["reason"] }
             }
             return row
         }
+    }
+
+    static func markRawCounter(_ row: inout SaveObject, zh: Bool) {
+        row["rawTyped"] = true
+        row["reason"] = zh
+            ? "此已保存字段用途未编目；按实际类型修改，不重放互动事件。"
+            : "This saved field is not catalogued; edit its actual type without replaying interaction events."
     }
 
     static func owns(_ id: String) -> Bool { id.hasPrefix("history:") || id.hasPrefix("objective:") || Hades2SaveRelationships.owns(id) }

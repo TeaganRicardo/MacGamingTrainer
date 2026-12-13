@@ -194,7 +194,7 @@ struct Hades2SaveQuest {
         return row
     }
 
-    static func rows(_ state: LuaValue, _ labels: Titles, story: Bool, search: Bool,
+    static func rows(_ state: LuaValue, _ labels: Titles, story: Bool, includeAbsent: Bool,
                      source: Hades2SaveSources?) -> [SaveObject] {
         let owner = Result { try state.child("QuestStatus") }
         var observed = Set<String>()
@@ -203,25 +203,29 @@ struct Hades2SaveQuest {
         case .success(let table?):
             guard case .table = table else { break }
             observed = Self.observed(table)
-            visible = story && search ? Hades2SaveCodec.questIDs.sorted() : observed.sorted()
+            visible = includeAbsent ? Hades2SaveCodec.questIDs.sorted() : observed.sorted()
         case .failure: visible = Hades2SaveCodec.questIDs.sorted()
         default: break
         }
         var rows = visible.map { name in
             var row = Self("quest:" + name, state: state)!.row(labels)
-            if story && search && !observed.contains(name) && row["editable"] as? Bool == true {
+            if case .success = owner, includeAbsent, !observed.contains(name),
+               !story || row["editable"] as? Bool == true {
+                if !story {
+                    row["_search"] = [labels.cn[name], labels.en[name]].compactMap { $0 }
+                }
                 row["state"] = "absent"
                 row["reasonCode"] = "editableAbsent"
             }
             return row
         }
         if story {
-            if search, let source { observed.formUnion(source.knownQuests) }
+            if includeAbsent, let source { observed.formUnion(source.knownQuests) }
             for name in observed.sorted() {
                 for field in companions {
                     let id = "questObservation:" + field.0 + ":" + name
                     var row = Self(id, state: state)!.row(labels)
-                    if search, let source {
+                    if includeAbsent, let source {
                         row["_search"] = (row["_search"] as! [String]) + source.questSearchTerms(name)
                     }
                     rows.append(row)
