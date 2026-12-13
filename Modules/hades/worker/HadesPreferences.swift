@@ -31,7 +31,7 @@ enum HadesPreferences {
 
     static func profiles(in root: URL) -> ProfileStore {
         ProfileStore(root: root, versions: versions, payloadKey: "features", gameID: "hades",
-                     includeShortcuts: false, migrate: { raw, _ in
+                     includeShortcuts: false, requireSupportedVersionForEdit: true, migrate: { raw, _ in
             guard var shortcuts = raw["shortcuts"] as? Fields else { return raw }
             for (old, current) in aliases {
                 if let value = shortcuts.removeValue(forKey: old), shortcuts[current] == nil { shortcuts[current] = value }
@@ -42,10 +42,33 @@ enum HadesPreferences {
         }, normalize: normalize)
     }
 
-    static func load(at path: URL) throws -> Fields {
-        guard let loaded = try VersionedDocumentStore(path: path, versions: versions).load() else { return defaults }
-        guard let raw = loaded.document["features"] as? Fields else { throw BackendStorageError.malformed }
-        return try normalize(raw, loaded.version)
+    static func load(from store: VersionedDocumentStore) throws -> Fields {
+        do {
+            guard let loaded = try store.load() else { return defaults }
+            guard let raw = loaded.document["features"] as? Fields else { throw BackendStorageError.malformed }
+            return try normalize(raw, loaded.version)
+        } catch { throw failure(error, writing: false) }
+    }
+
+    static func save(_ features: Fields, to store: VersionedDocumentStore) throws {
+        do { try store.save(["features": features], requireSupportedVersion: true) }
+        catch { throw failure(error, writing: true) }
+    }
+
+    static func newerSchema(_ error: Error) -> Bool {
+        switch error {
+        case BackendStorageError.unsupportedVersion(let version): return version > versions.upperBound
+        case BackendStorageError.oversizedVersion: return true
+        default: return false
+        }
+    }
+
+    private static func failure(_ error: Error, writing: Bool) -> WorkerFailure {
+        if newerSchema(error) {
+            return WorkerFailure("preferences_unsupported_schema", "hades.error.preferencesNewerFormat")
+        }
+        return WorkerFailure("preferences_failed", writing ? "hades.error.preferencesFailed" : "hades.error.preferencesReadFailed",
+                             diagnostic: String(describing: error))
     }
 
     private static func shape(_ keys: Set<String>, _ version: Int) -> Bool {

@@ -32,7 +32,7 @@ struct VersionedDocumentStore {
         return (document, version)
     }
 
-    func save(_ document: [String: Any]) throws {
+    func save(_ document: [String: Any], requireSupportedVersion: Bool = false) throws {
         var versioned = document
         versioned["schemaVersion"] = versions.upperBound
         let bytes = try JSONSerialization.data(withJSONObject: versioned, options: [.sortedKeys])
@@ -40,7 +40,9 @@ struct VersionedDocumentStore {
             let previous = try BackendFiles.read(path)
             if let previous {
                 let version = try BackendFiles.schemaVersion(BackendFiles.json(previous))
-                if version > versions.upperBound { throw BackendStorageError.unsupportedVersion(version) }
+                if version > versions.upperBound || (requireSupportedVersion && version < versions.lowerBound) {
+                    throw BackendStorageError.unsupportedVersion(version)
+                }
             }
             try BackendFiles.write(bytes, to: path) {
                 guard try BackendFiles.read(path) == previous else { throw BackendStorageError.fileChanged }
