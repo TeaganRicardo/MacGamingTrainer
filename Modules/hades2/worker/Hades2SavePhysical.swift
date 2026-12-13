@@ -1,10 +1,52 @@
 import Foundation
 
-/// Non-text keys and binary choices in the dialogue tables use the existing
-/// physical occurrence wire format. No nested table is decoded into an action.
-extension Hades2SaveNarrative {
+/// Both Advanced browsing and non-text dialogue rows use the same physical
+/// occurrence IDs and lossless scalar representations.
+extension Hades2SaveAdvanced {
     enum Key: Hashable {
-        case string(Data), number(Double), boolean(Bool)
+        case string(Data), number(Double), boolean(Bool), integer(NSNumber)
+
+        static func text(_ name: String) -> Self { .string(Data(name.utf8)) }
+
+        // JSON distinguishes a parent path [1] from [1.0] in an opaque ID.
+        // Both address the same numeric Lua key, distinct from true and "1".
+        var lookup: Self {
+            if case .integer(let n) = self { return .number(n.doubleValue) }
+            return self
+        }
+
+        init(component: Any) throws {
+            let tag = component as? SaveObject
+            let kind = tag?["luaType"] as? String
+            let raw = tag?["value"] ?? component
+            if let encoding = tag?["encoding"], !(encoding is NSNull) {
+                guard let token = raw as? String else { throw invalid }
+                switch (kind, encoding as? String) {
+                case ("string", "base64"):
+                    guard let bytes = Data(base64Encoded: token) else { throw invalid }
+                    self = .string(bytes)
+                case ("number", "nonfinite") where token == "inf" || token == "-inf":
+                    self = .number(token == "inf" ? .infinity : -.infinity)
+                case ("number", "ieee754"):
+                    guard token.utf8.count == 16, token.allSatisfy(\.isHexDigit),
+                          let bits = UInt64(token, radix: 16) else { throw invalid }
+                    let number = Double(bitPattern: bits.byteSwapped)
+                    guard !number.isNaN else { throw invalid }
+                    self = .number(number)
+                default: throw invalid
+                }
+            } else if let text = raw as? String, tag == nil || kind == "string" {
+                self = .text(text)
+            } else if let flag = saveBool(raw) {
+                guard tag == nil || kind == "boolean" else { throw invalid }
+                self = .boolean(flag)
+            } else if let n = raw as? NSNumber, let value = Double(exactly: n), value.isFinite,
+                      tag == nil || kind == "number" || (kind == "integer" && value.rounded() == value) {
+                self = String(cString: n.objCType) == "d" ? .number(value) : .integer(n)
+            } else {
+                throw invalid
+            }
+        }
 
         init(_ value: LuaValue) {
             switch value {
@@ -18,6 +60,11 @@ extension Hades2SaveNarrative {
         var display: String {
             switch self {
             case .string(let bytes): String(data: bytes, encoding: .utf8) ?? "base64:" + bytes.base64EncodedString()
+            case .integer(let n): n.stringValue
+            // Swift switches to exponent notation above 2^53; Python keeps
+            // these integral doubles in decimal until 1e16, including in IDs.
+            case .number(let n) where abs(n) > 9_007_199_254_740_992 && abs(n) < 1e16:
+                String(Int64(n)) + ".0"
             case .number(let number): String(number)
             case .boolean(let flag): flag ? "True" : "False"
             }
@@ -25,9 +72,10 @@ extension Hades2SaveNarrative {
 
         var identity: String {
             switch self {
+            case .integer(let n): return n.stringValue
             case .boolean(let flag): return String(flag)
             case .number(let x):
-                return x.isFinite ? String(x) : #"{"luaType":"number","encoding":"nonfinite","value":"\#(x)"}"#
+                return x.isFinite ? display : #"{"luaType":"number","encoding":"nonfinite","value":"\#(x)"}"#
             case .string(let bytes):
                 // Match the escaped path token, including Python's surrogate
                 // escapes for individual non-UTF8 Lua bytes.
@@ -61,7 +109,7 @@ extension Hades2SaveNarrative {
         }
     }
 
-    private func scalar(_ value: LuaValue) -> (type: String, wire: Any, tagged: SaveObject?) {
+    private static func scalar(_ value: LuaValue) -> (type: String, wire: Any, tagged: SaveObject?) {
         switch value {
         case .null: return ("nil", NSNull(), nil)
         case .boolean(let flag): return ("boolean", flag, nil)
@@ -82,22 +130,32 @@ extension Hades2SaveNarrative {
         }
     }
 
-    func physical(_ owner: String, _ index: Int, _ entry: LuaValue.Entry, _ ambiguous: Bool) -> SaveObject {
-        let key = Key(entry.key)
+    private static func wire(_ key: Key) -> Any {
+        switch key {
+        case .boolean(let flag): return flag
+        case .integer(let n): return n
+        case .number(let n): return n.isFinite ? n : scalar(.number(bits: n.bitPattern)).wire
+        case .string(let bytes): return scalar(.string(bytes)).wire
+        }
+    }
+
+    func physical(_ prefix: [Key], _ index: Int, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
+                  container: Bool = false) -> SaveObject {
         let name = key.display
         let warning = zh ? "这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
             : "This edits raw data by its actual Lua type and path. Its purpose or in-game effects may be unknown; inspect the changes and linked effects."
-        let item = scalar(entry.value)
-        let pathKey: Any
-        if case .number(let n) = key, n.isFinite { pathKey = n }
-        else { pathKey = scalar(entry.key).wire }
+        let item = Self.scalar(value)
+        let path = prefix + [key]
+        var wire = path.map(Self.wire)
+        if container { wire[0] = ["saveContainer": path[0].display] }
+        let kind = container ? "save-container:" : "advanced:"
         var row: SaveObject = [
-            "id": #"advanced:["GameState","\#(owner)",\#(key.identity)]:\#(index)"#,
+            "id": kind + "[" + path.map(\.identity).joined(separator: ",") + "]:\(index)",
             "domain": "advanced", "rawId": name, "name": name, "englishName": name,
-            "path": ["GameState", owner, pathKey], "valueType": item.type, "value": NSNull(),
+            "path": wire, "valueType": item.type, "value": NSNull(),
             "warning": warning, "reason": warning, "editable": false, "pathAmbiguous": ambiguous, "mutationKinds": [String](),
         ]
-        if item.type == "table" { row["childCount"] = entry.value.entries.count }
+        if item.type == "table" { row["childCount"] = value.entries.count }
         if ambiguous {
             row["readOnlyReason"] = zh ? "此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
                 : "This path contains duplicate physical Lua keys, so its write target is ambiguous."
