@@ -230,6 +230,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     profile_requests(send)
     manifest = load_manifest("deadcells").runtime
     stage(root, manifest)
+    # The CLI starts a separate worker with a fresh, empty home. No path to
+    # the exported files or the profile fixtures below is supplied to it.
+    cli = [sys.executable, "-I", "-B", str(ROOT / "Tools/run_backend.py"),
+           "--module", manifest.id, "--implementation", "swift", "--worker", str(root / "worker"), "--request"]
+    detached = launch_fixture(
+        [*cli, json.dumps({"command": "set_desired", "params": {"feature": "gameSpeed", "value": 1.5}})],
+        capture_output=True, check=True, journey="native.deadcells_headless", provisional=True,
+    )
+    report = json.loads(detached.stdout)
+    assert report["stateDiff"]["desired"]["after"]["gameSpeed"] == 1.5 and report["cleanShutdown"]
+    blocked = launch_fixture(
+        [*cli, json.dumps({"command": "live_launch"})], capture_output=True,
+        journey="native.deadcells_headless_refusal", provisional=True,
+    )
+    assert blocked.returncode == 2 and "steps" not in json.loads(blocked.stdout)
     native = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root))
     oracle = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root / "baseline"))
     for adapter in (native, oracle):
