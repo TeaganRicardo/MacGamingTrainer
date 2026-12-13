@@ -136,6 +136,28 @@ struct HadesTraitEdit {
 }
 
 extension HadesTraitEdit {
+    /// The resident's traitGroups IDs encode the physical members, not just
+    /// a display row. No member can belong to two groups in one observation.
+    private static func membership(_ rows: Index) -> [Data: Set<UInt64>]? {
+        var groups = [Data: Set<UInt64>]()
+        var seen = Set<UInt64>()
+        for (key, row) in rows {
+            guard let name = row["name"] as? String, let id = row["instanceId"] as? String else { return nil }
+            let prefix = "trait:" + name + ":"
+            guard id.hasPrefix(prefix) else { return nil }
+            var members = Set<UInt64>()
+            for token in id.dropFirst(prefix.count).split(separator: ",", omittingEmptySubsequences: false) {
+                guard let number = UInt64(token), number > 0, String(number) == token,
+                      seen.insert(number).inserted else { return nil }
+                members.insert(number)
+            }
+            let level = Double(members.count)
+            guard !members.isEmpty, (try? HadesPreferences.number(row["level"], level...level)) != nil else { return nil }
+            groups[key] = members
+        }
+        return groups
+    }
+
     /// A grant has no selected group. Compare the affected groups to the
     /// previous observation instead of accepting any row with the right name.
     init(grant action: SelectedWorkerCommand, params: Row, previous: HadesColdConnect.Observation,
@@ -155,6 +177,10 @@ extension HadesTraitEdit {
             guard let other else { return false }
             return NSDictionary(dictionary: row).isEqual(NSDictionary(dictionary: other))
         }
+        guard let priorGroups = Self.membership(before) else {
+            throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+        }
+        let live = Set(priorGroups.values.joined())
         if pair {
             guard kind == "chaos", let curse = params["curse"] as? String,
                   catalog.traitEntry(curse)?["kind"] as? String == "curse" else { throw invalid }
@@ -168,6 +194,7 @@ extension HadesTraitEdit {
                 guard before.allSatisfy({ !related($0.value) || same($0.value, after[$0.key]) }) else { return false }
                 let added = after.filter { related($0.value) && !same($0.value, before[$0.key]) }
                 guard added.count == 1, let (id, row) = added.first, before[id] == nil,
+                      let members = Self.membership(after)?[id], members.isDisjoint(with: live),
                       let expiry = row["canExpire"] as? NSNumber, CFGetTypeID(expiry) == CFBooleanGetTypeID(),
                       expiry.boolValue else { return false }
                 // The resident exposes the curse now. Rarity belongs to the
@@ -196,33 +223,21 @@ extension HadesTraitEdit {
             return
         }
         noOpOwner = nil
-        // Only a stack needs the physical members encoded by traitGroups.
-        // Do not accept an unrelated replacement merely because its level fits.
-        func members(_ row: Row) -> Set<Substring>? {
-            let prefix = "trait:" + name + ":"
-            guard let id = row["instanceId"] as? String, id.hasPrefix(prefix) else { return nil }
-            let ids = id.dropFirst(prefix.count).split(separator: ",", omittingEmptySubsequences: false)
-            let size = Double(ids.count)
-            guard !ids.isEmpty, ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == ids.count,
-                  (try? HadesPreferences.number(row["level"], size...size)) != nil else { return nil }
-            return Set(ids)
-        }
         matches = { after in
             let current = after.filter { $0.value["name"] as? String == name }
             let fresh = current.filter { before[$0.key] == nil }
-            guard fresh.count == 1, let item = fresh.first?.value, item["rarity"] as? String == rarity,
+            guard fresh.count == 1, let (id, item) = fresh.first, item["rarity"] as? String == rarity,
+                  item["curse"] == nil, item["blessing"] == nil,
+                  let members = Self.membership(after)?[id],
                   current.allSatisfy({ before[$0.key] == nil || same($0.value, prior[$0.key]) }) else { return false }
             let retired = prior.filter { current[$0.key] == nil }
-            var level = count
-            if let (id, old) = retired.first {
-                // Native stacking replaces the group identity and increases
-                // its existing level. A second fresh group isn't a stack.
-                guard retired.count == 1, after[id] == nil, old["rarity"] as? String == rarity,
-                      let original = members(old), let grown = members(item), original.isStrictSubset(of: grown)
-                else { return false }
-                level += Double(original.count)
-            }
-            return (try? HadesPreferences.number(item["level"], level...level)) != nil
+            let retained = members.intersection(live)
+            // A new group cannot reuse any live member. A grown stack can
+            // inherit exactly one retired group, never a surviving sibling.
+            guard members.count - retained.count == Int(count) else { return false }
+            guard let (oldID, old) = retired.first else { return retained.isEmpty }
+            return retired.count == 1 && after[oldID] == nil && old["rarity"] as? String == rarity &&
+                priorGroups[oldID] == retained
         }
     }
 }

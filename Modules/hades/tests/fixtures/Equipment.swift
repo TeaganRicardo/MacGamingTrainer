@@ -65,6 +65,29 @@ private final class EquipmentReplay: WorkerAdapter {
                     let last = traits.count - 1
                     traits[last]["blessing"] = mode == "wrongPair" ? "Other" : nil
                     result["traits"] = traits
+                case "overlap", "borrowed", "departed":
+                    let prior = session.observed!.fields["traits"] as! [Row]
+                    var previous = prior.last!
+                    let id = previous["instanceId"] as! String
+                    if mode == "overlap" {
+                        // A new group ID containing an already live physical member.
+                        previous["instanceId"] = String(id.prefix { $0 != "," })
+                        previous["level"] = 1
+                        result["traits"] = prior + [previous]
+                    } else {
+                        // The apparent stack's extra member belongs to the cooldown.
+                        let donor = prior.first!["instanceId"] as! String
+                        previous["instanceId"] = id + "," + donor.split(separator: ":").last!
+                        previous["level"] = 3
+                        let surviving = prior.dropLast().dropFirst(mode == "departed" ? 1 : 0)
+                        result["traits"] = Array(surviving) + [previous]
+                    }
+                case "pairedOnly":
+                    var traits = result["traits"] as! [Row]
+                    let index = traits.count - 1
+                    traits[index]["curse"] = "ChaosCurseTrapDamageTrait"
+                    traits[index]["blessing"] = traits[index]["name"]
+                    result["traits"] = traits
                 case "wrongLevel", "wrongDuration", "wrongRarity", "foreignStack", "inertCurse":
                     var traits = result["traits"] as! [Row]
                     let last = traits.count - 1
@@ -157,6 +180,7 @@ enum Equipment {
                               ("extra", 18), ("lostBlessing", 20), ("extra", 20), ("lostExisting", 20),
                               ("oldRows", 21), ("regressed", 21), ("wrongLevel", 22), ("wrongRarity", 22),
                               ("wrongHero", 23), ("wrongPair", 23), ("wrongDuration", 23), ("earlyBlessing", 23),
+                              ("overlap", 22), ("borrowed", 22), ("departed", 22), ("pairedOnly", 26),
                               ("foreignStack", 22), ("inertCurse", 23), ("oldRows", 24), ("extra", 24), ("lostPriorPair", 24), ("lostAck", 24)] {
             let label = index < 0 ? mode : "\(mode)-\(index)"
             let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))

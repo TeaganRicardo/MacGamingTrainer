@@ -223,6 +223,10 @@ def capture(home):
         assert revealed[-2] == second_pair[-1]
         assert revealed[-1]["name"] == pair["blessing"] and revealed[-1]["rarity"] == pair["rarity"]
         assert revealed[-1]["curse"] == pair["curse"]
+        game.native('TraitData.ChaosBlessingAmmoTrait = { Name = "ChaosBlessingAmmoTrait", RarityLevels = { Epic = {} } }')
+        direct = step("add_trait", trait="ChaosBlessingAmmoTrait", rarity="Epic", level=1, target=target)["traits"]
+        assert direct[:-1] == revealed and direct[-1]["name"] == "ChaosBlessingAmmoTrait"
+        assert "curse" not in direct[-1] and "blessing" not in direct[-1]
         # The last valid snapshot still advertises the cooldown, but the
         # physical owner has since expired in the resident.
         game.native("CurrentRun.Hero.Traits = {}")
@@ -268,6 +272,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         "extra-20", "lostExisting-20",
         "oldRows-21", "regressed-21", "wrongLevel-22", "wrongRarity-22",
         "wrongHero-23", "wrongPair-23", "wrongDuration-23", "earlyBlessing-23",
+        "overlap-22", "borrowed-22", "departed-22", "pairedOnly-26",
         "foreignStack-22", "inertCurse-23", "oldRows-24", "extra-24", "lostPriorPair-24", "lostAck-24",
     }, counts
     for line in counts[1:]:
