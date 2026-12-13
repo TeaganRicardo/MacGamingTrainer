@@ -1,0 +1,115 @@
+import Foundation
+
+final class ValuePeer: WorkerAdapter {
+    typealias Row = [String: Any]
+    let owner = ProcessLifetime(pid: 42, identity: "value-fixture")
+    let journal: RuntimeRecoveryJournal
+    let settings: VersionedDocumentStore
+    let connection: HadesColdConnect
+    var step = Row()
+    var trace = [Row]()
+    var acknowledgements = 0
+
+    init(dataDirectory: URL) throws {
+        settings = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
+                                          versions: HadesPreferences.versions)
+        journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("journal"),
+                                         codec: JournalFormat.singleRequest(version: 2))
+        connection = HadesColdConnect(journal: journal)
+    }
+
+    func stateForError() -> WorkerReply? { connection.observed?.sceneReply() }
+    func close() { connection.detach() }
+
+    func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var rows = step["rows"] as? [Row] ?? []
+        func receipt(_ id: String, _ method: String, _ args: Row) throws -> HadesColdConnect.Receipt {
+            let pending = try journal.read()!.requests[0]
+            precondition(!connection.ready && pending.outcome == .unknown && pending.method == method)
+            trace.append(["method": method, "params": args])
+            let fault = step["fault"] as? String
+            if fault == "lost" || (fault == "rollbackLost" && method == "configure_locks") {
+                throw POSIXError(.ETIMEDOUT)
+            }
+            if fault == "refused" { throw HadesColdConnect.Refusal(id: id, reason: .invalidValue) }
+            var raw = rows.removeFirst()
+            var meta = raw["__mgtReceipt"] as! [String: String]
+            meta["id"] = id
+            raw["__mgtReceipt"] = meta
+            return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) { [self] in
+                acknowledgements += 1
+                let marker = try journal.read()!.requests[0]
+                precondition(marker.outcome == .confirmed && marker.receipt?["ackId"] as? String == id)
+                if method == command && command != "connect" {
+                    precondition(id != requestID && marker.receipt?["requestId"] as? String == requestID)
+                }
+                if method == "set_value" && (fault == "storage" || fault == "rollbackLost") {
+                    try Data(#"{"schemaVersion":99}"#.utf8).write(to: settings.path)
+                }
+                if fault == "ack" { throw POSIXError(.ETIMEDOUT) }
+            }
+        }
+        if command == "connect" {
+            let target = BackendTarget(lifetime: owner, executable: TrainerTargetExecutable("/fixture"))
+            try connection.connect(target, socketPath: "/fixture", deadline: deadline, current: { owner },
+                bootstrap: { request in
+                    ["id": request.id, "result": true, "state": ["pid": NSNull(), "pendingResumePid": NSNull(),
+                        "cleanupPending": false, "tainted": false] as Row]
+                }, verifiedPing: { _, _ in true }, configure: { try receipt($0, "connect", [:]) })
+            let desired = try HadesPreferences.load(from: settings)
+            return try connection.restoreLocks(desired, deadline: deadline, current: { owner }) {
+                try receipt($0, "configure_locks", $1)
+            }.sceneReply()
+        }
+        return try connection.heroValueAction(SelectedWorkerCommand(rawValue: command)!, params: params,
+            requestID: requestID, preferences: settings, deadline: deadline, current: { owner }, dispatch: receipt).sceneReply()
+    }
+}
+
+@main
+enum HeroValues {
+    static func main() throws {
+        let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let cases = try BackendFiles.json(Data(contentsOf: root.appendingPathComponent("cases.json")))
+        for (name, value) in cases {
+            let data = value as! ValuePeer.Row
+            let directory = root.appendingPathComponent(name)
+            let source = try ValuePeer(dataDirectory: directory)
+            try HadesPreferences.save(data["desired"] as! ValuePeer.Row, to: source.settings)
+            let router = try WorkerRouter(adapter: source)
+            for step in data["steps"] as! [ValuePeer.Row] {
+                source.step = step
+                let request = step["request"] as! ValuePeer.Row
+                let start = source.trace.count
+                let before = source.acknowledgements
+                let bytes = try router.route(request)
+                let count = source.trace.count
+                let duplicate = try router.route(request)
+                let reply = try BackendFiles.json(bytes)
+                if bytes != duplicate {
+                    // Conflicts are freshly encoded, not inserted into the replay window.
+                    let other = try BackendFiles.json(duplicate)
+                    for row in [reply, other] {
+                        precondition((row["error"] as? ValuePeer.Row)?["code"] as? String == "duplicate_conflict")
+                    }
+                }
+                precondition(source.trace.count == count)
+                let stored = try BackendFiles.json(Data(contentsOf: source.settings.path))
+                let emitted: ValuePeer.Row = ["case": name, "reply": reply,
+                    "trace": Array(source.trace.dropFirst(start)), "stored": stored,
+                    "acks": source.acknowledgements - before,
+                    "recovery": try source.journal.describe() as Any]
+                print(String(decoding: try JSONSerialization.data(withJSONObject: emitted), as: UTF8.self))
+            }
+            source.close()
+            if let outstanding = try BackendFiles.read(source.journal.path) {
+                let replacement = try ValuePeer(dataDirectory: directory)
+                let bytes = try WorkerRouter(adapter: replacement).route(["id": "fresh", "command": "connect"])
+                let error = try BackendFiles.json(bytes)["error"] as! ValuePeer.Row
+                let after = try Data(contentsOf: source.journal.path)
+                precondition(error["code"] as? String == "restart_required" && replacement.trace.isEmpty && after == outstanding)
+            }
+        }
+    }
+}

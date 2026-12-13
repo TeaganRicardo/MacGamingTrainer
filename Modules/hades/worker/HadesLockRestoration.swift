@@ -33,10 +33,14 @@ extension HadesColdConnect {
                                               "rerolls": preferences["rerollsLock"]!]
         if includeResources { params["resourceLocks"] = desired.resources }
         return try perform("configure_locks", deadline: deadline, current: current, validate: {
-            (try? LockSettings(observed: $0.fields)) != nil && validate($0) &&
+            $0.hasValidLocks && validate($0) &&
                 (!includeResources || $0.fields["resourcesReady"] as? Bool == true)
         }, dispatch: { try dispatch($0, params) })
     }
+}
+
+extension HadesColdConnect.Observation {
+    var hasValidLocks: Bool { (try? LockSettings(observed: fields)) != nil }
 }
 
 /// Missing flags are not a clear. Require a complete, valid snapshot before
