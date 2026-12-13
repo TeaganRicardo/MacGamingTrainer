@@ -177,7 +177,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-h2-", dir="/tmp") as directory:
         root = Path(directory).resolve()
         build(root)
-        from hades2_worker_profiles import check_profiles
+        from hades2_worker_profiles import check_legacy, check_profiles
+        check_legacy(root, run)
         check_profiles(root, run)
         fixture(root)
         expected, actual = run(root, "python"), run(root, "swift")
