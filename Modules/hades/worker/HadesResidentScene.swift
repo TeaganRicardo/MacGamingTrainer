@@ -5,6 +5,8 @@ extension HadesColdConnect.Observation {
     /// borrows anything from the previous run, Hero or save slot.
     func sceneReply() -> WorkerReply {
         var state = fields
+        // A gain delta classifies this one receipt, not a persistent status field.
+        state.removeValue(forKey: "gained")
         state["connected"] = true
         state["pid"] = pid
         state["target"] = ["heroId": heroID]
