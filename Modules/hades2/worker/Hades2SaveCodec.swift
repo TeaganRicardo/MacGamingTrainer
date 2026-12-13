@@ -1,6 +1,6 @@
 import Foundation
 
-/// Scalar statistics, persistent inventory balances, gift and history records, and offline grants.
+/// Scalar statistics, persistent inventory balances, gift and history records, quests and offline grants.
 /// A confirmed inventory edit may create Resources, never a missing GameState.
 final class Hades2SaveCodec: SaveEditorCodec {
     let installation: Hades2Installation
@@ -88,9 +88,35 @@ final class Hades2SaveCodec: SaveEditorCodec {
         for total in try Hades2SaveGift.totals(sorted) {
             try file.setNumber(Double(total.after), path: total.path, createParent: true)
         }
-        for claim in document.claims where document.writes.contains(where: { $0.id == "resource:" + claim.resource }) {
-            throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
-                              "Save Editor explicit reward and another action affect the same saved owner; revise or remove one intent.")
+        let edited = Set(document.writes.map(\.id))
+        for write in document.writes where write.id.hasPrefix("questObservation:QuestsCompleted:") {
+            let name = write.path[2] as! String
+            guard edited.contains("quest:" + name) else { continue }
+            let status = try file.claimField(["GameState", "QuestStatus", name])?.text
+            guard case .boolean(true)? = write.value, status == "Complete" || status == "CashedOut" else {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                                  "Save Editor quest status conflicts with its explicit completion record.")
+            }
+        }
+        if !document.claims.isEmpty {
+            // Python compares physical positions for an unchanged key sequence.
+            // Insertion/removal needs unique keys; otherwise the change owns
+            // the whole table, just like creating that table in the first place.
+            let state = try document.file.gameState()
+            if state.entries.count != (try file.gameState()).entries.count, state.hasDuplicateKeys {
+                throw Hades2SaveReward.conflict
+            }
+            for write in document.writes {
+                let owner = write.path[1] as! String
+                guard ["QuestStatus", "QuestsCompleted", "Resources"].contains(owner) else { continue }
+                guard let table = try state.child(owner) else { throw Hades2SaveReward.conflict }
+                let existed = try table.child(write.path[2] as! String) != nil
+                if existed != (write.value != nil), table.hasDuplicateKeys { throw Hades2SaveReward.conflict }
+            }
+        }
+        for claim in document.claims where edited.contains("resource:" + claim.resource)
+            || edited.contains("quest:" + claim.name) || edited.contains("questObservation:QuestsCompleted:" + claim.name) {
+            throw Hades2SaveReward.conflict
         }
         _ = try Hades2SaveReward.project(document.claims, in: &file)
         return try file.encoded()
@@ -119,6 +145,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
             if let gift = try? Hades2SaveGift(id, in: document.file) {
                 entries.append(gift.row(text, language: language))
             }
+        }
+        let direct = entryIDs.filter { $0.hasPrefix("quest:") || $0.hasPrefix("questObservation:") }
+        if !direct.isEmpty {
+            let labels = Hades2SaveQuest.Titles(text, language)
+            let state = try document.file.gameState()
+            entries += direct.compactMap { Hades2SaveQuest($0, state: state)?.row(labels, staging: true) }
         }
         for id in entryIDs where id.hasPrefix("questClaim:") {
             let claim = try Hades2SaveReward(id, file: document.file, source: rewardSources())
@@ -173,6 +205,11 @@ final class Hades2SaveCodec: SaveEditorCodec {
     }
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+        if entryID.hasPrefix("quest:") || entryID.hasPrefix("questObservation:"),
+           let field = try Hades2SaveQuest(entryID, state: draft.file.gameState()) {
+            field.write(value, to: &draft)
+            return
+        }
         if let stage = value as? Hades2SaveReward.Stage {
             let current = try Hades2SaveReward(entryID, file: draft.file, source: rewardSources())
             guard current.policy == stage.evidence else {
@@ -206,5 +243,20 @@ final class Hades2SaveCodec: SaveEditorCodec {
                               "Expected a finite nonnegative statistic or an exact Lua integer count.")
         }
         draft.writes.append((entryID, field.path, .number(bits: input.doubleValue.bitPattern), field.resource))
+    }
+}
+
+private extension LuaValue {
+    var hasDuplicateKeys: Bool {
+        var names = Set<Data>(), numbers = Set<Double>(), flags = Set<Bool>()
+        for (key, _) in entries {
+            switch key {
+            case .string(let bytes): if !names.insert(bytes).inserted { return true }
+            case .number(let bits): if !numbers.insert(Double(bitPattern: bits)).inserted { return true }
+            case .boolean(let value): if !flags.insert(value).inserted { return true }
+            case .null, .table: preconditionFailure("Invalid decoded Lua key")
+            }
+        }
+        return false
     }
 }

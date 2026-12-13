@@ -1,6 +1,9 @@
 import Foundation
 
 struct Hades2SaveReward {
+    static let conflict = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+        "Save Editor explicit reward and another action affect the same saved owner; revise or remove one intent.")
+
     let name: String
     let policy: Hades2SaveSources.Reward
     let before: Bool
@@ -40,7 +43,7 @@ struct Hades2SaveReward {
         switch try file.claimField(["GameState", "QuestStatus", name]) {
         case nil, .null: before = false
         case .string(let data): before = data.elementsEqual("CashedOut".utf8)
-        default: throw Hades2SaveSources.invalid("Incompatible quest status.")
+        default: throw Hades2SaveSources.invalid("Save Editor quest reward status has an incompatible type.")
         }
         for path in counters { _ = try Self.counter(file.claimField(path)) }
         if !policy.ignoreLast {
@@ -51,7 +54,7 @@ struct Hades2SaveReward {
         }
         switch try file.claimField(completed) {
         case .boolean, .null, nil: break
-        default: throw Hades2SaveSources.invalid("Incompatible completion record.")
+        default: throw Hades2SaveSources.invalid("Save Editor value does not match its writable Lua type: boolean")
         }
         if let path = policy.callbackPaths.first, let traits = try file.claimField(path) {
             if case .null = traits { return }
@@ -99,7 +102,7 @@ struct Hades2SaveReward {
     static func rows(file: Hades2SaveDocument, source: Result<Hades2SaveSources, Error>,
                      labels: [String: String], zh: Bool, search: Bool) throws -> [SaveObject] {
         let statuses = try? file.gameState().child("QuestStatus")
-        var names = Set(statuses?.entries.compactMap { $0.key.text } ?? []).intersection(Hades2SaveCodec.questIDs)
+        var names = statuses.map(Hades2SaveQuest.observed) ?? []
         if search, case let .success(snapshot) = source { names.formUnion(snapshot.knownQuests) }
         return try names.sorted().map { name in
             var row = descriptor(name, labels: labels, zh: zh)
