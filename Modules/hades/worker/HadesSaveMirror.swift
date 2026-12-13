@@ -8,17 +8,8 @@ struct HadesSaveMirror {
         let names: [String: String]
     }
 
-    private struct Catalog: Decodable {
-        let mirrorRows: [[String]]
-        let names: [String: [String: String]]
-    }
-
-    // The full save catalog includes thousands of scenes. Decode only the
-    // Mirror data when first used, not on worker launch or for each action.
     private static let pairs = Result {
-        let file = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-            .appendingPathComponent("backend/save_catalog.json")
-        let catalog = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: file))
+        let catalog = try HadesSaveCatalog.shared.get()
         var keys = Set<String>()
         return try catalog.mirrorRows.map { pair in
             guard pair.count == 2 else { throw CocoaError(.fileReadCorruptFile) }
@@ -30,8 +21,8 @@ struct HadesSaveMirror {
         }
     }
 
-    private static let game = Data("GameState".utf8)
-    private static let unlocked = Data("MetaUpgradesUnlocked".utf8)
+    private static let game: HadesCatalogKey = "GameState"
+    private static let unlocked: HadesCatalogKey = "MetaUpgradesUnlocked"
     let id: String
     private let fields: [(talent: Talent, original: HadesLuaValue)]
 
@@ -43,7 +34,7 @@ struct HadesSaveMirror {
             if let ids, !ids.contains(id) { return nil }
             var fields = [(Talent, HadesLuaValue)]()
             for talent in pair {
-                guard let original = owner.child(Data(talent.key.utf8), missing: .none) else { return nil }
+                guard let original = owner.child(.text(Data(talent.key.utf8)), missing: .none) else { return nil }
                 fields.append((talent, original))
             }
             return Self(id: id, fields: fields)
@@ -86,7 +77,7 @@ struct HadesSaveMirror {
                               "Mirror row unlock requires a boolean and a unique pair.")
         }
         for field in row.changes(to: enabled) {
-            let path = [game, unlocked, Data(field.talent.key.utf8)]
+            let path = [game, unlocked, .text(Data(field.talent.key.utf8))]
             try draft.values[0].setCatalogValue(.boolean(enabled), at: path[...])
         }
     }

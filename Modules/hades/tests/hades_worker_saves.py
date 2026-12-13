@@ -21,6 +21,7 @@ from games.hades.save_workspace import HadesSaveWorkspace
 from hades_save_browse import check_browse
 from hades_save_scalar import check_scalar
 from hades_save_mirror import check_mirror
+from hades_save_aspects import check_aspects
 
 
 def check_save_worker(root, manifest, host, binary, fixture, suffix):
@@ -110,6 +111,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_browse(home, saves, request, run)
     check_scalar(home, saves, router.save_service, request, run)
     check_mirror(home, saves, router.save_service, request, run)
+    check_aspects(home, saves, router.save_service, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)
     (backup_path / "files/main/activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
@@ -172,7 +174,7 @@ def check_resource_editor(home, saves, service, request, run):
     results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
     opened = results["open"]
     assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
-    assert opened["domains"] == ["resources", "progression"] and opened["target"] == target
+    assert opened["domains"] == ["resources", "progression", "equipment"] and opened["target"] == target
     baseline = opened["baselineGeneration"]
     assert results["absent-zero"]["count"] == results["same"]["count"] == 0
 

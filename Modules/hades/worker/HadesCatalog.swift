@@ -6,6 +6,7 @@ struct HadesCatalog {
     private let entries: [Row]
     let resources: [Row]
     private let common: Row
+    private let descriptions: [String: Row]
     private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
 
     init(directory: URL) throws {
@@ -22,14 +23,25 @@ struct HadesCatalog {
               let rewards = world["rewards"] as? [String: Row],
               let order = world["rewardOrder"] as? [String],
               order.count == rewards.count, Set(order) == Set(rewards.keys),
-              let traitNames = catalog["traitNames"], let traitDescriptions = catalog["traitDescriptions"],
+              let traitNames = catalog["traitNames"], let traitDescriptions = catalog["traitDescriptions"] as? [String: Row],
               let terms = world["terms"], let descriptions = world["descriptions"] else {
             throw CocoaError(.fileReadCorruptFile)
         }
         self.entries = entries
+        var lookup = traitDescriptions
+        for entry in entries {
+            if let id = entry["id"] as? String, let pair = entry["descriptions"] as? Row {
+                lookup[id] = pair
+            }
+        }
+        self.descriptions = lookup
         resources = try load("resource_catalog.json")
         common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
                   "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
+    }
+
+    func traitDescription(_ id: String) -> Row {
+        descriptions[id] ?? [:]
     }
 
     private static func folded(_ value: String) -> String {
