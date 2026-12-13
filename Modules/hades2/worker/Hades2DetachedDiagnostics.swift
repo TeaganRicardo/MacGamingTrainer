@@ -51,12 +51,9 @@ extension Hades2DetachedScan {
             } catch {
                 add("gameBuild", error.localizedDescription, status: "warning")
             }
-            let text: Hades2InstalledText
-            if case let .selected(bundle, index) = installation, bundle == directory {
-                text = index
-            } else {
-                text = Hades2InstalledText(game: install.bundle)
-            }
+            // A diagnostic needs fresh names from all sources, not just the
+            // description files watched by the shared Save text index.
+            let text = Hades2InstalledText(game: install.bundle)
             if let name = text.locationName("WeaponUpgrade", "zh-CN"), !name.isEmpty {
                 add("officialText", name, status: "passed")
             } else {

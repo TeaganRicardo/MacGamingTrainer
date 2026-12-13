@@ -218,6 +218,31 @@ def check_scan(sandbox, run):
         assert Path(latest["install"]["detail"]).resolve() == wrong_slice
         assert latest["gameBuild"]["detail"] == "hades2.error.uuidLookupFailed"
         assert latest["gameBuild"]["status"] == "warning" and not latest["officialText"]["ok"]
+        # A selected installation keeps one shared index for Save. A new diagnostic
+        # needs current name evidence even from a file outside the description watchlist.
+        pinned = root / "Selected.app"
+        shutil.copytree(primary, pinned)
+        source = pinned / text.relative_to(primary)
+        source.unlink()
+        source = source.with_name("AltText.sjson")
+        source.write_text('Id="WeaponUpgrade" DisplayName="甲"')
+        inode = source.stat().st_ino
+        (root / "scans.json").write_text("[]")
+        (root / "requests.json").write_text(json.dumps([
+            {"id": "first", "command": "diagnostics"},
+            {"id": "changed", "command": "diagnostics", "fixtureText": 'Id="WeaponUpgrade" DisplayName="乙"'},
+            {"id": "missing", "command": "diagnostics", "fixtureText": 'Id="OtherUpgrade" DisplayName="乙"'},
+            {"id": "restored", "command": "diagnostics", "fixtureText": 'Id="WeaponUpgrade" DisplayName="丙"'},
+        ]))
+        pinned_rows = run(root, "swift", journey="hades2.worker.scan")
+        assert source.stat().st_ino == inode
+        names = [checks(reply)["officialText"] for reply in pinned_rows]
+        assert [row["detail"] for row in names] == [
+            "甲", "乙", "hades2.diagnostics.detail.missingWeaponUpgrade", "丙",
+        ], names
+        assert [row["status"] for row in names] == ["passed", "passed", "warning", "passed"]
+        assert [row["ok"] for row in names] == [True, True, False, True]
+        shutil.rmtree(pinned)
         saves.rmdir()
         saves.symlink_to(root)
         assert not checks(compare([], report)[1])["saves"]["ok"]
@@ -292,4 +317,4 @@ def check_scan(sandbox, run):
         assert checks(compare([], report)[1])["gameBuild"]["detailArguments"][1] == "—"
         (primary / "Contents/Info.plist").write_bytes(b"invalid")
         assert compare([])[0]["state"]["status"] == "incompatible"
-        print(f"Hades II detached scan: {total} Python-paired Host replies + 5 native installation evidence replies")
+        print(f"Hades II detached scan: {total} Python-paired Host replies + 9 native installation evidence replies")
