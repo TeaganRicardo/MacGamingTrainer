@@ -6,7 +6,7 @@ import struct
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save, environment
+from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
 def check_scalar(home, saves, service, request, run):
@@ -34,12 +34,17 @@ def check_scalar(home, saves, service, request, run):
                     value=value if isinstance(value, dict) else save_values.typed(value))
 
     apply = edit("apply", "apply", draftEntryIds=["p:stale:0/1/1/1", "resource:GiftPoints"])
-    rejected = ("0/1/1/2", "0/1/1/7", "0/1/1/9", "0/1/1/13", "0/1/1/03", "0/3/1/1",
-                "0/1/1", "0/1/1/30", "0/1/2/1")
+    rejected = ("0/1/1/03", "0/1/1/30", "0/1/2/1")
+    probes = [
+        *(stage(f"physical{i}", 9, path) for i, path in enumerate((
+            "0/1/1/2", "0/1/1/7", "0/1/1/9", "0/1/1/13", "0/3/1/1"))),
+        edit("clearKey", "cancel"), stage("boolean-change", True), stage("unset", 19, operation="unset"), edit("clear", "cancel"),
+        stage("replaceTable", 9, "0/1/1"), edit("reset", "cancel"),
+    ]
     batch = [
         request("open", "save_editor_open", source=source, target=target),
         request("other", "save_editor_open", source=source),
-        edit("page", "query", domain="advanced", parentId="p:$open:0/1/1", language="zh-CN", limit=6),
+        *probes, edit("page", "query", domain="advanced", parentId="p:$open:0/1/1", language="zh-CN", limit=6),
         edit("detail", "detail", entryId="p:$open:" + second),
         stage("cross", 9, doc="other"), stage("same", 51.25), stage("signed", -0.0),
         stage("decimal", 42),
@@ -52,11 +57,9 @@ def check_scalar(home, saves, service, request, run):
         edit("cancel", "cancel"),
         stage("change", 77.125), stage("repeat", 77.125),
         *[stage(f"reject{i}", 9, path) for i, path in enumerate(rejected)],
-        stage("wrong-type", {"luaType": "boolean", "value": True}),
         stage("boolean", {"luaType": "number", "value": True}),
         stage("inexact", {"luaType": "number", "value": 9007199254740993}),
         stage("wide-negative", {"luaType": "number", "value": -(2**64 + 1)}),
-        stage("unset", 19, operation="unset"),
         edit("review", "review", language="zh-CN"),
         edit("baseline", "detail", entryId="p:$open:" + second),
         apply, apply, edit("retry", "apply", generation="apply"),
@@ -67,7 +70,7 @@ def check_scalar(home, saves, service, request, run):
     first_apply, retry_apply = [reply for reply in replies if reply["id"] == "apply"]
     assert first_apply == retry_apply
     by_id = {r["id"]: r for r in replies}
-    for name in ("cross", "boolean", "inexact", "wide-negative", "wrong-type", "unset", "retry", "stale", "stale-id",
+    for name in ("cross", "boolean", "inexact", "wide-negative", "retry", "stale", "stale-id",
                  *(f"reject{i}" for i in range(len(rejected)))):
         assert not by_id[name]["ok"], by_id[name]
     assert by_id["stale"]["error"]["code"] == "stale_baseline"
@@ -78,20 +81,13 @@ def check_scalar(home, saves, service, request, run):
     opened = results["open"]
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
     gen = ws.baseline_generation
+    compare_stored_rows(ws, by_id["open"], probes, by_id)
     owner = "p:" + gen + ":0/1/1"
     identifier = owner + "/3"
 
     def compare(label, expected):
-        # Python also supports deletion and key edits. This slice only offers set on existing values.
         expected = json.loads(json.dumps(expected).replace(gen, opened["baselineGeneration"])
                               .replace(ws.identifier, opened["workspaceId"]))
-        for row in expected.get("actions", []) + expected.get("rows", []):
-            if row["valueType"] == "number":
-                row["operations"] = ["set"]
-            else:
-                row.update(editable=False, operations=[])
-        if "row" in expected:
-            expected["row"]["operations"] = ["set"]
         assert results[label] == expected, (label, results[label], expected)
 
     compare("page", ws.query(domain="advanced", parentId=owner, language="zh-CN", limit=6))

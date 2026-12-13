@@ -6,7 +6,7 @@ extension WorkerSave where Codec == HadesSaveResources {
         if command == "save_editor_detail", let id = params["entryId"] as? String,
            id.hasPrefix("p:") || id.hasPrefix("h:") {
             return try dispatch(command, params: params) { codec, document, generation, _ in
-                let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
+                let browser = HadesLuaBrowser(codec: codec, document: document, generation: generation,
                                               language: params["language"] as? String ?? "en")
                 return ["row": try browser.detail(id)]
             }
@@ -14,13 +14,13 @@ extension WorkerSave where Codec == HadesSaveResources {
         if command == "save_editor_query", let domain = (params["domain"] ?? "resources") as? String,
            HadesSaveResources.ordinaryDomains.contains(domain) {
             return try dispatch(command, params: params) { codec, document, generation, _ in
-                try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
+                try HadesLuaBrowser(codec: codec, document: document, generation: generation,
                                     language: params["language"] as? String ?? "en").ownerPage(params, domain: domain)
             }
         }
         if command == "save_editor_query", params["domain"] as? String == "advanced" {
             return try dispatch(command, params: params) { codec, document, generation, _ in
-                try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
+                try HadesLuaBrowser(codec: codec, document: document, generation: generation,
                                     language: params["language"] as? String ?? "en").advancedPage(params)
             }
         }
@@ -45,128 +45,13 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         if command == "save_editor_apply" {
-            // Unsubmitted text stays in the Host. Retain only still-editable,
-            // unstaged semantic entries, including the final weapon group.
-            guard let drafts = (input.removeValue(forKey: "draftEntryIds") ?? []) as? [String] else {
+            // Physical identities expire at Apply, even for rows now at the same index.
+            guard let drafts = (input["draftEntryIds"] ?? []) as? [String] else {
                 throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation")
             }
-            var continuous = [String]()
-            if !drafts.isEmpty {
-                let fields = input.filter { $0.key == "workspaceId" }
-                let rows = try dispatch("save_editor_query", params: fields) { codec, document, generation, _ in
-                    let ids = drafts.filter { !$0.hasPrefix("p:") }
-                    return ["rows": try codec.stagedRows(document, entryIDs: ids, generation: generation, language: "en")]
-                }["rows"] as! [SaveObject]
-                let actions = try dispatch("save_editor_review", params: fields)["actions"] as! [SaveObject]
-                let available = Set(rows.compactMap { $0["id"] as? String })
-                    .subtracting(actions.compactMap { $0["id"] as? String })
-                continuous = drafts.filter(available.contains)
-            }
-            var result = try dispatch(command, params: input)
-            result["continuousDraftEntryIds"] = continuous
-            return result
+            input["draftEntryIds"] = drafts.filter { !$0.hasPrefix("p:") }
         }
-        let reply: SaveObject
-        do {
-            var verb = command
-            if command == "save_editor_stage", input["operation"] as? String == "set",
-               let id = input["entryId"] as? String, HadesLuaBrowser.headerIDs.contains(id) {
-                // Withdraw before projecting other edits. "0001" and signed zero
-                // are distinct from their normalized header representation.
-                let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
-                    let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: "en")
-                    guard input["baselineGeneration"] as? String == generation else { return [:] }
-                    if id == HadesLuaBrowser.summaryID {
-                        let (array, labels) = try HadesLuaBrowser.summaryLabels(input["value"])
-                        return ["unchanged": array == labels.count && labels == document.file.header.notable]
-                    }
-                    return ["unchanged": try browser.headerValue(id).sameScalar(as: .typedScalar(input["value"]))]
-                }
-                if saveBool(baseline["unchanged"]) == true { verb = "save_editor_unstage" }
-            }
-            let candidate = try dispatch(verb, params: input)
-            // Stage checks conflicts and unlocks first. A plain default then
-            // withdraws this intent; raw IEEE input may materialize missing
-            // links despite the identical displayed number.
-            if command == "save_editor_stage", let id = input["entryId"] as? String, HadesSaveAspects.owns(id),
-               let actions = candidate["actions"] as? [SaveObject], actions.contains(where: { $0["id"] as? String == id }),
-               let value = input["value"] as? NSDictionary, value["encoding"] == nil,
-               try matchesAspectBaseline(id, value: value, params: input) {
-                reply = try dispatch("save_editor_unstage", params: input)
-            } else { reply = candidate }
-        } catch let error as WorkerFailure where command == "save_editor_stage" &&
-                error.presentation == "hades.saveEditor.error.overlappingActions" {
-            // Changing one entry back to its baseline withdraws only its own
-            // intent, even when a second entry has already moved that value.
-            guard let id = input["entryId"] as? String else { throw error }
-            let baseline = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
-                if HadesSaveAspects.owns(id) {
-                    return ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
-                }
-                if id.hasPrefix("mirror:") {
-                    return ["unchanged": try HadesSaveMirror.unchanged(id, value: input["value"], baseline: document.file)]
-                }
-                if id.hasPrefix("p:") {
-                    let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: "en")
-                    return ["unchanged": try browser.resolve(id).item.sameScalar(as: .typedScalar(input["value"]))]
-                }
-                guard id.hasPrefix("resource:"),
-                      case .number(let bits) = try HadesLuaValue.typedScalar(input["value"]) else { throw error }
-                let rows = try codec.stagedRows(document, entryIDs: [id], generation: generation, language: "en")
-                let original = rows.first { $0["id"] as? String == id }!["value"]
-                return ["unchanged": try HadesLuaValue.typedNumber(original).bitPattern == bits]
-            }
-            guard saveBool(baseline["unchanged"]) == true else { throw error }
-            reply = try dispatch("save_editor_unstage", params: input)
-        }
-        let language = params["language"] as? String ?? "en"
-        var output = HadesSaveResources.hostReply(reply, language: language)
-        let review = output["review"] as? SaveObject ?? output
-        guard let actions = review["actions"] as? [SaveObject] else { return output }
-        let ids = actions.map { $0["id"] as! String }
-        let mirror = ids.contains { $0.hasPrefix("mirror:") }
-        let aspects = ids.contains(where: HadesSaveAspects.owns)
-        let physical = ids.contains { $0.hasPrefix("p:") || $0.hasPrefix("h:") }
-        guard mirror || aspects || physical else { return output }
-        let projected = try dispatch("save_editor_query", params: input) { codec, document, generation, _ in
-            var paired = mirror ? try HadesSaveMirror.project(review, baseline: document.file, language: language) : review
-            if physical {
-                let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: language)
-                var actions = paired["actions"] as! [SaveObject]
-                for (index, action) in actions.enumerated() {
-                    guard let id = action["id"] as? String, id.hasPrefix("p:") || id.hasPrefix("h:") else { continue }
-                    let fields = try browser.detail(id, full: false)
-                    for key in ["owner", "group", "operations", "hasChildren", "warning"] { actions[index][key] = fields[key] }
-                    if id == HadesLuaBrowser.summaryID { continue }  // Core already displays the stored label count.
-                    let value = try HadesLuaValue.typedScalar(action["typedValue"])
-                    if id.hasPrefix("h:") {
-                        actions[index]["after"] = value.display
-                    } else if let (field, number) = try browser.projectedHeader(
-                        id, keys: browser.resolve(id).keys, replacement: value
-                    ), !ids.contains(field) {
-                        let row = try browser.detail(field, full: false)
-                        guard let before = row["displayValue"] as? String, before != String(number) else { continue }
-                        actions[index]["effects"] = [["id": field, "name": row["name"]!,
-                                                      "before": before, "after": String(number)]]
-                        paired["effectCount"] = (paired["effectCount"] as! Int) + 1
-                    }
-                }
-                paired["actions"] = actions
-            }
-            if !aspects { return paired }
-            return try HadesSaveAspects(file: document.file, catalog: codec.catalog).project(paired, language: language)
-        }
-        if output["review"] == nil { return projected }
-        output["review"] = projected
-        return output
-    }
-
-    private func matchesAspectBaseline(_ id: String, value: NSDictionary, params: SaveObject) throws -> Bool {
-        let row = try dispatch("save_editor_detail", params: params) { codec, document, generation, _ in
-            // This exact ID was admitted against this baseline by Stage.
-            try codec.stagedRows(document, entryIDs: [id], generation: generation, language: "en").first!
-        }
-        return value.isEqual(row["value"])
+        return try HadesSaveResources.hostReply(dispatch(command, params: input))
     }
 
     /// Only sources come from a backup. Targets always name live physical service.

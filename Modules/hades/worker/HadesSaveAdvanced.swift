@@ -8,41 +8,6 @@ extension HadesLuaBrowser {
         "h:map_name", "h:next_map_name",
     ]
 
-    // The SGB1 summary is a string vector. Its Lua table shape is part of the
-    // pending edit; only the ordered byte strings are stored in the header.
-    static func summaryLabels(_ wire: Any?) throws -> (arrayCount: Int, labels: [Data]) {
-        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
-                                  "Expected an ordered table with matching array and hash counts.")
-        let invalidList = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
-                                      "Summary labels must be consecutive one-based strings.")
-        guard let table = wire as? SaveObject, table["luaType"] as? String == "table" else { throw invalidList }
-        guard let rows = table["entries"] as? [SaveObject] else { throw invalid }
-        let pairs = table["encoding"] as? String == "pairs"
-        guard pairs ? rows.count.isMultiple(of: 2) : table["encoding"] == nil || table["encoding"] is NSNull else {
-            throw invalid
-        }
-        let count = pairs ? rows.count / 2 : rows.count
-        guard let array = BackendFiles.integer(table["arraySize"] ?? 0), (0...count).contains(array),
-              BackendFiles.integer(table["hashSize"] ?? (count - array)) == count - array else { throw invalid }
-        var labels = [Data]()
-        for index in 0..<count {
-            let key, value: Any
-            if pairs {
-                key = rows[2 * index]
-                value = rows[2 * index + 1]
-            } else {
-                let pair = rows[index]
-                guard pair.count == 2, let k = pair["key"], let v = pair["value"] else { throw invalid }
-                key = k
-                value = v
-            }
-            guard case .number(let bits) = try HadesLuaValue.typedScalar(key), Double(bitPattern: bits) == Double(index + 1),
-                  case .string(let bytes) = try HadesLuaValue.typedScalar(value) else { throw invalidList }
-            labels.append(bytes)
-        }
-        return (array, labels)
-    }
-
     func headerValue(_ id: String) throws -> HadesLuaValue {
         let header = document.header
         let value: HadesLuaValue
@@ -96,8 +61,24 @@ extension HadesLuaBrowser {
         }
     }
 
-    /// Interpret labels, not capabilities: a table key or an extra Lua root
-    /// may have the same name as an editable global without being one.
+    /// Both ordinary and advanced entries name the same physical occurrence.
+    func writable(_ input: SaveObject, keys: [HadesLuaValue]) -> SaveObject {
+        var row = input
+        let field = keys.last?.display ?? ""
+        let cache = field.contains("Cache") || keys.count == 2 && (
+            keys[0].display == "GameState" && Self.statisticsRoots.contains(field)
+            || keys[0].display == "CurrentRun" && field == "GameplayTime")
+        row["warning"] = !cache ? Self.physicalWarning(language) : language == "zh-CN"
+            ? "直接修改保存的数值；游戏之后重新计算缓存时可能覆盖此值。"
+            : "Edits the stored value directly. A later native cache recalculation may replace it."
+        row["editable"] = true
+        var operations = ["set"]
+        if row["id"] as? String != prefix + "0" { operations.append("unset") }
+        if row["hasChildren"] as? Bool == true { operations.append("append") }
+        row["operations"] = operations
+        return row
+    }
+
     func rawRow(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], tokens: [Int], full: Bool,
                 catalog: HadesSaveCatalog) throws -> (row: SaveObject, known: Bool) {
         let zh = language == "zh-CN"
@@ -107,10 +88,10 @@ extension HadesLuaBrowser {
                 "id": path[0], "baselineGeneration": generation, "name": zh ? "保存的全局状态" : "Saved globals",
                 "englishName": "Saved globals", "group": zh ? "全局状态" : "Global state", "groupId": owner,
                 "owner": "", "ownerId": owner, "valueType": item.kind, "displayValue": item.display,
-                "hasChildren": item.kind == "table", "editable": false, "operations": [String](),
+                "hasChildren": item.kind == "table",
             ]
             if full || item.kind != "table" { root["typedValue"] = item.typed }
-            return (root, false)
+            return (writable(root, keys: keys), false)
         }
         let key = tokens.last!.isMultiple(of: 2)
         let sceneKey = key && keys.count == 2 && keys[0].display == "TextLinesRecord"
@@ -118,13 +99,7 @@ extension HadesLuaBrowser {
         var row = purpose ?? storedRow(item, path: path, keys: keys, full: full, catalog: catalog,
                                        entity: Self.rawEntity(keys))
         if key { row["name"] = (row["name"] as! String) + (zh ? " · 键" : " · key") }
-        let hero = keys.count == 3 && Self.heroField(keys.map(\.display), tokens: tokens)
-        if !hero || (!key && item.kind != "number") { row.removeValue(forKey: "warning") }
-        if key || !hero || item.kind != "number" {
-            row["editable"] = false
-            row["operations"] = [String]()
-        }
-        return (row, purpose != nil)
+        return (writable(row, keys: keys), purpose != nil)
     }
 
     func advancedPage(_ params: SaveObject) throws -> SaveObject {
@@ -214,14 +189,21 @@ extension HadesLuaBrowser {
     }
 }
 
-extension HadesSaveResources.Document {
-    mutating func setHeader(_ id: String, value: HadesLuaValue, projected: Bool) throws {
+extension HadesSaveDocument {
+    mutating func setHeader(_ id: String, value: HadesLuaValue) throws {
         let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidMutation",
                                   "Expected a value of the SGB1 field's encoded type and range.")
         switch (id, value) {
-        case ("h:location", .string(let bytes)): file.header.location = bytes
-        case ("h:map_name", .string(let bytes)): file.header.map = bytes
-        case ("h:next_map_name", .string(let bytes)): file.header.nextMap = bytes
+        case (HadesLuaBrowser.summaryID, .table(_, let entries)):
+            // Shape is part of the pending intent; SGB1 stores only the ordered bytes.
+            header.notable = try entries.enumerated().map { index, pair in
+                guard case .number(let bits) = pair.key, Double(bitPattern: bits) == Double(index + 1),
+                      case .string(let bytes) = pair.value else { throw invalid }
+                return bytes
+            }
+        case ("h:location", .string(let bytes)): header.location = bytes
+        case ("h:map_name", .string(let bytes)): header.map = bytes
+        case ("h:next_map_name", .string(let bytes)): header.nextMap = bytes
         case ("h:timestamp", .string(let bytes)):
             // The wire is decimal text: never round a UInt64 timestamp through Double.
             guard let text = String(validating: bytes, as: UTF8.self) else { throw invalid }
@@ -231,18 +213,17 @@ extension HadesSaveResources.Document {
                 return 48 + UInt8(digit)
             }
             guard let timestamp = UInt64(String(decoding: digits, as: UTF8.self)) else { throw invalid }
-            file.header.timestamp = timestamp
+            header.timestamp = timestamp
         case (_, .number(let bits)):
             guard let number = UInt32(exactly: Double(bitPattern: bits)) else { throw invalid }
             if (id == "h:easy_mode" || id == "h:hard_mode") && number > UInt8.max { throw invalid }
             // Caches project integers; signed zero remains distinct only in the typed intent.
-            guard try claim(.header(id), physical: projected, value: .number(bits: Double(number).bitPattern)) else { return }
             switch id {
-            case "h:completed_runs": file.header.completedRuns = number
-            case "h:accumulated_meta_points": file.header.accumulatedMetaPoints = number
-            case "h:active_shrine_points": file.header.activeShrinePoints = number
-            case "h:easy_mode": file.header.easyMode = UInt8(number)
-            case "h:hard_mode": file.header.hardMode = UInt8(number)
+            case "h:completed_runs": header.completedRuns = number
+            case "h:accumulated_meta_points": header.accumulatedMetaPoints = number
+            case "h:active_shrine_points": header.activeShrinePoints = number
+            case "h:easy_mode": header.easyMode = UInt8(number)
+            case "h:hard_mode": header.hardMode = UInt8(number)
             default: throw invalid
             }
         default: throw invalid

@@ -293,7 +293,7 @@ extension HadesLuaBrowser {
                 // addressable. A direct visit to the table shows every occurrence.
                 if keys.count == 3, keys[1].display == "Resources",
                    groups["resource:" + keys[2].display] != nil { return }
-                try append(row, keys: keys)
+                try append(writable(row, keys: keys), keys: keys)
             }
             guard depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
             for (i, entry) in entries.enumerated() {

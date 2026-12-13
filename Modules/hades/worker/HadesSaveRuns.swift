@@ -123,48 +123,6 @@ extension HadesLuaBrowser {
             row["name"] = language == "zh-CN" ? labels.zh : labels.en
             row["englishName"] = labels.en
         }
-        if (stat && depth == 2) || names.last!.contains("Cache") {
-            row["warning"] = language == "zh-CN" ? "直接修改保存的数值；游戏之后重新计算缓存时可能覆盖此值。"
-                : "Edits the stored value directly. A later native cache recalculation may replace it."
-        }
-        if current && depth == 3 && names[1] == "Hero" && ["Health", "MaxHealth"].contains(names[2]) && item.kind != "number" {
-            row["editable"] = false
-            row["operations"] = [String]()
-        }
         return row
-    }
-}
-
-extension HadesLuaBrowser {
-    /// Lua loads repeated keys in order. The SGB1 header follows only the
-    /// effective last occurrence at every level, not every matching name.
-    func projectedHeader(_ id: String, keys: [HadesLuaValue], replacement: HadesLuaValue) -> (String, UInt32)? {
-        guard (2...3).contains(keys.count), keys[0].display == "GameState" else { return nil }
-        func effective() -> Bool {
-            var owner = document.values[0], path = prefix + "0"
-            for key in keys {
-                guard case .string(let bytes) = key, case .table(_, let entries) = owner,
-                      let i = entries.lastIndex(where: { HadesCatalogKey.text(bytes).matches($0.key) }) else { return false }
-                path += "/\(2 * i + 1)"
-                owner = entries[i].value
-            }
-            return path == id
-        }
-        switch replacement {
-        case .boolean(let enabled):
-            guard keys.count == 3, keys[1].display == "Flags", keys[2].display == "HardMode", effective() else { return nil }
-            return ("h:hard_mode", enabled ? 1 : 0)
-        case .number(let bits):
-            guard keys.count == 2, let number = UInt32(exactly: Double(bitPattern: bits)), number <= Int32.max else { return nil }
-            let field: String
-            switch keys[1].display {
-            case "CompletedRunsCache": field = "h:completed_runs"
-            case "AccumulatedMetaPointsCache": field = "h:accumulated_meta_points"
-            case "SpentShrinePointsCache": field = "h:active_shrine_points"
-            default: return nil
-            }
-            return effective() ? (field, number) : nil
-        default: return nil
-        }
     }
 }

@@ -30,13 +30,7 @@ def check_mirror(home, saves, service, request, run):
         return edit(label, "stage", entryId=key, operation="set", value=save_values.typed(value))
 
     def projected(ws, **params):
-        rows = ws.query(domain="progression", limit=200, **params)["rows"]
-        for row in rows:
-            if row["hasChildren"]:
-                row.update(editable=False, operations=[])
-            else:
-                row["operations"] = ["set"]
-        return rows
+        return ws.query(domain="progression", limit=200, **params)["rows"]
 
     first, second = (data["names"][key] for key in pairs[0])
     searches = [("en", first["zh-CN"]), ("zh-CN", second["en"].upper()),
@@ -182,12 +176,13 @@ def check_mirror(home, saves, service, request, run):
         stage("enable", ids[0], True), stage("alias", b, True), edit("review", "review", language="zh-CN"),
     ]
     conflicts = [stage("left", a, False), stage("right", b, 0), stage("halfOff", ids[0], False)]
-    invalid = [stage("bad" + str(i), prefix + path, 9) for i, path in enumerate([
+    raw_edits = [stage("raw" + str(i), prefix + path, 9) for i, path in enumerate([
         "7/27", "7/29", "7/31", "7/33", "7/35", "13/111", "13/113", "13/115",
         "3/" + str(2*metadata.index("BaseMetaUpgrade") + 1)])]
+    edits = [*raw_edits, edit("clearRaw", "cancel"), *edits]
     apply = edit("apply", "apply")
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target),
-                           *edits, *conflicts, *invalid, edit("retained", "review", language="zh-CN"),
+                           *edits, *conflicts, edit("retained", "review", language="zh-CN"),
                            apply, apply, stage("stale", a, False))
     actual = {r["id"]: r for r in replies}
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
@@ -202,7 +197,6 @@ def check_mirror(home, saves, service, request, run):
             pass
         else:
             raise AssertionError(bad["id"])
-    assert not [r["id"] for r in invalid if actual[r["id"]]["ok"]]
     assert actual["retained"]["result"] == actual["review"]["result"]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]

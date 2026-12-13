@@ -6,7 +6,7 @@ from pathlib import Path
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save, environment
+from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
 def check_relationships(home, saves, service, request, run):
@@ -53,6 +53,10 @@ def check_relationships(home, saves, service, request, run):
         stage("same", progress, 5), stage("change", progress, 8), stage("revert", progress, 5),
         stage("replace", granted + "/1", "e\u0301"), stage("companion", unlocked, True),
         edit("undo", "unstage", entryId=unlocked), edit("cancel", "cancel"),
+        stage("unknown", gift + "/1/7", 8), stage("missing-name", gift + "/5/1", 8),
+        stage("foreign", "p:$open:0/1/5/3", 8), stage("key", gift + "/1/4", 8),
+        *(stage("raw" + key, granted + "/" + key, 8) for key in ("3", "5", "7")),
+        edit("resetRaw", "cancel"),
         stage("progress", progress, 11), stage("count", interactions, 31),
         stage("unlock", unlocked, True), stage("string", granted + "/1", "e\u0301"),
         *(stage("valid64-" + value, granted + "/9", {"luaType": "string", "encoding": "base64", "value": value})
@@ -66,12 +70,10 @@ def check_relationships(home, saves, service, request, run):
     blocked = [
         *(stage("bad64-" + value, granted + "/9", {"luaType": "string", "encoding": "base64", "value": value})
           for value in invalid64),
-        stage("table-set", granted, 8), stage("key", gift + "/1/4", 8), stage("unknown", gift + "/1/7", 8),
-        stage("missing-name", gift + "/5/1", 8), stage("foreign", "p:$open:0/1/5/3", 8),
+        stage("table-set", granted, 8), stage("bad-index", granted + "/01", 8),
         stage("invalid", granted + "/1", {"luaType": "string", "encoding": "base64", "value": "?"}),
         stage("bad-bool", unlocked, {"luaType": "boolean", "value": 1}),
         query("not-a-table", parentId=progress), query("bad-owner", parentId=gift + "/7"),
-        *(stage("bad" + key, granted + "/" + key, 8) for key in ("01", "3", "5", "7")),
     ]
     apply = edit("apply", "apply", draftEntryIds=[granted + "/9"])
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target),
@@ -91,28 +93,7 @@ def check_relationships(home, saves, service, request, run):
     for value in invalid64:
         assert actual["bad64-" + value]["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
     assert actual["retained"]["result"] == actual["review"]["result"]
-    for item in batch:
-        label = item["id"]
-        params = json.loads(json.dumps(item["params"]).replace("$open", gen))
-        del params["workspaceId"], params["baselineGeneration"]
-        op = item["command"].removeprefix("save_editor_")
-        if op in ("stage", "unstage", "detail"):
-            params["entry_id"] = params.pop("entryId")
-        if op in ("stage", "unstage", "cancel"):
-            params["baseline_generation"] = gen
-        expected = getattr(ws, op)(**params)
-        # Native structural edits aren't exposed: tables browse, existing values support set.
-        for row in expected.get("actions", []) + expected.get("rows", []) + ([expected["row"]] if "row" in expected else []):
-            if row["hasChildren"]:
-                row.update(editable=False, operations=[])
-            else:
-                row["operations"] = ["set"]
-        normalized = json.loads(json.dumps(expected).replace(gen, opened["result"]["baselineGeneration"])
-                                .replace(ws.identifier, opened["result"]["workspaceId"]))
-        assert actual[label]["ok"], (label, actual[label])
-        assert actual[label]["result"] == normalized, (label, actual[label]["result"], normalized)
-
-    assert actual["replace"]["result"]["count"] == 1  # canonically equivalent strings, distinct native bytes
+    compare_stored_rows(ws, opened, batch, actual)
     assert all(not actual[item["id"]]["ok"] for item in blocked), [x["id"] for x in blocked if actual[x["id"]]["ok"]]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]
@@ -146,8 +127,6 @@ def check_relationships(home, saves, service, request, run):
         while True:
             page = ws.query(domain="relationships", language=language, offset=offset, limit=131)
             pages.append((query(f"catalog{len(pages)}", language=language, offset=offset, limit=131), page))
-            for row in page["rows"]:
-                row.update(editable=not row["hasChildren"], operations=[] if row["hasChildren"] else ["set"])
             offset = page["nextOffset"]
             if offset == page["total"]:
                 break
