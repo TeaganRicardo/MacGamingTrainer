@@ -53,6 +53,10 @@ class ReadAdapter(GameAdapter):
     catalog = Hades2Adapter.catalog
     observe_status = Hades2Adapter.observe_status
     _recovery_observation = Hades2Adapter._recovery_observation
+    _sync_recovery = Hades2Adapter._sync_recovery
+    _mark_disconnected = Hades2Adapter._mark_disconnected
+    _invalidate_game_speed_observation = Hades2Adapter._invalidate_game_speed_observation
+    _project_time_warp = Hades2Adapter._project_time_warp
 
     def _locate_target(self):
         rows = json.loads(self.source.take("observe"))
@@ -81,15 +85,20 @@ class ReadAdapter(GameAdapter):
 
     def execute(self, command, params):
         assert command == "status"
-        reply = self.runtime.observe_status(params)
-        if reply.connection_error:
-            raise reply.connection_error
-        if reply.outcome_unknown:
-            raise AdapterError("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
-                               diagnostic="游戏调用结果不明，未自动重试；请检查游戏并重启。")
-        # Compare the full resident receipt before adding desired settings, Time Warp and lifecycle state.
-        self.state = {}
-        Hades2Adapter._merge_resident_reply(self, reply)
+        try:
+            reply = self.runtime.observe_status(params)
+            # Compare the full resident receipt before desired settings and Time Warp.
+            # A decoded reply still projects observations when its subsequent ACK fails.
+            self.state = {}
+            Hades2Adapter._merge_resident_reply(self, reply)
+            if reply.connection_error:
+                raise reply.connection_error
+            if reply.outcome_unknown:
+                raise AdapterError("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
+                                   diagnostic="游戏调用结果不明，未自动重试；请检查游戏并重启。")
+        except AdapterError as error:
+            Hades2Adapter._project_runtime_error(self, error, project_desired=False)
+            raise
         return self.state
 
     def dispatch(self, command, params, request_id):

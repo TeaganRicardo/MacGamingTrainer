@@ -188,13 +188,21 @@ def check_observations(root):
         requests.append({"command": "observe_status", "id": str(len(requests))})
         frames.append(["observe", json.dumps(targets)])
 
-    def status(health):
+    def status(health, fault=None):
         revision = 1 if health == 37 else 2
         requests.append({"command": "status", "id": str(len(requests))})
         row = dict(scene="run", status="ready", health=health, requestId="old", duplicate=False, applied=True,
+                   activeFeatures={"invincibility": True}, capabilities={"setFeature": True},
+                   runtimeDiagnostics={"gameSpeedAppliedValue": 2},
                    actionOutcome="completed", lootObjectId=4, lastAction={"command": "example"},
                    __trainerObservation=dict(generation="A", revision=revision, retained=[]))
-        frames.extend([[f"status:{revision - 1}", json.dumps(row)], ["ack", ""]])
+        if fault == "unknown":
+            row["runtimeOutcomeUnknown"] = True
+        if fault == "stale":
+            row["__trainerObservation"]["revision"] = 1
+        frames.append([f"status:{revision - 1}", json.dumps(row)])
+        if fault not in ("unknown", "stale"):
+            frames.append(["ack", "fixture release failed" if fault == "release" else ""])
 
     observe(owner)  # No earlier resident state, even with the same recovery lifetime.
     status(37)
@@ -208,21 +216,31 @@ def check_observations(root):
     status(42)
     requests.append(requests[1])  # Serve the old receipt without replacing the current observation.
     observe(owner)
-    transcript = dict(pid=4242, identity="birth-A", refused=True, resultLimit=8192, seconds=2, frames=frames)
-    (root / "transcript.json").write_text(json.dumps(transcript))
-    (root / "requests.json").write_text(json.dumps(requests))
     n = 0
-    for raw in (json.dumps(pending), json.dumps(dict(pending, requests=pending["requests"][1:])), "bad", None):
+
+    def compare(raw):
+        nonlocal n
+        transcript = dict(pid=4242, identity="birth-A", refused=True, resultLimit=8192, seconds=2, frames=frames)
+        (root / "transcript.json").write_text(json.dumps(transcript))
+        (root / "requests.json").write_text(json.dumps(requests))
         if raw is None:
-            journal.unlink()
+            journal.unlink(missing_ok=True)
         else:
             journal.write_text(raw)
         expected, actual = run(root, "python"), run(root, "swift")
         for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
             assert left == right, (index, left, right)
         assert (journal.read_text() if journal.exists() else None) == raw
+        n += len(actual)
+        return actual
+
+    for raw in (json.dumps(pending), json.dumps(dict(pending, requests=pending["requests"][1:])), "bad", None):
+        actual = compare(raw)
         assert actual[1] == actual[10]
-        assert "health" not in actual[0]["result"] and actual[11]["result"]["health"] == 42
+        first = actual[0]["result"]
+        assert not first["connected"] and not first["capabilities"]["setFeature"]
+        assert first["status"] == ("restart_required" if raw else "disconnected")
+        assert "health" not in first and actual[11]["result"]["health"] == 42
         seen = actual[2]["result"]
         assert seen["health"] == 37 and seen["runtimeImageRequired"] and "receipt" not in (seen["recovery"] or {})
         assert not {"lastAction", "duplicate", "applied", "requestId", "actionOutcome", "lootObjectId"} & seen.keys()
@@ -232,7 +250,27 @@ def check_observations(root):
         if raw and raw != "bad":
             assert actual[3]["result"]["status"] == "restart_required"
             assert actual[4]["result"]["recovery"] is None
-        n += len(actual)
+
+    for fault in ("release", "unknown", "stale"):
+        frames, requests = [], []
+        status(37)
+        status(42, fault)
+        observe(owner)
+        observe({4242: "birth-B"})
+        observe({4242: None})
+        observe({})
+        requests.append(requests[0])  # Replaying a successful reply must not revive the earlier owner state.
+        observe(owner)
+        for raw in (None, json.dumps(pending)):
+            actual = compare(raw)
+            assert actual[1]["error"]["code"] == ("restart_required" if fault == "release" else "outcome_unknown")
+            seen = actual[2]["result"]
+            assert seen["status"] == "restart_required" and seen["health"] == (37 if fault == "stale" else 42)
+            assert seen["connected"] == seen["capabilities"]["setFeature"] == (fault != "release")
+            assert seen["activeFeatures"]["invincibility"] == (fault != "release")
+            assert actual[2]["result"] == actual[7]["result"] and actual[0] == actual[6]
+            assert actual[3]["result"]["status"] == "disconnected"
+            assert all("health" not in row["result"] for row in actual[3:6])
     print(f"Hades II host-only observation: {n} replies match Python; recovery files unchanged")
 
 

@@ -5,7 +5,36 @@ import Foundation
 struct Hades2Presence {
     struct Snapshot {
         let owner: ProcessLifetime
-        let state: [String: Any]
+        let state: [String: Any]?
+        let connectionLost: Bool
+        let tainted: Bool
+
+        // A failed ACK retires the connection, not the decoded counters. An
+        // unknown action alone requires restart without asserting a disconnect.
+        func projected() -> [String: Any]? {
+            guard var state else { return nil }
+            for field in Hades2Worker.actionFields { state[field] = nil }
+            state["lastAction"] = nil
+            if connectionLost {
+                state["connected"] = false
+                state["scene"] = "unknown"
+                state["capabilities"] = Hades2Preferences.disconnectedCapabilities
+                state["activeFeatures"] = Hades2Preferences.inactiveFeatures
+                for key in ["catalogGeneration", "gardenScopeToken", "facilityReason"] { state[key] = NSNull() }
+                for key in ["gatheringTargets", "dormantFeatures", "featureErrors", "featureErrorPresentations"] {
+                    state[key] = [String: Any]()
+                }
+                var support = state["featureSupport"] as? [String: Any] ?? [:]
+                support["gameSpeed"] = true
+                state["featureSupport"] = support
+                if var diagnostics = state["runtimeDiagnostics"] as? [String: Any] {
+                    diagnostics["gameSpeedMethod"] = "processTimeWarp"
+                    diagnostics["gameSpeedAppliedValue"] = NSNull()
+                    state["runtimeDiagnostics"] = diagnostics
+                }
+            }
+            return state
+        }
     }
 
     private let probe: BackendTargetProbe
@@ -42,18 +71,13 @@ struct Hades2Presence {
     func observe(_ latest: Snapshot?) throws -> WorkerReply {
         let owner = try observedLifetime()
         let pid = owner?.pid
-        var state: [String: Any]
-        if let latest, owner?.same(latest.owner) == true {
-            state = latest.state
-            for field in Hades2Worker.actionFields { state[field] = nil }
-            state["lastAction"] = nil
-        } else {
-            state = [
-                "pid": pid as Any, "connected": false, "scene": "unknown",
-                "status": pid == nil ? "not_running" : "disconnected",
-                "capabilities": Hades2Preferences.disconnectedCapabilities, "hasCurrentRuntimeObservations": false,
-            ]
-        }
+        let current = latest.flatMap { owner?.same($0.owner) == true ? $0 : nil }
+        var state: [String: Any] = current?.projected() ?? [
+            "pid": pid as Any, "connected": false, "scene": "unknown",
+            "status": pid == nil ? "not_running" : "disconnected",
+            "capabilities": Hades2Preferences.disconnectedCapabilities, "hasCurrentRuntimeObservations": false,
+        ]
+        if let current, current.connectionLost || current.tainted { state["status"] = "restart_required" }
         if var pending = recovery(observing: owner), pending["pid"] == nil || pending["pid"] as? Int32 == pid {
             pending.removeValue(forKey: "receipt")
             state["recovery"] = pending
