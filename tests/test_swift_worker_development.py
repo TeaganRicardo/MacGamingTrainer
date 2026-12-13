@@ -14,6 +14,7 @@ from time import perf_counter
 from portable_worker_fixture import worker_exchange
 from reference_module_project import MODULE_ID, create_project, tool
 from test_headless_backend import journeys as headless_journeys
+from reference_save_conformance import check_migrations
 
 MGT_PLATFORM = "both"
 BUILDER = "build_swift_worker.py"
@@ -102,6 +103,7 @@ def run(project, repeats):
     assert expected[-1]["result"]["gold"] == 17
     # Exercise the CLI with the existing clean Reference artifact, before any edits.
     headless_journeys(project.parent, "--implementation", "swift", "--worker", str(output))
+    check_migrations(project, output)
     start = perf_counter()
     tool(project, BUILDER, MODULE_ID, "--output", project / "optimized")
     print(f"clean optimized build: {perf_counter() - start:.3f}s")

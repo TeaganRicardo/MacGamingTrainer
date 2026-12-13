@@ -9,6 +9,8 @@ from pathlib import Path
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
+from core import lz4_block
+from save_conformance import check_bytes
 from core.save_resolution import ResolvedSaveFile, SaveProviderContext
 from games.hades.save_provider import HadesSaveProvider, editor_files
 from games.hades.save_document import HadesSaveDocument, SaveFormatError, encode_lua, MAX_LUA_BYTES
@@ -67,9 +69,10 @@ markers += [b"", b"SGB1\x09\0\0\0Profile", b"bad!", None]
 
 physical = Entries([
     ("duplicate", 1), ("duplicate", 2), (True, b"\xff\x00"), (1, "numeric"),
-    (Entries([("opaque", b"\xfe")]), RawNumber("010000000000f07f")),
+    (1.0, "alias"), (Entries([("opaque", b"\xfe")]), RawNumber("010000000000f07f")),
     ("negative zero", RawNumber("0000000000000080")), ("array", [1, None, 2]),
-])
+], array=1)
+physical_save = build_save(state=physical, extra=(b"\x81\x00", False, None))
 deep = None
 for _ in range(250):
     deep = Entries([("deeper", deep)])
@@ -82,7 +85,7 @@ empty = b"\x01" + lua({})
 length = MAX_LUA_BYTES - 1 - 4 - 15 - 5
 oversized = b"\x1fa\x01\x00" + b"\xff" * (length // 255) + bytes([length % 255]) + b"\x50aaaaa"
 inputs = [
-    ordinary, compressed, container(empty), build_save(state=physical, extra=(b"\x81\x00", False, None)),
+    ordinary, compressed, container(empty), physical_save,
     container(b"\x01" + lua(deep)), container(b"\x01" + lua({"tooDeep": deep})),
     container(b"\x01" + lua(Entries([(None, 1)]))),
     container(b"\x01" + lua(Entries([(RawNumber("010000000000f07f"), 1)]))),
@@ -125,13 +128,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
         try:
             document = HadesSaveDocument.from_bytes(data)
         except SaveFormatError as error:
+            assert data != physical_save, error
             assert status == f"{error.code} {error.presentation}", (path.name, status, error)
             continue
         assert status == "ok", (path.name, status)
         document.header.completed_runs += 1
         assert path.with_suffix(".header").read_bytes() == document.to_bytes()
         document.lua_values.append(b"\xff\x81\x00".decode("utf-8", "surrogateescape"))
-        actual = HadesSaveDocument.from_bytes(path.with_suffix(".edited").read_bytes())
+        edited = path.with_suffix(".edited").read_bytes()
+        if data == physical_save:
+            offset = len(container(b"", compressed=b""))
+            roots = (physical, b"\x81\x00", False, None, b"\xff\x81\x00")
+            expected_lua = bytes([len(roots)]) + b"".join(lua(root) for root in roots)
+            check_bytes("preserved roots and append", lz4_block.decompress(edited[offset:], 4096), expected_lua)
+        actual = HadesSaveDocument.from_bytes(edited)
         assert actual.header == document.header
         assert encode_lua(actual.lua_values) == encode_lua(document.lua_values)
     print(f"Hades Swift SGB1: {len(inputs)} full roundtrip and rejection cases match")
