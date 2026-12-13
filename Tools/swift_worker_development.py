@@ -124,9 +124,12 @@ def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, 
         linked = bool(compiled or not os.access(output, os.X_OK) or sha256_file(output) != previous.get("binary"))
         output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=output.parent) as temporary:
+            link_time = 0.0
             if linked:
                 staged = Path(temporary) / "worker"
+                link_start = perf_counter()
                 subprocess.run(["swiftc", *paths.values(), "-o", staged], check=True)
+                link_time = perf_counter() - link_start
             binary = sha256_file(staged if linked else output)
             # A no-op also certifies the previous executable for these inputs.
             if (
@@ -152,5 +155,5 @@ def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, 
             "worker": str(output.absolute()), "cache": str(cache),
             "action": "cold" if cold else "incremental" if compiled else "relink" if linked else "no-op",
             "compiled": compiled, "linked": linked, "compile_seconds": compile_time,
-            "runnable_seconds": perf_counter() - start,
+            "link_seconds": link_time, "runnable_seconds": perf_counter() - start,
         }))
