@@ -20,6 +20,7 @@ sys.path.insert(0, str(BACKEND))
 from core.module_manifest import ManifestError
 from build_inputs import runtime_source_files
 from build_module_native import process_time_warp_architectures
+from headless_worker import WorkerSession
 from module_inventory import ModuleInventoryError
 from package_app import verify_python_runtime_metadata
 from product_support import load_selection
@@ -349,7 +350,32 @@ def write_archive(app, archive):
     subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(archive)], check=True)
 
 
-def verify_archive(game_id, archive, *, linked_sdk=None):
+def _probe_local_workers(app, selection):
+    """Run only hello, from a trusted local build, never from the source checkout."""
+    resources = app / 'Contents/Resources'
+    server = resources / 'Backend/core/server.py'
+    for architecture in selection.architectures:
+        python = resources / 'Python' / architecture / 'bin/python3'
+        for module in selection.modules:
+            manifest = resources / 'Modules' / module.id / 'module.json'
+            argv = [python, '-I', '-B', '-u', server, '--game', module.id]
+            try:
+                with tempfile.TemporaryDirectory(prefix='mgt-hello-') as home, WorkerSession(
+                    argv, home=Path(home), manifest=manifest,
+                ) as worker:
+                    reply = worker.send({'id': 'hello', 'command': 'hello'})
+                    result = reply.get('result', {})
+                    game = result.get('game')
+                    host = result.get('hostProtocolVersion')
+                    if (not reply['ok'] or type(host) is not int or host != worker.identity['protocolVersion']
+                            or game != module.runtime.public_metadata() or type(game['protocolVersion']) is not int):
+                        raise ValueError('hello did not identify the selected module and protocol')
+            except (OSError, RuntimeError, ValueError) as error:
+                raise ValueError(f'{module.id} ({architecture}): extracted worker failed: {error}') from error
+            print(f'{module.id} ({architecture}): extracted worker hello and shutdown verified')
+
+
+def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
@@ -359,6 +385,8 @@ def verify_archive(game_id, archive, *, linked_sdk=None):
         if signature.returncode:
             raise ValueError(f'Delivered App failed strict signature verification: {archive}\n'
                              f'{signature.stderr.strip()}')
+        if probe_local_workers:
+            _probe_local_workers(app, load_selection(game_id))
 
 
 def main(argv=None):
@@ -368,15 +396,21 @@ def main(argv=None):
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
                              'including its strict code signature, instead of the App itself')
+    parser.add_argument('--probe-local-workers', action='store_true',
+                        help='with --archive, run an offline hello using each extracted worker. '
+                             'Only for your own trusted local builds; never use with downloaded Apps.')
     parser.add_argument('--linked-sdk', help='require this linked macOS SDK and the declared minimum OS in every slice')
     args = parser.parse_args(argv)
+    if args.probe_local_workers and not args.archive:
+        parser.error('--probe-local-workers requires --archive')
     if args.linked_sdk is not None and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}', args.linked_sdk):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
         if args.archive:
             app, _manifest = expected_app_path(args.game_id, args.dist_dir)
             write_archive(app, args.archive)
-            verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk)
+            verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk,
+                           probe_local_workers=args.probe_local_workers)
             verified = args.archive
         else:
             verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk)
