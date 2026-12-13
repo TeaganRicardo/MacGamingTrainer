@@ -23,3 +23,17 @@ Use `$work/Modules/reference_fixture/module.json` and a new private home and ses
 `bash Tools/run_linux_checks.sh --scope core` includes all three; so does the macOS core lane. Both use the standard scoped test discovery. Shared backend sources select all scopes; a module worker edit selects only that module. The clean worker and direct probes rebuild from source rather than restoring executables from the Host test-module cache.
 
 Only the Reference template supplies a stopped synthetic target on Linux. Real process discovery fails closed there. macOS retains the kernel probes, native mailbox, LLDB, signing and App lifecycle tests; offline results do not establish live-game behavior.
+
+## Rebuild one development worker
+
+After creating `$work` above, edit its copy of the adapter and repeat:
+
+```sh
+python3 "$work/Tools/build_swift_worker.py" reference_fixture --development --output "$work/DevWorker"
+```
+
+Pass that stable output path to an offline runner. For an installed source module, use the checkout's builder and its module ID instead. In Git, stage new and removed sources so both builds see the same inputs. Omit `--development` for the usual clean optimized build. Neither mode builds the Host or switches a running session.
+
+The development path keeps Swift's dependency graph and per-file objects under `.build/swift-worker/<id>/` in this checkout. The JSON report names the executed compile jobs, whether the builder linked, and the published path. An unchanged build skips both compilation and linking. A module body edit can rebuild one file; shared interfaces invalidate their callers. Manifest and command changes feed the same generated binding as the optimized build. Source-list, toolchain, SDK, native-header or build-configuration changes start cold. Use `--development --clean` to force this. A failed compile or link leaves the previous executable in place.
+
+Run `python3 tests/test_swift_worker_development.py --benchmark` for 20 warm edits with real Reference readbacks. Timings start at builder entry, include input generation, and end at compile completion or atomic executable publication; they exclude Python startup and worker execution. The clean optimized CLI run is timed separately. Compare on the same machine, not against a CI timeout.
