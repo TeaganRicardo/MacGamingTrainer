@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "Tools"))
 import bundled_lldb_runtime as runtime  # noqa: E402
 
+WORKER_ARCH = runtime.RUNTIME_ID.rsplit("-", 1)[1]
+
 
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -92,7 +94,7 @@ def prepare(root, build, python, native_build, *, worker_source=HERE / "worker.c
         "xcrun",
         "clang++",
         "-arch",
-        "arm64",
+        WORKER_ARCH,
         "-std=c++20",
         "-Wall",
         "-Wextra",
@@ -154,6 +156,24 @@ def prepare(root, build, python, native_build, *, worker_source=HERE / "worker.c
         flush=True,
     )
     return worker
+
+
+def check_deployment(worker, minimum):
+    """Check the moved worker and libraries, not the machine running the probe."""
+    from verify_module_build import macos_build_version, version_components
+
+    payload = worker.parents[1]
+    images = [worker, *sorted((payload / "lib").glob("*.dylib"))]
+    versions = {
+        path.relative_to(payload).as_posix(): macos_build_version(path, WORKER_ARCH)[0]
+        for path in images
+    }
+    incompatible = [name for name, value in versions.items() if version_components(value) > version_components(minimum)]
+    print(json.dumps(dict(
+        architecture=WORKER_ARCH, minimumMacOS=minimum, imageMinimumMacOS=versions, incompatibleImages=incompatible,
+    )), flush=True)
+    if incompatible:
+        raise SystemExit(f"Debugger images require newer than macOS {minimum}: {', '.join(incompatible)}")
 
 
 def beats(path):
@@ -254,20 +274,34 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--native-build", type=Path, help="Second build of the same sources with Python disabled")
     parser.add_argument("--samples", type=int, default=3)
-    parser.add_argument("--survival", action="store_true", help="Check same-target recovery across a worker exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-deployment", action="store_true", help="Check the moved native payload without running it")
+    mode.add_argument("--survival", action="store_true", help="Check same-target recovery across a worker exit")
     args = parser.parse_args()
+    if args.check_deployment and not args.native_build:
+        parser.error("deployment verification needs the Python-disabled build")
     if args.survival and not args.native_build:
         parser.error("the survival journey needs the Python-disabled build")
     if args.samples < 1:
         parser.error("at least one sample is required")
     command("codesign", "--verify", "--deep", "--strict", args.app)
-    python = args.app.resolve() / "Contents/Resources/Python/arm64"
-    server = (
-        Path(output("xcrun", "--find", "lldb")).resolve().parents[3]
-        / "SharedFrameworks/LLDB.framework/Resources/debugserver"
-    )
+    python = args.app.resolve() / "Contents/Resources/Python" / WORKER_ARCH
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch).resolve()
+        if args.check_deployment:
+            from module_support import load_product_declaration
+
+            minimum = load_product_declaration()["minimumMacOS"]
+            worker = prepare(
+                root, args.build.resolve(), python, args.native_build,
+                extra_flags=(f"-mmacosx-version-min={minimum}",),
+            )
+            check_deployment(worker, minimum)
+            return
+        server = (
+            Path(output("xcrun", "--find", "lldb")).resolve().parents[3]
+            / "SharedFrameworks/LLDB.framework/Resources/debugserver"
+        )
         env = dict(
             PATH="/usr/bin:/bin",
             HOME=str(root),
