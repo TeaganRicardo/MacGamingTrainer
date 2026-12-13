@@ -3,7 +3,7 @@ import Foundation
 extension HadesColdConnect {
     /// A pending encounter belongs to the run, but each Apply or Cancel belongs
     /// to the room where the player made that choice. Never retarget stale input.
-    func occurrenceAction(
+    func roomChoice(
         _ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
         deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         dispatch: (String, [String: Any]) throws -> Receipt
@@ -27,7 +27,7 @@ extension HadesColdConnect {
             throw WorkerFailure("runtime_not_ready", "hades.error.staleRoom")
         }
         var values: [String: Any] = ["roomId": room, "target": ["heroId": hero], "requestId": id]
-        let expected: String?
+        let matches: ([String: Any]) -> Bool
         switch action {
         case .applyWorldOccurrence:
             guard let choice = params["targetID"] as? String,
@@ -39,7 +39,11 @@ extension HadesColdConnect {
                 throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
             }
             values["targetID"] = choice
-            expected = choice
+            matches = { result in
+                guard let lease = result["occurrence"] as? [String: Any], lease["target"] as? String == choice,
+                      let token = lease["leaseToken"] as? String else { return false }
+                return token.utf8.elementsEqual("occurrence:\(id)".utf8)
+            }
         case .cancelWorldOccurrence:
             guard let token = params["leaseToken"] as? String, (1...384).contains(token.unicodeScalars.count) else {
                 throw WorkerFailure("stale_target", "hades.error.staleTarget")
@@ -49,8 +53,12 @@ extension HadesColdConnect {
                 throw WorkerFailure("runtime_not_ready", "hades.error.staleTarget")
             }
             values["leaseToken"] = token
-            expected = nil
-        default: throw WorkerFailure.invalid("Expected an occurrence action")
+            matches = { $0["occurrence"] == nil }
+        case .applyWorldExit, .cancelWorldExit:
+            let exit = try HadesExitChoice(action: action, params: params, world: world, requestID: id)
+            values.merge(exit.values) { existing, _ in existing }
+            matches = exit.matches
+        default: throw WorkerFailure.invalid("Expected a room choice")
         }
 
         // Match the Host request in the observed lease, not the independent
@@ -58,10 +66,7 @@ extension HadesColdConnect {
         return try perform(action.rawValue, requestID: id, deadline: deadline, current: current, validate: { row in
             guard row.scene == "run", let result = row.fields["world"] as? [String: Any],
                   let owner = result["roomId"] as? String, owner.utf8.elementsEqual(room.utf8) else { return false }
-            guard let expected else { return result["occurrence"] == nil }
-            guard let lease = result["occurrence"] as? [String: Any], lease["target"] as? String == expected,
-                  let token = lease["leaseToken"] as? String else { return false }
-            return token.utf8.elementsEqual("occurrence:\(id)".utf8)
+            return matches(result)
         }, dispatch: { try dispatch($0, values) })
     }
 }

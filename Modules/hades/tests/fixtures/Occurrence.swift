@@ -9,6 +9,7 @@ final class OccurrenceAdapter: WorkerAdapter {
     let connection: HadesColdConnect
     var step = Row()
     var trace = [Row]()
+    var acknowledgements = 0
 
     init(dataDirectory: URL) throws {
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
@@ -24,14 +25,24 @@ final class OccurrenceAdapter: WorkerAdapter {
             trace.append(["method": command, "values": arguments])
             let mode = step["fault"] as? String
             if mode == "lost" { throw POSIXError(.ETIMEDOUT) }
+            if command == "apply_world_exit" || command == "cancel_world_exit", mode == "refused" || mode == "reroll" {
+                // The nonce matches even when a preview failed after assignment.
+                // A staleDoor diagnostic alone cannot authorize a clean refusal.
+                guard let counts = step["effects"] as? [String], counts.count == 2, counts[0] == counts[1]
+                else { throw WorkerFailure("outcome_unknown", "hades.error.staleDoor") }
+            }
             if mode == "refused" || mode == "staleRefusal" {
                 throw HadesColdConnect.Refusal(id: mode == "refused" ? nonce : "prior", reason: .staleRoom)
+            }
+            if mode == "reroll" || mode == "staleReroll" {
+                throw HadesColdConnect.Refusal(id: mode == "reroll" ? nonce : "prior", reason: .staleDoor)
             }
             var raw = step["raw"] as! Row
             var receipt = raw["__mgtReceipt"] as! [String: String]
             receipt["id"] = nonce
             raw["__mgtReceipt"] = receipt
             return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) { [self] in
+                acknowledgements += 1
                 let row = try journal.read()!.requests[0]
                 precondition(row.outcome == .confirmed && row.receipt?["ackId"] as? String == nonce)
                 if !arguments.isEmpty {
@@ -51,7 +62,7 @@ final class OccurrenceAdapter: WorkerAdapter {
         case "status":
             try connection.status(deadline: until, current: { owner }, read: { try reply($0, [:]) })
         default:
-            return try connection.occurrenceAction(
+            return try connection.roomChoice(
                 SelectedWorkerCommand(rawValue: command)!, params: params, requestID: requestID,
                 deadline: until, current: { owner }, dispatch: reply
             ).sceneReply()
@@ -74,6 +85,7 @@ enum Occurrence {
             for step in rows as! [[String: Any]] {
                 adapter.step = step
                 let request = step["request"] as! [String: Any]
+                let acks = adapter.acknowledgements
                 let bytes = try router.route(request)
                 let decoded = try BackendFiles.json(bytes)
                 // Conflicts are fresh errors, not cached receipts.
@@ -81,7 +93,11 @@ enum Occurrence {
                     let duplicate = try router.route(request)
                     precondition(duplicate == bytes)
                 }
-                if step["fault"] as? String == "refused" {
+                if (decoded["error"] as? [String: Any])?["code"] as? String == "outcome_unknown" {
+                    precondition(adapter.acknowledgements == acks)
+                }
+                if ["refused", "reroll"].contains(step["fault"] as? String ?? ""),
+                   (decoded["error"] as? [String: Any])?["code"] as? String == "runtime_not_ready" {
                     let pending = try adapter.journal.read()
                     precondition(pending == nil && adapter.connection.observed == nil)
                 }

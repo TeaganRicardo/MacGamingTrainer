@@ -1,4 +1,4 @@
-"""Compare room-owned occurrence choices with the shipping, synthetic Lua journey."""
+"""Compare room-owned occurrence and exit choices with the shipping, synthetic Lua journey."""
 
 from copy import deepcopy
 import json
@@ -10,6 +10,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from hades_exit_choices import exit_fixture, exit_journey
 from hades_lua_fixture import HadesAdapter, HadesLLDBWorker, PersistentGameLua, WorkerRuntime
 from core.adapter import AdapterError, GameAdapterContext
 from core.protocol import JsonlRequestRouter
@@ -28,9 +29,31 @@ APPLY, CANCEL = "apply_world_occurrence", "cancel_world_occurrence"
 
 class Capture(PersistentGameLua):
     def execute(self, source, *, mutating=False):
+        self.effects = None
+        exits = getattr(self, "mailbox_mode", None) == "mailbox"
+        if exits:
+            # PersistentGameLua replays *successful* history. Observe the failing
+            # call inside its own pcall, before that temporary state disappears.
+            source = """
+                local before = exitCounts()
+                local ok, result = pcall(function()
+            """ + source + """
+                end)
+                if not ok then error(before .. ">" .. exitCounts() .. ";" .. tostring(result), 0) end
+                return result
+            """
         try:
             raw = super().execute(source, mutating=mutating)
         except AdapterError as error:
+            if exits:
+                counts, _, diagnostic = error.diagnostic.partition(";")
+                before, _, after = counts.partition(">")
+                if not after:
+                    raise
+                self.effects = [before, after]
+                if before != after:
+                    assert "hades.error.staleDoor" in diagnostic
+                    raise
             # The Lua fixture normally maps any assertion to unknown. Use the
             # real module classifier for explicit, non-mutating refusals.
             result = HadesCommandMailbox._classify_error(None, SimpleNamespace(status=0), error.diagnostic, mutating=mutating)
@@ -40,10 +63,14 @@ class Capture(PersistentGameLua):
         return raw
 
 
-def capture(root):
+def capture(root, *, exits=False, post_effect=False):
     game = Capture()
     room = "CurrentRun.CurrentRoom = { Name = 'RoomOpening' }"
-    game.native("RoomSetData = {}; " + room)
+    if exits:
+        game.mailbox_mode = "mailbox"
+        game.native(exit_fixture() + "\nfunction exitCounts() return table.concat({assigned, previews, roomGenerationCalls}, ':') end")
+    else:
+        game.native("RoomSetData = {}; " + room)
     runtime = WorkerRuntime(HadesLLDBWorker(game))
     context = GameAdapterContext.from_manifest(config.MODULE_MANIFEST, home=root)
     adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: (game.pid, str(root / "fixture")))
@@ -68,10 +95,13 @@ def capture(root):
             python_attempts.append(identifier)
         if swift_send:
             if race:
-                row["fault"] = "refused"
+                if exits:
+                    row["effects"] = game.effects
+                    assert game.effects == (["0:0:0", "1:1:0"] if post_effect else ["2:4:0", "2:4:0"])
+                row["fault"] = "reroll" if post_effect or error == "hades.error.staleDoor" else "refused"
             else:
                 row["raw"] = game.raw
-            values = calls.call_args.args[1] if command in (APPLY, CANCEL) else {}
+            values = calls.call_args.args[1] if command not in ("connect", "status") else {}
             sends.append(dict(method=command, values=values))
         assert reply["ok"] == (error is None), reply
         if error:
@@ -81,6 +111,14 @@ def capture(root):
         return reply.get("result")
 
     try:
+        if exits:
+            exit_journey(game, adapter, step, post_effect=post_effect)
+            if post_effect:
+                assert python_attempts == ["reward"]
+                return steps, expected, sends
+            assert python_attempts == ["reward", "route", "crossed", "undo-route", "undo-reward", "rerolled", "old-door",
+                                       "moved", "old-cancel"]
+            return steps, expected, sends
         state = step("connect", "open")
         selected = dict(roomId=state["world"]["roomId"], target=state["target"], targetID="npc:Sisyphus", requestId="spoof")
         state = step(APPLY, "reserve", selected)
@@ -133,7 +171,58 @@ def capture(root):
 with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp):
     root = Path(tmp)
     steps, expected, sends = capture(root)
-    cases = {"normal": steps}
+    doors, door_results, door_sends = capture(root / "exit-oracle", exits=True)
+    cases = {"normal": steps, "exits": doors}
+    failed, _, attempts = capture(root / "failed-exit", exits=True, post_effect=True)
+    assert len(attempts) == 2
+    cases["effectBeforeError"] = failed
+    undo = next(i for i, step in enumerate(doors) if step["request"]["id"] == "undo-route")
+    route = next(i for i, step in enumerate(doors) if step["request"]["id"] == "route")
+    for fault in ("droppedOnApply", "materializedReservation"):
+        path = deepcopy(doors[:route + 1])
+        changed = path[-1]["raw"]["result"]["world"]["doors"]
+        if fault == "droppedOnApply":
+            del changed[0]["activeLease"]
+        else:
+            changed[1]["reward"] = "Shop"
+        cases[fault] = path
+    for fault in ("retainedExit", "missingExit", "movedExit", "replacedExit", "droppedSibling", "changedSibling",
+                  "materializedOnCancel"):
+        path = deepcopy(doors[:undo + 1])
+        changed = path[-1]["raw"]["result"]["world"]["doors"]
+        prior = path[route]["raw"]["result"]["world"]["doors"]
+        if fault == "missingExit":
+            changed.pop(1)
+        elif fault == "materializedOnCancel":
+            changed[1]["reward"] = "Shop"
+        elif fault == "droppedSibling":
+            del changed[0]["activeLease"]
+        elif fault == "changedSibling":
+            changed[0]["activeLease"]["reward"] = "ZeusUpgrade"
+        else:
+            if fault == "replacedExit":
+                changed[0]["doorToken"] = changed[0]["id"] = "native-reroll"
+            changed[1 if fault == "retainedExit" else 0]["activeLease"] = prior[1]["activeLease"]
+        cases[fault] = path
+    for fault in ("staleReroll", "wrongDoor", "duplicateExit", "inventedSibling", "wrongReward", "wrongRoute",
+                  "wrongReadback", "lostDoorAck"):
+        path = deepcopy(doors[:2])
+        observed = path[-1]["raw"]["result"]["world"]["doors"]
+        if fault in ("staleReroll", "lostDoorAck"):
+            path[-1]["fault"] = "ack" if fault == "lostDoorAck" else fault
+        elif fault == "wrongDoor":
+            observed[1]["activeLease"] = observed[0].pop("activeLease")
+        elif fault == "duplicateExit":
+            observed[1]["activeLease"] = observed[0]["activeLease"]
+        elif fault == "inventedSibling":
+            observed[1]["activeLease"] = dict(room="shop", leaseToken="exit:not-selected")
+        elif fault == "wrongReward":
+            observed[0]["activeLease"]["reward"] = "ZeusUpgrade"
+        elif fault == "wrongReadback":
+            observed[0]["reward"] = "RoomRewardMoneyDrop"
+        else:
+            observed[0]["activeLease"]["room"] = "shop"
+        cases[fault] = path
     for kind in ("lost", "ack", "wrongRoom", "wrongLease", "wrongTarget", "lostPoll", "retainedLease", "staleRefusal"):
         path = deepcopy(steps[:2])
         if kind == "retainedLease":
@@ -163,7 +252,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, MODULE / "worker/HadesPreferences.swift", MODULE / "worker/HadesColdConnect.swift",
-        MODULE / "worker/HadesResidentScene.swift", MODULE / "worker/HadesOccurrence.swift",
+        MODULE / "worker/HadesResidentScene.swift", MODULE / "worker/HadesRoomChoice.swift",
+        MODULE / "worker/HadesExitChoice.swift",
         MODULE / "tests/fixtures/Occurrence.swift", "-o", binary,
     ], check=True, timeout=90)
     result = launch_worker_fixture([str(binary), str(root)], journey="hades.occurrence",
@@ -174,9 +264,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         selected = [row for row in rows if row["case"] == name]
         trace = selected.pop()["trace"]
         assert len(selected) == len(path)
-        if name == "normal":
-            assert trace == sends and not (root / name / "runtime-request.json").exists()
-            for row, (wanted, count, ready) in zip(selected, expected, strict=True):
+        if name in ("normal", "exits"):
+            normal_trace, baseline = (sends, expected) if name == "normal" else (door_sends, door_results)
+            assert trace == normal_trace and not (root / name / "runtime-request.json").exists()
+            for row, (wanted, count, ready) in zip(selected, baseline, strict=True):
                 reply = row["reply"]
                 assert row["sends"] == count and row["ready"] == ready and reply["ok"] == wanted["ok"]
                 if reply["ok"]:
@@ -188,16 +279,25 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
                     for key in ("code", "presentation"):
                         assert reply["error"][key] == wanted["error"][key], (reply, wanted)
             continue
-        if name == "retainedLease":
+        if name == "effectBeforeError":
+            assert trace == attempts
+        elif path[-1]["request"]["id"] == "route":
+            assert trace == door_sends[:3]
+        elif path[-1]["request"]["command"] == "cancel_world_exit":
+            assert trace == door_sends[:4]
+        elif path[1]["request"]["command"] == "apply_world_exit":
+            assert trace == door_sends[:2]
+        elif name == "retainedLease":
             assert trace == sends[:4]
         else:
             assert trace[:2] == sends[:2] and len(trace) == len(path)
         assert all(row["ready"] for row in selected[:-1])
-        assert not selected[-1]["ready"]
+        assert not selected[-1]["ready"], name
         marker = HadesRecoveryJournal(root / name / "runtime-request.json").describe()
         assert marker["method"] == path[-1]["request"]["command"]
-        if name == "ack":
-            assert marker["receipt"]["requestId"] == "reserve"
-        assert marker["outcome"] == ("confirmed" if name == "ack" else "unknown")
-        assert selected[-1]["reply"]["error"]["code"] == ("restart_required" if name == "ack" else "outcome_unknown")
-    print("hades_occurrence_ok", len(steps), len(cases))
+        lost_ack = path[-1].get("fault") == "ack"
+        if lost_ack:
+            assert marker["receipt"]["requestId"] == path[-1]["request"]["id"]
+        assert marker["outcome"] == ("confirmed" if lost_ack else "unknown")
+        assert selected[-1]["reply"]["error"]["code"] == ("restart_required" if lost_ack else "outcome_unknown")
+    print("hades_occurrence_ok", len(steps), "exit_steps", len(doors), "cases", len(cases))
