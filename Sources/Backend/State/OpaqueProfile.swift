@@ -51,6 +51,16 @@ enum OpaqueProfile {
         return ranges
     }
 
+    // Only for versions the ordinary decoder classified as oversized. Reject
+    // large floating-point tokens: schema versions must be JSON integers.
+    static func oversizedSchema(in data: Data) throws -> String {
+        guard let range = try ranges("schemaVersion", in: data).last,
+              data[range].allSatisfy({ (48...57).contains($0) }) else { throw BackendStorageError.oversizedVersion }
+        let version = String(decoding: data[range], as: UTF8.self)
+        guard Int(version) == nil else { throw BackendStorageError.oversizedVersion }
+        return version
+    }
+
     static func preservingShortcuts(from previous: Data, in encoded: Data) throws -> Data {
         guard let original = try ranges("shortcuts", in: previous).last,
               let destination = try ranges("shortcuts", in: encoded).last else { throw BackendStorageError.malformed }
@@ -74,6 +84,15 @@ enum OpaqueProfile {
 }
 
 extension ProfileStore {
+    func managementVersion(_ raw: Fields, in data: Data) throws -> (key: String, version: String)? {
+        do {
+            guard let future = try newer(raw) else { return nil }
+            return (future.key, String(future.version))
+        } catch BackendStorageError.oversizedVersion {
+            return ("newerSchemaVersion", try OpaqueProfile.oversizedSchema(in: data))
+        }
+    }
+
     func manageNewer(action: String, identifier: String, name: Any? = nil) throws -> Fields {
         guard !identifier.isEmpty, !identifier.contains("/"), !identifier.contains("\\"), !identifier.contains("\0") else {
             throw ProfileFailure.invalidName
@@ -81,7 +100,7 @@ extension ProfileStore {
         let source = root.appendingPathComponent(identifier + ".json")
         func original() throws -> Data {
             guard try !OpaqueProfile.isLink(source), let data = try BackendFiles.read(source),
-                  try newer(BackendFiles.json(data)) != nil else { throw ProfileFailure.notFound }
+                  try managementVersion(BackendFiles.json(data), in: data) != nil else { throw ProfileFailure.notFound }
             return data
         }
         if action == "export" { return ["profileBytes": try original().base64EncodedString()] }

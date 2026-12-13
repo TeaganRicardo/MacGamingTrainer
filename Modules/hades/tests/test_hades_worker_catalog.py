@@ -25,6 +25,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
+from hades_worker_profiles import check_profile_worker
 from unittest.mock import patch
 
 
@@ -106,6 +107,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
         shutil.copyfile(manifest.source_path.parent / "backend" / name, root / "backend" / name)
 
+    def invoke(home, launcher, batch):
+        inputs, output = home / "requests", home / "replies"
+        inputs.write_text(json.dumps(batch))
+        launch_fixture(
+            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
+            check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
+            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
+        )
+        return json.loads(output.read_text())
+
     def run(index, batch, preferences=None, journal=None, *, installed=False, selected=False):
         home = root / str(index)
         context = GameAdapterContext.from_manifest(manifest, home=home)
@@ -140,15 +151,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         def snapshot():
             return {p: p.read_bytes() for p in context.data_dir.rglob("*.json")}
         before = snapshot()
-        inputs, output = home / "requests", home / "replies"
-        inputs.write_text(json.dumps(batch))
-        launch_fixture(
-            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
-            check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
-            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
-        )
+        host_result = invoke(home, launcher, batch)
         assert snapshot() == before
-        host_result = json.loads(output.read_text())
         if selected:
             adapter.locate_process = lambda: (host_result["pid"], str(launcher))
         for request, actual in zip(batch, host_result["replies"], strict=True):
@@ -191,6 +195,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     for version in range(2, 6):
         run(version + 3, read, records[str(version)], installed=True)
     run(9, read, records["Current"], installed=True, selected=True)
+    check_profile_worker(root, manifest, host, invoke, records)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
 
     # On Apple Silicon exercise a universal file without launching Rosetta.
