@@ -11,6 +11,7 @@ final class HadesWorker: WorkerAdapter {
     private let recovery: RuntimeRecoveryJournal
     private let presence: HadesPresence
     private var last = HadesPresence.Observation()
+    private var supersededReceiptOwner: ProcessLifetime?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
 
@@ -101,10 +102,20 @@ final class HadesWorker: WorkerAdapter {
         catch {
             throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
         }
-        guard let pending, !owner.replaces(pending.lifetime) else { return }
-        let confirmed = owner.same(pending.lifetime) && pending.requests.first?.outcome == .confirmed
-        throw WorkerFailure("restart_required", confirmed ? "hades.error.commandResultConnectionLost"
-                                                         : "hades.error.restartRequired")
+        if let pending, !owner.replaces(pending.lifetime) {
+            supersededReceiptOwner = nil
+            let confirmed = owner.same(pending.lifetime) && pending.requests.first?.outcome == .confirmed
+            throw WorkerFailure("restart_required", confirmed ? "hades.error.commandResultConnectionLost"
+                                                             : "hades.error.restartRequired")
+        }
+        // Python retires the superseded journal here. This diagnostic worker
+        // has no session to own that write; exclude only that exact lifetime.
+        supersededReceiptOwner = pending?.lifetime
+        // Reuse the selected Intel slice. Release metadata is advisory, and
+        // matching the file does not imply a session is ready.
+        guard let build = current.build, build.mismatch == nil else {
+            throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
+        }
     }
 
     private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil) throws -> WorkerReply {
@@ -159,8 +170,14 @@ final class HadesWorker: WorkerAdapter {
     }
 
     private func describeRecovery(observing lifetime: ProcessLifetime? = nil) -> [String: Any]? {
-        do { return try recovery.describe(observing: lifetime) }
-        catch { return ["outcome": "unavailable", "presentation": "hades.error.recoveryFailed"] }
+        do {
+            if let supersededReceiptOwner {
+                // Stop filtering once the journal changes, even if the PID is reused.
+                if try recovery.read()?.lifetime.same(supersededReceiptOwner) == true { return nil }
+                self.supersededReceiptOwner = nil
+            }
+            return try recovery.describe(observing: lifetime)
+        } catch { return ["outcome": "unavailable", "presentation": "hades.error.recoveryFailed"] }
     }
 
     func stateForError() -> WorkerReply? {

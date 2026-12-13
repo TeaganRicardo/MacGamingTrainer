@@ -215,6 +215,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                         reference["status"] = "unknown"
                 assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
+        return home, launcher
 
     run(0, requests)
     current = default_preferences()
@@ -282,5 +283,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     fixture.write_text(json.dumps(metadata))
     with patch.dict(config.SUPPORTED_BUILD, uuid=uuid):
         refreshed = [*read, dict(read[-1], id="refresh-diagnose")]
-        run(10, refreshed, records["Current"], installed=True, selected=True)
+        home, launcher = run(10, refreshed, records["Current"], installed=True, selected=True)
+        # A compatible Intel slice with advisory metadata drift must not be
+        # refused as incompatible, or mistaken for a connected game.
+        observed, refused = invoke(home, launcher, [
+            {"id": "selected", "command": "status"}, {"id": "attempt", "command": "connect"},
+        ])["replies"]
+        assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
+        assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
     print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 2 * len(detached) + 1} full Host receipt comparisons match")
