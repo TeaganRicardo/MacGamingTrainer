@@ -585,7 +585,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
-        guard ["interlock", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
+        guard ["interlock", "automatic_connect", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -655,8 +655,22 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let script = folder.appendingPathComponent("worker.py")
         let context: TrainerGameContext<HadesGameModule>?
         var fixtureTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42)
+        func stageDetachedTarget(_ pid: Int?) throws {
+            try modifyState {
+                $0["pid"] = pid
+                $0["connected"] = false
+                $0["heroReady"] = false
+                $0["resourcesReady"] = false
+                $0["target"] = nil
+                $0["holdRuntimeReply"] = nil
+            }
+        }
+        if journey == "automatic_connect" {
+            fixtureTarget = .init(isRunning: false, launchGeneration: 0)
+            try stageDetachedTarget(nil)
+        }
         let model: HadesTrainerModel
-        if ["model_controls", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
+        if ["automatic_connect", "model_controls", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -694,6 +708,82 @@ func pump(_ seconds: TimeInterval = 0.05) {
         }
 
         recordPhase("start: " + journey)
+        if journey == "automatic_connect" {
+            // Drive Host reconciliation, not connectFromHost or a readiness gate in isolation.
+            let monitor = context!.targetMonitor
+            let captured = folder.appendingPathComponent("pre-reset-receipt-captured")
+            let release = folder.appendingPathComponent("release-pre-reset-receipt")
+            let readiness = "Done with boot load\nMainMenuScreen.sjson\nMainMenuScreen.sjson"
+            func connectCount() -> Int { commands().filter { $0["command"] as? String == "connect" }.count }
+            wait("detached startup status and catalog") {
+                !model.catalog.isEmpty && model.hostActionsEnabled && !model.connected
+            }
+            fixtureTarget = .init(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+            monitor.refresh()
+            wait("automatic launch waiting for its own readiness") {
+                model.status == "waiting" && model.scene == "loading" && model.hostActionsEnabled
+            }
+            check(connectCount() == 0 && !model.canMutate, "launch alone issued Connect or authorized a Hero")
+
+            try modifyState {
+                $0["pid"] = 42
+                $0["connected"] = true
+                $0["holdRuntimeReply"] = "connect"
+            }
+            try updateState(hero: "run:retired", health: 17)
+            try appendRunLog(readiness)
+            wait("worker captured the automatic Connect reply") { FileManager.default.fileExists(atPath: captured.path) }
+            check(connectCount() == 1 && !model.connected && !model.canMutate && model.target == nil,
+                  "duplicate ready events or an unacknowledged Connect granted authority")
+
+            // A late, otherwise successful receipt cannot authorize the next launch.
+            try stageDetachedTarget(43)
+            fixtureTarget = .init(isRunning: true, launchGeneration: 2, processIdentifier: 43)
+            monitor.refresh()
+            let replacementGeneration = model.runtimeOwnerGeneration
+            try Data().write(to: release)
+            wait("replacement still waiting after the retired receipt settled") {
+                model.pid == 43 && model.status == "waiting" && model.hostActionsEnabled && !model.connected
+            }
+            check(connectCount() == 1 && model.runtimeOwnerGeneration == replacementGeneration
+                  && !model.canMutate && model.target == nil && model.health == nil,
+                  "old readiness or a retired Hero crossed launch generations")
+
+            try modifyState { $0["connected"] = true }
+            try appendRunLog(readiness)
+            wait("current Connect acknowledged without a Hero") { model.connected && model.hostActionsEnabled }
+            check(connectCount() == 2 && model.pid == 43 && !model.heroReady && !model.canMutate
+                  && model.target == nil && model.health == nil, "process readiness was treated as Hero readiness")
+            try updateState(hero: "run:current", health: 83)
+            model.refreshFromHost()
+            wait("owned status authorizes the current Hero") {
+                model.hostActionsEnabled && model.canMutate && model.target?.heroId == "run:current" && model.health == 83
+            }
+
+            // A replacement while connected gets a reconciliation read first. Its
+            // unknown outcome must block the pending launch intent, not safe reads.
+            let beforeRestart = commands().count
+            try stageDetachedTarget(44)
+            try setFixtureError("hades.error.outcomeUnknown", code: "outcome_unknown")
+            fixtureTarget = .init(isRunning: true, launchGeneration: 3, processIdentifier: 44)
+            monitor.refresh()
+            wait("replacement status requires target restart") {
+                session.currentStatus.requiresTargetRestart && model.hostActionsEnabled
+            }
+            try setFixtureError(nil)
+            try appendRunLog(readiness)
+            model.refreshFromHost()
+            wait("read-only refresh settled behind the restart gate") {
+                commands().count >= beforeRestart + 2 && model.hostActionsEnabled
+            }
+            check(commands().dropFirst(beforeRestart).map { $0["command"] as? String } == ["status", "observe_status"]
+                  && connectCount() == 2 && session.currentStatus.requiresTargetRestart && model.status == "restart_required"
+                  && !model.connected && !model.canMutate && model.target == nil,
+                  "an untrusted launch retried Connect, used a live read, or recovered Hero authority")
+            stopBackend()
+            print("hades_automatic_connect_ok")
+            return
+        }
         wait("startup status/catalog replies: connected, catalog populated, trainer idle") {
             model.connected && !model.catalog.isEmpty && !model.busy
         }
@@ -2973,6 +3063,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
 
     JOURNEY_IDS = {
         "interlock": "hades.interlock",
+        "automatic_connect": "hades.automatic_connect",
         "model_controls": "hades.model_controls",
         "edit_transition": "hades.edit_transition",
         "selection_filter": "hades.selection_filter",
@@ -2982,6 +3073,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     }
     for journey, completion_marker in (
         ("interlock", "hades_runtime_interlock_journey_ok"),
+        ("automatic_connect", "hades_automatic_connect_ok"),
         ("model_controls", "hades_model_controls_ok"),
         ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
         ("selection_filter", "hades_exact_selection_filter_ok"),
