@@ -61,6 +61,11 @@ class Fixture(GameAdapter):
             result['numberBits'] = [format(struct.unpack('>Q', struct.pack('>d', value))[0], 'x')
                                     for value in params['numbers']]
             result['negativeZero'] = -0.0
+            # A full typed save detail nests an entries array per table.
+            detail = -0.0
+            for level in reversed(range(250)):
+                detail = {'entries': [level, detail]}
+            result['detail'] = detail
             result['integerMetadata'] = params['integerMetadata']
             result['integerTypes'] = [type(value) is int for value in params['integerMetadata'].values()]
             result['witnessContent'] = {'n': '0', 's:n': {'n': '1'}, '\u0301key': '\u0301value',
@@ -140,6 +145,14 @@ func wait(_ message: String, seconds: TimeInterval = 8, until condition: () -> B
                   && integers["unsigned"]?.stringValue == String(UInt64.max)
                   && result?["integerTypes"] as? [Bool] == [true, true, true],
                   "\(path) integer metadata rounded through Double")
+            var detail = result?["detail"]
+            for level in 0..<250 {
+                let entries = (detail as? [String: Any])?["entries"] as? [Any]
+                check(entries?.count == 2 && entries?[0] as? Int == level, "\(path) corrupted table \(level)")
+                detail = entries?[1]
+            }
+            check((detail as? NSNumber)?.doubleValue.bitPattern == (-0.0 as Double).bitPattern,
+                  "\(path) nested numeric leaf lost its sign")
             let witness = result?["witnessContent"] as? [String: Any]
             let values = witness?["values"] as? [Any]
             check(witness?["n"] as? String == "0"
