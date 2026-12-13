@@ -3,7 +3,7 @@ import Foundation
 enum Mode: String, CaseIterable {
     case house, courtyard, run, loading, death
     case refused, unreleased, noPeer, replaced, beforeSend, lost, stale, wrongMethod, wrongSequence
-    case invalid, numeric, rebound, lostAck, staleAck, unverifiedStatus
+    case invalid, numeric, rebound, lostAck, staleAck, unverifiedStatus, pingTimeout, pingTainted
 }
 
 @main
@@ -13,8 +13,9 @@ enum ColdConnect {
         let rows = try BackendFiles.json(Data(contentsOf: directory.appendingPathComponent("receipts.json")))
         let lifetime = ProcessLifetime(pid: 42, identity: "fixture-owner")
         let target = BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable("/fixture"))
-        for mode in Mode.allCases {
-            let file = directory.appendingPathComponent(mode.rawValue)
+        for name in Set(Mode.allCases.map(\.rawValue)).union(rows.keys).sorted() {
+            let mode = Mode(rawValue: name)
+            let file = directory.appendingPathComponent(name)
             let journal = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
             let attempt = HadesColdConnect(journal: journal)
             var trace = [String]()
@@ -44,6 +45,10 @@ enum ColdConnect {
                         let pending = try journal.read()
                         precondition(!connection.ready && connection.observed == nil && pending == nil)
                         if mode == .replaced { current = ProcessLifetime(pid: 42, identity: "reused") }
+                        if mode == .pingTimeout { throw POSIXError(.ETIMEDOUT) }
+                        if mode == .pingTainted {
+                            throw WorkerFailure("restart_required", "hades.error.restartRequired")
+                        }
                         return mode != .noPeer
                     }, configure: { id in
                         trace.append("configure")
@@ -51,7 +56,7 @@ enum ColdConnect {
                         precondition(!connection.ready && record?["outcome"] as? String == "unknown")
                         if mode == .lost { throw POSIXError(.ETIMEDOUT) }
                         if mode == .rebound { connection.detach() }
-                        var raw = (rows[mode.rawValue] ?? rows["house"]) as! [String: Any]
+                        var raw = (rows[name] ?? rows["house"]) as! [String: Any]
                         var meta = raw["__mgtReceipt"] as! [String: String]
                         if mode != .stale { meta["id"] = id }
                         if mode == .wrongMethod { meta["method"] = "status" }
@@ -83,7 +88,7 @@ enum ColdConnect {
                 let after = try Data(contentsOf: file)
                 precondition(previous == after && calls == trace)
             }
-            let result: [String: Any] = ["mode": mode.rawValue, "trace": trace, "ready": attempt.ready,
+            let result: [String: Any] = ["mode": name, "trace": trace, "ready": attempt.ready,
                                          "scene": attempt.observed?.scene as Any, "hero": attempt.observed?.heroID as Any,
                                          "code": code as Any, "ackID": ackID as Any]
             print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))

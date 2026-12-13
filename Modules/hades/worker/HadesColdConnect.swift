@@ -19,6 +19,24 @@ final class HadesColdConnect {
                   let hero = state["heroId"] as? String, let owned = state["heroReady"] as? NSNumber,
                   CFGetTypeID(owned) == CFBooleanGetTypeID(), owned.boolValue == !hero.isEmpty
             else { throw BackendStorageError.malformed }
+            // Match the shipping worker's present-field checks before ACK.
+            // Never fill absent observations from the desired preferences.
+            if let room = state["roomName"], !(room is NSNull || room is String) {
+                throw BackendStorageError.malformed
+            }
+            for key in ["healthLocked", "moneyLocked", "rerollsLocked", "boonForceLegendary",
+                        "boonForceDuo", "canOpenSellTraits"] where state[key] != nil {
+                guard let flag = state[key] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID()
+                else { throw BackendStorageError.malformed }
+            }
+            if let rarity = state["boonRarityTarget"] {
+                guard let name = rarity as? String, HadesPreferences.rarities.contains(name)
+                else { throw BackendStorageError.malformed }
+            }
+            for key in ["fishingChance", "chaosGateChance"] {
+                if let value = state[key], !(value is NSNull) { _ = try HadesPreferences.number(value, 0...100) }
+            }
+            if let locks = state["resourceLocks"] { _ = try HadesPreferences.resourceLocks(locks) }
             // During death the same Hero can remain observable while loading.
             ready = owned.boolValue && ["house", "courtyard", "run"].contains(scene)
             guard state["status"] as? String == (ready ? "ready" : "waiting") else {
@@ -79,7 +97,11 @@ final class HadesColdConnect {
         }
         // The provider must Ping the selected endpoint (peer, PID, helper and
         // game UUIDs), reject a tainted lease, and never bootstrap on failure.
-        guard valid(), try verifiedPing(socketPath, owner.lifetime), valid() else { throw disconnected }
+        guard valid() else { throw disconnected }
+        do {
+            guard try verifiedPing(socketPath, owner.lifetime), valid() else { throw disconnected }
+        } catch let failure as WorkerFailure { throw failure }
+        catch { throw disconnected }
 
         // Python's initial observation comes from configure, which can install
         // hooks. Reserve its own marker before sending, even for default settings.
