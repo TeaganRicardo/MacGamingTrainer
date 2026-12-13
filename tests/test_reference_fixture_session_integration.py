@@ -544,7 +544,7 @@ do {
     }
     edit("10000")
     guard !model.busy, model.gold == 0, field("Gold")?.stringValue == "0",
-          field("Gold")?.accessibilityHelp() == localization.string("referenceFixture.error.goldRange")
+          field("Gold")?.accessibilityHelp() == localization.string("referenceFixture.error.goldRange", arguments: ["0", "9999"])
     else { fail("invalid Gold was dispatched or not explained") }
     edit("100")
     guard waitUntil(3, { model.gold == 100 && !model.busy && option("100")?.isEnabled == false

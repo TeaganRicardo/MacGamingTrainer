@@ -1,20 +1,20 @@
-import Foundation
-import SwiftUI
 import TrainerCore
 
-/// The module's standard cheats, declared once and drawn by Core's cheat
-/// renderers. The backend declares the same entries in `cheats.py`.
+/// Display copy, grouping and icons stay here. Command and control identity come
+/// from the same generated declaration as the worker's typed input and defaults.
 enum ReferenceFixtureCheats {
-    static let goldIcon: TrainerSemanticIcon = .coin
+    private typealias Feature = ReferenceFixtureCommand.SampleFeature
+    private typealias Gold = ReferenceFixtureCommand.Gold
 
     static let sampleFeature = TrainerCheatDefinition(
-        id: "sampleFeature",
-        kind: .toggle,
-        label: .key("referenceFixture.feature.sample"),
-        icon: .controls,
-        action: TrainerCheatActionSpec(command: ReferenceFixtureCommand.setEnabled.rawValue, valueParam: "value"),
-        shortcutID: ReferenceFixtureShortcutAction.toggleFeature.rawValue
+        id: Feature.id, kind: .toggle, label: .key(Feature.labelKey), icon: .controls,
+        action: .init(command: Feature.command.rawValue, valueParam: Feature.valueParam),
+        shortcutID: Feature.shortcutID
+    )
+    static let gold = TrainerCheatDefinition(
+        id: Gold.id, kind: .value, label: .key(Gold.labelKey), icon: .coin,
+        action: .init(command: Gold.command.rawValue, valueParam: Gold.valueParam)
     )
 
-    static let catalog = TrainerCheatCatalog(definitions: [sampleFeature])
+    static let catalog = TrainerCheatCatalog(definitions: [sampleFeature, gold])
 }

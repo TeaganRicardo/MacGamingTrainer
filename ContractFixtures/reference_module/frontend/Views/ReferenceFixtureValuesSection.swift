@@ -22,17 +22,19 @@ struct ReferenceFixtureValuesSection: View {
         TrainerSection(title: localization.string(section.titleKey), icon: section.item.icon) {
             TrainerMetricGrid {
                 TrainerCounterMetricCard(
-                    title: localization.string("referenceFixture.metric.gold"),
-                    icon: ReferenceFixtureCheats.goldIcon, tint: theme.accent,
+                    title: ReferenceFixtureCheats.gold.label.resolve(using: localization),
+                    icon: ReferenceFixtureCheats.gold.icon, tint: theme.accent,
                     text: $metricDrafts.binding(.gold, default: observed),
                     focus: $focusedMetric, focusValue: .gold, detail: nil,
                     onCommit: { input in
                         let current = model.gold.map(String.init) ?? ""
                         guard input.changed, generation == model.editGeneration else { return current }
+                        let bounds = ReferenceFixtureCommand.Gold.bounds
                         guard let value = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                              (0...9999).contains(value) else {
-                            return input.rejected(message: localization.string("referenceFixture.error.goldRange"),
-                                                  restoring: current)
+                              bounds.contains(value) else {
+                            let arguments = [String(bounds.lowerBound), String(bounds.upperBound)]
+                            return input.rejected(message: localization.string("referenceFixture.error.goldRange",
+                                                                              arguments: arguments), restoring: current)
                         }
                         model.commitGoldEdit(value, generation: generation)
                         return current

@@ -68,8 +68,8 @@ enum ReferenceFixtureRequest {
         case .status: .status
         case .connect: .connect
         case .disconnect: .disconnect
-        case .setEnabled: .setEnabled
-        case .setGold: .setGold
+        case .setEnabled: ReferenceFixtureCommand.SampleFeature.command
+        case .setGold: ReferenceFixtureCommand.Gold.command
         case .disableAll: .disableAll
         case .listProfiles: .listProfiles
         case .saveProfile: .saveProfile
@@ -83,9 +83,9 @@ enum ReferenceFixtureRequest {
     var params: [String: Any] {
         switch self {
         case .setGold(let value):
-            return ["value": value]
+            return ReferenceFixtureCommand.Gold.params(value)
         case .setEnabled(let value):
-            return ["value": value]
+            return ReferenceFixtureCommand.SampleFeature.params(value)
         case .saveProfile(let name, let shortcuts):
             return ["name": name, "shortcuts": shortcuts]
         case .loadProfile(let name), .deleteProfile(let name):

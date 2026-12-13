@@ -40,9 +40,10 @@ struct ReferenceFixtureCommonControlsSection: View {
         let generation = model.editGeneration
         let title = localization.string("referenceFixture.feature.goldPreset")
         let reason = model.goldUnavailableReason
-        let amounts = [0, 100, 500]
+        let initial = ReferenceFixtureCommand.Gold.defaultValue
+        let amounts = [initial] + [100, 500].filter { $0 != initial && ReferenceFixtureCommand.Gold.bounds.contains($0) }
         return TrainerLabeledControlRow(
-            title: title, icon: ReferenceFixtureCheats.goldIcon,
+            title: title, icon: ReferenceFixtureCheats.gold.icon,
             tint: reason == nil ? theme.accent : theme.inactive, emphasized: false,
             helpText: reason.map { localization.string($0) } ?? ""
         ) {

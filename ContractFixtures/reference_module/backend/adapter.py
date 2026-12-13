@@ -5,7 +5,7 @@ from core.persistence import ProfileStore, utc_iso_timestamp
 from core.reply_target import ScopedReply
 from core.save_editor import CatalogSaveWorkspace
 
-from .cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
+from .cheats import GOLD, GOLD_BOUNDS, REFERENCE_FIXTURE_CHEAT_CATALOG, SAMPLE_FEATURE
 from .save_editor import SAVE_EDITOR_SPEC
 
 _PROFILE_SCHEMA_VERSION = 1
@@ -31,7 +31,7 @@ def _write_failed(error):
 def _normalize_profile_features(payload, _version):
     if not isinstance(payload, dict):
         raise ValueError('Profile payload must be an object')
-    enabled = payload.get('enabled', False)
+    enabled = payload.get('enabled', SAMPLE_FEATURE.default_value)
     if type(enabled) is not bool:
         raise ValueError('Profile enabled flag must be a boolean')
     return {'enabled': enabled}
@@ -41,8 +41,8 @@ class ReferenceFixtureAdapter(GameAdapter):
     def __init__(self, context):
         super().__init__(context)
         self.connected = False
-        self.gold = 0
-        self.enabled = False
+        self.gold = GOLD.default_value
+        self.enabled = SAMPLE_FEATURE.default_value
         self.save_workspaces = CatalogSaveWorkspace.registry(lambda: self.save_service, SAVE_EDITOR_SPEC)
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
@@ -90,16 +90,18 @@ class ReferenceFixtureAdapter(GameAdapter):
         if command == 'disconnect':
             self.connected = False
             return self._state_payload()
-        if command == 'set_gold':
+        if command == GOLD.action.command:
             if not self.connected:
                 raise AdapterError('not_connected', 'referenceFixture.error.notConnected')
-            value = params.get('value')
-            if type(value) is not int or not 0 <= value <= 9999:
-                raise AdapterError('invalid_value', 'referenceFixture.error.goldRange')
+            value = params.get(GOLD.action.value_param)
+            if type(value) is not int or not GOLD_BOUNDS[0] <= value <= GOLD_BOUNDS[1]:
+                raise AdapterError(
+                    'invalid_value', 'referenceFixture.error.goldRange', arguments=list(map(str, GOLD_BOUNDS))
+                )
             self.gold = value
             return self._state_payload()
-        if command == 'set_enabled':
-            self.enabled = bool(params.get('value', False))
+        if command == SAMPLE_FEATURE.action.command:
+            self.enabled = bool(params.get(SAMPLE_FEATURE.action.value_param, SAMPLE_FEATURE.default_value))
             return self._state_payload()
         if command == 'disable_all':
             self.enabled = False
@@ -115,7 +117,7 @@ class ReferenceFixtureAdapter(GameAdapter):
             return {'profiles': profiles}
         if command == 'load_profile':
             record = self.profiles.load(params.get('name'))
-            self.enabled = bool(record['features'].get('enabled', False))
+            self.enabled = bool(record['features'].get('enabled', SAMPLE_FEATURE.default_value))
             shortcuts = record['shortcuts']
             if isinstance(shortcuts, dict):
                 # Saved profiles may name a shortcut by an alias the catalog has since renamed.

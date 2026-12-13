@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Optional, Sequence
+
+if TYPE_CHECKING:
+    from .cheats import CheatDefinition
 
 
 @dataclass(frozen=True)
@@ -55,8 +58,28 @@ def command_spec(
     )
 
 
-def command_metadata(specs: Sequence[CommandSpec]) -> tuple[dict[str, object], ...]:
-    """Return Host-consumable command metadata rows from `specs`."""
+def command_metadata(
+    specs: Sequence[CommandSpec], *, standard_controls: Iterable[CheatDefinition] = ()
+) -> tuple[dict[str, object], ...]:
+    """Opt catalog entries into code generation, not runtime routing or persistence."""
+    controls: dict[str, list[dict[str, Any]]] = {}
+    names = {spec.name for spec in specs}
+    for entry in standard_controls:
+        command = entry.action.command
+        if command not in names:
+            raise ValueError(f"Unknown control command {command!r} for {entry.id!r}")
+        controls.setdefault(command, []).append(
+            {
+                "id": entry.id,
+                "kind": entry.kind,
+                "labelKey": entry.label.key,
+                "valueParam": entry.action.value_param,
+                "fixedParams": dict(entry.action.fixed_params),
+                "shortcutId": entry.shortcut_id,
+                "default": entry.default_value,
+                "bounds": entry.bounds,
+            }
+        )
     return tuple(
         {
             "name": spec.name,
@@ -64,6 +87,7 @@ def command_metadata(specs: Sequence[CommandSpec]) -> tuple[dict[str, object], .
             "requiresTrustedTarget": spec.requires_trusted_target,
             "supportsOfflineIntent": spec.supports_offline_intent,
             "requiresTargetOwnership": spec.requires_target_ownership,
+            **({"controls": controls[spec.name]} if spec.name in controls else {}),
         }
         for spec in specs
     )

@@ -354,6 +354,8 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
         (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
         shutil.copytree(fixture / "backend", reference / "backend")
         shutil.copy2(fixture / "module.json", reference / "module.json")
+        for resource in json.loads((reference / "module.json").read_text())["appResources"]:
+            shutil.copy2(fixture / resource["source"], reference / resource["destination"])
 
         empty_backend = Path(temporary) / "empty-backend"
         empty_backend.mkdir()

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,7 @@ ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 from module_inventory import ModuleInventoryError, discover_module_ids  # noqa: E402
-from module_support import BuildManifest, ManifestError, load_manifest  # noqa: E402
+from module_support import BuildManifest, ManifestError, load_manifest, swift_string  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import diagnostic_selection  # noqa: E402
 
@@ -99,6 +100,60 @@ def _flag_property(signature: str, matching: list[str], total: int, value: bool)
     ]
 
 
+def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
+    """Emit compile-time constants and typed request payloads, not an adapter or second catalog."""
+    controls = []
+    identifiers: set[str] = set()
+    shortcuts: set[str] = set()
+    for row in rows:
+        for item in row.get("controls", ()):
+            identity, kind, default = item["id"], item["kind"], item["default"]
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", identity):
+                raise ManifestError(f"Invalid generated control ID: {identity!r}")
+            name = identity[:1].upper() + identity[1:]
+            if name in identifiers:
+                raise ManifestError(f"Duplicate generated control ID: {identity}")
+            identifiers.add(name)
+            param, fixed = item["valueParam"], item["fixedParams"]
+            if not param or param in fixed or not all(isinstance(value, str) for value in fixed.values()):
+                raise ManifestError(f"Invalid standard action for {identity}")
+            bounds = item["bounds"]
+            if kind == "toggle" and type(default) is bool and bounds is None:
+                swift_type = "Bool"
+            elif (kind == "value" and type(default) is int and isinstance(bounds, (tuple, list)) and len(bounds) == 2
+                  and all(type(n) is int and -(2**63) <= n < 2**63 for n in bounds)
+                  and bounds[0] <= default <= bounds[1]):
+                swift_type = "Int"
+            else:
+                raise ManifestError(f"Invalid standard kind, range or default for {identity}")
+            fields = [f"{swift_string(key)}: {swift_string(value)}" for key, value in sorted(fixed.items())]
+            fields.append("valueParam: value")
+            controls.extend([
+                "",
+                f"    enum {name} {{",
+                f"        static let id = {swift_string(identity)}",
+                f"        static let command = {enum_name}.{swift_case(row['name'])}",
+                f"        static let valueParam = {swift_string(param)}",
+                f"        static let defaultValue = {json.dumps(default)}",
+            ])
+            if (label_key := item["labelKey"]) is not None:
+                controls.append(f"        static let labelKey = {swift_string(label_key)}")
+            if bounds is not None:
+                controls.append(f"        static let bounds = {bounds[0]} ... {bounds[1]}")
+            if (shortcut := item["shortcutId"]) is not None:
+                if shortcut in shortcuts:
+                    raise ManifestError(f"Duplicate generated shortcut ID: {shortcut}")
+                shortcuts.add(shortcut)
+                controls.append(f"        static let shortcutID = {swift_string(shortcut)}")
+            controls.extend([
+                f"        static func params(_ value: {swift_type}) -> [String: Any] {{",
+                f"            [{', '.join(fields)}]",
+                "        }",
+                "    }",
+            ])
+    return controls
+
+
 def render_commands(game_id: str, *, worker: bool = False) -> str:
     manifest = load_manifest(game_id)
     if manifest.command_contract is None:
@@ -169,6 +224,7 @@ def render_commands(game_id: str, *, worker: bool = False) -> str:
             "    func requiresTrustedTarget(connected: Bool) -> Bool {",
             "        baseRequiresTrustedTarget && !offlineIntent(connected: connected)",
             "    }",
+            *render_controls(spec.enum_name, rows),
             "}",
             "",
         ]
