@@ -1,7 +1,7 @@
 import Foundation
 
 // Keep the bilingual dialogue archive off the startup and ordinary non-story paths.
-private struct HadesScenes: Decodable {
+struct HadesScenes: Decodable {
     struct Scene: Decodable {
         let owner: String
         let content: [String: [[String: String]]]
@@ -23,23 +23,6 @@ private struct HadesScenes: Decodable {
 
 extension HadesLuaBrowser {
     static let narrativeRoots = ["Flags", "QuestStatus", "Cosmetics", "CosmeticsAdded"]
-
-    /// The game's raw table load assigns in order. If a key repeats, only the
-    /// last occurrence at every level projects into the SGB1 header.
-    func projectedHardMode(_ id: String, _ enabled: Bool) -> UInt8? {
-        let flag: UInt8 = enabled ? 1 : 0
-        guard flag != document.header.hardMode else { return nil }
-        var owner = document.values[0], path = prefix + "0"
-        for key: HadesCatalogKey in ["GameState", "Flags", "HardMode"] {
-            guard case .table(_, let entries) = owner,
-                  let index = entries.lastIndex(where: { key.matches($0.key) }) else { return nil }
-            path += "/\(2 * index + 1)"
-            owner = entries[index].value
-        }
-        guard path == id else { return nil }
-        if case .boolean(let current) = owner, current == enabled { return nil }
-        return flag
-    }
 
     /// Numeric Lua unlock slots are different from text and boolean keys.
     private static func codexSlot(_ key: HadesLuaValue) -> String? {
@@ -114,25 +97,7 @@ extension HadesLuaBrowser {
                 guard known(2, options), fieldName == "Flags" || catalog.names[keys[2].display] != nil else { return nil }
             }
         }
-        let titles = keys.map { label($0, language, catalog) }
-        let table = item.kind == "table"
-        var row: SaveObject = [
-            "id": path.last!, "baselineGeneration": generation, "name": titles.last!,
-            "englishName": label(keys.last!, "en", catalog), "groupId": path[depth - 1],
-            "group": titles.dropLast().last ?? (zh ? "全局状态" : "Global state"),
-            "owner": titles.dropLast().joined(separator: " › "), "ownerId": path[depth - 1],
-            "valueType": item.kind, "displayValue": item.display, "hasChildren": table, "editable": !table,
-            "operations": table ? [] : ["set"], "warning": Self.physicalWarning(language),
-        ]
-        if depth >= entity {
-            let rootDepth = section == "GameState" ? 2 : 1
-            row["owner"] = titles[entity - 1]
-            row["ownerId"] = path[entity]
-            if depth <= entity + 1 {
-                row["group"] = titles[rootDepth - 1]
-                row["groupId"] = path[entity]
-            }
-        }
+        var row = storedRow(item, path: path, keys: keys, full: full, catalog: catalog, entity: entity)
         if let scene {
             guard let lines = scene.content[language], let speaker = lines.first?["speaker"] else {
                 throw CocoaError(.fileReadCorruptFile)
@@ -146,7 +111,6 @@ extension HadesLuaBrowser {
             row["name"] = (zh ? "宝典解锁页" : "Codex unlock") + unlock
             row["englishName"] = "Codex unlock" + unlock
         }
-        if full || !table { row["typedValue"] = item.typed }
         return row
     }
 }

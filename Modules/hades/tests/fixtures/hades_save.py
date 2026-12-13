@@ -3,6 +3,7 @@
 Independent literal-only LZ4 and luabins writer follows the exact supported
 native writer layout documented in Modules/hades/evidence/save_editor.md.
 """
+import json
 from pathlib import Path
 import struct
 import zlib
@@ -119,3 +120,27 @@ def environment(base, *, running=False, game_id='hades'):
                              provider=None, hot_backup=True, restore_policy='stoppedOnly', staged_restore=True)
     service = CoreSaveService(game_id, spec, base / 'data', target_running_probe=lambda: running)
     return saves, service
+
+
+def compare_stored_rows(ws, opened, batch, actual):
+    gen = ws.baseline_generation
+    for item in batch:
+        label = item["id"]
+        params = json.loads(json.dumps(item["params"]).replace("$open", gen))
+        del params["workspaceId"], params["baselineGeneration"]
+        op = item["command"].removeprefix("save_editor_")
+        if op in ("stage", "unstage", "detail"):
+            params["entry_id"] = params.pop("entryId")
+        if op in ("stage", "unstage", "cancel"):
+            params["baseline_generation"] = gen
+        expected = getattr(ws, op)(**params)
+        # This worker exposes existing-parameter scalar Set; no structural edits.
+        for row in expected.get("actions", []) + expected.get("rows", []) + ([expected["row"]] if "row" in expected else []):
+            if row["hasChildren"]:
+                row.update(editable=False, operations=[])
+            else:
+                row["operations"] = ["set"]
+        normalized = json.loads(json.dumps(expected).replace(gen, opened["result"]["baselineGeneration"])
+                                .replace(ws.identifier, opened["result"]["workspaceId"]))
+        assert actual[label]["ok"], (label, actual[label])
+        assert actual[label]["result"] == normalized, (label, actual[label]["result"], normalized)

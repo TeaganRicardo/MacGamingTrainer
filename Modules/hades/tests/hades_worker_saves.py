@@ -24,6 +24,7 @@ from hades_save_mirror import check_mirror
 from hades_save_aspects import check_aspects
 from hades_save_relationships import check_relationships
 from hades_save_narrative import check_narrative
+from hades_save_runs import check_runs
 
 
 def check_save_worker(root, manifest, host, binary, fixture, suffix):
@@ -116,6 +117,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_aspects(home, saves, router.save_service, request, run)
     check_relationships(home, saves, router.save_service, request, run)
     check_narrative(home, saves, router.save_service, request, run)
+    check_runs(home, saves, router.save_service, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)
     (backup_path / "files/main/activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
@@ -178,7 +180,8 @@ def check_resource_editor(home, saves, service, request, run):
     results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
     opened = results["open"]
     assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
-    assert opened["domains"] == ["resources", "progression", "equipment", "relationships", "narrative"] and opened["target"] == target
+    assert opened["domains"] == ["resources", "progression", "equipment", "relationships", "narrative", "statistics", "history"]
+    assert opened["target"] == target
     baseline = opened["baselineGeneration"]
     assert results["absent-zero"]["count"] == results["same"]["count"] == 0
 
