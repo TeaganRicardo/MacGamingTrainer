@@ -100,12 +100,26 @@ final class Hades2Profiles {
         return WorkerReply(state, target: ["kind": "observation"])
     }
 
+    private func commit(_ next: Fields) throws {
+        if legacy.desiredBlocked {
+            throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
+                                diagnostic: "Legacy desired-state migration is incomplete.")
+        }
+        if let writeFailure { throw writeFailure }
+        do { try desired.save(next) }
+        catch { throw desiredFailure(error, reading: false) }
+        values = next
+    }
+
     func run(_ action: SelectedWorkerCommand, _ params: Fields) throws -> WorkerReply {
         let name = params["name"]
         do {
             switch action {
             case .reloadPreferences:
                 reload()
+                return observation()
+            case .resetDesired, .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
+                try commit(Hades2Preferences.applying(action, params, to: values))
                 return observation()
             case .listProfiles:
                 return WorkerReply(["profiles": try profiles.list()])
@@ -115,15 +129,7 @@ final class Hades2Profiles {
                 return WorkerReply(["saved": true, "name": clean, "profiles": list])
             case .loadProfile:
                 let row = try profiles.load(name)
-                if legacy.desiredBlocked {
-                    throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
-                                        diagnostic: "Legacy desired-state migration is incomplete.")
-                }
-                if let writeFailure { throw writeFailure }
-                let next = row["desired"] as! Fields
-                do { try desired.save(next) }
-                catch { throw desiredFailure(error, reading: false) }
-                values = next
+                try commit(row["desired"] as! Fields)
                 return observation(["loadedProfile": row["name"]!, "shortcuts": row["shortcuts"]!,
                                     "profiles": try profiles.list()])
             case .deleteProfile:
