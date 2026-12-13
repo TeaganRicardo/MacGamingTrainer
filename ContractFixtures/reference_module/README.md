@@ -62,3 +62,23 @@ three unchanged builds with fresh output paths). Build includes the Python drive
 and link; preflight includes the disposable hello and exit. Handoff ends when the old
 worker exits, hello ends at the new worker's validated receipt, and ready measures
 the subsequent synthetic connect and observation. None measures a rendered frame.
+
+## Standard controls
+
+Start with the existing cheat catalog, not another list of controls.
+
+| Owner | What to change |
+| --- | --- |
+| `backend/cheats.py` | Stable control and shortcut IDs, label key, action and its parameter, initial value and closed integer bounds. Keep aliases here. Label text comes from both manifest-declared module translation tables. |
+| `backend/command_contract.py` | Own the command and its budget, trust and offline policy. Pass only ordinary integer values and Boolean toggles to `command_metadata(..., standard_controls=...)`. The existing manifest selects this projection for both builds. |
+| `frontend/ReferenceFixtureCheats.swift` and Views | Choose icons, grouping and the shared metric or toggle renderer. Use the generated label, ID, payload and bounds for the row, search, shortcut and send path. Preset choices remain explicit module policy. |
+| Model and adapters | Keep admission, pending intent, observed state and persistence explicit. Gold is not a profile setting and has no visible value before connection. The toggle keeps profile key `enabled` and shortcut `toggleFeature`; Disable All always turns it off, regardless of its initial value. |
+
+Edit `GOLD_BOUNDS` or a catalog default once. With the disposable module installed as above, regenerate the Host file and rebuild the worker:
+
+```sh
+python3 "$work/Tools/generate_module_commands.py" reference_fixture "$work/Modules/reference_fixture/frontend/Generated/ReferenceFixtureCommand.generated.swift"
+python3 "$work/Tools/build_swift_worker.py" reference_fixture --development --output "$work/DevWorker"
+```
+
+Copy the generated Host file back with the template change. The worker compiles its own binding and never runs Python to get it. Custom pickers, special validation and one-shot commands stay outside this projection. Run `python3 tests/test_standard_controls.py` for a changed-range/default comparison and `python3 tests/test_reference_fixture_session_integration.py` on macOS for pending and observed controls. The Dead Cells module's `test_deadcells_standard_controls.py` feeds generated requests into its actual preference adapter without changing the product worker.

@@ -5,8 +5,8 @@ typealias SelectedWorkerAdapter = ReferenceWorker
 
 final class ReferenceWorker: WorkerAdapter {
     private var connected = false
-    private var gold = 0
-    private var enabled = false
+    private var gold = SelectedWorkerCommand.Gold.defaultValue
+    private var enabled = SelectedWorkerCommand.SampleFeature.defaultValue
 
     private let saves: WorkerSave<ReferenceSaveCodec>
     private let profiles: ReferenceProfiles
@@ -37,16 +37,20 @@ final class ReferenceWorker: WorkerAdapter {
         case .status: break
         case .connect: connected = true
         case .disconnect: connected = false
-        case .setGold:
+        case SelectedWorkerCommand.Gold.command:
             guard connected else {
                 throw WorkerFailure("not_connected", "referenceFixture.error.notConnected")
             }
-            guard let value = params["value"] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-                  !["f", "d"].contains(String(cString: value.objCType)), let amount = value as? Int, (0...9999).contains(amount) else {
-                throw WorkerFailure("invalid_value", "referenceFixture.error.goldRange")
+            let bounds = SelectedWorkerCommand.Gold.bounds
+            guard let value = params[SelectedWorkerCommand.Gold.valueParam] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  !["f", "d"].contains(String(cString: value.objCType)), let amount = value as? Int, bounds.contains(amount) else {
+                throw WorkerFailure("invalid_value", "referenceFixture.error.goldRange",
+                                    arguments: [String(bounds.lowerBound), String(bounds.upperBound)])
             }
             gold = amount
-        case .setEnabled: enabled = Self.truthy(params["value"])
+        case SelectedWorkerCommand.SampleFeature.command:
+            enabled = Self.truthy(params[SelectedWorkerCommand.SampleFeature.valueParam]
+                                  ?? SelectedWorkerCommand.SampleFeature.defaultValue)
         case .disableAll: enabled = false
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
             let result = try profiles.dispatch(command, params: params, enabled: &enabled)

@@ -7,7 +7,7 @@ struct ReferenceProfiles {
     init(dataDirectory: URL) {
         store = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
                              payloadKey: "features", gameID: WorkerConfiguration.identity.gameID) { payload, _ in
-            guard let enabled = payload["enabled"] else { return ["enabled": false] }
+            guard let enabled = payload["enabled"] else { return ["enabled": SelectedWorkerCommand.SampleFeature.defaultValue] }
             guard let value = enabled as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else {
                 throw BackendStorageError.malformed
             }

@@ -84,7 +84,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     /// A desired edit queues behind requests in flight, so only Core's answer
     /// holds it back.
     var featureUnavailableReason: TrainerTextToken? {
-        backendStatus.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: connected)
+        backendStatus.admissionIssue(for: ReferenceFixtureCommand.SampleFeature.command, connected: connected)
     }
 
     /// The newest queued value, else what the backend reported.
@@ -145,12 +145,12 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     var goldUnavailableReason: TrainerTextToken? {
         guard connected, gold != nil else { return TrainerTextToken(key: "referenceFixture.error.notConnected") }
-        return unavailableReason(.setGold)
+        return unavailableReason(ReferenceFixtureCommand.Gold.command)
     }
 
     var canKeepGoldDraft: Bool {
         connected && gold != nil && goldRefresh != nil
-            && backendStatus.admissionIssue(for: ReferenceFixtureCommand.setGold, connected: true) == nil
+            && backendStatus.admissionIssue(for: ReferenceFixtureCommand.Gold.command, connected: true) == nil
     }
 
     func commitGoldEdit(_ value: Int, generation: UInt64) {
@@ -164,8 +164,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func setGold(_ value: Int, generation: UInt64) {
         guard editGeneration == generation, goldUnavailableReason == nil,
-              (0...9999).contains(value), value != gold else { return }
-        send(.setGold(value), operation: "referenceFixture.metric.gold", announceSuccess: false)
+              ReferenceFixtureCommand.Gold.bounds.contains(value), value != gold else { return }
+        send(.setGold(value), operation: ReferenceFixtureCheats.gold.label.rawKey, announceSuccess: false)
     }
 
     func setEnabled(_ value: Bool) {

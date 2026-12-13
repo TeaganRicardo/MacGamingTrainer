@@ -19,6 +19,7 @@ class CheatLabel:
 
     zh_cn: str
     en: str
+    key: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if not self.zh_cn.strip() or not self.en.strip():
@@ -84,6 +85,7 @@ class CheatDefinition:
     shortcut_id: str | None = None
     aliases: tuple[str, ...] = ()
     default_value: Any = None
+    bounds: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         if not self.id.strip():

@@ -428,6 +428,8 @@ def run_context_journey(*, state_only=True):
             module = project / "Modules" / name
             backend_package = module / "backend"
             shutil.copytree(FIXTURE / "backend", backend_package)
+            cheats = backend_package / "cheats.py"
+            cheats.write_text(cheats.read_text().replace("referenceFixture.", word.lower() + "Fixture."))
             adapter = backend_package / "adapter.py"
             adapter.write_text(
                 "import os\n"
