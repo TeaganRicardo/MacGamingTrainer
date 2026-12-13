@@ -21,7 +21,10 @@ enum DevelopmentWorkerRestart {
         func start(_ process: BackendProcess) throws -> TrainerBackendSession {
             let session = TrainerBackendSession(client: BackendClient(process: process))
             try session.start(descriptor: descriptor, backendScriptURL: manifest, applyPayload: { _ in },
-                              resetGameState: {}, log: { print($0) })
+                              resetGameState: {}, log: {
+                                  // Keep a UTF-8 record together when rebuilds also write to stdout.
+                                  try? FileHandle.standardOutput.write(contentsOf: Data("\($0)\n".utf8))
+                              })
             return session
         }
         let a = try start(BackendProcess(executableURL: worker, argumentsPrefix: []))
@@ -149,6 +152,73 @@ enum DevelopmentWorkerRestart {
         try await expect(.build)
         let survivor = await read(a, "status")
         precondition(survivor.result?["gold"] as? Int == 42 && b.lifecycleID == other)
+        // Same Host and two real backends. An owned child of A holds its
+        // reply while B completes a write. A's clean exit is not readiness.
+        try working.write(to: source, atomically: true, encoding: .utf8)
+        let received = home.appendingPathComponent("a/received")
+        let original = a.lifecycleID
+        var held: BackendReply?
+        a.send("connect", params: ["bootstrap": "held", "tickMs": 1], operation: "held",
+               requiresTrustedTarget: false, reply: { held = $0 })
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !FileManager.default.fileExists(atPath: received.path) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let sibling = await read(b, "set_gold", ["value": 52])
+        precondition(sibling.result?["gold"] as? Int == 52 && held == nil && b.lifecycleID == other)
+        let heldID = try String(contentsOf: received, encoding: .utf8)
+        try Data().write(to: home.appendingPathComponent("a/release"))
+        while held == nil { try await Task.sleep(for: .milliseconds(5)) }
+        precondition(held?.result?["id"] as? String == heldID && held?.result?["bootstrap"] as? String == "released")
+        precondition(held?.result?["ready"] as? Bool == false && held?.result?["recovery"] is NSNull)
+        let observation = await read(a, "status")
+        precondition(observation.result?["ready"] as? Bool == true)
+
+        for mode in ["missing", "cancel", "refused", "early", "malformed", "failed-exit", "stalled-exit",
+                     "held-output", "trailing", "replaced", "late"] {
+            if FileManager.default.fileExists(atPath: received.path) { try FileManager.default.removeItem(at: received) }
+            let response = await read(a, "connect", ["bootstrap": mode, "replacement": true])
+            guard let fields = response.result, let id = fields["id"] as? String, !id.isEmpty else {
+                fatalError("missing child result for \(mode)")
+            }
+            precondition(fields["ready"] as? Bool == false && a.lifecycleID == original)
+            if mode == "missing" || mode == "cancel" {
+                precondition(fields["bootstrap"] as? String == "notSent" && fields["recovery"] is NSNull)
+                precondition(!FileManager.default.fileExists(atPath: received.path))
+                continue
+            }
+            let dispatched = try String(contentsOf: received, encoding: .utf8)
+            precondition(dispatched == id)
+            if mode == "refused" {
+                precondition(fields["bootstrap"] as? String == "refused" && fields["recovery"] is NSNull)
+                continue
+            }
+            if mode == "late" {
+                let data = try Data(contentsOf: home.appendingPathComponent("a/late"))
+                let late = try JSONSerialization.jsonObject(with: data) as! Fields
+                precondition(late["id"] as? String == id && late["result"] as? Bool == true)
+            }
+            precondition(fields["bootstrap"] as? String == "unknown", "accepted uncertain child: \(mode)")
+            precondition((fields["recovery"] as? Fields)?["outcome"] as? String == "unknown")
+        }
+        let recovery = await read(a, "status")
+        let beforeRestart = try JSONSerialization.data(withJSONObject: recovery.result!["recovery"]!, options: .sortedKeys)
+        let lastID = try String(contentsOf: received, encoding: .utf8)
+        _ = try await a.replaceDevelopmentWorker(rollback: false, workspaceOpen: { false }, willRestart: {})
+        let blocked = await read(a, "connect", ["bootstrap": "blocked"])
+        precondition(blocked.result?["bootstrap"] as? String == "blocked" && blocked.result?["id"] as? String == "")
+        let afterRestart = try JSONSerialization.data(withJSONObject: blocked.result!["recovery"]!, options: .sortedKeys)
+        let stillLast = try String(contentsOf: received, encoding: .utf8)
+        let refused = await read(a, "set_gold", ["value": 55])
+        precondition(refused.failure?.code == "restart_required")
+        let unavailable = await read(a, "status")
+        let untouched = await read(b, "status")
+        precondition(afterRestart == beforeRestart && stillLast == lastID && a.lifecycleID != original)
+        precondition(unavailable.result?["ready"] as? Bool == false)
+        precondition(unavailable.result?["gold"] as? Int == recovery.result?["gold"] as? Int)
+        precondition(unavailable.result?["sends"] as? [String] == recovery.result?["sends"] as? [String])
+        precondition(untouched.result?["gold"] as? Int == 52 && b.lifecycleID == other)
+
         a.beginTermination()
         b.beginTermination()
         a.stop()
