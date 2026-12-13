@@ -622,11 +622,16 @@ def check_records(answers, editor, root):
     grants = [row for row in damaged if row["domain"] == "questRewards"]
     assert len(grants) == 2 and all(not row["editable"] for row in grants)
     generation = answers["records"]["baselineGeneration"]
+    # The worker already has all history edits staged and its disk source was
+    # replaced. Those edits cannot change the header or extra payloads. Compare
+    # these to the pinned full Python document, not its Lua-only semantic draft.
+    for i in range(3):
+        check_detail(answers[f"pinned-{i}"], editor, generation)
     for i, edit in enumerate(record_edits()):
         review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
         assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
-    for i in range(4):
-        check_detail(answers[f"pinned-{i}"], editor, generation)
+    check_detail(answers["pinned-3"], editor, generation)
+    assert answers["pinned-3"]["typedValue"] == {"luaType": "number", "value": 11.25}
     assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
     assert answers["records-apply"]["continuousDraftEntryIds"] == [
         "history:run:1:GameplayTime", "objective:UseSurfaceDoor",
