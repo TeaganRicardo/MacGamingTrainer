@@ -183,7 +183,17 @@ let edits = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendi
 for (i, edit) in edits.enumerated() {
     request("edit-\(i)", "save_editor_stage", records, edit)
 }
+let advanced = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("advanced.json"))) as! [Object]
+for (i, query) in advanced.enumerated() {
+    request("advanced-\(i)", "save_editor_query", records, query)
+}
+request("ambiguous-path", "save_editor_query", records,
+    ["domain": "advanced", "path": [["saveContainer": "payload"], 1, "dup"] as [Any]], failure: true)
+request("main-alias", "save_editor_query", records,
+    ["domain": "advanced", "path": [["saveContainer": "main"]]], failure: true)
 for (id, operation, value) in [
+    (#"advanced:["GameState","RunHistory",1,"GameplayTime"]:0"#, "set", 99),
+    (#"save-container:["header","timestamp"]:2"#, "set", 99),
     ("history:run:01:GameplayTime", "set", 1), ("history:run:1:GameplayTime", "set", -1),
     ("history:run:1:GameplayTime", "set", 9007199254740993),
     ("history:collection:ExorcisedNames:KnownBoon", "set", 1),
@@ -468,6 +478,21 @@ def record_queries():
             yield dict(domain="entities", scope="records", language=language, search=search, offset=offset, limit=limit)
 
 
+def advanced_queries():
+    header = {"saveContainer": "header"}
+    payload = {"saveContainer": "payload"}
+    binary = {"luaType": "string", "encoding": "base64", "value": "/w=="}
+    fixture = ["GameState", "AdvancedFixture"]
+    for path in ([], [header], [header, "notable_lua_data"], [payload], [payload, 1],
+                 [payload, 1, binary], [payload, 1, True], [payload, 1, 1],
+                 [payload, 1, {"luaType": "number", "encoding": "ieee754", "value": "000000000000f03f"}],
+                 [*fixture, "Members"], [*fixture, "Precision"], [*fixture, "Precision", "FloatBits"],
+                 ["GameState", "RunHistory", 1]):
+        yield dict(domain="advanced", language="en", path=path)
+    yield dict(domain="advanced", language="zh-CN", path=[header], search="关键")
+    yield dict(domain="advanced", language="zh-CN", path=[payload, 1], search="dup", offset=1, limit=1)
+
+
 def record_edits():
     for entry, value in [
         ("history:run:1:GameplayTime", 11.25), ("objective:UseSurfaceDoor", 0),
@@ -498,6 +523,18 @@ def check_records(answers, editor, root):
         assert fields(actual) == fields(expected), query
         if query["search"] == "月辉":
             assert actual["total"] > 0
+    # Advanced reads are physical (including the pre-draft run time). Only
+    # installed edit families may advertise mutation controls in the worker.
+    for i, query in enumerate(advanced_queries()):
+        page = editor.query(**query)
+        for row in page["items"]:
+            if row["editable"]:
+                row.update(editable=False, mutationKinds=[], readOnlyReason=(
+                    "原生存档编辑器暂时只支持查看这条记录。" if query["language"] == "zh-CN"
+                    else "Native Save Editor can currently only display this record."))
+        actual = answers[f"advanced-{i}"]
+        assert actual["baselineGeneration"] == answers["records"]["baselineGeneration"]
+        assert (actual["total"], actual["items"]) == (page["total"], page["items"]), query
     raw, = answers["raw-discovery"]["items"]
     assert [raw] == editor.query(domain="discover", search="foo", stateFilter="editable", language="en")["items"]
     assert raw["id"] == "objective:\u0301foo" and raw["rawTyped"] and raw["mutationKinds"] == ["set"]
@@ -835,6 +872,12 @@ def exercise(root):
     state["QuestStatus"] = LuaTable(0, 3, [
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
+    records.header.timestamp = 2**64 - 1
+    records.lua_values.append(LuaTable(1, 4, [
+        (1.0, table({"number": 3})), (True, table({"boolean": 4})), ("\udcff", table({"bytes": "\udcfb"})),
+        ("dup", table({"first": True})), ("dup", table({"second": True})),
+    ]))
+    (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))
     (root / "edits.json").write_text(json.dumps(list(record_edits())))
     (saves / "Profile9.sav").write_bytes(records.to_bytes())
     (root / "pages.json").write_text(json.dumps(list(record_queries())))

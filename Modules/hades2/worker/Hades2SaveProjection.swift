@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "progression", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "progression", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover", "advanced"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -13,7 +13,7 @@ extension Hades2SaveCodec {
               Self.projectedDomains.contains(domain),
               let scope = (params["scope"] ?? "all") as? String,
               ["records", "resources", "story", "growth", "all"].contains(scope),
-              let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty,
+              let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty || (domain == "advanced" && path.count <= 130),
               let filter = (params["stateFilter"] ?? "all") as? String,
               filter == "all" || (domain == "discover" && Self.discoveryFilters.contains(filter)),
               let search = (params["search"] ?? "") as? String, search.unicodeScalars.count <= 256,
@@ -25,6 +25,12 @@ extension Hades2SaveCodec {
         let needle = search.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let zh = language == "zh-CN"
         if domain != "discover" { page["nativeEvidenceUnavailable"] = false }
+        if domain == "advanced" {
+            let result = try Hades2SaveAdvanced(zh: zh).browse(document, path: path, search: search, offset: offset, limit: limit)
+            page["items"] = result.items
+            page["total"] = result.total
+            return page
+        }
         let story = domain == "entities" && ["story", "all"].contains(scope)
         var quests = [SaveObject]()
         let progress = domain == "progression"
