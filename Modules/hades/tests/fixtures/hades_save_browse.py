@@ -1,11 +1,12 @@
-"""Read-only physical occurrence parity against the real Hades workspace and Host worker."""
+"""Physical occurrence reads and SGB1 scalar edit parity against the real Hades workspace and Host worker."""
 
 from dataclasses import fields
 import json
 
+from games.hades import save_values
 from games.hades.save_workspace import HadesSaveWorkspace
 from games.hades.save_document import HadesSaveValueError
-from hades_save import Entries, RawNumber, build_save, environment
+from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
 def check_browse(home, saves, request, run):
@@ -38,6 +39,8 @@ def check_browse(home, saves, request, run):
 
     # Preserve all labels and typed data. No mutation instructions for raw records.
     def readonly(row):
+        if row["id"].startswith("h:") and row["id"] != "h:notable_lua_data":
+            return row
         row.pop("warning")
         row.update(editable=False, operations=[])
         return row
@@ -139,4 +142,74 @@ def check_browse(home, saves, request, run):
     replies = {r["id"]: r for r in run(*batch)}
     assert result("touch") == result("retained")
     assert replies["evicted"]["error"]["code"] == "invalid_request"
+    check_header_scalars(home, saves, request, run)
     print("Hades Swift Save: physical detail, nested owner pages, baseline rotation and MRU verified")
+
+
+def check_header_scalars(home, saves, request, run):
+    source = {"rootId": "main", "relativePath": "Profile1.sav"}
+    target = {"rootId": "main", "relativePath": "Profile2.sav"}
+    oracle, service = environment(home / "headers", running=True)
+    raw = build_save(state={"GameState": {"CompletedRunsCache": 2, "AccumulatedMetaPointsCache": 40,
+                                          "SpentShrinePointsCache": 3, "Flags": {"HardMode": True}}})
+    previous = build_save(333)
+    for folder in (saves, oracle):
+        (folder / "Profile1.sav").write_bytes(raw)
+        (folder / "Profile2.sav").write_bytes(previous)
+
+    def edit(tag, op, **kw):
+        return request(tag, "save_editor_" + op, workspaceId="$open", baselineGeneration="$open", **kw)
+
+    def set_field(tag, key, value):
+        return edit(tag, "stage", entryId=key, operation="set", value=save_values.typed(value))
+
+    opened = request("open", "save_editor_open", source=source, target=target)
+    timestamp = str(0x0102030405060708)
+    batch = [set_field("formatted", "h:timestamp", "00" + timestamp), set_field("same", "h:timestamp", timestamp),
+             set_field("signed", "h:easy_mode", -0.0), set_field("clear", "h:easy_mode", 0),
+             set_field("fullwidth", "h:timestamp", "１２３"), set_field("stamp", "h:timestamp", str(2**64 - 1)),
+             set_field("runs", "h:completed_runs", 2**32 - 1), set_field("mode", "h:easy_mode", 255), set_field("hard", "h:hard_mode", 0),
+             set_field("meta", "h:accumulated_meta_points", 2**31), set_field("heat", "h:active_shrine_points", 99),
+             set_field("where", "h:location", b"\xef\xbb\xbf\x00\xff".decode("utf-8", "surrogateescape")),
+             set_field("map", "h:map_name", "é"), set_field("next", "h:next_map_name", "e\u0301"),
+             edit("cn", "review", language="zh-CN")]
+    invalid = [set_field("badStamp", "h:timestamp", str(2**64)), set_field("numeric", "h:timestamp", 12),
+               set_field("badMode", "h:hard_mode", 256), set_field("negative", "h:completed_runs", -1),
+               set_field("tooBig", "h:active_shrine_points", 2**32), set_field("labels", "h:notable_lua_data", "not a list"),
+               set_field("bool", "h:easy_mode", True), set_field("fraction", "h:completed_runs", 2.5),
+               set_field("oversize", "h:map_name", "x" * 16384)]
+    loaded, *replies = run(opened, *batch, *invalid, edit("retained", "review"), edit("write", "apply"),
+                           set_field("stale", "h:timestamp", "1"))
+    ws = HadesSaveWorkspace.open(service, source=source, target=target)
+    actual = {reply["id"]: reply for reply in replies}
+    compare_stored_rows(ws, loaded, batch, actual)
+    assert all(not actual[item["id"]]["ok"] for item in invalid)
+    assert actual["stale"]["error"]["code"] == "stale_baseline"
+    assert actual["retained"]["result"] == actual["next"]["result"]
+    ws.apply(baseline_generation=ws.baseline_generation)
+    assert (saves / "Profile2.sav").read_bytes() == (oracle / "Profile2.sav").read_bytes()
+    assert (saves / "Profile1.sav").read_bytes() == raw
+    applied = actual["write"]["result"]
+    assert applied["verified"] and applied["hot"] and applied["changeCount"] == 9
+    sid = applied["previousSnapshotId"]
+    restore, = run(request("restore", "core.save.restore", snapshotId=sid, preserveCurrent=True))
+    assert restore["result"]["operation"]["restored"] and (saves / "Profile2.sav").read_bytes() == previous
+
+    # Matching explicit and physical writes retain both intents, but only
+    # implicit projections belong in effects. Returning to baseline withdraws one.
+    batch, conflicts = [], set()
+    for name, suffix, value, original in (("completed_runs", "1", 7, 2), ("accumulated_meta_points", "3", 8, 40),
+                                          ("active_shrine_points", "5", 9, 3), ("hard_mode", "7/1", False, 1)):
+        cache, field = "p:$open:0/1/" + suffix, "h:" + name
+        batch += [set_field(name + "first", field, 14), set_field(name + "badCache", cache, value),
+                  set_field(name + "remove", field, original), set_field(name + "cache", cache, value),
+                  set_field(name + "badField", field, 14), set_field(name + "both", field, int(value)),
+                  set_field(name + "implicit", field, original)]
+        conflicts.update((name + "badCache", name + "badField"))
+    loaded, *replies = run(opened, *batch)
+    actual = {reply["id"]: reply for reply in replies}
+    assert all(actual[tag]["error"]["presentation"].endswith("headerConflict") for tag in conflicts)
+    ws = HadesSaveWorkspace.open(service, source=source, target=target)
+    compare_stored_rows(ws, loaded, [item for item in batch if item["id"] not in conflicts], actual)
+    assert (saves / "Profile2.sav").read_bytes() == previous
+    print("Hades Swift Save: nine fixed SGB1 fields, explicit/projected conflicts, hot Apply and restore verified")

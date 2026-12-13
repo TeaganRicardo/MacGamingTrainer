@@ -163,7 +163,9 @@ struct HadesLuaBrowser {
             }
             guard try draft.claim(.aspect(address), physical: true, value: replacement) else { return }
         }
-        _ = projectHeader(id, keys: keys, replacement: replacement, into: &draft.file.header)
+        if !item.sameScalar(as: replacement), let (field, number) = projectedHeader(id, keys: keys, replacement: replacement) {
+            try draft.setHeader(field, value: .number(bits: Double(number).bitPattern), projected: true)
+        }
         draft.file.values[0].replaceValue(at: tokens.dropFirst().map { $0 / 2 }[...], with: replacement)
     }
 
