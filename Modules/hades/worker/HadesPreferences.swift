@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Current Hades settings and all previously shipped document shapes. Existing
@@ -17,6 +18,7 @@ enum HadesPreferences {
     private static let featureKeys = toggles.union(multipliers).union([
         "dashBonus", "moneyMultiplier", "resourceMultiplier",
     ])
+    static let rarities: Set<String> = ["Common", "Rare", "Epic", "Heroic"]
     static let resources: Set<String> = [
         "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
     ]
@@ -95,24 +97,31 @@ enum HadesPreferences {
             keys == original.union(["boonRarityEnabled", "gameSpeed"])
     }
 
+    static func number(_ value: Any?, _ range: ClosedRange<Double>, integral: Bool = false) throws -> Double {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+              range.contains(n.doubleValue), !integral || n.doubleValue.rounded() == n.doubleValue
+        else { throw BackendStorageError.malformed }
+        return n.doubleValue
+    }
+
+    static func resourceLocks(_ raw: Any?) throws -> [String: Int] {
+        guard let locks = raw as? Fields, resources.isSuperset(of: locks.keys) else {
+            throw BackendStorageError.malformed
+        }
+        return try locks.mapValues { Int(try number($0, 0...1_000_000_000, integral: true)) }
+    }
+
     static func normalize(_ raw: Fields, _ version: Int) throws -> Fields {
         guard shape(Set(raw.keys), version) else { throw BackendStorageError.malformed }
         var values = defaults
         for (name, value) in raw { values[aliases[name] ?? name] = value }
-        func number(_ value: Any?, _ range: ClosedRange<Double>, integral: Bool = false) throws -> Double {
-            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                  range.contains(n.doubleValue), !integral || n.doubleValue.rounded() == n.doubleValue
-            else { throw BackendStorageError.malformed }
-            return n.doubleValue
-        }
         for name in toggles.union(["boonForceLegendary", "boonForceDuo"]) {
             guard let field = values[name] as? NSNumber, CFGetTypeID(field) == CFBooleanGetTypeID()
             else { throw BackendStorageError.malformed }
         }
-        guard let rarity = values["boonRarityTarget"] as? String,
-              ["Common", "Rare", "Epic", "Heroic"].contains(rarity),
-              let locks = values["resourceLocks"] as? Fields, resources.isSuperset(of: locks.keys)
-        else { throw BackendStorageError.malformed }
+        guard let rarity = values["boonRarityTarget"] as? String, rarities.contains(rarity) else {
+            throw BackendStorageError.malformed
+        }
         for name in multipliers { _ = try number(values[name], 0.1...100) }
         for name in ["moneyMultiplier", "resourceMultiplier"] { _ = try number(values[name], 1...100) }
         for name in ["fishingChance", "chaosGateChance"] where !(values[name] is NSNull) {
@@ -130,7 +139,7 @@ enum HadesPreferences {
             guard values[toggle] as? Bool == false else { throw BackendStorageError.malformed }
             values[key] = Int(try number(values[key], 0...1_000_000_000, integral: true))
         }
-        values["resourceLocks"] = try locks.mapValues { Int(try number($0, 0...1_000_000_000, integral: true)) }
+        values["resourceLocks"] = try resourceLocks(values["resourceLocks"])
         return values
     }
 
