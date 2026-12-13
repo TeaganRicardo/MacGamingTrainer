@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "arcana", "overview", "discover"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "quests", "arcana", "weapons", "overview", "discover"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -41,11 +41,17 @@ extension Hades2SaveCodec {
             cards = try Hades2SaveArcana.rows(document.gameState(), labels: .init(text, language),
                                               search: domain != "discover" && !needle.isEmpty)
         }
+        var equipment = [SaveObject]()
+        if domain == "weapons" || domain == "discover" || domain == "entities" && ["all", "growth"].contains(scope) {
+            equipment = try Hades2SaveEquipment.rows(document.gameState(), .init(text, language))
+        }
         var items: [SaveObject]
         if domain == "overview" {
             items = try overview(document.gameState(), pending: pendingCount, zh: zh)
         } else if domain == "quests" {
             items = try quests + Hades2SaveHistory(text: text, zh: zh).objectives(document.gameState(), includeStored: true)
+        } else if domain == "weapons" {
+            items = equipment
         } else if domain == "arcana" {
             items = cards
         } else if domain == "entities" && (scope == "story" || scope == "growth") {
@@ -68,6 +74,7 @@ extension Hades2SaveCodec {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
             items += quests
+            items += equipment.filter { $0["id"] as? String != "familiarSelection" }
             items += cards.filter { $0["rawTyped"] == nil }
             page["scope"] = scope
             let (total, entities) = Self.group(items, search: needle, offset: offset, limit: limit)
@@ -77,7 +84,7 @@ extension Hades2SaveCodec {
             return page
         }
         if domain == "discover" {
-            items = try discover(items + cards, state: document.gameState(), search: needle, filter: filter, zh: zh)
+            items = try discover(items + cards + equipment, state: document.gameState(), search: needle, filter: filter, zh: zh)
         } else {
             items.removeAll { row in
                 (domain != "quests" && domain != "arcana" && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
@@ -106,7 +113,8 @@ extension Hades2SaveCodec {
             let primary = title.lowercased()
             var rank = 4
             if words.isEmpty {
-                if key.hasPrefix("arcana:"), !entries.contains(where: { $0["editable"] as? Bool == true }) { continue }
+                if entries[0]["domain"] as? String == "weapons" || key.hasPrefix("arcana:"),
+                   !entries.contains(where: { $0["editable"] as? Bool == true }) { continue }
                 // Keep a whole recorded run even when every measure is zero.
                 // Other identities need a populated balance, statistic or objective.
                 guard entries.contains(where: { row in
@@ -114,6 +122,7 @@ extension Hades2SaveCodec {
                     // Only stored quests enter an unfiltered page; the action's
                     // false value means the reward is still available.
                     if row["domain"] as? String == "questRewards" { return row["editable"] as? Bool == true }
+                    if row["domain"] as? String == "weapons" { return meaningful(row["value"]) }
                     let visible = row["editable"] as? Bool == true || row["domain"] as? String == "progression"
                     return visible && ((row["value"] as? NSNumber)?.doubleValue ?? 0) != 0
                 }) else { continue }
@@ -172,12 +181,19 @@ extension Hades2SaveCodec {
         }
     }
 
-    /// Discovery in this diagnostic worker is confined to the scalar catalog.
+    private static func meaningful(_ value: Any?) -> Bool {
+        if let text = value as? String { return !text.isEmpty }
+        return ((value as? NSNumber)?.doubleValue ?? 0) != 0
+    }
+
+    /// Discovery in this diagnostic worker is confined to the semantic catalog.
     /// Raw, narrative and other domain-specific paths stay in the Python workspace.
     private func discover(_ rows: [SaveObject], state: LuaValue, search: String,
                           filter: String, zh: Bool) throws -> [SaveObject] {
         let rank = ["observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3]
         let messages = [
+            "readOnly": ("当前可识别，但尚无经过验证的独立写入所有权。",
+                "Recognized state is read-only because independent write ownership is not verified."),
             "editable": ("已记录，并且原生所有权已验证，可安全编辑。", "Observed with verified native ownership; supported for editing."),
             "editableAbsent": ("原生已知项目当前未记录；其所有权已验证，可通过受支持操作写入。",
                 "Native-known state is absent; its verified owner supports the advertised edit."),
@@ -192,6 +208,17 @@ extension Hades2SaveCodec {
             if !search.isEmpty && !(terms + aliases).contains(where: { $0.lowercased().contains(search) }) { continue }
             let owner: String
             if let blocked = row["ownerState"] as? String { owner = blocked }
+            else if row["domain"] as? String == "weapons" {
+                let path = row["path"] as! [String]
+                var item: LuaValue? = state
+                var unknown = false
+                for key in path.dropFirst() {
+                    guard let parent = item else { break }
+                    guard case .table = parent else { unknown = true; break }
+                    item = try parent.child(key)
+                }
+                owner = unknown ? "unknown" : item != nil || Self.meaningful(row["value"]) ? "observed" : "absent"
+            }
             else if (row["id"] as! String).hasPrefix("card:") {
                 let path = row["path"] as! [String]
                 let record = try state.child(path[1])?.child(path[2])
@@ -205,10 +232,11 @@ extension Hades2SaveCodec {
                 if search.isEmpty && owner != "observed" { continue }
             } else if filter != owner && filter != (editable ? "editable" : "readOnly") { continue }
             let code = row["blockReasonCode"] as? String ?? (owner == "observed" ? "editable" : "editableAbsent")
-            let label = messages[code]!
+            let label = messages[code] ?? messages["readOnly"]!
             row["state"] = owner
             row["reasonCode"] = code
-            row["reason"] = zh ? label.0 : label.1
+            if messages[code] == nil, let detail = row["blockReasonDiagnostic"] { row["reason"] = detail }
+            else { row["reason"] = zh ? label.0 : label.1 }
             matches.append(row)
         }
         func key(_ row: SaveObject) -> (Int, Int, String, String, String) {
