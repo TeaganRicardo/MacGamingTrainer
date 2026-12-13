@@ -54,11 +54,22 @@ struct Hades2DetachedScan {
         version = reported.hasPrefix("1.") ? reported : "1." + reported
         pid = current?.lifetime.pid
         recovery = presence.recovery()
-        fields = [
+        fields.merge([
             "pid": pid as Any? ?? NSNull(), "warnings": warnings, "warningArguments": arguments,
             "steamBuild": identity.build as Any? ?? NSNull(), "runtimeImageRequired": presence.requiresImage(current?.lifetime),
             "status": recovery != nil ? "restart_required" : pid == nil ? "not_running" : "disconnected",
-        ]
+        ]) { _, current in current }
+    }
+
+    // A manual disconnect keeps the last recovery evidence. A failed status
+    // read refreshes it and gives any pending operation precedence.
+    mutating func disconnect(refreshRecoveryFrom presence: Hades2Presence? = nil) {
+        fields["catalogGeneration"] = NSNull()
+        fields["status"] = "disconnected"
+        if let presence {
+            recovery = presence.recovery()
+            if recovery != nil { fields["status"] = "restart_required" }
+        }
     }
 
     private static func inspect(_ install: SteamBundleInstall) throws -> (Any?, String?, String) {

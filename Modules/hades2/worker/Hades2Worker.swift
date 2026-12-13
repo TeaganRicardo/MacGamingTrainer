@@ -45,8 +45,12 @@ final class Hades2Worker: WorkerAdapter {
     private func configuration(_ action: SelectedWorkerCommand, _ params: Object) throws -> WorkerReply {
         guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
         do {
-            if action == .scan { return try profiles.refresh(presence) }
-            return try profiles.run(action, params)
+            switch action {
+            case .scan: return try profiles.refresh(presence)
+            case .disconnect: return profiles.disconnected()
+            case .runtimeReset: return profiles.observation() // No resident generation to reset.
+            default: return try profiles.run(action, params)
+            }
         } catch {
             previous = nil
             profileError = profiles.observation()
@@ -65,6 +69,8 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         }
         switch action {
+        case .disconnect where reader == nil, .runtimeReset where reader == nil:
+            return try publish(configuration(action, params), full: true)
         case .scan, .reloadPreferences, .resetDesired:
             return try publish(configuration(action, params), full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
@@ -77,6 +83,8 @@ final class Hades2Worker: WorkerAdapter {
             return try presence.observe(reader?.latest)
         case .status:
             guard let reader else {
+                previous = nil
+                profileError = profiles?.disconnected(refreshRecoveryFrom: presence)
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
             }
             return try publish(reader.status(), full: true)
