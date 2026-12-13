@@ -125,7 +125,13 @@ class GameFixture:
     def poll(self):
         path = self.directory / "request"
         if self.accepting and path.is_file():
-            packet = path.read_bytes()
+            receipt = self.exchange(path.read_bytes())
+            if receipt is not None:
+                (self.directory / "response").write_text(receipt, encoding="ascii")
+        return None
+
+    def exchange(self, packet):
+        if self.accepting:
             sequence, operation, value, requested_run, target = REQUEST_HEADER.unpack_from(packet)
             if sequence > self.sequence:
                 self.sequence = sequence
@@ -379,7 +385,7 @@ class GameFixture:
                 ))
                 wardrobe = f"{self.appearance_generation},{self.current_outfit},{self.current_head}"
                 outcome, detail = self.receipt_overrides.get(operation, (outcome, detail))
-                receipt = " ".join([
+                return " ".join([
                     str(sequence), str(self.run_id), *observations, spawned, spawned_level, outcome, detail,
                     self.biome, str(self.scene), str(self.remaining_enemies), str(self.total_enemies),
                     "false", "-,TheBadSeed",
@@ -389,7 +395,6 @@ class GameFixture:
                     )),
                     "true" if self.shop_present and self.shop_uses > 0 else "false", collector, wardrobe,
                 ])
-                (self.directory / "response").write_text(receipt, encoding="ascii")
         return None
 
 
