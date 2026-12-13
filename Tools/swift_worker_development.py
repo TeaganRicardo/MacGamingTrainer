@@ -113,10 +113,16 @@ def build_incrementally(game_id: str, output: Path, clean: bool, worker_inputs, 
             if linked:
                 staged = Path(temporary) / "worker"
                 subprocess.run(["swiftc", *paths.values(), "-o", staged], check=True)
-                if worker_inputs(game_id) != (sources, binding) or any(sha256_file(p) != hashes[str(p)] for p in inputs):
-                    raise ValueError("Worker sources changed during the build; run it again.")
+            binary = sha256_file(staged if linked else output)
+            # A no-op also certifies the previous executable for these inputs.
+            if (
+                worker_inputs(game_id) != (sources, binding)
+                or configuration(flags, native) != config
+                or any(sha256_file(p) != hashes[str(p)] for p in inputs)
+            ):
+                raise ValueError("Worker inputs changed during the build; run it again.")
             record.write_text(json.dumps({
-                "config": config, "hashes": hashes, "binary": sha256_file(staged if linked else output),
+                "config": config, "hashes": hashes, "binary": binary,
             }))
             if linked:
                 staged.replace(output)
