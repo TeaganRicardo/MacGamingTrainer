@@ -11,7 +11,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             }
         }
         if command == "save_editor_query", let domain = (params["domain"] ?? "resources") as? String,
-           ["resources", "relationships", "narrative", "statistics", "history"].contains(domain) {
+           ["resources", "progression", "relationships", "narrative", "statistics", "history"].contains(domain) {
             return try dispatch(command, params: params) { codec, document, generation, _ in
                 try HadesLuaBrowser(codec: codec, document: document.file, generation: generation,
                                     language: params["language"] as? String ?? "en").ownerPage(params, domain: domain)
@@ -118,7 +118,14 @@ extension WorkerSave where Codec == HadesSaveResources {
                 if id.hasPrefix("aspectSelection:") {
                     return ["unchanged": try HadesSaveAspects.unchanged(id, value: input["value"], baseline: document.file)]
                 }
-                guard id.hasPrefix("resource:") || id.hasPrefix("p:"),
+                if id.hasPrefix("mirror:") {
+                    return ["unchanged": try HadesSaveMirror.unchanged(id, value: input["value"], baseline: document.file)]
+                }
+                if id.hasPrefix("p:") {
+                    let browser = HadesLuaBrowser(codec: codec, document: document.file, generation: generation, language: "en")
+                    return ["unchanged": try browser.resolve(id).item.sameScalar(as: .typedScalar(input["value"]))]
+                }
+                guard id.hasPrefix("resource:"),
                       case .number(let bits) = try HadesLuaValue.typedScalar(input["value"]) else { throw error }
                 let rows = try codec.stagedRows(document, entryIDs: [id], generation: generation, language: "en")
                 let original = rows.first { $0["id"] as? String == id }!["value"]

@@ -36,6 +36,12 @@ extension HadesLuaValue {
 extension HadesLuaBrowser {
     private static let relationshipRoots = ["Gift", "NPCInteractions", "AssistUnlocks"]
     static let labels = [
+        "MetaUpgrades": ["夜之圣镜 · 当前等级", "Mirror of Night · active ranks"],
+        "MetaUpgradesUnlocked": ["夜之圣镜 · 已解锁天赋", "Mirror of Night · unlocked talents"],
+        "MetaUpgradesSelected": ["夜之圣镜 · 当前天赋", "Mirror of Night · selected talents"],
+        "MetaUpgradeState": ["夜之圣镜 · 备用等级", "Mirror of Night · stored ranks"],
+        "MetaUpgradeStagesUnlocked": ["夜之圣镜 · 解锁阶段", "Mirror of Night · unlocked stages"],
+        "ActiveMutators": ["已启用挑战条件", "Active challenge conditions"],
         "Resources": ["资源库存", "Resource balances"],
         "LifetimeResourcesGained": ["累计获得资源", "Lifetime resource gains"],
         "LifetimeResourcesSpent": ["累计消耗资源", "Lifetime resource spending"],
@@ -188,6 +194,7 @@ extension HadesLuaBrowser {
     func ordinaryRow(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {
         try relationship(item, path: path, keys: keys, full: full)
             ?? resourceRecord(item, path: path, keys: keys, full: full)
+            ?? progression(item, path: path, keys: keys, full: full)
             ?? narrative(item, path: path, keys: keys, full: full)
             ?? runRecord(item, path: path, keys: keys, full: full)
     }
@@ -211,6 +218,10 @@ extension HadesLuaBrowser {
                 for key in keys { terms += [label(key, "en", catalog), label(key, "zh-CN", catalog)] }
                 switch domain {
                 case "narrative": try appendNarrativeText(&terms, keys: keys)
+                case "progression":
+                    if keys.count == 3, case .number(let bits) = keys[2] {
+                        terms.append(Self.mirrorSlot(Int(Double(bitPattern: bits))).zh)
+                    }
                 case "relationships":
                     if keys.count == 5 { terms.append("新获信物与效果 #" + keys.last!.display) }
                 default:
@@ -223,6 +234,7 @@ extension HadesLuaBrowser {
         func visit(_ node: HadesLuaValue, _ path: [String], _ keys: [HadesLuaValue], depth: Int, include: Bool) throws {
             let fields: SaveObject?
             switch domain {
+            case "progression": fields = try progression(node, path: path, keys: keys, full: false)
             case "resources": fields = try resourceRecord(node, path: path, keys: keys, full: false)
             case "relationships": fields = try relationship(node, path: path, keys: keys, full: false)
             case "narrative": fields = try narrative(node, path: path, keys: keys, full: false)
@@ -275,14 +287,23 @@ extension HadesLuaBrowser {
                               depth: 2, include: true)
                 }
             }
+            func semantic(_ fields: SaveObject, keys: [HadesLuaValue]) throws {
+                var row = fields
+                row.removeValue(forKey: "domain")
+                row["typedValue"] = row.removeValue(forKey: "value")
+                row["baselineGeneration"] = generation
+                try append(row, keys: keys)
+            }
             switch domain {
+            case "progression":
+                for pair in try HadesSaveMirror.read(document) {
+                    try semantic(pair.row(language), keys: pair.keys)
+                }
+                try roots(Self.progressionRoots, under: "GameState")
             case "resources":
-                for var row in try codec.balances(document, language: language) {
+                for row in try codec.balances(document, language: language) {
                     let key = (row["id"] as! String).dropFirst("resource:".count)
-                    row.removeValue(forKey: "domain")
-                    row["typedValue"] = row.removeValue(forKey: "value")
-                    row["baselineGeneration"] = generation
-                    try append(row, keys: [.string(Data(key.utf8))])
+                    try semantic(row, keys: [.string(Data(key.utf8))])
                 }
                 try roots(Self.resourceRoots, under: "GameState")
             case "relationships": try roots(Self.relationshipRoots, under: "GameState")

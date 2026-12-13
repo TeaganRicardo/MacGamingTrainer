@@ -23,6 +23,16 @@ enum HadesCatalogKey: ExpressibleByStringLiteral {
 }
 
 extension HadesLuaValue {
+    func sameScalar(as other: Self) -> Bool {
+        switch (self, other) {
+        case (.none, .none): return true
+        case (.boolean(let a), .boolean(let b)): return a == b
+        case (.number(let a), .number(let b)): return a == b
+        case (.string(let a), .string(let b)): return a == b
+        default: return false
+        }
+    }
+
     /// Missing values use the field default. A non-table owner or duplicate key has
     /// no unique semantic owner and remains a physical Advanced edit.
     func child(_ key: HadesCatalogKey, missing: Self) -> Self? {
@@ -62,23 +72,22 @@ struct HadesSaveResources: SaveEditorCodec {
         var selection: HadesSaveAspects.Selection?
         var explicit = false
 
-        // One inventory value can appear as both a semantic balance and a physical
-        // occurrence. Keep both review intents, but write the underlying slot once.
-        private var balances = [Data: (physical: Bool, bits: UInt64?)]()
+        // A semantic action and a physical occurrence can address the same
+        // slot. Keep both review intents, but write a shared value only once.
+        enum Slot: Hashable { case balance(Data), mirror(Data) }
+        private var writes = [Slot: (physical: Bool, value: HadesLuaValue)]()
 
         init(file: HadesSaveDocument) { self.file = file }
 
-        mutating func claimBalance(_ key: Data, physical: Bool, value: HadesLuaValue) throws -> Bool {
-            var bits: UInt64?
-            if case .number(let number) = value { bits = number }
-            if let previous = balances[key], previous.physical != physical {
-                guard previous.bits == bits else {
+        mutating func claim(_ key: Slot, physical: Bool, value: HadesLuaValue) throws -> Bool {
+            if let previous = writes[key], previous.physical != physical {
+                guard previous.value.sameScalar(as: value) else {
                     throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.overlappingActions",
-                                      "Two edits target the same resource balance.")
+                                      "Two edits target the same stored value.")
                 }
                 return false
             }
-            balances[key] = (physical, bits)
+            writes[key] = (physical, value)
             return true
         }
     }
@@ -106,7 +115,7 @@ struct HadesSaveResources: SaveEditorCodec {
 
     func rows(_ document: Document, language: String) throws -> [SaveObject] {
         try balances(document.file, language: language)
-            + HadesSaveMirror.read(document.file).map { $0.row(language, lookup: true) }
+            + HadesSaveMirror.read(document.file).map { $0.row(language) }
             + HadesSaveAspects(file: document.file, catalog: catalog).rows(language)
     }
 
@@ -172,7 +181,7 @@ struct HadesSaveResources: SaveEditorCodec {
             return try HadesSaveAspects.edit(&draft, id: entryID, value: value)
         }
         if entryID.hasPrefix("mirror:") {
-            return try HadesSaveMirror.edit(&draft.file, id: entryID, value: value)
+            return try HadesSaveMirror.edit(&draft, id: entryID, value: value)
         }
         if entryID.hasPrefix("p:") {
             // Core admitted this exact ID against its own generation in stagedRows.
@@ -188,7 +197,7 @@ struct HadesSaveResources: SaveEditorCodec {
         }
         let key = Data(entryID.dropFirst("resource:".count).utf8)
         let replacement = HadesLuaValue.number(bits: amount.bitPattern)
-        guard try draft.claimBalance(key, physical: false, value: replacement) else { return }
+        guard try draft.claim(.balance(key), physical: false, value: replacement) else { return }
         let path = Self.owner + [.text(key)]
         // A missing balance reads as zero. Only a raw IEEE zero requests an
         // explicit slot when the displayed value has not changed.
@@ -202,9 +211,6 @@ struct HadesSaveResources: SaveEditorCodec {
         func row(_ input: SaveObject) -> SaveObject {
             var result = input
             result.removeValue(forKey: "domain")
-            // Core matched both names before paging. Restore the requested display name.
-            if language == "en", (input["id"] as? String)?.hasPrefix("mirror:") == true,
-               let english = input["englishName"] { result["name"] = english }
             result["typedValue"] = result.removeValue(forKey: "value")
             return result
         }
