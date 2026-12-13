@@ -483,12 +483,14 @@ def advanced_queries():
     payload = {"saveContainer": "payload"}
     binary = {"luaType": "string", "encoding": "base64", "value": "/w=="}
     fixture = ["GameState", "AdvancedFixture"]
-    for path in ([], [header], [header, "notable_lua_data"], [payload], [payload, 1],
+    for path in ([], [header], [header, "notable_lua_data"],
+                 [header, {"luaType": "string", "value": "notable_lua_data"}], [payload], [payload, 1],
                  [payload, 1, binary], [payload, 1, True], [payload, 1, 1],
                  [payload, 1, {"luaType": "number", "encoding": "ieee754", "value": "000000000000f03f"}],
                  [*fixture, "Members"], [*fixture, "Precision"], [*fixture, "Precision", "FloatBits"],
                  ["GameState", "RunHistory", 1]):
         yield dict(domain="advanced", language="en", path=path)
+    yield dict(domain="advanced", language="en", path=[payload, 1], search="9007199254740994.0")
     yield dict(domain="advanced", language="zh-CN", path=[header], search="关键")
     yield dict(domain="advanced", language="zh-CN", path=[payload, 1], search="dup", offset=1, limit=1)
 
@@ -873,9 +875,10 @@ def exercise(root):
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
     records.header.timestamp = 2**64 - 1
-    records.lua_values.append(LuaTable(1, 4, [
+    records.lua_values.append(LuaTable(1, 8, [
         (1.0, table({"number": 3})), (True, table({"boolean": 4})), ("\udcff", table({"bytes": "\udcfb"})),
         ("dup", table({"first": True})), ("dup", table({"second": True})),
+        (2.0**53, 1), (2.0**53 + 2, 2), (-9_999_999_999_999_998.0, 3), (1e16, 4),
     ]))
     (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))
     (root / "edits.json").write_text(json.dumps(list(record_edits())))

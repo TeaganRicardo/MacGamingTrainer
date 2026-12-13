@@ -61,6 +61,10 @@ extension Hades2SaveAdvanced {
             switch self {
             case .string(let bytes): String(data: bytes, encoding: .utf8) ?? "base64:" + bytes.base64EncodedString()
             case .integer(let n): n.stringValue
+            // Swift switches to exponent notation above 2^53; Python keeps
+            // these integral doubles in decimal until 1e16, including in IDs.
+            case .number(let n) where abs(n) > 9_007_199_254_740_992 && abs(n) < 1e16:
+                String(Int64(n)) + ".0"
             case .number(let number): String(number)
             case .boolean(let flag): flag ? "True" : "False"
             }
@@ -71,7 +75,7 @@ extension Hades2SaveAdvanced {
             case .integer(let n): return n.stringValue
             case .boolean(let flag): return String(flag)
             case .number(let x):
-                return x.isFinite ? String(x) : #"{"luaType":"number","encoding":"nonfinite","value":"\#(x)"}"#
+                return x.isFinite ? display : #"{"luaType":"number","encoding":"nonfinite","value":"\#(x)"}"#
             case .string(let bytes):
                 // Match the escaped path token, including Python's surrogate
                 // escapes for individual non-UTF8 Lua bytes.

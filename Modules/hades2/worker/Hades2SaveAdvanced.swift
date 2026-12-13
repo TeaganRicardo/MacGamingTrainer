@@ -55,7 +55,8 @@ struct Hades2SaveAdvanced {
                                 count: field.key == "notable_lua_data" ? document.header.notable.count : nil)
                     }
                 } else {
-                    guard components.count == 1, components.first as? String == "notable_lua_data" else { throw Self.invalid }
+                    guard components.count == 1, let component = components.first,
+                          try Key(component: component) == .text("notable_lua_data") else { throw Self.invalid }
                     prefix.append(.text("notable_lua_data"))
                     for (i, name) in document.header.notable.enumerated() {
                         include(i, .integer(NSNumber(value: i + 1)), .string(Data(name.utf8)), labels: Self.notable)
