@@ -7,6 +7,7 @@ final class Hades2Profiles {
     private static let versions = 3...7
     private static let aliases = ["godMode": "invincibility", "applyNextRoomReward": "applyWorldExit"]
     private let profiles: ProfileStore
+    private let legacy: Hades2LegacyData
     private let desired: VersionedDocumentStore
     private let version: String
     private let recovery: Fields?
@@ -21,6 +22,7 @@ final class Hades2Profiles {
                                              codec: JournalFormat.receipts(version: 1))
         do { recovery = try journal.describe() }
         catch { recovery = ["outcome": "unavailable", "presentation": "hades2.error.recoveryFailed"] }
+        legacy = Hades2LegacyData(directory: directory)
         desired = VersionedDocumentStore(path: directory.appendingPathComponent("desired-state.json"),
                                          versions: Hades2Preferences.versions, quarantineCorrupt: true)
         profiles = ProfileStore(root: directory.appendingPathComponent("profiles"), versions: Self.versions,
@@ -93,6 +95,7 @@ final class Hades2Profiles {
 
     func observation(_ extra: Fields = [:]) -> WorkerReply {
         var state = Hades2Preferences.detached(values, version: version, recovery: recovery)
+        if legacy.warning { state["warnings"] = ["hades2.warning.dataMigrationFailed"] }
         for (key, value) in extra { state[key] = value }
         return WorkerReply(state, target: ["kind": "observation"])
     }
@@ -112,6 +115,10 @@ final class Hades2Profiles {
                 return WorkerReply(["saved": true, "name": clean, "profiles": list])
             case .loadProfile:
                 let row = try profiles.load(name)
+                if legacy.desiredBlocked {
+                    throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
+                                        diagnostic: "Legacy desired-state migration is incomplete.")
+                }
                 if let writeFailure { throw writeFailure }
                 let next = row["desired"] as! Fields
                 do { try desired.save(next) }
