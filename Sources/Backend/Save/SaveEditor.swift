@@ -4,6 +4,7 @@ import Foundation
 /// Core owns document lifetimes, target selection, draft review and durable writes.
 protocol SaveEditorCodec {
     associatedtype Document
+    var batchPlanner: SaveBatchPlanner<Document>? { get }
     var defaultTarget: Bool { get }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self
     func acceptsTarget(_ key: SaveKey) -> Bool
@@ -20,6 +21,7 @@ protocol SaveEditorCodec {
 }
 
 extension SaveEditorCodec {
+    var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
@@ -67,10 +69,37 @@ private func matchesEntry(_ row: SaveObject, _ id: String) -> Bool {
     (row["id"] as? String)?.utf8.elementsEqual(id.utf8) == true
 }
 
-private struct SaveEdit {
+// A structural codec resolves every occurrence against one baseline. The
+// same immutable edit object binds its result to the original slot, even if
+// that record vanishes or moves; only Core constructs the review envelope.
+final class SaveEdit {
     let id: String
     let operation: String
     let value: Any?
+
+    fileprivate init(id: String, operation: String, value: Any?) {
+        self.id = id
+        self.operation = operation
+        self.value = value
+    }
+}
+
+struct SaveEditEffect {
+    let id, name, before, after: String
+}
+
+struct SaveEditResult {
+    let edit: SaveEdit
+    let after: String?  // nil withdraws this intent
+    var effects: [SaveEditEffect]
+}
+
+typealias SaveBatchInput = (edit: SaveEdit, row: SaveObject)
+struct SaveBatchPlanner<Document> {
+    // Core isolates by round-trip unless the planner supplies its own independent snapshot.
+    var snapshot: ((Document) -> Document)? = nil
+    let prepare: (Document, [SaveBatchInput], _ generation: String, _ language: String,
+                  _ stagedSet: String?) throws -> (Document, [SaveEditResult])
 }
 
 private final class SaveDocument<Codec: SaveEditorCodec> {
@@ -217,15 +246,69 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         for edit in doc.edits {
             try doc.codec.edit(&draft, entryID: edit.id, operation: edit.operation, value: edit.value)
         }
-        let bytes = try doc.codec.encode(draft)
-        let normalized = try doc.codec.decode(bytes)
-        guard try doc.codec.encode(normalized) == bytes else { throw SaveFailure.value("Unstable save encoding.") }
+        return try normalized(draft, codec: doc.codec)
+    }
+
+    private func normalized(_ draft: Codec.Document, codec: Codec) throws -> (Codec.Document, Data) {
+        let bytes = try codec.encode(draft)
+        let normalized = try codec.decode(bytes)
+        guard try codec.encode(normalized) == bytes else { throw SaveFailure.value("Unstable save encoding.") }
         return (normalized, bytes)
+    }
+
+    private func prepared(_ doc: Document, planner: SaveBatchPlanner<Codec.Document>, edits: [SaveEdit],
+                          language: String, stagedSet: String? = nil) throws
+        -> (candidate: Codec.Document, bytes: Data, review: SaveObject, retained: [SaveEdit]) {
+        var retained = edits
+        while true {
+            let baseline = try planner.snapshot?(doc.original) ?? doc.codec.decode(doc.codec.encode(doc.original))
+            let rows = try doc.codec.stagedRows(baseline, entryIDs: retained.map(\.id),
+                                                generation: doc.generation, language: language)
+            let inputs: [SaveBatchInput] = try retained.map { edit in
+                guard let row = rows.first(where: { matchesEntry($0, edit.id) }),
+                      (row["operations"] as? [String])?.contains(edit.operation) == true else {
+                    throw SaveFailure.value("Unknown or read-only entry.")
+                }
+                return (edit, row)
+            }
+            let (proposal, results) = try planner.prepare(baseline, inputs, doc.generation, language, stagedSet)
+            guard results.count == retained.count, zip(results, retained).allSatisfy({ $0.edit === $1 }) else {
+                throw SaveFailure.value("Mismatched save edit results.")
+            }
+            // Removing an intent can change sibling effects or expose an invalid
+            // dependency. Replan that strictly smaller set before accepting it.
+            if results.contains(where: { $0.after == nil }) {
+                retained = results.compactMap { $0.after == nil ? nil : $0.edit }
+                continue
+            }
+            let (document, bytes) = try normalized(proposal, codec: doc.codec)
+            try doc.codec.validate(document)
+            let actions = zip(inputs, results).map { input, result -> SaveObject in
+                let (edit, row) = input
+                var action = row.filter { ["name", "owner", "group", "operations", "hasChildren", "warning",
+                                           "valueType", "choices"].contains($0.key) }
+                action["id"] = edit.id
+                action["operation"] = edit.operation
+                action["before"] = row["displayValue"]
+                action["after"] = result.after
+                action["value"] = edit.value ?? NSNull()
+                action["effects"] = result.effects.map {
+                    ["id": $0.id, "name": $0.name, "before": $0.before, "after": $0.after]
+                }
+                return action
+            }
+            let review: SaveObject = ["baselineGeneration": doc.generation, "actions": actions,
+                                      "count": actions.count, "effectCount": results.reduce(0) { $0 + $1.effects.count }]
+            return (document, bytes, review, retained)
+        }
     }
 
     private func review(_ doc: Document, _ language: String, stagedSet id: String? = nil) throws -> SaveObject {
         var output: SaveObject = ["baselineGeneration": doc.generation, "actions": [SaveObject](), "count": 0, "effectCount": 0]
         if doc.edits.isEmpty { return output }
+        if let planner = doc.codec.batchPlanner {
+            return try prepared(doc, planner: planner, edits: doc.edits, language: language).review
+        }
         let (draft, _) = try candidate(doc)
         let ids = doc.edits.map(\.id)
         let before = try doc.codec.stagedRows(doc.original, entryIDs: ids, generation: doc.generation, language: language)
@@ -261,14 +344,32 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return output
     }
 
-    private func apply(_ doc: Document, _ params: SaveObject) throws -> SaveObject {
+    private func apply(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
         guard let hot = saveBool(params["allowRunning"] ?? true) else { throw SaveFailure.editor("Invalid allowRunning.") }
-        guard let pending = (params["draftEntryIds"] ?? [String]()) as? [String], pending.isEmpty else {
+        let planner = doc.codec.batchPlanner
+        guard let pending = (params["draftEntryIds"] ?? [String]()) as? [String], planner != nil || pending.isEmpty else {
             throw SaveFailure.value("Confirm pending drafts first.")
         }
         guard !doc.edits.isEmpty else { throw SaveFailure.editor("No changes to apply.") }
-        let (draft, bytes) = try candidate(doc)
-        try doc.codec.validate(draft)
+        let draft: Codec.Document, bytes: Data
+        var continuous = [String]()
+        if let planner {
+            let plan = try prepared(doc, planner: planner, edits: doc.edits, language: language)
+            guard plan.retained.count == doc.edits.count else { throw SaveFailure.value("Staged edits changed.") }
+            (draft, bytes) = (plan.candidate, plan.bytes)
+            // Only stable, unstaged semantic entries offered by the resulting
+            // document can retain a text draft across generation rotation.
+            if !pending.isEmpty {
+                let rows = try doc.codec.stagedRows(draft, entryIDs: pending, generation: doc.generation, language: language)
+                let staged = Set(doc.edits.map { Data($0.id.utf8) })
+                continuous = pending.filter { id in
+                    !staged.contains(Data(id.utf8)) && rows.contains { matchesEntry($0, id) && saveBool($0["editable"]) == true }
+                }
+            }
+        } else {
+            (draft, bytes) = try candidate(doc)
+            try doc.codec.validate(draft)
+        }
         guard doc.recovery.isEmpty else {
             throw SaveFailure("rollback_failed", "host.save.error.rollbackFailed", "Unresolved save rollback.",
                               recoveryPath: doc.recovery.joined(separator: "\n"))
@@ -309,6 +410,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         output["runtimeReloaded"] = false
         output["relativePath"] = destination.key.relativePath
         output["changeCount"] = count
+        if planner != nil { output["continuousDraftEntryIds"] = continuous }
         return output
     }
 
@@ -359,30 +461,41 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                 throw SaveFailure.value("Unknown entry.")
             }
             return ["row": row]
-        case "save_editor_apply": return try apply(doc, params)
+        case "save_editor_apply": return try apply(doc, params, language)
         case "save_editor_stage", "save_editor_unstage", "save_editor_cancel":
-            let previous = doc.edits
+            let planner = doc.codec.batchPlanner
+            var proposed = doc.edits
             var stagedSet: String?
-            if command == "save_editor_cancel" { doc.edits.removeAll() }
+            if command == "save_editor_cancel" { proposed.removeAll() }
             else {
                 guard let id = params["entryId"] as? String, !id.isEmpty else { throw SaveFailure.value("Invalid entry.") }
-                if command == "save_editor_unstage" { doc.edits.removeAll { $0.id.utf8.elementsEqual(id.utf8) } }
+                if command == "save_editor_unstage" { proposed.removeAll { $0.id.utf8.elementsEqual(id.utf8) } }
                 else {
-                    guard let operation = params["operation"] as? String, ["set", "unset"].contains(operation) else {
+                    guard let operation = params["operation"] as? String,
+                          operation == "set" || operation == "unset" || (operation == "append" && planner != nil) else {
                         throw SaveFailure.editor("Unsupported edit.")
                     }
-                    let rows = try doc.codec.stagedRows(doc.original, entryIDs: [id], generation: doc.generation,
-                                                        language: language)
-                    guard let row = rows.first(where: { matchesEntry($0, id) }),
-                          (row["operations"] as? [String])?.contains(operation) == true else {
-                        throw SaveFailure.value("Unknown or read-only entry.")
+                    if planner == nil {
+                        let rows = try doc.codec.stagedRows(doc.original, entryIDs: [id], generation: doc.generation,
+                                                            language: language)
+                        guard let row = rows.first(where: { matchesEntry($0, id) }),
+                              (row["operations"] as? [String])?.contains(operation) == true else {
+                            throw SaveFailure.value("Unknown or read-only entry.")
+                        }
                     }
                     let update = SaveEdit(id: id, operation: operation, value: params["value"])
                     if operation == "set" { stagedSet = id }
-                    if let i = doc.edits.firstIndex(where: { $0.id.utf8.elementsEqual(id.utf8) }) { doc.edits[i] = update }
-                    else { doc.edits.append(update) }
+                    if let i = proposed.firstIndex(where: { $0.id.utf8.elementsEqual(id.utf8) }) { proposed[i] = update }
+                    else { proposed.append(update) }
                 }
             }
+            if let planner, !proposed.isEmpty {
+                let plan = try prepared(doc, planner: planner, edits: proposed, language: language, stagedSet: stagedSet)
+                doc.edits = plan.retained
+                return plan.review
+            }
+            let previous = doc.edits
+            doc.edits = proposed
             do { return try review(doc, language, stagedSet: stagedSet) }
             catch { doc.edits = previous; throw error }
         default: throw SaveFailure("unknown_command", "host.backend.error.invalidRequest", "Unknown Save Editor command.")

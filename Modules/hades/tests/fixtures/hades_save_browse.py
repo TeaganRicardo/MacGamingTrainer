@@ -1,11 +1,11 @@
-"""Physical occurrence reads and SGB1 header edit parity against the real Hades workspace and Host worker."""
+"""Physical occurrence and SGB1 header edit parity against the real Hades workspace and Host worker."""
 
 from dataclasses import fields
 import json
 
 from games.hades import save_values
 from games.hades.save_workspace import HadesSaveWorkspace
-from games.hades.save_document import HadesSaveValueError, LuaTable
+from games.hades.save_document import HadesSaveDocument, HadesSaveValueError, LuaTable, encode_lua
 from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
 
 
@@ -36,14 +36,6 @@ def check_browse(home, saves, request, run):
     def page(tag, path, offset=0, limit=100, doc="open", generation=None):
         return request(tag, "save_editor_query", workspaceId="$" + doc, domain="advanced", query="",
                        parentId=f"p:${generation or doc}:{path}", offset=offset, limit=limit)
-
-    # Preserve all labels and typed data. No mutation instructions for raw records.
-    def readonly(row):
-        if row["id"].startswith("h:"):
-            return row
-        row.pop("warning")
-        row.update(editable=False, operations=[])
-        return row
 
     paths = ("0", "0/1", "0/3", "0/7", "0/7/1", "0/7/3", "0/7/5", "0/7/8", "0/7/8/0",
              "0/7/9", "0/7/11", "0/7/13", "0/7/13/3", "1", "2")
@@ -95,20 +87,18 @@ def check_browse(home, saves, request, run):
                           .replace(ws.identifier, opened["workspaceId"]))
 
     for i, path in enumerate(paths):
-        expected = readonly(ws.detail(f"p:{ws.baseline_generation}:{path}")["row"])
+        expected = ws.detail(f"p:{ws.baseline_generation}:{path}")["row"]
         assert result(f"d{i}")["row"] == normalize(expected, generation), (path, result(f"d{i}"), expected)
     for i, (path, offset, limit) in enumerate(pages):
         expected = ws.query(domain="advanced", parentId=f"p:{ws.baseline_generation}:{path}", offset=offset, limit=limit)
-        expected["rows"] = [readonly(row) for row in expected["rows"]]
         assert result(f"p{i}") == normalize(expected, generation), (path, result(f"p{i}"), expected)
     for name in headers:
-        expected = readonly(ws.detail(name, language="zh-CN")["row"])
+        expected = ws.detail(name, language="zh-CN")["row"]
         assert result(name)["row"] == normalize(expected, generation)
     assert result("h:timestamp")["row"]["typedValue"] == {"luaType": "string", "value": str(0x0102030405060708)}
     for i, params in enumerate(searches):
         options = json.loads(json.dumps(params).replace("$open", ws.baseline_generation))
         expected = ws.query(domain="advanced", **options)
-        expected["rows"] = [readonly(row) for row in expected["rows"]]
         assert result(f"q{i}") == normalize(expected, generation), (params, result(f"q{i}"), expected)
     for tag in ["h:unknown", "scalar", "cross", "cross-parent", "stale", "stale-parent", *(f"invalid{i}" for i in range(len(invalid)))]:
         assert replies[tag]["error"]["code"] == "save_editor_invalid", replies[tag]
@@ -128,7 +118,7 @@ def check_browse(home, saves, request, run):
         assert error.code == replies["stale"]["error"]["code"]
     else:
         raise AssertionError("An old occurrence survived Apply")
-    fresh = readonly(ws.detail(f"p:{ws.baseline_generation}:0")["row"])
+    fresh = ws.detail(f"p:{ws.baseline_generation}:0")["row"]
     assert result("fresh")["row"] == normalize(fresh, applied["baselineGeneration"])
     assert result("fresh") != result("refresh")
     assert result("fresh-parent")["baselineGeneration"] == applied["baselineGeneration"]
@@ -143,6 +133,7 @@ def check_browse(home, saves, request, run):
     assert result("touch") == result("retained")
     assert replies["evicted"]["error"]["code"] == "invalid_request"
     check_header_fields(home, saves, request, run)
+    check_structural(home, saves, request, run)
     print("Hades Swift Save: physical detail, nested owner pages, baseline rotation and MRU verified")
 
 
@@ -225,3 +216,61 @@ def check_header_fields(home, saves, request, run):
     compare_stored_rows(ws, loaded, [item for item in batch if item["id"] not in conflicts], actual)
     assert (saves / "Profile2.sav").read_bytes() == previous
     print("Hades Swift Save: all ten SGB1 fields, explicit/projected conflicts, hot Apply and restore verified")
+
+
+def check_structural(home, saves, request, run):
+    # A removed pair and root shift later tokens. Review must still refer to
+    # the original occurrences, including the owner of the exposed cache.
+    source = {"rootId": "main", "relativePath": "Profile1.sav"}
+    target = {"rootId": "main", "relativePath": "Profile2.sav"}
+    oracle, service = environment(home / "structural", running=True)
+    game = Entries([("discard", 6), ("Resources", {"MetaPoints": 5, "GiftPoints": 8}),
+                    ("CompletedRunsCache", 17), ("CompletedRunsCache", 2), ("more", [1, 2])])
+    raw = build_save(state={"GameState": game}, extra=(False, {"raw": "old"}, b"\xff"))
+    previous = build_save(333)
+    for folder in (saves, oracle):
+        (folder / "Profile1.sav").write_bytes(raw)
+        (folder / "Profile2.sav").write_bytes(previous)
+
+    def edit(label, op, **params):
+        return request(label, "save_editor_" + op, workspaceId="$open", baselineGeneration="$open", **params)
+
+    def stage(label, path, op, value=None):
+        return edit(label, "stage", entryId="p:$open:" + path, operation=op, value=value)
+
+    typed = save_values.typed
+    pair = {"key": typed("\udcff"), "value": typed(LuaTable(1, 1, [(1, -0.0), ("x", "e\u0301")]))}
+    logical = "resource:MetaPoints"
+    batch = [
+        stage("removePair", "0/1/0", "unset"), stage("exposeCache", "0/1/7", "unset"),
+        stage("rename", "0/1/3/2", "set", typed("Extra")), stage("physical", "0/1/3/1", "set", typed(19)),
+        edit("semantic", "stage", entryId=logical, operation="set", value=typed(19)),
+        stage("removeRoot", "1", "unset"), stage("shifted", "2/1", "set", typed(-0.0)),
+        stage("append", "0/1/9", "append", pair), edit("undo", "unstage", entryId="p:$open:0/1/9"),
+        stage("again", "0/1/9", "append", pair), edit("cn", "review", language="zh-CN"),
+    ]
+    denied = [
+        stage("alias", "0/1/3/1", "set", typed(20)), stage("paired", "0/1/3/3", "unset"),
+        stage("ancestor", "0/1", "append", pair), stage("badKey", "0/1/9", "append", dict(pair, key=typed(None))),
+        stage("main", "0", "unset"), edit("header", "stage", entryId="h:completed_runs", operation="set", value=typed(9)),
+    ]
+    drafts = [logical, "p:$open:2/1", "resource:GiftPoints", "h:map_name", "resource:unknown"]
+    apply = edit("apply", "apply", draftEntryIds=drafts)
+    opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *batch, *denied,
+                           edit("kept", "review", language="zh-CN"), apply, apply, stage("stale", "2/1", "unset"))
+    actual = {r["id"]: r for r in replies}
+    ws = HadesSaveWorkspace.open(service, source=source, target=target)
+    compare_stored_rows(ws, opened, batch, actual)
+    assert not [item["id"] for item in denied if actual[item["id"]]["ok"]]
+    assert actual["kept"]["result"] == actual["cn"]["result"]
+    assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
+    result = actual["apply"]["result"]
+    expected = ws.apply(baseline_generation=ws.baseline_generation, draft_entry_ids=drafts)
+    assert result["verified"] and result["hot"] and result["changeCount"] == expected["changeCount"]
+    assert result["continuousDraftEntryIds"] == expected["continuousDraftEntryIds"]
+    saved = HadesSaveDocument.load(saves / "Profile2.sav")
+    reference = HadesSaveDocument.load(oracle / "Profile2.sav")
+    assert saved.header == reference.header and encode_lua(saved.lua_values) == encode_lua(reference.lua_values)
+    assert (saves / "Profile1.sav").read_bytes() == raw
+    restore, = run(request("restore", "core.save.restore", snapshotId=result["previousSnapshotId"], preserveCurrent=True))
+    assert restore["result"]["operation"]["restored"] and (saves / "Profile2.sav").read_bytes() == previous

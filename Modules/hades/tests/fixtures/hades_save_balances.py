@@ -54,8 +54,10 @@ def check_balances(home, saves, service, request, run):
         stage("balance", logical, 66), stage("alias", physical, 66), edit("review", "review", language="zh-CN"),
     ]
     conflicts = [stage("wrong", physical, 67), stage("type", physical, True), stage("other", logical, 68)]
+    batch[:0] = [*(stage(f"raw{i}", inventory + f"/{i}", 9) for i in (9, 11, 13)), edit("clearRaw", "cancel"),
+                 stage("key", inventory + "/8", 9), edit("clearKey", "cancel")]
     denied = [stage("reject" + str(i), key, 9) for i, key in enumerate([
-        inventory + "/9", inventory + "/11", inventory + "/13", inventory + "/8", inventory + "/99",
+        inventory + "/99",
         "resource:GiftPoints", "resource:LockKeys", "resource:LockKeys", "resource:SuperGems", inventory])]
     apply = edit("apply", "apply")
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target),

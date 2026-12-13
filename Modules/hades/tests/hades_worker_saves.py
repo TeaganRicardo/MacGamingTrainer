@@ -196,11 +196,6 @@ def check_resource_editor(home, saves, service, request, run):
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
     def projected(rows):
         normalized = json.loads(json.dumps(rows).replace(ws.baseline_generation, baseline))
-        for row in normalized:
-            if row["hasChildren"]:
-                row.update(editable=False, operations=[])
-            else:
-                row["operations"] = ["set"]
         return normalized
     assert results["query"]["rows"] == projected(ws.query(domain="resources", language="zh-CN")["rows"])
     assert results["detail"]["row"] == dict(ws.detail("resource:GiftPoints")["row"], baselineGeneration=baseline)
