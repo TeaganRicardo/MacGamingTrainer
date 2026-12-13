@@ -57,12 +57,17 @@ final class WorkerRouter {
         return data
     }
 
-    func route(_ request: [String: Any]) throws -> Data {
+    func route(_ request: [String: Any], payload: Data? = nil) throws -> Data {
         guard let id = Self.validID(request["id"]) else {
             return try errorReply(nil, .invalid("request id must be a UTF-8 string of 1 to 128 characters"))
         }
         let key = Data(id.utf8)
-        let stamp = try fingerprint(request)
+        let wideInteger = try payload.flatMap { try WideSaveInteger(request, payload: $0) }
+        var stamp = try fingerprint(request)
+        if let wideInteger {
+            stamp.append(0)
+            stamp.append(contentsOf: wideInteger.token.utf8)
+        }
         if let previous = receipts[key] {
             guard stamp == previous.fingerprint else {
                 return try errorReply(id, WorkerFailure("duplicate_conflict", "host.backend.error.invalidRequest",
@@ -75,9 +80,10 @@ final class WorkerRouter {
             return try errorReply(id, .invalid("command must be a non-empty string of at most 128 characters"),
                                   state: adapter.stateForError())
         }
-        guard let params = (request["params"] ?? [String: Any]()) as? [String: Any] else {
+        guard var params = (request["params"] ?? [String: Any]()) as? [String: Any] else {
             return try errorReply(id, .invalid("params must be a JSON object"), state: adapter.stateForError())
         }
+        wideInteger?.restoreIfInexact(in: &params)
         let reply: Data
         var dispatched = false
         do {
@@ -101,5 +107,41 @@ final class WorkerRouter {
         order.append(key)
         if order.count > 256 { receipts.removeValue(forKey: order.removeFirst()) }
         return reply
+    }
+}
+
+// An integer beyond Int64/UInt64 arrives as a Double. Recover just that edit's
+// integer spelling for replay identity and the module's typed-value validation.
+// Decimal and exponent tokens intentionally keep their parsed floating value.
+private struct WideSaveInteger {
+    let token: String
+    let exact: Bool
+
+    init?(_ request: [String: Any], payload: Data) throws {
+        guard request["command"] as? String == "save_editor_stage" else { return nil }
+        func number(_ object: Any) -> NSNumber? {
+            let params = (object as? [String: Any])?["params"] as? [String: Any]
+            let value = params?["value"]
+            return ((value as? [String: Any])?["value"] ?? value) as? NSNumber
+        }
+        guard let input = number(request), abs(input.doubleValue) >= 0x1p63,
+              String(cString: input.objCType) == "d" else { return nil }
+        var tokens = [String]()
+        let indexed = try TrainerJSON.object(with: payload) { token in
+            tokens.append(token)
+            return NSNumber(value: tokens.count - 1)
+        }
+        let raw = tokens[number(indexed)!.intValue]
+        guard !raw.contains(where: { ".eE".contains($0) }) else { return nil }
+        token = raw
+        exact = TrainerJSON.exactIntegerDecimal(input.doubleValue) == raw
+    }
+
+    func restoreIfInexact(in params: inout [String: Any]) {
+        guard !exact else { return }
+        if var typed = params["value"] as? [String: Any] {
+            typed["value"] = self
+            params["value"] = typed
+        } else { params["value"] = self }
     }
 }

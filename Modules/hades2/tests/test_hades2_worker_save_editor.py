@@ -40,6 +40,7 @@ let deadline = Date().addingTimeInterval(30)
         _ params: Object = [:], failure: Bool = false) -> Object {
     var input = params
     for key in ["workspaceId", "baselineGeneration"] { input[key] = doc[key] }
+    replies[id] = nil
     process.send(["id": id, "command": command, "params": input]) { error in precondition(error == nil) }
     while replies[id] == nil && !exited && Date() < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.005))
@@ -171,11 +172,60 @@ let pages = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendi
 for (i, query) in pages.enumerated() {
     request("page-\(i)", "save_editor_query", records, query)
 }
-for id in ["objective:UseSurfaceDoor", "history:run:1:GameplayTime"] {
-    request(id, "save_editor_stage", records, ["entryId": id, "operation": "set", "value": 1], failure: true)
+let edits = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("edits.json"))) as! [Object]
+for (i, edit) in edits.enumerated() {
+    request("edit-\(i)", "save_editor_stage", records, edit)
 }
-request("records-clean", "save_editor_review", records)
-request("records-close", "save_editor_close", records)
+for (id, operation, value) in [
+    ("history:run:01:GameplayTime", "set", 1), ("history:run:1:GameplayTime", "set", -1),
+    ("history:run:1:GameplayTime", "set", 9007199254740993),
+    ("history:collection:ExorcisedNames:KnownBoon", "set", 1),
+    ("history:run:1:RunResult", "set", 2), ("history:run:1:RunResult", "setEnum", 999),
+    ("history:run:1:trait:Missing", "set", 4), ("history:trait:KnownBoon:UseCount", "set", 4),
+    ("history:gathering:fishing:FishingSuccesses", "set", 0), ("objective:UseSurfaceDoor", "set", -1),
+    ("objective:UseSurfaceDoor", "set", 9007199254740992), ("objective:Missing", "set", 3)
+] {
+    request("invalid-\(id)-\(value)", "save_editor_stage", records,
+            ["entryId": id, "operation": operation, "value": value], failure: true)
+}
+// NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
+let wide = NSDecimalNumber(string: "18446744073709551616")
+let lossy = NSDecimalNumber(string: "18446744073709551617")
+for size in [0, 70_000] {
+    var edit: Object = ["entryId": "history:run:1:GameplayTime", "operation": "set", "value": wide,
+                        "extra": lossy, "padding": String(repeating: " ", count: size)]
+    let receipt = request("wide-\(size)", "save_editor_stage", records, edit)
+    let actions = receipt["actions"] as! [Object]
+    precondition(actions[0]["after"] as? Double == 0x1p64)
+    edit["value"] = lossy
+    let conflict = request("wide-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(conflict["code"] as? String == "duplicate_conflict")
+    let error = request("lossy-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(error["presentation"] as? String == "hades2.saveEditor.error.typedLuaMutation")
+    let replay = request("lossy-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition((error as NSDictionary).isEqual(to: replay))
+    edit["value"] = wide
+    let reverse = request("lossy-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(reverse["code"] as? String == "duplicate_conflict")
+    edit["value"] = Double(0x1p64)
+    let changedKind = request("wide-\(size)", "save_editor_stage", records, edit, failure: true)
+    precondition(changedKind["code"] as? String == "duplicate_conflict")
+    let review = request("wide-kept-\(size)", "save_editor_review", records)
+    precondition((review["actions"] as! [Object])[0]["after"] as? Double == 0x1p64)
+    request("wide-undo-\(size)", "save_editor_stage", records, edits[0])
+}
+request("records-zh", "save_editor_review", records, ["language": "zh-CN"])
+request("records-target", "save_editor_target", records, ["target": key(9)])
+let applied = request("records-apply", "save_editor_apply", records,
+    ["draftEntryIds": ["history:run:1:GameplayTime", "history:run:1:trait:Missing", "objective:UseSurfaceDoor",
+                       "history:run:1:trait:Café", "history:run:1:trait:Cafe\u{0301}", "history:run:1:trait:Café"]])
+try Data(contentsOf: root.appendingPathComponent("saves/Profile9.sav")).write(
+    to: root.appendingPathComponent("records-edited.sav"))
+request("records-stale", "save_editor_stage", records, edits[0], failure: true)
+request("records-close", "save_editor_close", applied)
+let saved = request("records-reopen", "save_editor_open", [:], ["source": key(9)])
+request("records-repeat", "save_editor_stage", saved, edits[0])
+request("records-clean", "save_editor_review", saved)
 request("closed-query", "save_editor_query", records, pages[0], failure: true)
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
@@ -207,10 +257,25 @@ def record_queries():
             yield dict(domain="entities", scope="records", language=language, search=search, offset=offset, limit=limit)
 
 
-def check_records(answers, editor):
+def record_edits():
+    for entry, value in [
+        ("history:run:1:GameplayTime", 11.25), ("objective:UseSurfaceDoor", 0),
+        ("objective:TimeChallengeValue", 7), ("objective:ActivateCatFamiliar", 9007199254740991),
+        ("history:run:1:RunResult", "3"), ("history:run:8:RunResult", 4),
+        ("history:run:1:trait:FutureTrait", 5), ("objective:FutureObjective", 0),
+        ("history:run:1:trait:KnownBoon", 9), ("history:trait:KnownBoon:ClearCount", 3),
+        ("history:run:1:EndingRoomName", "Room_B"), ("history:gathering:fishing:FishingFails", 0),
+        ("history:collection:ExorcisedNames:KnownBoon", False),
+        ("history:run:1:trait:Café", 7), ("history:run:1:trait:Cafe\u0301", 8),
+    ]:
+        yield dict(entryId=entry, operation="setEnum" if entry.endswith(":RunResult") else "set",
+                   value=value, language="en")
+
+
+def check_records(answers, editor, root):
     def fields(page):
-        # History/objective ownership stays read-only in the diagnostic worker.
-        keys = ("id", "name", "englishName", "value", "valueType", "path", "ownerState", "choices", "choiceNames")
+        keys = ("id", "name", "englishName", "value", "valueType", "path", "ownerState", "choices", "choiceNames",
+                "editable", "mutationKinds", "constraints", "beforePresent")
         return [(entity["id"], entity["name"], [tuple(row.get(key) for key in keys) for row in entity["items"]])
                 for entity in page["entities"]]
 
@@ -221,10 +286,19 @@ def check_records(answers, editor):
         assert fields(actual) == fields(expected), query
         if query["search"] == "月辉":
             assert actual["total"] > 0
-        for entity in actual["entities"]:
-            for row in entity["items"]:
-                if row["domain"] in ("history", "progression"):
-                    assert not row["editable"] and row["mutationKinds"] == []
+    generation = answers["records"]["baselineGeneration"]
+    for i, edit in enumerate(record_edits()):
+        review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
+        assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
+    assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
+    assert answers["records-apply"]["continuousDraftEntryIds"] == [
+        "history:run:1:GameplayTime", "objective:UseSurfaceDoor",
+        "history:run:1:trait:Café", "history:run:1:trait:Cafe\u0301"]
+    reference = Hades2SaveDocument.from_bytes(editor.document.to_bytes())
+    editor._apply_and_validate_intents(reference, editor._pending.values())
+    actual = Hades2SaveDocument.load(root / "records-edited.sav")
+    assert actual.header == reference.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(reference.lua_values)
     assert answers["records-clean"]["count"] == 0
 
 
@@ -272,10 +346,14 @@ def exercise(root):
     records = Hades2SaveDocument.from_bytes(document(90, "history"))
     state = records.lua_state["GameState"]
     state["RunHistory"] = table({8: table({"RunResult": 999}), 1: table({
-        "GameplayTime": 0.5, "RunResult": 2, "TraitCache": table({"FutureTrait": 1, "KnownBoon": 2})})})
+        "GameplayTime": 0.5, "RunResult": 2, "EndingRoomName": "Room_A",
+        "TraitCache": table({"FutureTrait": 1, "KnownBoon": 2, "Café": 1, "Cafe\u0301": 2})})})
     state["FishCaught"] = False
-    state["LifetimeTraitStats"] = table({"KnownBoon": LuaTable(0, 2, [("UseCount", 5), ("UseCount", 7)])})
-    state["ObjectivesCompleted"] = table({"UseSurfaceDoor": 3, "FutureObjective": 4})
+    state["ExorcisedNames"] = table({"KnownBoon": True})
+    state["LifetimeTraitStats"] = table({"KnownBoon": LuaTable(0, 3, [
+        ("UseCount", 5), ("UseCount", 7), ("ClearCount", 1)])})
+    state["ObjectivesCompleted"] = LuaTable(1, 1, [("UseSurfaceDoor", 3), ("FutureObjective", 4)])
+    (root / "edits.json").write_text(json.dumps(list(record_edits())))
     (saves / "Profile9.sav").write_bytes(records.to_bytes())
     (root / "pages.json").write_text(json.dumps(list(record_queries())))
     (root / "newer.sav").write_bytes(document(900, "newer"))
@@ -317,7 +395,7 @@ def exercise(root):
     assert answers["summary"]["items"] == expected.query(domain="overview", language="en")["items"]
     assert answers["peer-summary"]["items"][-1]["value"] == 1
     assert answers["summary-clean"]["items"][-1]["value"] == 0
-    check_records(answers, history)
+    check_records(answers, history, root)
     expected.unstage("playerStat:TotalRequiredEnemyKills")
 
     def compare_gifts(name, review):

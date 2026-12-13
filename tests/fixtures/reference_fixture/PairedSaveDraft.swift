@@ -16,7 +16,7 @@ private struct PairedSaveCodec: SaveEditorCodec {
     }
 
     func rows(_ document: Document, language: String) -> [SaveObject] {
-        ["life", "maxLife", "active", "absorbed", "resource"].map { id in
+        ["life", "maxLife", "active", "absorbed", "resource", "\u{212A}"].map { id in
             let value = document[id] ?? 0
             var row: SaveObject = ["id": id, "name": id, "displayValue": String(value), "value": value,
                                    "operations": ["set"], "valueType": "integer"]
@@ -62,6 +62,15 @@ func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
     try SaveTransactionJourney.require(try stageCount() == 1, "missing resource treated as an explicit zero")
     let undo = try editor.dispatch("save_editor_unstage", params: change)
     try SaveTransactionJourney.require(undo["count"] as? Int == 0 && file.data() == original, "unstage touched disk")
+    // The Kelvin sign and ASCII K compare equal in Swift, but only one is a row ID.
+    change["entryId"] = "\u{212A}"
+    change["value"] = 7
+    try SaveTransactionJourney.require(try stageCount() == 1, "failed to stage physical ID")
+    change["entryId"] = "K"
+    let untouched = try editor.dispatch("save_editor_unstage", params: change)
+    try SaveTransactionJourney.require(untouched["count"] as? Int == 1, "unstage matched a different UTF-8 ID")
+    change["entryId"] = "resource"
+    change["value"] = 0
     _ = try stageCount()
     let applied = try editor.dispatch("save_editor_apply", params: identity)
     try SaveTransactionJourney.require(try PairedSaveCodec().decode(file.data())["resource"] == 0, "missing explicit zero")

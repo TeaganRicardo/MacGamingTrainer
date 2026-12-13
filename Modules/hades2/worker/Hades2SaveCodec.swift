@@ -1,6 +1,6 @@
 import Foundation
 
-/// Scalar statistics, persistent inventory balances and stored gift quantities.
+/// Scalar statistics, persistent inventory balances and stored gift and history records.
 /// A confirmed inventory edit may create Resources, never a missing GameState.
 struct Hades2SaveCodec: SaveEditorCodec {
     var text: Hades2InstalledText?
@@ -45,10 +45,11 @@ struct Hades2SaveCodec: SaveEditorCodec {
     func targets(_ files: [SaveFile]) -> [SaveObject] { inventory(files, sources: false) }
     func defaultSource(_ files: [SaveFile]) -> SaveKey? { Hades2SaveProvider.defaultSource(files) }
 
-    // Only a transient candidate holds pending gifts. Normalization decodes
+    // Only a transient candidate holds pending writes. Normalization decodes
     // a fresh baseline, so a later Apply cannot apply the same deltas twice.
     struct Document {
         var file: Hades2SaveDocument
+        var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
     }
 
@@ -56,7 +57,11 @@ struct Hades2SaveCodec: SaveEditorCodec {
 
     func encode(_ document: Document) throws -> Data {
         var file = document.file
-        // Python inserts missing totals in canonical intent order, independent of click order.
+        // Python applies all direct edits in canonical ID order, then linked gifts.
+        // Click order must not change the insertion order of missing Lua keys.
+        for write in document.writes.sorted(by: { $0.id.utf8.lexicographicallyPrecedes($1.id.utf8) }) {
+            try file.setScalar(write.value, path: write.path, createParent: write.createParent)
+        }
         let sorted = document.gifts.sorted { $0.field.id.utf8.lexicographicallyPrecedes($1.field.id.utf8) }
         for change in sorted {
             try file.setNumber(Double(change.amount), path: change.field.path)
@@ -73,7 +78,18 @@ struct Hades2SaveCodec: SaveEditorCodec {
 
     func stagedRows(_ document: Document, entryIDs: [String], generation: String,
                     language: String) throws -> [SaveObject] {
-        var entries = try entryIDs.contains { !$0.hasPrefix("gift:") } ? rows(document, language: language) : []
+        var entries = try entryIDs.contains { $0.hasPrefix("playerStat:") || $0.hasPrefix("resource:") }
+            ? rows(document, language: language) : []
+        let records = entryIDs.filter(Hades2SaveHistory.owns)
+        if !records.isEmpty {
+            let history = Hades2SaveHistory(text: text, zh: language == "zh-CN", requested: records)
+            entries += try history.rows(document.file.gameState()).map { item in
+                var row = item
+                row["operations"] = row["editable"] as? Bool == true ? ["set"] : []
+                row["displayValue"] = String(describing: row["value"]!)
+                return row
+            }
+        }
         for id in entryIDs where id.hasPrefix("gift:") {
             // Unknown and ambiguous IDs have no semantic edit authority.
             if let gift = try? Hades2SaveGift(id, in: document.file) {
@@ -129,6 +145,10 @@ struct Hades2SaveCodec: SaveEditorCodec {
     }
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+        if let record = value as? Hades2SaveHistory.Edit {
+            draft.writes.append((entryID, record.path, record.value, record.objective))
+            return
+        }
         if entryID.hasPrefix("gift:") {
             guard operation == "set", let field = try? Hades2SaveGift(entryID, in: draft.file),
                   let input = value as? NSNumber, saveBool(value) == nil,
@@ -145,6 +165,6 @@ struct Hades2SaveCodec: SaveEditorCodec {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.invalidMutation",
                               "Expected a finite nonnegative statistic or an exact Lua integer count.")
         }
-        try draft.file.setNumber(input.doubleValue, path: field.path, createParent: field.resource)
+        draft.writes.append((entryID, field.path, .number(bits: input.doubleValue.bitPattern), field.resource))
     }
 }
