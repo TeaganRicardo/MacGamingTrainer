@@ -17,6 +17,8 @@ def check_profile_worker(root, manifest, host, invoke, records):
     legacy = {"moneyNoDecrease": chord, "fullHealth": chord, "infiniteHealth": dict(chord, keyCode=2)}
     future = dict(records["Future"], opaque={"name": "nested", "n": 2**69})
     rows = {**records, "旧版": dict(records["旧版"], shortcuts=legacy), "Future": future}
+    rows["Wide"] = dict(future, schemaVersion=2**64 + 1)
+    rows["Huge"] = dict(future, schemaVersion=10**32 - 1)
     rows["Opaque"] = dict(records["Current"], shortcuts={"_layoutVersion": 42, "unknown": {"n": 2**69}})
     context = GameAdapterContext.from_manifest(manifest, home=oracle)
     store = HadesProfileStore(context.data_dir / "profiles")
@@ -81,6 +83,13 @@ def check_profile_worker(root, manifest, host, invoke, records):
         request(manage, profileId=future_id, action="delete"),
         request(manage, profileId=future_id, action="delete"), request(manage, profileId="../other", action="copy"),
     )
+    compare(
+        *(request(manage, action="export", profileId=store.path(name).stem) for name in ("Wide", "Huge")),
+        *(request(action, "Wide") for action in ("load_profile", "save_profile", "delete_profile")),
+        request(manage, "Wide Copy", action="copy", profileId=store.path("Wide").stem),
+        request(manage, action="export", profileId=store.path("Wide Copy").stem),
+        request(manage, action="delete", profileId=store.path("Wide Copy").stem),
+    )
     assert replies[2]["result"]["shortcuts"] == {"infiniteMoney": chord, "infiniteHealth": dict(chord, keyCode=2)}
     compare(request("status"), request("load_profile", "预设"), request("status"))
     compare(request("status"), request("load_profile", "Current"), request("status"))
@@ -89,4 +98,25 @@ def check_profile_worker(root, manifest, host, invoke, records):
             folder = GameAdapterContext.from_manifest(manifest, home=home).data_dir
             (folder / "preferences.json").write_text(json.dumps(records[name]))
         compare(request("save_profile", "Current"), request("load_profile", "Current"), request("status"))
-    print(f"Hades Swift profiles: {total} Host receipts and persisted documents matched Python")
+
+    # §10.1: unlike the legacy writer, never clobber unreadable version metadata.
+    directory = GameAdapterContext.from_manifest(manifest, home=native).data_dir
+    preferences = directory / "preferences.json"
+    profiles = HadesProfileStore(directory / "profiles")
+    bad = [b"{}", b'{"schemaVersion":0}', b'{"schemaVersion":true}', b'{"schemaVersion":-1}', b'{"schemaVer']
+    attempts = []
+    for i, raw in enumerate(bad):
+        preferences.write_bytes(raw)
+        load = dict(request("load_profile", "Current"), id="load")
+        reply, = invoke(native, host, [load])["replies"]
+        assert not reply["ok"] and preferences.read_bytes() == raw, raw
+        name = f"Invalid-{i}"
+        profiles.path(name).write_bytes(raw)
+        for command in ("load_profile", "save_profile", "delete_profile"):
+            attempts.append(dict(request(command, name), id=str(len(attempts))))
+    preferences.write_text(json.dumps(records["旧版"]))
+    assert all(not r["ok"] for r in invoke(native, host, attempts)["replies"])
+    for i, raw in enumerate(bad):
+        assert profiles.path(f"Invalid-{i}").read_bytes() == raw
+    print(f"Hades Swift profiles: {total} Host receipts and persisted documents matched Python; "
+          f"{len(attempts) + len(bad)} unreadable-version requests refused with bytes intact")

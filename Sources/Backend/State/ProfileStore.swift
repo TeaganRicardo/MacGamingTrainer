@@ -51,6 +51,7 @@ struct ProfileStore {
     let retiredActions: Set<String>
     let includeShortcuts: Bool
     let quarantineCorrupt: Bool
+    let requireSupportedVersionForEdit: Bool
     let migrate: Migration?
     let normalize: Migration
 
@@ -58,7 +59,8 @@ struct ProfileStore {
         root: URL, versions: ClosedRange<Int>, payloadKey: String, gameID: String? = nil,
         slugLength: Int = 64, payloadVersion: (key: String, current: Int)? = nil,
         retiredActions: Set<String> = [], includeShortcuts: Bool = true,
-        quarantineCorrupt: Bool = false, migrate: Migration? = nil, normalize: @escaping Migration
+        quarantineCorrupt: Bool = false, requireSupportedVersionForEdit: Bool = false,
+        migrate: Migration? = nil, normalize: @escaping Migration
     ) {
         self.root = root
         self.versions = versions
@@ -69,6 +71,7 @@ struct ProfileStore {
         self.retiredActions = retiredActions
         self.includeShortcuts = includeShortcuts
         self.quarantineCorrupt = quarantineCorrupt
+        self.requireSupportedVersionForEdit = requireSupportedVersionForEdit
         self.migrate = migrate
         self.normalize = normalize
     }
@@ -139,13 +142,13 @@ struct ProfileStore {
         do {
             let raw = try BackendFiles.json(data)
             let id = url.deletingPathExtension().lastPathComponent
-            if listing, let future = try newer(raw), try !OpaqueProfile.isLink(url) {
+            if listing, let future = try managementVersion(raw, in: data), try !OpaqueProfile.isLink(url) {
                 let updated = raw["updatedAt"] as? String ?? ""
                 let display = (try? Self.name(raw["name"])) ?? id
                 let valid = updated.unicodeScalars.count <= 128 && !updated.unicodeScalars.contains {
                     CharacterSet.controlCharacters.contains($0)
                 }
-                return ["id": id, "name": display, "updatedAt": valid ? updated : "", future.key: String(future.version)]
+                return ["id": id, "name": display, "updatedAt": valid ? updated : "", future.key: future.version]
             }
             var record = try decode(raw, at: url)
             if listing {
@@ -191,6 +194,9 @@ struct ProfileStore {
     private func editable(_ data: Data) throws -> Fields {
         let raw = try BackendFiles.json(data)
         if let future = try newer(raw) { throw BackendStorageError.unsupportedVersion(future.version) }
+        if requireSupportedVersionForEdit, try BackendFiles.schemaVersion(raw) < versions.lowerBound {
+            throw BackendStorageError.malformed
+        }
         return raw
     }
 

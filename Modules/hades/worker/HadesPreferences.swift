@@ -31,7 +31,7 @@ enum HadesPreferences {
 
     static func profiles(in root: URL) -> ProfileStore {
         ProfileStore(root: root, versions: versions, payloadKey: "features", gameID: "hades",
-                     includeShortcuts: false, migrate: { raw, _ in
+                     includeShortcuts: false, requireSupportedVersionForEdit: true, migrate: { raw, _ in
             guard var shortcuts = raw["shortcuts"] as? Fields else { return raw }
             for (old, current) in aliases {
                 if let value = shortcuts.removeValue(forKey: old), shortcuts[current] == nil { shortcuts[current] = value }
@@ -51,7 +51,7 @@ enum HadesPreferences {
     }
 
     static func save(_ features: Fields, to store: VersionedDocumentStore) throws {
-        do { try store.save(["features": features]) }
+        do { try store.save(["features": features], requireSupportedVersion: true) }
         catch { throw failure(error, writing: true) }
     }
 
