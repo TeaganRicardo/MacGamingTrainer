@@ -101,24 +101,50 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                                                        input: input["value"])
             input["operation"] = "set"
         }
+        var verb = command
         if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("questClaim:") {
             guard input["operation"] as? String == "set", let grant = saveBool(input["value"]) else {
                 throw Hades2SaveSources.invalid("Reward intent requires a boolean.")
             }
             let field = try Hades2SaveReward(id, file: document.file, source: codec.rewardSources())
-            input["value"] = Hades2SaveReward.Stage(grant: grant, evidence: field.policy)
+            // Compare against the baseline, not the CashedOut flag another direct edit may set.
+            if grant == field.before { verb = "save_editor_unstage" }
+            else { input["value"] = Hades2SaveReward.Stage(grant: grant, evidence: field.policy) }
         }
-        let review = try dispatch(command, params: input)
+        var reset: Hades2SaveQuest?
+        if command == "save_editor_stage", let id = input["entryId"] as? String,
+           id.hasPrefix("quest:") || id.hasPrefix("questObservation:") {
+            guard let field = try Hades2SaveQuest(id, state: document.file.gameState()) else {
+                throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
+            }
+            if try field.unchanged(input["operation"] as? String, input["value"]) {
+                // A baseline selection withdraws this one intent, even if a different
+                // staged status would itself change the completion flag.
+                verb = "save_editor_unstage"
+                reset = field
+            }
+            input["operation"] = "set"
+        }
+        let review = try dispatch(verb, params: input)
         let pending = review["actions"] as! [SaveObject]
+        if let reset, reset.ownsGrantPath, pending.contains(where: { $0["id"] as? String == "questClaim:" + reset.name }) {
+            throw Hades2SaveReward.conflict
+        }
         let ids = pending.map { $0["id"] as! String }.filter { !$0.hasPrefix("gift:") && !$0.hasPrefix("questClaim:") }
-        let fields = try codec.stagedRows(document, entryIDs: ids, generation: baseline, language: language)
+        let fields = try codec.stagedRows(document, entryIDs: ids.filter { !$0.hasPrefix("quest:") },
+                                          generation: baseline, language: language)
+        lazy var labels = Hades2SaveQuest.Titles(codec.text, language)
         var changes = [SaveObject]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
+        var quests = [(Int, Hades2SaveQuest)]()
         var actions = try pending.map { action -> SaveObject in
             let id = action["id"] as! String
             let row: SaveObject
-            if id.hasPrefix("questClaim:") {
+            if id.hasPrefix("quest:"), let field = try Hades2SaveQuest(id, state: document.file.gameState()) {
+                quests.append((changes.count, field))
+                row = field.row(labels)
+            } else if id.hasPrefix("questClaim:") {
                 let field = try Hades2SaveReward(id, file: document.file, source: codec.rewardSources())
                 claims.append(field)
                 row = field.row(codec.text, language)
@@ -153,6 +179,13 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["hostName"] = NSNull()
             change["effects"] = [SaveObject]()
             return change
+        }
+        for (i, field) in quests where !ids.contains(field.completionID) {
+            if let (raw, localized) = field.effect(actions[i]["after"] as! String,
+                    title: actions[i]["name"] as! String, zh: language == "zh-CN") {
+                changes.append(raw)
+                actions[i]["effects"] = [localized]
+            }
         }
         var copy = document.file
         for receipt in try Hades2SaveReward.project(claims, in: &copy) {

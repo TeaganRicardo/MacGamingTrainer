@@ -12,6 +12,8 @@ struct Hades2SaveSources {
 
     var knownQuests: Set<String> { Set(quests.entries.keys).intersection(Hades2SaveCodec.questIDs) }
 
+    func questSearchTerms(_ id: String) -> [String] { quests.entries[id] ?? [] }
+
     private var quests = Definitions()
     private var resources = Definitions()
     private let owners: [String: String]
