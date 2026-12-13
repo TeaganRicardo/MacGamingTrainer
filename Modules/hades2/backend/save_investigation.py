@@ -24,6 +24,7 @@ from .save_native_ids import STORY_RESET_TEXT_IDS
 _SOURCE_HASHES = "installed_source_hashes.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _ASSIGN = re.compile(r"(?m)^[ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?(\{)")
+_REWARD_MEMBER = re.compile(r"(?m)(?:^|(?<=[{,;]))[ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?(\{)")
 _TEXT_FIELD = re.compile(r'\b(Id|Event|Speaker|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"')
 _CUE = re.compile(r'\bCue\s*=\s*"/VO/((?:\\.|[^"\\])*)"')
 _STRING = re.compile(r'^"((?:\\.|[^"\\])*)"$')
@@ -193,9 +194,10 @@ def _lua_without_comments(text):
 def _parse_lua_table(source, *, reject_duplicate_fields=()):
     """Conservative literal-only table reader for presenting authored requirements."""
     tokens = _LUA_TOKENS.findall(_lua_without_comments(source))
+    table_ends = _braces(tokens) if reject_duplicate_fields else {}
     pos = 0
 
-    def value():
+    def value(*, owner=False):
         nonlocal pos
         if pos < len(tokens) and tokens[pos] == '{':
             pos += 1
@@ -204,16 +206,26 @@ def _parse_lua_table(source, *, reject_duplicate_fields=()):
                 if tokens[pos] in (',', ';'):
                     pos += 1
                     continue
-                if pos + 1 < len(tokens) and tokens[pos + 1] == '=' and re.fullmatch(r'[A-Za-z_]\w*', tokens[pos]):
+                if owner and tokens[pos] == "[" and tokens[pos + 2 : pos + 4] == ["]", "="]:
+                    literal = tokens[pos + 1]
+                    key = literal[1:-1] if literal[:1] in ("'", '"') else None
+                    pos += 4
+                elif pos + 1 < len(tokens) and tokens[pos + 1] == '=' and re.fullmatch(r'[A-Za-z_]\w*', tokens[pos]):
                     key = tokens[pos]
                     pos += 2
-                    if key in fields and key in reject_duplicate_fields:
-                        raise ValueError("Save Editor native source has a duplicate field: " + key)
-                    fields[key] = value()
                 else:
+                    key = None
+                if owner and key not in reject_duplicate_fields:
+                    # Only direct policy fields contribute. Consume nested metadata as a unit.
+                    while pos < len(tokens) and tokens[pos] not in (',', ';', '}'):
+                        pos = table_ends.get(pos, pos) + 1
+                    continue
+                if key is None:
                     members.append(value())
-                if pos < len(tokens) and tokens[pos] in (',', ';'):
-                    pos += 1
+                    continue
+                if key in fields and key in reject_duplicate_fields:
+                    raise ValueError("Save Editor native source has a duplicate field: " + key)
+                fields[key] = value()
             if pos < len(tokens):
                 pos += 1
             return {'fields': fields, 'members': members}
@@ -224,7 +236,7 @@ def _parse_lua_table(source, *, reject_duplicate_fields=()):
             pos += 1
         return ' '.join(tokens[start:pos]).strip()
 
-    return value()
+    return value(owner=bool(reject_duplicate_fields))
 
 
 def _scalar(value):
@@ -564,7 +576,8 @@ def _load_native(source, expected_hash):
             match.start(1) for match in re.finditer(r'\bOverwriteTableKeys\s*\(\s*ResourceData\s*,\s*(\{)', masked)
         }
         resource_owners.update(match.start(2) for match in assignments if match.group(1) == 'ResourceData')
-        for match in assignments:
+        members = _REWARD_MEMBER.finditer(masked) if quest_owners or resource_owners else ()
+        for match in members:
             opening = match.start(2)
             if parents.get(opening) in resource_owners and opening in pairs:
                 resources[match.group(1)].append(

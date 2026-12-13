@@ -245,6 +245,21 @@ let original = try String(contentsOf: source, encoding: .utf8)
 try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(to: source, atomically: true, encoding: .utf8)
 request("reward-stale", "save_editor_review", quests, failure: true)
 request("reward-stale-apply", "save_editor_apply", quests, failure: true)
+let parent = #"InheritFrom = { "BaseGrant" }"#
+let metadata = #"["Data"] = { X=1, ["RewardResourceAmount"] = 77 }"#
+let nested = #"Data = { ["Name"] = { X=1 }, ["RewardResourceAmount"] = 77 }"#
+let decorated = original.replacingOccurrences(of: parent,
+    with: parent + ", " + metadata + ", Other = { RewardResourceAmount = 2, RewardResourceAmount = 77 }")
+try original.replacingOccurrences(of: parent, with: parent + ", " + nested).write(to: source, atomically: true, encoding: .utf8)
+request("reward-nested", "save_editor_review", quests, ["language": "en"])
+let quoted = decorated.replacingOccurrences(of: metadata, with: metadata + ", ['RewardResourceAmount']=77")
+let duplicate = original + "\nOverwriteTableKeys(QuestData, { Other = {}; QuestHelpDora = {} })"
+for (id, variant) in [("quoted", quoted), ("inline", duplicate)] {
+    try variant.write(to: source, atomically: true, encoding: .utf8)
+    request(id + "-stale", "save_editor_review", quests, failure: true)
+    request(id + "-apply", "save_editor_apply", quests, failure: true)
+    request(id + "-page", "save_editor_query", quests, page)
+}
 try original.write(to: source, atomically: true, encoding: .utf8)
 let owner = content.appendingPathComponent("Scripts/ResourceLogic.lua")
 let bytes = try Data(contentsOf: owner)
@@ -252,7 +267,7 @@ try Data("-- changed".utf8).write(to: owner)
 request("reward-owner", "save_editor_apply", quests, failure: true)
 request("reward-denied", "save_editor_query", quests, page)
 try bytes.write(to: owner)
-try (original + "\n-- source comment").write(to: source, atomically: true, encoding: .utf8)
+try (decorated + "\nOverwriteTableKeys(QuestData, { Other = { QuestHelpDora = {} } })\n-- source comment").write(to: source, atomically: true, encoding: .utf8)
 try Data("Id=\"Other\" DisplayName=\"Updated\"".utf8).write(to: content.appendingPathComponent("Game/Text/en/Other.sjson"))
 request("reward-retry", "save_editor_review", quests, ["language": "en"])
 request("reward-batch", "save_editor_stage", quests,
@@ -377,9 +392,14 @@ def check_rewards(root, answers, workspace):
     assert answers["reward-search"]["entities"][0]["items"][0]["rewardAmount"] == 5
     baseline = answers["quests"]["baselineGeneration"]
     first = workspace.stage(identity, "set", True, language="en")
-    assert answers["reward-stage"] == answers["reward-retry"] == dict(first, baselineGeneration=baseline)
+    assert answers["reward-stage"] == answers["reward-nested"] == answers["reward-retry"] == dict(first, baselineGeneration=baseline)
     for name in ("reward-stale", "reward-stale-apply", "reward-direct"):
         assert answers[name]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    assert answers["quoted-page"]["items"][0]["rewardAmount"] == 77
+    assert not answers["inline-page"]["items"][0]["editable"]
+    for action in ("-stale", "-apply"):
+        assert answers["quoted" + action]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+        assert answers["inline" + action]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
     assert answers["reward-owner"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
     assert not answers["reward-denied"]["items"][0]["editable"]
     batch = workspace.stage("questClaim:QuestUnlockMoros", "set", True, language="zh-CN")

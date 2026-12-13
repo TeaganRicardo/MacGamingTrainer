@@ -184,6 +184,54 @@ class QuestRewardTests(SaveTransactionFixture):
                      "value": {"luaType": "number", "value": 5}}]}}]})
         self.assertEqual(self.work.review()["actionCount"], 1)
 
+    def test_quoted_override_and_inline_duplicate_revalidate_only_the_affected_claim(self):
+        source = self.scripts / "QuestData.lua"
+        key = "questClaim:QuestHelpDora"
+        original = self.path.read_bytes()
+        staged = self.work.stage(key, "set", True)
+        parent = 'InheritFrom = { "RewardParent" }'
+        override = self.quest_source.replace(parent, parent + ", ['RewardResourceAmount']=77")
+        for variant in (override, override.replace("'", '"'),
+                        self.quest_source.replace("Amount = 3", 'Amount = 3, ["RewardResourceAmount"]=77'),
+                        self.quest_source + "\nOverwriteTableKeys(QuestData, { QuestHelpDora = {} })"):
+            source.write_text(variant)
+            for operation in (self.work.review, self.work.apply):
+                with self.assertRaises(ValueError):
+                    operation()
+            self.assertEqual(self.path.read_bytes(), original)
+            source.write_text(self.quest_source)
+            self.assertEqual(self.work.review(), staged)
+
+        source.write_text(self.quest_source + "\nOverwriteTableKeys(QuestData, { Other = { QuestHelpDora = {} } })")
+        self.assertEqual(self.work.review(), staged)
+        self.work.unstage(key)
+        source.write_text(override)
+        self.work.stage(key, "set", True)
+        self.work.apply()
+        self.assertEqual(self.open().document.lua_state["GameState"]["Resources"]["GiftPoints"], 97)
+
+    def test_bracketed_metadata_cannot_override_or_hide_a_direct_reward(self):
+        source = self.scripts / "QuestData.lua"
+        key = "questClaim:QuestHelpDora"
+        parent = 'InheritFrom = { "RewardParent" }'
+        before = self.path.read_bytes()
+        for data in ('Other = { RewardResourceAmount = 2, RewardResourceAmount = 77 }',
+                     '["Data"] = { X=1, ["RewardResourceAmount"] = 77 }',
+                     'Data = { ["Name"] = { X=1 }, ["RewardResourceAmount"] = 77 }'):
+            self.path.write_bytes(before)
+            source.write_text(self.quest_source)
+            work = self.open()
+            draft = work.stage(key, "set", True)
+            for fields in (parent + ", " + data, data + ", " + parent):
+                variant = self.quest_source.replace(parent, fields)
+                source.write_text(variant)
+                self.assertEqual(work.review(), draft)
+                self.assertEqual(work.stage(key, "set", True), draft)
+                self.assertEqual(source.read_text(), variant)
+                self.assertEqual(self.path.read_bytes(), before)
+            work.apply()
+            self.assertEqual(self.open().document.lua_state["GameState"]["Resources"]["GiftPoints"], 23)
+
     def test_ambiguous_native_reward_field_blocks_only_explicit_claim(self):
         source = self.quest_source.replace('RewardResourceAmount = 3',
             'RewardResourceAmount = 3, RewardResourceAmount = 8')
