@@ -15,6 +15,16 @@ enum Hades2RuntimeTextEdit {
     case gathering(Hades2GatheringFamily), chaosGate
 }
 
+// Resident generation tokens are opaque. Swift String equality would merge
+// canonically equivalent spellings which the worker treats as different owners.
+private struct Hades2CatalogGeneration: Equatable {
+    let rawValue: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawValue.utf8.elementsEqual(rhs.rawValue.utf8)
+    }
+}
+
 @Observable
 final class Hades2TrainerModel: TrainerHostModel {
     private static let expectedHostProtocolVersion = Hades2GameModule.descriptor.expectedHostProtocolVersion
@@ -284,9 +294,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     var selectedFacilityID = ""
     var boons: [BoonOption] = []
     private var cachedBoonDefinitions: [BoonOption] = []
-    @ObservationIgnored private var observedCatalogGeneration: String?
-    @ObservationIgnored private var loadedCatalogGeneration: String?
-    @ObservationIgnored private var requestedCatalogGeneration: String?
+    @ObservationIgnored private var observedCatalogGeneration: Hades2CatalogGeneration?
+    @ObservationIgnored private var loadedCatalogGeneration: Hades2CatalogGeneration?
+    @ObservationIgnored private var requestedCatalogGeneration: Hades2CatalogGeneration?
     var selectedOlympianReward = ""
     var selectedPickupReward = ""
     var selectedSpecialReward = ""
@@ -1086,7 +1096,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
             return
         }
-        let generation = payload["catalogGeneration"] as? String
+        let generation = (payload["catalogGeneration"] as? String).map(Hades2CatalogGeneration.init)
         let isCatalog = generation != nil && payload["boons"] != nil
         if isCatalog, generation != observedCatalogGeneration { return }
         let patch = Hades2StatePatch(payload)
@@ -1240,7 +1250,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.runCount.isPresent { runCount = patch.runCount.value }
     }
 
-    private func requestCatalog(_ generation: String) {
+    private func requestCatalog(_ generation: Hades2CatalogGeneration) {
         guard loadedCatalogGeneration != generation, requestedCatalogGeneration != generation else { return }
         requestedCatalogGeneration = generation
         Task { @MainActor [weak self] in
@@ -1249,7 +1259,7 @@ final class Hades2TrainerModel: TrainerHostModel {
                 if self.requestedCatalogGeneration == generation { self.requestedCatalogGeneration = nil }
                 return
             }
-            self.api.request(.catalog(generation: generation), operation: "hades2.op.refreshCatalog",
+            self.api.request(.catalog(generation: generation.rawValue), operation: "hades2.op.refreshCatalog",
                              announceSuccess: false, completion: { [weak self] _ in
                 if self?.requestedCatalogGeneration == generation { self?.requestedCatalogGeneration = nil }
             })
