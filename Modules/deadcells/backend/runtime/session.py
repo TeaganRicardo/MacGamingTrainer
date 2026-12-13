@@ -729,15 +729,19 @@ class DeadCellsLiveSession:
         """Validate a sequence-matched reply before replacing the confirmed observation."""
         observation, outcome, detail = _observation(numbers)
         run_changed = operation != 0 and issued_run != observation["runId"]
-        # A matching readback is not an acknowledgement. Scalar changes and
-        # Disable have no result payload, but still own a mutation receipt.
-        if operation and outcome == "outcome_unknown":
-            self._unknown_outcome()
         if include_result:
+            if outcome == "outcome_unknown":
+                self._unknown_outcome()
             # The native handler lowers an old-run action to a
             # status request; only this mismatch permits "-" here.
             if outcome not in _ATTEMPT_ERRORS and outcome != "ok" and not (run_changed and outcome == "-"):
                 raise ValueError("Unrecognized action receipt")
+        elif operation:
+            # Scalar writes and Disable precede the producer's "blocked"
+            # placeholder ("-" in older fixtures). Only an old run lowered to
+            # status may carry discovery detail. Readback cannot excuse junk.
+            if outcome not in ("blocked", "-") or (not run_changed and detail != "-"):
+                self._unknown_outcome()
         if not operation or run_changed:
             observation["blueprintDiscovery"] = {"choiceIDs": _identifiers(detail)}
         elif (
