@@ -165,9 +165,15 @@ extension RuntimeTargetSession {
         }
         let request = MailboxBootstrapRequest(id: pending.dispatchID.uuidString, lifetime: owner.lifetime,
                                               socketPath: socketPath, deadline: deadline)
-        guard let reply = try? dispatch(request), isCurrent(), inFlight?.dispatchID == pending.dispatchID else {
-            return .unknown
-        }
+        let reply: [String: Any]
+        do { reply = try dispatch(request) }
+        catch let failure as MailboxBootstrapPipes.NotSent where failure.id == request.id {
+            guard binding == owner, inFlight?.dispatchID == pending.dispatchID else { return .unknown }
+            verifiedReady = false
+            try complete(pending, for: owner)
+            return .notSent
+        } catch { return .unknown }
+        guard isCurrent(), inFlight?.dispatchID == pending.dispatchID else { return .unknown }
         let result = request.classify(reply, refusals: definiteRefusals)
         guard result != .unknown else { return .unknown }
         // An observation made during the exchange cannot authorize a new slot.
