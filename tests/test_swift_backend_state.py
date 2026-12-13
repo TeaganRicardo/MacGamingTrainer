@@ -50,6 +50,10 @@ func require(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) th
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 func path(_ file: String) -> URL { root.appendingPathComponent(file) }
 if CommandLine.arguments.count == 3 {
+    if CommandLine.arguments[2].hasPrefix("pipe-") {
+        try scriptedChild(root, mode: CommandLine.arguments[2])
+        exit(0)
+    }
     if CommandLine.arguments[2] == "preferences" {
         let store = VersionedDocumentStore(path: path("race.json"), versions: 1...2, quarantineCorrupt: true)
         try require(try store.load() == nil)
@@ -199,6 +203,7 @@ func checkBootstrap(_ codec: any RecoveryCodec, target: BackendTarget) throws {
     }
 }
 
+try checkChildPipes(root, target: target)
 let single = RuntimeRecoveryJournal(path: path("single.json"),
     codec: JournalFormat.singleRequest(version: inputs["single"] as! Int))
 let multi = RuntimeRecoveryJournal(path: path("multi.json"),
@@ -417,7 +422,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     subprocess.run([
         "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
         ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-        *sorted((ROOT / "Sources/Backend/State").glob("*.swift")), main, "-o", binary,
+        *sorted((ROOT / "Sources/Backend/State").glob("*.swift")),
+        ROOT / "tests/fixtures/swift/BootstrapPipeProbe.swift", main, "-o", binary,
     ], check=True, timeout=90)
     # A Python read pauses after observing the old bytes. The native handover
     # replaces the corrupt file before the old reader tries to quarantine it.
