@@ -11,7 +11,7 @@ final class HadesWorker: WorkerAdapter {
     private let recovery: RuntimeRecoveryJournal
     private let presence: HadesPresence
     private var last = HadesPresence.Observation()
-    private var supersededReceiptOwner: ProcessLifetime?
+    private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
 
@@ -97,20 +97,25 @@ final class HadesWorker: WorkerAdapter {
             throw WorkerFailure("game_not_running", "hades.error.notRunning")
         }
         loadedPreferences = try HadesPreferences.load(from: preferenceStore)
+        let snapshot: Data?
         let pending: RecoveryDocument?
-        do { pending = try recovery.read() }
-        catch {
+        do {
+            // Decode the same bytes we may later exclude. A second read here
+            // could capture a different request arriving after admission.
+            snapshot = try BackendFiles.read(recovery.path)
+            pending = try snapshot.map { try recovery.codec.decode(BackendFiles.json($0)) }
+        } catch {
             throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
         }
         if let pending, !owner.replaces(pending.lifetime) {
-            supersededReceiptOwner = nil
+            supersededReceipt = nil
             let confirmed = owner.same(pending.lifetime) && pending.requests.first?.outcome == .confirmed
             throw WorkerFailure("restart_required", confirmed ? "hades.error.commandResultConnectionLost"
                                                              : "hades.error.restartRequired")
         }
         // Python retires the superseded journal here. This diagnostic worker
-        // has no session to own that write; exclude only that exact lifetime.
-        supersededReceiptOwner = pending?.lifetime
+        // has no session to own that write; exclude only that exact record.
+        supersededReceipt = snapshot
         // Reuse the selected Intel slice. Release metadata is advisory, and
         // matching the file does not imply a session is ready.
         guard let build = current.build, build.mismatch == nil else {
@@ -171,10 +176,11 @@ final class HadesWorker: WorkerAdapter {
 
     private func describeRecovery(observing lifetime: ProcessLifetime? = nil) -> [String: Any]? {
         do {
-            if let supersededReceiptOwner {
-                // Stop filtering once the journal changes, even if the PID is reused.
-                if try recovery.read()?.lifetime.same(supersededReceiptOwner) == true { return nil }
-                self.supersededReceiptOwner = nil
+            if let supersededReceipt {
+                // A PID change can supersede even an unidentifiable legacy owner.
+                // Never hide a different receipt, including for the same owner.
+                if try BackendFiles.read(recovery.path) == supersededReceipt { return nil }
+                self.supersededReceipt = nil
             }
             return try recovery.describe(observing: lifetime)
         } catch { return ["outcome": "unavailable", "presentation": "hades.error.recoveryFailed"] }

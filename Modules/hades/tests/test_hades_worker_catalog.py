@@ -72,13 +72,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     let deadline = Date().addingTimeInterval(15)
     for (index, original) in requests.enumerated() {
         var request = original
-        if request["id"] as? String == "refresh-diagnose" {
+        let step = request["id"] as? String
+        if step == "refresh-diagnose" || step == "changed-receipt" {
             while replies.count < index && !exited && Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.005))
             }
             precondition(replies.count == index)
-            let contents = URL(fileURLWithPath: args[0]).deletingLastPathComponent().deletingLastPathComponent()
-            try Data("changed-build".utf8).write(to: contents.appendingPathComponent("Resources/Content/buildinfo.txt"))
+            if step == "changed-receipt" {
+                // Publish a new synthetic request between two replies in this worker.
+                let path = URL(fileURLWithPath: args[5])
+                try Data(contentsOf: path.appendingPathExtension("next")).write(to: path, options: .atomic)
+            } else {
+                let contents = URL(fileURLWithPath: args[0]).deletingLastPathComponent().deletingLastPathComponent()
+                try Data("changed-build".utf8).write(to: contents.appendingPathComponent("Resources/Content/buildinfo.txt"))
+            }
         }
         // Resolve fixture references only in the Host. The worker sees the real
         // identity returned by Open or Apply for the specific document.
@@ -128,11 +135,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     symbols = root / "backend/symbols.json"
     symbols.write_text(json.dumps({"symbols": {"marker": 1}}))
 
-    def invoke(home, launcher, batch):
+    def invoke(home, launcher, batch, *, replace_journal=None):
         inputs, output = home / "requests", home / "replies"
         inputs.write_text(json.dumps(batch))
+        extra = [str(replace_journal)] if replace_journal else []
         launch_fixture(
-            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
+            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output), *extra],
             check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
         )
