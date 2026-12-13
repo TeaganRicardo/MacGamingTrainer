@@ -225,7 +225,8 @@ def check_structural(home, saves, request, run):
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, service = environment(home / "structural", running=True)
     game = Entries([("discard", 6), ("Resources", {"MetaPoints": 5, "GiftPoints": 8}),
-                    ("CompletedRunsCache", 17), ("CompletedRunsCache", 2), ("more", [1, 2])])
+                    ("CompletedRunsCache", 17), ("CompletedRunsCache", 2), ("more", [1, 2]),
+                    ("Flags", {"HardMode": False}), ("Flags", {}), ("Other", None)])
     raw = build_save(state={"GameState": game}, extra=(False, {"raw": "old"}, b"\xff"))
     previous = build_save(333)
     for folder in (saves, oracle):
@@ -243,6 +244,11 @@ def check_structural(home, saves, request, run):
     logical = "resource:MetaPoints"
     batch = [
         stage("removePair", "0/1/0", "unset"), stage("exposeCache", "0/1/7", "unset"),
+        # Renaming the last Flags exposes HardMode without an edited cache leaf.
+        stage("exposeMode", "0/1/12", "set", typed("OldFlags")),
+        # A renamed nil owner is filled at its original index by the paired writes.
+        stage("renameNil", "0/1/14", "set", typed("MetaUpgradesUnlocked")),
+        edit("mirror", "stage", entryId="mirror:1", operation="set", value=typed(True)),
         stage("rename", "0/1/3/2", "set", typed("Extra")), stage("physical", "0/1/3/1", "set", typed(19)),
         edit("semantic", "stage", entryId=logical, operation="set", value=typed(19)),
         stage("removeRoot", "1", "unset"), stage("shifted", "2/1", "set", typed(-0.0)),
@@ -270,6 +276,7 @@ def check_structural(home, saves, request, run):
     assert result["continuousDraftEntryIds"] == expected["continuousDraftEntryIds"]
     saved = HadesSaveDocument.load(saves / "Profile2.sav")
     reference = HadesSaveDocument.load(oracle / "Profile2.sav")
+    assert saved.header.hard_mode == 0
     assert saved.header == reference.header and encode_lua(saved.lua_values) == encode_lua(reference.lua_values)
     assert (saves / "Profile1.sav").read_bytes() == raw
     restore, = run(request("restore", "core.save.restore", snapshotId=result["previousSnapshotId"], preserveCurrent=True))

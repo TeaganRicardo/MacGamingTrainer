@@ -35,19 +35,6 @@ extension HadesLuaValue {
         }
         return value ?? missing
     }
-
-    /// Follow only the catalog path validated by the row lookup. Append to
-    /// the hash part without normalizing duplicate or non-string siblings.
-    mutating func setCatalogValue(_ replacement: Self, at path: ArraySlice<HadesCatalogKey>) throws {
-        guard let key = path.first else { self = replacement; return }
-        guard case .table(let arrayCount, var entries) = self else {
-            throw SaveFailure.value("Catalog owner is not a table.")
-        }
-        let match = entries.firstIndex { key.matches($0.key) }
-        if match == nil { entries.append((key.lua, .table(arrayCount: 0, entries: []))) }
-        try entries[match ?? entries.count - 1].value.setCatalogValue(replacement, at: path.dropFirst())
-        self = .table(arrayCount: arrayCount, entries: entries)
-    }
 }
 
 /// Semantic catalog edits and generation-scoped physical values.

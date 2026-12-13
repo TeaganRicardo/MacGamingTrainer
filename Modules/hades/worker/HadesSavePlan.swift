@@ -7,6 +7,17 @@ private let invalid = SaveFailure(
 private let overlap = SaveFailure(
     "save_editor_invalid", "hades.saveEditor.error.overlappingActions", "Overlapping edits.")
 
+private extension HadesCatalogKey {
+    func index(in entries: [Lua.Entry], last: Bool = false) throws -> Int? {
+        var found: Int?
+        for i in entries.indices where matches(entries[i].key) {
+            if !last, found != nil { throw invalid }
+            found = i
+        }
+        return found
+    }
+}
+
 extension HadesLuaValue {
     static func tree(_ input: Any?, depth: Int = 0) throws -> Self {
         guard let node = input as? SaveObject, node["luaType"] as? String == "table" else {
@@ -48,6 +59,18 @@ extension HadesLuaValue {
             return a == b && p.count == q.count && zip(p, q).allSatisfy { $0.key.same($1.key) && $0.value.same($1.value) }
         default: return false
         }
+    }
+
+    /// Re-resolve after physical writes. A rename can expose a nil parent;
+    /// fill it in place, preserving sibling order and rejecting ambiguity.
+    fileprivate mutating func setCatalogValue(_ value: Self, at path: ArraySlice<Key>) throws {
+        guard let key = path.first else { self = value; return }
+        if case .none = self { self = .table(arrayCount: 0, entries: []) }
+        guard case .table(let count, var entries) = self else { throw invalid }
+        let index = try key.index(in: entries) ?? entries.count
+        if index == entries.count { entries.append((key.lua, .none)) }
+        try entries[index].value.setCatalogValue(value, at: path.dropFirst())
+        self = .table(arrayCount: count, entries: entries)
     }
 
     fileprivate mutating func mutate(_ path: ArraySlice<Int>, _ op: Mutation) throws {
@@ -133,12 +156,7 @@ private struct HadesSavePlan {
                 if last { return (.none, Address(path, keys[offset...])) }
                 throw invalid
             }
-            var found: Int?
-            for i in entries.indices where key.matches(entries[i].key) {
-                if !last, found != nil { throw invalid }
-                found = i
-            }
-            guard let i = found else { return (.none, Address(path, keys[offset...])) }
+            guard let i = try key.index(in: entries, last: last) else { return (.none, Address(path, keys[offset...])) }
             current = entries[i].value
             path.append(i * 2 + 1)
         }
@@ -273,7 +291,6 @@ private struct HadesSavePlan {
         }
         for write in unique where write.changed {
             guard let keys = write.keys, case .set(let value) = write.op else { continue }
-            _ = try Self.locate(output, keys)  // renamed keys may now be ambiguous
             try output.values[0].setCatalogValue(value, at: keys[...])
         }
         for choice in selections { try choice.requireUnlock(in: output) }
@@ -307,10 +324,12 @@ private struct HadesSavePlan {
             let projected = Lua.number(bits: Double(number).bitPattern)
             guard !old.same(projected) else { continue }
             try output.setHeader(id, value: projected)
+            // A duplicate parent with no cache can mask an untouched value.
+            // Sync the header even when neither leaf has an action to credit.
             guard
                 let owner = Self.projectionOwner(
                     before: prior.missing.isEmpty ? prior.path : nil, after: final.path, writes: raw)
-            else { throw invalid }
+            else { continue }
             let name = try browser.headerRow(id, catalog: catalog)["name"] as! String
             result[owner].effects.append(
                 SaveEditEffect(id: id, name: name, before: old.display, after: projected.display))
