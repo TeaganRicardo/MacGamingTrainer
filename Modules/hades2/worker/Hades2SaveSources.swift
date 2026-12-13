@@ -47,16 +47,26 @@ struct Hades2SaveSources {
         try self.init(game: bundle, reference: reference)
     }
 
-    init(game: URL, reference: URL) throws {
-        let missing = SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
-                                  "Missing or invalid Hades II supported source declaration.")
-        guard let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: reference)),
+    // Arcana reports the packaged declaration's status without scanning
+    // installed quest scripts or requiring an installation to edit a card.
+    private static func declaration(_ reference: URL?) -> Manifest? {
+        guard let reference, let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: reference)),
               let reset = manifest.owners["storyReset"]?.files, Set(reset.keys) == ["StoryResetData.lua"],
-              let declared = manifest.owners["questRewardOwners"]?.files,
-              Set(["ResourceData.lua", "ResourceLogic.lua", "QuestLogLogic.lua"]).isSubset(of: declared.keys),
               manifest.owners.values.allSatisfy({ !$0.files.isEmpty && $0.files.allSatisfy { name, hash in
                   !name.isEmpty && !name.contains("/") && hash.wholeMatch(of: #/[a-f0-9]{64}/#) != nil
-              } }) else { throw missing }
+              } }) else { return nil }
+        return manifest
+    }
+
+    static func hasStoryDeclaration(_ reference: URL?) -> Bool { declaration(reference) != nil }
+
+    init(game: URL, reference: URL) throws {
+        guard let manifest = Self.declaration(reference), let reset = manifest.owners["storyReset"]?.files,
+              let declared = manifest.owners["questRewardOwners"]?.files,
+              Set(["ResourceData.lua", "ResourceLogic.lua", "QuestLogLogic.lua"]).isSubset(of: declared.keys) else {
+            throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
+                              "Missing or invalid Hades II supported source declaration.")
+        }
         owners = declared
         let pairs = [("Contents/Resources/Content", "Game/Text"), ("Contents/Resources", "Game/Text"),
                      ("Content", "Game/Text"), ("sources", "Text")]

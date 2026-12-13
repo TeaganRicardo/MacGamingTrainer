@@ -300,6 +300,39 @@ request("unrecord", "save_editor_stage", granted, status("QuestHelpDora", "Unrec
 let removed = request("unrecord-apply", "save_editor_apply", granted)
 request("unrecorded", "save_editor_query", removed, page)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("removed.sav"))
+request("arcana", "save_editor_query", removed, ["domain": "arcana", "search": "CardDraw", "language": "en"])
+request("growth", "save_editor_query", removed, ["domain": "entities", "scope": "growth", "language": "en"])
+func card(_ id: String, _ value: Any) -> Object {
+    ["entryId": "card:" + id, "operation": "set", "value": value, "language": "en"]
+}
+for (i, invalid) in ([true, 0, 4, 2.5] as [Any]).enumerated() {
+    request("bad-card-\(i)", "save_editor_stage", removed, card("ChanneledCast:Level", invalid), failure: true)
+}
+let mixedCards = [card("HealthRegen:Level", 3), card("CardDraw:Equipped", true),
+                  status("QuestUnlockMoros", "Unlocked"), gift("Hecate", "GiftPoints", 5)]
+for (i, batch) in [mixedCards, Array(mixedCards.reversed())].enumerated() {
+    for (j, params) in batch.enumerated() {
+        request("mix-\(i)-\(j)", "save_editor_stage", removed, params)
+    }
+    request("mixed-\(i)", "save_editor_review", removed, ["language": "en"])
+    request("cancel-mixed-\(i)", "save_editor_cancel", removed)
+}
+let malformed = request("bad-arcana", "save_editor_open", [:], ["source": key(4), "target": key(4)])
+request("prior-gift", "save_editor_stage", malformed, gift("Hecate", "GiftPoints", 4))
+request("prior-status", "save_editor_stage", malformed, status("QuestHelpDora", "Complete"))
+request("duplicate-bonus", "save_editor_stage", malformed, card("ChanneledCast:Level", 3), failure: true)
+request("original-level", "save_editor_stage", malformed, card("ChanneledCast:Level", 2))
+request("retry-gift", "save_editor_stage", malformed, gift("Hecate", "GiftPoints", 5))
+request("cancel-bad-cards", "save_editor_cancel", malformed)
+try Data(contentsOf: root.appendingPathComponent("saves/Profile4.sav")).write(to: root.appendingPathComponent("bad-cards.sav"))
+request("rank", "save_editor_stage", removed, card("ChanneledCast:Level", 3))
+request("auto", "save_editor_stage", removed, card("CardDraw:Equipped", true))
+request("opposed", "save_editor_stage", removed, card("MaxHealthPerRoom:Equipped", true), failure: true)
+request("cards-kept", "save_editor_review", removed)
+request("reassign", "save_editor_stage", removed, card("ChanneledCast:Equipped", false))
+let cards = request("cards-apply", "save_editor_apply", removed)
+request("loadout", "save_editor_query", cards, ["domain": "arcana", "language": "en"])
+try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("cards.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -467,6 +500,47 @@ def check_rewards(root, answers, workspace):
     assert answers["unrecorded"]["items"] == workspace.query(domain="quests", language="en", search="QuestHelpDora")["items"]
 
 
+def check_arcana(root, answers, workspace):
+    baseline = answers["unrecord-apply"]["baselineGeneration"]
+    assert answers["arcana"]["items"] == workspace.query(domain="arcana", search="CardDraw", language="en")["items"]
+    growth = workspace.query(domain="entities", scope="growth", language="en")["entities"]
+    assert answers["growth"]["entities"] == [entity for entity in growth if entity["id"].startswith("arcana:")]
+
+    def stage(key, card, value):
+        review = workspace.stage("card:" + card, "set", value, language="en")
+        assert answers[key] == dict(review, baselineGeneration=baseline)
+
+    mixed = [
+        ("card:HealthRegen:Level", "set", 3), ("card:CardDraw:Equipped", "set", True),
+        ("quest:QuestUnlockMoros", "setEnum", "Unlocked"), ("gift:Hecate:GiftPoints", "set", 5),
+    ]
+    for i, batch in enumerate((mixed, reversed(mixed))):
+        for args in batch:
+            workspace.stage(*args, language="en")
+        assert answers[f"mixed-{i}"] == dict(workspace.review(language="en"), baselineGeneration=baseline)
+        workspace.cancel()
+
+    stage("rank", "ChanneledCast:Level", 3)
+    stage("auto", "CardDraw:Equipped", True)
+    try:
+        workspace.stage("card:MaxHealthPerRoom:Equipped", "set", True, language="en")
+    except ValueError as conflict:
+        assert answers["opposed"]["presentation"] == conflict.presentation
+        assert answers["opposed"]["arguments"] == conflict.arguments
+    else:
+        raise AssertionError("One-to-three and all five costs cannot both be required")
+    assert answers["cards-kept"] == dict(workspace.review(language="zh-CN"), baselineGeneration=baseline)
+    stage("reassign", "ChanneledCast:Equipped", False)
+    workspace.apply()
+    actual = Hades2SaveDocument.load(root / "cards.sav")
+    assert actual.header == workspace.document.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(workspace.document.lua_values)
+    cards = actual.lua_state["GameState"]["MetaUpgradeState"]
+    assert "Equipped" not in cards["ChanneledCast"] and cards["ChanneledCast"]["Level"] == 3
+    assert cards["CardDraw"]["Equipped"] and cards["HealthRegen"]["Equipped"]
+    assert answers["loadout"]["items"] == workspace.query(domain="arcana", language="en")["items"]
+
+
 def exercise(root):
     saves = root / "saves"
     saves.mkdir()
@@ -493,7 +567,9 @@ def exercise(root):
             f'{{ Id = "GiftPoints" DisplayName = "{point}" }}\n'
             f'{{ Id = "MetaCurrency" DisplayName = "{name}" }}\n{{ Id = "KnownBoon" DisplayName = "{boon}" }}')
     investigation = reward_sources(root, game)
-    (saves / "Profile10.sav").write_bytes(document(10, "quests"))
+    quests = Hades2SaveDocument.from_bytes(document(10, "quests"))
+    quests.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
+    (saves / "Profile10.sav").write_bytes(quests.to_bytes())
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
     # The edited people sort after a full 200-row page. GiftPoints has a
@@ -507,6 +583,9 @@ def exercise(root):
     gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
     (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
     duplicate = Hades2SaveDocument.from_bytes(document(40, "owner-4"))
+    duplicate.lua_state["GameState"]["GiftRecord"]["Hecate"] = table({"GiftPoints": 3})
+    duplicate.lua_state["GameState"]["MetaUpgradeState"]["ChanneledCast"]["AdjacencyBonuses"] = LuaTable(
+        0, 2, [("CustomMultiplier", 2), ("CustomMultiplier", 3)])
     fields = list(duplicate.lua_state["GameState"].entries()) + [("GameplayTime", 55.5)]
     duplicate.lua_state["GameState"] = LuaTable(0, len(fields), fields)
     (saves / "Profile4.sav").write_bytes(duplicate.to_bytes())
@@ -644,6 +723,11 @@ def exercise(root):
     assert {file.name: file.read_bytes() for file in saves.iterdir()} == initial
     assert all(row["valid"] for row in service.list_state()["snapshots"])
     check_rewards(root, answers, quests)
+    assert answers["duplicate-bonus"]["presentation"] == "hades2.saveEditor.error.invalidMutation"
+    assert answers["original-level"] == answers["prior-status"]
+    assert [row["after"] for row in answers["retry-gift"]["actions"]] == [5, "Complete"]
+    assert (root / "bad-cards.sav").read_bytes() == initial["Profile4.sav"]
+    check_arcana(root, answers, quests)
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
 
 
