@@ -110,7 +110,9 @@ struct Hades2SaveNarrative {
             "path": ["GameState", owner, name], "value": NSNull(), "valueType": kind,
             "choices": choice ? [] : [false, true], "reasonCode": "editable",
         ]
-        if name.isEmpty {
+        if name.isEmpty && issue == nil {
+            row["reasonCode"] = "readOnly"
+            row["blockReasonCode"] = "readOnly"
             row["editable"] = false
             row["mutationKinds"] = [String]()
             return row

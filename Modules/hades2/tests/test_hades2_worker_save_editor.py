@@ -380,6 +380,8 @@ request("after-repair", "save_editor_query", repaired, ["domain": "weapons"])
 request("bad-revoke", "save_editor_stage", repaired, gear("aspect:BaseStaffAspect", 0), failure: true)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile11.sav")).write(to: root.appendingPathComponent("repaired.sav"))
 let duplicateRoot = request("duplicate-root", "save_editor_open", [:], ["source": key(13), "target": key(13)])
+request("duplicate-default", "save_editor_query", duplicateRoot, ["domain": "discover", "limit": 200])
+request("duplicate-readonly", "save_editor_query", duplicateRoot, ["domain": "discover", "stateFilter": "readOnly", "limit": 200])
 let equipCard = card("ChanneledCast:Equipped", true)
 let give = gift("Hecate", "GiftPoints", 8)
 for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [equipCard, claim]].enumerated() {
@@ -755,6 +757,7 @@ def exercise(root):
     state["MetaUpgradeCardLayout"] = table({i: table(dict(enumerate(row, 1))) for i, row in enumerate(LAYOUT, 1)})
     state["MetaUpgradeLimitLevel"] = state["MetaUpgradeMaxLevelCountCache"] = 0
     state["MetaUpgradeUnlockedCountCache"] = len(CARDS)
+    state["Flags"] = LuaTable(0, 3, [("", True), ("HasPinnedAnyBoon", True), ("", False)])
     fields = [*state.entries(), ("Duplicate", 1), ("Duplicate", 2)]
     deck.lua_state["GameState"] = LuaTable(0, len(fields), fields)
     (saves / "Profile13.sav").write_bytes(deck.to_bytes())
@@ -895,6 +898,11 @@ def exercise(root):
     for i in range(4):
         assert answers[f"overlap-{i}"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
         assert answers[f"prior-{i}"] == answers[f"retained-{i}"]
+    observed = {row["id"] for row in answers["duplicate-default"]["items"]}
+    assert "flag:HasPinnedAnyBoon" in observed and "flag:" not in observed
+    blocked, = [row for row in answers["duplicate-readonly"]["items"] if row["id"] == "flag:"]
+    assert blocked["state"] == "ambiguous" and blocked["reasonCode"] == "ambiguousOwner"
+    assert not blocked["editable"] and not blocked["mutationKinds"] and blocked["value"] is None
     assert (root / "duplicate.sav").read_bytes() == initial["Profile13.sav"]
     assert answers["gift-overlap"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
     assert answers["prior-gift"] == answers["retained-gift"]
