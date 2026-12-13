@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from build_swift_worker import build_worker
 from core.adapter import GameAdapterContext
 from core.protocol import JsonlRequestRouter
@@ -28,6 +28,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
+from hades_interrupted_apply import check_interrupted_apply
 from hades_worker_profiles import check_profile_worker
 from hades_worker_recovery import check_recovery_worker
 from unittest.mock import patch
@@ -135,12 +136,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     symbols = root / "backend/symbols.json"
     symbols.write_text(json.dumps({"symbols": {"marker": 1}}))
 
-    def invoke(home, launcher, batch, *, replace_journal=None):
+    def invoke(home, launcher, batch, *, replace_journal=None, worker=binary, module=fixture):
         inputs, output = home / "requests", home / "replies"
         inputs.write_text(json.dumps(batch))
         extra = [str(replace_journal)] if replace_journal else []
         launch_fixture(
-            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output), *extra],
+            [str(launcher), FixtureWorker(str(worker)), str(module), str(inputs), str(output), *extra],
             check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
         )
@@ -276,6 +277,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     check_recovery_worker(root, manifest, host, invoke, suffix)
     check_profile_worker(root, manifest, host, invoke, records)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
+    check_interrupted_apply(root, host, manifest, fixture, invoke)
 
     # On Apple Silicon exercise a universal file without launching Rosetta.
     # The native Host still runs; the inert Intel slice supplies the expected UUID.
