@@ -1,0 +1,5 @@
+module MGTLinuxWorker [system] {
+    header "LinuxWorker.h"
+    link "crypto"
+    export *
+}

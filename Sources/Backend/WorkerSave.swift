@@ -1,7 +1,8 @@
 import Foundation
 
 extension CoreSaveService {
-    convenience init(dataDirectory: URL, provider: any SaveProvider = DefaultSaveProvider()) throws {
+    convenience init(dataDirectory: URL, provider: any SaveProvider = DefaultSaveProvider(),
+                     running: (() throws -> Bool)? = nil) throws {
         let selection = try Data(contentsOf: WorkerConfiguration.manifestURL)
         let manifest = try BackendFiles.json(selection)
         guard let config = manifest["saveManagement"] as? SaveObject,
@@ -12,7 +13,7 @@ extension CoreSaveService {
         let probe = try BackendTargetProbe(targetApplication: target)
         let spec = try JSONDecoder().decode(SaveManagement.self, from: JSONSerialization.data(withJSONObject: config))
         try self.init(gameID: WorkerConfiguration.identity.gameID, spec: spec, dataDirectory: dataDirectory,
-                      home: URL(fileURLWithPath: home, isDirectory: true), provider: provider, running: probe.isRunning)
+                      home: URL(fileURLWithPath: home, isDirectory: true), provider: provider, running: running ?? probe.isRunning)
     }
 }
 
@@ -20,8 +21,9 @@ struct WorkerSave<Codec: SaveEditorCodec> {
     let service: CoreSaveService
     let editor: CoreSaveEditor<Codec>
 
-    init(dataDirectory: URL, codec: Codec, provider: any SaveProvider = DefaultSaveProvider()) throws {
-        service = try CoreSaveService(dataDirectory: dataDirectory, provider: provider)
+    init(dataDirectory: URL, codec: Codec, provider: any SaveProvider = DefaultSaveProvider(),
+         running: (() throws -> Bool)? = nil) throws {
+        service = try CoreSaveService(dataDirectory: dataDirectory, provider: provider, running: running)
         editor = CoreSaveEditor(service: service, codec: codec)
     }
 

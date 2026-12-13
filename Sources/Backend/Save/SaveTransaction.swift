@@ -1,7 +1,11 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
-// RENAME_SWAP retains the precise inode the game had published at install.
+// An atomic exchange retains the precise inode the game had published at install.
 // A plain rename followed by copying our backup over the file on failure
 // could silently discard a concurrent save.
 private final class SaveChange {
@@ -31,8 +35,7 @@ private final class SaveChange {
     }
 
     private func move(_ from: String, _ to: String, exchange: Bool = false) throws {
-        let flags = UInt32(exchange ? RENAME_SWAP : RENAME_EXCL)
-        guard renameatx_np(directory.fd, from, directory.fd, to, flags) == 0 else { throw savePOSIXError() }
+        try saveMove(directory.fd, from, to, exchange: exchange)
     }
 
     func install() throws {

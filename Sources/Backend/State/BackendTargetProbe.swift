@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 enum BackendTargetError: Error {
@@ -14,6 +18,7 @@ struct BackendTarget {
 /// identity as core.runtime_recovery. No per-PID ps process or locale state.
 extension ProcessLifetime {
     static func identify(_ pid: pid_t) -> Self? {
+        #if canImport(Darwin)
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
@@ -23,6 +28,9 @@ extension ProcessLifetime {
         formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
         let date = Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec))
         return Self(pid: pid, identity: prefix + formatter.string(from: date))
+        #else
+        return nil
+        #endif
     }
 }
 
@@ -56,6 +64,7 @@ struct BackendTargetProbe {
     }
 
     private static func snapshot() throws -> [Candidate] {
+        #if canImport(Darwin)
         let estimate = proc_listallpids(nil, 0)
         guard estimate > 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         var pids = [pid_t](repeating: 0, count: Int(estimate) + 64)
@@ -68,6 +77,9 @@ struct BackendTargetProbe {
             let command = String(decoding: name.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
             return Candidate(pid: pid, command: command)
         }
+        #else
+        throw BackendTargetError.identityUnavailable
+        #endif
     }
 
     private func matches(_ candidate: Candidate) -> Bool {

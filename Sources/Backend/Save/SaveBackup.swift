@@ -1,4 +1,9 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+import MGTLinuxWorker
+#endif
 import Foundation
 
 func saveNonce() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
@@ -14,6 +19,16 @@ func writeSaveJSON(_ object: SaveObject, at url: URL, beforeReplace: () throws -
     var data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     data.append(10)
     try BackendFiles.write(data, to: url, beforeReplace: beforeReplace)
+}
+
+// A failed atomic operation must not degrade to check-then-rename.
+func saveMove(_ fd: Int32, _ from: String, _ to: String, exchange: Bool = false) throws {
+    #if canImport(Darwin)
+    let result = renameatx_np(fd, from, fd, to, UInt32(exchange ? RENAME_SWAP : RENAME_EXCL))
+    #else
+    let result = mgt_renameat(fd, from, to, exchange ? 1 : 0)
+    #endif
+    guard result == 0 else { throw savePOSIXError() }
 }
 
 extension SaveDirectory {
@@ -42,6 +57,7 @@ extension SaveDirectory {
         guard dest >= 0 else { throw savePOSIXError() }
         let output = FileHandle(fileDescriptor: dest, closeOnDealloc: true)
         if let bytes { try output.write(contentsOf: bytes) }
+        #if canImport(Darwin)
         let flags = copyfile_flags_t(COPYFILE_XATTR | (bytes == nil ? COPYFILE_DATA : 0))
         guard fcopyfile(inputFD, dest, nil, flags) == 0,
               fchmod(dest, meta.st_mode & 0o7777) == 0 else { throw savePOSIXError() }
@@ -50,6 +66,15 @@ extension SaveDirectory {
             throw savePOSIXError()
         }
         if bytes == nil, futimens(dest, [meta.st_atimespec, meta.st_mtimespec]) != 0 { throw savePOSIXError() }
+        #else
+        if bytes == nil {
+            while let chunk = try input.read(upToCount: 128 * 1024), !chunk.isEmpty {
+                try output.write(contentsOf: chunk)
+            }
+            guard futimens(dest, [meta.st_atim, meta.st_mtim]) == 0 else { throw savePOSIXError() }
+        }
+        guard fchmod(dest, meta.st_mode & 0o7777) == 0 else { throw savePOSIXError() }
+        #endif
         try output.synchronize()
         try output.close()
         try input.close()
@@ -159,7 +184,9 @@ extension CoreSaveService {
             row["size"] = info.st_size
             return row
         }
-        let ts = clock_gettime_nsec_np(CLOCK_REALTIME)
+        var timestamp = timespec()
+        guard clock_gettime(CLOCK_REALTIME, &timestamp) == 0 else { throw savePOSIXError() }
+        let ts = UInt64(timestamp.tv_sec) * 1_000_000_000 + UInt64(timestamp.tv_nsec)
         let manifest: SaveObject = [
             "schemaVersion": 1, "snapshotId": id, "gameId": gameID, "origin": origin,
             "createdAt": created, "createdAtNs": String(ts), "hot": hot,
@@ -170,7 +197,7 @@ extension CoreSaveService {
         ]
         try writeSaveJSON(manifest, at: stage.appendingPathComponent("manifest.json"))
         let destination = snapshots.appendingPathComponent(id)
-        guard renamex_np(stage.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw savePOSIXError() }
+        try saveMove(AT_FDCWD, stage.path, destination.path)
         published = true
         BackendFiles.syncDirectory(snapshots)
         return try snapshot(id)
