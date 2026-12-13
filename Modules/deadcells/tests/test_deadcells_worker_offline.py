@@ -25,7 +25,7 @@ from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
-from test_deadcells_binary_editor import slot  # noqa: E402
+from test_deadcells_binary_editor import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
@@ -158,7 +158,7 @@ for (index, input) in requests.enumerated() {
         RunLoop.current.run(until: Date().addingTimeInterval(0.005))
     }
     precondition(replies.count == index + 1)
-    if command == "save_editor_open" { document = replies[index]["result"] as! [String: Any] }
+    if command == "save_editor_open" { document = replies[index]["result"] as? [String: Any] ?? [:] }
 }
 worker.stop()
 while !stopped && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -181,13 +181,75 @@ def stage(root, manifest):
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
 
 
-def launch(root, requests, name):
+def launch(root, requests, name, *, home=None):
+    home = home or root
     (root / "requests.json").write_text(json.dumps(requests))
     launch_fixture(
         [str(root / "host"), FixtureWorker(str(root / "worker")), str(root)], capture_output=True, check=True,
-        journey=name, provisional=True, env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
+        journey=name, provisional=True, env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
     )
     return json.loads((root / "replies.json").read_bytes())
+
+
+def check_steam_slots(root, manifest):
+    # Identical basenames must not make a Steam slot interchangeable with a
+    # local slot or another account. Use different payloads for all three.
+    def account(number):
+        return {"rootId": "steam", "relativePath": f"{number}/{manifest.steam_app_id}/remote/user_0.dat"}
+
+    local, source, target = {"rootId": "local", "relativePath": "user_0.dat"}, account("003"), account("12")
+    keys = [local, source, target]
+    originals = [scalar_slot(42), scalar_slot(17), slot(active_scene=True)]
+    requests = [
+        {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+        {"id": "ambiguous", "command": "save_editor_open", "params": {}},
+        {"id": "open", "command": "save_editor_open", "params": {"source": source, "target": target}},
+        {"id": "stage", "command": "save_editor_stage",
+         "params": {"entryId": "progression.deathCells", "operation": "set", "value": 300}},
+        {"id": "apply", "command": "save_editor_apply", "params": {}},
+    ]
+    for implementation in ("swift", "python"):
+        home = root / implementation
+        with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
+            roots = {spec.id: Path(spec.path).expanduser() for spec in manifest.save_management.roots}
+            paths = [roots[key["rootId"]] / key["relativePath"] for key in keys]
+            for path, data in zip(paths, originals, strict=True):
+                assert path.is_relative_to(home)
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+            if implementation == "swift":
+                replies = launch(root, requests, "deadcells_swift_steam", home=home)
+            else:
+                adapter = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=home))
+                router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
+                with patch("logging.exception"):
+                    replies = [router.handle(request) for request in requests[:3]]
+                context = {key: replies[2]["result"][key] for key in ("workspaceId", "baselineGeneration")}
+                for request in requests[3:]:
+                    replies.append(router.handle({**request, "params": {**context, **request["params"]}}))
+            inventory, refused, opened, staged, applied = replies
+            assert all(row["ok"] for row in (inventory, opened, staged, applied)), replies
+            assert inventory["result"] == {"sources": keys, "targets": keys, "defaultSource": None}
+            assert not refused["ok"] and refused["error"]["code"] == "invalid_value", refused
+            assert refused["error"]["presentation"] == "deadcells.error.invalidValue"
+            assert opened["result"]["sourceSHA256"] == hashlib.sha256(originals[1]).hexdigest()
+            assert opened["result"]["target"] == target
+            assert staged["result"]["actions"][0]["before"] == "17"
+            receipt = applied["result"]
+            assert receipt["applied"] and receipt["verified"] and receipt["fileCount"] == receipt["changeCount"] == 1
+            assert receipt["source"] == {**source, "kind": "currentFile"} and receipt["target"] == target
+            assert [path.read_bytes() for path in paths[:2]] == originals[:2]
+            installed = paths[2].read_bytes()
+            check_scalar_edit(installed)
+            assert receipt["installedSHA256"] == hashlib.sha256(installed).hexdigest()
+            backup = {"id": "backup", "command": "save_editor_open",
+                      "params": {"source": target, "snapshotId": receipt["previousSnapshotId"]}}
+            if implementation == "swift":
+                snapshot, = launch(root, [backup], "deadcells_swift_steam_backup", home=home)
+            else:
+                snapshot = router.handle(backup)
+            assert snapshot["ok"] and snapshot["result"]["target"] is None, snapshot
+            assert snapshot["result"]["sourceSHA256"] == hashlib.sha256(originals[2]).hexdigest()
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
@@ -232,6 +294,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     profile_requests(send)
     manifest = load_manifest("deadcells").runtime
     stage(root, manifest)
+    check_steam_slots(root, manifest)
     # The CLI starts a separate worker with a fresh, empty home. No path to
     # the exported files or the profile fixtures below is supplied to it.
     cli = [sys.executable, "-I", "-B", str(ROOT / "Tools/run_backend.py"),
