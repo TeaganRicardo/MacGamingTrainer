@@ -4,17 +4,42 @@ enum Mode: String, CaseIterable {
     case house, courtyard, run, loading, death
     case refused, unreleased, noPeer, replaced, beforeSend, lost, stale, wrongMethod, wrongSequence
     case invalid, numeric, rebound, lostAck, staleAck, unverifiedStatus, pingTimeout, pingTainted
+
+    var expected: (code: String?, steps: Int)? {
+        switch self {
+        case .house: return (nil, 4)
+        case .refused: return ("incompatible", 1)
+        case .unreleased: return ("outcome_unknown", 1)
+        case .beforeSend, .noPeer, .replaced, .pingTimeout: return ("not_connected", 2)
+        case .pingTainted: return ("restart_required", 2)
+        case .lost, .stale, .wrongMethod, .wrongSequence, .invalid, .numeric, .rebound, .unverifiedStatus:
+            return ("outcome_unknown", 3)
+        case .lostAck, .staleAck: return ("restart_required", 4)
+        case .courtyard, .run, .loading, .death: return nil
+        }
+    }
 }
 
 @main
 enum ColdConnect {
+    /// Run ColdConnect --contract <new-directory> with no shipping adapter,
+    /// captured receipts or Python decoder. The differential run stays separate.
     static func main() throws {
-        let directory = URL(fileURLWithPath: CommandLine.arguments[1])
-        let rows = try BackendFiles.json(Data(contentsOf: directory.appendingPathComponent("receipts.json")))
+        let standalone = CommandLine.arguments[1] == "--contract"
+        let directory = URL(fileURLWithPath: CommandLine.arguments[standalone ? 2 : 1])
+        let rows: [String: Any]
+        if standalone {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            rows = ["house": ["__mgtReceipt": ["id": "old", "method": "configure"],
+                              "result": ["scene": "house", "heroId": "first", "heroReady": true, "status": "ready"]]]
+        } else {
+            rows = try BackendFiles.json(Data(contentsOf: directory.appendingPathComponent("receipts.json")))
+        }
         let lifetime = ProcessLifetime(pid: 42, identity: "fixture-owner")
         let target = BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable("/fixture"))
         for name in Set(Mode.allCases.map(\.rawValue)).union(rows.keys).sorted() {
             let mode = Mode(rawValue: name)
+            if standalone && mode?.expected == nil { continue }
             let file = directory.appendingPathComponent(name)
             let journal = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
             let attempt = HadesColdConnect(journal: journal)
@@ -88,6 +113,9 @@ enum ColdConnect {
                 let after = try Data(contentsOf: file)
                 precondition(previous == after && calls == trace)
             }
+            if standalone, let mode {
+                try verify(mode, attempt, code, trace, ackID, previous)
+            }
             let result: [String: Any] = ["mode": name, "trace": trace, "ready": attempt.ready,
                                          "scene": attempt.observed?.scene as Any, "hero": attempt.observed?.heroID as Any,
                                          "code": code as Any, "ackID": ackID as Any]
@@ -95,5 +123,33 @@ enum ColdConnect {
             attempt.detach()
             precondition(!attempt.ready && attempt.observed == nil)
         }
+    }
+
+    // #1485: distinguish a definite refusal, no delivery, lost result and
+    // confirmed configuration with a lost ACK. Read the persisted wire shape
+    // directly: the recovery decoder must not supply its own expectations.
+    static func verify(_ mode: Mode, _ attempt: HadesColdConnect, _ code: String?,
+                       _ trace: [String], _ ackID: String?, _ marker: Data?) throws {
+        guard let expected = mode.expected else { fatalError(mode.rawValue) }
+        let steps = ["bootstrap", "ping", "configure", "ack"].prefix(expected.steps)
+        precondition(code == expected.code && trace.elementsEqual(steps), mode.rawValue)
+        precondition((ackID != nil) == (expected.steps == 4))
+        if mode == .house {
+            precondition(attempt.ready && attempt.observed?.heroID == "first" && attempt.observed?.scene == "house")
+        } else {
+            precondition(!attempt.ready && attempt.observed == nil)
+        }
+        var wire: [String: Any] = ["pid": 42, "identity": "fixture-owner", "method": "connect"]
+        if mode == .lostAck || mode == .staleAck {
+            wire["schemaVersion"] = 2
+            wire["outcome"] = "confirmed"
+            wire["receipt"] = ["method": "connect", "ackId": ackID!, "ackSequence": 17,
+                               "connected": true, "heroId": "first"] as [String: Any]
+        } else if expected.code != "outcome_unknown" {
+            precondition(marker == nil)
+            return
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: wire, options: [.sortedKeys])
+        precondition(marker == encoded, mode.rawValue)
     }
 }
