@@ -4,9 +4,13 @@ import json
 from pathlib import Path
 import re
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "Backend"))
 from core import server
+from core.runtime_recovery import ProcessLifetime
+from core.target_probe import AmbiguousTargetError, LocatedTarget
+from games.hades2.recovery import Hades2RecoveryJournal
 from core.adapter import AdapterError, GameAdapter, GameAdapterContext
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.command_contract import Hades2CommandContract
@@ -21,6 +25,8 @@ class RecordedReads:
     def __init__(self, root):
         transcript = json.loads((root / "transcript.json").read_bytes())
         self.pid = transcript["pid"]
+        self.identity = transcript.get("identity")
+        self.refused = transcript.get("refused", False)
         self.frames = iter(transcript["frames"])
 
     def take(self, command):
@@ -45,10 +51,30 @@ class RecordedReads:
 
 class ReadAdapter(GameAdapter):
     catalog = Hades2Adapter.catalog
+    observe_status = Hades2Adapter.observe_status
+    _recovery_observation = Hades2Adapter._recovery_observation
+
+    def _locate_target(self):
+        rows = json.loads(self.source.take("observe"))
+        error = target = None
+        if rows is None:
+            error = OSError(5, "fixture")
+        elif len(rows) > 1:
+            error = AmbiguousTargetError()
+        elif rows:
+            pid = int(next(iter(rows)))
+            target = LocatedTarget(pid, Path("/fixture"), None)
+            self.recovery.identity_provider = lambda pid: rows[str(pid)]
+        with patch("games.hades2.adapter.locate_target", return_value=target, side_effect=error):
+            return Hades2Adapter._locate_target()
 
     def __init__(self, root):
         super().__init__(GameAdapterContext.from_manifest(MODULE_MANIFEST, home=root))
-        self.runtime = Hades2ResidentSession(RecordedReads(root), bootstrap="", game_path=root / "Fixture.app")
+        self.source = RecordedReads(root)
+        self.recovery = Hades2RecoveryJournal(self.context.data_dir / "runtime-recovery.json")
+        self.recovery.lifetime = self.source.pid, self.source.identity
+        self._runtime_image_refusal = ProcessLifetime(*self.recovery.lifetime) if self.source.refused else None
+        self.runtime = Hades2ResidentSession(self.source, bootstrap="", game_path=root / "Fixture.app")
         self.command_contract = Hades2CommandContract(self)
         self.projection = Hades2ReplyProjection()
         self.state = {}
@@ -67,7 +93,7 @@ class ReadAdapter(GameAdapter):
         return self.state
 
     def dispatch(self, command, params, request_id):
-        assert command in ("status", "catalog")
+        assert command in ("status", "catalog", "observe_status")
         result = self.command_contract.dispatch(command, params, request_id)
         return self.projection.publish(result, self.command_contract.reply_kind(command))
 

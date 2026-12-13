@@ -151,9 +151,7 @@ enum Hades2Preferences {
         return normalize(next, versions.upperBound)
     }
 
-    static func detached(_ values: Fields, version: String, recovery: Fields?) -> Fields {
-        let features = values.filter { toggles.contains($0.key) }
-        let active = Dictionary(uniqueKeysWithValues: (toggles + ["damageMultiplier", "gameSpeed"]).map { ($0, false) })
+    static let disconnectedCapabilities: [String: Bool] = {
         var capabilities = Dictionary(uniqueKeysWithValues: [
             "setFeature", "setHealth", "setMana", "setArmor", "setRerolls", "setSpellCharge", "setBiomeTime",
             "setResource", "setStats", "setElements", "matureGarden", "traitInventory", "traitMutation", "roomContext",
@@ -161,10 +159,16 @@ enum Hades2Preferences {
         ].map { ($0, false) })
         capabilities["diagnostics"] = true
         capabilities["hotBackup"] = true
+        return capabilities
+    }()
+
+    static func detached(_ values: Fields, version: String, recovery: Fields?) -> Fields {
+        let features = values.filter { toggles.contains($0.key) }
+        let active = Dictionary(uniqueKeysWithValues: (toggles + ["damageMultiplier", "gameSpeed"]).map { ($0, false) })
         var state: Fields = [
             "connected": false, "version": version, "status": recovery == nil ? "disconnected" : "restart_required",
             "scene": "unknown", "worldActions": ["exits": [Fields]()], "desiredFeatures": features,
-            "activeFeatures": active, "featureSupport": ["gameSpeed": true], "capabilities": capabilities,
+            "activeFeatures": active, "featureSupport": ["gameSpeed": true], "capabilities": disconnectedCapabilities,
             "recovery": recovery as Any? ?? NSNull(),
             "desiredLocks": ["stats": values["statLocks"]!, "vitals": values["vitalLocks"]!,
                              "resources": values["resourceLocks"]!, "elements": values["elementLocks"]!,

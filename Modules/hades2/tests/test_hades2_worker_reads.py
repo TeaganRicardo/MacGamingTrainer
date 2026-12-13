@@ -172,6 +172,70 @@ def failed_page_release(root):
     assert replies[4]["error"] == error
 
 
+def check_observations(root):
+    from hades2_adapter_fixture import hades2_adapter_context
+
+    journal = hades2_adapter_context(root).data_dir / "runtime-recovery.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    pending = dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[
+        dict(id="operation", method="set_resource", requestId="prior", outcome="unknown", receipt=None),
+        dict(id="known", method="set_resource", requestId="later", outcome="confirmed", receipt={"applied": True}),
+    ])
+    owner = {4242: "birth-A"}
+    frames, requests = [], []
+
+    def observe(targets):
+        requests.append({"command": "observe_status", "id": str(len(requests))})
+        frames.append(["observe", json.dumps(targets)])
+
+    def status(health):
+        revision = 1 if health == 37 else 2
+        requests.append({"command": "status", "id": str(len(requests))})
+        row = dict(scene="run", status="ready", health=health, requestId="old", duplicate=False, applied=True,
+                   actionOutcome="completed", lootObjectId=4, lastAction={"command": "example"},
+                   __trainerObservation=dict(generation="A", revision=revision, retained=[]))
+        frames.extend([[f"status:{revision - 1}", json.dumps(row)], ["ack", ""]])
+
+    observe(owner)  # No earlier resident state, even with the same recovery lifetime.
+    status(37)
+    observe(owner)
+    observe({4242: None})
+    observe({4242: "birth-B"})
+    observe({99: "other"})
+    observe({})
+    observe({**owner, 99: "other"})
+    observe(None)
+    status(42)
+    requests.append(requests[1])  # Serve the old receipt without replacing the current observation.
+    observe(owner)
+    transcript = dict(pid=4242, identity="birth-A", refused=True, resultLimit=8192, seconds=2, frames=frames)
+    (root / "transcript.json").write_text(json.dumps(transcript))
+    (root / "requests.json").write_text(json.dumps(requests))
+    n = 0
+    for raw in (json.dumps(pending), json.dumps(dict(pending, requests=pending["requests"][1:])), "bad", None):
+        if raw is None:
+            journal.unlink()
+        else:
+            journal.write_text(raw)
+        expected, actual = run(root, "python"), run(root, "swift")
+        for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
+            assert left == right, (index, left, right)
+        assert (journal.read_text() if journal.exists() else None) == raw
+        assert actual[1] == actual[10]
+        assert "health" not in actual[0]["result"] and actual[11]["result"]["health"] == 42
+        seen = actual[2]["result"]
+        assert seen["health"] == 37 and seen["runtimeImageRequired"] and "receipt" not in (seen["recovery"] or {})
+        assert not {"lastAction", "duplicate", "applied", "requestId", "actionOutcome", "lootObjectId"} & seen.keys()
+        assert all("health" not in row["result"] for row in actual[3:7])
+        assert all("state" not in row and not row["ok"] for row in actual[7:9])
+        assert actual[3]["result"]["runtimeImageRequired"] and not actual[4]["result"]["runtimeImageRequired"]
+        if raw and raw != "bad":
+            assert actual[3]["result"]["status"] == "restart_required"
+            assert actual[4]["result"]["recovery"] is None
+        n += len(actual)
+    print(f"Hades II host-only observation: {n} replies match Python; recovery files unchanged")
+
+
 if __name__ == "__main__":
     # Short private socket pathname also fits Darwin's sockaddr_un.
     with tempfile.TemporaryDirectory(prefix="mgt-h2-", dir="/tmp") as directory:
@@ -195,4 +259,5 @@ if __name__ == "__main__":
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
+        check_observations(root)
         verify_owned_mailbox(root, run)

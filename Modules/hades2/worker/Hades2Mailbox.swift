@@ -5,7 +5,7 @@ import MGTMailboxClient
 /// The source owns one attachment. Its replies are the same bytes that the resident returns,
 /// not new commands or opaque payloads tunneled through the Host.
 protocol Hades2ResidentSource: AnyObject {
-    var pid: Int { get }
+    var lifetime: ProcessLifetime { get }
     var tainted: Bool { get set }
     var resultLimit: Int { get }
     var pageTimeout: Duration { get }
@@ -41,7 +41,7 @@ struct Hades2ResourceChange {
 /// Core owns the lease and sequence; this layer holds exactly the ticket awaiting decoded acceptance.
 final class Hades2Mailbox: Hades2ResidentSource {
     private let endpoint: MailboxEndpoint
-    private let lifetime: ProcessLifetime
+    let lifetime: ProcessLifetime
     private let journal: RuntimeRecoveryJournal
     private let mailbox: CommandMailbox
     private let timeout: TimeInterval
@@ -49,7 +49,6 @@ final class Hades2Mailbox: Hades2ResidentSource {
     private var needsSpeedReset = false
     private var ticket: MailboxTicket?
     private var mutation: RecoveryRequest?
-    var pid: Int { Int(lifetime.pid) }
     var tainted: Bool {
         get { mailbox.tainted }
         set { if newValue { mailbox.poison() } }
