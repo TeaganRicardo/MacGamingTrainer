@@ -70,7 +70,7 @@ final class HadesColdConnect {
     /// failures, ambiguous diagnostics and unrelated responses do not qualify.
     struct Refusal: Error {
         enum Reason: String {
-            case invalidValue, staleRoom, staleDoor, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
+            case invalidValue, staleRoom, staleDoor, staleTrait, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
             case cancelledBeforeStart
         }
         let id: String
@@ -174,7 +174,7 @@ final class HadesColdConnect {
             let retainsOwner: Bool
             switch refusal.reason {
             case .invalidValue, .unsupportedTrait, .cancelledBeforeStart: retainsOwner = true
-            case .staleRoom, .staleDoor, .staleTarget, .worldUnavailable, .runtimeNotReady: retainsOwner = false
+            case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable, .runtimeNotReady: retainsOwner = false
             }
             if retainsOwner && valid() {
                 do { try session.observe(previous, for: owner, verifiedReady: true) }
