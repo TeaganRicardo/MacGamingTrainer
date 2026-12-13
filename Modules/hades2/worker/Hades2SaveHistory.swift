@@ -126,7 +126,7 @@ struct Hades2SaveHistory {
 
     /// The records scope includes objective counters as well as history. Its IDs and
     /// localization keys are generated from the same game catalog as the Python editor.
-    private func objectives(_ state: LuaValue) throws -> [SaveObject] {
+    func objectives(_ state: LuaValue, includeStored: Bool = false) throws -> [SaveObject] {
         var issue: String?
         var counters = [Data: LuaValue]()
         var duplicates = Set<Data>()
@@ -148,7 +148,10 @@ struct Hades2SaveHistory {
             let raw = String(entry.dropFirst("objective:".count))
             let key = Data(raw.utf8)
             return Self.objectiveLabels[key] != nil || counters[key] != nil ? raw : nil
-        } ?? Self.objectiveKeys.map(\.0)
+        } ?? (includeStored
+            ? Set(counters.keys).union(Self.objectiveLabels.keys).sorted { $0.lexicographicallyPrecedes($1) }
+                .compactMap { String(data: $0, encoding: .utf8) }
+            : Self.objectiveKeys.map(\.0))
         return keys.map { id in
             let bytes = Data(id.utf8)
             let textID = Self.objectiveLabels[bytes]

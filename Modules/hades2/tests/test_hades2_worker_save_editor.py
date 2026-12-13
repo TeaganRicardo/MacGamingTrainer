@@ -236,7 +236,19 @@ let page: Object = ["domain": "quests", "language": "en", "search": "QuestHelpDo
 request("reward", "save_editor_query", quests, page)
 request("reward-search", "save_editor_query", quests, ["domain": "entities", "scope": "story", "search": "QuestUnlockMoros"])
 request("reward-bad", "save_editor_stage", quests, ["entryId": claim["entryId"]!, "operation": "set", "value": 1], failure: true)
+func status(_ quest: String, _ value: String) -> Object {
+    ["entryId": "quest:" + quest, "operation": "setEnum", "value": value, "language": "en"]
+}
+let direct = status("QuestHelpDora", "CashedOut")
+request("direct", "save_editor_stage", quests, direct)
+request("no-grant", "save_editor_stage", quests,
+    ["entryId": claim["entryId"]!, "operation": "set", "value": false, "language": "en"])
+request("direct-conflict", "save_editor_stage", quests, claim, failure: true)
+request("direct-reset", "save_editor_stage", quests, status("QuestHelpDora", "Unlocked"))
 request("reward-stage", "save_editor_stage", quests, claim)
+request("status-conflict", "save_editor_stage", quests, direct, failure: true)
+request("marker-conflict", "save_editor_stage", quests,
+    ["entryId": "questObservation:QuestsCompleted:QuestHelpDora", "operation": "set", "value": true], failure: true)
 request("reward-direct", "save_editor_stage", quests,
     ["entryId": "resource:GiftPoints", "operation": "set", "value": 18], failure: true)
 let content = root.appendingPathComponent("fixture-content")
@@ -272,11 +284,22 @@ try Data("Id=\"Other\" DisplayName=\"Updated\"".utf8).write(to: content.appendin
 request("reward-retry", "save_editor_review", quests, ["language": "en"])
 request("reward-batch", "save_editor_stage", quests,
     ["entryId": "questClaim:QuestUnlockMoros", "operation": "set", "value": true])
+request("shared-table", "save_editor_stage", quests, status("QuestCatchFish", "CashedOut"), failure: true)
+request("separate-status", "save_editor_stage", quests, status("QuestCatchFish", "Unlocked"))
+request("invalid-marker", "save_editor_stage", quests,
+    ["entryId": "questObservation:QuestsCompleted:QuestCatchFish", "operation": "set", "value": false], failure: true)
+request("viewed", "save_editor_stage", quests,
+    ["entryId": "questObservation:QuestsViewed:QuestCatchFish", "operation": "set", "value": true])
 let granted = request("reward-apply", "save_editor_apply", quests,
     ["draftEntryIds": ["questClaim:QuestHelpDora", "questClaim:Unknown", "resource:GiftPoints"]])
 request("claimed", "save_editor_query", granted, page)
 request("claimed-again", "save_editor_stage", granted, claim)
 try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("granted.sav"))
+request("direct-cashed", "save_editor_stage", granted, status("QuestCatchFish", "CashedOut"))
+request("unrecord", "save_editor_stage", granted, status("QuestHelpDora", "Unrecorded"))
+let removed = request("unrecord-apply", "save_editor_apply", granted)
+request("unrecorded", "save_editor_query", removed, page)
+try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav")).write(to: root.appendingPathComponent("removed.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
 while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -388,30 +411,60 @@ def reward_sources(root, game):
 def check_rewards(root, answers, workspace):
     identity = "questClaim:QuestHelpDora"
     rows = workspace.query(domain="quests", language="en", search="QuestHelpDora")["items"]
-    assert answers["reward"]["items"] == [r for r in rows if r["id"] == identity]
-    assert answers["reward-search"]["entities"][0]["items"][0]["rewardAmount"] == 5
+    assert answers["reward"]["items"] == rows
+    story = workspace.query(domain="entities", scope="story", language="zh-CN", search="QuestUnlockMoros")
+    assert answers["reward-search"]["entities"] == story["entities"]
+
+    def claim(key):
+        return next(r for r in answers[key]["items"] if r["id"] == identity)
+
     baseline = answers["quests"]["baselineGeneration"]
+    direct = workspace.stage("quest:QuestHelpDora", "setEnum", "CashedOut", language="en")
+    assert answers["direct"] == answers["no-grant"] == dict(direct, baselineGeneration=baseline)
+    assert [e["id"] for e in direct["actions"][0]["effects"]] == ["linked:quest:QuestHelpDora"]
+    assert answers["direct-reset"]["actions"] == []
+    workspace.cancel()
     first = workspace.stage(identity, "set", True, language="en")
     assert answers["reward-stage"] == answers["reward-nested"] == answers["reward-retry"] == dict(first, baselineGeneration=baseline)
-    for name in ("reward-stale", "reward-stale-apply", "reward-direct"):
+    for name in ("reward-stale", "reward-stale-apply", "reward-direct", "status-conflict",
+                 "direct-conflict", "marker-conflict", "shared-table", "invalid-marker"):
         assert answers[name]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
-    assert answers["quoted-page"]["items"][0]["rewardAmount"] == 77
-    assert not answers["inline-page"]["items"][0]["editable"]
+    assert claim("quoted-page")["rewardAmount"] == 77
+    assert not claim("inline-page")["editable"]
     for action in ("-stale", "-apply"):
         assert answers["quoted" + action]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
         assert answers["inline" + action]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
     assert answers["reward-owner"]["presentation"] == "hades2.saveEditor.error.typedLuaMutation"
-    assert not answers["reward-denied"]["items"][0]["editable"]
+    assert not claim("reward-denied")["editable"]
     batch = workspace.stage("questClaim:QuestUnlockMoros", "set", True, language="zh-CN")
     assert answers["reward-batch"] == dict(batch, baselineGeneration=baseline)
+    status = workspace.stage("quest:QuestCatchFish", "setEnum", "Unlocked", language="en")
+    assert answers["separate-status"] == dict(status, baselineGeneration=baseline)
+    viewed = workspace.stage("questObservation:QuestsViewed:QuestCatchFish", "set", True, language="zh-CN")
+    assert answers["viewed"] == dict(viewed, baselineGeneration=baseline)
     assert answers["reward-apply"]["verified"] and not answers["claimed-again"]["actions"]
     assert answers["reward-apply"]["continuousDraftEntryIds"] == [identity, "resource:GiftPoints"]
-    assert not answers["claimed"]["items"][0]["editable"]
+    assert not claim("claimed")["editable"]
     actual = Hades2SaveDocument.load(root / "granted.sav")
     workspace.apply()
     expected = Hades2SaveDocument.load(root / "saves/Profile10.sav")
     assert actual.header == expected.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(expected.lua_values)
+    state = actual.lua_state["GameState"]
+    assert state["Resources"]["GiftPoints"] == 2 + 3 + 5
+    assert state["QuestStatus"]["QuestCatchFish"] == "Unlocked" and "QuestCatchFish" not in state["QuestsCompleted"]
+    cashed = workspace.stage("quest:QuestCatchFish", "setEnum", "CashedOut", language="en")
+    assert answers["direct-cashed"] == dict(cashed, baselineGeneration=answers["reward-apply"]["baselineGeneration"])
+    unrecord = workspace.stage("quest:QuestHelpDora", "setEnum", "Unrecorded", language="en")
+    assert answers["unrecord"] == dict(unrecord, baselineGeneration=answers["reward-apply"]["baselineGeneration"])
+    workspace.apply()
+    removed = Hades2SaveDocument.load(root / "removed.sav")
+    assert _encode_luabins(removed.lua_values) == _encode_luabins(workspace.document.lua_values)
+    final = removed.lua_state["GameState"]
+    assert final["Resources"]["GiftPoints"] == 10
+    assert final["QuestStatus"]["QuestCatchFish"] == "CashedOut" and final["QuestsCompleted"]["QuestCatchFish"]
+    assert "QuestHelpDora" not in final["QuestStatus"] and "QuestHelpDora" not in final["QuestsCompleted"]
+    assert answers["unrecorded"]["items"] == workspace.query(domain="quests", language="en", search="QuestHelpDora")["items"]
 
 
 def exercise(root):
