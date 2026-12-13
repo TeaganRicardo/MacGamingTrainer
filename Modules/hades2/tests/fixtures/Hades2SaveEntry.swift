@@ -6,9 +6,9 @@ private final class VerifyOnce: SaveProvider {
     let baseline: Data
     var failed = false
 
-    init(base: URL, text: Hades2InstalledText) throws {
+    init(base: URL, installation: Hades2Installation) throws {
         baseline = try Data(contentsOf: base.appendingPathComponent("newer.sav"))
-        names = Hades2SaveProvider(locationName: text.locationName)
+        names = installation.provider
     }
 
     func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
@@ -31,9 +31,9 @@ private final class VerifyOnce: SaveProvider {
 }
 
 private extension WorkerSave where Codec == Hades2SaveCodec {
-    init(fixture service: CoreSaveService, text: Hades2InstalledText) {
+    init(fixture service: CoreSaveService, installation: Hades2Installation) {
         self.service = service
-        editor = CoreSaveEditor(service: service, codec: Hades2SaveCodec(text: text))
+        editor = CoreSaveEditor(service: service, codec: Hades2SaveCodec(installation: installation))
     }
 }
 
@@ -44,9 +44,30 @@ extension Hades2Worker {
         let spec = try JSONDecoder().decode(SaveManagement.self,
             from: JSONSerialization.data(withJSONObject: raw["saveManagement"]!))
         precondition(spec.roots.map(\.path) == ["~/saves"])
-        let text = Hades2InstalledText(game: base.appendingPathComponent("Fixture.app"))
+        let target = raw["targetApplication"] as! SaveObject
+        let name = target["processName"] as! String
+        let path = base.appendingPathComponent("Running.app/Contents/MacOS/" + name).path
+        func select(_ pids: [Int32], replaced: Bool = false, readable: Bool = true) throws -> Hades2Installation {
+            var seen = false
+            let probe = try BackendTargetProbe(targetApplication: target,
+                candidates: { pids.map { .init(pid: $0, command: name) } },
+                path: { _ in readable ? path : nil }, identify: { pid in
+                    defer { seen = true }
+                    return ProcessLifetime(pid: pid, identity: seen && replaced ? "new" : "original")
+                })
+            return try Hades2Installation(home: base, manifest: raw, probe: probe)
+        }
+        let installation = try select([])
+        let active = try select([10])
+        precondition(active.provider.locationName("MetaCurrency", "en") == "Running copy")
+        precondition(installation.provider.locationName("MetaCurrency", "en") == "Ashes")
+        guard case .unavailable(BackendTargetError.ambiguous) = try select([10, 11]),
+              case .unavailable(BackendTargetError.identityUnavailable) = try select([10], readable: false),
+              case .unavailable(BackendTargetError.replaced) = try select([10], replaced: true) else {
+            fatalError("Invalid targets must not borrow Steam text.")
+        }
         let service = try CoreSaveService(gameID: "hades2", spec: spec, dataDirectory: dataDirectory,
-            home: base, provider: VerifyOnce(base: base, text: text), running: { true })
-        self.init(reader: nil, saves: WorkerSave(fixture: service, text: text))
+            home: base, provider: VerifyOnce(base: base, installation: installation), running: { true })
+        self.init(reader: nil, saves: WorkerSave(fixture: service, installation: installation))
     }
 }

@@ -83,7 +83,7 @@ struct SteamBundleInstall {
         (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
     }
 
-    private func matches(executableName: String, bundleID: String?) -> Bool {
+    func matches(executableName: String, bundleID: String?) -> Bool {
         let plist = bundle.appendingPathComponent("Contents/Info.plist")
         guard (try? bundle.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
               (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
