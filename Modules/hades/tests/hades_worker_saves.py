@@ -102,6 +102,9 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     assert not (saves / "Profile3.sav").exists() and (saves / "Hades.log").read_bytes() == b"unrelated"
     checkpoint = router.save_service.store.load_verified_snapshot(operation["previousSnapshotId"])
     assert (checkpoint["root"] / "files/main/Profile2.sav").read_bytes() == build_save(22)
+    check_restored_selection(router, request, run, operation["previousSnapshotId"])
+    assert {name: (saves / name).read_bytes() for name in files} == files
+    assert not (saves / "Profile3.sav").exists()
     (saves / "activeProfile").unlink()
     no_marker, = compare(request("no_marker"))
     assert no_marker["result"]["defaultSource"] is None
@@ -130,6 +133,48 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     assert corrupt["error"]["code"] == "snapshot_invalid", corrupt
     assert invalid["error"]["code"] == "save_editor_invalid", invalid
     print("Hades Swift Save: real Host backup, replay, inventory, hot restore and checkpoint verified")
+
+
+def check_restored_selection(router, request, run, previous):
+    # The old inventory still names Profile3. It is now an archived source
+    # only, never a live destination. The validator remains a backup member.
+    removed = {"rootId": "main", "relativePath": "Profile3.sav"}
+    validator = dict(removed, relativePath="Profile1.v.sav")
+    live = dict(removed, relativePath="Profile2.sav")
+    alternate = dict(removed, relativePath="Profile1_Temp.sav")
+
+    def edit(label, op, **params):
+        return request(label, "save_editor_" + op, workspaceId="$archived", baselineGeneration="$archived", **params)
+
+    batch = [
+        request("gone", "save_editor_open", source=removed),
+        request("validator", "save_editor_open", source=validator),
+        request("incomplete", "save_editor_open", source={"rootId": "main"}),
+        request("carried", "save_editor_open", snapshotId=previous, source=removed, target=removed),
+        request("archived", "save_editor_open", snapshotId=previous, source=removed, target=live),
+        edit("staged", "stage", entryId="resource:MetaPoints", operation="set", value={"luaType": "number", "value": 48}),
+        edit("gone-target", "target", target=removed), edit("validator-target", "target", target=validator),
+        edit("absent-target", "target"), edit("confirmed", "target", target=alternate),
+    ]
+    actual = {reply["id"]: reply for reply in run(*batch)}
+    native = actual["archived"]["result"]
+    assert native["source"] == dict(removed, kind="managedBackup", snapshotId=previous)
+    identity = {}
+    for req in batch:
+        label = req["id"]
+        reply = actual[label]
+        with patch("logging.exception"):
+            expected = router.handle(dict(req, params=req["params"] | identity))
+        if label == "archived":
+            identity = {key: expected["result"][key] for key in ("workspaceId", "baselineGeneration")}
+        if label in ("archived", "staged", "confirmed"):
+            for key, value in identity.items():
+                expected = json.loads(json.dumps(expected).replace(value, native[key]))
+            assert reply == expected, label
+        else:
+            for key in ("code", "presentation"):
+                assert reply["error"][key] == expected["error"][key], (label, reply["error"], expected["error"])
+    assert actual["confirmed"]["result"]["review"] == actual["staged"]["result"]
 
 
 def check_resource_editor(home, saves, service, request, run):
@@ -173,6 +218,7 @@ def check_resource_editor(home, saves, service, request, run):
         ieee("create", "0000000000000080"), stage("negative", "MetaPoints", -1), stage("boolean", "MetaPoints", True),
         stage("fraction", "MetaPoints", 1.5), stage("overflow", "MetaPoints", 9007199254740992),
         stage("unknown", "UnknownFutureField", 10), edit("review", language="zh-CN"),
+        edit("target", baselineGeneration="$open", target=dict(target, relativePath="Profile3.sav")),
         apply, apply, stage("stale", "MetaPoints", 88), edit("close"), dict(edit("review"), id="closed"),
     ]
     replies = run(*batch)
@@ -181,6 +227,7 @@ def check_resource_editor(home, saves, service, request, run):
     for name in ("malformed", "nonfinite", "negative", "boolean", "fraction", "overflow", "unknown", "stale", "closed"):
         assert not by_id[name]["ok"], by_id[name]
     assert by_id["stale"]["error"]["code"] == "stale_baseline"
+    assert by_id["target"]["error"]["code"] == "save_editor_invalid"
     results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
     opened = results["open"]
     assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
@@ -207,6 +254,7 @@ def check_resource_editor(home, saves, service, request, run):
     receipt = ws.apply(baseline_generation=ws.baseline_generation, draft_entry_ids=drafts)
     assert receipt["verified"]
     applied = results["apply"]
+    assert applied["target"] == target  # Failed retarget left the previously selected slot intact.
     assert applied["continuousDraftEntryIds"] == receipt["continuousDraftEntryIds"] == ["resource:GiftPoints"]
     assert applied["applied"] and applied["hot"] and applied["verified"] and applied["changeCount"] == 3
     assert applied["baselineGeneration"] != baseline and opened["sourceSHA256"] == applied["sourceSHA256"]
