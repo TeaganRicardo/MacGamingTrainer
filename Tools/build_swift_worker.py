@@ -15,7 +15,7 @@ from module_support import HOST_PROTOCOL_VERSION, ROOT, load_manifest, swift_str
 from core.protocol import APP_BACKEND_VERSION
 
 
-def build_worker(game_id: str, output: Path, *, optimize: bool = True) -> None:
+def worker_inputs(game_id: str) -> tuple[list[Path], str]:
     manifest = load_manifest(game_id)
     adapter = ROOT / manifest.module_directory / "worker"
     if not adapter.is_dir():
@@ -37,13 +37,21 @@ enum WorkerConfiguration {{
     static let displayName = {swift_string(manifest.display_name)}
 }}
 """
+    return sources, binding
+
+
+NATIVE = ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient")
+FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NATIVE)]
+
+
+def build_worker(game_id: str, output: Path, *, optimize: bool = True) -> None:
+    sources, binding = worker_inputs(game_id)
     with TemporaryDirectory(prefix="mgt-worker-") as directory:
         generated = Path(directory) / "WorkerBinding.swift"
         generated.write_text(binding)
         subprocess.run([
-            "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library",
+            "swiftc", *FLAGS,
             *(["-O", "-whole-module-optimization"] if optimize else []),
-            "-I", ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient"),
             *sources, generated, "-o", output,
         ], check=True)
 
@@ -52,5 +60,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game_id")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--development", action="store_true", help="Reuse per-file objects and print a JSON build report")
+    parser.add_argument("--clean", action="store_true", help="Rebuild this development worker from scratch")
     args = parser.parse_args()
-    build_worker(args.game_id, args.output)
+    if args.development:
+        from swift_worker_development import build_incrementally
+
+        native_root = NATIVE if sys.platform == "linux" else NATIVE.parent
+        build_incrementally(args.game_id, args.output, args.clean, worker_inputs, FLAGS, native_root)
+    elif args.clean:
+        parser.error("--clean requires --development; optimized builds are always clean")
+    else:
+        build_worker(args.game_id, args.output)
