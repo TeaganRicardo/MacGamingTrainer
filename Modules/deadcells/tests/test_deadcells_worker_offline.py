@@ -341,8 +341,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     wide.write_bytes(stamped_pak(data))
     requests = []
     existing = set(target.iterdir())
-    for changes in ({"health": 2}, {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True}):
-        send("export_workshop", source=str(wide), changes=changes, destination=str(target))
+    swift_target, python_target = root / "wide-swift", root / "wide-python"
+    swift_target.mkdir()
+    python_target.mkdir()
+    send("workshop_catalog", source=str(wide))
+    send("export_workshop", source=str(wide), changes={"health": 2}, destination=str(swift_target))
+    send("export_workshop", source=str(wide), changes={"weaponDamage": 2, "dualScrolls": 1, "openFountains": True},
+         destination=str(target))
     # Probe complete changes, not the first editable leaf. Both orderings
     # reject weapon damage, and only the second archive allows loot level +1.
     for order, (power, loot) in enumerate((([25, 2**63 + 1], 2**63 - 1), ([2**63 + 1, 25], 2**63 - 2))):
@@ -363,12 +368,29 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     nested_data = stamped_pak(database().replace(b'"exitsLocked":null', b'"exitsLocked":[null]'))
     nested.write_bytes(nested_data)
     send("export_workshop", source=str(nested), changes={"openDifficultyExits": True}, destination=str(target))
-    rejected, exported, *catalogs, repeated, no_op, invalid = launch(root, requests, "deadcells_swift_wide")
+    offered_wide, rejected, exported, *catalogs, repeated, no_op, invalid = launch(root, requests, "deadcells_swift_wide")
     assert invalid["error"]["code"] == "workshop_export_failed" and nested.read_bytes() == nested_data
     assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
     assert no_op["error"]["code"] == "workshop_export_failed"
+    # Known cutover gap (#1372): Python can edit arbitrary-size integers. Swift
+    # must omit unsupported rules and refuse direct requests without publishing.
+    baseline = router.handle({**requests[0], "id": "wide-catalog"})
+    assert baseline["ok"] and offered_wide["ok"]
+    rules = baseline["result"]["rules"]
+    unsupported = {"health", "normalScrolls"}
+    assert unsupported.issubset(rule["id"] for rule in rules)
+    assert offered_wide["result"]["rules"] == [rule for rule in rules if rule["id"] not in unsupported]
     assert not rejected["ok"] and rejected["error"]["code"] == "workshop_export_failed", rejected
     assert rejected["error"]["diagnostic"] == "Integer outside the supported range for Workshop rule health."
+    assert not list(swift_target.iterdir()) and wide.read_bytes() == stamped_pak(data)
+    params = {**requests[1]["params"], "destination": str(python_target)}
+    accepted = router.handle({**requests[1], "id": "wide-health", "params": params})
+    assert accepted["ok"] and accepted["result"]["changed"] == {"health": 1}, accepted
+    published = Path(accepted["result"]["folder"])
+    assert list(python_target.iterdir()) == [published]
+    assert {file.name for file in published.iterdir()} == {"settings.json", "res.pak"}
+    exact = data.replace(b'"heroLife":9223372036854775809', b'"heroLife":18446744073709551618')
+    assert exact != data and Pak(published / "res.pak").read("data.cdb") == exact + b"\n"
     assert exported["ok"], exported
     folder = Path(exported["result"]["folder"])
     for order in range(2):
@@ -384,7 +406,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert b'"baseLootLevel":9223372036854775807' in Pak(loot_folder / "res.pak").read("data.cdb")
     assert set(target.iterdir()) - existing == {folder, loot_folder}
     assert str(2**63 + 1).encode() in Pak(folder / "res.pak").read("data.cdb")
-    expected = router.handle({**requests[1], "id": "wide"})
+    expected = router.handle({**requests[2], "id": "wide"})
     compare_exports(exported, expected, target)
     assert exported["result"] == expected["result"]
     assert wide.read_bytes() == stamped_pak(data)
