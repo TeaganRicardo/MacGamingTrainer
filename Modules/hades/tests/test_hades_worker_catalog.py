@@ -215,15 +215,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                 oracle = expected["result"]["diagnostics"]
                 assert datetime.fromisoformat(report.pop("generatedAt").replace("Z", "+00:00")).tzinfo is not None
                 oracle.pop("generatedAt")
-                # The Swift worker reports its own environment. Unobserved
-                # facilities must show unknown, not a failed or passing probe.
-                assert report["total"] == 19
+                # Only the Python worker requires LLDB. Keep unobserved
+                # Swift dependencies unknown, not failed or passing.
+                oracle["checks"] = [row for row in oracle["checks"] if row["id"] not in ("lldb", "lldbPython")]
+                oracle["total"] -= 2
+                assert report["total"] == len(report["checks"]) == 17
                 assert report["passed"] == sum(item["ok"] for item in report["checks"])
                 for check, reference in zip(report["checks"], oracle["checks"], strict=True):
                     if reference["id"] == "backend":
                         assert check["detail"].startswith("Swift · ")
                         reference["detail"] = check["detail"]
-                    if reference["id"] in ("nativeMailbox", "lldb", "lldbPython", "rosetta"):
+                    if reference["id"] in ("nativeMailbox", "rosetta"):
                         reference["status"] = "unknown"
                 assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
