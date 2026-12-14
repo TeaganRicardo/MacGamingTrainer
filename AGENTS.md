@@ -1,118 +1,48 @@
 # Working on MacGamingTrainer
 
-MacGamingTrainer is a macOS trainer platform: one Swift Host App, one Python backend, and one module per game (today Hades II, Hades and Dead Cells). Each game gets live cheats and a Save Editor. This is the only development guide. Each game keeps its own research, coverage data, incident records and supported-build evidence in its module's `evidence/` folder; `docs/` holds only shared platform documentation.
+## Start here
 
-## Where things live
+- Follow the [README](README.md#build) for prerequisites and build commands. Runtime dependencies are module-specific; don't assume every game uses Python or LLDB.
+- Use `./build.sh` for the unified App, `./build.sh <game-id>` for a diagnostic App, and `./build.sh --typecheck --all` for a quick Swift typecheck. Stage new source files before building from Git: the build discovers implicit inputs through the index and reads their working-tree contents.
+- [Repository map](README.md#repository-guide) · [Module standard](docs/development/game-module-standard.md) · [UI specification](docs/development/hard-ui-specification.md) · [Supported-build runbook](docs/development/supported-game-build-update.md)
 
-| Path | Owns |
-| --- | --- |
-| `app.json` | Product name, bundle ID, Host architectures, minimum macOS, bundled game list |
-| `Info.plist` | Product version (`CFBundleShortVersionString`) and build number (`CFBundleVersion`) |
-| `Sources/App.swift` | App entry point. It sees only the generated game bindings |
-| `Sources/Core/**` | Shared Host: game contexts, backend sessions, process monitoring, hotkeys, UI primitives, Save tools |
-| `Modules/<id>/**` | Source of a new or migrated game module: `module.json`, `backend/`, `frontend/`, `tests/`, and optional `native/` and `evidence/`. The App keeps the same shape in `Contents/Resources/Modules/<id>/`, with built `native/` libraries and each resource at its `appResources` destination |
-| `Backend/core/**` | Shared backend: JSONL protocol, module loading, sidecars, Save transactions, versioned stores |
-| `Backend/games/__init__.py` | Resolver for `games.<id>` packages, using `Modules/<id>/module.json` and `backend.sourceDirectory`, in a checkout and in the App; no per-game bridge files |
-| `ContractFixtures/reference_module/` | A minimal module that never ships. New modules use its frontend and backend as the starting template |
-| `Native/` | Shared native helpers, such as Process Time Warp, and the command mailbox protocol (`Native/CommandMailbox/`) that game modules include |
-| `Tools/` | Shared build, packaging and validation scripts. Game-specific generators live with their module under `Modules/<id>/tools/` |
-| `tests/` | Shared and cross-game behavior tests, named `test_<subject>.py`, and the helpers and fixtures that game tests share |
-| `docs/` | Shared platform standards, the supported-build runbook, Core references, and records that span games or Core. A record about one game belongs in that module's `evidence/` |
+## What agents can do
 
-Game meaning stays in the game's module: commands, names, rules and save fields. Core gets a mechanism once two games need it, and it never learns game words such as "boon". Core cannot import a game, and games cannot import each other; the Swift module graph (`Tools/product_support.py`) enforces both.
+Open issues are the work queue. Agents may develop, review and merge work on open issues, and may open an issue for a demonstrated defect. The owner decides scope for new features, new games, refactors, or new gates, process tests and governance docs. Fix the demonstrated defect at its source. Don't add checks for hypothetical failures.
 
-## Build
+Build, run tests and launch the App without a separate approval. For owner-authorized local troubleshooting and acceptance, use the normal App data and backed-up saves when needed. Temporary directories, separate bundle IDs and isolated copies are optional. CI continues to use fixtures. Save writes must still follow the recovery rules below.
 
-You need the macOS version in `app.json`, the full Xcode (for LLDB Python), and Rosetta for the Intel Hades build.
+Launch or attach to a real game only when the owner asks for that run. Agents can collect verification evidence from authorized runs; the owner makes the final call on real-game behavior and rendered UI. Don't bump the version or publish a release without the owner's request.
 
-```bash
-./build.sh                                       # unified App, written to dist/
-./build.sh --typecheck --all                     # fast Swift typecheck; no link or sign
-./build.sh <game-id>                             # diagnostic App with one module
-MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh   # use when the repo is in a cloud-synced folder
-```
+## Keep ownership clear
 
-In a Git checkout, implicit backend, Swift and asset-catalog directory inputs come from the Git index, using current working-tree contents. Stage new source files with `git add` before building. A standalone source export uses its actual directory contents; explicitly declared manifest resources remain explicit inputs.
+Game commands, names, rules, Save fields, tests and evidence belong to the game under `Modules/<id>/`. Shared Host code lives in `Sources/Core/`; shared backend code lives in `Backend/core/`. Core must not import games, and games must not import one another. Move a mechanism to Core when a second game needs it. Keep game-specific evidence in the module and cross-game documentation in `docs/`.
 
-## Test
+Use the [new-module checklist](docs/development/game-module-standard.md#13-new-module-end-to-end-checklist) and the Reference fixture for a new module. Check the [Host shell and Core component map](docs/development/hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map) before changing game UI.
 
-```bash
-bash Tools/run_linux_checks.sh                   # every portable test (Linux or macOS)
-bash Tools/run_macos_checks.sh                   # every macOS test
-python3 Tools/validate_game_module.py --all
-python3 Tools/supported_build.py
-```
+Keep product version and build number in `Info.plist`, and change them only in release work. Never reuse or move a tag. Keep supported build identity in `module.json`. Bump a protocol or schema version only for a change to its own contract. Read versions, UUIDs and hashes from their owners rather than duplicating them.
 
-- Both runners give tests a temporary `HOME` and `TMPDIR`. They find tests with `git ls-files`, so untracked copies never run.
-- Python lint and types: `pip install -r Tools/python_static_requirements.txt`, then run `python3 Tools/python_static_checks.py` (`--format` applies formatting). It takes the shared Backend packages, module backends and declared Save providers from the manifests, and also compiles them with the Python version Xcode's LLDB runs: `xcrun python3` on macOS, otherwise the interpreter named by `MGT_LLDB_PYTHON` (`bash Tools/ci_prerequisites/lldb_python.sh` installs one on Linux and prints its path). The portable lane needs the same setup.
-- A test's folder decides which game owns it. Put game-owned test entrypoints, fixtures, helpers and watchdog budgets under `Modules/<id>/tests/`. Keep shared and cross-game contracts and their inputs under `tests/`. Check every consumer, including tools and profiling scripts, before moving a resource. Module tests can import their sibling helpers directly and add the root `tests/` folder to `sys.path` for shared helpers.
-- PRs confined to one module (`Modules/<id>/`) run only that module's portable static checks (`python_static_checks.py --scope <id>`), portable tests (including manifest, unified product frontend-identity, production-isolation, and test-isolation checks), and macOS tests (`--scope <id>`), without Core or sibling-game work. PRs touching only top-level test files (`tests/test_*.py`) run only `core` checks; changes to shared helpers or fixtures under `tests/` run all scopes (`core` and every module). A diff with only owned paths runs the affected test scopes. Shared or ambiguous changes, PRs labeled `full-ci`, pushes to `main`, and manual dispatch (`MGT_CI_FULL=1`) run all scopes (`core` and every module). App builds follow build inputs. Unpackaged tests, fixtures and non-build documentation skip App builds. Files declared in `appResources` remain build inputs under a module's tests directory. Build inputs confined to a module listed in `app.json` build only its diagnostic App (`diagnostics`). Build inputs owned by a standalone module outside `app.json`, shared or uncertain inputs, and full runs use the full product App build plan (`app`). Within each macOS scope, `Tools/ci_scope.py` keeps ≤ 4 tests or ≤ 360 estimated hosted seconds in a single `1/1` job and splits larger scopes across two `--shard K/2` jobs.
-- Resident Lua tests need Lua 5.2 (`bash Tools/ci_prerequisites/lua52.sh`). `MGT_LUA52` can name the executable.
-- A test with `MGT_PLATFORM = "macos"` at top level runs only on macOS. Use `MGT_PLATFORM = "both"` for the same journey in both CI lanes. Unmarked tests run in the portable lane.
-- Run `python3 tests/test_reference_swift_worker.py` for the real [offline Reference worker](ContractFixtures/reference_module/README.md). Linux needs Swift 6, glibc with `renameat2` and OpenSSL development headers (`libssl-dev` on Ubuntu/Debian). No App, Xcode, game or real data is needed on Linux.
-- A native macOS fixture journey gets one watchdog from `tests/macos_fixture_policy.py`. Pass the owning test's budget table to the shared watchdog helper.
+## Keep these guarantees
 
-## CI
+1. **Do not replay an unknown outcome.** Report a timed-out or lost reply as unknown. Do not retry automatically or allow more writes to that game process until it restarts. Restarting the backend is not enough. Reapply only durable settings, and only after the runtime is verified ready.
+2. **Migrate persisted formats.** Test migration from the previous version. Refuse newer versions without overwriting them. Write the new data before removing the old.
+3. **Fail closed on an unsupported build.** Use the exact supported identity declared in `module.json`. Follow the supported-build runbook for changes.
+4. **Save writes are recoverable.** Every Save Editor apply and restore goes through Core Save: verified pre-write copy, atomic replace, verification, and rollback on failure. Never delete or restore recovery copies automatically. Apply writes the chosen draft even if the slot has changed or the game is running. A hot Apply confirms only the write to disk.
+5. **Show observed state.** Don't present a requested change as active until the game reports it. Let fields that round-trip be edited; warn when their meaning is unknown.
 
-Every PR needs two checks, and both always run:
+## Verify and merge
 
-- `backend-contracts` (`.github/workflows/linux-contracts.yml`): `scope` plans `core` / `<module-id>` / all matrix jobs via `Tools/ci_scope.py`; each `checks` job runs `Tools/python_static_checks.py --scope <scope>`, installs Lua 5.2, restores/caches Linux Swift test artifacts (`mgt-linux-swift-v1-*`), and runs `Tools/run_linux_checks.sh --scope <scope>`; the required `backend-contracts` gate requires `scope` (and `checks` unless docs-only) to succeed.
-- `build` (`.github/workflows/build2-macos.yml`): passes when `scope`, planned `app` / `diagnostics` App builds, and planned `tests` jobs succeed. On shared/mixed/full runs, `app` runs `./build.sh --all` plus each diagnostic build, verifies a fresh extraction of the unified ZIP, and uploads it, while `diagnostics` is skipped; when build inputs belong only to one registered product module, `diagnostics` builds and strictly verifies only that module's diagnostic App while `app` is skipped. Each planned `tests` job runs `Tools/run_macos_checks.sh --scope <scope> --shard K/N` one test at a time with scoped `swift-test-cache` caching.
+Test the changed behavior through the narrowest applicable check. Use `bash Tools/run_linux_checks.sh` for portable checks and `bash Tools/run_macos_checks.sh` for macOS checks; both support `--scope <scope>`. Put game tests under their module and shared tests under `tests/`. For manifest or supported-build changes, use `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py` as applicable.
 
-A PR that changes only known non-build documentation (`README.md`, `AGENTS.md`, Markdown under `docs/`, or unpackaged Markdown under `Modules/<id>/evidence/` normalized via the packager's `appResources` parser) skips the work in both checks unless `full-ci` is set. Packaged module Markdown (including `./evidence/...` or `@supportedBuild/...` resources) and unresolved resource declarations always run CI. A changed tracked symbolic link runs all scopes and App builds because it can redirect a packaged resource. Both workflows run all scopes on every push to `main` and on manual dispatch. There is no scheduled full run. Runner logs and `$GITHUB_STEP_SUMMARY` report planned scopes, scheduled versus executed and passed/failed test counts per lane/scope, build/test durations, and Linux/macOS Swift cache restore status. `--shard` balances two-part scopes with the hosted seconds in `Tools/test_platform.py`; refresh them from the per-test times the runner prints when the halves drift apart. The manual `Release` workflow builds `main`, tags it from `Info.plist` and publishes the zip with its SHA-256. Workflows pin third-party Actions to commit SHAs; the macOS runner and Xcode version live in the workflows.
+The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.py) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup. Don't rerun unrelated scopes by hand just because they exist.
 
-## Add a game
+Branch from current `main`. Keep one change per PR. Merge only when the exact head passes required checks. Code changes need approval on that head from someone who didn't write the change. Squash-merge pinned to the reviewed head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
 
-Follow the [new-module checklist](docs/development/game-module-standard.md#13-new-module-end-to-end-checklist) from the first standalone journey through product integration. Before drawing the UI, use the [Host shell and Core component map](docs/development/hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map). Start with the Reference fixture, use Core for shared behavior, and use Hades II as an interaction example.
+## Before a release
 
-## Versions
+Run these checks for a release, not for every fix:
 
-- **Product version:** only in `Info.plist`, and only a release PR edits it. A new game is a MINOR bump; fixes are PATCH. The manual `Release` workflow tags `vX.Y.Z`, or `vX.Y.Z+bN` for a later build of the same version. Never move or reuse a tag.
-- **Supported game build:** only `supportedBuild` in `module.json`. To move to a new game build, follow `docs/development/supported-game-build-update.md`.
-- **Other revisions:** a module's `protocolVersion` and each persisted schema version are separate integers. Bump one only when its own contract changes. Resident Lua identity is the SHA-256 of the source loaded by the backend; no manual revision bump is needed.
-- Never copy a version, UUID or hash into code, docs or workflows. Read it from its owner.
-
-## Hard rules
-
-These protect players. Don't weaken them without the owner's agreement.
-
-1. **Tests never touch real saves or real user data.** Use temporary directories and fixtures. No test, script or agent run may point at a real game save folder or at `~/Library/Application Support/MacGamingTrainer`. For an App smoke check, copy the built App to a scratch folder, give the copy a throwaway `CFBundleIdentifier` (a temporary home does not isolate preferences), re-sign it with `codesign --force --sign - --preserve-metadata=entitlements`, launch it with a temporary `HOME` and `CFFIXED_USER_HOME`, then `defaults delete` the throwaway ID.
-2. **Unknown outcomes are never replayed.** When a request to the game times out or loses its reply, its result is unknown. Never retry it automatically. Tell the player, and block further changes to that game process until the game restarts. A restarted backend is not a new game process. Only durable settings (toggles, locks, speed) are re-applied, and only after the runtime is verified ready.
-3. **A persisted-format change needs a migration.** Profiles, preferences, shortcuts, data folders and save snapshots carry a schema version. A change ships a migration from the previous version, with a test. A newer version is refused, never overwritten. Write the new data before you remove the old.
-4. **Supported-build identity comes from `module.json`.** Native offsets and injected code run only on the exact verified game image. An unknown build fails closed.
-5. **Save writes are recoverable.** Every Save Editor apply and every restore goes through Core Save: a verified pre-write copy, an atomic replace, verification, and rollback on failure. Recovery copies are never deleted or restored automatically. Apply writes the chosen draft even while the game runs or after the original slot changes. A hot Apply confirms the disk write only.
-6. **Desired is not observed.** Show what the game reports. Never show a cheat as active just because the player asked for it.
-
-Save Editors favor editability. A field that the codec can round-trip is editable; unknown meaning gets a warning, not a lock.
-
-## Known limitations
-
-- Each module supports one exact game build, declared in its `supportedBuild`.
-- Turn macOS Game Mode off; attaching can time out while it is on.
-- After an unknown outcome, restart the game before you reconnect.
-
-## Working agreement (owner, 2026-11-23)
-
-This replaces the owner's 2026-11-07 instruction that selected all executable open issues.
-
-Open issues are the work queue, and the owner decides what is open. An agent may develop, review and merge work on any open issue. New features, new games, refactors, and any new gate, process test or governance doc need the owner to ask for them. An agent may open an issue for a defect it has seen.
-
-Agents may build the App, run the tests, and launch the built App as hard rule 1 describes. An agent launches or attaches to a real game only when the owner asks for that run, with an isolated `CFFIXED_USER_HOME` so real saves are out of reach. Real-game and rendered-App acceptance belong to the owner.
-
-Fix a demonstrated defect where it starts. Don't add guards, scans or gates for hypothetical failures. Prefer deleting code to adding it. No version bump or release unless the owner asks.
-
-## Merging
-
-- Branch from current `main`. Keep one change per PR.
-- The required checks must be green on the exact head you merge.
-- For code changes, someone who didn't write the change approves that head; a fresh subagent counts. Then the author may merge without asking the owner.
-- Squash-merge pinned to the head: `gh pr merge <n> --squash --match-head-commit <sha>`.
-- In the PR, say what the real App or a real game didn't check. Don't keep an issue open only for acceptance.
-
-## Before a release (owner, about 15 minutes)
-
-1. Build the release head with `./build.sh` and launch it. Resize to minimum width (~760pt) in Chinese and English and check that picker lanes, trailing badges, sliders, and localized labels render without truncation, clipping, or raw keys; switch between games while an input draft or inactive page is open and confirm the hidden page is untouched, search/shortcuts/Save manager/diagnostics render without blank pages or errors, and quit cleanly.
-2. Upgrade over the previous release using a copy of real data. Check that profiles, shortcuts and backups survive.
-3. For each game, launch it from the App, connect, toggle one setting, exercise IME composition and cancel (`Esc`) or field-blur across a section disclosure without premature writes, load or switch a profile while a draft is open, run one one-shot action, quit and relaunch the game, then check that the App reconnects.
-4. Open the Save Editor on a backup copy, apply one edit, and load that copy in the game.
-5. Press a global hotkey while the App is in the background, then quit the App while connected.
+- Build and launch the release head. At minimum width, check Chinese and English layouts, game switching with pending input, secondary views, and clean quit.
+- Upgrade from the previous release with backed-up data. Check profiles, shortcuts and backups.
+- For each game, check launch, connect, one setting, IME composition and cancel, profile switching with a draft, one action, and reconnect after restart.
+- Apply an edit to a backed-up save and load the result. Check a global hotkey in the background and quit while connected.
