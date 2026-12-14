@@ -434,8 +434,8 @@ func wait(_ reason: String, _ test: () -> Bool) {
             settle()
             check(observed.connected && observed.isEnabled(.invincibility) && !observed.isActive(.invincibility)
                   && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
-                  && observed.resourceEditorUnavailableReason != nil && !observed.preservesResourceDraft,
-                  "pending toggle admitted a competing action, lost intent or retained a stale draft")
+                  && observed.resourceEditorUnavailableReason != nil && observed.preservesResourceDraft,
+                  "pending toggle admitted a competing action, lost intent or discarded the paused draft")
             check(observed.defersActionDimming && sellButton()?.enabled == false,
                   "toggle must preserve appearance, not accessibility or admission")
             check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false

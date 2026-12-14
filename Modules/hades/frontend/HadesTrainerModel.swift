@@ -53,7 +53,8 @@ final class HadesTrainerModel: TrainerHostModel {
     }
     @ObservationIgnored private var pendingOccurrenceEdit: PendingOccurrenceEdit?
     private var pendingBlockingRequests = 0
-    private var activeResourceStatusRequestID: UUID?
+    @ObservationIgnored private var activeResourceStatusRequestID: UUID?
+    private var resourceBalanceRevisions: [String: UInt64] = [:]
     private var pendingRepeatableSpawns = 0
     private var pendingSettingEdits = 0
     private(set) var boonRarityTarget = "Heroic"
@@ -226,10 +227,11 @@ final class HadesTrainerModel: TrainerHostModel {
         resourceMutationUnavailableReason ?? (busy || pendingBlockingRequests != 0 || resources.isEmpty
             ? Self.workbenchUnavailable : nil)
     }
-    // Keep a suspended amount draft while ready or during an actual status
-    // read, not during a write that can return a new balance.
-    var preservesResourceDraft: Bool {
-        canMutateResources && (resourceEditorUnavailableReason == nil || activeResourceStatusRequestID != nil)
+    // A busy field cannot submit, but the loaded save still owns its draft.
+    var preservesResourceDraft: Bool { canMutateResources && !resources.isEmpty }
+
+    func resourceDraftGeneration(for id: String) -> UInt64 {
+        runtimeOwnerGeneration &+ (resourceBalanceRevisions[id] ?? 0)
     }
     var forcedRarityUnavailableReason: TrainerTextToken? {
         intentUnavailableReason ?? (isEnabled(.boonRarityEnabled) ? nil : Self.workbenchUnavailable)
@@ -1703,7 +1705,8 @@ final class HadesTrainerModel: TrainerHostModel {
             recoveryTargetPID = nil
         }
         let reportsPID = payload.keys.contains("pid")
-        if connected != state.connected || (reportsPID && pid != state.pid) {
+        let changedProcess = reportsPID && pid != state.pid
+        if connected != state.connected || changedProcess {
             speedTargetDraftGeneration &+= 1
         }
         if reportsPID { pid = state.pid }
@@ -1715,6 +1718,7 @@ final class HadesTrainerModel: TrainerHostModel {
         if connected && !state.connected { runtimeOwnerGeneration &+= 1 }
         connected = state.connected
         heroReady = state.heroReady
+        let hadReadyResources = resourcesReady
         resourcesReady = state.connected && state.resourcesReady == true
         if recoveryText != nil && !state.connected {
             status = "restart_required"
@@ -1755,7 +1759,19 @@ final class HadesTrainerModel: TrainerHostModel {
         boonForceDuo = state.boonForceDuo ?? boonForceDuo
         if payload.keys.contains("fishingChance") { fishingChance = state.fishingChance }
         if payload.keys.contains("chaosGateChance") { chaosGateChance = state.chaosGateChance }
-        resources = (resourcesReady ? state.resources : lastResources) ?? [:]
+        let balances = (resourcesReady ? state.resources : lastResources) ?? [:]
+        // Refresh may update a suspended draft's comparison value. A mutation
+        // invalidates only the amount whose observed balance actually changed.
+        let retiredSave = changedProcess || !resourcesReady
+        if hadReadyResources && (retiredSave || balances != resources) {
+            for (id, previous) in resources {
+                if retiredSave || balances[id] == nil
+                    || (activeResourceStatusRequestID == nil && balances[id] != previous) {
+                    resourceBalanceRevisions[id, default: 0] &+= 1
+                }
+            }
+        }
+        resources = balances
         resourceLocks = state.resourceLocks ?? [:]
         traits = state.traits ?? []
         canOpenSellTraits = heroObserved && (state.canOpenSellTraits ?? false)

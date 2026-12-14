@@ -19,6 +19,8 @@ private final class OwnedMailbox: HadesDirectMailbox {
     let owner: ProcessLifetime
     let socketPath = "owned"
     let home = HadesWorkerRuntime.home
+    private var clockScenario: Bool { home.lastPathComponent == "clock-readback" }
+    private var invincible = false
 
     init(_ owner: ProcessLifetime) { self.owner = owner }
 
@@ -59,12 +61,42 @@ private final class OwnedMailbox: HadesDirectMailbox {
         if seq > 1 {
             result["features"] = ["moneyNoDecrease": true, "gameSpeed": 9] as [String: Any]
         }
+        if clockScenario {
+            var features = HadesPreferences.residentFeatures(HadesPreferences.defaults)
+            features["invincibility"] = invincible
+            result = ["scene": "house", "heroReady": true, "heroId": "hero", "status": "ready",
+                      "features": features, "boonRarityTarget": "Heroic", "boonForceLegendary": false,
+                      "boonForceDuo": false, "healthLocked": false, "moneyLocked": false,
+                      "rerollsLocked": false, "resourceLocks": [String: Int]()]
+        }
+        let recovering = home.lastPathComponent.hasPrefix("lock-recovery-")
+        if recovering {
+            // Stay in loading: the live edit is present on the first rejoin,
+            // then the next status observes convergence with the old document.
+            let locked = [2, 3, 6].contains(seq)
+            result = ["scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
+                      "resourcesReady": true, "resources": ["Gems": 3],
+                      "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
+                      "resourceLocks": locked ? ["Gems": 3] : [String: Int]()]
+        }
         let row: [String: Any] = ["__mgtReceipt": ["id": id, "method": method], "result": result]
         return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: UInt64(seq)) {
             let path = self.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")
             let record = try BackendFiles.json(Data(contentsOf: path))
             let receipt = record["receipt"] as? [String: Any]
             precondition(record["outcome"] as? String == "confirmed" && receipt?["ackId"] as? String == id)
+            if recovering {
+                let lock = path.deletingLastPathComponent().appendingPathComponent("preferences.json.lock")
+                if seq == 2 {
+                    // Keep the old, readable file intact but make the next save fail.
+                    try FileManager.default.removeItem(at: lock)
+                    try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+                } else if seq == 3 {
+                    try FileManager.default.removeItem(at: lock)
+                }
+                try HadesWorkerRuntime.record("ack")
+                return
+            }
             if seq == 2 && self.home.lastPathComponent == "handoff" {
                 // Another lease now owns a new, unconfirmed request with the
                 // same method and target. This ACK still belongs to the old one.
@@ -77,21 +109,42 @@ private final class OwnedMailbox: HadesDirectMailbox {
                 let unknown: [String: Any] = ["pid": self.owner.pid, "identity": self.owner.identity as Any, "method": "set_value"]
                 try JSONSerialization.data(withJSONObject: unknown).write(to: path.appendingPathExtension("next"))
             }
-            if seq == 6 { throw POSIXError(.ETIMEDOUT) }
+            if seq == 6 && !self.clockScenario { throw POSIXError(.ETIMEDOUT) }
             try HadesWorkerRuntime.record("ack")
         }
     }
 
     func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double? {
-        nil  // This peer does not report a native clock.
+        guard clockScenario else { return nil }
+        try HadesWorkerRuntime.record("sample")
+        switch HadesWorkerRuntime.trace.filter({ $0 == "sample" }).count {
+        case 3, 4: throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
+        case 6, 8: return nil
+        default: return 2.5
+        }
     }
 
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        if clockScenario, method == "set_feature", values["feature"] as? String == "invincibility",
+           let value = values["value"] as? Bool {
+            invincible = value
+            return try receive(id, method, deadline)
+        }
+        if home.lastPathComponent.hasPrefix("lock-recovery-"), method == "lock_resource" {
+            return try receive(id, method, deadline)
+        }
         throw HadesColdConnect.Refusal(id: id, reason: .invalidValue)
     }
 
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
+        if clockScenario {
+            if value == 1 {
+                try HadesWorkerRuntime.record("reset")
+                return 1
+            }
+            throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
+        }
         throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
     }
 
