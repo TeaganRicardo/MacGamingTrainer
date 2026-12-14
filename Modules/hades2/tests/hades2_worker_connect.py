@@ -2,11 +2,9 @@
 
 import json
 
-from hades2_adapter_fixture import hades2_adapter_context
 
-
-def check_connect(root, run):
-    journal = hades2_adapter_context(root).data_dir / "runtime-recovery.json"
+def check_connect(root, run, directory):
+    journal = directory / "runtime-recovery.json"
     journal.parent.mkdir(parents=True, exist_ok=True)
     trace = root / "transcript.json.closed.events"
     closed = root / "transcript.json.closed"
