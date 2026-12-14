@@ -162,6 +162,60 @@ assert(curse.curse == "NativeCurse" and curse.blessing == "ChaosTrait"
   and curse.remainingUses == 4 and curse.canExpire and curse.canSetUses)
 runtime.set_trait_uses(curse.instanceId, 2)
 assert(runtime.status().traits[1].remainingUses == 2 and updates.trait == 2)
+-- Losing the room or actor must not turn an old selection into a fresh edit.
+local room, identical = CurrentRun.CurrentRoom, AreTraitsIdentical
+local function queueUses(id, row, uses)
+  _threads = {}
+  local pending = runtime.submit_trait_command(id, "set_trait_uses", table.pack(row.instanceId, uses))
+  assert(pending.state == "pending" and #_threads == 1)
+  return _threads[1].thread
+end
+for _, uses in ipairs({ 4, 0 }) do
+  local function edit() runtime.set_trait_uses(curse.instanceId, uses) end
+  CurrentRun.CurrentRoom = nil
+  assert(runtime.status().status == "waiting")
+  expectError("staleTarget", edit)
+  CurrentRun.CurrentRoom = room
+
+  local id = "dying-" .. uses
+  local task = queueUses(id, curse, uses)
+  unit.IsDead = true
+  assert(coroutine.resume(task))
+  local refused = runtime.trait_command_result(id)
+  assert(refused.state == "error" and not refused.mutationStarted and refused.error:find("staleTarget"))
+  assert(#unit.Traits == 1 and unit.Traits[1].RemainingUses == 2)
+  unit.IsDead = nil
+end
+
+-- Even a synchronous tray close can invalidate the exact room, Hero or use
+-- field. The old curse must not grant a blessing on the replacement Hero.
+local function interruptedClose(reason, change)
+  ScreenAnchors = { TraitTrayScreen = { CanClose = true } }
+  function CloseAdvancedTooltipScreen()
+    ScreenAnchors.TraitTrayScreen = nil
+    change()
+  end
+  expectError(reason, function() runtime.set_trait_uses(curse.instanceId, 0) end)
+  assert(#unit.Traits == 1 and unit.Traits[1].Name == "NativeCurse")
+end
+interruptedClose("staleTarget", function()
+  CurrentRun.Hero = copy(unit)
+  CurrentRun.Hero.Traits = {}
+end)
+assert(#CurrentRun.Hero.Traits == 0)
+CurrentRun.Hero = unit
+interruptedClose("staleTarget", function() CurrentRun.CurrentRoom = copy(room) end)
+CurrentRun.CurrentRoom = room
+interruptedClose("staleTrait", function() unit.Traits[1].RemainingUses = nil end)
+unit.Traits[1].RemainingUses = 2
+local expiration = unit.Traits[1].OnExpire
+local grant = expiration.TraitData
+interruptedClose("staleTrait", function() expiration.TraitData = { Name = "PoseidonTrait" } end)
+expiration.TraitData = grant
+interruptedClose("staleTrait", function() grant.Name = "PoseidonTrait" end)
+grant.Name = "ChaosTrait"
+interruptedClose("staleTrait", function() grant.LastCurseName = "OtherCurse" end)
+grant.LastCurseName = "NativeCurse"
 runtime.expire_trait(curse.instanceId)
 local blessing = runtime.status().traits[1]
 assert(blessing.name == "ChaosTrait" and blessing.rarity == "Epic" and blessing.canEdit)
@@ -174,6 +228,26 @@ local first = { Name = "TemporaryTrait", Id = "native-a", RemainingUses = 3 }
 local second = { Name = "TemporaryTrait", Id = "native-b", RemainingUses = 2 }
 unit.Traits = { first, second }
 local effect = runtime.status().traits[1]
+for _, uses in ipairs({ 4, 0 }) do
+  function AreTraitsIdentical(a, b)
+    CurrentRun.Hero = copy(unit)
+    CurrentRun.Hero.Traits = {}
+    return identical(a, b)
+  end
+  expectError("staleTarget", function() runtime.set_trait_uses(effect.instanceId, uses) end)
+  AreTraitsIdentical = identical
+  assert(#CurrentRun.Hero.Traits == 0 and #unit.Traits == 2 and first.RemainingUses == 3 and second.RemainingUses == 2)
+  CurrentRun.Hero = unit
+end
+-- IsDead persists throughout the playable House and Courtyard.
+unit.IsDead = true
+for _, name in ipairs({ "DeathArea", "RoomPreRun" }) do
+  CurrentDeathAreaRoom = { Name = name }
+  runtime.set_trait_uses(effect.instanceId, 4)
+  assert(first.RemainingUses == 4 and second.RemainingUses == 2)
+end
+CurrentDeathAreaRoom = nil
+unit.IsDead = nil
 runtime.set_trait_uses(effect.instanceId, 5)
 assert(first.RemainingUses == 5 and second.RemainingUses == 2)
 runtime.remove_trait(effect.instanceId)
@@ -202,6 +276,28 @@ assert(GameState.KeepsakeChambers.ReincarnationTrait == 75)
 runtime.remove_trait(runtime.status().traits[1].instanceId)
 assert(GameState.LastAwardTrait == nil and GameState.KeepsakeChambers.ReincarnationTrait == 75)
 assert(unit.MaxLastStands == 1 and #unit.LastStands == 1, "unequip lost native revival ownership")
+-- Native teardown can yield and has its own effects. Even if no trait changed,
+-- a failed continuation must not be reclassified as safe to replay.
+runtime.add_chaos_pair("ChaosTrait", "NativeCurse", "Epic", 2)
+curse = runtime.status().traits[1]
+ScreenAnchors.TraitTrayScreen = { CanClose = true }
+function CloseAdvancedTooltipScreen()
+  coroutine.yield(0.2)
+  ScreenAnchors.TraitTrayScreen = nil
+end
+local closing = queueUses("closing", curse, 0)
+assert(coroutine.resume(closing) and runtime.trait_command_result("closing").state == "running")
+unit.HandlingDeath = true
+assert(coroutine.resume(closing))
+local refused = runtime.trait_command_result("closing")
+assert(refused.state == "error" and refused.mutationStarted and refused.error:find("staleTarget"))
+assert(#unit.Traits == 1 and unit.Traits[1].Name == "NativeCurse" and unit.Traits[1].RemainingUses == 2)
+unit.HandlingDeath = nil
+local function resubmit(id)
+  return runtime.submit_trait_command(id, "set_trait_uses", table.pack(curse.instanceId, 0))
+end
+assert(resubmit("closing").state == "error" and #_threads == 1)
+expectError("restartRequired", function() resubmit("fresh") end)
 -- ShoutScripts.lua:1-17 requires an AddShout trait before meter edits apply.
 -- The shared fixture represents that native eligibility with hasCall.
 unit.hasCall, unit.SuperActive, unit.SuperMeter = nil, false, 10
