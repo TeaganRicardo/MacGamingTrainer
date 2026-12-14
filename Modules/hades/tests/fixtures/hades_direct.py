@@ -1,10 +1,11 @@
-"""Exercise the normal Swift worker against a private Intel mailbox and real Lua 5.2."""
+"""Connect the ordinary Swift worker to an owned Intel process through Direct, then use its mailbox and real Lua 5.2."""
 
 import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -20,6 +21,8 @@ from games.hades.world import runtime_definitions, runtime_definitions_identity
 from lua_native_prerequisites import require_lua52_native
 from macos_fixture_policy import read_fixture_line
 
+UPDATE = "_ZN3sgg8HadesApp6UpdateEf"
+
 
 def prepare(root):
     metadata = json.loads((MODULE / "module.json").read_bytes())
@@ -31,6 +34,11 @@ def prepare(root):
     (binary.parents[1] / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": process}))
     lua, compiler, flags = require_lua52_native("Hades Direct", language="c")
     subprocess.run([compiler, "-arch", "x86_64", FIXTURES / "direct_target.c", "-o", binary], check=True)
+    # The shipping executable carries this entitlement. Without it macOS asks the
+    # person at the Mac to approve each attach, and waits.
+    entitlements = root / "entitlements.plist"
+    entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
+    subprocess.run(["codesign", "--sign", "-", "--entitlements", entitlements, binary], check=True, capture_output=True)
     uuid = executable_uuid(binary)
     metadata["supportedBuild"]["uuid"] = uuid
     (root / "module.json").write_text(json.dumps(metadata))
@@ -51,115 +59,289 @@ def prepare(root):
     subprocess.run([compiler, "-arch", "x86_64", "-dynamiclib", "-I", ROOT / "Native/CommandMailbox",
                     f"-DMGT_SUPPORTED_GAME_UUID_BYTES={build}", FIXTURES / "direct_consumer.c",
                     *flags, "-o", helper], check=True)
+    (data / "symbols.json").write_text(json.dumps({"symbols": {UPDATE: update_symbol(binary)}}))
     expected = runtime_definitions_identity(runtime_definitions())
     (root / "setup.lua").write_text(NATIVE + '\nCurrentDeathAreaRoom={Name="DeathArea"}\n'
                                     f'expectedIdentity="{expected}"\n')
     return binary, helper
 
 
+def update_symbol(binary):
+    """Describe the fixture's update function as the shipping symbols.json describes the game's."""
+    listing = subprocess.run(["nm", binary], capture_output=True, text=True, check=True).stdout
+    address = next(int(row.split()[0], 16) for row in listing.splitlines() if row.endswith(" _" + UPDATE))
+    rva = address - 0x100000000
+    return {"rva": rva, "prefix": binary.read_bytes()[rva:rva + 16].hex()}
+
+
 def elapsed(start):
     return round((time.monotonic() - start) * 1000, 3)
 
 
-def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
-    root = root.resolve()
-    env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
-               MGT_MAILBOX_RENDEZVOUS_DIR=str(root), MGT_JSONL_SESSION_V1=str(root))
-    (root / "session.json").write_text(json.dumps({"hostPID": os.getpid(), "version": 1, "inlineBytes": 1048576}))
-    marker = root / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
-    report = {"read_ms": []}
+# Accepts the connection, then waits like an attach that nobody approves.
+SILENT_SERVER = """import os, pathlib, time
+pathlib.Path("server.pid").write_text(str(os.getpid()))
+while b"vAttach" not in (packet := os.read(0, 4096)):
+    if b"$" in packet:
+        os.write(0, b"$OK#9a")
+time.sleep(60)
+"""
 
-    def line():
-        return read_fixture_line(peer.stdout, deadline=time.monotonic() + 5, description="Hades Intel peer")
 
-    def start(binary):
-        return subprocess.Popen([binary, root / "module.json", "--game", "hades"], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, cwd=root, env=env, bufsize=0)
+class Session:
+    """One owned Intel process and the workers that connect to it."""
 
-    def request(command, name, *, cold=False):
-        stamp = time.monotonic()
+    def __init__(self, root, target):
+        self.root, self.target = root, target
+        self.env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+                        MGT_MAILBOX_RENDEZVOUS_DIR=str(root), MGT_JSONL_SESSION_V1=str(root))
+        (root / "session.json").write_text(json.dumps({"hostPID": os.getpid(), "version": 1, "inlineBytes": 1048576}))
+        self.marker = root / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+
+    def __enter__(self):
+        self.peer = subprocess.Popen([self.target], stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
+        assert self.line() == "started"
+        return self
+
+    def __exit__(self, *_):
+        # While attached, the process is debugserver's child, and Popen would take it for exited.
+        if self.peer.returncode is None:
+            os.kill(self.peer.pid, signal.SIGKILL)
+        self.peer.wait()
+        self.peer.stdout.close()
+
+    def line(self):
+        return read_fixture_line(self.peer.stdout, deadline=time.monotonic() + 5, description="Hades Intel peer")
+
+    def traced(self):
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(self.peer.pid)], capture_output=True, text=True)
+        return "X" in state.stdout
+
+    def wait(self, condition, description, seconds=10):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            assert time.monotonic() < deadline, description
+            time.sleep(0.005)
+
+    def assert_running(self):
+        """The game was let go and its threads make progress again."""
+        assert not self.traced() and self.peer.poll() is None
+        beat = self.root / "beat"
+        before = beat.stat().st_mtime_ns
+        self.wait(lambda: beat.stat().st_mtime_ns > before, "the released process does not run")
+
+    def start(self, binary):
+        return subprocess.Popen([binary, self.root / "module.json", "--game", "hades"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
+
+    def send(self, worker, command, name):
         worker.stdin.write(json.dumps(dict(command=command, id=name, params={})).encode() + b"\n")
-        if cold:
-            while not (root / "received").exists():
-                assert time.monotonic() - stamp < 5 and worker.poll() is None, "missing handoff"
-                time.sleep(0.002)
-            assert json.loads(marker.read_bytes())["method"] == "connect"
-            try:
-                if on_cold:
-                    report.update(on_cold(peer))
-                peer.stdin.write(b"B")
-                report["heartbeat_gap_ms"] = int(line()) / 1e6
-                assert line() == "ready"
-            finally:
-                (root / "release").touch()
+
+    def request(self, worker, command, name):
+        stamp = time.monotonic()
+        self.send(worker, command, name)
         row = json.loads(worker.stdout.readline())
         assert row["id"] == name
         return row, elapsed(stamp)
 
-    def observe(command, name, *, cold=False):
-        row, duration = request(command, name, cold=cold)
-        assert row["ok"] and row["targetScope"]["pid"] == peer.pid, row
+    def connect_once(self, binary, name):
+        with self.start(binary) as worker:
+            return self.request(worker, "connect", name)[0]
+
+
+def refusals(session, worker, unavailable):
+    """Each definite refusal releases the process without a mailbox and leaves nothing to recover."""
+    root = session.root
+    symbols = root / "backend/symbols.json"
+    verified = symbols.read_bytes()
+    table = json.loads(verified)
+    table["symbols"][UPDATE]["prefix"] = "00" * 16
+
+    def refused(binary, code):
+        row = session.connect_once(binary, code)
+        assert row["error"]["code"] == code, row
+        assert not session.marker.exists(), row
+        session.assert_running()
+        return row["error"]["presentation"]
+
+    assert refused(unavailable, "debugger_start") == "hades.error.directUnavailable"
+    symbols.write_text(json.dumps(table))
+    refused(worker, "incompatible")
+    symbols.write_bytes(verified)
+    for mode, code in (("loading", "runtime_not_ready"), ("refuse", "incompatible")):
+        (root / mode).touch()
+        refused(worker, code)
+        (root / mode).unlink()
+
+
+def unapproved(session, worker):
+    """An attach that never gets approval ends without leaving its server behind."""
+    server = session.root / "debugserver"
+    server.write_text(f"#!{sys.executable}\n" + SILENT_SERVER)
+    server.chmod(0o700)
+    started = subprocess.run(["ps", "-o", "lstart=", "-p", str(session.peer.pid)], capture_output=True, text=True,
+                             env=dict(os.environ, TZ="UTC", LC_ALL="C"), check=True).stdout
+    # Ask the short-lived copy directly, so the test doesn't wait for a player's full budget.
+    request = {"id": "wait", "pid": session.peer.pid, "identity": "ps-utc-v1:" + " ".join(started.split()),
+               # Foundation's spelling of the resolved path.
+               "executable": str(session.target).removeprefix("/private"), "socketPath": str(session.root / "unused.sock"),
+               "milliseconds": 27000}
+    reply = subprocess.run([worker, session.root / "module.json", "--bootstrap-mailbox"], capture_output=True,
+                           input=json.dumps(request).encode() + b"\n", cwd=session.root, env=session.env,
+                           timeout=20, check=True)
+    row = json.loads(reply.stdout)
+    assert row["error"]["code"] == "attach_denied" and row["state"]["pid"] is None, row
+    assert row["state"]["cleanupPending"] is False and row["state"]["tainted"] is False, row
+    try:
+        os.kill(int((session.root / "server.pid").read_text()), 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise AssertionError("the waiting server was left behind")
+    session.assert_running()
+    server.unlink()
+
+
+def signalled(session, worker):
+    """A signal the game handles while attached reaches it once and does not stop the connection."""
+    loading = session.root / "loading"
+    loading.touch()
+    with session, session.start(worker) as connecting:
+        session.send(connecting, "connect", "signal")
+        session.wait(session.traced, "the connection never attached")
+        os.kill(session.peer.pid, signal.SIGUSR1)
+        time.sleep(1)
+        loading.unlink()
+        row = json.loads(connecting.stdout.readline())
+        assert row["ok"] and row["result"]["heroReady"], row
+        assert session.line().split()[2] == "1"
+        session.assert_running()
+
+
+def unknown(session, worker):
+    """An interrupted connection lets the process go, and is never repeated for it.
+
+    Each case starts a new process behind the previous one's unresolved record,
+    as restarting the game does. That record must not block the new process.
+    """
+    root, marker = session.root, session.marker
+
+    def held():
+        pending = marker.read_bytes()
+        record = json.loads(pending)
+        assert record["pid"] == session.peer.pid and record["method"] == "connect", record
+        assert record.get("outcome", "unknown") == "unknown", record
+        return pending
+
+    def blocked():
+        session.assert_running()
+        pending = held()
+        refused = session.connect_once(worker, "retry")
+        assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending, refused
+
+    with session:
+        (root / "hang").touch()
+        row = session.connect_once(worker, "hang")
+        assert row["error"]["code"] == "outcome_unknown", row
+        blocked()
+        (root / "hang").unlink()
+    with session:
+        (root / "crash").touch()
+        row = session.connect_once(worker, "crash")
+        assert row["error"]["code"] == "outcome_unknown", row
+        # Rosetta ends a process that faulted, once a debugger lets it go. Xcode's LLDB does the same.
+        session.peer.wait(5)
+        held()
+        (root / "crash").unlink()
+    with session:
+        # The worker dies while its connection is attached and waiting for a frame.
+        (root / "loading").touch()
+        with session.start(worker) as lost:
+            session.send(lost, "connect", "lost")
+            session.wait(session.traced, "the connection never attached")
+            lost.kill()
+        session.wait(lambda: not session.traced(), "the process was not released")
+        blocked()
+        (root / "loading").unlink()
+    with session:
+        row = session.connect_once(worker, "restarted")
+        assert row["ok"] and row["result"]["heroReady"] and not marker.exists(), row
+
+
+def journey(session, binary, report, reads):
+    """First connection, reconnect from the same and a new worker, and a lost reply."""
+    root, marker, line = session.root, session.marker, session.line
+    worker = None
+
+    def request(command, name):
+        return session.request(worker, command, name)
+
+    def observe(command, name):
+        row, duration = request(command, name)
+        assert row["ok"] and row["targetScope"]["pid"] == session.peer.pid, row
         status = row["result"]
         assert status["heroReady"] and status["scene"] == "house" and status["health"] == 50, status
         assert not marker.exists()
         return status["target"]["heroId"], duration
 
-    with subprocess.Popen([target, helper, root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          cwd=root, env=env, bufsize=0) as peer:
-        try:
-            assert line() == "started"
-            with start(ordinary) as worker:
-                missing, _ = request("connect", "no-peer")
-                assert missing["error"]["presentation"] == "hades.error.directUnavailable", missing
-                assert not marker.exists() and not (root / "received").exists()
-            with start(candidate) as worker:
-                assert request("hello", "hello")[0]["ok"]
-                hero, report["cold_ms"] = observe("connect", "first", cold=True)
-                assert line() == "delivered 1"
-                assert observe("connect", "first")[0] == hero
-                assert request("disconnect", "bye")[0]["ok"]
-                handoff = (root / "received").read_bytes()
-                (root / "release").unlink()
-                same, report["rejoin_ms"] = observe("connect", "again")
-                assert same == hero and line() == "delivered 2"
-                assert (root / "received").read_bytes() == handoff
-                assert request("disconnect", "close")[0]["ok"]
-            # The ordinary worker has no fixture handoff. It must acquire a
-            # new lease, prove the old resident's identity and read fresh data.
-            with start(ordinary) as worker:
-                assert request("hello", "hello")[0]["ok"]
-                same, report["worker_rejoin_ms"] = observe("connect", "warm")
-                assert same == hero and line() == "delivered 3"
-                for i in range(reads):
-                    current, duration = observe("status", str(i))
-                    assert current == hero and line() == f"delivered {i + 4}"
-                    report["read_ms"].append(duration)
-                for i, (mode, code) in enumerate((("generation", -1000), ("stack", -1001))):
-                    (root / mode).touch()
-                    failed, _ = request("status", mode)
-                    assert line() == f"declined {code}"
-                    assert failed["error"]["code"] == "runtime_not_ready" and not marker.exists(), failed
-                    (root / mode).unlink()
-                    assert observe("connect", "resume-" + mode)[0] == hero
-                    assert line() == f"delivered {reads + 4 + i}"
-                (root / "stale").touch()
-                stale, _ = request("status", "stale")
-                assert stale["error"]["code"] == "restart_required" and not marker.exists(), stale
-                assert line() == f"delivered {reads + 6}"
-                (root / "stale").unlink()
-                assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 7}"
-                (root / "lose").touch()
-                lost, _ = request("status", "lost")
-                assert lost["error"]["code"] == "outcome_unknown", lost
-                assert line() == f"delivered {reads + 8}"
-                pending = marker.read_bytes()
-                assert json.loads(pending).get("outcome", "unknown") == "unknown"
-            with start(ordinary) as worker:
-                refused, _ = request("connect", "retry")
-                assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending
-            (root / "done").touch()
-            assert line() == f"done {reads + 8}" and peer.wait(5) == 0
-        finally:
-            if peer.poll() is None:
-                peer.kill()
+    with session.start(binary) as worker:
+        assert request("hello", "hello")[0]["ok"]
+        hero, report["cold_ms"] = observe("connect", "first")
+        state, nanoseconds, _ = line().split()
+        assert state == "connected" and line() == "delivered 1"
+        report["paused_ms"] = round(int(nanoseconds) / 1e6, 3)
+        session.assert_running()
+        assert observe("connect", "first")[0] == hero
+        assert request("disconnect", "bye")[0]["ok"]
+        # The mailbox stays in the process. Reconnecting never attaches again.
+        (root / "refuse").touch()
+        same, report["rejoin_ms"] = observe("connect", "again")
+        assert same == hero and line() == "delivered 2"
+        assert request("disconnect", "close")[0]["ok"]
+    with session.start(binary) as worker:
+        assert request("hello", "hello")[0]["ok"]
+        same, report["worker_rejoin_ms"] = observe("connect", "warm")
+        assert same == hero and line() == "delivered 3"
+        for i in range(reads):
+            current, duration = observe("status", str(i))
+            assert current == hero and line() == f"delivered {i + 4}"
+            report["read_ms"].append(duration)
+        for i, (mode, code) in enumerate((("generation", -1000), ("stack", -1001))):
+            (root / mode).touch()
+            failed, _ = request("status", mode)
+            assert line() == f"declined {code}"
+            assert failed["error"]["code"] == "runtime_not_ready" and not marker.exists(), failed
+            (root / mode).unlink()
+            assert observe("connect", "resume-" + mode)[0] == hero
+            assert line() == f"delivered {reads + 4 + i}"
+        (root / "stale").touch()
+        stale, _ = request("status", "stale")
+        assert stale["error"]["code"] == "restart_required" and not marker.exists(), stale
+        assert line() == f"delivered {reads + 6}"
+        (root / "stale").unlink()
+        assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 7}"
+        (root / "lose").touch()
+        lost, _ = request("status", "lost")
+        assert lost["error"]["code"] == "outcome_unknown", lost
+        assert line() == f"delivered {reads + 8}"
+        pending = marker.read_bytes()
+        assert json.loads(pending).get("outcome", "unknown") == "unknown"
+    refused = session.connect_once(binary, "retry")
+    assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending
+    (root / "done").touch()
+    assert line() == f"done {reads + 8}" and session.peer.wait(5) == 0
+    for name in ("refuse", "lose", "done"):
+        (root / name).unlink()
+
+
+def run(root, target, worker, unavailable, reads=4):
+    report = {"read_ms": []}
+    session = Session(root.resolve(), target)
+    with session:
+        refusals(session, worker, unavailable)
+        unapproved(session, unavailable)
+    with session:
+        journey(session, worker, report, reads)
+    signalled(session, worker)
+    unknown(session, worker)
     return report

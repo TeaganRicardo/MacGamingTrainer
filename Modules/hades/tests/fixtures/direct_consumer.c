@@ -4,6 +4,7 @@
 #include <lua.h>
 #include <lauxlib.h>
 #include <lualib.h>
+#include <mach-o/dyld.h>
 
 #define MGT_MAILBOX_IMAGE_NAME "OwnedHades"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
@@ -63,28 +64,31 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     lua_pop(state, 1);
 }
 
-int runOwned(const char *directory) {
+static void frame(void) {
+    if (access("done", F_OK) == 0) {
+        printf("done %u\n", delivered);
+        exit(0);
+    }
+    if (atomic_load(&mgt_rdv_pending)) mgtRdvDrainMainThread();
+    if (active_lease.slot) mgtCommandMailboxPump();
+}
+
+/* The shipping entry point and signature, called by the candidate. */
+EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, char *output, size_t capacity) {
+    void (**hook)(void) = dlsym(RTLD_MAIN_ONLY, "mailbox_frame");
+    if (base != (uintptr_t)_dyld_get_image_header(0) || !hook || !pthread_main_np()
+        || access("refuse", F_OK) == 0) return INSTALL_FAILURE;
+    if (access("crash", F_OK) == 0) *(volatile int *)8 = 0;
+    while (access("hang", F_OK) == 0) usleep(1000);
     state = luaL_newstate();
     luaL_openlibs(state);
-    if (luaL_dofile(state, "setup.lua") != LUA_OK) {
-        fprintf(stderr, "%s\n", lua_tostring(state, -1));
-        return 4;
-    }
     /* No file, module-loading or process APIs in the disposable game state. */
-    if (luaL_dostring(state, "io=nil; os=nil; require=nil; package=nil; debug=nil; dofile=nil; loadfile=nil"))
-        return 5;
-    char path[108], diagnostic[512] = {0};
-    snprintf(path, sizeof(path), "%s/mgt-r-h1-%d.sock", directory, getpid());
-    if (mgtRdvStart(path, diagnostic, sizeof(diagnostic))) {
-        fprintf(stderr, "%s\n", diagnostic);
-        return 6;
+    if (luaL_dofile(state, "setup.lua") != LUA_OK
+        || luaL_dostring(state, "io=nil; os=nil; require=nil; package=nil; debug=nil; dofile=nil; loadfile=nil")) {
+        fprintf(stderr, "%s\n", lua_tostring(state, -1));
+        return INSTALL_FAILURE;
     }
-    puts("ready");
-    while (access("done", F_OK)) {
-        if (atomic_load(&mgt_rdv_pending)) mgtRdvDrainMainThread();
-        if (active_lease.slot) mgtCommandMailboxPump();
-        usleep(500);
-    }
-    printf("done %u\n", delivered);
-    return 0;
+    int status = mgtRdvStart(socket_path, output, capacity);
+    if (status == 0) *hook = frame;
+    return status;
 }

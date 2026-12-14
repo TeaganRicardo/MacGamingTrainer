@@ -7,11 +7,14 @@ protocol WorkerAdapter: AnyObject {
     func stateForError() -> WorkerReply?
     func replyReplayed()
     func close()
+    /// A worker may start a copy of itself for one bounded task. Returns the exit status.
+    static func helper(_ mode: String) -> Int32
 }
 
 extension WorkerAdapter {
     func stateForError() -> WorkerReply? { nil }
     func replyReplayed() {}
+    static func helper(_ mode: String) -> Int32 { 64 }
 }
 
 struct WorkerReply {
