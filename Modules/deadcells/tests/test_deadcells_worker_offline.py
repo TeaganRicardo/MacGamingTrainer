@@ -82,6 +82,8 @@ def seed_profiles(adapter):
         ("Slow", 1, {"infiniteHealth": False, "gameSpeed": 0}),
         ("Broken", 1, {"infiniteHealth": 1, "gameSpeed": 1.0}),
         ("Newer", 9, {}),
+        ("BeyondInt", 2**63, {}),
+        ("BeyondUInt", 2**64 + 1, {}),
     ):
         raw = {"name": name, "schemaVersion": version, "gameID": "deadcells", "features": features,
                "updatedAt": "2026-01-01T00:00:00+00:00"}
@@ -114,11 +116,13 @@ def profile_requests(send):
     send("delete_profile", name="missing")
     send("save_profile", name="../other")
     send("save_profile", name="illegal shortcut", shortcuts=[])
-    for name in ("Older", "Slow", "Newer", "Broken", "absent"):
+    # Future versions remain listable even when their integer cannot fit a Swift Int.
+    for name in ("Older", "Slow", "Newer", "Broken", "absent", "BeyondInt", "BeyondUInt"):
         send("load_profile", name=name)
         send("status")
-    send("save_profile", name="Newer")
-    send("delete_profile", name="Newer")
+    for name in ("Newer", "BeyondInt", "BeyondUInt"):
+        send("save_profile", name=name)
+        send("delete_profile", name=name)
     send("diagnostics")
     send("disable_all")
     send("status")
@@ -541,7 +545,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         normalize_generated_dates(expected)
         assert actual == expected, (i, request, actual, expected)
     assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
-    for name in ("Broken", "Newer"):
+    for name in ("Broken", "Newer", "BeyondInt", "BeyondUInt"):
         assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
     assert source.read_bytes() == original and archive.read_bytes() == descriptions
     # Read a different member family from the same pre-edit snapshot and verify
