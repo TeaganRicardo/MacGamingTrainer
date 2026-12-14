@@ -2,14 +2,6 @@
 
 import json
 from pathlib import Path
-from tempfile import mkdtemp
-
-from core.adapter import AdapterError
-from core.protocol import JsonlRequestRouter
-from games.hades2.adapter import Hades2Adapter
-from games.hades2.recovery import Hades2RecoveryJournal
-from hades2_adapter_fixture import hades2_adapter_context
-from test_hades2_durable_recovery import FixtureTransport
 
 
 def snapshot(revision, generation="A", **fields):
@@ -27,51 +19,45 @@ def receipt(key):
                 lastAction=dict(command="set_resource", requestId=key, outcome="completed"))
 
 
-def python_outcome(root, key, result, *, lose_ack=False):
-    def lost():
-        raise OSError("lost ACK")
-
-    # Cross the real adapter and router: a receipt can be acknowledged
-    # successfully while the adapter must still return a typed error.
-    transport = FixtureTransport(snapshot(1))
-    transport.pid = 4242
-    context = hades2_adapter_context(mkdtemp(prefix=f"python-{key}-", dir=root))
-    adapter = Hades2Adapter(context=context, transport=transport, identity=lambda pid: "birth-A")
-    adapter.runtime.set_game_path(root / "Fixture.app")
-    router = JsonlRequestRouter(adapter)
-    assert router.handle(dict(id="initial", command="status"))["result"]["health"] == 41
-    transport.result = result
-    transport.acknowledge = lost if lose_ack else None
-    outcome = router.handle(change(key))
-    assert not outcome["ok"] and router.handle(change(key)) == outcome
-    assert len(transport.calls) == 2  # One baseline and exactly one action.
-    return outcome, adapter.recovery
+def failed_observation(key):
+    return dict(receipt(key), duplicate=False, __trainerActionObservationError="read failed")
 
 
-def same_outcome(reply, expected):
-    assert reply["ok"] is False and reply["error"] == expected["error"]
-    assert reply["targetScope"] == expected["targetScope"] == {"kind": "process", "pid": 4242}
-    for key in ("health", "pid", "status", "scene", "connected", "catalogGeneration", "recovery",
-                "requestId", "applied", "actionOutcome", "duplicate", "lastAction"):
-        assert reply["state"].get(key) == expected["state"].get(key), (key, reply, expected)
+def replacement():
+    owners = ({"4242": "birth-A"}, {"4242": None}, {}, {"4242": "birth-B"})
+    frames = [["observe", json.dumps(owner)] for owner in owners]
+    queries = [dict(command="observe_status", id=f"presence-{i}") for i in range(len(frames))]
+    return queries, frames
+
+
+def check_action(reply, error, expected):
+    assert reply["ok"] is False and reply["error"] == error
+    assert reply["targetScope"] == {"kind": "process", "pid": 4242}
+    # A missing receipt is not a partial one; keep absent fields distinct from JSON null.
+    keys = {"health", "pid", "status", "scene", "connected", "catalogGeneration", "recovery",
+            "requestId", "applied", "actionOutcome", "duplicate", "lastAction"}
+    actual = {key: value for key, value in reply["state"].items() if key in keys}
+    assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True), (actual, expected)
     localization = Path(__file__).resolve().parents[1] / "frontend/Presentation/Localization"
     for lang in ("en", "zh-CN"):
         entries = json.loads((localization / f"hades2.{lang}.json").read_bytes())["entries"]
-        assert entries[expected["error"]["presentation"]]
+        assert entries[error["presentation"]]
 
 
-def same_record(journal, expected):
-    # Each dispatch mints its own UUID. Compare every other field, including the receipt.
-    actual = Hades2RecoveryJournal(journal).read()
-    reference = expected.read()
-    for doc in (actual, reference):
-        row, = doc["requests"]
-        assert row.pop("id")
-    assert actual == reference, (actual, reference)
+def check_record(journal, key, outcome, result):
+    raw = journal.read_text()
+    doc = json.loads(raw)
+    row, = doc["requests"]
+    token = row.pop("id")
+    assert isinstance(token, str) and token
+    expected = dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[
+        dict(method="set_resource", requestId=key, outcome=outcome, receipt=result)])
+    assert json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), (doc, expected)
+    return raw
 
 
-def check_recovery(root, run):
-    journal = hades2_adapter_context(root).data_dir / "runtime-recovery.json"
+def check_recovery(root, run, directory):
+    journal = directory / "runtime-recovery.json"
     journal.unlink(missing_ok=True)  # Start after the independent Connect fixture.
     trace = root / "transcript.json.closed.events"
     connect = dict(id="connect", command="connect", params=dict(probeRuntime=True, recoverLostAttach=True))
@@ -89,6 +75,8 @@ def check_recovery(root, run):
         (root / "transcript.json").write_text(json.dumps(script))
         (root / "requests.json").write_text(json.dumps([connect, *requests]))
         connected, *replies = run(root, "swift")
+        assert connected["id"] == connect["id"] and connected["ok"] is admitted
+        assert [reply["id"] for reply in replies] == [request["id"] for request in requests]
         expected = [name for name, data in frames]
         if admitted:
             assert connected["result"]["connected"]
@@ -99,16 +87,16 @@ def check_recovery(root, run):
         assert events == expected, (events, expected)
         return connected, replies
 
-    refused, reference = python_outcome(root, "no", AdapterError("waiting", "hades2.error.commandNotExecuted"))
-    assert reference.read() is None
+    actions, records = {}, {}
+    baseline = dict(health=41, pid=4242, status="ready", scene="run", connected=True, catalogGeneration="A", recovery=None)
     _, (no, following) = worker([change("no"), status], [
         *start, ["set:A:1:no:MetaCurrency:123", "refusal"], ["status:1", json.dumps(snapshot(2))], ack,
     ])
-    same_outcome(no, refused)
+    check_action(no, dict(code="waiting", presentation="hades2.error.commandNotExecuted"),
+                 dict(baseline, status="waiting"))
+    actions["no"] = no
     assert following["result"]["health"] == 42 and not journal.exists()
-    partial = dict(receipt("first"), duplicate=False, __trainerActionObservationError="read failed")
-    accepted, reference = python_outcome(root, "first", partial)
-    assert reference.read() is None
+    partial = failed_observation("first")
     _, replies = worker([
         change("first"), change("first"), change("first", 124), change("blocked"), observe, status,
         change("second"), reset, change("stale"), dict(status, id="fresh"), change("third"),
@@ -120,8 +108,10 @@ def check_recovery(root, run):
         ["set:B:1:third:MetaCurrency:123", json.dumps(snapshot(2, "B", **receipt("third")))], ack,
     ])
     first, replay, conflict, blocked, cached, refreshed, second, waiting, stale, fresh, third = replies
-    same_outcome(first, accepted)
-    assert first == replay and first["error"]["code"] == "action_observation_failed"
+    check_action(first, dict(code="action_observation_failed", presentation="hades2.error.actionObservationFailed",
+                             diagnostic="read failed"), dict(baseline, duplicate=False, **receipt("first")))
+    actions["first"] = first
+    assert first == replay
     assert first["state"]["health"] == cached["result"]["health"] == 41
     assert not {"lastAction", "requestId", "applied"} & cached["result"].keys()
     assert conflict["error"]["code"] == "duplicate_conflict"
@@ -135,57 +125,66 @@ def check_recovery(root, run):
     # A lost ACK takes precedence even if the post-action observation also failed.
     for key, result, health in (
         ("ack", snapshot(2, **receipt("ack")), 42),
-        ("both", dict(receipt("both"), duplicate=False, __trainerActionObservationError="read failed"), 41),
+        ("both", failed_observation("both"), 41),
     ):
-        failed, reference = python_outcome(root, key, result, lose_ack=True)
         _, (confirmed, replay, blocked, read, cached) = worker([
             change(key), change(key), change("blocked"), status, observe,
         ], [*start, [f"set:A:1:{key}:MetaCurrency:123", json.dumps(result)], ["ack", "lost ACK"], owner])
-        same_outcome(confirmed, failed)
-        assert confirmed == replay and confirmed["error"]["code"] == "restart_required"
+        error = dict(code="restart_required", presentation="hades2.error.commandResultConnectionLost",
+                     diagnostic="lost ACK")
+        pending = dict(pid=4242, method="set_resource", requestId=key, outcome="confirmed", receipt=receipt(key))
+        state = dict(pid=4242, status="restart_required", scene="unknown", connected=False, catalogGeneration=None,
+                     health=health, recovery=pending, **receipt(key))
+        if key == "both":
+            state["duplicate"] = False
+        check_action(confirmed, error, state)
+        actions[key] = confirmed
+        assert confirmed == replay
         for reply in (blocked, read):
-            assert reply["error"] == failed["error"]
+            assert reply["error"] == error
         projected = cached["result"]
         assert projected["status"] == "restart_required" and not projected["connected"] and projected["health"] == health
         assert projected["recovery"]["outcome"] == "confirmed" and "receipt" not in projected["recovery"]
         assert not {"lastAction", "requestId", "applied"} & projected.keys()
-        same_record(journal, reference)
+        records[key] = check_record(journal, key, "confirmed", receipt(key))
         failed_connect, _ = worker([], [], admitted=False, mode="wrongPeer")
         assert failed_connect["error"]["code"] == "disconnected"
-        same_record(journal, reference)
+        assert json.loads(journal.read_bytes()) == json.loads(records[key])
         worker([], start)
         assert not journal.exists()  # Verified baseline, no replay.
 
-    lost, reference = python_outcome(root, "once", AdapterError("outcome_unknown", "hades2.error.outcomeUnknownGeneric"))
     _, (unknown, duplicate, blocked, read, reset_state, stale, cached) = worker([
         change("once"), change("once"), change("blocked"), status, reset, change("stale"), observe,
     ], [*start, ["set:A:1:once:MetaCurrency:123", "lost"], owner, owner])
-    same_outcome(unknown, lost)
+    lost = dict(code="outcome_unknown", presentation="hades2.error.outcomeUnknownGeneric")
+    pending = dict(pid=4242, method="set_resource", requestId="once", outcome="unknown")
+    check_action(unknown, lost, dict(baseline, status="restart_required", recovery=dict(pending, receipt=None)))
+    actions["once"] = unknown
     assert duplicate == unknown
     for reply in (blocked, read, stale):
-        assert reply["error"] == lost["error"]
+        assert reply["error"] == lost
     for reply in (reset_state, cached):
         assert reply["result"]["status"] == "restart_required"
         assert reply["result"]["recovery"]["outcome"] == "unknown"
         assert "receipt" not in reply["result"]["recovery"]
-    same_record(journal, reference)
+    records["once"] = check_record(journal, "once", "unknown", None)
 
     # Replacement only sees the durable record, not the old worker's reply cache.
     before = journal.read_bytes()
-    frames = [owner, ["observe", '{"4242":null}'], ["observe", "{}"], ["observe", '{"4242":"birth-B"}']]
-    queries = [dict(observe, id=f"presence-{i}") for i in range(len(frames))]
+    queries, frames = replacement()
     rejected, replies = worker([change("once"), *queries], frames, admitted=False)
-    try:
-        reference.bind(4242)
-    except AdapterError as error:
-        assert rejected["error"] == {"code": error.code, "presentation": error.presentation}
-    else:
-        raise AssertionError("Python accepted an unresolved action")
+    assert rejected["error"] == lost
     assert replies[0]["error"]["code"] == "disconnected"
-    (root / "requests.json").write_text(json.dumps(queries))
-    assert replies[1:] == run(root, "python")
-    assert [row["result"]["status"] for row in replies[1:]] == [
-        "restart_required", "restart_required", "not_running", "disconnected"]
+    presence = replies[1:]
+    statuses = ("restart_required", "restart_required", "not_running", "disconnected")
+    for reply, status in zip(presence, statuses, strict=True):
+        assert reply["ok"] is True
+        state = reply["result"]
+        assert state["status"] == status and not state["connected"] and not state["hasCurrentRuntimeObservations"]
+        assert state["recovery"] == (pending if status == "restart_required" else None)
+        assert not {"lastAction", "requestId", "applied", "health"} & state.keys()
+        target = {"kind": "observation"} if status == "not_running" else {"kind": "process", "pid": 4242}
+        assert reply["targetScope"] == target
     assert journal.read_bytes() == before
     unidentified, _ = worker([], [], identity=None, admitted=False)
     assert unidentified["error"]["code"] == "disconnected"
@@ -193,3 +192,4 @@ def check_recovery(root, run):
     worker([], start, identity="birth-B")
     assert not journal.exists()
     print("Hades II command recovery: outcomes, generation, replacement and PID reuse checked")
+    return dict(actions=actions, records=records, rejected=rejected["error"], presence=presence)
