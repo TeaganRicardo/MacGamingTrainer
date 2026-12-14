@@ -99,29 +99,9 @@ struct Hades2Connection {
         }
         func firstStatus() throws -> (reader: Hades2SnapshotReader, reply: WorkerReply) {
             try requireLease()
-            let reader = Hades2SnapshotReader(source: source, text: text, releaseOwner: session.detach)
-            // The first status can synchronize resident state. Persist its own
-            // receipt before ACK, independently of the completed bootstrap.
-            let pending = try journal.begin(owner.lifetime, method: "status", allowConfirmed: true)
-            let reply: WorkerReply
-            var decoded = false
-            do {
-                try requireLease()
-                let initial = Hades2SnapshotReader.InitialStatus(deadline: deadline, requireLease: requireLease) {
-                    decoded = true
-                    try requireLease()
-                    guard try journal.finish(pending, outcome: .confirmed, receipt: [:]) else { throw lost }
-                }
-                reply = try reader.status(initial: initial)
-            } catch let failure as WorkerFailure where !decoded && !source.tainted &&
-                ["waiting", "disconnected", "resident_generation_missing"].contains(failure.code) {
-                // A proved pre-execution refusal leaves no uncertain status. A
-                // lost owner after decoding must never reach this branch.
-                guard try journal.finish(pending) else { throw lost }
-                throw failure
-            }
-            try requireLease()
-            guard try journal.finish(pending) else { throw restart }
+            let reader = Hades2SnapshotReader(source: source, text: text, journal: journal, releaseOwner: session.detach)
+            let initial = Hades2SnapshotReader.InitialStatus(deadline: deadline, requireLease: requireLease)
+            let reply = try reader.status(initial: initial)
             try requireLease()
             try session.observe((), for: owner, verifiedReady: true, retireConfirmed: true)
             guard session.ready else { throw restart }
