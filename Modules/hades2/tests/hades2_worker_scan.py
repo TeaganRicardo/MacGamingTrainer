@@ -183,6 +183,22 @@ def check_scan(sandbox, run):
         assert replies[9]["result"] == replies[10]["result"] == replies[12]["result"] == replies[14]["result"]
         assert replies[15]["result"]["catalogGeneration"] is None
 
+        # Validation is local, even without a reader. Only a valid edit can
+        # report connection loss. Either failure invalidates the patch baseline.
+        def resource(amount, name="Money"):
+            return {"command": "set_resource", "params": {"amount": amount, "resource": name}}
+
+        invalid = dict(resource(True), id="invalid")
+        replies = compare(reset, invalid, set_money, resource(-1), resource(1.5), resource(1000000),
+                          resource(0, ""), resource(999999), set_money, invalid, resource(0))
+        assert replies[0]["result"] == replies[1]["state"] == replies[2]["result"]
+        assert replies[1] == replies[9] and "catalogGeneration" not in replies[9]["state"]
+        assert all(replies[i]["error"]["presentation"] == "hades2.error.amountRange" for i in (1, 3, 4, 5))
+        assert replies[6]["error"]["presentation"] == "hades2.error.selectResource"
+        assert replies[7]["error"]["code"] == replies[10]["error"]["code"] == "disconnected"
+        assert replies[7]["state"] == replies[8]["result"] and replies[8]["result"]["catalogGeneration"] is None
+        assert [path.read_bytes() for path in observed_files] == before
+
         report = {"command": "diagnostics"}
 
         missing = checks(compare([], report)[1])
