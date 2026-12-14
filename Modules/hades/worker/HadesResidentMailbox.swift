@@ -67,6 +67,14 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         try submit(resident.status(id), id: id, deadline: deadline)
     }
 
+    func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double? {
+        guard let lease else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
+        // Leave the clock unobserved if the remaining budget cannot fit
+        // Core's complete three-second control exchange.
+        guard ContinuousClock.now.advanced(by: .seconds(3)) < deadline else { return nil }
+        return try HadesMailboxClock.currentSpeed(on: lease, endpoint: endpoint, lifetime: lifetime, journal: journal)
+    }
+
     private func submit(_ source: String, id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
         let remaining = min(Duration.seconds(8), ContinuousClock.now.duration(to: deadline))
         guard let lease, remaining > .zero else {
