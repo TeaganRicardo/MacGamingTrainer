@@ -4,9 +4,11 @@ import zlib
 /// SGB1 format credit: see backend/SAVE_FORMAT_NOTICE.md. Snapshot names read the
 /// checked header only; the editor continues at the compressed payload length.
 struct Hades2SaveHeader {
+    static let maxTextBytes = 1024 * 1024
+
     let version: UInt16
     let flags: UInt16
-    let timestampOffset: Int
+    let scalarRanges: [String: Range<Int>]
     let timestamp: UInt64
     let location: String
     let completedRuns: UInt32
@@ -28,19 +30,23 @@ struct Hades2SaveHeader {
             throw Failure.format
         }
         var cursor = 4
-        func number<N: FixedWidthInteger>() throws -> N {
+        var ranges = [String: Range<Int>]()
+        func number<N: FixedWidthInteger>(_ field: String? = nil) throws -> N {
+            if let field { ranges[field] = cursor..<(cursor + MemoryLayout<N>.size) }
             guard bytes.count - cursor >= MemoryLayout<N>.size else { throw Failure.format }
             defer { cursor += MemoryLayout<N>.size }
             return N(littleEndian: bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cursor, as: N.self) })
         }
-        func text() throws -> String {
+        func text(_ field: String? = nil) throws -> String {
+            let offset = cursor
             let size: UInt32 = try number()
-            guard size <= 1024 * 1024, Int(size) <= bytes.count - cursor else { throw Failure.format }
+            guard size <= Self.maxTextBytes, Int(size) <= bytes.count - cursor else { throw Failure.format }
             let start = bytes.startIndex + cursor
             cursor += Int(size)
             guard let value = String(data: bytes[start..<(start + Int(size))], encoding: .utf8) else {
                 throw Failure.format
             }
+            if let field { ranges[field] = offset..<cursor }
             return value
         }
 
@@ -51,22 +57,22 @@ struct Hades2SaveHeader {
         guard actual == checksum else { throw Failure.checksum }
         version = try number()
         guard version == 0x11 || version == 0x12 else { throw Failure.unsupportedVersion }
-        flags = try number()
-        timestampOffset = cursor
-        timestamp = try number()
-        location = try text()
-        completedRuns = try number()
-        metaPoints = try number()
-        shrinePoints = try number()
-        grasp = try number()
-        cosmetics = version == 0x12 ? try number() : nil
-        easyMode = try number()
-        hardMode = try number()
+        flags = try number("save_flags")
+        timestamp = try number("timestamp")
+        location = try text("location")
+        completedRuns = try number("completed_runs")
+        metaPoints = try number("accumulated_meta_points")
+        shrinePoints = try number("active_shrine_points")
+        grasp = try number("meta_upgrade_level")
+        cosmetics = version == 0x12 ? try number("cosmetics_points") : nil
+        easyMode = try number("easy_mode")
+        hardMode = try number("hard_mode")
         let count: UInt32 = try number()
         guard count <= 1_000_000, count <= (bytes.count - cursor) / 4 else { throw Failure.format }
         notable = try (0..<count).map { _ in try text() }
-        mapName = try text()
-        nextMapName = try text()
+        mapName = try text("map_name")
+        nextMapName = try text("next_map_name")
+        scalarRanges = ranges
         payloadOffset = cursor
     }
 }

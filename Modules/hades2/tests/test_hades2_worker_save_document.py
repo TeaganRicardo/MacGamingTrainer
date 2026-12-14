@@ -32,7 +32,8 @@ for name in names.sorted() {
         let original = try doc.encoded()
         precondition(raw == original, name)
         if name.hasPrefix("physical-") {
-            let stamped = try doc.encoded(timestamp: UInt64.max)
+            let range = doc.header.scalarRanges["timestamp"]!
+            let stamped = try doc.encoded(headerEdits: [range: Data(repeating: 0xff, count: 8)])
             precondition(raw[8..<12] == stamped[8..<12] && raw[20...] == stamped[20...])
             let reopened = try Hades2SaveDocument(stamped)
             precondition(reopened.header.timestamp == UInt64.max)

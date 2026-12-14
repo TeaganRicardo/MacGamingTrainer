@@ -109,7 +109,7 @@ extension Hades2SaveAdvanced {
         }
     }
 
-    private static func scalar(_ value: LuaValue) -> (type: String, wire: Any, tagged: SaveObject?) {
+    static func scalar(_ value: LuaValue) -> (type: String, wire: Any, tagged: SaveObject?) {
         switch value {
         case .null: return ("nil", NSNull(), nil)
         case .boolean(let flag): return ("boolean", flag, nil)
