@@ -115,7 +115,6 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
     @ObservedObject private var context: TrainerGameContext<Module>
     private var model: Module.Model { context.model }
     private var targetMonitor: TrainerTargetProcessMonitor { context.targetMonitor }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selected: Bool
     let onSelect: () -> Void
 
@@ -137,19 +136,16 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
     }
 
     var body: some View {
-        let busyAnimation = model.defersActionDimming
-            ? TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion)?.delay(0.12) : nil
+        let pause = model.hostActionPause
         TrainerSidebarCard(
             descriptor: Module.descriptor, presentation: Module.presentation,
-            connected: model.connected, busy: context.backendStatus.busy, targetRunning: context.services.targetObservation.isRunning,
+            connected: model.connected, busy: context.backendStatus.busy, preserveStatusColor: pause?.active == true,
+            targetRunning: context.services.targetObservation.isRunning,
             operationToken: context.backendStatus.operation, statusToken: model.statusTitle,
-            detailToken: model.connectionDetailText, selected: selected, onSelect: onSelect,
-            busyAnimation: busyAnimation
+            detailToken: model.connectionDetailText, selected: selected, onSelect: onSelect
         ) {
             context.connectionStatusCard(onLaunch: launchAction)
-                .transaction(value: model.hostActionsEnabled) { transaction in
-                    if let busyAnimation { transaction.animation = busyAnimation }
-                }
+                .environment(\.trainerActionPause, pause)
             TrainerHostSidebarSections(context: context, navigation: context.navigation)
         }
         .environment(\.trainerToolWindows, context.toolWindows.actions(localization: localization, theme: theme))

@@ -47,7 +47,7 @@ struct HadesGatheringPanel: View {
                 TrainerSecondaryActionButton(title: text("hades.gain"), enabled: model.canMutate,
                     helpText: model.liveEditUnavailableReason.map { localization.string($0) }, action: gain)
             }
-            let fishingReason = model.shortcutUnavailableReason(.generateFishing)
+            let fishingReason = model.shortcutUnavailableReason(.generateFishing, for: .presentation)
             let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
             TrainerPercentageSettingRow(
                 title: text("hades.fishing.title"),
@@ -82,12 +82,12 @@ struct HadesGatheringPanel: View {
                 actionLabel: text("hades.generate"),
                 actionShortcutText: model.shortcutText(.generateFishing),
                 actionHelp: fishingReason.map { localization.string($0) } ?? text("hades.fishingHelp"),
-                actionEnabled: fishingReason == nil,
+                actionEnabled: fishingReason == nil && model.pairedOccurrence != .generateFishing,
                 actionAccessibilityLabel: text("hades.generateFishing"),
                 onAction: { _ = model.generateFishing() },
                 actionEditIsCurrent: { fishingEditOwner != nil && fishingEditOwner == model.occurrenceActionOwner }
             )
-            .modifier(HadesActionDimming(model: model, enabled: fishingReason == nil))
+            .environment(\.trainerActionPause, model.settingPause)
             .environment(\.trainerDraftGeneration, profileGeneration)
             .onChange(of: profileGeneration) { _, _ in
                 fishingEditing = false
@@ -387,7 +387,7 @@ struct HadesRoomsPanel: View {
 
     /// Hades II's Generate row: grouped picker, shortcut badge, then Generate.
     private func spawnRow(_ group: HadesRewardGroup, title key: String, icon: TrainerSemanticIcon) -> some View {
-        let reason = model.rewardActionUnavailableReason(group)
+        let reason = model.rewardActionUnavailableReason(group, for: .presentation)
         return TrainerGroupedOptionPicker(
             title: text(key),
             icon: icon,
@@ -405,13 +405,13 @@ struct HadesRoomsPanel: View {
             itemDescription: { worldDescription($0.id) },
             onAction: { _ = model.spawnReward($0, in: group) }
         )
-        .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+        .environment(\.trainerActionPause, model.settingPause)
         .help(reason.map { localization.string($0) } ?? "")
     }
 
     private var worldExitRow: some View {
         let exit = model.selectedWorldExit
-        let reason = model.shortcutUnavailableReason(.applyWorldExit)
+        let reason = model.shortcutUnavailableReason(.applyWorldExit, for: .presentation)
         return TrainerDualPickerActionRow(
             title: text("hades.worldActions.modifyExit"),
             icon: HadesShortcutAction.applyWorldExit.icon,
@@ -454,7 +454,7 @@ struct HadesRoomsPanel: View {
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
-            .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+            .environment(\.trainerActionPause, model.settingPause)
             .accessibilityIdentifier("hades.worldActions.apply")
         }
     }
@@ -464,7 +464,7 @@ struct HadesRoomsPanel: View {
         let characters = targets.filter { $0.kind == "character" }
         let shops = targets.filter { $0.kind == "shop" }
         let pending = model.worldOccurrenceLease != nil
-        let reason = model.shortcutUnavailableReason(.applyWorldOccurrence)
+        let reason = model.shortcutUnavailableReason(.applyWorldOccurrence, for: .presentation)
         return TrainerLabeledControlRow(
             title: text("hades.occurrence.title"),
             icon: HadesShortcutAction.applyWorldOccurrence.icon,
@@ -494,13 +494,13 @@ struct HadesRoomsPanel: View {
             ) {
                 _ = model.toggleWorldOccurrence()
             }
-            .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+            .environment(\.trainerActionPause, model.settingPause)
         }
     }
 
     private var chamberObjectRow: some View {
         let objects = model.world?.chamberObjectChoices ?? []
-        let reason = model.shortcutUnavailableReason(.generateChamberObject)
+        let reason = model.shortcutUnavailableReason(.generateChamberObject, for: .presentation)
         let help = reason.map { localization.string($0) } ?? text("hades.chamberObject.help")
         let selection = Binding<String>(
             get: { objects.contains(model.selectedChamberObject) ? model.selectedChamberObject : "" },
@@ -532,13 +532,13 @@ struct HadesRoomsPanel: View {
             ) {
                 _ = model.generateSelectedChamberObject()
             }
-            .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+            .environment(\.trainerActionPause, model.settingPause)
         }
     }
 
     private var chaosGateRow: some View {
         let profileGeneration = model.profileDraftGeneration
-        let reason = model.shortcutUnavailableReason(.generateChaosGate)
+        let reason = model.shortcutUnavailableReason(.generateChaosGate, for: .presentation)
         let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
         return TrainerPercentageSettingRow(
             title: text("hades.chaosGate.title"),
@@ -573,12 +573,12 @@ struct HadesRoomsPanel: View {
             actionLabel: text("hades.generate"),
             actionShortcutText: model.shortcutText(.generateChaosGate),
             actionHelp: reason.map { localization.string($0) } ?? text("hades.chaosGateHelp"),
-            actionEnabled: reason == nil,
+            actionEnabled: reason == nil && model.pairedOccurrence != .generateChaosGate,
             actionAccessibilityLabel: text("hades.generateChaosGate"),
             onAction: { _ = model.generateChaosGate() },
             actionEditIsCurrent: { chaosGateEditOwner != nil && chaosGateEditOwner == model.occurrenceActionOwner }
         )
-        .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+        .environment(\.trainerActionPause, model.settingPause)
         .environment(\.trainerDraftGeneration, profileGeneration)
         .onChange(of: profileGeneration) { _, _ in
             chaosGateEditing = false
