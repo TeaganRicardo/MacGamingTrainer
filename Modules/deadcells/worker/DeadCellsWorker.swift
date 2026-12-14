@@ -20,6 +20,9 @@ final class DeadCellsWorker: WorkerAdapter {
         workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("backend/workshop/rules.json"))
         profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
                                 payloadKey: "features", gameID: "deadcells",
+                                futureError: { _, _ in
+                                    WorkerFailure("profile_unsupported_schema", "deadcells.error.profileNewerFormat")
+                                },
                                 normalize: DeadCellsPreferences.normalizeProfile)
     }
 
@@ -92,8 +95,6 @@ final class DeadCellsWorker: WorkerAdapter {
             throw DeadCellsPreferences.invalid
         } catch ProfileFailure.notFound {
             throw WorkerFailure("profile_not_found", "deadcells.error.profileNotFound")
-        } catch BackendStorageError.unsupportedVersion(let version) where version > 1 {
-            throw WorkerFailure("profile_unsupported_schema", "deadcells.error.profileNewerFormat")
         } catch is BackendStorageError {
             throw WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed")
         } catch {

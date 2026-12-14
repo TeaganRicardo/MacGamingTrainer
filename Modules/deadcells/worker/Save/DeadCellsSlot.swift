@@ -85,20 +85,22 @@ struct DeadCellsSlot {
 
     private mutating func blueprints(_ graph: HXS, meta: HXS.Instance) {
         guard case .array(let items) = meta.fields["itemProgress"]?.value else { return }
-        var ids = [String: Int]()
-        var duplicates = Set<String>()
+        // HXS item IDs are byte identities, not canonically equivalent display names.
+        var ids = [Data: Int]()
+        var duplicates = Set<Data>()
         var resolved = [(Int, String, HXS.Instance)]()
         for (index, node) in items.enumerated() {
             guard case .reference(let uid) = node.value, let item = graph.object(node), item.type == "tool.ItemProgress",
                   case .string(let name) = item.fields["itemId"]?.value, !name.isEmpty else { continue }
-            if let other = ids[name] {
-                if other != uid { duplicates.insert(name) }
+            let key = Data(name.utf8)
+            if let other = ids[key] {
+                if other != uid { duplicates.insert(key) }
             } else {
-                ids[name] = uid
+                ids[key] = uid
                 resolved.append((index, name, item))
             }
         }
-        for (index, name, item) in resolved where !duplicates.contains(name) {
+        for (index, name, item) in resolved where !duplicates.contains(Data(name.utf8)) {
             let prefix = "progression.blueprint.\(index)."
             if let node = item.fields["unlocked"], case .boolean(let flag) = node.value {
                 entries.append(Entry(id: prefix + "unlocked", value: NSNumber(value: flag), bounds: nil,
