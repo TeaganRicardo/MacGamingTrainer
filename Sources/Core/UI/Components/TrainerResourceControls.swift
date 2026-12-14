@@ -24,6 +24,7 @@ package struct TrainerResourceLock {
 }
 
 package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == String {
+    @Environment(\.trainerKeepsActionAppearance) private var keepAppearance
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
@@ -126,8 +127,8 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                 TrainerIconLabel(
                     title: title,
                     icon: icon,
-                    tint: enabled ? theme.accent : theme.inactive,
-                    emphasized: enabled
+                    tint: enabled || keepAppearance ? theme.accent : theme.inactive,
+                    emphasized: enabled || keepAppearance
                 )
                 Spacer()
                 TrainerSearchField(
@@ -159,6 +160,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                         enabled: enabled && !selection.isEmpty,
                         action: lock.toggle
                     )
+                    .environment(\.trainerKeepsActionAppearance, keepAppearance && !selection.isEmpty)
                 }
             }
         }
@@ -169,6 +171,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
     let title: String?
     let icon: TrainerSemanticIcon?
     let pickerLabel: String
+    @Environment(\.trainerKeepsActionAppearance) private var keepAppearance
     @Environment(\.trainerTheme) private var theme
     @Binding var selection: String
     let sections: [TrainerPickerSection<Item>]
@@ -208,11 +211,11 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
     /// the icon and its emphasis describe whether this row's action is live.
     private var state: TrainerFeatureControlState {
         TrainerFeatureControlState(
-            isOn: actionAvailable,
+            isOn: actionAvailable || keepAppearance,
             isInteractive: actionAvailable,
             canEditValue: actionAvailable,
             opacity: 1,
-            indicatorColor: actionAvailable ? theme.accent : theme.inactive,
+            indicatorColor: actionAvailable || keepAppearance ? theme.accent : theme.inactive,
             helpText: "",
             isWarning: false
         )

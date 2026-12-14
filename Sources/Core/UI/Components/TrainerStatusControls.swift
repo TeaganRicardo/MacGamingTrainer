@@ -130,12 +130,11 @@ struct TrainerConnectionStatusCard: View {
                     button.help(primaryButtonHelp ?? "")
                 }
                 Spacer(minLength: 8)
-                Button(action: onRefresh) {
+                TrainerActionButton(enabled: backendAvailable && refreshEnabled, action: onRefresh) {
                     TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
                         .frame(width: theme.sidebarTrailingColumnWidth)
                         .contentShape(Rectangle())
                 }
-                .disabled(!backendAvailable || !refreshEnabled)
                 .help(localization.localized("host.refreshStatusHelp"))
                 .accessibilityLabel(localization.localized("host.refreshStatus"))
             }

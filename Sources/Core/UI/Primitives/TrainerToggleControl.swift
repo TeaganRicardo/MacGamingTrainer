@@ -101,7 +101,7 @@ struct TrainerLockButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        TrainerActionButton(enabled: enabled, action: action) {
             Image(systemName: locked ? "lock.fill" : "lock.open")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(locked ? theme.accent : .secondary)
@@ -113,7 +113,6 @@ struct TrainerLockButton: View {
         .buttonStyle(.plain)
         .controlSize(.mini)
         .frame(width: 26, height: 24)
-        .disabled(!enabled)
         .transaction { transaction in
             TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
         }

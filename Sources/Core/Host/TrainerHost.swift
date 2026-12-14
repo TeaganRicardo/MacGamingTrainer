@@ -147,9 +147,8 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
             busyAnimation: busyAnimation
         ) {
             context.connectionStatusCard(onLaunch: launchAction)
-                .transaction(value: model.hostActionsEnabled) { transaction in
-                    if let busyAnimation { transaction.animation = busyAnimation }
-                }
+                .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                    && context.session.targetOwnershipIssue == nil && model.primaryConnectionAction == nil)
             TrainerHostSidebarSections(context: context, navigation: context.navigation)
         }
         .environment(\.trainerToolWindows, context.toolWindows.actions(localization: localization, theme: theme))

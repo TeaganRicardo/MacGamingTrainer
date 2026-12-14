@@ -228,7 +228,7 @@ package protocol TrainerHostModel: ObservableObject {
     var connectionDetailText: TrainerTextToken { get }
     var hostActionsEnabled: Bool { get }
     var canRefreshFromHost: Bool { get }
-    /// Delay only the visual busy transition for a short edit. Never gates input.
+    /// Preserve unrelated action appearance during setting edits. Never gates input.
     var defersActionDimming: Bool { get }
     var canAcceptManagementActionsFromHost: Bool { get }
     /// Connection / auto-attach policy declared for the Host sidebar card and

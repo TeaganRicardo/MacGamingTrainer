@@ -55,6 +55,7 @@ final class HadesTrainerModel: TrainerHostModel {
     private var pendingBlockingRequests = 0
     private var activeResourceStatusRequestID: UUID?
     private var pendingRepeatableSpawns = 0
+    private var pendingSettingEdits = 0
     private(set) var boonRarityTarget = "Heroic"
     private(set) var boonForceLegendary = false
     private(set) var boonForceDuo = false
@@ -173,11 +174,14 @@ final class HadesTrainerModel: TrainerHostModel {
     var canAcceptRuntimeAction: Bool {
         !busy && pendingBlockingRequests == 0 && !backendAccess.requiresTargetRestart
     }
-    // Presentation only. Actual admission, including the resource draft gate,
-    // remains synchronous even for a single fast switch write.
+    // A transient input barrier is not a change in the action's eligibility.
+    // A mixed queue, detached target or real readiness change still wins.
     var defersActionDimming: Bool {
-        guard connected, canEditIntent, busy, pendingBlockingRequests > 0 else { return false }
-        return pendingBlockingRequests == featureStates.values.reduce(0) { $0 + ($1.pending?.pending.count ?? 0) }
+        connected && canEditIntent && !backendAccess.requiresTargetRestart && !exiting && !terminationRequestedFromHost
+            && pendingSettingEdits > 0 && pendingSettingEdits == pendingBlockingRequests
+    }
+    var preservesResourceAppearance: Bool {
+        defersActionDimming && canMutateResources && !resources.isEmpty
     }
     private var canQueueAnotherSpawn: Bool {
         !backendAccess.requiresTargetRestart && (
@@ -245,7 +249,10 @@ final class HadesTrainerModel: TrainerHostModel {
         return exit.defaultChoice != nil
     }
     var selectedWorldExitActionAvailable: Bool {
-        guard canMutate && canAcceptRuntimeAction, let exit = selectedWorldExit else { return false }
+        canMutate && canAcceptRuntimeAction && hasApplicableExit
+    }
+    private var hasApplicableExit: Bool {
+        guard let exit = selectedWorldExit else { return false }
         if exit.activeLease != nil { return true }
         return selectedWorldExitChoice.map(exit.isEnabled) ?? false
     }
@@ -257,7 +264,9 @@ final class HadesTrainerModel: TrainerHostModel {
         canMutate && (!worldOccurrenceTargets.isEmpty || worldOccurrenceLease != nil)
     }
     var worldOccurrenceActionAvailable: Bool {
-        guard canMutate && canAcceptRuntimeAction else { return false }
+        canMutate && canAcceptRuntimeAction && hasApplicableOccurrence
+    }
+    private var hasApplicableOccurrence: Bool {
         if worldOccurrenceLease != nil { return true }
         return worldOccurrenceTargets.contains { $0.id == selectedWorldOccurrenceTarget }
     }
@@ -373,6 +382,7 @@ final class HadesTrainerModel: TrainerHostModel {
         pendingBoonRarityIntents = nil
         pendingBlockingRequests = 0
         pendingRepeatableSpawns = 0
+        pendingSettingEdits = 0
         activeResourceStatusRequestID = nil
         pendingRunReadySignal = false
         cancelPendingRunLogSettle()
@@ -1325,19 +1335,21 @@ final class HadesTrainerModel: TrainerHostModel {
         "scene", "native", "existing", "route", "placement", "occupied", "room", "spacing", "progression",
     ]
 
-    private var runtimeActionUnavailableReason: TrainerTextToken? {
-        liveEditUnavailableReason ?? (canAcceptRuntimeAction ? nil : Self.workbenchUnavailable)
+    private func runtimeActionUnavailableReason(forDisplay: Bool) -> TrainerTextToken? {
+        liveEditUnavailableReason ?? (canAcceptRuntimeAction || (forDisplay && defersActionDimming)
+            ? nil : Self.workbenchUnavailable)
     }
 
-    func chamberObjectUnavailableReason(_ object: String) -> TrainerTextToken? {
-        if let reason = runtimeActionUnavailableReason { return reason }
+    func chamberObjectUnavailableReason(_ object: String, forDisplay: Bool = false) -> TrainerTextToken? {
+        if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
         return world?.objects.contains(object) == true ? nil
             : TrainerTextToken(key: world?.objectReasons?[object] ?? "hades.chamberObject.empty")
     }
 
-    func rewardActionUnavailableReason(_ group: HadesRewardGroup) -> TrainerTextToken? {
+    func rewardActionUnavailableReason(_ group: HadesRewardGroup, forDisplay: Bool = false) -> TrainerTextToken? {
         if let reason = liveEditUnavailableReason { return reason }
-        guard canSpawnReward else { return Self.workbenchUnavailable }
+        guard (canQueueAnotherSpawn || (forDisplay && defersActionDimming)),
+              scenePolicy.allowsReward(hasWorld: world != nil) else { return Self.workbenchUnavailable }
         let options = rewards(in: group)
         if options.isEmpty { return TrainerTextToken(key: "hades.spawn.noItems") }
         return options.contains { $0.id == selectedRewards[group] }
@@ -1346,34 +1358,34 @@ final class HadesTrainerModel: TrainerHostModel {
 
     /// Project each destination's admission, including context the generic
     /// runtime cannot explain (selected exit, room, pool, or reward).
-    func shortcutUnavailableReason(_ action: HadesShortcutAction) -> TrainerTextToken? {
-        if let group = action.rewardGroup { return rewardActionUnavailableReason(group) }
+    func shortcutUnavailableReason(_ action: HadesShortcutAction, forDisplay: Bool = false) -> TrainerTextToken? {
+        if let group = action.rewardGroup { return rewardActionUnavailableReason(group, forDisplay: forDisplay) }
         switch action {
         case .disableAll:
             return disableAllUnavailableReason
         case .generateFishing:
-            if let reason = runtimeActionUnavailableReason { return reason }
+            if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
             guard let world else { return TrainerTextToken(key: "hades.fishing.unavailable.scene") }
             if world.canFish { return nil }
             let code = world.fishingReason.flatMap { Self.fishingUnavailableCodes.contains($0) ? $0 : nil } ?? "room"
             return TrainerTextToken(key: "hades.fishing.unavailable.\(code)")
         case .generateChaosGate:
-            if let reason = runtimeActionUnavailableReason { return reason }
+            if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
             guard let world else { return TrainerTextToken(key: "hades.chaosGate.unavailable.scene") }
             if world.canChaos { return nil }
             let code = world.chaosReason.flatMap { Self.chaosUnavailableCodes.contains($0) ? $0 : nil } ?? "progression"
             return TrainerTextToken(key: "hades.chaosGate.unavailable.\(code)")
         case .applyWorldExit:
-            if let reason = runtimeActionUnavailableReason { return reason }
-            if selectedWorldExitActionAvailable { return nil }
+            if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
+            if hasApplicableExit { return nil }
             return TrainerTextToken(key: selectedWorldExit == nil ? "hades.worldActions.noExit" : "hades.worldActions.noTarget")
         case .applyWorldOccurrence:
-            if let reason = runtimeActionUnavailableReason { return reason }
-            return worldOccurrenceActionAvailable ? nil : TrainerTextToken(key: "hades.occurrence.noTarget")
+            if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
+            return hasApplicableOccurrence ? nil : TrainerTextToken(key: "hades.occurrence.noTarget")
         case .generateChamberObject:
-            return chamberObjectUnavailableReason(selectedChamberObject)
+            return chamberObjectUnavailableReason(selectedChamberObject, forDisplay: forDisplay)
         case .openSellTraits:
-            if let reason = runtimeActionUnavailableReason { return reason }
+            if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
             guard !canOpenSellTraits else { return nil }
             // A false availability flag does not identify a missing menu,
             // an already-open screen, or any other native refusal.
@@ -1383,17 +1395,17 @@ final class HadesTrainerModel: TrainerHostModel {
         }
     }
 
-    func acquisitionUnavailableReason(_ target: HadesAcquisitionTarget) -> TrainerTextToken? {
+    func acquisitionUnavailableReason(_ target: HadesAcquisitionTarget, forDisplay: Bool = false) -> TrainerTextToken? {
         switch target {
         case .chaos:
-            if let reason = runtimeActionUnavailableReason { return reason }
+            if let reason = runtimeActionUnavailableReason(forDisplay: forDisplay) { return reason }
             guard let blessing = acquisitionOption(.chaos), blessing.acquirable != false,
                   catalog.contains(where: { $0.id == selectedChaosCurse && $0.kind == "curse" })
             else { return TrainerTextToken(key: "hades.selectTraitPlaceholder") }
             return nil
         case .exact:
             if let reason = liveEditUnavailableReason { return reason }
-            guard canAcquireExactTrait else { return Self.workbenchUnavailable }
+            guard canQueueAnotherSpawn || (forDisplay && defersActionDimming) else { return Self.workbenchUnavailable }
             guard let trait = acquisitionOption(.exact), trait.acquirable != false
             else { return TrainerTextToken(key: "hades.selectTraitPlaceholder") }
             return nil
@@ -1541,6 +1553,9 @@ final class HadesTrainerModel: TrainerHostModel {
         let restartGeneration = backendRestartGeneration
         let observesResources = request.command == .status || request.command == .observeStatus
         let observationID = observesResources ? UUID() : nil
+        let settingEdit = request.command == .setFeature || request.command == .setBoonRarity
+            || request.command == .setFishingChance || request.command == .setChaosGateChance
+        if settingEdit { pendingSettingEdits += 1 }
         pendingBlockingRequests += 1
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         session.send(request.command, connected: connected, params: payload, operation: operation,
@@ -1552,6 +1567,7 @@ final class HadesTrainerModel: TrainerHostModel {
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
+                if settingEdit { self.pendingSettingEdits -= 1 }
                 if let observationID, self.activeResourceStatusRequestID == observationID {
                     self.activeResourceStatusRequestID = nil
                 }

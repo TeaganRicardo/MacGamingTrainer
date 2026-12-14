@@ -92,6 +92,43 @@ package enum TrainerActionWidthRole {
     case sheet
 }
 
+private enum TrainerKeepsActionAppearanceKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Only for actions still eligible except for a temporary request barrier.
+    package var trainerKeepsActionAppearance: Bool {
+        get { self[TrainerKeepsActionAppearanceKey.self] }
+        set { self[TrainerKeepsActionAppearanceKey.self] = newValue }
+    }
+}
+
+/// SwiftUI's bordered style paints disabled buttons dimly, even with no animation.
+/// While a different setting is being saved, render the same chrome without a
+/// live action. Keyboard activation is inert, and AX sees a disabled button.
+struct TrainerActionButton<Label: View>: View {
+    @Environment(\.trainerKeepsActionAppearance) private var keepAppearance
+    let enabled: Bool
+    var role: ButtonRole? = nil
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if !enabled && keepAppearance {
+            Button(role: role, action: {}, label: label)
+                .allowsHitTesting(false)
+                .focusable(false)
+                .accessibilityRepresentation {
+                    Button(role: role, action: {}, label: label).disabled(true)
+                }
+        } else {
+            Button(role: role, action: action, label: label)
+                .disabled(!enabled)
+        }
+    }
+}
+
 private struct TrainerActionButtonLabel: View {
     let title: String
     let fillsWidth: Bool
@@ -156,12 +193,11 @@ package struct TrainerPrimaryActionButton: View {
     }
 
     package var body: some View {
-        Button(action: action) {
+        TrainerActionButton(enabled: enabled, action: action) {
             TrainerActionButtonLabel(title: title, fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil))
         }
         .buttonStyle(.borderedProminent)
         .tint(theme.accent)
-        .disabled(!enabled)
         .transaction { transaction in
             TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
         }
@@ -206,7 +242,7 @@ package struct TrainerSecondaryActionButton: View {
     }
 
     private var button: some View {
-        Button(role: role, action: action) {
+        TrainerActionButton(enabled: enabled, role: role, action: action) {
             TrainerActionButtonLabel(
                 title: title,
                 fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil),
@@ -232,7 +268,6 @@ package struct TrainerSecondaryActionButton: View {
 
     package var body: some View {
         styledButton
-            .disabled(!enabled)
             .transaction { transaction in
                 TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
             }

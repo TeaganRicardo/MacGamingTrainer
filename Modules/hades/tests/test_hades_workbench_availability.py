@@ -43,15 +43,16 @@ for raw in sys.stdin:
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
     }
     snapshot = log.with_suffix(".snapshot")
-    if (command == "status" or (command == "set_feature" and held)) and snapshot.exists():
+    held_edit = held and command in ("set_feature", "set_boon_rarity")
+    if (command == "status" or held_edit) and snapshot.exists():
         result["result"] = json.loads(snapshot.read_text(encoding="utf-8"))
-    if command == "set_boon_rarity":
+    elif command == "set_boon_rarity" and not held:
         params = req["params"]
         result["result"] = {
             "connected": False, "heroReady": False,
             "boonRarityTarget": params["target"], "boonForceLegendary": params["forceLegendary"],
         }
-    if command == "set_feature" and held and not snapshot.exists():
+    elif held_edit:
         result.pop("result")
         result.update(ok=False, error={"code": "fixture_refused_toggle", "presentation": "hades.error.invalidValue"})
     print(json.dumps(result), flush=True)
@@ -172,6 +173,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             do { try FileManager.default.copyItem(at: worker, to: observationWorker) }
             catch { fatalError("Cannot stage observation worker: \(error)") }
             let observationLog = observationWorker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+            var shortcutResponses: [TrainerHotkeyFeedback] = []
             let observationSession = TrainerBackendSession(
                 client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1), maxQueueDepth: 1))
             let observationLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
@@ -183,7 +185,8 @@ func wait(_ reason: String, _ test: () -> Bool) {
                     .init(isRunning: false, launchGeneration: 0)
                 }), localization: observationLocalization,
                 makeModel: { HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
-                    runLogDirectoryURL: observationWorker.deletingLastPathComponent()) })
+                    runLogDirectoryURL: observationWorker.deletingLastPathComponent(),
+                    hotkeyFeedback: { shortcutResponses.append($0) }) })
             defer { observationSession.stop() }
             let observed = context.model
             let page = AnyTrainerGameContext(context)
@@ -356,6 +359,58 @@ func wait(_ reason: String, _ test: () -> Bool) {
                 "resources": ["Gems": 12], "canOpenSellTraits": true,
                 "features": ["invincibility": true], "activeFeatures": ["invincibility": true],
             ]
+            // Read the actual bordered button from the hosted page, not a
+            // proxy view or a body evaluation. Calibrate against a genuine
+            // eligibility loss on the same machine, scale and appearance.
+            let sellRect = host.convert(window.convertFromScreen(sellButton()!.frame), from: nil).integral
+            func sellPixels() -> [UInt8] {
+                host.layoutSubtreeIfNeeded()
+                guard !sellRect.isEmpty, host.bounds.contains(sellRect),
+                      let rep = host.bitmapImageRepForCachingDisplay(in: sellRect) else {
+                    fatalError("Sell button outside the rendered workbench: \(sellRect)")
+                }
+                host.cacheDisplay(in: sellRect, to: rep)
+                guard !rep.isPlanar, let bytes = rep.bitmapData else { fatalError("No Sell pixels") }
+                let size = rep.pixelsWide * rep.bitsPerPixel / 8
+                var pixels = [UInt8]()
+                for y in 0..<rep.pixelsHigh {
+                    pixels.append(contentsOf: UnsafeBufferPointer(start: bytes + y * rep.bytesPerRow, count: size))
+                }
+                return pixels
+            }
+            let ready = sellPixels()
+            func delta() -> Int {
+                let sample = sellPixels()
+                check(sample.count == ready.count, "Sell render dimensions changed")
+                return zip(sample, ready).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            }
+            var unavailable = ack
+            unavailable["features"] = ["invincibility": false]
+            unavailable["activeFeatures"] = [String: Bool]()
+            unavailable["canOpenSellTraits"] = false
+            observed.applyBackendPayload(unavailable)
+            condition("Sell disabled when a room loses eligibility") { sellButton()?.enabled == false }
+            settle()
+            let disabledDelta = delta()
+            check(disabledDelta > 0, "Sell capture did not distinguish a genuinely disabled button")
+            func checkPaint(_ label: String) {
+                let difference = delta()
+                print("sell_render \(label) delta=\(difference) disabled=\(disabledDelta)")
+                check(difference * 3 < disabledDelta, "Sell visibly changed during \(label)")
+            }
+            healthPayload(81, features: ["invincibility": false])
+            condition("Sell enabled after eligibility restored") { sellButton()?.enabled == true }
+            settle()
+            checkPaint("baseline")
+            func checkHeld(_ label: String, since start: TimeInterval) {
+                for duration in [0.09, 0.38] {
+                    let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
+                    if remaining > 0 { RunLoop.current.run(until: Date().addingTimeInterval(remaining)) }
+                    checkPaint("\(label) \(duration)s")
+                    check(observed.busy && !observed.canAcceptRuntimeAction && sellButton()?.enabled == false,
+                          "Sell must block immediately and throughout \(label)")
+                }
+            }
             try! JSONSerialization.data(withJSONObject: ack).write(to: snapshot)
             try! Data().write(to: hold)
             HadesSectionProbe.counts = [:]
@@ -370,22 +425,33 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   && sidebarButton(refreshKey)?.enabled == true, "connected sidebar not mounted")
             let sentBefore = try! String(contentsOf: observationLog, encoding: .utf8).split(separator: "\n").count
             var accepted: Bool?
+            let started = ProcessInfo.processInfo.systemUptime
             observed.setFeature(.invincibility, value: true) { accepted = $0 }
             condition("connected toggle held") {
                 observed.busy && !FileManager.default.fileExists(atPath: hold.path)
             }
+            checkHeld("invincibility", since: started)
             settle()
             check(observed.connected && observed.isEnabled(.invincibility) && !observed.isActive(.invincibility)
                   && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
                   && observed.resourceEditorUnavailableReason != nil && !observed.preservesResourceDraft,
                   "pending toggle admitted a competing action, lost intent or retained a stale draft")
             check(observed.defersActionDimming && sellButton()?.enabled == false,
-                  "toggle must delay only visual dimming, not accessibility or admission")
+                  "toggle must preserve appearance, not accessibility or admission")
             check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
                   && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
             _ = sidebarButton(disconnect)?.press()
             _ = sidebarButton(refreshKey)?.press()
             _ = sellButton()?.press()
+            let click = NSPoint(x: sellRect.midX, y: sellRect.midY)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: host.convert(click, to: nil),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            observed.performShortcut(HadesShortcutAction.openSellTraits.rawValue)
+            check(shortcutResponses == [.rejected], "the shortcut bypassed pending input admission")
             let heldViews = HadesSectionProbe.counts
             try! Data().write(to: release)
             condition("connected toggle acknowledged") { accepted == true && !observed.busy }
@@ -398,6 +464,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   "connected switch regressed or page re-evaluated during a confirmed toggle")
             check(HadesSectionProbe.sellStates.contains(false) && sellButton()?.enabled == true
                   && !observed.defersActionDimming, "Sell must recover after ACK")
+            checkPaint("invincibility ACK")
             let sent = try! String(contentsOf: observationLog, encoding: .utf8)
             let toggleCommands = sent.split(separator: "\n").dropFirst(sentBefore).map {
                 (try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any])["command"] as! String
@@ -407,6 +474,75 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   && sidebarButton(disconnect)?.enabled == true && sidebarButton(refreshKey)?.enabled == true,
                   "a toggle rebuilt sidebar navigation or left connection controls disabled")
 
+            // Rarity has its own queue, while numeric values have no
+            // Boolean pending intent. Exercise both kinds of settlement.
+            var settings: [String: Any] = ["invincibility": true, "boonRarityEnabled": true,
+                                           "gameSpeed": 1.0, "damageMultiplier": 1.0]
+            var current = ack
+            current["features"] = settings
+            current["boonRarityTarget"] = "Heroic"
+            current["boonForceLegendary"] = false
+            current["boonForceDuo"] = false
+            observed.applyBackendPayload(current)
+            settle()
+            for edit in ["legendary", "duo", "speed", "damage", "reject"] {
+                let rarity = edit != "speed" && edit != "damage"
+                let command = rarity ? "set_boon_rarity" : "set_feature"
+                let holdEdit = observationLog.deletingPathExtension().appendingPathExtension("hold_" + command)
+                let releaseEdit = observationLog.deletingPathExtension().appendingPathExtension("release_" + command)
+                let reject = edit == "reject"
+                if !reject {
+                    if rarity {
+                        current["boonForceLegendary"] = edit == "legendary"
+                        current["boonForceDuo"] = edit == "duo"
+                    } else {
+                        settings[edit == "speed" ? "gameSpeed" : "damageMultiplier"] = 1.5
+                        current["features"] = settings
+                    }
+                    try! JSONSerialization.data(withJSONObject: current).write(to: snapshot)
+                }
+                try! Data().write(to: holdEdit)
+                var success: Bool?
+                let start = ProcessInfo.processInfo.systemUptime
+                if rarity {
+                    observed.setBoonRarity(target: "Heroic", forceLegendary: edit != "duo",
+                                           forceDuo: edit == "duo") { success = $0 }
+                    check(observed.effectiveBoonForceLegendary == (edit != "duo")
+                          && observed.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
+                } else {
+                    observed.setFeature(edit == "speed" ? .gameSpeed : .damageMultiplier, value: 1.5) { success = $0 }
+                }
+                condition(edit + " held by worker") {
+                    observed.busy && !FileManager.default.fileExists(atPath: holdEdit.path)
+                }
+                checkHeld(edit, since: start)
+                if reject {
+                    var lost = current
+                    lost["canOpenSellTraits"] = false
+                    observed.applyBackendPayload(lost)
+                    settle()
+                    check(delta() * 2 > disabledDelta && sellButton()?.enabled == false,
+                          "temporary input barrier masked a real eligibility change")
+                    observed.applyBackendPayload(current)
+                    settle()
+                    checkPaint("eligibility recovered during pending edit")
+                    check(sellButton()?.enabled == false, "restoring eligibility bypassed the pending edit")
+                }
+                try! Data().write(to: releaseEdit)
+                condition(edit + " settled") { success == !reject && !observed.busy && sellButton()?.enabled == true }
+                settle()
+                if !reject { try! FileManager.default.removeItem(at: snapshot) }
+                checkPaint(edit + " settled")
+                check(!observed.defersActionDimming && observed.canOpenSellTraitsAction
+                      && HadesSidebarProbe.sectionPasses == sectionPasses, "bad recovery or sidebar redraw for \(edit)")
+                if rarity {
+                    check(observed.effectiveBoonForceLegendary == (edit == "legendary")
+                          && observed.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
+                } else {
+                    check(observed.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
+                          "missing numeric ACK: \(edit)")
+                }
+            }
             observed.applyBackendPayload(detached)
             settle()
             try! Data().write(to: hold)
@@ -668,7 +804,9 @@ func wait(_ reason: String, _ test: () -> Bool) {
             localization.language = .en
         }
 
-        if occupied {
+        if caseName == "reduced" {
+            checkObservationScope()
+        } else if occupied {
             observe(roomAllowsActions: true)
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
                   "non-owner is offered live and durable control despite the missing lease")
@@ -991,6 +1129,17 @@ def instrument_observation(root):
     patched[sidebar].write_text(text.replace(
         call, "        let _ = HadesSidebarProbe.recordBusy(busyAnimation != nil || (reduceMotion && model.defersActionDimming))\n" + call
     ), encoding="utf-8")
+    # Exercise the system preference path without changing the runner's settings.
+    buttons = ROOT / "Sources/Core/UI/Components/TrainerListControls.swift"
+    patched[buttons] = root / buttons.name
+    for path in (sidebar, buttons):
+        content = (patched[path] if path == sidebar else path).read_text(encoding="utf-8")
+        setting = r"@Environment(\.accessibilityReduceMotion) private var reduceMotion"
+        assert setting in content
+        patched[path].write_text(content.replace(
+            setting, setting.replace("var reduceMotion", "var systemReduceMotion")
+            + '\n    private var reduceMotion: Bool { CommandLine.arguments.last == "reduced" || systemReduceMotion }'
+        ), encoding="utf-8")
     sidebar_probe = root / "HadesSidebarProbe.swift"
     sidebar_probe.write_text("""@MainActor package enum HadesSidebarProbe {
     package static var sectionPasses = 0
@@ -1019,7 +1168,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         source,
     ], output=binary, cwd=ROOT)
     failures = []
-    for case in ("owner", "nonowner"):
+    for case in ("owner", "nonowner", "reduced"):
         folder = root / case
         folder.mkdir()
         worker = folder / "worker.py"

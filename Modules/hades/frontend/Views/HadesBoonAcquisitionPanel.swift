@@ -186,7 +186,8 @@ struct HadesBoonAcquisitionPanel: View {
             ) {
                 _ = model.acquireSelectedChaosPair()
             }
-            .modifier(HadesActionDimming(model: model, enabled: model.acquisitionUnavailableReason(.chaos) == nil))
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                && model.acquisitionUnavailableReason(.chaos, forDisplay: true) == nil)
             }
 
             if model.acquisitionTarget == .chaos {
@@ -251,7 +252,8 @@ struct HadesBoonAcquisitionPanel: View {
             ) {
                 _ = model.acquireSelectedTrait()
             }
-            .modifier(HadesActionDimming(model: model, enabled: selected != nil && model.acquisitionUnavailableReason(.exact) == nil))
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                && selected != nil && model.acquisitionUnavailableReason(.exact, forDisplay: true) == nil)
             .accessibilityIdentifier("hades.acquisition.acquireExact")
         }
     }

@@ -19,11 +19,12 @@ struct HadesBoonsSection: View {
             HadesCurrentEffectsPanel(model: model)
             HadesBoonAcquisitionPanel(model: model)
             let definition = HadesCheatCatalog.definition(id: "openSellTraits")!
+            let available = model.shortcutUnavailableReason(.openSellTraits, forDisplay: true) == nil
             TrainerCheatOneShotRow(
                 definition: definition,
                 title: .key("hades.purgingPool"),
-                tint: model.canOpenSellTraitsAction ? theme.accent : theme.inactive,
-                emphasized: model.canOpenSellTraitsAction
+                tint: available ? theme.accent : theme.inactive,
+                emphasized: available
             ) {
                 TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(HadesShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
             } actionButton: {
@@ -34,7 +35,7 @@ struct HadesBoonsSection: View {
                     helpText: model.shortcutUnavailableReason(.openSellTraits).map { localization.string($0) }
                 ) { _ = model.openSellTraits() }
             }
-            .modifier(HadesActionDimming(model: model, enabled: model.canOpenSellTraitsAction))
+            .environment(\.trainerKeepsActionAppearance, available && model.defersActionDimming)
             .trainerGroupedRows()
         }
         .trainerSectionTarget(HadesWorkbenchSection.boons.id)

@@ -87,7 +87,8 @@ struct HadesGatheringPanel: View {
                 onAction: { _ = model.generateFishing() },
                 actionEditIsCurrent: { fishingEditOwner != nil && fishingEditOwner == model.occurrenceActionOwner }
             )
-            .modifier(HadesActionDimming(model: model, enabled: fishingReason == nil))
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                && model.shortcutUnavailableReason(.generateFishing, forDisplay: true) == nil)
             .environment(\.trainerDraftGeneration, profileGeneration)
             .onChange(of: profileGeneration) { _, _ in
                 fishingEditing = false
@@ -405,7 +406,8 @@ struct HadesRoomsPanel: View {
             itemDescription: { worldDescription($0.id) },
             onAction: { _ = model.spawnReward($0, in: group) }
         )
-        .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+        .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+            && model.rewardActionUnavailableReason(group, forDisplay: true) == nil)
         .help(reason.map { localization.string($0) } ?? "")
     }
 
@@ -454,7 +456,8 @@ struct HadesRoomsPanel: View {
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
-            .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                && model.shortcutUnavailableReason(.applyWorldExit, forDisplay: true) == nil)
             .accessibilityIdentifier("hades.worldActions.apply")
         }
     }
@@ -494,7 +497,8 @@ struct HadesRoomsPanel: View {
             ) {
                 _ = model.toggleWorldOccurrence()
             }
-            .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                && model.shortcutUnavailableReason(.applyWorldOccurrence, forDisplay: true) == nil)
         }
     }
 
@@ -532,7 +536,8 @@ struct HadesRoomsPanel: View {
             ) {
                 _ = model.generateSelectedChamberObject()
             }
-            .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+                && model.shortcutUnavailableReason(.generateChamberObject, forDisplay: true) == nil)
         }
     }
 
@@ -578,7 +583,8 @@ struct HadesRoomsPanel: View {
             onAction: { _ = model.generateChaosGate() },
             actionEditIsCurrent: { chaosGateEditOwner != nil && chaosGateEditOwner == model.occurrenceActionOwner }
         )
-        .modifier(HadesActionDimming(model: model, enabled: reason == nil))
+        .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
+            && model.shortcutUnavailableReason(.generateChaosGate, forDisplay: true) == nil)
         .environment(\.trainerDraftGeneration, profileGeneration)
         .onChange(of: profileGeneration) { _, _ in
             chaosGateEditing = false
