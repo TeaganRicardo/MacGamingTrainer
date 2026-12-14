@@ -29,6 +29,13 @@ struct Hades2SaveNarrative {
     }
 
     func stagingRow(_ entry: Entry, state: LuaValue) throws -> SaveObject? {
+        guard var row = try savedRow(entry, state: state) else { return nil }
+        row["operations"] = row["mutationKinds"]
+        row["displayValue"] = String(describing: row["value"]!)
+        return row
+    }
+
+    private func savedRow(_ entry: Entry, state: LuaValue) throws -> SaveObject? {
         var value: LuaValue?
         var issue: LuaValue.Lookup?
         var ownerIssue = true
@@ -41,9 +48,51 @@ struct Hades2SaveNarrative {
             }
         } catch let reason as LuaValue.Lookup { issue = reason }
         guard value?.isBinary != true else { return nil }
-        var row = field(entry.name, entry.owner, entry.prefix, value, issue, ownerIssue: ownerIssue)
-        row["operations"] = row["mutationKinds"]
-        row["displayValue"] = String(describing: row["value"]!)
+        return field(entry.name, entry.owner, entry.prefix, value, issue, ownerIssue: ownerIssue)
+    }
+
+    // This search result is evidence only. It does not advertise an edit
+    // or change the existing direct dialogue command's permissions.
+    func absentPlayback(_ id: String, state: LuaValue) throws -> SaveObject? {
+        guard let entry = Entry("dialogue:" + id), var row = try savedRow(entry, state: state) else { return nil }
+        row["editable"] = false
+        row["mutationKinds"] = [String]()
+        if row["reasonCode"] as? String == "editable" { row["reasonCode"] = "readOnly" }
+        return row
+    }
+
+    func speech(_ cue: String, state: LuaValue) throws -> SaveObject? {
+        var row: SaveObject = [
+            "id": "speech:" + cue, "rawId": cue, "domain": "speechHistory", "path": ["GameState", "SpeechRecord", cue],
+            "value": NSNull(), "valueType": "integer", "choices": [], "group": zh ? "语音历史" : "Speech history",
+            "editable": false, "mutationKinds": [], "reasonCode": "readOnly",
+        ]
+        var lookup = "SpeechRecord"
+        do {
+            guard let table = try state.child(lookup), case .table = table else { return nil }
+            lookup = cue
+            switch try table.child(cue) {
+            case nil, .null: return nil
+            case .boolean(let flag):
+                row["valueType"] = "boolean"
+                row["value"] = flag
+                row["choices"] = [false, true]
+                row["constraints"] = SaveObject()
+            case .number(let bits) where Double(bitPattern: bits).isFinite
+                && Double(bitPattern: bits).rounded() == Double(bitPattern: bits):
+                let value = Double(bitPattern: bits)
+                if value < 0 || value > Double(Hades2SaveCodec.maxInteger) {
+                    block(&row, "Save Editor narrative counter is outside its integer range.", ambiguous: false)
+                } else {
+                    row["value"] = value
+                    row["constraints"] = ["min": 0, "max": Hades2SaveCodec.maxInteger, "integer": true] as SaveObject
+                }
+            default:
+                block(&row, "Save Editor value does not match its writable Lua type: integer", ambiguous: false)
+            }
+        } catch LuaValue.Lookup.ambiguous {
+            block(&row, "Save Editor ambiguous Lua table key: " + quoted(lookup), ambiguous: true)
+        }
         return row
     }
 
@@ -178,19 +227,23 @@ struct Hades2SaveNarrative {
         row["editable"] = diagnostic == nil
         row["mutationKinds"] = diagnostic == nil ? ["set"] : []
         if let diagnostic {
-            let code = ambiguous ? "ambiguousOwner" : "unsupportedOwner"
-            row["blockReasonCode"] = code
-            row["reasonCode"] = code
-            row["blockReasonDiagnostic"] = diagnostic
-            row["ownerState"] = ambiguous ? "ambiguous" : "unsupported"
-            row["reason"] = ambiguous
-                ? (zh ? "目标路径重复，无法确定唯一记录。" : "The target path has duplicate physical records.")
-                : (zh ? "此路径的实际类型与字段类型不符；可在高级编辑中按实际类型修改。"
-                      : "The saved type differs from this field type; edit its actual type in Advanced.")
+            block(&row, diagnostic, ambiguous: ambiguous)
         } else {
             row["constraints"] = SaveObject()
         }
         return row
+    }
+
+    private func block(_ row: inout SaveObject, _ diagnostic: String, ambiguous: Bool) {
+        let code = ambiguous ? "ambiguousOwner" : "unsupportedOwner"
+        row["blockReasonCode"] = code
+        row["reasonCode"] = code
+        row["blockReasonDiagnostic"] = diagnostic
+        row["ownerState"] = ambiguous ? "ambiguous" : "unsupported"
+        row["reason"] = ambiguous
+            ? (zh ? "目标路径重复，无法确定唯一记录。" : "The target path has duplicate physical records.")
+            : (zh ? "此路径的实际类型与字段类型不符；可在高级编辑中按实际类型修改。"
+                  : "The saved type differs from this field type; edit its actual type in Advanced.")
     }
 }
 
