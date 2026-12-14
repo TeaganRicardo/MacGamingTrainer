@@ -39,6 +39,17 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             result["domains"] = Hades2SaveCodec.projectedDomains
             result["pendingCount"] = (result.removeValue(forKey: "review") as! SaveObject)["count"]
             return result
+        case "save_editor_detail" where (input["entryId"] as? String)?.hasPrefix("investigate:quest:") == true:
+            // Investigation observes the pinned source, not a validated write candidate.
+            return try dispatch(command, params: input) { codec, document, generation, _ in
+                guard input["baselineGeneration"] as? String == generation else {
+                    throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
+                }
+                var row = try codec.questDetail(input["entryId"] as! String, file: document.file,
+                                                language: input["language"] as! String)
+                row["baselineGeneration"] = generation
+                return row
+            }
         case "save_editor_detail":
             return try dispatch(command, params: input, detail: { original, generation, candidate in
                 guard input["baselineGeneration"] as? String == generation else {
