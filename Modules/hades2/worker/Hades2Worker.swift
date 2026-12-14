@@ -11,7 +11,7 @@ final class Hades2Worker: WorkerAdapter {
     private enum Session {
         case waiting(Hades2Connection.Candidate)
         case observed(Hades2SnapshotReader)
-        case restartRequired
+        case restartRequired(ProcessLifetime)
     }
     private var session: Session?
     private var reader: Hades2SnapshotReader? {
@@ -22,6 +22,10 @@ final class Hades2Worker: WorkerAdapter {
         if case .waiting(let candidate) = session {
             return .init(owner: candidate.owner, state: Hades2Presence.waiting(candidate.owner),
                          connectionLost: false, tainted: false)
+        }
+        if case .restartRequired(let owner) = session {
+            return .init(owner: owner, state: ["pid": owner.pid, "hasCurrentRuntimeObservations": false],
+                         connectionLost: true, tainted: true)
         }
         return reader?.latest
     }
@@ -88,22 +92,27 @@ final class Hades2Worker: WorkerAdapter {
             return publish(accepted.reply, full: true)
         } catch {
             try retire()
-            if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired }
+            if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired(candidate.owner) }
             throw error
         }
     }
 
     private func retire() throws {
         previous = nil
+        let owner: ProcessLifetime
         do {
             switch session {
-            case .waiting(let candidate): try candidate.discard()
-            case .observed(let reader): try reader.close()
+            case .waiting(let candidate):
+                owner = candidate.owner
+                try candidate.discard()
+            case .observed(let reader):
+                owner = reader.latest.owner
+                try reader.close()
             case .restartRequired, nil: return
             }
             session = nil
         } catch {
-            session = .restartRequired
+            session = .restartRequired(owner)
             throw WorkerFailure("restart_required", "hades2.error.restartRequired", diagnostic: String(describing: error))
         }
     }
@@ -118,23 +127,38 @@ final class Hades2Worker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         }
-        switch action {
-        case .connect where connection != nil:
-            if case .restartRequired = session { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
-            guard let connection, session == nil else { throw WorkerFailure.invalid("Already connected") }
+        if action == .connect, let connection {
+            let target = connection.peer.target
+            switch session {
+            case .waiting, .observed: throw WorkerFailure.invalid("Already connected")
+            case .restartRequired(let owner):
+                guard target.lifetime.replaces(owner) else {
+                    throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                }
+            case nil: break
+            }
             for key in ["probeRuntime", "recoverLostAttach"] {
                 if let value = params[key], (value as? NSNumber) !== kCFBooleanTrue, (value as? NSNumber) !== kCFBooleanFalse {
                     throw WorkerFailure("invalid_request", "hades2.error.\(key)Boolean")
                 }
             }
             previous = nil
-            let candidate = try connection.prepare()
+            let candidate: Hades2Connection.Candidate
+            do { candidate = try connection.prepare(target) }
+            catch let failure as WorkerFailure where failure.code == "restart_required" {
+                // The peer can require restart before a lease exists. Keep the
+                // same owner fence as a lost acknowledgement or failed release.
+                session = .restartRequired(target.lifetime)
+                throw failure
+            }
             session = .waiting(candidate)
             return try admit(candidate, deferred: params["probeRuntime"] as? Bool == false)
+        }
+        switch action {
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
             try retire()
-            if last.connectionLost || last.tainted { session = .restartRequired }
+            if last.connectionLost || last.tainted { session = .restartRequired(last.owner) }
             var state = last.projected(disconnected: true) ?? [:]
             state["pid"] = last.owner.pid
             state["connected"] = false

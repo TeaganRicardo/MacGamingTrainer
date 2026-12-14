@@ -44,9 +44,15 @@ def check_connect(root, run):
                           ["page::4096", json.dumps(dict(__trainerStatusPage=encoded[4096:], offset=4096, totalBytes=len(encoded)))]]
         transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, connect=mode, frames=frames)
         (root / "transcript.json").write_text(json.dumps(transcript))
-        (root / "requests.json").write_text(json.dumps([connect, connect, status]))
-        reply, replay, refresh = run(root, "swift")
+        requests = [connect, connect, status]
+        if failure == "restart_required":
+            # A new ID bypasses receipt replay, but must not reacquire the same owner.
+            requests.append(dict(connect, id="second-connect"))
+        (root / "requests.json").write_text(json.dumps(requests))
+        reply, replay, refresh, *retry = run(root, "swift")
         assert reply == replay
+        if failure == "restart_required":
+            assert retry[0]["error"]["code"] == failure
         events = json.loads(trace.read_bytes()) if trace.exists() else []
         assert events == expected, (mode, events, expected)
         if "lease" in events:
@@ -107,7 +113,7 @@ def check_connect(root, run):
     ack = ["ack", ""]
     first = ["status:0", json.dumps(row)]
 
-    def journey(mode, requests, frames, events, *, reset=False):
+    def journey(mode, requests, frames, events, *, reset=False, after_close=0):
         journal.unlink(missing_ok=True)
         trace.unlink(missing_ok=True)
         closed.unlink(missing_ok=True)
@@ -116,8 +122,8 @@ def check_connect(root, run):
         (root / "requests.json").write_text(json.dumps(requests))
         replies = run(root, "swift")
         assert json.loads(trace.read_bytes()) == events, (mode, replies)
-        assert json.loads(closed.read_bytes()) == dict(calls=events.count("close"), frames=len(frames),
-                                                       allowSpeedReset=reset)
+        assert json.loads(closed.read_bytes()) == dict(
+            calls=events.count("close"), frames=len(frames) - after_close, allowSpeedReset=reset)
         return replies
 
     fresh = dict(row, health=66, __trainerObservation=dict(generation="second", revision=1, retained=[]))
@@ -164,6 +170,11 @@ def check_connect(root, run):
     assert refused["error"]["code"] == "disconnected"
     receipt, = json.loads(journal.read_bytes())["requests"]
     assert receipt["method"] == "status" and receipt["outcome"] == "confirmed"
-    _, failed, blocked = journey("closeLost", [defer, disconnect, connect], [], [*lease, "close"])
+    _, failed, blocked, same_owner, replacement = journey(
+        "closeLost", [defer, disconnect, connect, observe, dict(observe, id="replacement")],
+        [owner, ["observe", json.dumps({4242: "birth-B"})]], [*lease, "close", "observe", "observe"], after_close=2)
     assert failed["error"]["code"] == blocked["error"]["code"] == "restart_required"
+    assert not journal.exists()
+    assert same_owner["result"]["status"] == "restart_required" and not same_owner["result"]["connected"]
+    assert replacement["result"]["status"] == "disconnected" and not replacement["result"]["connected"]
     print("Hades II deferred Connect: waiting, first ACK, ownership, release and clean reconnect checked")

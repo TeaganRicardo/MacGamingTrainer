@@ -35,8 +35,8 @@ struct Hades2Connection {
         let discard: () throws -> Void
     }
 
-    func prepare() throws -> Candidate {
-        try translated { try acquire() }
+    func prepare(_ target: BackendTarget) throws -> Candidate {
+        try translated { try acquire(target) }
     }
 
     private func translated<T>(_ body: () throws -> T) throws -> T {
@@ -55,8 +55,7 @@ struct Hades2Connection {
         }
     }
 
-    private func acquire() throws -> Candidate {
-        let target = peer.target
+    private func acquire(_ target: BackendTarget) throws -> Candidate {
         let deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
         let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
         let restart = WorkerFailure("restart_required", "hades2.error.restartRequired")
