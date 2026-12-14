@@ -19,22 +19,23 @@ struct HadesBoonsSection: View {
             HadesCurrentEffectsPanel(model: model)
             HadesBoonAcquisitionPanel(model: model)
             let definition = HadesCheatCatalog.definition(id: "openSellTraits")!
+            let reason = model.shortcutUnavailableReason(.openSellTraits, for: .presentation)
             TrainerCheatOneShotRow(
                 definition: definition,
                 title: .key("hades.purgingPool"),
-                tint: model.canOpenSellTraitsAction ? theme.accent : theme.inactive,
-                emphasized: model.canOpenSellTraitsAction
+                tint: reason == nil ? theme.accent : theme.inactive,
+                emphasized: reason == nil
             ) {
                 TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(HadesShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
             } actionButton: {
                 TrainerSecondaryActionButton(
                     title: text("hades.open"),
-                    enabled: model.canOpenSellTraitsAction,
+                    enabled: reason == nil,
                     widthRole: .compactRow,
-                    helpText: model.shortcutUnavailableReason(.openSellTraits).map { localization.string($0) }
+                    helpText: reason.map { localization.string($0) }
                 ) { _ = model.openSellTraits() }
             }
-            .modifier(HadesActionDimming(model: model, enabled: model.canOpenSellTraitsAction))
+            .environment(\.trainerActionPause, model.settingPause)
             .trainerGroupedRows()
         }
         .trainerSectionTarget(HadesWorkbenchSection.boons.id)
