@@ -87,8 +87,7 @@ struct HadesGatheringPanel: View {
                 onAction: { _ = model.generateFishing() },
                 actionEditIsCurrent: { fishingEditOwner != nil && fishingEditOwner == model.occurrenceActionOwner }
             )
-            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
-                && model.shortcutUnavailableReason(.generateFishing, forDisplay: true) == nil)
+            .environment(\.trainerKeepsActionAppearance, model.keepsOccurrenceActionAppearance(.generateFishing))
             .environment(\.trainerDraftGeneration, profileGeneration)
             .onChange(of: profileGeneration) { _, _ in
                 fishingEditing = false
@@ -583,8 +582,7 @@ struct HadesRoomsPanel: View {
             onAction: { _ = model.generateChaosGate() },
             actionEditIsCurrent: { chaosGateEditOwner != nil && chaosGateEditOwner == model.occurrenceActionOwner }
         )
-        .environment(\.trainerKeepsActionAppearance, model.defersActionDimming
-            && model.shortcutUnavailableReason(.generateChaosGate, forDisplay: true) == nil)
+        .environment(\.trainerKeepsActionAppearance, model.keepsOccurrenceActionAppearance(.generateChaosGate))
         .environment(\.trainerDraftGeneration, profileGeneration)
         .onChange(of: profileGeneration) { _, _ in
             chaosGateEditing = false

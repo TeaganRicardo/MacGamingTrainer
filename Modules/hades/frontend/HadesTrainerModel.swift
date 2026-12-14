@@ -716,6 +716,14 @@ final class HadesTrainerModel: TrainerHostModel {
                                      observationGeneration: runtimeOwnerGeneration, profileGeneration: profileDraftGeneration)
     }
 
+    func keepsOccurrenceActionAppearance(_ action: HadesShortcutAction) -> Bool {
+        // The button completing its own field is part of the edit, not an
+        // unrelated action. Keep its native control mounted through rejection
+        // and re-enablement instead of swapping in a display-only button.
+        defersActionDimming && pendingOccurrenceEdit?.action != action
+            && shortcutUnavailableReason(action, forDisplay: true) == nil
+    }
+
     private func canFollowOccurrenceEdit(_ action: HadesShortcutAction) -> Bool {
         guard !backendAccess.requiresTargetRestart, pendingBlockingRequests == 1,
               let edit = pendingOccurrenceEdit, edit.action == action, edit.followup == nil else { return false }
