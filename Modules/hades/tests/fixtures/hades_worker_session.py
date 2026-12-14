@@ -51,6 +51,39 @@ def check_worker_session(root, launcher, invoke, steam_id):
     ]
     print("Hades worker session: cold, duplicate, passive, fresh status, warm reuse, lost ACK and non-replay")
 
+    # A failed preference write outlives its session, even when the save
+    # remains readable and the hero is still loading. Only Connect can clear it.
+    for boundary in ("disconnect", "reload_preferences"):
+        other = root / ("lock-recovery-" + boundary)
+        other.mkdir()
+        (other / "received").touch()
+        edit = dict(command="lock_resource", params={"resource": "Gems", "locked": True})
+        requests = [
+            dict(id="seed", command="disable_all"),
+            dict(id="initial", command="connect"),
+            dict(id="failed", **edit),
+            dict(id="boundary", command=boundary),
+            dict(id="offline", command="set_feature", params={"feature": "invincibility", "value": True}),
+            dict(id="stale", command="connect"),
+            dict(id="blocked", **edit),
+            dict(id="matched", command="status"),
+            dict(id="unverified", **edit),
+            dict(id="verified", command="connect"),
+            dict(id="allowed", **edit),
+        ]
+        replies = {row["id"]: row for row in invoke(other, launcher, requests, worker=worker)["replies"]}
+        for key in ("seed", "initial", "boundary", "matched", "verified", "allowed"):
+            assert replies[key]["ok"], replies[key]
+        for key in ("failed", "offline", "stale", "blocked", "unverified"):
+            assert replies[key]["error"]["code"] == "preferences_failed", replies[key]
+        for key in ("failed", "stale"):
+            assert replies[key]["state"]["resourceLocks"] == {"Gems": 3}
+        for key in ("matched", "verified"):
+            assert not replies[key]["result"]["heroReady"] and replies[key]["result"]["resourceLocks"] == {}
+        stored = other / "Library/Application Support/MacGamingTrainer/hades/preferences.json"
+        assert json.loads(stored.read_bytes())["features"]["resourceLocks"] == {"Gems": 3}
+        assert (other / "trace").read_text().splitlines().count("lock_resource") == 2
+
     # A profile supplies speed intent, never an observed clock. Check the
     # first waiting reply, ready state, warm rejoin and both error paths.
     other = root / "profile-speed"
