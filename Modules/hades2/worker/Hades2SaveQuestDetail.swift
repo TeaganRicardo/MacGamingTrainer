@@ -8,11 +8,70 @@ private struct QuestEvidence {
         let line: Int
         let body: String
 
-        // This first read path covers literal inheritance without condition
-        // trees. Never present unsupported requirements as an empty list.
-        func parents() throws -> [String] {
+        // Record only the saved fact. Neither PathFalse nor a true value
+        // establishes whether the game will allow the quest.
+        private func observe(_ path: [String], root: LuaValue) throws -> (String, Any) {
+            guard path.first == "GameState" else { return ("unknown", NSNull()) }
+            var current: LuaValue? = root
+            do {
+                for part in path {
+                    guard let owner = current, case .table = owner else { return ("unknown", NSNull()) }
+                    current = try owner.child(part)
+                }
+            } catch Hades2SaveDocument.Lookup.ambiguous { return ("ambiguous", NSNull()) }
+            guard let current else { return ("absent", NSNull()) }
+            switch current {
+            case .null: return ("absent", NSNull())
+            case .boolean(let flag): return (flag ? "recorded" : "absent", String(flag))
+            case .table: return ("recorded", NSNull())
+            case .number: return ("recorded", Hades2SaveAdvanced.Key(current).display)
+            case .string(let bytes):
+                guard let text = String(data: bytes, encoding: .utf8) else { throw Hades2SaveAdvanced.invalid }
+                let scalars = text.unicodeScalars
+                return ("recorded", scalars.count > 120 ? String(scalars.prefix(120)) + "..." : text)
+            }
+        }
+
+        private func group(_ title: String, _ children: [SaveObject]) -> SaveObject {
+            ["kind": "and", "text": title, "evidence": "unknown", "children": children]
+        }
+
+        // Accept only a flat list of single-key literal paths. Require the
+        // complete field: an extra predicate must not vanish from the tree.
+        private func paths(_ words: ArraySlice<String>, root: LuaValue) throws -> SaveObject {
+            var rest = words
+            func take(_ token: String) -> Bool {
+                guard rest.first == token else { return false }
+                rest.removeFirst()
+                return true
+            }
+            func boundary() -> Bool { take(",") || take(";") || rest.first == "}" }
+
+            guard take("{") else { throw Hades2SaveAdvanced.invalid }
+            var members = [SaveObject]()
+            while !take("}") {
+                guard take("{"), let kind = rest.popFirst(), ["PathTrue", "PathFalse"].contains(kind),
+                      take("="), take("{") else { throw Hades2SaveAdvanced.invalid }
+                var path = [String]()
+                while !take("}") {
+                    guard let part = rest.popFirst(), part.wholeMatch(of: #/"[A-Za-z_][A-Za-z0-9_]*"/#) != nil,
+                          boundary() else { throw Hades2SaveAdvanced.invalid }
+                    path.append(String(part.dropFirst().dropLast()))
+                }
+                guard !path.isEmpty, boundary(), take("}"), boundary() else { throw Hades2SaveAdvanced.invalid }
+                let (evidence, value) = try observe(path, root: root)
+                let leaf: SaveObject = ["kind": "path", "text": kind + ": " + path.joined(separator: "."),
+                                        "evidence": evidence, "observation": value, "children": []]
+                members.append(group("AND", [leaf]))
+            }
+            guard boundary() else { throw Hades2SaveAdvanced.invalid }
+            return group("AND", members)
+        }
+
+        func read(_ id: String, inherited: Bool, root: LuaValue, zh: Bool) throws
+            -> (parents: [String], requirements: [SaveObject]) {
             let words = Hades2SaveSources.words(body)
-            var depth = 0, result = [String]()
+            var depth = 0, parents = [String](), conditions = [String: SaveObject]()
             for i in words.indices {
                 if words[i] == "{" { depth += 1 }
                 if words[i] == "}" { depth -= 1 }
@@ -23,13 +82,15 @@ private struct QuestEvidence {
                     && ["'", "\""].contains(words[i - 1].prefix(1))
                 let key = bracketed ? String(words[i - 1].dropFirst().dropLast()) : words[i]
                 switch key {
-                case "UnlockGameStateRequirements", "CompleteGameStateRequirements", "SetupEvents":
-                    throw Hades2SaveAdvanced.invalid
+                case "UnlockGameStateRequirements", "CompleteGameStateRequirements":
+                    guard !bracketed else { throw Hades2SaveAdvanced.invalid }
+                    conditions[key] = try paths(words.dropFirst(i + 2), root: root)
+                case "SetupEvents": throw Hades2SaveAdvanced.invalid
                 case "InheritFrom":
                     guard !bracketed, i + 2 < words.count, words[i + 2] == "{" else {
                         throw Hades2SaveAdvanced.invalid
                     }
-                    result = try words.dropFirst(i + 3).prefix { $0 != "}" }.compactMap { item in
+                    parents = try words.dropFirst(i + 3).prefix { $0 != "}" }.compactMap { item in
                         if item == "," || item == ";" { return nil }
                         guard item.wholeMatch(of: #/"[A-Za-z_][A-Za-z0-9_]*"/#) != nil else {
                             throw Hades2SaveAdvanced.invalid
@@ -39,7 +100,14 @@ private struct QuestEvidence {
                 default: break
                 }
             }
-            return result
+            var requirements = [SaveObject]()
+            for (key, title) in [("UnlockGameStateRequirements", zh ? "解锁条件" : "Unlock conditions"),
+                                 ("CompleteGameStateRequirements", zh ? "完成条件" : "Completion conditions")] {
+                guard let condition = conditions[key] else { continue }
+                let suffix = inherited ? (zh ? "（继承定义）" : " (inherited definition)") : ""
+                requirements.append(["line": line, "scope": id + " · " + key, "tree": group(title + suffix, [condition])])
+            }
+            return (parents, requirements)
         }
     }
 
@@ -123,9 +191,11 @@ private struct QuestEvidence {
             guard visited.insert(id).inserted else { return }
             guard let records = quests[id], records.count == 1 else { unresolved.append(id); return }
             let source = records[0]
-            definitions.append(["file": source.file, "line": source.line, "partner": false, "requirements": [], "cueIDs": []])
+            let authored = try source.read(id, inherited: id != name, root: file.values[0], zh: language == "zh-CN")
+            definitions.append(["file": source.file, "line": source.line, "partner": false,
+                                "requirements": authored.requirements, "cueIDs": []])
             active.insert(id)
-            for parent in try source.parents() { try collect(parent) }
+            for parent in authored.parents { try collect(parent) }
             active.remove(id)
         }
         try collect(name)
