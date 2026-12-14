@@ -51,7 +51,8 @@ extension HadesPresence.Observation {
         let roots = saves.spec.roots.map { saves.roots[$0.id]! }
         let present = roots.allSatisfy { (try? saveDirectory($0)) == true }
         add("saves", roots.map(\.path).joined(separator: " · "), ok: roots.isEmpty ? nil : present)
-        for id in ["lldb", "lldbPython", "rosetta"] { add(id, unavailable, ok: nil) }
+        // LLDB and its Python binding belong to the legacy worker, not this route.
+        add("rosetta", unavailable, ok: nil)
         if ambiguous {
             add("process", "hades.error.ambiguousTarget", ok: false, labels: display)
         } else if let lifetime, let executable {
