@@ -589,6 +589,10 @@ def advanced_queries():
                             ("STRASSE", "unknown"), ("GameplayTime", "unknown"), (" key ", "unknown"),
                             ("QuietNaN", "unknown"), ("Binary", "unknown"), ("foo", "unknown"), ("Caf", "unknown")]:
             yield dict(domain="discover", language=language, search=term, stateFilter=state)
+        # The Base64 display spelling is not a search alias. Neither a
+        # replacement character nor a match spanning the bad byte is valid.
+        for term in ("KEYSTRASSE", "键尾", "VALSTRASSE", "值尾", "KEYSTRASSE键尾", "base64:", "�"):
+            yield dict(domain="discover", language=language, search=term, stateFilter="unknown")
         yield dict(domain="discover", language=language, search="RawNeedle", stateFilter="readOnly", offset=1, limit=1)
     header = {"saveContainer": "header"}
     payload = {"saveContainer": "payload"}
@@ -1093,9 +1097,10 @@ def exercise(root):
     state["QuestStatus"] = LuaTable(0, 3, [
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
-    state["RawProbe"] = LuaTable(0, 5, [
+    state["RawProbe"] = LuaTable(0, 6, [
         ("Twin", table({"RawNeedle": 1})), ("Twin", table({"RawNeedle": 2})),
         ("DuoRaw", 1), ("DuoRaw", 2), ("独立", "Straße"),
+        ("KeyStraße\udcff键尾", "ValStraße\udcfe值尾"),
     ])
     records.header.timestamp = 2**64 - 1
     records.lua_values.append(LuaTable(1, 8, [

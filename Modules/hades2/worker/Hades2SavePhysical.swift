@@ -159,8 +159,21 @@ extension Hades2SaveAdvanced {
         func matchesValue(_ value: LuaValue) -> Bool {
             switch value {
             case .null, .table: return false
-            case .string: return value.text.map(matches) ?? false
             case .boolean, .number: return matches(Key(value).display)
+            case .string(let bytes):
+                if let text = value.text { return matches(text) }
+                // Python searches the surrogate-escaped bytes before the UI
+                // renders Base64. Invalid bytes separate searchable UTF-8 runs.
+                var decoder = UTF8(), input = bytes.makeIterator(), run = ""
+                while true {
+                    switch decoder.decode(&input) {
+                    case .scalarValue(let scalar): run.unicodeScalars.append(scalar)
+                    case .error:
+                        if matches(run) { return true }
+                        run = ""
+                    case .emptyInput: return matches(run)
+                    }
+                }
             }
         }
         var rows = [SaveObject](), path = [Key](), trail = [Int]()
@@ -174,7 +187,7 @@ extension Hades2SaveAdvanced {
                 defer { path.removeLast(); trail.removeLast() }
                 let state = ambiguous ? "ambiguous" : "unknown"
                 if (filter == "all" || filter == "readOnly" || filter == state),
-                   (matches(key.display) || matchesValue(entry.value)), !semantic.contains(path) {
+                   (matchesValue(entry.key) || matchesValue(entry.value)), !semantic.contains(path) {
                     var row = physical(Array(path.dropLast()), index, key, entry.value, ambiguous,
                                        discoveryTrail: ancestorAmbiguous ? trail : [index])
                     row["state"] = state
