@@ -17,6 +17,20 @@ struct BackendProtocolExpectation {
     }
 }
 
+/// The Host and worker must agree with Python str.strip() before hashing a profile
+/// name. Foundation also trims U+200B and can redirect a save to a different file.
+enum BackendProfileName {
+    static func trimmed(_ name: String) -> String {
+        func isContent(_ scalar: Unicode.Scalar) -> Bool {
+            !scalar.properties.isWhitespace && !(0x1c...0x1f).contains(scalar.value)
+        }
+        let scalars = name.unicodeScalars
+        guard let start = scalars.firstIndex(where: isContent),
+              let end = scalars.lastIndex(where: isContent) else { return "" }
+        return String(scalars[start...end])
+    }
+}
+
 package struct BackendFailure: Equatable {
     package let code: String
     package let presentation: String

@@ -360,7 +360,12 @@ for invalid in ["true", "1.0", "-1", "null", #""1""#] {
 let store = ProfileStore(root: path("profiles"), versions: 1...2, payloadKey: "settings",
                          slugLength: 24, payloadVersion: ("stateVersion", 2)) { payload, _ in payload }
 let rows = try store.list()
-try require(rows.count == 5)
+try require(rows.count == 8)
+// Python str.strip() leaves U+200B in the hashed name, but trims C0 separators.
+let leading = try store.load("\u{200b}Base")
+try require((leading["settings"] as? [String: Int])?["value"] == 2)
+_ = try store.save("\u{1c}\u{85}Base\u{200b}\u{3000}\u{1f}", payload: ["value": 4])
+_ = try store.delete("\u{200b}Base")
 try require(rows.contains { $0["newerPayloadVersion"] as? String == "3" })
 let legacyName = "Cafe\u{301}"
 let record = try store.load(legacyName)
@@ -439,6 +444,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         elif index == 3:
             raw.update(stateVersion=3)
         path.write_text(json.dumps(raw))
+    for value, name in enumerate(("Base", "\u200bBase", "Base\u200b"), 1):
+        store.save(name, {"value": value})
+    plain = store.path("Base").read_bytes()
     opaque = (b'{\r\n  "schemaVersion": 77, "name": "opaque", "other": [true, "comma, \\" quote", '
               b'{"precise": 4.1234567890123456789, "name":"Nested"}]\r\n}\r\n')
     store.path("opaque").write_bytes(opaque)
@@ -461,7 +469,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     binary = root / "StateProbe"
     subprocess.run([
         "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
-        ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        ROOT / "Sources/Core/Runtime/BackendWire.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")),
         ROOT / "tests/fixtures/swift/BootstrapPipeProbe.swift", main, "-o", binary,
     ], check=True, timeout=90)
@@ -501,6 +510,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     assert settings(2).load() == {"enabled": False, "schemaVersion": 2}
     assert (root / "future.json").read_bytes() == future
     assert len(list(root.glob("broken.json.corrupt-*"))) == 1
+    assert store.path("Base").read_bytes() == plain
+    assert not store.path("\u200bBase").exists()
+    assert store.load("Base\u200b")["settings"] == {"value": 4}
     assert store.load("Café")["settings"] == {"value": 20}
     assert store.load("Cafe\u0301")["settings"] == {"value": 10}
     assert json.loads(store.path("Cafe\u0301").read_bytes())["shortcuts"] == shortcuts

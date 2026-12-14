@@ -74,7 +74,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-feature-identity-") as td:
     # Foundation-level files.
     compile_swift_test(
         modules=[
-            SwiftModule("TrainerCore", [ROOT / "Sources/Core/UI/Components/TrainerProfileSelection.swift"]),
+            SwiftModule("TrainerCore", [
+                ROOT / "Sources/Core/UI/Components/TrainerProfileSelection.swift",
+                ROOT / "Sources/Core/Runtime/TrainerJSON.swift", ROOT / "Sources/Core/Runtime/BackendWire.swift",
+            ]),
             SwiftModule("Hades2", [
                 ROOT / "Modules/hades2/frontend/Generated/Hades2Feature.generated.swift",
                 ROOT / "Modules/hades2/frontend/Hades2Types.swift",

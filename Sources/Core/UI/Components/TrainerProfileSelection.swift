@@ -62,7 +62,7 @@ struct TrainerProfileSelection {
     private(set) var pendingSave: SaveRequest?
     private(set) var savedNameToSelect: String?
 
-    var trimmedName: String { draftName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedName: String { BackendProfileName.trimmed(draftName) }
     var saving: Bool { pendingSave != nil }
 
     mutating func beginSave() -> SaveRequest? {
