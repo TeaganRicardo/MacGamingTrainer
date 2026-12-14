@@ -168,10 +168,15 @@ enum HadesPreferences {
         catch BackendStorageError.malformed { throw invalid }
     }
 
+    // The resident owns feature readback, not the native clock.
+    static func unobservedSpeed(_ desired: Double) -> Fields {
+        ["desired": desired, "actual": NSNull(), "active": NSNull(),
+         "errorPresentation": NSNull(), "errorArguments": [String]()]
+    }
+
     static func detached(_ values: Fields) -> Fields {
         var features = values.filter { featureKeys.contains($0.key) }
-        features["gameSpeed"] = ["desired": values["gameSpeed"]!, "actual": NSNull(), "active": NSNull(),
-                                 "errorPresentation": NSNull(), "errorArguments": [String]()] as Fields
+        features["gameSpeed"] = unobservedSpeed((values["gameSpeed"] as! NSNumber).doubleValue)
         var state: Fields = ["connected": false, "heroReady": false, "resourcesReady": false, "invincible": false,
                              "health": 0, "maxHealth": 0, "money": 0, "pid": NSNull(), "scene": "unknown",
                              "roomName": NSNull(), "runtimeRevision": NSNull(), "dormantFeatures": Fields(),
