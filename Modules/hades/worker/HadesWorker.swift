@@ -162,7 +162,7 @@ final class HadesWorker: WorkerAdapter {
                 }
             }
             if !passive, let session {
-                let clock = try session.refresh(deadline: statusDeadline)
+                let clock = try session.refresh(preferences: preferences, deadline: statusDeadline)
                 reply = try session.reply(current, desiredSpeed: desiredSpeed, clock: clock, deadline: statusDeadline)
             } else if let target {
                 guard let uuid = current.build?.uuid, let game = UUID(uuidString: uuid) else {

@@ -60,8 +60,8 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         try submit(resident.configure(id, features: features), id: id, deadline: deadline)
     }
 
-    func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
-        try submit(resident.status(id), id: id, deadline: deadline)
+    func status(_ id: String, resuming: Bool, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        try submit(resident.status(id, resuming: resuming), id: id, deadline: deadline)
     }
 
     func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double? {
@@ -102,7 +102,8 @@ final class HadesResidentMailbox: HadesDirectMailbox {
                 // The native consumer proves that generation loss and stack
                 // exhaustion precede evaluation. Core must still ACK the ticket.
                 switch status {
-                case -1000, -1001: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
+                case -1000: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady, generationChanged: true))
+                case -1001: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
                 default: return .unknown(diagnostic)
                 }
             }
@@ -116,8 +117,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         } catch MailboxFailure.notSent {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
         }
-        // This exact sentinel precedes any resident call. A reset or stale
-        // revision is not permission to install or replay anything on rejoin.
+        // An incompatible or incomplete resident must never be overwritten.
         if reply.text == "stale:\(id)" {
             try lease.acknowledge(reply.ticket)
             throw HadesColdConnect.Refusal(id: id, reason: .staleTarget)

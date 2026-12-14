@@ -85,6 +85,7 @@ final class HadesColdConnect {
     struct NotStarted: Error {
         let id: String
         let failure: WorkerFailure
+        var generationChanged = false
     }
 
     struct Receipt {
@@ -176,7 +177,8 @@ final class HadesColdConnect {
     /// Loading and the main menu have no ready Hero, but need another status
     /// to see the next owner. Never turn a failed Connect into a poll.
     func status(
-        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?, read: (String) throws -> Receipt
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        renew: (() throws -> Void)? = nil, read: (String) throws -> Receipt
     ) throws {
         guard let owner = session.binding, let previous = session.observed else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
@@ -184,7 +186,7 @@ final class HadesColdConnect {
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
         do {
             try session.observe(previous, for: owner, verifiedReady: false)
-            try receive(.status, owner: owner, valid: valid, dispatch: read)
+            try receive(.status, owner: owner, valid: valid, renew: renew, dispatch: read)
         } catch {
             // Neither an old Hero nor an old room authorizes a subsequent action.
             if session.binding == owner { detach() }
@@ -259,7 +261,7 @@ final class HadesColdConnect {
     @discardableResult
     private func receive(_ read: Exchange, owner: Session.Binding, valid: () -> Bool,
                          requestID: String? = nil, validate: (Observation) -> Bool = { _ in true },
-                         dispatch: (String) throws -> Receipt) throws -> Observation {
+                         renew: (() throws -> Void)? = nil, dispatch: (String) throws -> Receipt) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
         let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
@@ -277,6 +279,13 @@ final class HadesColdConnect {
         do { receipt = try dispatch(id) }
         catch let refusal as NotStarted {
             guard refusal.id == id, session.binding == owner, (try? journal.finish(pending)) == true else { throw unknown }
+            // Only a native, acknowledged generation change proves the old
+            // status never ran. Retire its journal entry before changing slots.
+            // The new status gets a fresh ID and cannot renew a second time.
+            if case .status = read, refusal.generationChanged, let renew, valid() {
+                try renew()
+                return try receive(.status, owner: owner, valid: valid, dispatch: dispatch)
+            }
             throw refusal.failure
         }
         catch let refusal as Refusal {

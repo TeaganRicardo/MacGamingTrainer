@@ -21,6 +21,8 @@ typedef struct {
 static lua_State *state;
 static unsigned delivered, clock_reads;
 static uint64_t observed_hi, observed_lo;
+static int loadWorld(void);
+static int changed;
 static int mgtMailboxIsReady(void) { return state != NULL && access("clock-wait", F_OK) != 0; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == -1000 || status == -1001; }
 
@@ -36,6 +38,7 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     }
     MailboxLease candidate = { slot, state, hi, lo };
     installing = 1;
+    changed = 0;
     return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, 0, pid);
 }
 
@@ -83,8 +86,8 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
 #include "MailboxRendezvous.h"
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    if (access("generation", F_OK) == 0 || access("stack", F_OK) == 0) {
-        int status = access("generation", F_OK) == 0 ? -1000 : -1001;
+    if (changed || access("generation", F_OK) == 0 || access("stack", F_OK) == 0) {
+        int status = changed || access("generation", F_OK) == 0 ? -1000 : -1001;
         printf("declined %d\n", status);
         finishRequest(lease, request, MGT_MAILBOX_ERROR, status, "not evaluated", 13, started);
         if (status == -1000) mgt_mailbox_close(lease->slot, lease->hi, lease->lo);
@@ -111,6 +114,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 
 static void frame(void) {
+    if (unlink("reload") == 0) {
+        lua_close(state);
+        if (loadWorld() != 0) abort();
+        changed = 1;
+        printf("reloaded\n");
+    }
     if (access("done", F_OK) == 0) {
         printf("clock %u\n", clock_reads);
         printf("done %u\n", delivered);
@@ -120,13 +129,7 @@ static void frame(void) {
     if (active_lease.slot) mgtCommandMailboxPump();
 }
 
-/* The shipping entry point and signature, called by the candidate. */
-EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, char *output, size_t capacity) {
-    void (**hook)(void) = dlsym(RTLD_MAIN_ONLY, "mailbox_frame");
-    if (base != (uintptr_t)_dyld_get_image_header(0) || !hook || !pthread_main_np()
-        || access("refuse", F_OK) == 0) return INSTALL_FAILURE;
-    if (access("crash", F_OK) == 0) *(volatile int *)8 = 0;
-    while (access("hang", F_OK) == 0) usleep(1000);
+static int loadWorld(void) {
     state = luaL_newstate();
     luaL_openlibs(state);
     /* No file, module-loading or process APIs in the disposable game state. */
@@ -135,6 +138,17 @@ EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, c
         fprintf(stderr, "%s\n", lua_tostring(state, -1));
         return INSTALL_FAILURE;
     }
+    return 0;
+}
+
+/* The shipping entry point and signature, called by the candidate. */
+EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, char *output, size_t capacity) {
+    void (**hook)(void) = dlsym(RTLD_MAIN_ONLY, "mailbox_frame");
+    if (base != (uintptr_t)_dyld_get_image_header(0) || !hook || !pthread_main_np()
+        || access("refuse", F_OK) == 0) return INSTALL_FAILURE;
+    if (access("crash", F_OK) == 0) *(volatile int *)8 = 0;
+    while (access("hang", F_OK) == 0) usleep(1000);
+    if (loadWorld() != 0) return INSTALL_FAILURE;
     int status = mgtRdvStart(socket_path, output, capacity);
     if (status == 0) *hook = frame;
     return status;

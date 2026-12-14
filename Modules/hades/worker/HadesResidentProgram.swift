@@ -105,8 +105,26 @@ struct HadesResidentProgram {
         """
     }
 
-    func status(_ id: String) -> String {
+    private func install(_ id: String) -> String {
         """
+        \(bootstrap)
+        if not runtime.bootstrapId then
+          runtime.bootstrapId="\(id)"
+          runtime.generationId=runtime.bootstrapId
+        end
+        """
+    }
+
+    func status(_ id: String, resuming: Bool) -> String {
+        // Only the first status on a newly verified slot may initialize an
+        // empty Lua world. Never replace an existing table, even a stale one.
+        let initialize = resuming ? """
+        if rawget(_G,"MacGamingTrainerHades")==nil then
+          \(install(id))
+        end
+        """ : ""
+        return """
+        \(initialize)
         \(verified(id))
         local result=runtime.status()
         \(receipt(id, method: "status"))
@@ -115,11 +133,7 @@ struct HadesResidentProgram {
 
     func configure(_ id: String, features: HadesPreferences.Fields) throws -> String {
         """
-        \(bootstrap)
-        if not runtime.bootstrapId then
-          runtime.bootstrapId="\(id)"
-          runtime.generationId=runtime.bootstrapId
-        end
+        \(install(id))
         local result=runtime.configure(\(try Self.literal(features)))
         \(receipt(id, method: "configure"))
         """
