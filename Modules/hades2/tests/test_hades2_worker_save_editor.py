@@ -417,6 +417,18 @@ try original.replacingOccurrences(of: "RewardResourceAmount = 3", with: "UnlockG
     .write(to: source, atomically: true, encoding: .utf8)
 request("context-conditions", "save_editor_detail", quests, questContext, failure: true)
 let parent = #"InheritFrom = { "BaseGrant" }"#
+for (i, quote) in ["\"", "'"].enumerated() {
+    let variants = [
+        original.replacingOccurrences(of: parent, with: "[\(quote)UnlockGameStateRequirements\(quote)] = {}"),
+        original.replacingOccurrences(of: "RewardResourceAmount = 3", with: "[\(quote)CompleteGameStateRequirements\(quote)] = {}"),
+        original.replacingOccurrences(of: parent, with: "[\(quote)InheritFrom\(quote)] = { \"Missing\" }"),
+    ]
+    for (j, variant) in variants.enumerated() {
+        try variant.write(to: source, atomically: true, encoding: .utf8)
+        let error = request("context-bracket-\(i)-\(j)", "save_editor_detail", quests, questContext, failure: true)
+        precondition(error["presentation"] as? String == "hades2.saveEditor.error.invalidQuery")
+    }
+}
 let metadata = #"["Data"] = { X=1, ["RewardResourceAmount"] = 77 }"#
 let nested = #"Data = { ["Name"] = { X=1 }, ["RewardResourceAmount"] = 77 }"#
 let decorated = original.replacingOccurrences(of: parent,
@@ -888,6 +900,12 @@ def reward_sources(root, game):
             '{ Id = "Second" DisplayName = "GhostName" Extra = { Id /* metadata */ = "Hidden" } }\n'
             '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
             '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" Extra = { Meta = true } }')
+    # Python orders original path components, not canonicalized Swift strings.
+    for name in ("e\u0301", "z"):
+        (scripts / (name + ".lua")).write_text("-- metadata")
+        folder = content / "Game/Text/en" / name
+        folder.mkdir()
+        (folder / "Notes.sjson").write_text("{}")
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)
     investigation.reward_owner_hashes = hashes
     return investigation

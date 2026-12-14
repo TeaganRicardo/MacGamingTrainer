@@ -17,11 +17,18 @@ private struct QuestEvidence {
                 if words[i] == "{" { depth += 1 }
                 if words[i] == "}" { depth -= 1 }
                 guard depth == 1, i + 1 < words.count, words[i + 1] == "=" else { continue }
-                switch words[i] {
+                // A bracketed key is still an authored field. This reader only
+                // follows bare InheritFrom identifiers with literal lists.
+                let bracketed = words[i] == "]" && i >= 2 && words[i - 2] == "["
+                    && ["'", "\""].contains(words[i - 1].prefix(1))
+                let key = bracketed ? String(words[i - 1].dropFirst().dropLast()) : words[i]
+                switch key {
                 case "UnlockGameStateRequirements", "CompleteGameStateRequirements", "SetupEvents":
                     throw Hades2SaveAdvanced.invalid
                 case "InheritFrom":
-                    guard i + 2 < words.count, words[i + 2] == "{" else { throw Hades2SaveAdvanced.invalid }
+                    guard !bracketed, i + 2 < words.count, words[i + 2] == "{" else {
+                        throw Hades2SaveAdvanced.invalid
+                    }
                     result = try words.dropFirst(i + 3).prefix { $0 != "}" }.compactMap { item in
                         if item == "," || item == ";" { return nil }
                         guard item.wholeMatch(of: #/"[A-Za-z_][A-Za-z0-9_]*"/#) != nil else {
@@ -46,13 +53,20 @@ private struct QuestEvidence {
     // Use the same compact ASCII JSON tokens as Python's source manifest.
     private func quote(_ text: String) -> String { Hades2SaveAdvanced.Key.text(text).identity }
 
+    // Match pathlib's component order without Swift's canonical equivalence.
+    private static func sourceOrder(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.split(separator: 47).lexicographicallyPrecedes(rhs.utf8.split(separator: 47)) {
+            $0.lexicographicallyPrecedes($1)
+        }
+    }
+
     init(installation: Hades2Installation, expected: String) {
         self.expected = expected
         guard case let .selected(game, _) = installation, let (scripts, text) = Hades2SaveSources.roots(game) else { return }
         roots = [scripts, text].map(\.savePhysicalPath)
         let fs = FileManager.default
         let names = (try? fs.contentsOfDirectory(atPath: scripts.path)) ?? []
-        for name in names.sorted() where name.hasSuffix(".lua") && !name.hasPrefix("._") {
+        for name in names.sorted(by: Self.sourceOrder) where name.hasSuffix(".lua") && !name.hasPrefix("._") {
             capture("Scripts", name, scripts)
         }
         for language in ["en", "zh-CN"] {
@@ -60,7 +74,7 @@ private struct QuestEvidence {
             guard let files = fs.enumerator(atPath: folder.path) else { continue }
             let paths = files.compactMap { $0 as? String }.filter {
                 $0.hasSuffix(".sjson") && !($0 as NSString).lastPathComponent.hasPrefix("._")
-            }.sorted { $0.split(separator: "/").lexicographicallyPrecedes($1.split(separator: "/")) }
+            }.sorted(by: Self.sourceOrder)
             for path in paths { capture(language, path, folder) }
         }
         if reset != expected { quests.removeAll() }
