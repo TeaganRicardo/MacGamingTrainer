@@ -176,3 +176,6 @@ def check_connect(root, run, directory):
     assert same_owner["result"]["status"] == "restart_required" and not same_owner["result"]["connected"]
     assert replacement["result"]["status"] == "disconnected" and not replacement["result"]["connected"]
     print("Hades II deferred Connect: waiting, first ACK, ownership, release and clean reconnect checked")
+
+    from hades2_worker_status_recovery import check_status_recovery
+    check_status_recovery(root, run, journal)

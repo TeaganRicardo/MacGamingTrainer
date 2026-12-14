@@ -236,6 +236,7 @@ final class Hades2Worker: WorkerAdapter {
 final class Hades2SnapshotReader {
     private typealias Object = [String: Any]
     private let source: any Hades2ResidentSource
+    private let journal: RuntimeRecoveryJournal?
     private let releaseOwner: (() -> Void)?
     private let text: Hades2InstalledText
     private let localization: Hades2CatalogLocalization
@@ -256,8 +257,10 @@ final class Hades2SnapshotReader {
         try source.close(allowSpeedReset: connectionError == nil && !source.tainted)
     }
 
-    init(source: any Hades2ResidentSource, text: Hades2InstalledText, releaseOwner: (() -> Void)? = nil) {
+    init(source: any Hades2ResidentSource, text: Hades2InstalledText, journal: RuntimeRecoveryJournal? = nil,
+         releaseOwner: (() -> Void)? = nil) {
         self.source = source
+        self.journal = journal
         self.releaseOwner = releaseOwner
         self.text = text
         text.revalidate()
@@ -279,7 +282,6 @@ final class Hades2SnapshotReader {
     struct InitialStatus {
         let deadline: ContinuousClock.Instant
         let requireLease: () throws -> Void
-        let confirm: () throws -> Void
     }
 
     private func snapshot(_ first: Data, catalogGeneration: String?, initial: InitialStatus? = nil) throws -> Object {
@@ -338,8 +340,33 @@ final class Hades2SnapshotReader {
     func status(initial: InitialStatus? = nil) throws -> WorkerReply {
         if let connectionError { throw connectionError }
         try source.requireUsable()
-        let raw = try source.status(acknowledgedRevision: observation.revision)
-        return try accept(decodeSnapshot(raw, initial: initial), initial: initial)
+        // Every explicit status can synchronize resident state, not just the
+        // first one. Passive observation and catalogs never enter this path.
+        let pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
+        var crossed = false
+        do {
+            try initial?.requireLease()
+            let raw = try source.status(acknowledgedRevision: observation.revision)
+            crossed = true
+            let reply = try accept(decodeSnapshot(raw, initial: initial), initial: initial, statusReceipt: pending)
+            try initial?.requireLease()
+            try finishStatus(pending)
+            return reply
+        } catch let failure as WorkerFailure where !crossed && !source.tainted &&
+            ["waiting", "disconnected", "resident_generation_missing"].contains(failure.code) {
+            // Only a proved refusal before a reply can withdraw the reservation.
+            try finishStatus(pending)
+            throw failure
+        }
+    }
+
+    private func finishStatus(_ request: RecoveryRequest?, outcome: RecoveryOutcome? = nil, receipt: Object? = nil) throws {
+        guard let request, let journal else { return }
+        guard try journal.finish(request, outcome: outcome, receipt: receipt) else {
+            let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
+            connectionError = lost
+            throw lost
+        }
     }
 
     /// A confirmed action belongs only to this error reply. Passive observation
@@ -405,7 +432,7 @@ final class Hades2SnapshotReader {
     }
 
     private func accept(_ wire: Object, change: Hades2ResourceChange? = nil,
-                        initial: InitialStatus? = nil) throws -> WorkerReply {
+                        initial: InitialStatus? = nil, statusReceipt: RecoveryRequest? = nil) throws -> WorkerReply {
         var state: Object
         let receipt: Object?
         do {
@@ -436,15 +463,21 @@ final class Hades2SnapshotReader {
         let action = state["lastAction"] as? Object
         let unknown = wire["runtimeOutcomeUnknown"] as? NSNumber
         if unknown === kCFBooleanTrue || action?["outcome"] as? String == "outcome_unknown" {
-            throw unresolved()
+            let failure = unresolved()
+            if let action { try finishStatus(statusReceipt, outcome: .unknown, receipt: action) }
+            throw failure
         }
-        if let initial {
+        if initial != nil {
             let capabilities = state["capabilities"] as? Object
             guard observation.generation != nil, observation.revision != nil,
                   let status = state["status"] as? String, ["ready", "waiting"].contains(status),
                   (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else { throw unresolved() }
-            try initial.confirm()
-            try initial.requireLease()
+        }
+        if let statusReceipt {
+            try initial?.requireLease()
+            let receipt = state.filter { ["requestId", "actionOutcome", "applied", "lastAction"].contains($0.key) }
+            try finishStatus(statusReceipt, outcome: .confirmed, receipt: receipt)
+            try initial?.requireLease()
         }
         do {
             // ACK failure takes precedence over the observation diagnostic.
