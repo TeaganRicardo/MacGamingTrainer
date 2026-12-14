@@ -19,6 +19,8 @@ private final class OwnedMailbox: HadesDirectMailbox {
     let owner: ProcessLifetime
     let socketPath = "owned"
     let home = HadesWorkerRuntime.home
+    private var clockScenario: Bool { home.lastPathComponent == "clock-readback" }
+    private var invincible = false
 
     init(_ owner: ProcessLifetime) { self.owner = owner }
 
@@ -58,6 +60,14 @@ private final class OwnedMailbox: HadesDirectMailbox {
                                      "status": seq == 1 ? "waiting" : "ready"]
         if seq > 1 {
             result["features"] = ["moneyNoDecrease": true, "gameSpeed": 9] as [String: Any]
+        }
+        if clockScenario {
+            var features = HadesPreferences.residentFeatures(HadesPreferences.defaults)
+            features["invincibility"] = invincible
+            result = ["scene": "house", "heroReady": true, "heroId": "hero", "status": "ready",
+                      "features": features, "boonRarityTarget": "Heroic", "boonForceLegendary": false,
+                      "boonForceDuo": false, "healthLocked": false, "moneyLocked": false,
+                      "rerollsLocked": false, "resourceLocks": [String: Int]()]
         }
         let recovering = home.lastPathComponent.hasPrefix("lock-recovery-")
         if recovering {
@@ -99,17 +109,28 @@ private final class OwnedMailbox: HadesDirectMailbox {
                 let unknown: [String: Any] = ["pid": self.owner.pid, "identity": self.owner.identity as Any, "method": "set_value"]
                 try JSONSerialization.data(withJSONObject: unknown).write(to: path.appendingPathExtension("next"))
             }
-            if seq == 6 { throw POSIXError(.ETIMEDOUT) }
+            if seq == 6 && !self.clockScenario { throw POSIXError(.ETIMEDOUT) }
             try HadesWorkerRuntime.record("ack")
         }
     }
 
     func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double? {
-        nil  // This peer does not report a native clock.
+        guard clockScenario else { return nil }
+        try HadesWorkerRuntime.record("sample")
+        switch HadesWorkerRuntime.trace.filter({ $0 == "sample" }).count {
+        case 3, 4: throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
+        case 6, 8: return nil
+        default: return 2.5
+        }
     }
 
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        if clockScenario, method == "set_feature", values["feature"] as? String == "invincibility",
+           let value = values["value"] as? Bool {
+            invincible = value
+            return try receive(id, method, deadline)
+        }
         if home.lastPathComponent.hasPrefix("lock-recovery-"), method == "lock_resource" {
             return try receive(id, method, deadline)
         }
@@ -117,6 +138,13 @@ private final class OwnedMailbox: HadesDirectMailbox {
     }
 
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
+        if clockScenario {
+            if value == 1 {
+                try HadesWorkerRuntime.record("reset")
+                return 1
+            }
+            throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
+        }
         throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
     }
 

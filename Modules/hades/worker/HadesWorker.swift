@@ -116,7 +116,7 @@ final class HadesWorker: WorkerAdapter {
         } else if action.supportsOfflineIntent {
             desired = try HadesPreferences.edit(preferences, action: action, params: params)
         }
-        let clock: HadesWorkerSession.ClockSample
+        let clock: HadesWorkerSession.ClockSample?
         do {
             clock = try lease.change(action, params: params, requestID: id, catalog: catalog,
                                      store: preferenceStore, desired: desired, deadline: deadline)
