@@ -213,6 +213,32 @@ extension HadesTraitEdit {
         })
     }
 
+    /// The first explicit rarity is for display. Bind every stacked member to
+    /// its observed rank, including level-only copies with no explicit rank.
+    private static func ranks(_ row: Row, _ members: Set<UInt64>, commonOnly: Bool) -> [String: String]? {
+        guard let display = row["rarity"] as? String, !display.isEmpty else { return nil }
+        if members.count == 1, let id = members.first {
+            guard row["memberRarities"] == nil, row["rarityOwner"] == nil else { return nil }
+            return [String(id): display]
+        }
+        guard let ranks = row["memberRarities"] as? [String: String],
+              Set(ranks.keys) == Set(members.map(String.init)) else { return nil }
+        let explicit = Set(ranks.values).subtracting([""])
+        // Traits with no native rarity levels always display as Common.
+        if explicit.isEmpty, commonOnly, display == "Common", row["rarityOwner"] == nil {
+            return ranks.mapValues { _ in display }
+        }
+        guard let owner = row["rarityOwner"] as? String, ranks[owner] == display else { return nil }
+        if explicit.count > 1 {
+            guard row["limitation"] as? String == "duplicateName" else { return nil }
+            for key in ["canEdit", "canRemove", "canExpire", "canRefresh", "canSetUses"] {
+                guard let flag = row[key] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(),
+                      !flag.boolValue else { return nil }
+            }
+        }
+        return ranks
+    }
+
     /// A grant has no selected group. Compare the affected groups to the
     /// previous observation instead of accepting any row with the right name.
     init(grant action: SelectedWorkerCommand, params: Row, previous: HadesColdConnect.Observation,
@@ -269,23 +295,31 @@ extension HadesTraitEdit {
         }
         guard count == 1 || entry["supportsLevel"] as? Bool == true else { throw invalid }
         values = ["trait": name, "rarity": rarity, "level": Int(count)]
+        let commonOnly = entry["rarities"] as? [String] == ["Common"]
         let prior = before.filter { $0.value["name"] as? String == name }
         noOpOwner = nil
         matches = { after in
             let current = after.filter { $0.value["name"] as? String == name }
             let fresh = current.filter { before[$0.key] == nil }
-            guard fresh.count == 1, let (id, item) = fresh.first, item["rarity"] as? String == rarity,
+            guard fresh.count == 1, let (id, item) = fresh.first,
                   item["curse"] == nil, item["blessing"] == nil,
                   let members = Self.membership(after)?[id],
+                  let ranks = Self.ranks(item, members, commonOnly: commonOnly),
                   current.allSatisfy({ before[$0.key] == nil || same($0.value, prior[$0.key]) }) else { return false }
             let retired = prior.filter { current[$0.key] == nil }
             let retained = members.intersection(live)
             // A new group cannot reuse any live member. A grown stack can
             // inherit exactly one retired group, never a surviving sibling.
-            guard members.count - retained.count == Int(count) else { return false }
+            let added = members.subtracting(retained)
+            guard added.count == Int(count) else { return false }
+            // addTraits processes a single ranked member, then level-only copies.
+            let observed = added.compactMap { ranks[String($0)] }.filter { !$0.isEmpty }
+            guard observed == [rarity] else { return false }
             guard let (oldID, old) = retired.first else { return retained.isEmpty }
-            return retired.count == 1 && after[oldID] == nil && old["rarity"] as? String == rarity &&
-                priorGroups[oldID] == retained
+            guard retired.count == 1, after[oldID] == nil, priorGroups[oldID] == retained,
+                  old["curse"] == nil, old["blessing"] == nil,
+                  let priorRanks = Self.ranks(old, retained, commonOnly: commonOnly) else { return false }
+            return priorRanks.allSatisfy { ranks[$0.key] == $0.value }
         }
     }
 }
