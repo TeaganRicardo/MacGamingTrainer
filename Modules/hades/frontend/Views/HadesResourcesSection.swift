@@ -92,7 +92,7 @@ struct HadesResourcesSection: View {
                 selection: $selectedResource,
                 amount: draft(.resource(selectedResource)),
                 sections: resourceGroups(filteredResources),
-                enabled: model.resourceEditorUnavailableReason == nil,
+                enabled: model.resourceEditorPresentationReason == nil,
                 preserveDisabledDraft: model.preservesResourceDraft,
                 lock: TrainerResourceLock(locked: selectedLocked) {
                     guard !selectedResource.isEmpty else { return }
@@ -111,9 +111,9 @@ struct HadesResourcesSection: View {
                 onCommit: model.workbenchCompletion(.resource(selectedResource), localization: localization)
             )
             .environment(\.trainerUnavailableFieldHelp,
-                model.resourceEditorUnavailableReason.map { localization.string($0) })
+                model.resourceEditorPresentationReason.map { localization.string($0) })
             .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
-            .modifier(HadesActionDimming(model: model, enabled: model.resourceEditorUnavailableReason == nil))
+            .environment(\.trainerActionPause, model.settingPause)
             .trainerPanel()
             .onAppear { repairSelectedResource() }
             .onChange(of: resourceSearch) { _, _ in repairSelectedResource() }

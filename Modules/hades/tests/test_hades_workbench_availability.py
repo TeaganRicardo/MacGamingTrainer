@@ -35,23 +35,26 @@ for raw in sys.stdin:
         release = log.with_suffix(".release_" + command)
         deadline = time.monotonic() + 5
         while not release.exists() and time.monotonic() < deadline:
-            time.sleep(.01)
+            time.sleep(.001 if log.parent.name.startswith("timing-") else .01)
         assert release.exists(), "fixture never released " + command
         release.unlink()
+        if log.parent.name.startswith("timing-"):
+            time.sleep(.020)  # Identical simulated ACK delay for every variant.
     result = {
         "type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
     }
     snapshot = log.with_suffix(".snapshot")
-    if (command == "status" or (command == "set_feature" and held)) and snapshot.exists():
+    held_edit = held and command in ("set_feature", "set_boon_rarity")
+    if (command == "status" or held_edit) and snapshot.exists():
         result["result"] = json.loads(snapshot.read_text(encoding="utf-8"))
-    if command == "set_boon_rarity":
+    elif command == "set_boon_rarity" and not held:
         params = req["params"]
         result["result"] = {
             "connected": False, "heroReady": False,
             "boonRarityTarget": params["target"], "boonForceLegendary": params["forceLegendary"],
         }
-    if command == "set_feature" and held and not snapshot.exists():
+    elif held_edit:
         result.pop("result")
         result.update(ok=False, error={"code": "fixture_refused_toggle", "presentation": "hades.error.invalidValue"})
     print(json.dumps(result), flush=True)
@@ -60,6 +63,7 @@ for raw in sys.stdin:
 HARNESS = r'''
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
 
@@ -74,6 +78,18 @@ func wait(_ reason: String, _ test: () -> Bool) {
     let end = Date().addingTimeInterval(4)
     while Date() < end && !test() { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
     check(test(), reason)
+}
+
+// A counter isolates the native action guard from the model's own refusal.
+// A real Return equivalent must activate the same control on both sides.
+private struct KeyboardActionProbe: View {
+    let model: HadesTrainerModel
+    let perform: () -> Void
+    var body: some View {
+        TrainerSecondaryActionButton(title: "Test Return", enabled: model.shortcutUnavailableReason(.openSellTraits, for: .presentation) == nil, action: perform)
+            .environment(\.trainerActionPause, model.settingPause)
+            .keyboardShortcut(.defaultAction)
+    }
 }
 
 @MainActor
@@ -172,6 +188,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             do { try FileManager.default.copyItem(at: worker, to: observationWorker) }
             catch { fatalError("Cannot stage observation worker: \(error)") }
             let observationLog = observationWorker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+            var shortcutResponses: [TrainerHotkeyFeedback] = []
             let observationSession = TrainerBackendSession(
                 client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1), maxQueueDepth: 1))
             let observationLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
@@ -183,9 +200,11 @@ func wait(_ reason: String, _ test: () -> Bool) {
                     .init(isRunning: false, launchGeneration: 0)
                 }), localization: observationLocalization,
                 makeModel: { HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
-                    runLogDirectoryURL: observationWorker.deletingLastPathComponent()) })
+                    runLogDirectoryURL: observationWorker.deletingLastPathComponent(),
+                    hotkeyFeedback: { shortcutResponses.append($0) }) })
             defer { observationSession.stop() }
             let observed = context.model
+            HadesSidebarProbe.sellTitle = observationLocalization.string("hades.open")
             let page = AnyTrainerGameContext(context)
             var hostPublishes = 0
             let subscription = context.objectWillChange.sink { _ in hostPublishes += 1 }
@@ -250,6 +269,88 @@ func wait(_ reason: String, _ test: () -> Bool) {
             }
 
             let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
+            if caseName.hasPrefix("timing-") {
+                // Each process tests one setting, keeping its window, model and
+                // worker mounted. Compare matched triples, not separate launches.
+                let key = String(caseName.dropFirst("timing-".count))
+                guard let feature = HadesFeature(rawValue: key) else { fatalError("unknown timing setting") }
+                let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
+                let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+                func render(_ label: String, until ready: () -> Bool) {
+                    let deadline = ProcessInfo.processInfo.systemUptime + 4
+                    repeat {
+                        host.layoutSubtreeIfNeeded()
+                        host.displayIfNeeded()
+                        if ready() { return }
+                        RunLoop.current.run(until: Date().addingTimeInterval(0.001))
+                    } while ProcessInfo.processInfo.systemUptime < deadline
+                    fatalError("timing probe failed to render \(label)")
+                }
+                func value(_ on: Bool) -> Any {
+                    if feature == .invincibility { return on }
+                    return on ? 1.5 : 1.0
+                }
+                func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+                func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
+
+                // Each mode runs first, middle and last once per direction.
+                // Unscored warmup, then all six permutations. No latency gate.
+                let orders = [
+                    ["plain", "mirror", "leaf"], ["leaf", "mirror", "plain"],
+                    ["mirror", "leaf", "plain"], ["plain", "leaf", "mirror"],
+                    ["leaf", "plain", "mirror"], ["mirror", "plain", "leaf"],
+                ]
+                for round in 0...orders.count {
+                    let on = !round.isMultiple(of: 2)
+                    let order = round == 0 ? orders[0] : orders[round - 1]
+                    for mode in order {
+                        // Clear any previous ACK, reset to identical conditions,
+                        // and settle the test-only variant switch before timing.
+                        HadesSidebarProbe.style.mode = mode
+                        var values: [String: Any] = ["invincibility": false, "damageMultiplier": 1.0, "gameSpeed": 1.0]
+                        values[key] = value(!on)
+                        healthPayload(81, features: values, active: ["invincibility": feature == .invincibility && !on])
+                        condition("native timing style applied") {
+                            HadesSidebarProbe.renderedStyle == mode && HadesSidebarProbe.sellAdmitted == true
+                        }
+                        settle()
+                        values[key] = value(on)
+                        let response: [String: Any] = [
+                            "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
+                            "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": 81,
+                            "resources": ["Gems": 12], "canOpenSellTraits": true, "features": values,
+                            "activeFeatures": ["invincibility": feature == .invincibility && on],
+                        ]
+                        try! JSONSerialization.data(withJSONObject: response).write(to: snapshot)
+                        try! Data().write(to: hold)
+                        HadesSectionProbe.counts = [:]
+                        HadesSidebarProbe.sellAdmitted = nil
+                        var acknowledged: Double?
+                        let startCPU = cpu(), start = now()
+                        observed.setFeature(feature, value: values[key]!) { ok in
+                            check(ok, "synthetic edit rejected")
+                            acknowledged = now()
+                        }
+                        render(key + " pending") {
+                            HadesSidebarProbe.sellAdmitted == false && observed.busy
+                                && !FileManager.default.fileExists(atPath: hold.path)
+                        }
+                        let blocked = now()
+                        try! Data().write(to: release)
+                        render(key + " ACK") {
+                            acknowledged != nil && !observed.busy && HadesSidebarProbe.sellAdmitted == true
+                        }
+                        let finish = now(), thread = cpu() - startCPU, ack = acknowledged!
+                        if round > 0 {
+                            print("hades_edit_views \(key) \(round) \(mode) \(HadesSectionProbe.counts)")
+                            print("hades_edit_pair \(key) \(round) \(mode) pending=\(blocked - start) " +
+                                  "reply=\(ack - blocked) restore=\(finish - ack) " +
+                                  "wall=\(finish - start) cpu=\(thread)")
+                        }
+                    }
+                }
+                return
+            }
             let detached: [String: Any] = [
                 "connected": false, "heroReady": false, "resourcesReady": false, "status": "disconnected",
                 "features": ["damageMultiplier": 1.5, "invincibility": false, "boonRarityEnabled": false,
@@ -288,7 +389,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             condition("the rendered Sell Boons action disabled during the request") {
                 HadesSectionProbe.sellStates.last == false
             }
-            check(!observed.defersActionDimming, "ordinary refresh incorrectly deferred its disabled state")
+            check(!observed.settingPause.active, "ordinary refresh was mistaken for a setting")
             finishRefresh()
             condition("the rendered Sell Boons action restored after reply") { HadesSectionProbe.sellStates.last == true }
             let connectedRefresh = HadesSectionProbe.counts
@@ -356,6 +457,81 @@ func wait(_ reason: String, _ test: () -> Bool) {
                 "resources": ["Gems": 12], "canOpenSellTraits": true,
                 "features": ["invincibility": true], "activeFeatures": ["invincibility": true],
             ]
+            // Read the actual bordered button from the hosted page, not a
+            // proxy view or a body evaluation. Calibrate against a genuine
+            // eligibility loss on the same machine, scale and appearance.
+            let sellRect = host.convert(window.convertFromScreen(sellButton()!.frame), from: nil).integral
+            func sellPixels() -> [UInt8] {
+                host.layoutSubtreeIfNeeded()
+                guard !sellRect.isEmpty, host.bounds.contains(sellRect),
+                      let rep = host.bitmapImageRepForCachingDisplay(in: sellRect) else {
+                    fatalError("Sell button outside the rendered workbench: \(sellRect)")
+                }
+                host.cacheDisplay(in: sellRect, to: rep)
+                guard !rep.isPlanar, let bytes = rep.bitmapData else { fatalError("No Sell pixels") }
+                let size = rep.pixelsWide * rep.bitsPerPixel / 8
+                var pixels = [UInt8]()
+                for y in 0..<rep.pixelsHigh {
+                    pixels.append(contentsOf: UnsafeBufferPointer(start: bytes + y * rep.bytesPerRow, count: size))
+                }
+                return pixels
+            }
+            let ready = sellPixels()
+            func delta() -> Int {
+                let sample = sellPixels()
+                check(sample.count == ready.count, "Sell render dimensions changed")
+                return zip(sample, ready).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            }
+            var unavailable = ack
+            unavailable["features"] = ["invincibility": false]
+            unavailable["activeFeatures"] = [String: Bool]()
+            unavailable["canOpenSellTraits"] = false
+            observed.applyBackendPayload(unavailable)
+            condition("Sell disabled when a room loses eligibility") { sellButton()?.enabled == false }
+            settle()
+            let disabledDelta = delta()
+            check(disabledDelta > 0, "Sell capture did not distinguish a genuinely disabled button")
+            func checkPaint(_ label: String) {
+                let difference = delta()
+                print("sell_render \(label) delta=\(difference) disabled=\(disabledDelta)")
+                check(difference * 3 < disabledDelta, "Sell visibly changed during \(label)")
+            }
+            healthPayload(81, features: ["invincibility": false])
+            condition("Sell enabled after eligibility restored") { sellButton()?.enabled == true }
+            settle()
+            checkPaint("baseline")
+            var keyPresses = 0
+            let keyWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 250, height: 80),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+            keyWindow.isReleasedWhenClosed = false
+            let keyHost = NSHostingView(rootView: KeyboardActionProbe(model: observed) { keyPresses += 1 }
+                .environmentObject(observationLocalization).trainerTheme(.standard))
+            keyWindow.contentView = keyHost
+            keyWindow.makeKeyAndOrderFront(nil)
+            defer { keyWindow.close() }
+            func keyButton() -> NativeAccessibilityControl? {
+                keyHost.layoutSubtreeIfNeeded()
+                return namedNativeControl(keyHost, role: "AXButton", name: "Test Return")
+            }
+            func sendReturn() {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: keyWindow.windowNumber,
+                    context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+                if !keyWindow.performKeyEquivalent(with: event) { keyWindow.sendEvent(event) }
+            }
+            condition("native keyboard control ready") { keyButton()?.enabled == true }
+            sendReturn()
+            condition("Return reached the enabled action") { keyPresses == 1 }
+
+            func checkHeld(_ label: String, since start: TimeInterval) {
+                for duration in [0.09, 0.38] {
+                    let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
+                    if remaining > 0 { RunLoop.current.run(until: Date().addingTimeInterval(remaining)) }
+                    checkPaint("\(label) \(duration)s")
+                    check(observed.busy && !observed.canAcceptRuntimeAction && sellButton()?.enabled == false,
+                          "Sell must block immediately and throughout \(label)")
+                }
+            }
             try! JSONSerialization.data(withJSONObject: ack).write(to: snapshot)
             try! Data().write(to: hold)
             HadesSectionProbe.counts = [:]
@@ -370,22 +546,40 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   && sidebarButton(refreshKey)?.enabled == true, "connected sidebar not mounted")
             let sentBefore = try! String(contentsOf: observationLog, encoding: .utf8).split(separator: "\n").count
             var accepted: Bool?
+            let started = ProcessInfo.processInfo.systemUptime
             observed.setFeature(.invincibility, value: true) { accepted = $0 }
+            check(observed.settingPause.active && !observed.canAcceptRuntimeAction
+                  && observed.shortcutUnavailableReason(.openSellTraits, for: .presentation) == nil
+                  && !observed.openSellTraits(), "submission did not synchronously reserve the worker")
             condition("connected toggle held") {
                 observed.busy && !FileManager.default.fileExists(atPath: hold.path)
             }
+            checkHeld("invincibility", since: started)
             settle()
             check(observed.connected && observed.isEnabled(.invincibility) && !observed.isActive(.invincibility)
                   && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
                   && observed.resourceEditorUnavailableReason != nil && observed.preservesResourceDraft,
                   "pending toggle admitted a competing action, lost intent or discarded the paused draft")
-            check(observed.defersActionDimming && sellButton()?.enabled == false,
-                  "toggle must delay only visual dimming, not accessibility or admission")
+            check(observed.settingPause.active && sellButton()?.enabled == false,
+                  "toggle must preserve appearance, not accessibility or admission")
             check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
                   && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
+            check(keyButton()?.enabled == false, "keyboard control exposed an enabled AX action")
+            sendReturn()
+            _ = keyButton()?.press()
             _ = sidebarButton(disconnect)?.press()
             _ = sidebarButton(refreshKey)?.press()
             _ = sellButton()?.press()
+            let click = NSPoint(x: sellRect.midX, y: sellRect.midY)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: host.convert(click, to: nil),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            observed.performShortcut(HadesShortcutAction.openSellTraits.rawValue)
+            check(shortcutResponses == [.rejected], "the shortcut bypassed pending input admission")
+            check(keyPresses == 1, "Return or AX bypassed the native action barrier")
             let heldViews = HadesSectionProbe.counts
             try! Data().write(to: release)
             condition("connected toggle acknowledged") { accepted == true && !observed.busy }
@@ -396,8 +590,15 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   && !HadesSectionProbe.switchStates.isEmpty && HadesSectionProbe.switchStates.allSatisfy { $0 }
                   && HadesSectionProbe.counts["HadesTrainerView"] == nil,
                   "connected switch regressed or page re-evaluated during a confirmed toggle")
-            check(HadesSectionProbe.sellStates.contains(false) && sellButton()?.enabled == true
-                  && !observed.defersActionDimming, "Sell must recover after ACK")
+            check(sellButton()?.enabled == true && !observed.settingPause.active, "Sell must recover after ACK")
+            let untouched = ["HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel"]
+            check(untouched.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 }
+                  && HadesSectionProbe.sellStates.isEmpty,
+                  "an unrelated section observed an edit or its ACK: \(HadesSectionProbe.counts)")
+            checkPaint("invincibility ACK")
+            check(keyPresses == 1 && keyButton()?.enabled == true, "deferred activation or missing recovery")
+            sendReturn()
+            condition("Return reached the recovered action") { keyPresses == 2 }
             let sent = try! String(contentsOf: observationLog, encoding: .utf8)
             let toggleCommands = sent.split(separator: "\n").dropFirst(sentBefore).map {
                 (try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any])["command"] as! String
@@ -407,6 +608,83 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   && sidebarButton(disconnect)?.enabled == true && sidebarButton(refreshKey)?.enabled == true,
                   "a toggle rebuilt sidebar navigation or left connection controls disabled")
 
+            // Rarity has its own queue, while numeric values have no
+            // Boolean pending intent. Exercise both kinds of settlement.
+            var settings: [String: Any] = ["invincibility": true, "boonRarityEnabled": true,
+                                           "gameSpeed": 1.0, "damageMultiplier": 1.0]
+            var current = ack
+            current["features"] = settings
+            current["boonRarityTarget"] = "Heroic"
+            current["boonForceLegendary"] = false
+            current["boonForceDuo"] = false
+            observed.applyBackendPayload(current)
+            settle()
+            for edit in ["legendary", "duo", "speed", "damage", "reject"] {
+                let rarity = edit != "speed" && edit != "damage"
+                let command = rarity ? "set_boon_rarity" : "set_feature"
+                let holdEdit = observationLog.deletingPathExtension().appendingPathExtension("hold_" + command)
+                let releaseEdit = observationLog.deletingPathExtension().appendingPathExtension("release_" + command)
+                let reject = edit == "reject"
+                if !reject {
+                    if rarity {
+                        current["boonForceLegendary"] = edit == "legendary"
+                        current["boonForceDuo"] = edit == "duo"
+                    } else {
+                        settings[edit == "speed" ? "gameSpeed" : "damageMultiplier"] = 1.5
+                        current["features"] = settings
+                    }
+                    try! JSONSerialization.data(withJSONObject: current).write(to: snapshot)
+                }
+                try! Data().write(to: holdEdit)
+                var success: Bool?
+                HadesSectionProbe.counts = [:]
+                let start = ProcessInfo.processInfo.systemUptime
+                if rarity {
+                    observed.setBoonRarity(target: "Heroic", forceLegendary: edit != "duo",
+                                           forceDuo: edit == "duo") { success = $0 }
+                    check(observed.effectiveBoonForceLegendary == (edit != "duo")
+                          && observed.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
+                } else {
+                    observed.setFeature(edit == "speed" ? .gameSpeed : .damageMultiplier, value: 1.5) { success = $0 }
+                }
+                condition(edit + " held by worker") {
+                    observed.busy && !FileManager.default.fileExists(atPath: holdEdit.path)
+                }
+                checkHeld(edit, since: start)
+                let unrelated = untouched.filter { !rarity || $0 != "HadesBoonsSection" }
+                check(unrelated.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 },
+                      "an unrelated section observed \(edit): \(HadesSectionProbe.counts)")
+                if reject {
+                    var lost = current
+                    lost["canOpenSellTraits"] = false
+                    observed.applyBackendPayload(lost)
+                    settle()
+                    check(delta() * 2 > disabledDelta && sellButton()?.enabled == false,
+                          "temporary input barrier masked a real eligibility change")
+                    observed.applyBackendPayload(current)
+                    settle()
+                    checkPaint("eligibility recovered during pending edit")
+                    check(sellButton()?.enabled == false, "restoring eligibility bypassed the pending edit")
+                }
+                try! Data().write(to: releaseEdit)
+                condition(edit + " settled") { success == !reject && !observed.busy && sellButton()?.enabled == true }
+                settle()
+                if !reject { try! FileManager.default.removeItem(at: snapshot) }
+                checkPaint(edit + " settled")
+                if !reject {
+                    check(unrelated.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 },
+                          "an unrelated section observed the \(edit) ACK: \(HadesSectionProbe.counts)")
+                }
+                check(!observed.settingPause.active && observed.canOpenSellTraitsAction
+                      && HadesSidebarProbe.sectionPasses == sectionPasses, "bad recovery or sidebar redraw for \(edit)")
+                if rarity {
+                    check(observed.effectiveBoonForceLegendary == (edit == "legendary")
+                          && observed.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
+                } else {
+                    check(observed.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
+                          "missing numeric ACK: \(edit)")
+                }
+            }
             observed.applyBackendPayload(detached)
             settle()
             try! Data().write(to: hold)
@@ -668,7 +946,9 @@ func wait(_ reason: String, _ test: () -> Bool) {
             localization.language = .en
         }
 
-        if occupied {
+        if caseName == "reduced" || caseName.hasPrefix("timing-") {
+            checkObservationScope()
+        } else if occupied {
             observe(roomAllowsActions: true)
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
                   "non-owner is offered live and durable control despite the missing lease")
@@ -954,9 +1234,9 @@ def instrument_observation(root):
         patched[path] = root / path.name
         observed = text[:body] + f'        let _ = HadesSectionProbe.record("{name}")\n' + text[body:]
         if name == "HadesBoonsSection":
-            enabled = "enabled: model.canOpenSellTraitsAction,"
+            enabled = "enabled: reason == nil,"
             assert observed.count(enabled) == 1
-            observed = observed.replace(enabled, "enabled: HadesSectionProbe.sell(model.canOpenSellTraitsAction),")
+            observed = observed.replace(enabled, "enabled: HadesSectionProbe.sell(reason == nil),")
         if name == "HadesCommonControlsSection":
             # Common's lazy ForEach evaluates the row without necessarily
             # re-evaluating the enclosing section body.
@@ -989,10 +1269,58 @@ def instrument_observation(root):
     assert text.count(call) == 1
     patched[sidebar] = root / sidebar.name
     patched[sidebar].write_text(text.replace(
-        call, "        let _ = HadesSidebarProbe.recordBusy(busyAnimation != nil || (reduceMotion && model.defersActionDimming))\n" + call
+        call, "        let _ = HadesSidebarProbe.recordBusy(pause?.active == true)\n" + call
     ), encoding="utf-8")
+    # Exercise the system preference path without changing the runner's settings.
+    buttons = ROOT / "Sources/Core/UI/Components/TrainerListControls.swift"
+    patched[buttons] = root / buttons.name
+    sidebar_card = ROOT / "Sources/Core/UI/TrainerSidebar.swift"
+    patched[sidebar_card] = root / sidebar_card.name
+    for path in (sidebar_card, buttons):
+        content = path.read_text(encoding="utf-8")
+        if path == buttons:
+            # One mounted workbench, same eligibility projection. Compare
+            # native disable, a separate text-only AX button, and the leaf.
+            start = content.index(marker, content.index("struct TrainerActionButton<")) + len(marker)
+            end = content.index("\n    }\n}", start)
+            content = content[:start] + """        let admitted = enabled && pause?.active != true
+        let mode = HadesSidebarProbe.buttonStyle(title, admitted: admitted, scoped: pause != nil)
+        if mode == "plain" {
+            Button(role: role, action: action, label: label).disabled(!admitted)
+        } else if mode == "mirror" {
+            Button(role: role, action: perform, label: label)
+                .disabled(!enabled)
+                .allowsHitTesting(admitted)
+                .accessibilityRepresentation {
+                    Button(role: role, action: perform) { Text(verbatim: title) }
+                        .buttonStyle(.plain).disabled(!admitted)
+                }
+        } else {
+""" + content[start:end] + '\n        }' + content[end:]
+        setting = r"@Environment(\.accessibilityReduceMotion) private var reduceMotion"
+        assert setting in content
+        patched[path].write_text(content.replace(
+            setting, setting.replace("var reduceMotion", "var systemReduceMotion")
+            + '\n    private var reduceMotion: Bool { CommandLine.arguments.last == "reduced" || systemReduceMotion }'
+        ), encoding="utf-8")
     sidebar_probe = root / "HadesSidebarProbe.swift"
-    sidebar_probe.write_text("""@MainActor package enum HadesSidebarProbe {
+    sidebar_probe.write_text("""import Observation
+@MainActor @Observable package final class HadesTimingStyle {
+    package var mode = "leaf"
+}
+@MainActor package enum HadesSidebarProbe {
+    package static let style = HadesTimingStyle()
+    package static var renderedStyle = ""
+    package static var sellTitle = ""
+    package static var sellAdmitted: Bool?
+    static func buttonStyle(_ title: String, admitted: Bool, scoped: Bool) -> String {
+        let mode = style.mode
+        if scoped && title == sellTitle {
+            renderedStyle = mode
+            sellAdmitted = admitted
+        }
+        return mode
+    }
     package static var sectionPasses = 0
     package static var deferred = false
     package static func recordSections() { sectionPasses += 1 }
@@ -1019,7 +1347,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         source,
     ], output=binary, cwd=ROOT)
     failures = []
-    for case in ("owner", "nonowner"):
+    for case in ("owner", "nonowner", "reduced", "timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed"):
         folder = root / case
         folder.mkdir()
         worker = folder / "worker.py"
