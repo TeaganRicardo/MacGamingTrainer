@@ -150,6 +150,38 @@ def check_connect(root, run, directory):
     assert warm["result"]["health"] == 66 and warm["result"]["catalogGeneration"] == "second"
     assert not journal.exists()
 
+    # A warm status refused before dispatch has no receipt, even when the
+    # previous snapshot did. Reacquire explicitly; never reuse its generation.
+    prior = ["status:0", json.dumps(dict(row, hasCurrentRuntimeObservations=True, requestId="old",
+                                        actionOutcome="completed", applied=True,
+                                        lastAction=dict(command="set_resource", requestId="old", outcome="completed")))]
+    refused = ["status:1", "disconnected"]
+    reconnect = dict(connect, id="again")
+    _, lost, replay, passive, write, empty, ready, repeated, latest = journey("ready", [
+        connect, status, status, observe, blocked, catalog, reconnect, status, dict(observe, id="latest"),
+    ], [prior, ack, refused, owner, ["status:0", json.dumps(fresh)], ack, owner],
+        [*acknowledged, "status:1", "close", "observe", *acknowledged, "observe", "close"], reset=True)
+    assert lost == replay == repeated
+    assert lost["error"] == dict(code="disconnected", presentation="hades2.error.notConnected")
+    assert lost["targetScope"] == dict(kind="process", pid=4242)
+    state = lost["state"]
+    assert state["status"] == "disconnected" and not state["connected"] and state["scene"] == "unknown"
+    assert state["health"] == 42 and state["catalogGeneration"] is None and not state["capabilities"]["setFeature"]
+    assert not state["hasCurrentRuntimeObservations"] and state["lastAction"] is None and state["recovery"] is None
+    assert not {"requestId", "actionOutcome", "applied"} & state.keys()
+    assert passive["result"]["status"] == "disconnected" and "health" not in passive["result"]
+    assert write["error"]["code"] == "disconnected" and not empty["result"]
+    for reply in (ready, latest):
+        assert reply["result"]["health"] == 66 and reply["result"]["catalogGeneration"] == "second"
+    assert not journal.exists()
+
+    _, lost, passive, retry = journey("closeLost", [connect, status, observe, reconnect],
+        [prior, ack, refused, owner], [*acknowledged, "status:1", "close", "observe"], after_close=1)
+    assert lost["error"]["code"] == retry["error"]["code"] == "restart_required"
+    assert lost["state"]["status"] == passive["result"]["status"] == "restart_required"
+    assert not lost["state"]["connected"] and not lost["state"]["hasCurrentRuntimeObservations"]
+    assert lost["state"]["lastAction"] is None and not journal.exists()
+
     waiting_row = ["status:0", json.dumps(dict(row, scene="loading", status="waiting"))]
     _, still_waiting = journey("ready", [defer, status], [waiting_row, ack], [*acknowledged, "close"], reset=True)
     assert still_waiting["result"]["status"] == "waiting" and still_waiting["result"]["catalogGeneration"] == "first"
