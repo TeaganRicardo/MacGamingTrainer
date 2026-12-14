@@ -381,7 +381,8 @@ for item in cases {
     let original = try Data(contentsOf: file)
     if let data = item["data"] as? String { try Data(base64Encoded: data)!.write(to: file) }
     else { try FileManager.default.removeItem(at: file) }
-    request(item["key"] as! String, "save_editor_detail", quests, item["params"] as! Object)
+    let doc = item["history"] as! Bool ? saved : quests
+    request(item["key"] as! String, "save_editor_detail", doc, item["params"] as! Object)
     try original.write(to: file)
 }
 let questContext: Object = ["entryId": "investigate:quest:QuestHelpDora", "language": "en"]
@@ -413,9 +414,17 @@ let original = try String(contentsOf: source, encoding: .utf8)
 try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(to: source, atomically: true, encoding: .utf8)
 request("reward-stale", "save_editor_review", quests, failure: true)
 request("reward-stale-apply", "save_editor_apply", quests, failure: true)
-try original.replacingOccurrences(of: "RewardResourceAmount = 3", with: "UnlockGameStateRequirements = {}")
-    .write(to: source, atomically: true, encoding: .utf8)
-request("context-conditions", "save_editor_detail", quests, questContext, failure: true)
+for (i, condition) in [
+    "UnlockGameStateRequirements = {{ OrRequirements = {} }}",
+    "CompleteGameStateRequirements = {{ PathTrue = { DynamicName } }}",
+    #"UnlockGameStateRequirements = {{ PathFalse = { "GameState", "X" }, Comparison = ">" }}"#,
+    "SetupEvents = {}",
+].enumerated() {
+    try original.replacingOccurrences(of: "RewardResourceAmount = 3", with: condition)
+        .write(to: source, atomically: true, encoding: .utf8)
+    let error = request("context-conditions-\(i)", "save_editor_detail", quests, questContext, failure: true)
+    precondition(error["presentation"] as? String == "hades2.saveEditor.error.invalidQuery")
+}
 let parent = #"InheritFrom = { "BaseGrant" }"#
 for (i, quote) in ["\"", "'"].enumerated() {
     let variants = [
@@ -917,19 +926,42 @@ def quest_detail_cases(root, quests, history):
     original = quest.read_bytes()
     cases, expected = [], {}
 
-    def check(key, file, data, name="QuestHelpDora", language="en"):
+    def check(key, file, data, name="QuestHelpDora", language="en", workspace=quests):
         before = file.read_bytes()
         if data is None:
             file.unlink()
         else:
             file.write_bytes(data)
         entry = "investigate:quest:" + name
-        expected[key] = quests.investigate(entry, language)
+        expected[key] = workspace.investigate(entry, language)
         cases.append(dict(key=key, file=file.name, data=base64.b64encode(data).decode() if data is not None else None,
-                          params=dict(entryId=entry, language=language)))
+                          history=workspace is history, params=dict(entryId=entry, language=language)))
         file.write_bytes(before)
 
     check("context-base", quest, original)
+    # Each literal contributes a stored observation, not a predicate result.
+    # Include an inherited group and reversed source order; Unlock comes first.
+    paths = b"""QuestData = {
+        QuestHelpDora = {
+            InheritFrom = { "BaseGrant" },
+            CompleteGameStateRequirements = {
+                { PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" } },
+                { PathFalse = { "GameState", "QuestsCompleted" } },
+                { PathTrue = { "CurrentRun", "ResourcesGained", "GiftPoints" } },
+            },
+            UnlockGameStateRequirements = {
+                { PathTrue = { "GameState", "TextLinesRecord", "GuestVisit" } },
+                { PathFalse = { "GameState", "QuestStatus", "Missing" } },
+            },
+        },
+        BaseGrant = {
+            UnlockGameStateRequirements = {},
+            CompleteGameStateRequirements = {{ PathTrue = { "GameState", "Resources", "GiftPoints" } }},
+        },
+    }"""
+    for language in ("en", "zh-CN"):
+        check("context-paths-" + language, quest, paths, language=language)
+    check("context-paths-history", quest, paths, workspace=history)
     check("context-english", quest, original, "QuestUnlockMoros")
     check("context-overwrite", quest, original, "QuestUnlockMoros", "zh-CN")
     assert expected["context-english"]["character"] == "The Herald"
@@ -1327,12 +1359,11 @@ def exercise(root):
     replies = json.loads((root / "answers.json").read_bytes())
     answers = {k: v["result"] if v["ok"] else v["error"] for k, v in replies.items()}
     for key, row in quest_details.items():
-        doc = "records-reopen" if key == "context-duplicate-status" else "quests"
+        doc = "records-reopen" if key in ("context-duplicate-status", "context-paths-history") else "quests"
         assert not row["canStage"] and not row["stageID"]
         assert answers[key] == dict(row, baselineGeneration=answers[doc]["baselineGeneration"]), key
     assert answers["context-repeat"] == answers["context-base"]
     assert answers["context-undeclared"]["presentation"] == "hades2.saveEditor.error.evidenceUnavailable"
-    assert answers["context-conditions"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
     assert answers["context-removed"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
     assert answers["context-stale"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
     assert answers["inventory"] == live_inventory and answers["managed"] == managed_inventory
