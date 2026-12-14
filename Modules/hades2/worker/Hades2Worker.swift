@@ -193,7 +193,16 @@ final class Hades2Worker: WorkerAdapter {
                 return try publish(reader.status(), full: true)
             } catch let failure as WorkerFailure {
                 previous = nil
-                errorState = reader.statusError(failure, presence: presence)
+                if let disconnected = reader.disconnectedStatus(failure) {
+                    do { try retire() }
+                    catch let release as WorkerFailure {
+                        errorState = reader.statusError(release, presence: presence)
+                        throw release
+                    }
+                    errorState = disconnected
+                } else {
+                    errorState = reader.statusError(failure, presence: presence)
+                }
                 throw failure
             }
         case .catalog:
@@ -395,6 +404,20 @@ final class Hades2SnapshotReader {
         }
         state["recovery"] = presence.recovery(observing: source.lifetime) ?? NSNull() as Any
         return state
+    }
+
+    /// A clean refusal has withdrawn its status reservation. Loss of journal
+    /// ownership or an uncertain result is not evidence of a clean disconnect.
+    func disconnectedStatus(_ failure: WorkerFailure) -> WorkerReply? {
+        guard failure.code == "disconnected", journal != nil, connectionError == nil, !source.tainted,
+              var state = latest.projected(disconnected: true) else { return nil }
+        connectionError = failure  // Close the old session without sending a reset.
+        state["status"] = "disconnected"
+        state["hasCurrentRuntimeObservations"] = false
+        state["lastAction"] = NSNull()
+        state["recovery"] = NSNull()
+        lastObservation = state  // A failed close must project this same retired snapshot.
+        return scoped(state)
     }
 
     func statusError(_ failure: WorkerFailure, presence: Hades2Presence) -> WorkerReply? {
