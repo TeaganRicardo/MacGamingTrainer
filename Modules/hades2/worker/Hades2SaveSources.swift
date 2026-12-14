@@ -62,14 +62,11 @@ struct Hades2SaveSources {
         return manifest
     }
 
-    static func hasStoryDeclaration(_ reference: URL?) -> Bool { declaration(reference) != nil }
+    static func storyHash(_ reference: URL?) -> String? {
+        declaration(reference)?.owners["storyReset"]?.files["StoryResetData.lua"]
+    }
 
-    init(game: URL, reference: URL) throws {
-        guard let manifest = Self.declaration(reference), let reset = manifest.owners["storyReset"]?.files else {
-            throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
-                              "Missing or invalid Hades II supported source declaration.")
-        }
-        let declared = manifest.owners["questRewardOwners"]?.files
+    static func roots(_ game: URL) -> (scripts: URL, text: URL)? {
         let pairs = [("Contents/Resources/Content", "Game/Text"), ("Contents/Resources", "Game/Text"),
                      ("Content", "Game/Text"), ("sources", "Text")]
         let fs = FileManager.default
@@ -80,9 +77,19 @@ struct Hades2SaveSources {
         guard let base = pairs.first(where: { prefix, text in
             directory(game.appendingPathComponent(prefix + "/Scripts"))
                 && directory(game.appendingPathComponent(prefix + "/" + text))
-        }) else { throw Self.invalid("Missing selected Hades II source roots.") }
-        let root = game.appendingPathComponent(base.0 + "/Scripts")
-        sceneText = game.appendingPathComponent(base.0 + "/" + base.1)
+        }) else { return nil }
+        return (game.appendingPathComponent(base.0 + "/Scripts"), game.appendingPathComponent(base.0 + "/" + base.1))
+    }
+
+    init(game: URL, reference: URL) throws {
+        guard let manifest = Self.declaration(reference), let reset = manifest.owners["storyReset"]?.files else {
+            throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
+                              "Missing or invalid Hades II supported source declaration.")
+        }
+        let declared = manifest.owners["questRewardOwners"]?.files
+        guard let (root, text) = Self.roots(game) else { throw Self.invalid("Missing selected Hades II source roots.") }
+        sceneText = text
+        let fs = FileManager.default
         var digests = [String: String]()
         guard let filenames = try? fs.contentsOfDirectory(atPath: root.path) else {
             throw Self.invalid("Unreadable selected Hades II source root.")
@@ -96,7 +103,12 @@ struct Hades2SaveSources {
             if name.hasPrefix("NPCData_"), script.contains("TextLineSets") {
                 sceneScripts.append((name, data))
             }
-            if script.contains("QuestData") || script.contains("ResourceData") { scan(script) }
+            if script.contains("QuestData") || script.contains("ResourceData") {
+                Self.scan(script) { owner, id, body, _ in
+                    if owner == "QuestData" { quests.entries[id, default: []].append(body) }
+                    else { resources.entries[id, default: []].append(body) }
+                }
+            }
         }
         guard reset.allSatisfy({ digests[$0.key] == $0.value }) else {
             throw Self.invalid("Unverified StoryResetData.lua.")
@@ -148,35 +160,42 @@ struct Hades2SaveSources {
         #"(?<=[{,;])[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?\{"#)
     private static let tokens = try! NSRegularExpression(pattern: ignored + #"|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[^\s]"#)
 
-    private mutating func scan(_ source: String) {
+    // Both the read-only evidence and the verified reward path recognize
+    // the same immediate members. Keep the assignment offset for source lines.
+    static func scan(_ source: String, visit: (String, String, String, Int) -> Void) {
         let text = source as NSString
         let bounds = NSRange(location: 0, length: text.length)
         var masked = Array(source.utf16)
         for match in Self.mask.matches(in: source, range: bounds) {
             for p in Range(match.range)! where masked[p] != 10 && masked[p] != 13 { masked[p] = 32 }
         }
-        var named = [Int: String]()
+        typealias Member = (name: String, offset: Int)
+        var named = [Int: Member]()
         let scan = String(decoding: masked, as: UTF16.self)
         for match in Self.assignment.matches(in: scan, range: bounds) {
             let group = match.range(at: 1).location == NSNotFound ? 2 : 1
-            named[NSMaxRange(match.range) - 1] = text.substring(with: match.range(at: group))
+            named[NSMaxRange(match.range) - 1] = (text.substring(with: match.range(at: group)), match.range.location)
         }
-        var members = [Int: String]()
+        var members = [Int: Member]()
         for match in Self.inlineMember.matches(in: scan, range: bounds) {
-            members[NSMaxRange(match.range) - 1] = text.substring(with: match.range(at: 1))
+            members[NSMaxRange(match.range) - 1] = (text.substring(with: match.range(at: 1)), match.range.location)
         }
         var opens = [Int]()
         for (i, c) in masked.enumerated() {
             if c == 123 { opens.append(i) }
-            if c == 125, let start = opens.popLast(), let parent = opens.last, let id = named[start] ?? members[start] {
+            if c == 125, let start = opens.popLast(), let parent = opens.last, let member = named[start] ?? members[start] {
                 let body = NSRange(location: start, length: i - start + 1)
-                switch named[parent] {
-                case "QuestData": quests.entries[id, default: []].append(text.substring(with: body))
-                case "ResourceData": resources.entries[id, default: []].append(text.substring(with: body))
-                default: break
+                if let owner = named[parent]?.name, owner == "QuestData" || owner == "ResourceData" {
+                    visit(owner, member.name, text.substring(with: body), member.offset)
                 }
             }
         }
+    }
+
+    static func words(_ body: String) -> [String] {
+        let raw = body as NSString
+        return tokens.matches(in: body, range: NSRange(location: 0, length: raw.length))
+            .map { raw.substring(with: $0.range) }.filter { !$0.hasPrefix("--") }
     }
 
     private static func scalar(_ token: String) -> String {
@@ -191,9 +210,7 @@ struct Hades2SaveSources {
             guard let items = entries[id], items.count == 1, !visiting.contains(id) else {
                 throw invalid("Save Editor reward source is missing, duplicated or cyclic: " + id)
             }
-            let raw = items[0] as NSString
-            let words = tokens.matches(in: items[0], range: NSRange(location: 0, length: raw.length))
-                .map { raw.substring(with: $0.range) }.filter { !$0.hasPrefix("--") }
+            let words = Hades2SaveSources.words(items[0])
             var local = [String: String]()
             var parents = [String]()
             var depth = 1

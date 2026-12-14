@@ -8,7 +8,8 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     var sceneIndex = Hades2SaveScenes()
     private let reference: URL?
-    var hasStoryDeclaration: Bool { Hades2SaveSources.hasStoryDeclaration(reference) }
+    var storyHash: String? { Hades2SaveSources.storyHash(reference) }
+    var hasStoryDeclaration: Bool { storyHash != nil }
     init(installation: Hades2Installation, manifest: SaveObject) {
         self.installation = installation
         reference = Hades2SaveSources.reference(in: manifest)

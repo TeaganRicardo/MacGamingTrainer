@@ -1,5 +1,6 @@
 """Python snapshots → Swift Host/worker editor → Python reopen, with a synthetic hot install fault."""
 
+import base64
 import hashlib
 import json
 import os
@@ -372,6 +373,25 @@ let byCue: Object = ["domain": "entities", "scope": "story", "language": "en", "
 let byName: Object = ["domain": "entities", "scope": "story", "language": "en", "search": "GuestVisit"]
 let saveBefore = try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav"))
 request("scene-before", "save_editor_review", quests, ["language": "en"])
+// Authored quest evidence describes the pinned record, even while the claim
+// is pending or a changed script would block validating the draft.
+let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("quest-detail.json"))) as! [Object]
+for item in cases {
+    let file = content.appendingPathComponent("Scripts/" + (item["file"] as! String))
+    let original = try Data(contentsOf: file)
+    if let data = item["data"] as? String { try Data(base64Encoded: data)!.write(to: file) }
+    else { try FileManager.default.removeItem(at: file) }
+    request(item["key"] as! String, "save_editor_detail", quests, item["params"] as! Object)
+    try original.write(to: file)
+}
+let questContext: Object = ["entryId": "investigate:quest:QuestHelpDora", "language": "en"]
+request("context-duplicate-status", "save_editor_detail", saved, questContext)
+request("context-removed", "save_editor_detail", quests, ["entryId": "investigate:quest:QuestCatchFish"], failure: true)
+request("context-stale", "save_editor_detail", quests.merging(["baselineGeneration": "old"]) { _, new in new },
+    questContext, failure: true)
+request("context-readonly", "save_editor_stage", quests,
+    ["entryId": questContext["entryId"]!, "operation": "set", "value": true], failure: true)
+request("context-repeat", "save_editor_detail", quests, questContext)
 for (id, path) in [("text", "Game/Text/zh-CN/Scenes.sjson"), ("script", "Scripts/NPCData_Visitor.lua")] {
     let file = content.appendingPathComponent(path)
     let original = try Data(contentsOf: file)
@@ -393,7 +413,22 @@ let original = try String(contentsOf: source, encoding: .utf8)
 try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(to: source, atomically: true, encoding: .utf8)
 request("reward-stale", "save_editor_review", quests, failure: true)
 request("reward-stale-apply", "save_editor_apply", quests, failure: true)
+try original.replacingOccurrences(of: "RewardResourceAmount = 3", with: "UnlockGameStateRequirements = {}")
+    .write(to: source, atomically: true, encoding: .utf8)
+request("context-conditions", "save_editor_detail", quests, questContext, failure: true)
 let parent = #"InheritFrom = { "BaseGrant" }"#
+for (i, quote) in ["\"", "'"].enumerated() {
+    let variants = [
+        original.replacingOccurrences(of: parent, with: "[\(quote)UnlockGameStateRequirements\(quote)] = {}"),
+        original.replacingOccurrences(of: "RewardResourceAmount = 3", with: "[\(quote)CompleteGameStateRequirements\(quote)] = {}"),
+        original.replacingOccurrences(of: parent, with: "[\(quote)InheritFrom\(quote)] = { \"Missing\" }"),
+    ]
+    for (j, variant) in variants.enumerated() {
+        try variant.write(to: source, atomically: true, encoding: .utf8)
+        let error = request("context-bracket-\(i)-\(j)", "save_editor_detail", quests, questContext, failure: true)
+        precondition(error["presentation"] as? String == "hades2.saveEditor.error.invalidQuery")
+    }
+}
 let metadata = #"["Data"] = { X=1, ["RewardResourceAmount"] = 77 }"#
 let nested = #"Data = { ["Name"] = { X=1 }, ["RewardResourceAmount"] = 77 }"#
 let decorated = original.replacingOccurrences(of: parent,
@@ -447,6 +482,7 @@ request("reset-denied", "save_editor_review", quests, failure: true)
 try resetBytes.write(to: reset)
 try Data(contentsOf: root.appendingPathComponent("empty.json")).write(to: declaration)
 request("authored-undeclared", "save_editor_query", quests, authored)
+request("context-undeclared", "save_editor_detail", quests, questContext, failure: true)
 request("empty-denied", "save_editor_review", quests, failure: true)
 try declarationBytes.write(to: declaration)
 let afterDenial = try Data(contentsOf: questSave)
@@ -850,6 +886,9 @@ def reward_sources(root, game):
         ("en", "Visitor", "Rest {#Emph} here.", "Welcome back!"),
         ("zh-CN", "访客", "在这歇会儿。", "欢迎回来！"),
     ]:
+        title = "The Herald" if language == "en" else "使者"
+        (content / "Game/Text" / language / "线索🌑.sjson").write_text(
+            f'{{ Id = "QuestUnlockMoros" DisplayName = "{title}" }}')
         (content / "Game/Text" / language / "Scenes.sjson").write_text(
             f'{{ Id = "NPC_Visitor_01" DisplayName = "{label}" }}\n'
             f'{{ Id = "First" DisplayName = "{ending}" Extra = {{ Meta = true }} }}\n'
@@ -861,9 +900,52 @@ def reward_sources(root, game):
             '{ Id = "Second" DisplayName = "GhostName" Extra = { Id /* metadata */ = "Hidden" } }\n'
             '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
             '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" Extra = { Meta = true } }')
+    # Python orders original path components, not canonicalized Swift strings.
+    for name in ("e\u0301", "z"):
+        (scripts / (name + ".lua")).write_text("-- metadata")
+        folder = content / "Game/Text/en" / name
+        folder.mkdir()
+        (folder / "Notes.sjson").write_text("{}")
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)
     investigation.reward_owner_hashes = hashes
     return investigation
+
+
+def quest_detail_cases(root, quests, history):
+    scripts = root / "fixture-content/Scripts"
+    quest, reset = scripts / "QuestData.lua", scripts / "StoryResetData.lua"
+    original = quest.read_bytes()
+    cases, expected = [], {}
+
+    def check(key, file, data, name="QuestHelpDora", language="en"):
+        before = file.read_bytes()
+        if data is None:
+            file.unlink()
+        else:
+            file.write_bytes(data)
+        entry = "investigate:quest:" + name
+        expected[key] = quests.investigate(entry, language)
+        cases.append(dict(key=key, file=file.name, data=base64.b64encode(data).decode() if data is not None else None,
+                          params=dict(entryId=entry, language=language)))
+        file.write_bytes(before)
+
+    check("context-base", quest, original)
+    check("context-english", quest, original, "QuestUnlockMoros")
+    check("context-overwrite", quest, original, "QuestUnlockMoros", "zh-CN")
+    assert expected["context-english"]["character"] == "The Herald"
+    assert expected["context-overwrite"]["character"] == "使者"
+    check("context-absent", quest, original + b"\nOverwriteTableKeys(QuestData, { QuestCatchFish = {} })",
+          "QuestCatchFish", "zh-CN")
+    check("context-duplicate", quest, original + b"\nOverwriteTableKeys(QuestData, { QuestHelpDora = {} })")
+    check("context-cycle", quest, original.replace(b'"BaseGrant"', b'"QuestHelpDora"'))
+    check("context-no-parent", quest, original.replace(b'"BaseGrant"', b'"UnknownBase"'))
+    check("context-lost", quest, None)
+    check("context-encoding", quest, b"\xff")
+    check("context-missing", reset, None)
+    check("context-mismatch", reset, b"-- changed reset")
+    expected["context-duplicate-status"] = history.investigate("investigate:quest:QuestHelpDora", "en")
+    (root / "quest-detail.json").write_text(json.dumps(cases))
+    return expected
 
 
 def check_rewards(root, answers, workspace):
@@ -1235,6 +1317,7 @@ def exercise(root):
     quest_key = {"rootId": "main", "relativePath": "Profile10.sav"}
     quests = Hades2SaveWorkspace.open(service, source=quest_key, target=quest_key, game_path=game)
     history._investigation = quests._investigation = investigation
+    quest_details = quest_detail_cases(root, quests, history)
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
     watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],
@@ -1243,6 +1326,15 @@ def exercise(root):
     assert watch.returncode == 0, watch.stderr[:3000]
     replies = json.loads((root / "answers.json").read_bytes())
     answers = {k: v["result"] if v["ok"] else v["error"] for k, v in replies.items()}
+    for key, row in quest_details.items():
+        doc = "records-reopen" if key == "context-duplicate-status" else "quests"
+        assert not row["canStage"] and not row["stageID"]
+        assert answers[key] == dict(row, baselineGeneration=answers[doc]["baselineGeneration"]), key
+    assert answers["context-repeat"] == answers["context-base"]
+    assert answers["context-undeclared"]["presentation"] == "hades2.saveEditor.error.evidenceUnavailable"
+    assert answers["context-conditions"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
+    assert answers["context-removed"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
+    assert answers["context-stale"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
     assert answers["inventory"] == live_inventory and answers["managed"] == managed_inventory
     for key in ("source", "target", "profile", "relativePath", "sourceSHA256"):
         assert answers["a"][key] == expected.summary()[key]
