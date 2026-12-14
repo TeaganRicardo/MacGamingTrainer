@@ -51,6 +51,40 @@ def check_worker_session(root, launcher, invoke, steam_id):
     ]
     print("Hades worker session: cold, duplicate, passive, fresh status, warm reuse, lost ACK and non-replay")
 
+    # A profile supplies speed intent, never an observed clock. Check the
+    # first waiting reply, ready state, warm rejoin and both error paths.
+    other = root / "profile-speed"
+    other.mkdir()
+    shutil.copy2(home / "Child", other / "Child")
+    requests = [
+        dict(id="intent", command="set_feature", params={"feature": "gameSpeed", "value": 2.5}),
+        dict(id="save", command="save_profile", params={"name": "Fast"}),
+        dict(id="reset", command="disable_all"),
+        dict(id="load", command="load_profile", params={"name": "Fast"}),
+        *batch[1:],
+    ]
+    replies = invoke(other, launcher, requests, worker=worker)["replies"]
+    assert all(row["ok"] for row in replies[:4])
+    assert replies[2]["result"]["features"]["gameSpeed"]["desired"] == 1
+    speed = dict(desired=2.5, actual=None, active=None, errorPresentation=None, errorArguments=[])
+    assert replies[3]["result"]["features"]["gameSpeed"] == speed
+    for previous, row in zip(rows[1:], replies[4:], strict=True):
+        assert row["ok"] == previous["ok"]
+        if not row["ok"]:
+            assert row["error"]["code"] == previous["error"]["code"]
+        key = "result" if row["ok"] else "state"
+        observed = row[key]
+        assert observed["status"] == previous[key]["status"]
+        assert observed["features"]["gameSpeed"] == speed, row["id"]
+        if observed["connected"] and observed["heroReady"]:
+            assert observed["features"] == {"infiniteMoney": True, "gameSpeed": speed}
+        if "diagnostics" in observed:
+            assert observed["diagnostics"]["state"]["features"]["gameSpeed"] == speed
+    files = other / "Library/Application Support/MacGamingTrainer/hades"
+    assert json.loads((files / "preferences.json").read_bytes())["features"]["gameSpeed"] == 2.5
+    assert json.loads((files / "runtime-request.json").read_bytes())["outcome"] == "confirmed"
+    assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()[1:]
+
     # Ownership reacquisition must drop the previous ready Hero, whether or
     # not another writer has left a same-process marker in the meantime.
     for changed in (True, False):
