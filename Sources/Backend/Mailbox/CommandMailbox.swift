@@ -17,6 +17,7 @@ final class MailboxTicket {
 
 struct MailboxCommandReply {
     let ticket: MailboxTicket
+    let sequence: UInt64
     let text: String
     let roundTripNS: UInt64
     let queueNS: UInt64
@@ -180,7 +181,7 @@ final class CommandMailbox {
         pending = ticket
         switch receipt.outcome {
         case MGT_MAILBOX_SUCCESS.rawValue where receipt.status == 0:
-            return MailboxCommandReply(ticket: ticket, text: text, roundTripNS: mgt_mailbox_monotonic_ns() - started,
+            return MailboxCommandReply(ticket: ticket, sequence: receipt.sequence, text: text, roundTripNS: mgt_mailbox_monotonic_ns() - started,
                                        queueNS: receipt.queue_ns, executionNS: receipt.execution_ns)
         case MGT_MAILBOX_CANCELLED.rawValue where receipt.status == 0 && receipt.length == 0
             && receipt.queue_ns == 0 && receipt.execution_ns == 0:

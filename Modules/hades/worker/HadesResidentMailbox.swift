@@ -1,0 +1,112 @@
+import Foundation
+import MGTMailboxClient
+
+/// Bind the selected Intel image and its packaged helper to one Core lease.
+/// Only a verified absence can reach a separately supplied cold handoff.
+final class HadesResidentMailbox: HadesDirectMailbox {
+    typealias Handoff = (MailboxBootstrapRequest) throws -> [String: Any]
+
+    private let lifetime: ProcessLifetime
+    private let endpoint: MailboxEndpoint
+    private let handoff: Handoff?
+    private let resident: HadesResidentProgram
+    private var lease: CommandMailbox?
+    var socketPath: String { endpoint.path }
+
+    init(_ target: BackendTarget, game: UUID, module: URL, handoff: Handoff? = nil) throws {
+        let owner = target.lifetime
+        lifetime = owner
+        self.handoff = handoff
+        let helper = module.appendingPathComponent("native/libMGTHadesCommandMailbox.dylib")
+        guard FileManager.default.fileExists(atPath: helper.path) else {
+            throw WorkerFailure("operation_failed", "hades.error.directLibraryMissing",
+                                diagnostic: "Missing packaged Hades mailbox library.")
+        }
+        do {
+            endpoint = try MailboxEndpoint(tag: "h1", pid: owner.pid, game: game, helperFile: helper,
+                                           cpu: CPU_TYPE_X86_64) {
+                guard ProcessLifetime.identify(owner.pid)?.same(owner) == true,
+                      let path = TrainerTargetExecutable.path(for: owner.pid) else { return false }
+                return TrainerTargetExecutable(path).url == target.executable.url
+            }
+        } catch { throw HadesMailboxClock.transportFailure(error) }
+        resident = try HadesResidentProgram(directory: module.appendingPathComponent("backend"))
+    }
+
+    func ping(_ path: String, owner: ProcessLifetime, deadline: ContinuousClock.Instant) throws -> Bool {
+        guard path == endpoint.path, lifetime.same(owner), endpoint.isCurrent(), .now < deadline else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        do {
+            guard let peer = try endpoint.ping() else {
+                if handoff != nil { return false }
+                throw WorkerFailure("operation_failed", "hades.error.directUnavailable")
+            }
+            guard !peer.tainted else { throw MailboxFailure.restartRequired }
+            guard peer.ready else { throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady") }
+            guard .now < deadline, lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
+            lease = try CommandMailbox(endpoint)
+            return true
+        } catch { throw HadesMailboxClock.transportFailure(error) }
+    }
+
+    func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
+        guard let handoff, request.lifetime.same(lifetime), request.socketPath == socketPath,
+              endpoint.isCurrent(), lease == nil, .now < request.deadline else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        return try handoff(request)
+    }
+
+    func configure(_ id: String, features: HadesPreferences.Fields,
+                   deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        try submit(resident.configure(id, features: features), id: id, deadline: deadline)
+    }
+
+    func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        try submit(resident.status(id), id: id, deadline: deadline)
+    }
+
+    private func submit(_ source: String, id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        let remaining = min(Duration.seconds(8), ContinuousClock.now.duration(to: deadline))
+        guard let lease, remaining > .zero else {
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
+        }
+        let (seconds, fraction) = remaining.components
+        let reply: MailboxCommandReply
+        let notReady = WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+        do {
+            reply = try lease.execute(source, timeout: Double(seconds) + Double(fraction) / 1e18) { status, diagnostic in
+                // The native consumer proves that generation loss and stack
+                // exhaustion precede evaluation. Core must still ACK the ticket.
+                switch status {
+                case -1000, -1001: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
+                default: return .unknown(diagnostic)
+                }
+            }
+        } catch MailboxFailure.notStarted(let lost) {
+            let failure = lost ? WorkerFailure("not_connected", "hades.error.notConnected")
+                               : WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+            throw HadesColdConnect.NotStarted(id: id, failure: failure)
+        } catch MailboxFailure.rejected, MailboxFailure.invalidRequest {
+            // execute() rejected publication before the consumer could claim it.
+            throw HadesColdConnect.NotStarted(id: id, failure: notReady)
+        } catch MailboxFailure.notSent {
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
+        }
+        // This exact sentinel precedes any resident call. A reset or stale
+        // revision is not permission to install or replay anything on rejoin.
+        if reply.text == HadesResidentProgram.unavailable(id) {
+            try lease.acknowledge(reply.ticket)
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
+        }
+        return .init(bytes: Data(reply.text.utf8), sequence: reply.sequence) {
+            try lease.acknowledge(reply.ticket)
+        }
+    }
+
+    func close() throws {
+        try lease?.close()
+        lease = nil
+    }
+}

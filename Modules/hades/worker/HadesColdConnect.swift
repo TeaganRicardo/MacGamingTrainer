@@ -81,6 +81,12 @@ final class HadesColdConnect {
         let reason: Reason
     }
 
+    // A verified pre-execution failure may withdraw only its own reservation.
+    struct NotStarted: Error {
+        let id: String
+        let failure: WorkerFailure
+    }
+
     struct Receipt {
         let bytes: Data
         let sequence: UInt64
@@ -254,6 +260,10 @@ final class HadesColdConnect {
         let id = pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let receipt: Receipt
         do { receipt = try dispatch(id) }
+        catch let refusal as NotStarted {
+            guard refusal.id == id, session.binding == owner, (try? journal.finish(pending)) == true else { throw unknown }
+            throw refusal.failure
+        }
         catch let refusal as Refusal {
             guard case .command = read, refusal.id == id, valid(),
                   (try? journal.finish(pending)) == true else { throw unknown }

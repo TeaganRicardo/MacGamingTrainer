@@ -116,12 +116,12 @@ final class HadesWorker: WorkerAdapter {
                 try session.refresh(deadline: statusDeadline)
                 reply = try session.reply(current, deadline: statusDeadline)
             } else if let target {
-                guard let open = HadesWorkerRuntime.direct else {
-                    throw WorkerFailure("operation_failed", "hades.error.directUnavailable",
-                                        diagnostic: "No qualified Hades Direct mailbox provider in this build.")
+                guard let uuid = current.build?.uuid, let game = UUID(uuidString: uuid) else {
+                    throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
                 }
                 let deadline = start.advanced(by: .seconds(90))
-                let lease = HadesWorkerSession(target, mailbox: try open(target), journal: recovery)
+                let mailbox = try HadesWorkerRuntime.direct(target, game: game)
+                let lease = HadesWorkerSession(target, mailbox: mailbox, journal: recovery)
                 session = lease
                 try lease.start(preferences: preferences, deadline: deadline)
                 reply = try lease.reply(current, deadline: deadline)
