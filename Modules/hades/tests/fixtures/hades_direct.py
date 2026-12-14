@@ -279,7 +279,7 @@ def journey(session, binary, report, reads):
     def check_speed(state, *, sampled):
         speed = state["features"]["gameSpeed"]
         assert speed["desired"] == 2.5, speed
-        assert speed["actual"] == (1.75 if sampled else None), speed
+        assert speed["actual"] == (2.5 if sampled else None), speed
         assert speed["active"] is (True if sampled else None), speed
 
     def observe(command, name):
@@ -291,7 +291,7 @@ def journey(session, binary, report, reads):
         assert status["features"]["gameSpeed"]["errorPresentation"] is None
         if command == "diagnostics":
             speed = next(row for row in status["diagnostics"]["checks"] if row["id"] == "speed")
-            assert speed["ok"] and speed["detailArguments"] == ["2.5", "1.75"], speed
+            assert speed["ok"] and speed["detailArguments"] == ["2.5", "2.5"], speed
         assert not marker.exists()
         return status["target"]["heroId"], duration
 
@@ -377,6 +377,40 @@ def journey(session, binary, report, reads):
         (root / name).unlink()
 
 
+def live_changes(session, binary):
+    """Exercise the standard worker against the real resident with synthetic game state."""
+    with session.start(binary) as worker:
+        def send(command, **params):
+            nonlocal seq
+            seq += 1
+            row, _ = session.request(worker, command, f"live-{seq}", params=params)
+            assert row["ok"] and not session.marker.exists(), row
+            return row["result"]
+
+        seq = 0
+        target = send("connect")["target"]
+        assert send("set_feature", feature="invincibility", value=True)["features"]["invincibility"]
+        send("save_profile", name="Direct")
+        assert send("set_value", target=target, field="money", value=556)["money"] == 556
+        assert send("lock_resource", target=target, resource="Money", locked=True)["moneyLocked"]
+        assert send("set_value", target=target, field="money", value=555)["moneyLock"] == 555
+        assert not send("lock_resource", target=target, resource="Money", locked=False)["moneyLocked"]
+        assert send("lock_vital", target=target, vital="health", locked=True)["healthLocked"]
+        assert send("lock_rerolls", target=target, locked=True)["rerollsLocked"]
+        assert send("set_resource", resource="MetaPoints", value=310)["resources"]["MetaPoints"] == 310
+        assert send("set_feature", feature="gameSpeed", value=2.25)["features"]["gameSpeed"]["actual"] == 2.25
+        send("set_boon_rarity", target="Epic", forceLegendary=True, forceDuo=False)
+        assert send("set_fishing_chance", chance=0)["fishingChance"] == 0
+        assert send("set_chaos_gate_chance", chance=None)["chaosGateChance"] is None
+        assert not send("disable_all")["features"]["invincibility"]
+        assert send("load_profile", name="Direct")["features"]["invincibility"]
+        send("disconnect")
+        assert send("connect")["features"]["gameSpeed"]["actual"] == 2.5
+        send("disable_all")
+        send("disconnect")
+        session.assert_running()
+
+
 def run(root, target, worker, unavailable, reads=4):
     report = {"read_ms": []}
     session = Session(root.resolve(), target)
@@ -385,6 +419,8 @@ def run(root, target, worker, unavailable, reads=4):
         unapproved(session, unavailable)
     with session:
         journey(session, worker, report, reads)
+    with session:
+        live_changes(session, worker)
     signalled(session, worker)
     unknown(session, worker)
     return report

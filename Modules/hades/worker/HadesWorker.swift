@@ -49,10 +49,8 @@ final class HadesWorker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
         }
-        if session != nil && action.supportsOfflineIntent {
-            // Offline settings cannot truthfully acknowledge a connected edit.
-            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                diagnostic: "Connected settings are not available in this worker.")
+        if let session, action.supportsOfflineIntent {
+            return try change(session, action: action, params: params, id: requestID)
         }
         switch action {
         case .catalog: return WorkerReply(try catalog.reply(params))
@@ -82,12 +80,47 @@ final class HadesWorker: WorkerAdapter {
              .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
              .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence,
              .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait, .addChaosPair, .openSellTraits:
-            // A detected game is not a session. Detached actions never enter the desired settings.
-            throw WorkerFailure("not_connected", "hades.error.notConnected")
+            guard let session else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
+            return try change(session, action: action, params: params, id: requestID)
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Hades Swift worker does not implement \(command) yet.")
         }
+    }
+
+    private func change(_ lease: HadesWorkerSession, action: SelectedWorkerCommand, params: [String: Any],
+                        id: String) throws -> WorkerReply {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(action.timeout - 5))
+        guard lease.matches(last), describeRecovery() == nil else {
+            throw WorkerFailure("restart_required", "hades.error.restartRequired")
+        }
+        var shortcuts: Any?
+        var desired: HadesPreferences.Fields?
+        if action == .loadProfile {
+            let profile = try readProfile(params["name"])
+            desired = profile["features"] as? HadesPreferences.Fields
+            shortcuts = profile["shortcuts"]
+        } else if action == .disableAll {
+            desired = HadesPreferences.defaults
+        } else if action.supportsOfflineIntent {
+            desired = try HadesPreferences.edit(preferences, action: action, params: params)
+        }
+        let clock = try lease.change(action, params: params, requestID: id, catalog: catalog,
+                                     store: preferenceStore, desired: desired, deadline: deadline)
+        reload()
+        let reply = try lease.reply(last, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
+        guard let shortcuts else { return reply }
+        var state = reply.payload
+        state["shortcuts"] = shortcuts
+        return WorkerReply(state, target: reply.target)
+    }
+
+    private func readProfile(_ name: Any?) throws -> [String: Any] {
+        do { return try profiles.load(name) }
+        catch ProfileFailure.invalidName { throw WorkerFailure("profile_invalid", "hades.error.profileInvalid") }
+        catch where HadesPreferences.newerSchema(error) {
+            throw WorkerFailure("profile_unsupported_schema", "hades.error.profileNewerFormat")
+        } catch { throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed") }
     }
 
     private func disconnect() throws {
@@ -198,7 +231,7 @@ final class HadesWorker: WorkerAdapter {
                 let features = try HadesPreferences.load(from: preferenceStore)
                 return WorkerReply(["profiles": try profiles.save(name, payload: features, shortcuts: params["shortcuts"])])
             case .loadProfile:
-                let record = try profiles.load(name)
+                let record = try readProfile(name)
                 return try commitDetached(record["features"] as! HadesPreferences.Fields, shortcuts: record["shortcuts"])
             case .deleteProfile: return WorkerReply(["profiles": try profiles.delete(name)])
             case .manageNewerProfile:

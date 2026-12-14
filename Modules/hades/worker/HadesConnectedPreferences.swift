@@ -59,7 +59,7 @@ extension HadesColdConnect {
     }
 }
 
-private extension HadesColdConnect.Observation {
+extension HadesColdConnect.Observation {
     /// Never substitute intended values for missing readback. Validation uses
     /// the same canonical types as persistence, not equality to the request.
     var hasResidentPreferences: Bool {

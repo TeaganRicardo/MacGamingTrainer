@@ -40,8 +40,8 @@ final class HadesMailboxClock {
     }
 
     // The ordinary worker already owns a verified slot. Borrow that exact
-    // lease for one read; never install, replace or close a slot here.
-    private init(reading lease: CommandMailbox, endpoint: MailboxEndpoint, lifetime: ProcessLifetime,
+    // lease for a single control without replacing or closing its slot.
+    init(borrowing lease: CommandMailbox, endpoint: MailboxEndpoint, lifetime: ProcessLifetime,
                  journal: RuntimeRecoveryJournal) {
         self.endpoint = endpoint
         self.lifetime = lifetime
@@ -51,7 +51,7 @@ final class HadesMailboxClock {
 
     static func currentSpeed(on lease: CommandMailbox, endpoint: MailboxEndpoint, lifetime: ProcessLifetime,
                              journal: RuntimeRecoveryJournal) throws -> Double {
-        try HadesMailboxClock(reading: lease, endpoint: endpoint, lifetime: lifetime, journal: journal).currentSpeed()
+        try HadesMailboxClock(borrowing: lease, endpoint: endpoint, lifetime: lifetime, journal: journal).currentSpeed()
     }
 
     private static func recoveryFailure(_ error: Error) -> WorkerFailure {

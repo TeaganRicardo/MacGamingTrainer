@@ -86,5 +86,14 @@ private final class OwnedMailbox: HadesDirectMailbox {
         nil  // This peer does not report a native clock.
     }
 
+    func send(_ id: String, method: String, values: [String: Any],
+              deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        throw HadesColdConnect.Refusal(id: id, reason: .invalidValue)
+    }
+
+    func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
+        throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+    }
+
     func close() throws { try HadesWorkerRuntime.record("close") }
 }

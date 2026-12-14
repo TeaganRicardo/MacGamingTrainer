@@ -34,6 +34,7 @@ struct HadesResidentProgram {
     }
 
     private static func literal(_ value: Any) throws -> String {
+        if value is NSNull { return "nil" }
         if let fields = value as? [String: Any] {
             let entries = try fields.keys.sorted().map { "[\(try literal($0))]=\(try literal(fields[$0]!))" }
             return "{" + entries.joined(separator: ",") + "}"
@@ -52,13 +53,61 @@ struct HadesResidentProgram {
         #"{"__mgtReceipt":{"id":"\#(id)","method":"status"},"needsBootstrap":true}"#
     }
 
-    func status(_ id: String) -> String {
+    // The Host can only choose a declared command. Names and the order of
+    // positional arguments come from this module, never from user text.
+    func command(_ id: String, method: String, values: [String: Any]) throws -> String {
+        var source = verified(id)
+        if let scope = values["target"] as? [String: Any], let hero = scope["heroId"] as? String {
+            source += "\nif runtime.status().heroId ~= \(try Self.literal(hero)) then return 'stale:\(id)' end"
+        }
+        let keys: [String]
+        var deferred = false
+        switch method {
+        case "configure": keys = ["features"]
+        case "configure_locks": keys = ["health", "money", "rerolls", "resourceLocks"]
+        case "disable_all", "open_sell_traits": keys = []
+        case "set_feature": keys = ["feature", "value"]
+        case "set_boon_rarity": keys = ["target", "forceLegendary", "forceDuo"]
+        case "set_fishing_chance", "set_chaos_gate_chance": keys = ["chance"]
+        case "set_value": keys = ["field", "value"]
+        case "set_resource": keys = ["resource", "value"]
+        case "lock_resource": keys = ["resource", "locked"]
+        case "lock_vital": keys = ["vital", "locked"]
+        case "lock_rerolls": keys = ["locked"]
+        case "add_trait": keys = ["trait", "rarity", "level"]; deferred = true
+        case "add_chaos_pair": keys = ["blessing", "curse", "rarity", "encounters"]; deferred = true
+        case "update_trait": keys = ["instanceId", "rarity", "level"]; deferred = true
+        case "set_trait_uses": keys = ["instanceId", "uses"]; deferred = true
+        case "remove_trait", "expire_trait", "refresh_trait": keys = ["instanceId"]; deferred = true
+        case "trait_command_result":
+            return source + "\nreturn runtime.json(runtime.trait_command_result('\(id)'))"
+        case "gain_resource", "spawn_reward", "generate_fishing", "generate_chaos_gate",
+             "generate_chamber_object", "apply_world_exit", "cancel_world_exit",
+             "apply_world_occurrence", "cancel_world_occurrence":
+            let params = values.filter { $0.key != "target" }
+            return source + "\nlocal result=runtime.\(method)(\(try Self.literal(params)))\n" + receipt(id, method: method)
+        default: throw BackendStorageError.malformed
+        }
+        let args = try keys.map { try Self.literal(values[$0] ?? NSNull()) }.joined(separator: ",")
+        if deferred {
+            return source + "\nreturn runtime.json(runtime.submit_trait_command('\(id)','\(method)',table.pack(\(args))))"
+        }
+        return source + "\nlocal result=runtime.\(method)(\(args))\n" + receipt(id, method: method)
+    }
+
+    private func verified(_ id: String) -> String {
         """
         local runtime=rawget(_G,"MacGamingTrainerHades")
         if type(runtime)~="table" or runtime.revision~="\(revision)" or not runtime.bootstrapId
           or not runtime.worldDefinitions or runtime.worldDefinitionsIdentity~="\(definitionsID)" then
           return '\(Self.unavailable(id))'
         end
+        """
+    }
+
+    func status(_ id: String) -> String {
+        """
+        \(verified(id))
         local result=runtime.status()
         \(receipt(id, method: "status"))
         """

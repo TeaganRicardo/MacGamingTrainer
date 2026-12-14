@@ -23,7 +23,6 @@ from module_contract_helpers import (  # noqa: E402
     check_module_localization,
     check_module_test_isolation,
     check_native_tool_paths,
-    check_packaged_worker_imports,
     check_single_module_production_isolation,
     check_supported_build_contract,
     verify_command_swift_flags,
@@ -92,7 +91,7 @@ precondition(!HadesCommand.diagnostics.requiresTargetOwnership && !HadesCommand.
 """,
 )
 
-# 5. Native tool paths, fixture preference isolation, and packaged worker import check.
+# 5. Native tool paths, fixture preference isolation and module boundaries.
 check_native_tool_paths({"Modules/hades/backend/transport.py": {}})
 check_module_fixture_preference_isolation(
     "hades",
@@ -100,22 +99,20 @@ check_module_fixture_preference_isolation(
     model_ctor="HadesTrainerModel",
     defaults_label="defaults",
 )
-check_packaged_worker_imports("hades", ("games.hades.time_warp_worker",))
 assert not check_module_test_isolation(ROOT, "hades"), check_module_test_isolation(ROOT, "hades")
 assert not check_single_module_production_isolation(ROOT, "hades"), (
     check_single_module_production_isolation(ROOT, "hades")
 )
 
-# 6. The opt-in App has exactly one Hades adapter, even in a mixed product.
+# 6. The default App has exactly one Hades adapter, even in a mixed product.
 for selection in ("hades", "all"):
     default = load_selection(selection)
     candidate = load_selection(selection, swift_worker="hades")
-    assert default.python_ids == default.ids and candidate.python_ids == tuple(
+    assert default == candidate and default.swift_worker == "hades"
+    assert default.python_ids == tuple(
         game_id for game_id in default.ids if game_id != "hades"
     )
-    assert tuple(item for item in default.modules if item.id != "hades") == tuple(
-        item for item in candidate.modules if item.id != "hades"
-    )
+    assert default.normalized()["swiftWorker"] == "hades"
     with tempfile.TemporaryDirectory() as directory:
         resources = Path(directory) / "Contents/Resources"
         plan = candidate.normalized()
