@@ -221,27 +221,60 @@ def _verify_executable_build_version(executable, manifest, linked_sdk, label='Ma
         print(f'{label} ({architecture}): minimum macOS {minimum}, linked SDK {sdk}')
 
 
-def _verify_swift_worker(contents, manifest, linked_sdk):
+def _verify_worker_signature(worker, manifest, module):
+    result = subprocess.run(['codesign', '--verify', '--strict', '--all-architectures', str(worker)],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f'Swift worker failed signature verification: {worker}\n{result.stderr.strip()}')
+    identifier = f'Identifier={manifest.app.bundle_identifier}.{worker.name}'
+    relative = module.requirements.entitlements
+    expected = plistlib.loads((ROOT / relative).read_bytes()) if relative else {}
+    for arch in manifest.architectures:
+        details = subprocess.run(
+            ['codesign', '--display', '--verbose=2', '--architecture', arch, '--entitlements', '-', '--xml', str(worker)],
+            capture_output=True, check=True,
+        )
+        if identifier.encode() not in details.stderr.splitlines():
+            raise ValueError(f'Swift worker signing identity mismatch ({arch}): {worker}')
+        actual = plistlib.loads(details.stdout) if details.stdout.strip() else {}
+        if actual != expected:
+            raise ValueError(f'Swift worker entitlements mismatch ({arch}): {worker}')
+
+
+def _verify_swift_workers(contents, manifest, linked_sdk):
     helpers = contents / 'Helpers'
     if helpers.is_symlink() or (helpers.exists() and not helpers.is_dir()):
         raise ValueError(f'Unsafe packaged helper directory: {helpers}')
     actual = set(helpers.iterdir()) if helpers.is_dir() else set()
-    if manifest.swift_worker is None:
-        if actual:
-            raise ValueError(f'Unrequested packaged helpers: {helpers}')
-        return
-    worker = helpers / f'{manifest.swift_worker}-worker'
-    if actual != {worker} or worker.is_symlink() or not worker.is_file() or not os.access(worker, os.X_OK):
-        raise ValueError(f'Expected only the selected executable Swift worker: {worker}')
-    _verify_native_library_architectures(worker, manifest.architectures)
-    if linked_sdk is not None:
-        _verify_executable_build_version(worker, manifest, linked_sdk, worker.name)
+    expected = {helpers / f'{module.id}-worker': module for module in manifest.modules
+                if module.id in manifest.swift_ids}
+    if actual != expected.keys():
+        raise ValueError(f'Packaged Swift workers differ from selection '
+                         f'(missing: {sorted(expected.keys() - actual)}, extra: {sorted(actual - expected.keys())})')
+    for worker, module in expected.items():
+        if worker.is_symlink() or not worker.is_file() or not os.access(worker, os.X_OK):
+            raise ValueError(f'Expected an executable Swift worker: {worker}')
+        _verify_native_library_architectures(worker, manifest.architectures)
+        _verify_worker_signature(worker, manifest, module)
+        if linked_sdk is not None:
+            _verify_executable_build_version(worker, manifest, linked_sdk, worker.name)
 
 
 def _verify_python_backend(resources, manifest):
     if not manifest.python_ids:
-        for path in (resources / 'Backend', resources / 'Python'):
-            if path.exists() or path.is_symlink():
+        python = resources / 'Python'
+        if python.exists() or python.is_symlink():
+            raise ValueError(f'Unexpected Python payload in Swift-only App: {python}')
+        # A shared native library still lives under Backend/core/native even
+        # when no selected module ships a Python adapter.
+        backend = resources / 'Backend'
+        allowed = set()
+        if any(module.requirements.process_time_warp for module in manifest.modules):
+            allowed = {'core', 'core/native', 'core/native/libMGTTimeWarp.dylib', 'core/native/LICENSE.fishhook'}
+        if backend.is_symlink() or (backend.exists() and (not allowed or not backend.is_dir())):
+            raise ValueError(f'Unexpected Python payload in Swift-only App: {backend}')
+        for path in backend.rglob('*'):
+            if path.is_symlink() or path.relative_to(backend).as_posix() not in allowed:
                 raise ValueError(f'Unexpected Python payload in Swift-only App: {path}')
         return set()
     version = verify_python_runtime(resources, manifest)
@@ -319,7 +352,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     marker = resources / 'GAME_MODULES.json'
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
-    _verify_swift_worker(contents, manifest, linked_sdk)
+    _verify_swift_workers(contents, manifest, linked_sdk)
     caches = _verify_python_backend(resources, manifest)
     time_warp_native = resources / 'Backend/core/native'
     if any(module.requirements.process_time_warp for module in manifest.modules):
@@ -390,7 +423,7 @@ def _probe_local_workers(app, selection):
         manifest = resources / 'Modules' / module.id / 'module.json'
         # The Swift worker has one executable. Its slices were checked
         # statically; hello exercises only the slice chosen by the local OS.
-        architectures = (None,) if module.id == selection.swift_worker else selection.architectures
+        architectures = (None,) if module.id in selection.swift_ids else selection.architectures
         for architecture in architectures:
             if architecture is None:
                 argv = [app / 'Contents/Helpers' / f'{module.id}-worker', manifest, '--game', module.id]
@@ -432,7 +465,7 @@ def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=Fal
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Verify the exact module app output.')
     parser.add_argument('game_id')
-    parser.add_argument('--swift-worker', metavar='ID', help='verify the selected bundled Swift worker instead of Python for ID')
+    parser.add_argument('--swift-worker', metavar='ID', help='require a declared packaged Swift worker for ID')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '

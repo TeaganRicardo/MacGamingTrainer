@@ -27,11 +27,11 @@ class BuildSelection:
     architectures: tuple
     minimum_macos: str
     product: bool
-    swift_worker: str | None = None
+    swift_ids: tuple[str, ...] = ()
 
     @property
     def python_ids(self):
-        return tuple(game_id for game_id in self.ids if game_id != self.swift_worker)
+        return tuple(game_id for game_id in self.ids if game_id not in self.swift_ids)
 
     @property
     def ids(self):
@@ -55,7 +55,7 @@ class BuildSelection:
             'id': self.selection_id,
             'moduleIDs': list(self.ids),
             'pythonModuleIDs': list(self.python_ids),
-            'swiftWorker': self.swift_worker,
+            'swiftWorkerIDs': list(self.swift_ids),
             'modules': modules,
             'app': {
                 'bundleIdentifier': self.app.bundle_identifier,
@@ -172,7 +172,8 @@ def swift_library_modules(game_ids, generated):
     """
     manifests = [load_manifest(game_id) for game_id in game_ids]
     modules = [module for module in swift_layout(manifests)['modules'] if module['role'] != 'app']
-    generate_module_sources(manifests, Path(generated))
+    # Harnesses inject their own clients, without an App's packaged helpers.
+    generate_module_sources(manifests, Path(generated), swift_workers=())
     return swift_module_sources(modules, ROOT, generated)
 
 
@@ -191,6 +192,7 @@ def swift_harness_resources(game_ids):
 
 
 def diagnostic_selection(module):
+    """Unfiltered input, including the Python command metadata needed to compile Swift."""
     return BuildSelection(
         (module,), module.app,
         module.frontend.architectures or (platform.machine(),),
@@ -200,27 +202,20 @@ def diagnostic_selection(module):
 
 def load_selection(selection='all', *, swift_worker=None):
     result = _load_selection(selection)
-    selected = [item.id for item in result.modules
-                if item.raw.get('buildRequirements', {}).get('swiftWorker') is True]
-    if len(selected) > 1:
-        raise ManifestError('Multiple Swift workers require a multi-worker build plan.')
-    if selected:
-        if swift_worker is not None and swift_worker != selected[0]:
-            raise ManifestError(f'Cannot override the selected Swift worker: {selected[0]}')
-        swift_worker = selected[0]
-    elif swift_worker is None:
-        return result
-    if swift_worker not in result.ids:
-        raise ManifestError(f'Swift worker is not in the selected App: {swift_worker}')
-    module = result.modules[result.ids.index(swift_worker)]
-    if module.raw.get('buildRequirements', {}).get('swiftWorker') is not True:
+    swift_ids = tuple(module.id for module in result.modules if module.requirements.swift_worker)
+    # The legacy option asserts a declared route; it cannot switch off siblings.
+    if swift_worker is not None and swift_worker not in swift_ids:
+        if swift_worker not in result.ids:
+            raise ManifestError(f'Swift worker is not in the selected App: {swift_worker}')
         raise ManifestError(f'{swift_worker}: no packaged Swift worker declared.')
     # Keep data and the resident contract, not a second executable adapter.
-    worker = replace(module, requirements=replace(module.requirements, lldb_python=False),
-                     backend_files=tuple(path for path in module.backend_files
-                                         if path.endswith('.json') or path in module.requirements.lua_scripts))
-    modules = tuple(worker if item.id == swift_worker else item for item in result.modules)
-    return replace(result, modules=modules, swift_worker=swift_worker)
+    modules = tuple(
+        replace(module, requirements=replace(module.requirements, lldb_python=False),
+                backend_files=tuple(path for path in module.backend_files
+                                    if path.endswith('.json') or path in module.requirements.lua_scripts))
+        if module.id in swift_ids else module for module in result.modules
+    )
+    return replace(result, modules=modules, swift_ids=swift_ids)
 
 
 def _load_selection(selection):

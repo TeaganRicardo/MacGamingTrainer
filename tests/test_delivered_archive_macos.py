@@ -29,8 +29,8 @@ def sign(app):
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True, capture_output=True)
 
 
-def signed_app(project, dist, selection):
-    """A small signed App that passes verify_module_build for reference_fixture."""
+def staged_app(project, dist, selection):
+    """Stage a small App with an optional Reference Python adapter."""
     app = dist / f"{selection.app.display_name}.app"
     resources = app / "Contents/Resources"
     package_app.stage_runtime(selection.normalized(), project, resources)
@@ -54,6 +54,8 @@ def signed_app(project, dist, selection):
             }
         )
     )
+    if not selection.python_ids:
+        return app
     python = resources / "Python"
     python.mkdir()
     package_app.write_python_runtime_metadata(
@@ -66,8 +68,6 @@ def signed_app(project, dist, selection):
         interpreter.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} "$@"\n', encoding="utf-8")
         interpreter.chmod(0o755)
     compile_startup(resources, [Path("Modules") / MODULE_ID / "backend/adapter.py"])
-    clean_signing_metadata(app, dist)
-    sign(app)
     return app
 
 
@@ -117,7 +117,9 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
         try:
             selection = product_support.load_selection(MODULE_ID)
             dist = root / "dist"
-            app = signed_app(project, dist, selection)
+            app = staged_app(project, dist, selection)
+            clean_signing_metadata(app, dist)
+            sign(app)
             with patch.object(verify_module_build, "WorkerSession", wraps=verify_module_build.WorkerSession) as session:
                 assert verify_delivery(dist, root / "delivered.zip") == (0, "")
                 session.assert_not_called()
