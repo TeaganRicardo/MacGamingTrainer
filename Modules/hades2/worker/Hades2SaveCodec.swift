@@ -78,6 +78,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     // a fresh baseline, so a later Apply cannot apply the same deltas twice.
     struct Document {
         var file: Hades2SaveDocument
+        var timestamp: UInt64?
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
@@ -205,7 +206,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             try file.replaceGameState(state)
         }
         if !document.claims.isEmpty || plan != nil { try checkGiftOverlap(afterGifts) }
-        return try file.encoded()
+        return try file.encoded(timestamp: document.timestamp)
     }
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
@@ -216,6 +217,14 @@ final class Hades2SaveCodec: SaveEditorCodec {
                     language: String) throws -> [SaveObject] {
         var entries = try entryIDs.contains { $0.hasPrefix("playerStat:") || $0.hasPrefix("resource:") }
             ? rows(document, language: language) : []
+        if entryIDs.contains(Hades2SaveAdvanced.timestampID) {
+            let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
+            var row = try browser.browse(document.file, path: [["saveContainer": "header"]],
+                                         search: "", offset: Hades2SaveAdvanced.timestampIndex, limit: 1).items[0]
+            row["operations"] = row["mutationKinds"]
+            row["displayValue"] = row["value"]
+            entries.append(row)
+        }
         let gear = entryIDs.filter(Hades2SaveEquipment.owns)
         if !gear.isEmpty {
             entries += try Hades2SaveEquipment.rows(document.file.gameState(), .init(text, language), requested: gear)
@@ -312,6 +321,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
     }
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+        if entryID == Hades2SaveAdvanced.timestampID {
+            draft.timestamp = try Hades2SaveAdvanced.timestamp(value)
+            return
+        }
         if entryID.hasPrefix("quest:") || entryID.hasPrefix("questObservation:"),
            let field = try Hades2SaveQuest(entryID, state: draft.file.gameState()) {
             field.write(value, to: &draft)

@@ -151,6 +151,32 @@ request("gift-again", "save_editor_stage", a, hecate)
 request("gift-rebuild", "save_editor_stage", a, gift("Hecate", "FutureGift", 5))
 request("restage", "save_editor_stage", a, set("TotalRequiredEnemyKills", 12))
 request("gift-zh", "save_editor_review", a, ["language": "zh-CN"])
+let stampID = #"save-container:["header","timestamp"]:2"#
+func stamp(_ value: Any) -> Object {
+    ["entryId": stampID, "operation": "set", "value": value, "language": "en"]
+}
+request("stamp-noop", "save_editor_stage", a, stamp("000100"))
+request("stamp-base64", "save_editor_stage", a,
+    stamp(["luaType": "string", "encoding": "base64", "value": "MDAxMjM="]))
+request("stamp-pad-bits", "save_editor_stage", a,
+    stamp(["luaType": "string", "encoding": "base64", "value": "MR=="]))
+request("stamp-undo", "save_editor_unstage", a, ["entryId": stampID, "language": "en"])
+request("stamp-stage", "save_editor_stage", a,
+    stamp(["luaType": "string", "value": "00018446744073709551614"]))
+for (i, value) in (["", " 9", "+1", "1.0", "18446744073709551616", "１２", true, 9, String(repeating: "0", count: 4_301),
+                    ["luaType": "number", "value": "7"]] as [Any]).enumerated() {
+    request("stamp-invalid-\(i)", "save_editor_stage", a, stamp(value), failure: true)
+}
+for (i, malformed) in ["MTIz=", "MTIz====", "MTI==", "M=Iz"].enumerated() {
+    request("stamp-padding-\(i)", "save_editor_stage", a,
+        stamp(["luaType": "string", "encoding": "base64", "value": malformed]), failure: true)
+}
+request("stamp-stale", "save_editor_stage", a,
+    ["entryId": String(stampID.dropLast()) + "3", "operation": "set", "value": "8"], failure: true)
+request("stamp-query", "save_editor_query", a, ["domain": "advanced", "language": "en",
+    "path": [["saveContainer": "header"]], "search": "timestamp"])
+request("stamp-detail", "save_editor_detail", a, ["entryId": stampID, "language": "en"])
+request("stamp-review", "save_editor_review", a, ["language": "zh-CN"])
 let target = root.appendingPathComponent("saves/Profile3.sav")
 let newer = try Data(contentsOf: root.appendingPathComponent("newer.sav"))
 try newer.write(to: target, options: .atomic)
@@ -159,13 +185,14 @@ let afterRollback = try Data(contentsOf: target)
 precondition(afterRollback == newer)
 request("preserved", "save_editor_review", a, ["language": "en"])
 let result = request("apply", "save_editor_apply", a, ["allowRunning": true,
-    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown", "gift:Hecate:GiftPoints"]])
+    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown", "gift:Hecate:GiftPoints", stampID]])
 try Data(contentsOf: target).write(to: root.appendingPathComponent("installed.sav"))
 request("stale", "save_editor_query", a, ["domain": "playerStats"], failure: true)
 request("stale-apply", "save_editor_apply", a, [:], failure: true)
 request("clean", "save_editor_review", result, ["language": "en"])
 request("summary-clean", "save_editor_query", result, overview)
 let reopened = request("gift-open", "save_editor_open", [:], ["source": key(3)])
+request("stamp-reopen", "save_editor_detail", reopened, ["entryId": stampID, "language": "en"])
 request("gift-reopen", "save_editor_stage", reopened, gift("Hecate", "GiftPoints", 1))
 request("gift-cancel", "save_editor_cancel", reopened)
 request("gift-close", "save_editor_close", reopened)
@@ -224,6 +251,15 @@ for (i, edit) in edits.enumerated() {
 let advanced = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("advanced.json"))) as! [Object]
 for (i, query) in advanced.enumerated() {
     request("advanced-\(i)", "save_editor_query", records, query)
+}
+let rawPage = request("raw-repeat", "save_editor_query", records,
+    ["domain": "discover", "search": "Room_A", "language": "en"])
+let rawID = (rawPage["items"] as! [Object])[0]["id"] as! String
+request("raw-detail", "save_editor_detail", records, ["entryId": rawID, "language": "en"])
+let ambiguousRaw = request("raw-ambiguous", "save_editor_query", records,
+    ["domain": "discover", "search": "RawNeedle", "language": "en"])
+for (i, row) in (ambiguousRaw["items"] as! [Object]).enumerated() {
+    request("raw-denied-\(i)", "save_editor_detail", records, ["entryId": row["id"]!], failure: true)
 }
 // The file was replaced after Open. Header and extra payloads still come
 // from the captured full document, not disk or a main-Lua-only reconstruction.
@@ -602,6 +638,16 @@ def record_queries():
 
 
 def advanced_queries():
+    for language in ("en", "zh-CN"):
+        for term, state in [("RawNeedle", "all"), ("DuoRaw", "ambiguous"), ("Room_A", "all"),
+                            ("STRASSE", "unknown"), ("GameplayTime", "unknown"), (" key ", "unknown"),
+                            ("QuietNaN", "unknown"), ("Binary", "unknown"), ("foo", "unknown"), ("Caf", "unknown")]:
+            yield dict(domain="discover", language=language, search=term, stateFilter=state)
+        # The Base64 display spelling is not a search alias. Neither a
+        # replacement character nor a match spanning the bad byte is valid.
+        for term in ("KEYSTRASSE", "键尾", "VALSTRASSE", "值尾", "KEYSTRASSE键尾", "base64:", "�"):
+            yield dict(domain="discover", language=language, search=term, stateFilter="unknown")
+        yield dict(domain="discover", language=language, search="RawNeedle", stateFilter="readOnly", offset=1, limit=1)
     header = {"saveContainer": "header"}
     payload = {"saveContainer": "payload"}
     binary = {"luaType": "string", "encoding": "base64", "value": "/w=="}
@@ -634,11 +680,15 @@ def record_edits():
                    value=value, language="en")
 
 
+STAMP_ID = 'save-container:["header","timestamp"]:2'
+
+
 def check_detail(actual, editor, generation):
     row = editor.investigate(actual["entryId"], language="en")
-    # Native Advanced remains read-only; semantic actions own all writes.
-    row.update(editable=False, mutationKinds=[], baselineGeneration=generation,
-               readOnlyReason="Native Save Editor can currently only display this record.")
+    row["baselineGeneration"] = generation
+    if row["id"] != STAMP_ID:
+        row.update(editable=False, mutationKinds=[],
+                   readOnlyReason="Native Save Editor can currently only display this record.")
     assert actual == row, actual["entryId"]
 
 
@@ -703,13 +753,19 @@ def check_records(answers, editor, root):
     for i, query in enumerate(advanced_queries()):
         page = editor.query(**query)
         for row in page["items"]:
-            if row["editable"]:
+            if row["editable"] and row["id"] != STAMP_ID:
                 row.update(editable=False, mutationKinds=[], readOnlyReason=(
                     "原生存档编辑器暂时只支持查看这条记录。" if query["language"] == "zh-CN"
                     else "Native Save Editor can currently only display this record."))
         actual = answers[f"advanced-{i}"]
         assert actual["baselineGeneration"] == answers["records"]["baselineGeneration"]
         assert (actual["total"], actual["items"]) == (page["total"], page["items"]), query
+        if query.get("search") == "Room_A" and query["language"] == "en":
+            assert answers["raw-repeat"] == actual
+    twins = answers["raw-ambiguous"]["items"]
+    assert len(twins) == 2 and twins[0]["id"] != twins[1]["id"]
+    assert [row["value"] for row in twins] == [1, 2]
+    assert answers["raw-repeat"]["items"][0]["value"] == "Room_A"
     raw, = answers["raw-discovery"]["items"]
     assert [raw] == editor.query(domain="discover", search="foo", stateFilter="editable", language="en")["items"]
     assert raw["id"] == "objective:\u0301foo" and raw["rawTyped"] and raw["mutationKinds"] == ["set"]
@@ -726,6 +782,9 @@ def check_records(answers, editor, root):
     for i, edit in enumerate(record_edits()):
         review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
         assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
+    # Query searches the baseline. Detail follows the same staged room edit as the worker.
+    check_detail(answers["raw-detail"], editor, generation)
+    assert answers["raw-detail"]["typedValue"] == {"luaType": "string", "value": "Room_B"}
     check_detail(answers["pinned-3"], editor, generation)
     assert answers["pinned-3"]["typedValue"] == {"luaType": "number", "value": 11.25}
     assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
@@ -1141,6 +1200,11 @@ def exercise(root):
     state["QuestStatus"] = LuaTable(0, 3, [
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
+    state["RawProbe"] = LuaTable(0, 6, [
+        ("Twin", table({"RawNeedle": 1})), ("Twin", table({"RawNeedle": 2})),
+        ("DuoRaw", 1), ("DuoRaw", 2), ("独立", "Straße"),
+        ("KeyStraße\udcff键尾", "ValStraße\udcfe值尾"),
+    ])
     records.header.timestamp = 2**64 - 1
     records.lua_values.append(LuaTable(1, 8, [
         (1.0, table({"number": 3})), (True, table({"boolean": 4})), ("\udcff", table({"bytes": "\udcfb"})),
@@ -1215,17 +1279,28 @@ def exercise(root):
     assert answers["gift-reopen"]["actions"][0]["before"] == 0
     assert answers["gift-reopen"]["actions"][0]["effects"][0]["before"] == 5
     assert answers["gift-cancel"]["actionCount"] == 0
+    compare_gifts("stamp-noop", expected.stage(STAMP_ID, "set", "000100"))
+    compare_gifts("stamp-base64", expected.stage(STAMP_ID, "set", "123"))
+    compare_gifts("stamp-pad-bits", expected.stage(STAMP_ID, "set", "1"))
+    compare_gifts("stamp-undo", expected.unstage(STAMP_ID))
+    compare_gifts("stamp-stage", expected.stage(STAMP_ID, "set", "18446744073709551614"))
+    compare_gifts("stamp-review", expected.review(language="zh-CN"))
+    check_detail(answers["stamp-detail"], expected, answers["a"]["baselineGeneration"])
+    assert answers["stamp-query"]["items"] == expected.query(
+        domain="advanced", language="en", path=[{"saveContainer": "header"}], search="timestamp")["items"]
+    assert answers["stamp-reopen"]["value"] == "18446744073709551614"
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
     assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
     result = answers["apply"]
-    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 5
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 6
     assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
-    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints"]
+    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints", STAMP_ID]
     previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
     assert (previous["root"] / "files/main/Profile3.sav").read_bytes() == (root / "newer.sav").read_bytes()
     actual = Hades2SaveDocument.load(root / "installed.sav")
     original = Hades2SaveDocument.from_bytes(initial["Profile2.sav"])
+    original.header.timestamp = 2**64 - 2
     original.lua_state["GameState"]["GameplayTime"] = 20.125
     original.lua_state["GameState"]["TotalRequiredEnemyKills"] = 12
     state = original.lua_state["GameState"]

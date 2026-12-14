@@ -201,6 +201,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 change["beforePresent"] = present
                 change["afterPresent"] = true
             }
+            if id == Hades2SaveAdvanced.timestampID {
+                change["beforePresent"] = true
+                change["afterPresent"] = true
+                change["typedBefore"] = ["luaType": "string", "value": row["value"]!]
+                change["typedAfter"] = ["luaType": "string", "value": action["value"]!]
+                change["typedValue"] = change["typedAfter"]
+                change["warning"] = row["warning"]
+            }
             change["entryId"] = id
             change["entityId"] = row["entityId"] ?? "entry:" + id
             change["entityName"] = row["entityName"] ?? row["name"]

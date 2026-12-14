@@ -259,16 +259,27 @@ struct Hades2SaveDocument {
         try values[0].setScalar(value, path: path[...], createParent: createParent)
     }
 
-    func encoded() throws -> Data {
+    func encoded(timestamp: UInt64? = nil) throws -> Data {
         var lua = Data([UInt8(values.count)])
         for value in values { value.append(to: &lua) }
-        if lua == originalLua { return original }
-        guard lua.count <= Self.luaLimit else { throw invalidDocument("Luabins size exceeded.") }
-        let block = try Self.transform(lua, encode: true)
-        // Header bytes are opaque to these semantic edits, including optional 0x12 cosmetics.
-        var result = Data(original.prefix(header.payloadOffset))
-        result.appendLE(UInt32(block.count))
-        result.append(block)
+        // A timestamp alone must not recompress the original Lua block.
+        var result: Data
+        if lua == originalLua {
+            guard let timestamp, timestamp != header.timestamp else { return original }
+            result = original
+        } else {
+            guard lua.count <= Self.luaLimit else { throw invalidDocument("Luabins size exceeded.") }
+            let block = try Self.transform(lua, encode: true)
+            result = Data(original.prefix(header.payloadOffset))
+            result.appendLE(UInt32(block.count))
+            result.append(block)
+        }
+        if let timestamp {
+            withUnsafeBytes(of: timestamp.littleEndian) { bytes in
+                let start = header.timestampOffset
+                result.replaceSubrange(start..<(start + bytes.count), with: bytes)
+            }
+        }
         guard result.count <= 64 * 1024 * 1024 else { throw invalidDocument("Save size exceeded.") }
         let sum = result.dropFirst(8).withUnsafeBytes {
             UInt32(adler32(1, $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count)))
