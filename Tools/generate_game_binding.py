@@ -119,22 +119,25 @@ def catalog_source(manifests):
     return HEADER + _imports('SwiftUI', SWIFT_CORE_MODULE, *games) + catalog_declaration(manifests)
 
 
-def generate_module_sources(manifests, directory: Path, *, swift_worker=None):
+def generate_module_sources(manifests, directory: Path, *, swift_workers=None):
     """Write each Swift module's generated sources under ``directory/<module>``.
 
     build.sh compiles ``directory/<module>/*.swift`` together with that
     module's own sources.
     """
     manifests = list(manifests)
-    if swift_worker is not None and swift_worker not in {item.id for item in manifests}:
-        raise ManifestError(f'Swift worker is not in the selected App: {swift_worker}')
+    if swift_workers is None:
+        swift_workers = {module.id for module in manifests if module.requirements.swift_worker}
+    unselected = set(swift_workers) - {item.id for item in manifests}
+    if unselected:
+        raise ManifestError(f'Swift worker is not in the selected App: {sorted(unselected)}')
     names = [manifest.frontend.swift_module for manifest in manifests]
     validate_swift_module_names([SWIFT_CORE_MODULE, SWIFT_APP_MODULE, *names])
     written = []
     for manifest in manifests:
         path = directory / manifest.frontend.swift_module / BINDING_FILENAME
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(binding_source(manifest, swift_worker=manifest.id == swift_worker), encoding='utf-8')
+        path.write_text(binding_source(manifest, swift_worker=manifest.id in swift_workers), encoding='utf-8')
         written.append(path)
     catalog = directory / SWIFT_APP_MODULE / CATALOG_FILENAME
     catalog.parent.mkdir(parents=True, exist_ok=True)
@@ -146,13 +149,13 @@ def generate_module_sources(manifests, directory: Path, *, swift_worker=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('game_ids', help='Comma-separated game module IDs.')
-    parser.add_argument('--swift-worker', metavar='ID', help='Select the packaged Swift worker for this game only.')
+    parser.add_argument('--swift-worker', metavar='ID', action='append', help='Override fixture worker IDs (repeatable).')
     parser.add_argument('--module-sources', metavar='DIRECTORY', required=True,
                         help='Write each Swift module\'s generated sources under DIRECTORY/<module>.')
     args = parser.parse_args(argv)
     try:
         manifests = [load_manifest(game_id) for game_id in args.game_ids.split(',')]
-        generate_module_sources(manifests, Path(args.module_sources), swift_worker=args.swift_worker)
+        generate_module_sources(manifests, Path(args.module_sources), swift_workers=args.swift_worker)
     except (ModuleInventoryError, ManifestError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2
