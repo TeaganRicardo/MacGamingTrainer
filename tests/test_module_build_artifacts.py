@@ -1,6 +1,7 @@
 """Verify shipped native slices, resident Lua and Python startup bytecode."""
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -41,8 +42,9 @@ def test_native_library_requires_every_declared_architecture():
 
 
 def test_swift_worker_requires_selected_helper_and_never_falls_back():
-    module = SimpleNamespace(id="fixture")
-    selection = SimpleNamespace(modules=(module,), swift_worker=module.id, python_ids=(), architectures=("arm64",))
+    module = SimpleNamespace(id="fixture", requirements=SimpleNamespace(entitlements="", process_time_warp=False))
+    selection = SimpleNamespace(modules=(module,), swift_ids=(module.id,), python_ids=(),
+                                app=SimpleNamespace(bundle_identifier="org.example"), architectures=("arm64",))
     with tempfile.TemporaryDirectory(prefix="mgt-worker-verifier-") as temporary:
         app = Path(temporary) / "Moved App.app"
         contents = app / "Contents"
@@ -60,11 +62,20 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
                 raise AssertionError(f"expected rejection: {reason}")
 
         def verify():
-            verify_module_build._verify_swift_worker(contents, selection, None)
+            verify_module_build._verify_swift_workers(contents, selection, None)
             verify_module_build._verify_python_backend(resources, selection)
 
-        with patch.object(verify_module_build, "_verify_native_library_architectures") as slices:
-            refused(verify, "executable Swift worker")
+        def codesign(argv, **options):
+            assert argv[0] == "codesign" and Path(argv[-1]) == helper
+            if argv[1] == "--verify":
+                assert "--strict" in argv and "--all-architectures" in argv
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            assert argv[1] == "--display" and "arm64" in argv
+            return subprocess.CompletedProcess(argv, 0, b"", b"Identifier=org.example.fixture-worker")
+
+        with patch.object(verify_module_build, "_verify_native_library_architectures") as slices, \
+             patch.object(verify_module_build.subprocess, "run", side_effect=codesign):
+            refused(verify, "missing:")
             helper.write_bytes(b"not executed")
             helper.chmod(0o644)
             refused(verify, "executable Swift worker")
@@ -77,12 +88,31 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
                 (resources / name).rmdir()
             stale = helper.with_name("other-worker")
             stale.touch()
-            refused(verify, "executable Swift worker")
+            refused(verify, "extra:")
             stale.unlink()
-            selection.swift_worker = None
-            refused(verify, "Unrequested packaged helpers")
+            selection.swift_ids = ()
+            refused(verify, "extra:")
+            selection.swift_ids = (module.id,)
+            module.requirements.process_time_warp = True
+            native = resources / "Backend/core/native"
+            native.mkdir(parents=True)
+            (native / "libMGTTimeWarp.dylib").touch()
+            (native / "LICENSE.fishhook").touch()
+            verify()
+            (native.parent / "server.py").touch()
+            refused(verify, "Unexpected Python payload")
 
-        selection.swift_worker = module.id
+        valid = subprocess.CompletedProcess([], 0, "", "")
+        bad_signatures = [
+            ([subprocess.CompletedProcess([], 1, "", "damaged")], "signature verification"),
+            ([valid, subprocess.CompletedProcess([], 0, b"", b"Identifier=org.example.other-worker")], "identity mismatch"),
+            ([valid, subprocess.CompletedProcess([], 0, plistlib.dumps({"wrong": True}),
+                                                 b"Identifier=org.example.fixture-worker")], "entitlements mismatch"),
+        ]
+        for replies, reason in bad_signatures:
+            with patch.object(verify_module_build.subprocess, "run", side_effect=replies):
+                refused(lambda: verify_module_build._verify_worker_signature(helper, selection, module), reason)
+
         manifest = resources / "Modules" / module.id / "module.json"
         with patch.object(verify_module_build, "WorkerSession", side_effect=OSError("unavailable")) as session:
             refused(lambda: verify_module_build._probe_local_workers(app, selection), "unavailable")

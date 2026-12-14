@@ -108,11 +108,9 @@ assert not check_single_module_production_isolation(ROOT, "hades"), (
 for selection in ("hades", "all"):
     default = load_selection(selection)
     candidate = load_selection(selection, swift_worker="hades")
-    assert default == candidate and default.swift_worker == "hades"
-    assert default.python_ids == tuple(
-        game_id for game_id in default.ids if game_id != "hades"
-    )
-    assert default.normalized()["swiftWorker"] == "hades"
+    assert default == candidate and "hades" in default.swift_ids
+    assert "hades" not in default.python_ids
+    assert "hades" in default.normalized()["swiftWorkerIDs"]
     with tempfile.TemporaryDirectory() as directory:
         resources = Path(directory) / "Contents/Resources"
         plan = candidate.normalized()

@@ -34,15 +34,13 @@ if [[ "${1:-}" == "--typecheck" ]]; then
     shift
 fi
 DEVELOPMENT_WORKER=0
-SWIFT_WORKER=""
 WORKER_ARGS=()
 if [[ "${1:-}" == "--development-worker" ]]; then
     DEVELOPMENT_WORKER=1
     shift
 elif [[ "${1:-}" == "--swift-worker" ]]; then
     [[ -n "${2:-}" && "$2" != -* ]] || { echo "--swift-worker requires a module ID." >&2; exit 2; }
-    SWIFT_WORKER="$2"
-    WORKER_ARGS=(--swift-worker "$SWIFT_WORKER")
+    WORKER_ARGS=(--swift-worker "$2")
     shift 2
 fi
 # Build selection is explicit and independent from MGT_GAME_ID, which is a
@@ -192,10 +190,6 @@ PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-${ROOT}/dist}"
 if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
     PUBLISH_DIST="$ROOT/.build/development-host"
 fi
-SWIFT_WORKER="$(manifest_field swiftWorker)"
-if [[ -n "$SWIFT_WORKER" ]]; then
-    WORKER_ARGS=(--swift-worker "$SWIFT_WORKER")
-fi
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
@@ -227,7 +221,7 @@ GENERATED_SWIFT_DIR="$GENERATED_DIR/swift-generated"
 SWIFT_SOURCE_LISTS="$GENERATED_DIR/swift-sources"
 SWIFT_MODULE_ORDER="$GENERATED_DIR/swift-modules.tsv"
 SWIFT_BUILD_DIR="$GENERATED_DIR/swift-build"
-"$PYTHON" "$BINDING_GENERATOR" "$GAME_SELECTION_CSV" --module-sources "$GENERATED_SWIFT_DIR" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"}
+"$PYTHON" "$BINDING_GENERATOR" "$GAME_SELECTION_CSV" --module-sources "$GENERATED_SWIFT_DIR"
 "$PYTHON" "$PACKAGE_APP" prepare-swift-inputs "$NORMALIZED_MANIFEST" "$ROOT" "$GENERATED_SWIFT_DIR" "$SWIFT_SOURCE_LISTS" > "$SWIFT_MODULE_ORDER"
 grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.generated.swift || {
     echo "Generated game catalog is invalid." >&2; exit 1;
@@ -327,23 +321,14 @@ compile_swift_modules() {
     done < "$SWIFT_MODULE_ORDER"
 }
 
-compile_worker() {
-    local arch="$1"
-    shift
-    "$PYTHON" "$ROOT/Tools/build_swift_worker.py" "$SWIFT_WORKER" --compiler "$SWIFTC" \
-        --target "$arch-apple-macosx$MIN_MACOS" --output "$GENERATED_DIR/worker.$arch" "$@"
-}
-
 # Compiler preflight is shared by normal builds and the lightweight PR path.
 for arch in "${ARCHITECTURES[@]}"; do
     # Semantic preflight catches cross-file access/type errors before the
     # optimized compiler path, where SwiftUI failures can otherwise crash with
     # an unhelpful constraint-solver stack dump.
     compile_swift_modules typecheck "$arch"
-    if [[ -n "$SWIFT_WORKER" ]]; then
-        compile_worker "$arch" --typecheck
-    fi
 done
+"$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
 record_build_timing "swift-typecheck"
 
 if [[ "$BUILD_MODE" == "typecheck" ]]; then
@@ -397,15 +382,10 @@ ASSET_INFO_PLIST="$GENERATED_DIR/asset-catalog-info.plist"
 record_build_timing "package-runtime"
 
 ARCH_BINARIES=()
-WORKER_BINARIES=()
 for arch in "${ARCHITECTURES[@]}"; do
     binary="$GENERATED_DIR/$EXECUTABLE.$arch"
     compile_swift_modules optimized "$arch" "$binary"
     ARCH_BINARIES+=("$binary")
-    if [[ -n "$SWIFT_WORKER" ]]; then
-        compile_worker "$arch"
-        WORKER_BINARIES+=("$GENERATED_DIR/worker.$arch")
-    fi
 done
 
 assemble_executable() {
@@ -420,11 +400,7 @@ assemble_executable() {
 }
 
 assemble_executable "${CONTENTS}/MacOS/${EXECUTABLE}" "${ARCH_BINARIES[@]}"
-if [[ -n "$SWIFT_WORKER" ]]; then
-    mkdir -p "$CONTENTS/Helpers"
-    WORKER_PATH="$CONTENTS/Helpers/$SWIFT_WORKER-worker"
-    assemble_executable "$WORKER_PATH" "${WORKER_BINARIES[@]}"
-fi
+"$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC"
 record_build_timing "swift-optimized"
 
 # Stage the selected backend and module resources from the same runtime plan.
@@ -450,9 +426,6 @@ NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
     --defer-signing \
     --clang "$CLANG" --sdk "$SDK" --minimum-macos "$MIN_MACOS" \
     --architectures "${ARCHITECTURES[@]}" > "$NATIVE_SIGN_LIST"
-if [[ -n "$SWIFT_WORKER" ]]; then
-    printf '%s\n' "$WORKER_PATH" >> "$NATIVE_SIGN_LIST"
-fi
 
 for game_id in "${GAME_IDS[@]}"; do
     module_manifest="$GENERATED_DIR/$game_id.normalized.json"
@@ -496,6 +469,7 @@ while IFS= read -r native_code; do
     codesign --force --sign - --timestamp=none "$native_code"
     codesign --verify --strict "$native_code"
 done < "$NATIVE_SIGN_LIST"
+"$PYTHON" "$PACKAGE_APP" sign-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS"
 
 if [[ -n "$PYTHON_MODULES_RAW" ]]; then
     # The bundled runtime contains nested Mach-O interpreters, libpython and extension

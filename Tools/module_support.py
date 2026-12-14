@@ -65,6 +65,7 @@ class BuildRequirements:
     test_prerequisites: tuple = ()
     process_time_warp: bool = False
     lua_scripts: tuple = ()
+    swift_worker: bool = False
 
 
 @dataclass(frozen=True)
@@ -306,11 +307,13 @@ def load_manifest(game_id: str) -> BuildManifest:
     req = raw.get('buildRequirements', {})
     if not isinstance(req, dict):
         raise ManifestError('buildRequirements must be an object.')
+    swift_worker = req.get('swiftWorker', False)
     lldb_python = req.get('lldbPython', False)
     debugger_entitlement = req.get('debuggerEntitlement', False)
     process_time_warp = req.get('processTimeWarp', False)
     if (
-        type(lldb_python) is not bool
+        type(swift_worker) is not bool
+        or type(lldb_python) is not bool
         or type(debugger_entitlement) is not bool
         or type(process_time_warp) is not bool
     ):
@@ -376,6 +379,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         tuple(test_prerequisites),
         process_time_warp=process_time_warp,
         lua_scripts=tuple(lua_scripts),
+        swift_worker=swift_worker,
     )
 
     native_libraries = []
@@ -483,6 +487,7 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             'executable': manifest.app.executable,
         },
         'buildRequirements': {
+            'swiftWorker': manifest.requirements.swift_worker,
             'lldbPython': manifest.requirements.lldb_python,
             'processTimeWarp': manifest.requirements.process_time_warp,
             'debuggerEntitlement': manifest.requirements.debugger_entitlement,
