@@ -369,6 +369,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         send("workshop_catalog", source=str(sample))
 
     profile_requests(send)
+    # Malformed polls must not close the replacement worker's seed window.
+    for invalid in (False, 1, None, "true"):
+        send("live_state", readOnly=invalid)
+    send("live_state", readOnly=True, pid=17)
+    send("restore_desired", **{**DESIRED_DEFAULTS, "infiniteHealth": True})
+    send("live_state", readOnly=True)
+    first_poll = requests[-1]
+    send("set_desired", feature="gameSpeed", value=1.5)
+    requests.append(first_poll)  # Replay the original receipt, not the newer intent.
+    send("restore_desired", **DESIRED_DEFAULTS)  # Too late, even with no target.
+    send("live_state")
+    send("live_state", readOnly=True)
+    send("diagnostics")
     manifest = load_manifest("deadcells").runtime
     stage(root, manifest)
     check_steam_slots(root, manifest)
