@@ -100,10 +100,23 @@ final class HadesColdConnect {
 
     func detach() { session.detach() }
 
+    private func checkingRecovery<T>(_ action: () throws -> T) throws -> T {
+        do { return try action() }
+        catch RecoveryFailure.confirmed { throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost") }
+        catch is RecoveryFailure { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
+        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+    }
+
+    func requireClear() throws {
+        guard let owner = session.binding else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
+        try checkingRecovery { try journal.requireClear(owner.lifetime) }
+    }
+
     func connect(
         _ target: BackendTarget, socketPath: String, deadline: ContinuousClock.Instant,
         current: () -> ProcessLifetime?, bootstrap: (MailboxBootstrapRequest) throws -> [String: Any],
-        verifiedPing: (String, ProcessLifetime) throws -> Bool, configure: (String) throws -> Receipt
+        verifiedPing: (String, ProcessLifetime) throws -> Bool, configure: (String) throws -> Receipt,
+        resume: ((String) throws -> Receipt)? = nil
     ) throws {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
         let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
@@ -111,30 +124,38 @@ final class HadesColdConnect {
         guard session.binding == nil, target.lifetime.pid > 0, !socketPath.isEmpty,
               current()?.same(target.lifetime) == true, ContinuousClock.now < deadline else { throw disconnected }
 
-        let owner: Session.Binding
-        let result: MailboxBootstrapResult
-        do {
-            owner = try session.bind(target)
-            result = try session.bootstrapMailbox(owner, method: "connect", socketPath: socketPath,
+        let owner = try checkingRecovery {
+            let binding = try session.bind(target)
+            try journal.requireClear(binding.lifetime)
+            return binding
+        }
+        func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
+        func ping() throws -> Bool {
+            guard valid() else { throw disconnected }
+            do {
+                let present = try verifiedPing(socketPath, owner.lifetime)
+                guard valid() else { throw disconnected }
+                return present
+            } catch let failure as WorkerFailure { throw failure }
+            catch { throw disconnected }
+        }
+        // Reuse a healthy resident, even after a worker restart. An error is
+        // not proof of absence; never follow a failed read with a bootstrap.
+        if let resume, try ping() {
+            try receive(.status, owner: owner, valid: valid, dispatch: resume)
+            return
+        }
+        let result = try checkingRecovery {
+            try session.bootstrapMailbox(owner, method: "connect", socketPath: socketPath,
                 deadline: deadline, definiteRefusals: ["incompatible"], current: current, dispatch: bootstrap)
-        } catch RecoveryFailure.confirmed { throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost") }
-        catch is RecoveryFailure { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
-        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+        }
         switch result {
         case .notSent: throw disconnected
         case .refused: throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
         case .unknown: throw unknown
         case .released: break
         }
-        func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
-        // The provider must Ping the selected endpoint (peer, PID, helper and
-        // game UUIDs), reject a tainted lease, and never bootstrap on failure.
-        guard valid() else { throw disconnected }
-        do {
-            guard try verifiedPing(socketPath, owner.lifetime), valid() else { throw disconnected }
-        } catch let failure as WorkerFailure { throw failure }
-        catch { throw disconnected }
-
+        guard try ping() else { throw disconnected }
         try receive(.configure, owner: owner, valid: valid, dispatch: configure)
     }
 
