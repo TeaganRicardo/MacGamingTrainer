@@ -147,7 +147,7 @@ var document = [String: Any]()
 for (index, input) in requests.enumerated() {
     var request = input
     let command = request["command"] as! String
-    if command == "save_editor_stage" || command == "save_editor_apply" {
+    if ["save_editor_stage", "save_editor_apply", "save_editor_target"].contains(command) {
         var params = request["params"] as! [String: Any]
         params["workspaceId"] = document["workspaceId"]!
         params["baselineGeneration"] = document["baselineGeneration"]!
@@ -250,6 +250,89 @@ def check_steam_slots(root, manifest):
                 snapshot = router.handle(backup)
             assert snapshot["ok"] and snapshot["result"]["target"] is None, snapshot
             assert snapshot["result"]["sourceSHA256"] == hashlib.sha256(originals[2]).hexdigest()
+
+
+def check_account_settings(root, manifest):
+    options = "dc_options.json"
+    preset = "customGameData_0_customPreset_3.json"
+
+    def member(account, name):
+        return {"rootId": "steam", "relativePath": f"{account}/{manifest.steam_app_id}/remote/{name}"}
+
+    source, target = "003", "12"
+    inputs = {
+        (source, options): {"savedAssistMode": {"revealMap": False}, "assistMode": {"revealMap": False}, "extra": "旧"},
+        (source, preset): {"startingMoney": 17, "other": [2**64 + 1, True]},
+        (target, options): {"showModsUI": True},
+        (target, preset): {"startingMoney": 4, "other": "target"},
+    }
+    expected = {options: {**inputs[source, options], "savedAssistMode": {"revealMap": True}},
+                preset: {**inputs[source, preset], "startingMoney": 321}}
+
+    def encoded(value):
+        return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+
+    requests = []
+
+    def send(command, **params):
+        requests.append({"id": str(len(requests)), "command": "save_editor_" + command, "params": params})
+
+    for name, other, field, value in [(options, preset, "assist.revealMap", True),
+                                       (preset, options, "custom.startingMoney", 321)]:
+        send("open", source=member(source, name), target=member(target, other))
+        send("stage", entryId=field, operation="set", value=value)
+        send("target", target=member(target, name))
+        send("target", target=member(target, other))
+        send("apply")
+        send("open", source=member(target, name))
+
+    requests.append({"id": "snapshots", "command": "core.save.list", "params": {}})
+
+    for implementation in ("swift", "python"):
+        home = root / f"settings-{implementation}"
+        with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
+            steam = next(Path(spec.path).expanduser() for spec in manifest.save_management.roots if spec.id == "steam")
+            assert steam.is_relative_to(home)
+            paths = {key: steam / member(*key)["relativePath"] for key in inputs}
+            for key, path in paths.items():
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(encoded(inputs[key]))
+            if implementation == "swift":
+                replies = launch(root, requests, "deadcells_swift_account_settings", home=home)
+            else:
+                adapter = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=home))
+                router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
+                replies = []
+                context = {}
+                with patch("logging.exception"):
+                    for request in requests:
+                        if request["command"] in ("save_editor_stage", "save_editor_target", "save_editor_apply"):
+                            request = {**request, "params": {**request["params"], **context}}
+                        reply = router.handle(request)
+                        replies.append(reply)
+                        if request["command"] == "save_editor_open":
+                            context = {key: reply["result"][key] for key in ("workspaceId", "baselineGeneration")}
+            snapshots = {row["id"]: row for row in replies.pop()["result"]["snapshots"]}
+            for start, name in [(0, options), (6, preset)]:
+                opened, staged, selected, refused, applied, reopened = replies[start:start + 6]
+                assert opened["result"]["target"] == member(source, name)
+                assert selected["result"]["target"] == member(target, name)
+                assert selected["result"]["review"] == staged["result"] and staged["result"]["count"] == 1
+                # An explicit cross-family pick must not abandon the last valid destination or the pending edit.
+                assert refused["error"] == {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}
+                receipt = applied["result"]
+                assert receipt["applied"] and receipt["verified"] and receipt["changeCount"] == 1
+                assert receipt["source"] == {**member(source, name), "kind": "currentFile"}
+                assert receipt["target"] == reopened["result"]["target"] == member(target, name)
+                digest = hashlib.sha256(encoded(expected[name])).hexdigest()
+                assert receipt["installedSHA256"] == reopened["result"]["sourceSHA256"] == digest
+                snapshot = snapshots[receipt["previousSnapshotId"]]
+                folder = Path(snapshot["path"]) / "files"
+                assert snapshot["valid"] and folder.resolve().is_relative_to(home.resolve())
+                original = folder / "steam" / member(target, name)["relativePath"]
+                assert original.read_bytes() == encoded(inputs[target, name])
+                assert paths[source, name].read_bytes() == encoded(inputs[source, name])
+                assert paths[target, name].read_bytes() == encoded(expected[name])
 
 
 def check_interrupted_members(root, manifest):
@@ -385,6 +468,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     manifest = load_manifest("deadcells").runtime
     stage(root, manifest)
     check_steam_slots(root, manifest)
+    check_account_settings(root, manifest)
     check_interrupted_members(root, manifest)
     # The CLI starts a separate worker with a fresh, empty home. No path to
     # the exported files or the profile fixtures below is supplied to it.
