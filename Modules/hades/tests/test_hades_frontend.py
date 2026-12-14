@@ -372,6 +372,13 @@ for line in sys.stdin:
             if time.monotonic() > deadline:
                 raise AssertionError("fixture did not release the captured reply")
             time.sleep(0.01)
+    if command == "set_feature" and state.get("refuseFeature"):
+        emit({
+            "type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
+            "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": False,
+            "error": {"code": "fixture_refused_feature", "presentation": "hades.input.invalid"},
+        })
+        continue
     if command == "set_fishing_chance" and state.get("refuseFishingChance"):
         emit({
             "type": "result",
@@ -2144,13 +2151,66 @@ func pump(_ seconds: TimeInterval = 0.05) {
             }
             check(commands().dropFirst(beforeResourceRefresh).compactMap { $0["command"] as? String }
                     == ["status", "set_resource"], "Preserved Gems edit changed dispatch order")
+            // A reply may disable the native editor but must never commit its
+            // draft. Reopen it between requests to exercise native suspension.
+            func holdUnrelatedEdit(_ command: String, reject: Bool = false, send: () -> Void) throws {
+                try FileManager.default.removeItem(at: statusCaptured)
+                try FileManager.default.removeItem(at: releaseStatus)
+                let before = commands().count
+                try modifyState {
+                    $0["holdRuntimeReply"] = command
+                    $0["refuseFeature"] = reject
+                }
+                send()
+                wait("unrelated \(command) paused the resource editor") {
+                    draftHost.layoutSubtreeIfNeeded()
+                    return model.busy && !resourceField.isEnabled
+                        && FileManager.default.fileExists(atPath: statusCaptured.path)
+                }
+                check(resourceField.stringValue == "456", "busy editor discarded its amount")
+                try Data().write(to: releaseStatus)
+                wait("unrelated \(command) settled") {
+                    draftHost.layoutSubtreeIfNeeded()
+                    return !model.busy && resourceField.isEnabled
+                }
+                check(commands().dropFirst(before).compactMap { $0["command"] as? String } == [command]
+                      && model.resources["Gems"] == 345, "unrelated command submitted the draft")
+                check(draftWindow.makeFirstResponder(resourceField) && resourceField.currentEditor()?.string == "456",
+                      "lost the paused draft after \(command), rejected=\(reject)")
+            }
+            draftHost.layoutSubtreeIfNeeded()
+            typeDraft("456", in: resourceField)
+            let toggle = HadesShortcutAction.invincibility.rawValue
+            try holdUnrelatedEdit("set_feature") { model.performShortcut(toggle) }
+            check(!model.isEnabled(.invincibility), "the first shortcut did not settle")
+            try holdUnrelatedEdit("set_feature", reject: true) { model.performShortcut(toggle) }
+            check(!model.isEnabled(.invincibility) && resetFeedback.last == .rejected,
+                  "fixture did not reject the second shortcut")
+            try holdUnrelatedEdit("set_feature") { model.performShortcut(toggle) }
+            check(model.isEnabled(.invincibility), "the control did not recover after rejection")
+            try modifyState {
+                var balances = $0["resources"] as! [String: Any]
+                balances["LockKeys"] = 9
+                $0["resources"] = balances
+            }
+            try holdUnrelatedEdit("set_boon_rarity") { model.setBoonForceLegendary(true) }
+            check(model.resources["LockKeys"] == 9 && model.boonForceLegendary,
+                  "the rarity reply did not update the unrelated resource")
+            let beforeCommit = commands().count
+            check(draftWindow.makeFirstResponder(nil), "could not submit the restored amount")
+            wait("one resource edit after unrelated requests") { !model.busy && model.resources["Gems"] == 456 }
+            check(commands().dropFirst(beforeCommit).compactMap { $0["command"] as? String } == ["set_resource"],
+                  "resuming the draft did not commit exactly once")
+
             try FileManager.default.removeItem(at: statusCaptured)
             try FileManager.default.removeItem(at: releaseStatus)
+            draftHost.layoutSubtreeIfNeeded()
             typeDraft("555", in: resourceField)
             let beforeResourceMutation = commands().count
             try modifyState {
                 $0["holdRuntimeReply"] = "set_feature"
                 var resources = $0["resources"] as! [String: Any]
+                resources["LockKeys"] = nil
                 resources["Gems"] = 14
                 $0["resources"] = resources
             }
@@ -2181,6 +2241,30 @@ func pump(_ seconds: TimeInterval = 0.05) {
             wait("Restore observed Gems for owner-retirement control") {
                 !model.busy && model.resources["Gems"] == 12
             }
+            draftHost.layoutSubtreeIfNeeded()
+            let beforeOwnerChanges = commands().count
+            typeDraft("789", in: resourceField)
+            model.loadProfile("Fixture")
+            wait("profile change discarded an unsubmitted amount") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !model.busy && resourceField.currentEditor() == nil && resourceField.stringValue == "12"
+            }
+            typeDraft("987", in: resourceField)
+            try setConnection(false, heroReady: false)
+            model.refreshFromHost()
+            wait("loss of target retired the resource editor") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !model.busy && !model.connected && !resourceField.isEnabled
+            }
+            try setConnection(true, heroReady: true)
+            model.refreshFromHost()
+            wait("the restored target did not inherit the draft") {
+                draftHost.layoutSubtreeIfNeeded()
+                return !model.busy && resourceField.isEnabled && resourceField.stringValue == "12"
+            }
+            check(commands().dropFirst(beforeOwnerChanges).compactMap { $0["command"] as? String }
+                    == ["load_profile", "status", "status"], "a retired draft was submitted")
+
             let multiplier = HadesTrainerModel.displayText(model.number(.damageMultiplier))
             let durableField = draftField("Damage Multiplier") {
                 $0.accessibilityLabel() == localization.string("hades.damageMultiplier") && $0.stringValue == multiplier
