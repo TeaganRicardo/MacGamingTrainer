@@ -11,14 +11,24 @@
 
 ## Owned Rosetta process (#1489, #1492)
 
-2026-12-14 · Apple silicon, macOS 27.0 · an owned Intel process, **not the game**. The ordinary Hades Swift worker makes the first connection itself, through the `debugserver` that macOS installs with Rosetta (`/Library/Apple/usr/libexec/oah/debugserver`). Neither LLDB, Python, Xcode nor Command Line Tools is loaded. The worker runs the connection in a short-lived copy of itself, so nothing else is packaged.
+2026-12-14 · Apple silicon · an owned Intel process, **not the game**. The ordinary Hades Swift worker makes the first connection itself, through the `debugserver` that macOS installs with Rosetta (`/Library/Apple/usr/libexec/oah/debugserver`). Neither LLDB, Python, Xcode nor Command Line Tools is loaded. The worker runs the connection in a short-lived copy of itself, so nothing else is packaged.
 
-| Optimized worker, 150 new processes | Median | p95 | Max |
+| Optimized worker, one new process per run | Runs | Median | Max |
 | --- | --- | --- | --- |
-| Connect to first acknowledged status | 397 ms | 406 ms | 971 ms |
-| Process stopped, summed over its missed frames | 313 ms | 318 ms | 332 ms |
+| macOS 27.0.1: connect to first acknowledged status | 150 | 397 ms | 971 ms |
+| macOS 27.0.1: process stopped, summed over its missed frames | 150 | 313 ms | 332 ms |
+| macOS 26.7.3 (hosted runner): connect to first acknowledged status | 40 | 401 ms | 673 ms |
+| macOS 26.7.3 (hosted runner): process stopped | 40 | 348 ms | 552 ms |
 
-Another 150 attach, call and release cycles in one process took 363 ms (median). None of the 300 failed, hung or ended the process. Reconnecting uses the mailbox already in the process and does not attach: 18 ms in the same worker and 21 ms in a new one (debug build, three runs). Xcode's LLDB with the shipping settings needed 17.0–17.6 s for an equivalent first connection to a similar process. A real game loads more images, so its times will differ.
+On macOS 27.0.1, another 150 attach, call and release cycles in one process took 363 ms (median). None of these 340 runs failed, hung or ended the process. Reconnecting uses the mailbox already in the process and does not attach: about 20 ms in the same worker or a new one (debug build). Xcode's LLDB with the shipping settings needed 17.0–17.6 s for an equivalent first connection to a similar process on macOS 27.0.1. A real game loads more images, so its times will differ.
+
+### Approval to attach
+
+macOS checks for approval before an attach, and may ask the person at the Mac, unless the target has the `com.apple.security.get-task-allow` entitlement. `codesign -d --entitlements -` shows it on the supported Hades executable (SHA-256 recorded in [#565](https://github.com/TeaganRicardo/MacGamingTrainer/issues/565)), and the test process is now signed the same way. With the entitlement, macOS 27.0.1 made no approval check, and the hosted runner connected without a window. The macOS 27.0.1 figures above used an unsigned process on a Mac where the check passed without asking.
+
+Without it, on macOS 26.7.3, `debugserver` waited in `task_for_pid` behind the approval window until the limit. The worker then reports `attach_denied`, ends the waiting server once the kernel shows that it never attached, and leaves the process running. While it waited, a newly built Intel program did not start, and that program was still stuck about 18 minutes later, after the server had been ended. In another run, five further connections made after the server was ended waited until their limit too, although their process had the entitlement. The unanswered window is the likely reason; nobody checked that it was still open. The wait probably also explains the stuck attaches to an unsigned helper in #565.
+
+### Outcomes
 
 `test_hades_direct_session.py` keeps these outcomes fixed:
 
@@ -26,11 +36,12 @@ Another 150 attach, call and release cycles in one process took 363 ms (median).
 - A signal the process handles while attached reaches it once, and the connection continues.
 - A call that never returns is interrupted after 8 s. A worker killed while attached still releases the process. Both stay unknown: that process is never attached again, and a restarted one connects normally.
 - If the library itself faults, Rosetta ends the process once the debugger lets it go. Xcode's LLDB has the same result, so this is not specific to Direct.
-- Never signal `debugserver`. Killing it while attached kills the process; closing its socket releases it.
+- An attach that never gets approval is reported as denied, and its server does not stay behind.
+- Never kill `debugserver` while it is attached: the process dies too. Closing its socket releases the process.
 
-Known limits, found by forcing them on the same kind of process: a signal still pending at the moment of release can end it (about half the runs under a 200 Hz signal timer), and so can a frame that lands within about a millisecond of the 3 s limit. The second is reported as unknown.
+Known limits, found by forcing them on the same kind of process: a signal still pending at the moment of release can end it (half or more of the runs under a 200 Hz signal timer), and so can a frame that lands within about a millisecond of the 3 s limit. Both are reported as unknown.
 
-Still unverified: the real game, whether it uses signal timers, Game Mode, a Mac without Xcode or Command Line Tools, whether macOS asks for permission on a Mac that never debugged anything, and the signed App.
+Not covered here: whether the game uses signal timers, Game Mode, a Mac without Xcode or Command Line Tools, and a connection made by the signed App itself. [#1565](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1565) reports first connections to the real game by the worker from the signed App’s ZIP.
 
 ## Evidence still missing
 
