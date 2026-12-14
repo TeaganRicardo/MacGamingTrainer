@@ -22,7 +22,7 @@ from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
 from games.hades2.save_advanced import AdvancedMutationError, typed_value
 from games.hades2.save_arcana import CARDS, LAYOUT
-from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
+from games.hades2.save_document import Hades2SaveDocument, LuaTable, _MAX_DECOMPRESSED_BYTES, _encode_luabins
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
@@ -321,6 +321,34 @@ request("names-compact", "save_editor_apply", renamed, ["allowRunning": true,
 try Data(contentsOf: namePath).write(to: root.appendingPathComponent("compact.sav"))
 request("names-close", "save_editor_close", renamed)
 let extras = request("extra-open", "save_editor_open", [:], ["source": key(18)])
+// NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
+let wide = NSDecimalNumber(string: "18446744073709551616")
+let lossy = NSDecimalNumber(string: "18446744073709551617")
+func nestedExtra(_ key: NSNumber, _ value: NSNumber) -> Object {
+    let pair: Object = ["key": ["luaType": "number", "value": key] as Object,
+                        "value": ["luaType": "number", "value": value] as Object]
+    let outer: Object = ["key": ["luaType": "string", "value": "nested"],
+                         "value": ["luaType": "table", "entries": [pair]] as Object]
+    return field(extra(2), ["luaType": "table", "entries": [outer]] as Object)
+}
+for position in ["key", "value"] {
+    let prefix = "extra-wide-" + position
+    let valid = nestedExtra(wide, wide)
+    let invalid = position == "key" ? nestedExtra(lossy, wide) : nestedExtra(wide, lossy)
+    let receipt = request(prefix, "save_editor_stage", extras, valid)
+    let conflict = request(prefix, "save_editor_stage", extras, invalid, failure: true)
+    precondition(conflict["code"] as? String == "duplicate_conflict")
+    let bad = request(prefix + "-bad", "save_editor_stage", extras, invalid, failure: true)
+    let replay = request(prefix + "-bad", "save_editor_stage", extras, invalid, failure: true)
+    precondition((bad as NSDictionary).isEqual(to: replay))
+    let kept = request(prefix + "-kept", "save_editor_review", extras, ["language": "en"])
+    precondition((receipt as NSDictionary).isEqual(to: kept))
+}
+let floating = NSNumber(value: Double(0x1p64))
+request("extra-wide-mixed", "save_editor_stage", extras, nestedExtra(wide, floating))
+let swapped = request("extra-wide-mixed", "save_editor_stage", extras, nestedExtra(floating, wide), failure: true)
+precondition(swapped["code"] as? String == "duplicate_conflict")
+request("extra-wide-clear", "save_editor_cancel", extras)
 let extraPath = root.appendingPathComponent("saves/Profile18.sav")
 let values = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("extras.json"))) as! [Object]
 for (i, var edit) in values.enumerated() {
@@ -351,6 +379,11 @@ request("extra-name", "save_editor_stage", edited, field(notable(2), "Second"))
 request("extra-compact", "save_editor_apply", edited, ["allowRunning": true, "draftEntryIds": draftKeys])
 try Data(contentsOf: extraPath).write(to: root.appendingPathComponent("extras-compact.sav"))
 request("extra-close", "save_editor_close", edited)
+let full = request("extra-limit-open", "save_editor_open", [:], ["source": key(19)])
+request("extra-limit-exact", "save_editor_stage", full, field(extra(1), "B"))
+request("extra-limit-over", "save_editor_stage", full, field(extra(1), "BC"), failure: true)
+request("extra-limit-kept", "save_editor_review", full, ["language": "en"])
+request("extra-limit-close", "save_editor_close", full)
 func resource(_ name: String, _ value: Any) -> Object {
     ["entryId": "resource:" + name, "operation": "set", "value": value, "language": "en"]
 }
@@ -437,9 +470,6 @@ for (id, operation, value) in [
     request("invalid-\(id)-\(value)", "save_editor_stage", records,
             ["entryId": id, "operation": operation, "value": value], failure: true)
 }
-// NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
-let wide = NSDecimalNumber(string: "18446744073709551616")
-let lossy = NSDecimalNumber(string: "18446744073709551617")
 for size in [0, 70_000] {
     var edit: Object = ["entryId": "history:run:1:GameplayTime", "operation": "set", "value": wide,
                         "extra": lossy, "padding": String(repeating: " ", count: size)]
@@ -1487,6 +1517,21 @@ def check_extras(root, service, game, answers):
                 action["mutationKinds"] = ["set", "unset"]
         assert answers[key] == dict(expected, baselineGeneration=generation), key
 
+    for position in ("key", "value"):
+        key = "extra-wide-" + position
+        pair = {"key": typed_value(2**64), "value": typed_value(2**64)}
+        nested = {"luaType": "table", "entries": [{"key": typed_value("nested"),
+                  "value": {"luaType": "table", "entries": [pair]}}]}
+        editor.stage(ids[1], "set", nested)
+        pair[position]["value"] += 1
+        try:
+            editor.stage(ids[1], "set", nested)
+        except AdvancedMutationError as error:
+            assert answers[key + "-bad"]["presentation"] == error.presentation
+        else:
+            raise AssertionError(position)
+        review(key + "-kept", editor.review())
+    editor.cancel()
     for i, edit in enumerate(extra_edits()):
         key = f"extra-edit-{i}"
         try:
@@ -1520,6 +1565,17 @@ def check_extras(root, service, game, answers):
         actual = Hades2SaveDocument.load(root / f"extras{suffix}.sav")
         assert actual.header == editor.document.header
         assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
+
+    editor = Hades2SaveWorkspace.open(service, source=dict(source, relativePath="Profile19.sav"), game_path=game)
+    generation = answers["extra-limit-open"]["baselineGeneration"]
+    review("extra-limit-exact", editor.stage(ids[0], "set", "B"))
+    try:
+        editor.stage(ids[0], "set", "BC")
+    except AdvancedMutationError as error:
+        assert answers["extra-limit-over"]["presentation"] == error.presentation
+    else:
+        raise AssertionError("oversized luabins")
+    review("extra-limit-kept", editor.review())
 
 
 def check_notable(root, service, game, answers):
@@ -1759,6 +1815,10 @@ def exercise(root):
     extras.lua_values.extend([0, None, "Café", "\udcff", table({"Original": True}), float("nan"),
                               LuaTable(0, 2, [("\udcfe", None), ("\udcfe", True)])])
     (saves / "Profile18.sav").write_bytes(extras.to_bytes())
+    full = Hades2SaveDocument.from_bytes(document(19, "limit"))
+    full.lua_values.extend(["A", ""])
+    full.lua_values[-1] = "x" * (_MAX_DECOMPRESSED_BYTES - len(_encode_luabins(full.lua_values)))
+    (saves / "Profile19.sav").write_bytes(full.to_bytes())
     (root / "extras.json").write_text(json.dumps(extra_edits(), allow_nan=False))
     legacy.header.game_version, legacy.header.cosmetics_points = 17, None
     (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))

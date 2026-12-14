@@ -259,7 +259,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
             edits[slot] = slot.isEmpty ? Data(count: MemoryLayout<UInt32>.size) : Data()
             formatSource = document.file
         }
-        return try file.encoded(headerEdits: edits)
+        do { return try file.encoded(headerEdits: edits) }
+        catch let failure as SaveFailure where !document.payloadEdits.isEmpty {
+            throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation", failure.description)
+        }
     }
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
