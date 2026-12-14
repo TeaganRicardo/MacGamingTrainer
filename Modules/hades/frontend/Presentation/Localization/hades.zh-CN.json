@@ -381,6 +381,7 @@
     "hades.scene.main_menu": "主菜单",
     "hades.scene.unknown": "未知场景",
     "hades.manage.exiting": "正在关闭…",
+    "hades.action.retryAfterRestart": "重启后重连",
     "hades.status.awaitingDetect": "等待检测",
     "hades.status.releaseMetadataAdvisory": "安装的发行版本信息与支持版本的记录不同：{0}。",
     "hades.status.awaitingScene": "已连接 · 等待可操作场景",

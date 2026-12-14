@@ -43,7 +43,7 @@ for raw in sys.stdin:
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
     }
     snapshot = log.with_suffix(".snapshot")
-    if command == "status" and snapshot.exists():
+    if (command == "status" or (command == "set_feature" and held)) and snapshot.exists():
         result["result"] = json.loads(snapshot.read_text(encoding="utf-8"))
     if command == "set_boon_rarity":
         params = req["params"]
@@ -51,7 +51,7 @@ for raw in sys.stdin:
             "connected": False, "heroReady": False,
             "boonRarityTarget": params["target"], "boonForceLegendary": params["forceLegendary"],
         }
-    if command == "set_feature" and held:
+    if command == "set_feature" and held and not snapshot.exists():
         result.pop("result")
         result.update(ok=False, error={"code": "fixture_refused_toggle", "presentation": "hades.error.invalidValue"})
     print(json.dumps(result), flush=True)
@@ -167,6 +167,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
         ]
         func checkObservationScope() {
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            enableNativeAccessibility()
             let observationWorker = worker.deletingLastPathComponent().appendingPathComponent("observation.py")
             do { try FileManager.default.copyItem(at: worker, to: observationWorker) }
             catch { fatalError("Cannot stage observation worker: \(error)") }
@@ -190,10 +191,11 @@ func wait(_ reason: String, _ test: () -> Bool) {
             let subscription = context.objectWillChange.sink { _ in hostPublishes += 1 }
             defer { subscription.cancel() }
             wait("observation fixture startup") { observed.backendAvailable && !observed.busy }
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 2650),
+            let application = TrainerApplicationCoordinator(contexts: [page], localization: observationLocalization)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 2650),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: page.content
+            let host = NSHostingView(rootView: TrainerGamePages(application: application)
                 .environmentObject(observationLocalization).trainerTheme(.standard))
             window.contentView = host
             defer { window.close() }
@@ -286,6 +288,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             condition("the rendered Sell Boons action disabled during the request") {
                 HadesSectionProbe.sellStates.last == false
             }
+            check(!observed.defersActionDimming, "ordinary refresh incorrectly deferred its disabled state")
             finishRefresh()
             condition("the rendered Sell Boons action restored after reply") { HadesSectionProbe.sellStates.last == true }
             let connectedRefresh = HadesSectionProbe.counts
@@ -339,10 +342,73 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(!observed.isActive(.invincibility) && observed.isDormant(.invincibility),
                   "the isolated feature retained active or lost dormant observation")
 
-            observed.applyBackendPayload(detached)
-            settle()
             let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
             let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+            healthPayload(81, features: ["invincibility": false])
+            settle()
+            func sellButton() -> NativeAccessibilityControl? {
+                namedNativeControl(host, role: "AXButton", name: observationLocalization.string("hades.open"))
+            }
+            condition("Sell starts enabled") { sellButton()?.enabled == true }
+            let ack: [String: Any] = [
+                "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
+                "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": 81,
+                "resources": ["Gems": 12], "canOpenSellTraits": true,
+                "features": ["invincibility": true], "activeFeatures": ["invincibility": true],
+            ]
+            try! JSONSerialization.data(withJSONObject: ack).write(to: snapshot)
+            try! Data().write(to: hold)
+            HadesSectionProbe.counts = [:]
+            HadesSectionProbe.sellStates = []
+            HadesSectionProbe.switchStates = []
+            func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
+                namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
+            }
+            let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
+            let sectionPasses = HadesSidebarProbe.sectionPasses
+            check(sectionPasses > 0 && sidebarButton(disconnect)?.enabled == true
+                  && sidebarButton(refreshKey)?.enabled == true, "connected sidebar not mounted")
+            let sentBefore = try! String(contentsOf: observationLog, encoding: .utf8).split(separator: "\n").count
+            var accepted: Bool?
+            observed.setFeature(.invincibility, value: true) { accepted = $0 }
+            condition("connected toggle held") {
+                observed.busy && !FileManager.default.fileExists(atPath: hold.path)
+            }
+            settle()
+            check(observed.connected && observed.isEnabled(.invincibility) && !observed.isActive(.invincibility)
+                  && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
+                  && observed.resourceEditorUnavailableReason != nil && !observed.preservesResourceDraft,
+                  "pending toggle admitted a competing action, lost intent or retained a stale draft")
+            check(observed.defersActionDimming && sellButton()?.enabled == false,
+                  "toggle must delay only visual dimming, not accessibility or admission")
+            check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
+                  && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
+            _ = sidebarButton(disconnect)?.press()
+            _ = sidebarButton(refreshKey)?.press()
+            _ = sellButton()?.press()
+            let heldViews = HadesSectionProbe.counts
+            try! Data().write(to: release)
+            condition("connected toggle acknowledged") { accepted == true && !observed.busy }
+            settle()
+            try! FileManager.default.removeItem(at: snapshot)
+            print("connected_toggle held=\(heldViews) all=\(HadesSectionProbe.counts) sell=\(HadesSectionProbe.sellStates) switch=\(HadesSectionProbe.switchStates)")
+            check(observed.isActive(.invincibility) && observed.canOpenSellTraitsAction
+                  && !HadesSectionProbe.switchStates.isEmpty && HadesSectionProbe.switchStates.allSatisfy { $0 }
+                  && HadesSectionProbe.counts["HadesTrainerView"] == nil,
+                  "connected switch regressed or page re-evaluated during a confirmed toggle")
+            check(HadesSectionProbe.sellStates.contains(false) && sellButton()?.enabled == true
+                  && !observed.defersActionDimming, "Sell must recover after ACK")
+            let sent = try! String(contentsOf: observationLog, encoding: .utf8)
+            let toggleCommands = sent.split(separator: "\n").dropFirst(sentBefore).map {
+                (try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any])["command"] as! String
+            }
+            check(toggleCommands == ["set_feature"], "a disabled button dispatched during a toggle")
+            check(HadesSidebarProbe.sectionPasses == sectionPasses && !HadesSidebarProbe.deferred
+                  && sidebarButton(disconnect)?.enabled == true && sidebarButton(refreshKey)?.enabled == true,
+                  "a toggle rebuilt sidebar navigation or left connection controls disabled")
+
+            observed.applyBackendPayload(detached)
+            settle()
             try! Data().write(to: hold)
             HadesSectionProbe.counts = [:]
             var outcome: Bool?
@@ -390,6 +456,14 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(observed.boonRarityTarget == "Epic" && observed.boonForceLegendary && observed.boonForceDuo
                     && observed.effectiveBoonRarityTarget == "Epic",
                   "the earlier rarity edit lost its acknowledgement or reset an omitted field")
+            let common = "trainer.section." + HadesWorkbenchSection.common.id
+            func commonButton() -> NativeAccessibilityControl? {
+                nativeAccessibilityControls(host).first { $0.identifier == common }
+            }
+            check(commonButton()?.press() == true, "sidebar navigation refused an actual selection")
+            condition("sidebar selection changes after a feature toggle") {
+                commonButton()?.selected == true && HadesSidebarProbe.sectionPasses > sectionPasses
+            }
         }
 
         func checkNativeReasons(occupied: Bool) {
@@ -890,7 +964,7 @@ def instrument_observation(root):
             assert observed.count(feature_state) == 1
             observed = observed.replace(
                 feature_state,
-                '        if feature == .invincibility { HadesSectionProbe.record("HadesCommonInvincibilityRow") }\n'
+                '        if feature == .invincibility { HadesSectionProbe.record("HadesCommonInvincibilityRow"); HadesSectionProbe.switchStates.append(model.isEnabled(feature) && model.canEditIntent) }\n'
                 '        return model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)',
             )
         patched[path].write_text(observed, encoding="utf-8")
@@ -898,6 +972,7 @@ def instrument_observation(root):
     probe.write_text("""@MainActor package enum HadesSectionProbe {
     package static var counts: [String: Int] = [:]
     package static var sellStates: [Bool] = []
+    package static var switchStates: [Bool] = []
     package static func record(_ name: String) { counts[name, default: 0] += 1 }
     package static func sell(_ enabled: Bool) -> Bool {
         sellStates.append(enabled)
@@ -905,7 +980,26 @@ def instrument_observation(root):
     }
 }
 """, encoding="utf-8")
-    return patched, {"Hades": [probe]}
+    sidebar = ROOT / "Sources/Core/Host/TrainerHost.swift"
+    text = sidebar.read_text(encoding="utf-8")
+    start = text.index("struct TrainerHostSidebarSections")
+    body = text.index(marker, start) + len(marker)
+    text = text[:body] + "        let _ = HadesSidebarProbe.recordSections()\n" + text[body:]
+    call = "        TrainerSidebarCard(\n"
+    assert text.count(call) == 1
+    patched[sidebar] = root / sidebar.name
+    patched[sidebar].write_text(text.replace(
+        call, "        let _ = HadesSidebarProbe.recordBusy(busyAnimation != nil || (reduceMotion && model.defersActionDimming))\n" + call
+    ), encoding="utf-8")
+    sidebar_probe = root / "HadesSidebarProbe.swift"
+    sidebar_probe.write_text("""@MainActor package enum HadesSidebarProbe {
+    package static var sectionPasses = 0
+    package static var deferred = false
+    package static func recordSections() { sectionPasses += 1 }
+    package static func recordBusy(_ value: Bool) { deferred = value }
+}
+""", encoding="utf-8")
+    return patched, {"Hades": [probe], "TrainerCore": [sidebar_probe]}
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:

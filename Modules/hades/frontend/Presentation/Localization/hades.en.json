@@ -381,6 +381,7 @@
     "hades.scene.main_menu": "Main Menu",
     "hades.scene.unknown": "Unknown Scene",
     "hades.manage.exiting": "Closing...",
+    "hades.action.retryAfterRestart": "Retry After Restart",
     "hades.status.awaitingDetect": "Awaiting Detection",
     "hades.status.releaseMetadataAdvisory": "Installed release details differ from the supported release metadata: {0}.",
     "hades.status.awaitingScene": "Connected · Waiting For An Operable Scene",

@@ -35,6 +35,7 @@ struct TrainerSidebarCard<Actions: View>: View {
     let presentation: TrainerGamePresentation
     let connected: Bool
     let busy: Bool
+    let busyAnimation: Animation?
     let targetRunning: Bool
     let operationToken: TrainerTextToken
     let statusToken: TrainerTextToken
@@ -54,12 +55,14 @@ struct TrainerSidebarCard<Actions: View>: View {
         detailToken: TrainerTextToken,
         selected: Bool = true,
         onSelect: @escaping () -> Void = {},
+        busyAnimation: Animation? = nil,
         @ViewBuilder actions: () -> Actions
     ) {
         self.descriptor = descriptor
         self.presentation = presentation
         self.connected = connected
         self.busy = busy
+        self.busyAnimation = busyAnimation
         self.targetRunning = targetRunning
         self.operationToken = operationToken
         self.statusToken = statusToken
@@ -88,7 +91,7 @@ struct TrainerSidebarCard<Actions: View>: View {
             .fill(statusColor)
             .frame(width: 8, height: 8)
             .frame(width: theme.sidebarTrailingColumnWidth, height: 12)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: busy)
+            .animation(busyAnimation ?? TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: busy)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: connected)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: targetRunning)
             .help(statusHelp)
