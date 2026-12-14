@@ -189,7 +189,13 @@ final class Hades2Worker: WorkerAdapter {
                 errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
             }
-            return try publish(reader.status(), full: true)
+            do {
+                return try publish(reader.status(), full: true)
+            } catch let failure as WorkerFailure {
+                previous = nil
+                errorState = reader.statusError(failure, presence: presence)
+                throw failure
+            }
         case .catalog:
             guard let generation = params["generation"] as? String,
                   let reply = try reader?.catalog(generation) else {
@@ -369,12 +375,8 @@ final class Hades2SnapshotReader {
         }
     }
 
-    /// A confirmed action belongs only to this error reply. Passive observation
-    /// never publishes it, and a failed observation never replaces the baseline.
-    func resourceError(_ failure: WorkerFailure, presence: Hades2Presence) -> WorkerReply? {
-        defer { failedAction = nil }
+    private func errorSnapshot(_ failure: WorkerFailure, presence: Hades2Presence) -> Object? {
         guard var state = latest.projected() else { return nil }
-        if let failedAction { state.merge(failedAction) { _, value in value } }
         switch failure.code {
         case "waiting": state["status"] = "waiting"
         case "outcome_unknown", "restart_required": state["status"] = "restart_required"
@@ -382,6 +384,29 @@ final class Hades2SnapshotReader {
         default: return nil
         }
         state["recovery"] = presence.recovery(observing: source.lifetime) ?? NSNull() as Any
+        return state
+    }
+
+    func statusError(_ failure: WorkerFailure, presence: Hades2Presence) -> WorkerReply? {
+        // A passive reader has no explicit status transaction to report.
+        guard journal != nil, var state = errorSnapshot(failure, presence: presence) else { return nil }
+        state["lastAction"] = NSNull()
+        // A refused or malformed status must not copy a previous action from
+        // the cached observation. Only a decoded status can own a receipt.
+        if let recovery = state["recovery"] as? Object, recovery["method"] as? String == "status",
+           recovery["receipt"] is Object, let lastObservation {
+            for key in Hades2Worker.actionFields { state[key] = lastObservation[key] }
+            state["lastAction"] = lastObservation["lastAction"] ?? NSNull()
+        }
+        return scoped(state)
+    }
+
+    /// A confirmed action belongs only to this error reply. Passive observation
+    /// never publishes it, and a failed observation never replaces the baseline.
+    func resourceError(_ failure: WorkerFailure, presence: Hades2Presence) -> WorkerReply? {
+        defer { failedAction = nil }
+        guard var state = errorSnapshot(failure, presence: presence) else { return nil }
+        if let failedAction { state.merge(failedAction) { _, value in value } }
         return scoped(state)
     }
 
