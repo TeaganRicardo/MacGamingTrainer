@@ -309,13 +309,14 @@ if __name__ == "__main__":
         # Keep the old full differential as a separate check until retirement.
         limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES
         expected = scene_replies(root, run, "python", limit)
-        output = root / "swift-scenes.json"
+        output = root / "swift-session.json"
         subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,
                         "--limit", str(limit), "--output", output], check=True)
-        for left, right in zip(expected, json.loads(output.read_bytes()), strict=True):
+        evidence = json.loads(output.read_bytes())
+        for left, right in zip(expected, evidence["scenes"], strict=True):
             assert left == right, (left["id"], str(left)[:400], str(right)[:400])
         print(f"Hades II scene replay: {len(expected)} Host replies matched Python")
         check_observations(root)
-        from hades2_worker_recovery import check_recovery
-        check_recovery(root, run)
+        from hades2_recovery_oracle import compare_recovery
+        compare_recovery(root, run, evidence["recovery"])
         verify_owned_mailbox(root, run)
