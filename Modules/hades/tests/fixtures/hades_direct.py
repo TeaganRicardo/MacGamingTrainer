@@ -324,6 +324,8 @@ def journey(session, binary, report, reads):
             (root / mode).touch()
             failed, _ = request("status", mode)
             assert line() == f"declined {code}"
+            if mode == "generation":
+                assert line() == f"declined {code}"  # Only one renewal, even if Lua changes again.
             assert failed["error"]["code"] == "runtime_not_ready" and not marker.exists(), failed
             (root / mode).unlink()
             assert observe("connect", "resume-" + mode)[0] == hero
@@ -426,6 +428,63 @@ def live_changes(session, binary, *, loading=False):
         session.assert_running()
 
 
+def reload_world(session, binary):
+    """A save load replaces Lua without restarting the process or the native mailbox."""
+    setup = session.root / "setup.lua"
+    house = setup.read_text()
+    setup.write_text(house + "\nCurrentRun=nil; CurrentDeathAreaRoom=nil; GameState=nil\n")
+    with session.start(binary) as worker:
+        sequence = 0
+
+        def send(command, **params):
+            nonlocal sequence
+            sequence += 1
+            row, _ = session.request(worker, command, f"reload-{sequence}", params=params)
+            assert row["ok"] and not session.marker.exists(), (command, row.get("error"))
+            return row["result"]
+
+        def reload():
+            (session.root / "reload").touch()
+            while (line := session.line()).startswith("delivered "):
+                pass
+            assert line == "reloaded", line
+
+        menu = send("connect")
+        assert session.line().startswith("connected ")
+        assert menu["connected"] and not menu["heroReady"], menu
+        send("set_feature", feature="invincibility", value=True)
+        (session.root / "refuse").touch()  # A second native bootstrap would fail.
+        setup.write_text(house)
+        reload()
+        ready = send("status")
+        assert session.line() == "declined -1000"
+        assert ready["connected"] and ready["heroReady"] and ready["scene"] == "house", ready
+        assert ready["features"]["invincibility"] and ready["invincible"]
+        assert send("status")["target"] == ready["target"]
+        send("set_value", target=ready["target"], field="money", value=555)
+        send("disconnect")
+        reload()
+        rejoined = send("connect")
+        assert rejoined["heroReady"] and rejoined["target"] != ready["target"]
+        assert rejoined["invincible"] and rejoined["money"] != 555
+        reload()
+        refused, _ = session.request(worker, "set_value", "old-hero", params={
+            "target": rejoined["target"], "field": "money", "value": 777,
+        })
+        assert refused["error"]["code"] == "runtime_not_ready" and not session.marker.exists(), refused
+        assert session.line() == "declined -1000"
+        assert send("connect")["money"] == rejoined["money"]
+        send("disconnect")
+        (session.root / "stale").touch()
+        refused, _ = session.request(worker, "connect", "stale-rejoin")
+        assert refused["error"]["code"] == "restart_required" and not session.marker.exists(), refused
+        (session.root / "stale").unlink()
+        assert send("connect")["invincible"]
+        send("disable_all")
+        send("disconnect")
+        (session.root / "refuse").unlink()
+
+
 def run(root, target, worker, unavailable, reads=4):
     report = {"read_ms": []}
     session = Session(root.resolve(), target)
@@ -436,6 +495,8 @@ def run(root, target, worker, unavailable, reads=4):
         journey(session, worker, report, reads)
     with session:
         live_changes(session, worker)
+    with session:
+        reload_world(session, worker)
     signalled(session, worker)
     unknown(session, worker)
     setup = root / "setup.lua"

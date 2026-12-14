@@ -10,7 +10,7 @@ protocol HadesDirectMailbox: AnyObject {
     func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any]
     func configure(_ id: String, features: HadesPreferences.Fields,
                    deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
-    func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
+    func status(_ id: String, resuming: Bool, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
     func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double?
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
@@ -58,14 +58,24 @@ final class HadesWorkerSession {
                 try box.ping(path, owner: lifetime, deadline: deadline)
             }, configure: { id in
                 try box.configure(id, features: HadesPreferences.residentFeatures(preferences), deadline: deadline)
-            }, resume: { id in try box.status(id, deadline: deadline) })
+            }, resume: { id in try box.status(id, resuming: true, deadline: deadline) })
         pendingPreferences = preferences
         return try readyClock(deadline: deadline)
     }
 
-    func refresh(deadline: ContinuousClock.Instant) throws -> ClockSample {
-        try connection.status(deadline: deadline, current: current) { id in
-            try mailbox.status(id, deadline: deadline)
+    func refresh(preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant) throws -> ClockSample {
+        var resuming = false
+        try connection.status(deadline: deadline, current: current, renew: { [self] in
+            // A save load can replace Lua while the verified native peer stays
+            // alive. Rebind only that peer, never attach to the game again.
+            try mailbox.close()
+            guard try mailbox.ping(mailbox.socketPath, owner: owner.lifetime, deadline: deadline) else {
+                throw WorkerFailure("not_connected", "hades.error.notConnected")
+            }
+            resuming = true
+            pendingPreferences = preferences
+        }) { id in
+            try mailbox.status(id, resuming: resuming, deadline: deadline)
         }
         return try readyClock(deadline: deadline)
     }

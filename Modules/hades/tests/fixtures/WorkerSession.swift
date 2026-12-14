@@ -46,7 +46,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
         return try receive(id, "configure", deadline)
     }
 
-    func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+    func status(_ id: String, resuming: Bool, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
         try receive(id, "status", deadline)
     }
 
