@@ -325,6 +325,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         ])["replies"]
         assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
         assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
-        assert refused["error"]["presentation"] == "hades.error.directUnavailable"
+        assert refused["error"]["presentation"] == "hades.error.directLibraryMissing"
         check_worker_session(root, launcher, invoke, metadata["steamAppId"])
     print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 2 * len(detached) + 1} full Host receipt comparisons match")
