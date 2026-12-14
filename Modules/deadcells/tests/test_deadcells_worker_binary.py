@@ -80,12 +80,12 @@ def signed(flags, compressed):
     return raw[:5] + hashlib.sha1(raw).digest() + raw[25:]
 
 
-def blueprint_graph(same_record):
+def blueprint_graph(same_record, first="SameID", second="SameID"):
     item = ("tool.ItemProgress", [("itemId", b"\x04"), ("unlocked", b"\x03")])
     meta = ("tool.ItemMetaManager", [("itemProgress", b"\x09\x06" + _string(item[0]))])
     user = ("User", [("deathMoney", b"\x01"), ("itemMeta", b"\x06" + _string(meta[0]))])
-    row = _string("SameID") + b"\x01"
-    tail = _int(3) if same_record else _int(4) + row
+    row = _string(first) + b"\x01"
+    tail = _int(3) if same_record else _int(4) + _string(second) + b"\x01"
     return _save({1: _hxs((user, meta, item), b"\x01\x32\x02\x03\x03" + row + tail)})
 
 
@@ -147,6 +147,8 @@ cases = [
     (slot(forge=((1, 1), (1, 2), (3, 3))), {"progression.forge.3": 0}),
     (slot(forge=((1, 1), (1, 2))), {"progression.forge.1": 4}),
     (opaque_fields(), {"progression.deathMoney": 54321, "progression.deathCells": 255}),
+    # Distinct native strings may render identically. Only a true duplicate is ambiguous.
+    (blueprint_graph(False, "Caf\u00e9", "Cafe\u0301"), {}),
     (blueprint_graph(True), {"progression.blueprint.0.unlocked": False}),
     (blueprint_graph(False), {}), (blueprint_graph(False), {"progression.blueprint.0.unlocked": False}),
     (slot(), {"checkpoint.life": 101}), (slot(), {"progression.bossRuneActivated": 1}),
@@ -252,7 +254,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
         assert SaveContainer.decode(output).chunks == candidate.container.chunks, i
         if payload == scalar_input:
             check_scalar_edit(output)
-    assert accepted == 13
+    assert accepted == 14
     assert len(settings) == len(changes)
     for i, (path, payload, edits) in enumerate(changes):
         try:
