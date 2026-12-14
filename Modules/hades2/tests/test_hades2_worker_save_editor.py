@@ -793,10 +793,12 @@ def reward_sources(root, game):
     ]:
         (content / "Game/Text" / language / "Scenes.sjson").write_text(
             f'{{ Id = "NPC_Visitor_01" DisplayName = "{label}" }}\n'
-            f'{{ Id = "First" DisplayName = "{ending}" }}\n'
-            f'{{ Id = "Second" DisplayName = "{opening}" /* DisplayName = "GhostName" */ }}\n'
+            f'{{ Id = "First" DisplayName = "{ending}" Extra = {{ Meta = true }} }}\n'
+            f'{{ Id = "Second" Extra = {{ Meta = true }} DisplayName = "{opening}" /* DisplayName = "GhostName" */ }}\n'
+            '{ Id = "Second" DisplayName = "GhostName" Meta = { Id = "Hidden" DisplayName = "GhostName" } }\n'
+            '{ Id = "First" Id = "Second" DisplayName = "GhostName" }\n'
             '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
-            '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" }')
+            '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" Extra = { Meta = true } }')
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)
     investigation.reward_owner_hashes = hashes
     return investigation

@@ -82,25 +82,30 @@ struct Hades2SaveScenes {
     // display label. Event aliases follow the explicit Lua cue sequence.
     private mutating func read(_ source: String, language: String) {
         let text = source as NSString
-        var id = "", name = "", event = ""
-        var opening: Int?
+        var openings = [(start: Int, count: Int)]()
+        var latestOpen = -1, idCount = 0, idOwner = -1, id = ""
+        var display = (offset: -1, value: ""), alias = (offset: -1, value: "")
         for token in Self.sjson.matches(in: source, range: NSRange(location: 0, length: text.length)) {
+            let offset = token.range.location
             if token.range(at: 1).location != NSNotFound {
-                guard opening != nil else { continue }
                 let value = Self.unescape(text.substring(with: token.range(at: 2)))
                 switch text.substring(with: token.range(at: 1)) {
                 case "Id":
-                    if !id.isEmpty { opening = nil }
+                    idCount += 1
+                    idOwner = latestOpen
                     id = value
-                case "DisplayName": name = value
-                default: event = value
+                case "DisplayName": display = (offset, value)
+                default: alias = (offset, value)
                 }
-            } else if text.character(at: token.range.location) == 123 {
-                opening = token.range.location
-                id = ""; name = ""; event = ""
-            } else if text.character(at: token.range.location) == 125, let start = opening {
-                opening = nil
-                guard !id.isEmpty, !name.isEmpty, token.range.location - start <= 50_000 else { continue }
+            } else if text.character(at: offset) == 123 {
+                latestOpen = offset
+                openings.append((offset, idCount))
+            } else if text.character(at: offset) == 125, let (start, count) = openings.popLast() {
+                // Python admits one Id in the entire record, before any nested
+                // brace. Later metadata does not erase the parent's fields.
+                guard idCount == count + 1, idOwner == start, !id.isEmpty,
+                      display.offset > start, !display.value.isEmpty, offset - start <= 50_000 else { continue }
+                let name = display.value, event = alias.offset > start ? alias.value : ""
                 let key = Data(id.utf8)
                 lines[language, default: [:]][key, default: []].append(name)
                 if !event.isEmpty {
