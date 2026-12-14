@@ -225,6 +225,15 @@ let advanced = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appe
 for (i, query) in advanced.enumerated() {
     request("advanced-\(i)", "save_editor_query", records, query)
 }
+let rawPage = request("raw-repeat", "save_editor_query", records,
+    ["domain": "discover", "search": "Room_A", "language": "en"])
+let rawID = (rawPage["items"] as! [Object])[0]["id"] as! String
+request("raw-detail", "save_editor_detail", records, ["entryId": rawID, "language": "en"])
+let ambiguousRaw = request("raw-ambiguous", "save_editor_query", records,
+    ["domain": "discover", "search": "RawNeedle", "language": "en"])
+for (i, row) in (ambiguousRaw["items"] as! [Object]).enumerated() {
+    request("raw-denied-\(i)", "save_editor_detail", records, ["entryId": row["id"]!], failure: true)
+}
 // The file was replaced after Open. Header and extra payloads still come
 // from the captured full document, not disk or a main-Lua-only reconstruction.
 for (i, id) in [#"save-container:["header","timestamp"]:2"#, #"save-container:["payload"]:1"#,
@@ -575,6 +584,12 @@ def record_queries():
 
 
 def advanced_queries():
+    for language in ("en", "zh-CN"):
+        for term, state in [("RawNeedle", "all"), ("DuoRaw", "ambiguous"), ("Room_A", "all"),
+                            ("STRASSE", "unknown"), ("GameplayTime", "unknown"), (" key ", "unknown"),
+                            ("QuietNaN", "unknown"), ("Binary", "unknown"), ("foo", "unknown"), ("Caf", "unknown")]:
+            yield dict(domain="discover", language=language, search=term, stateFilter=state)
+        yield dict(domain="discover", language=language, search="RawNeedle", stateFilter="readOnly", offset=1, limit=1)
     header = {"saveContainer": "header"}
     payload = {"saveContainer": "payload"}
     binary = {"luaType": "string", "encoding": "base64", "value": "/w=="}
@@ -683,6 +698,12 @@ def check_records(answers, editor, root):
         actual = answers[f"advanced-{i}"]
         assert actual["baselineGeneration"] == answers["records"]["baselineGeneration"]
         assert (actual["total"], actual["items"]) == (page["total"], page["items"]), query
+        if query.get("search") == "Room_A" and query["language"] == "en":
+            assert answers["raw-repeat"] == actual
+    twins = answers["raw-ambiguous"]["items"]
+    assert len(twins) == 2 and twins[0]["id"] != twins[1]["id"]
+    assert [row["value"] for row in twins] == [1, 2]
+    check_detail(answers["raw-detail"], editor, answers["records"]["baselineGeneration"])
     raw, = answers["raw-discovery"]["items"]
     assert [raw] == editor.query(domain="discover", search="foo", stateFilter="editable", language="en")["items"]
     assert raw["id"] == "objective:\u0301foo" and raw["rawTyped"] and raw["mutationKinds"] == ["set"]
@@ -1072,6 +1093,10 @@ def exercise(root):
     state["QuestStatus"] = LuaTable(0, 3, [
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
+    state["RawProbe"] = LuaTable(0, 5, [
+        ("Twin", table({"RawNeedle": 1})), ("Twin", table({"RawNeedle": 2})),
+        ("DuoRaw", 1), ("DuoRaw", 2), ("独立", "Straße"),
+    ])
     records.header.timestamp = 2**64 - 1
     records.lua_values.append(LuaTable(1, 8, [
         (1.0, table({"number": 3})), (True, table({"boolean": 4})), ("\udcff", table({"bytes": "\udcfb"})),
