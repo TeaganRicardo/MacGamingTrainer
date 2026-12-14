@@ -95,3 +95,75 @@ def check_connect(root, run):
         rows = check(mode, [*before_close, "close"], "restart_required" if mode == "ackLost" else "disconnected")
         assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "confirmed"
     print("Hades II scripted Connect: release, peer, status, ACK, journal and replay checked")
+
+    # A deferred Connect owns a verified lease, not an observed generation.
+    # Only the first explicit status may publish the reader. All commands here
+    # run in one worker, including release and re-acquisition of the same peer.
+    defer = dict(id="defer", command="connect", params=dict(probeRuntime=False))
+    observe = dict(id="observe", command="observe_status")
+    disconnect = dict(id="detach", command="disconnect")
+    owner = ["observe", json.dumps({4242: "birth-A"})]
+    lease = [*ping, "lease"]
+    ack = ["ack", ""]
+    first = ["status:0", json.dumps(row)]
+
+    def journey(mode, requests, frames, events, *, reset=False):
+        journal.unlink(missing_ok=True)
+        trace.unlink(missing_ok=True)
+        closed.unlink(missing_ok=True)
+        transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, connect=mode, frames=frames)
+        (root / "transcript.json").write_text(json.dumps(transcript))
+        (root / "requests.json").write_text(json.dumps(requests))
+        replies = run(root, "swift")
+        assert json.loads(trace.read_bytes()) == events, (mode, replies)
+        assert json.loads(closed.read_bytes()) == dict(calls=events.count("close"), frames=len(frames),
+                                                       allowSpeedReset=reset)
+        return replies
+
+    fresh = dict(row, health=66, __trainerObservation=dict(generation="second", revision=1, retained=[]))
+    blocked = dict(id="blocked", command="set_resource", params=dict(resource="MetaCurrency", amount=7))
+    catalog = dict(id="catalog", command="catalog", params=dict(generation="first"))
+    replies = journey("ready", [
+        dict(id="invalid", command="connect", params=dict(probeRuntime=0)), defer, defer, observe,
+        blocked, catalog, dict(connect, id="busy"), status, status, disconnect, disconnect,
+        dict(status, id="offline"), connect,
+    ], [owner, first, ack, ["status:0", json.dumps(fresh)], ack],
+        [*lease, "observe", "status:0", "ack", "close", *acknowledged, "close"], reset=True)
+    invalid, waiting, repeated, passive, write, empty, busy, ready, same, detached, again, offline, warm = replies
+    assert invalid["error"]["code"] == busy["error"]["code"] == "invalid_request"
+    assert waiting == repeated and ready == same and detached == again
+    for reply in (waiting, passive):
+        state = reply["result"]
+        assert reply["targetScope"] == {"kind": "process", "pid": 4242}
+        assert state["connected"] and state["status"] == "waiting" and state["scene"] == "loading"
+        assert not state["hasCurrentRuntimeObservations"] and state["catalogGeneration"] is None
+        assert not state["capabilities"]["setFeature"] and "health" not in state
+    assert write["error"]["code"] == offline["error"]["code"] == "disconnected"
+    assert not empty["result"] and ready["result"]["health"] == 42
+    released = detached["result"]
+    assert not released["connected"] and released["status"] == "disconnected" and released["health"] == 42
+    assert released["catalogGeneration"] is None and not released["capabilities"]["setFeature"]
+    assert warm["result"]["health"] == 66 and warm["result"]["catalogGeneration"] == "second"
+    assert not journal.exists()
+
+    waiting_row = ["status:0", json.dumps(dict(row, scene="loading", status="waiting"))]
+    _, still_waiting = journey("ready", [defer, status], [waiting_row, ack], [*acknowledged, "close"], reset=True)
+    assert still_waiting["result"]["status"] == "waiting" and still_waiting["result"]["catalogGeneration"] == "first"
+    journey("ready", [defer], [], [*lease, "close"])  # EOF before any observation.
+    _, canceled, fresh = journey("ready", [defer, disconnect, connect], [first, ack],
+                                [*lease, "close", *acknowledged, "close"], reset=True)
+    assert not canceled["result"]["connected"] and fresh["result"]["status"] == "ready"
+    for mode in ("replacedDeferred", "lateDeferred"):
+        _, _, failed, refused = journey(mode, [defer, observe, status, dict(status, id="after")],
+                                        [owner], [*lease, "observe", "close"])
+        assert failed["error"]["code"] == refused["error"]["code"] == "disconnected"
+        assert not journal.exists()
+    _, failed, replay, refused, retry = journey("ready", [defer, status, status, dict(status, id="after"), connect],
+                                                [first, ["ack", "lost"]], [*acknowledged, "close"])
+    assert failed == replay and failed["error"]["code"] == retry["error"]["code"] == "restart_required"
+    assert refused["error"]["code"] == "disconnected"
+    receipt, = json.loads(journal.read_bytes())["requests"]
+    assert receipt["method"] == "status" and receipt["outcome"] == "confirmed"
+    _, failed, blocked = journey("closeLost", [defer, disconnect, connect], [], [*lease, "close"])
+    assert failed["error"]["code"] == blocked["error"]["code"] == "restart_required"
+    print("Hades II deferred Connect: waiting, first ACK, ownership, release and clean reconnect checked")

@@ -18,7 +18,7 @@ protocol Hades2PreparedPeer: AnyObject {
     func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource
 }
 
-/// A single Connect attempt. Release, peer identity and an acknowledged
+/// Each Connect requires fresh proof. Release, peer identity and an acknowledged
 /// resident baseline are three different proofs. Never promote on an earlier one.
 struct Hades2Connection {
     let peer: any Hades2PreparedPeer
@@ -26,8 +26,21 @@ struct Hades2Connection {
     let text: Hades2InstalledText
     let now: () -> ContinuousClock.Instant
 
-    func connect() throws -> (reader: Hades2SnapshotReader, reply: WorkerReply) {
-        do { return try admit() }
+    /// Holding a lease is enough to report waiting, never to run commands.
+    /// The serial worker either accepts one first status or discards this lease.
+    struct Candidate {
+        let owner: ProcessLifetime
+        let requireLease: () throws -> Void
+        let firstStatus: () throws -> (reader: Hades2SnapshotReader, reply: WorkerReply)
+        let discard: () throws -> Void
+    }
+
+    func prepare() throws -> Candidate {
+        try translated { try acquire() }
+    }
+
+    private func translated<T>(_ body: () throws -> T) throws -> T {
+        do { return try body() }
         catch MailboxFailure.wrongPeer, MailboxFailure.incompatible, MailboxFailure.notSent, RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         } catch RecoveryFailure.unknown {
@@ -42,7 +55,7 @@ struct Hades2Connection {
         }
     }
 
-    private func admit() throws -> (reader: Hades2SnapshotReader, reply: WorkerReply) {
+    private func acquire() throws -> Candidate {
         let target = peer.target
         let deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
         let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
@@ -50,16 +63,16 @@ struct Hades2Connection {
         guard target.lifetime.pid > 0, peer.current()?.same(target.lifetime) == true, now() < deadline else { throw lost }
         let session = RuntimeTargetSession<Void, Void>(journal: journal, desired: ())
         let owner = try session.bind(target)
-        func current() -> Bool {
-            session.binding == owner && peer.current()?.same(owner.lifetime) == true
+        let current = { [weak peer] in
+            session.binding == owner && peer?.current()?.same(owner.lifetime) == true
         }
         // Synchronous journal I/O cannot be preempted. Recheck after it rather
         // than racing an orphaned task or authorizing a late ACK/publication.
         func requireCurrent() throws {
             guard current(), now() < deadline else { throw lost }
         }
-        var promoted = false
-        defer { if !promoted { session.detach() } }
+        var acquired = false
+        defer { if !acquired { session.detach() } }
         switch try session.bootstrapMailbox(owner, method: "transport.bootstrap_mailbox",
             socketPath: peer.socketPath, deadline: deadline, definiteRefusals: ["incompatible"],
             allowConfirmed: true, current: peer.current, dispatch: peer.bootstrap) {
@@ -81,9 +94,13 @@ struct Hades2Connection {
             guard source.lifetime.same(owner.lifetime) else { throw lost }
             guard !source.tainted else { throw restart }
         }
-        do {
+        func discard() throws {
+            defer { session.detach() }
+            try source.close(allowSpeedReset: false)
+        }
+        func firstStatus() throws -> (reader: Hades2SnapshotReader, reply: WorkerReply) {
             try requireLease()
-            let reader = Hades2SnapshotReader(source: source, text: text)
+            let reader = Hades2SnapshotReader(source: source, text: text, releaseOwner: session.detach)
             // The first status can synchronize resident state. Persist its own
             // receipt before ACK, independently of the completed bootstrap.
             let pending = try journal.begin(owner.lifetime, method: "status", allowConfirmed: true)
@@ -112,12 +129,10 @@ struct Hades2Connection {
             try requireLease()
             source.didConnect()
             try requireLease()
-            promoted = true
             return (reader, reply)
-        } catch {
-            do { try source.close(allowSpeedReset: false) }
-            catch { throw restart }
-            throw error
         }
+        acquired = true
+        return Candidate(owner: owner.lifetime, requireLease: requireLease,
+                         firstStatus: { try translated(firstStatus) }, discard: discard)
     }
 }

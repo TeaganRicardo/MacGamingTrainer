@@ -7,8 +7,24 @@ final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
     static let actionFields: Set<String> = ["requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId"]
     private let presence: Hades2Presence
-    private var reader: Hades2SnapshotReader?
-    private var connection: Hades2Connection?
+    private let connection: Hades2Connection?
+    private enum Session {
+        case waiting(Hades2Connection.Candidate)
+        case observed(Hades2SnapshotReader)
+        case restartRequired
+    }
+    private var session: Session?
+    private var reader: Hades2SnapshotReader? {
+        if case .observed(let reader) = session { return reader }
+        return nil
+    }
+    private var latest: Hades2Presence.Snapshot? {
+        if case .waiting(let candidate) = session {
+            return .init(owner: candidate.owner, state: Hades2Presence.waiting(candidate.owner),
+                         connectionLost: false, tainted: false)
+        }
+        return reader?.latest
+    }
     typealias Saves = (worker: WorkerSave<Hades2SaveCodec>, codec: Hades2SaveCodec)
     private let saves: Saves?
     private let profiles: Hades2Profiles?
@@ -40,7 +56,7 @@ final class Hades2Worker: WorkerAdapter {
         self.presence = presence
         self.profiles = profiles
         self.saves = saves
-        self.reader = reader
+        session = reader.map(Session.observed)
     }
 
     private func configuration(_ action: SelectedWorkerCommand, _ params: Object) throws -> WorkerReply {
@@ -59,6 +75,39 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    private func admit(_ candidate: Hades2Connection.Candidate, deferred: Bool = false) throws -> WorkerReply {
+        do {
+            if deferred {
+                try candidate.requireLease()
+                let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
+                                          target: ["kind": "process", "pid": candidate.owner.pid])
+                return publish(waiting, full: true)
+            }
+            let accepted = try candidate.firstStatus()
+            session = .observed(accepted.reader)
+            return publish(accepted.reply, full: true)
+        } catch {
+            try retire()
+            if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired }
+            throw error
+        }
+    }
+
+    private func retire() throws {
+        previous = nil
+        do {
+            switch session {
+            case .waiting(let candidate): try candidate.discard()
+            case .observed(let reader): try reader.close()
+            case .restartRequired, nil: return
+            }
+            session = nil
+        } catch {
+            session = .restartRequired
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired", diagnostic: String(describing: error))
+        }
+    }
+
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
         errorState = nil
         if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
@@ -71,21 +120,28 @@ final class Hades2Worker: WorkerAdapter {
         }
         switch action {
         case .connect where connection != nil:
-            guard let attempt = connection, reader == nil else { throw WorkerFailure.invalid("Already connected") }
+            if case .restartRequired = session { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+            guard let connection, session == nil else { throw WorkerFailure.invalid("Already connected") }
             for key in ["probeRuntime", "recoverLostAttach"] {
                 if let value = params[key], (value as? NSNumber) !== kCFBooleanTrue, (value as? NSNumber) !== kCFBooleanFalse {
                     throw WorkerFailure("invalid_request", "hades2.error.\(key)Boolean")
                 }
             }
-            guard params["probeRuntime"] as? Bool != false else {
-                throw WorkerFailure.invalid("An initial resident observation is required")
-            }
             previous = nil
-            connection = nil
-            let accepted = try attempt.connect()
-            reader = accepted.reader
-            return publish(accepted.reply, full: true)
-        case .disconnect where reader == nil, .runtimeReset where reader == nil:
+            let candidate = try connection.prepare()
+            session = .waiting(candidate)
+            return try admit(candidate, deferred: params["probeRuntime"] as? Bool == false)
+        case .disconnect where session != nil:
+            guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+            try retire()
+            if last.connectionLost || last.tainted { session = .restartRequired }
+            var state = last.projected(disconnected: true) ?? [:]
+            state["pid"] = last.owner.pid
+            state["connected"] = false
+            state["hasCurrentRuntimeObservations"] = false
+            state["status"] = last.connectionLost || last.tainted ? "restart_required" : "disconnected"
+            return publish(WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid]), full: true)
+        case .disconnect where session == nil, .runtimeReset where session == nil:
             return try publish(configuration(action, params), full: true)
         case .scan, .reloadPreferences, .resetDesired:
             return try publish(configuration(action, params), full: true)
@@ -101,8 +157,9 @@ final class Hades2Worker: WorkerAdapter {
         case .observeStatus, .runtimeReset:
             previous = nil
             if action == .runtimeReset { reader?.invalidateGeneration() }
-            return try presence.observe(reader?.latest)
+            return try presence.observe(latest)
         case .status:
+            if case .waiting(let candidate) = session { return try admit(candidate) }
             guard let reader else {
                 previous = nil
                 errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
@@ -142,13 +199,10 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     func close() {
-        let retiring = reader
-        reader = nil
-        previous = nil
         saves?.worker.editor.close()
         // WorkerMain calls this on the serial request thread at EOF. Never retry
         // an uncertain release; the existing recovery journal owns its outcome.
-        do { try retiring?.close() }
+        do { try retire() }
         catch { FileHandle.standardError.write(Data("Hades II resident release failed: \(error)\n".utf8)) }
     }
 }
@@ -158,6 +212,7 @@ final class Hades2Worker: WorkerAdapter {
 final class Hades2SnapshotReader {
     private typealias Object = [String: Any]
     private let source: any Hades2ResidentSource
+    private let releaseOwner: (() -> Void)?
     private let text: Hades2InstalledText
     private let localization: Hades2CatalogLocalization
     private var observation = Hades2ResidentObservation()
@@ -173,11 +228,13 @@ final class Hades2SnapshotReader {
     func close() throws {
         // An accepted result with a lost ACK is terminal even when the source
         // has not marked its own transport tainted.
+        defer { releaseOwner?() }
         try source.close(allowSpeedReset: connectionError == nil && !source.tainted)
     }
 
-    init(source: any Hades2ResidentSource, text: Hades2InstalledText) {
+    init(source: any Hades2ResidentSource, text: Hades2InstalledText, releaseOwner: (() -> Void)? = nil) {
         self.source = source
+        self.releaseOwner = releaseOwner
         self.text = text
         text.revalidate()
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -192,12 +249,7 @@ final class Hades2SnapshotReader {
         observation.invalidate()
         text.revalidate()
         guard lastObservation != nil else { return }
-        lastObservation = [
-            "pid": source.lifetime.pid, "connected": true, "status": "waiting", "scene": "loading",
-            "hasCurrentRuntimeObservations": false, "catalogGeneration": NSNull(),
-            "activeFeatures": Hades2Preferences.inactiveFeatures,
-            "capabilities": Hades2Preferences.disconnectedCapabilities,
-        ]
+        lastObservation = Hades2Presence.waiting(source.lifetime)
     }
 
     struct InitialStatus {
