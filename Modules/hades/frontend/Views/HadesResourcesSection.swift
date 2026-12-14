@@ -113,6 +113,7 @@ struct HadesResourcesSection: View {
             .environment(\.trainerUnavailableFieldHelp,
                 model.resourceEditorUnavailableReason.map { localization.string($0) })
             .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
+            .modifier(HadesActionDimming(model: model, enabled: model.resourceEditorUnavailableReason == nil))
             .trainerPanel()
             .onAppear { repairSelectedResource() }
             .onChange(of: resourceSearch) { _, _ in repairSelectedResource() }
