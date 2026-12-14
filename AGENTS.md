@@ -8,11 +8,11 @@
 
 ## What agents can do
 
-Open issues are the work queue. Agents may develop, review and merge work on open issues, and may open an issue for a demonstrated defect. The owner decides scope for new features, new games, refactors, or new gates, process tests and governance docs. Fix the demonstrated defect at its source. Don't add checks for hypothetical failures.
+Open issues are the work queue. Agents may develop, review and merge work on open issues. For a reproduced defect with a clear scope, open a focused PR directly; describe the reproduction and verification there. Use an issue first when the scope or desired behavior is unclear. The owner decides scope for new features, new games, refactors, and new gates, process tests or governance docs. Fix defects at their source; don't add checks for hypothetical failures.
 
-Build, run tests and launch the App without a separate approval. For owner-authorized local troubleshooting and acceptance, use the normal App data and backed-up saves when needed. Temporary directories, separate bundle IDs and isolated copies are optional. CI continues to use fixtures. Save writes must still follow the recovery rules below.
+Use the local project environment directly for development, troubleshooting, smoke tests and acceptance. Treat local MacGamingTrainer data and saves as backed-up test data: agents may read and modify them without separate permission for ordinary project work. Smoke tests do not require a temporary home, separate bundle ID or cloned data. CI continues to use fixtures. Save writes still follow the recovery rules below.
 
-Launch or attach to a real game only when the owner asks for that run. Agents can collect verification evidence from authorized runs; the owner makes the final call on real-game behavior and rendered UI. Don't bump the version or publish a release without the owner's request.
+Ordinary App and game launches and UI checks do not need separate sign-off. Attaching to inject code into a game process is not part of unattended smoke testing and requires explicit authorization and verified compatibility.
 
 ## Keep ownership clear
 
@@ -26,7 +26,7 @@ Keep product version and build number in `Info.plist`, and change them only in r
 
 1. **Do not replay an unknown outcome.** Report a timed-out or lost reply as unknown. Do not retry automatically or allow more writes to that game process until it restarts. Restarting the backend is not enough. Reapply only durable settings, and only after the runtime is verified ready.
 2. **Migrate persisted formats.** Test migration from the previous version. Refuse newer versions without overwriting them. Write the new data before removing the old.
-3. **Fail closed on an unsupported build.** Use the exact supported identity declared in `module.json`. Follow the supported-build runbook for changes.
+3. **Keep unaffected features available.** A version string mismatch alone must not prevent opening the App, viewing diagnostics or using independently supported features. Keep exact compatibility verification for operations that depend on a particular game image. If compatibility cannot be established, skip only the affected operation and explain why. Follow the supported-build runbook for changes.
 4. **Save writes are recoverable.** Every Save Editor apply and restore goes through Core Save: verified pre-write copy, atomic replace, verification, and rollback on failure. Never delete or restore recovery copies automatically. Apply writes the chosen draft even if the slot has changed or the game is running. A hot Apply confirms only the write to disk.
 5. **Show observed state.** Don't present a requested change as active until the game reports it. Let fields that round-trip be edited; warn when their meaning is unknown.
 
@@ -36,13 +36,8 @@ Test the changed behavior through the narrowest applicable check. Use `bash Tool
 
 The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.py) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup. Don't rerun unrelated scopes by hand just because they exist.
 
-Branch from current `main`. Keep one change per PR. Merge only when the exact head passes required checks. Code changes need approval on that head from someone who didn't write the change. Squash-merge pinned to the reviewed head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
+Branch from current `main`. Keep one change per PR. Merge only when the exact head passes required checks. Independent code review is recommended for changes with substantial behavioral or architectural risk, not required for every PR. Squash-merge pinned to the checked head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
 
 ## Before a release
 
-Run these checks for a release, not for every fix:
-
-- Build and launch the release head. At minimum width, check Chinese and English layouts, game switching with pending input, secondary views, and clean quit.
-- Upgrade from the previous release with backed-up data. Check profiles, shortcuts and backups.
-- For each game, check launch, connect, one setting, IME composition and cancel, profile switching with a draft, one action, and reconnect after restart.
-- Apply an edit to a backed-up save and load the result. Check a global hotkey in the background and quit while connected.
+Use the [release checklist](docs/development/release-checklist.md). It is not a prerequisite for routine fixes.
