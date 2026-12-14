@@ -54,8 +54,11 @@ private final class OwnedMailbox: HadesDirectMailbox {
         precondition(.now < deadline)
         try HadesWorkerRuntime.record(method)
         let seq = HadesWorkerRuntime.trace.filter { $0 == "ack" }.count + 1
-        let result: [String: Any] = ["scene": seq == 1 ? "loading" : "house", "heroReady": true, "heroId": "hero-\(seq)",
+        var result: [String: Any] = ["scene": seq == 1 ? "loading" : "house", "heroReady": true, "heroId": "hero-\(seq)",
                                      "status": seq == 1 ? "waiting" : "ready"]
+        if seq > 1 {
+            result["features"] = ["moneyNoDecrease": true, "gameSpeed": 9] as [String: Any]
+        }
         let row: [String: Any] = ["__mgtReceipt": ["id": id, "method": method], "result": result]
         return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: UInt64(seq)) {
             let path = self.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")

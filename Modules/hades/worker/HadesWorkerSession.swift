@@ -54,7 +54,8 @@ final class HadesWorkerSession {
         }
     }
 
-    func reply(_ process: HadesPresence.Observation, deadline: ContinuousClock.Instant) throws -> WorkerReply {
+    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double,
+               deadline: ContinuousClock.Instant) throws -> WorkerReply {
         guard matches(process), connection.isCurrent(deadline: deadline, current: current),
               let observed = connection.observed, !observed.ready || connection.ready else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
@@ -64,6 +65,9 @@ final class HadesWorkerSession {
         try connection.requireClear()
         let reply = observed.sceneReply()
         var state = reply.payload
+        var features = state["features"] as? HadesPreferences.Fields ?? [:]
+        features["gameSpeed"] = HadesPreferences.unobservedSpeed(desiredSpeed)
+        state["features"] = features
         state["heroReady"] = connection.ready
         state["version"] = process.version
         state["releaseMetadataWarnings"] = process.warnings ?? []

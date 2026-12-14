@@ -15,6 +15,7 @@ final class HadesWorker: WorkerAdapter {
     private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
+    private var desiredSpeed: Double { (preferences["gameSpeed"] as! NSNumber).doubleValue }
 
     init(dataDirectory: URL) throws {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -114,7 +115,7 @@ final class HadesWorker: WorkerAdapter {
             }
             if !passive, let session {
                 try session.refresh(deadline: statusDeadline)
-                reply = try session.reply(current, deadline: statusDeadline)
+                reply = try session.reply(current, desiredSpeed: desiredSpeed, deadline: statusDeadline)
             } else if let target {
                 guard let uuid = current.build?.uuid, let game = UUID(uuidString: uuid) else {
                     throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
@@ -124,7 +125,7 @@ final class HadesWorker: WorkerAdapter {
                 let lease = HadesWorkerSession(target, mailbox: mailbox, journal: recovery)
                 session = lease
                 try lease.start(preferences: preferences, deadline: deadline)
-                reply = try lease.reply(current, deadline: deadline)
+                reply = try lease.reply(current, desiredSpeed: desiredSpeed, deadline: deadline)
             } else {
                 let journal = describeRecovery(observing: passive ? current.lifetime : nil)
                 reply = current.reply(preferences: preferences, recovery: journal)
@@ -136,7 +137,7 @@ final class HadesWorker: WorkerAdapter {
             throw error
         }
         guard diagnostics else { return reply }
-        return current.diagnostics(reply, desiredSpeed: (preferences["gameSpeed"] as! NSNumber).doubleValue,
+        return current.diagnostics(reply, desiredSpeed: desiredSpeed,
                                    supportedBuild: presence.supportedBuild, saves: saves.service,
                                    preferences: preferenceStore, profiles: profiles,
                                    observation: passive ? nil : session?.observation)
@@ -241,7 +242,8 @@ final class HadesWorker: WorkerAdapter {
     func stateForError() -> WorkerReply? {
         let record = describeRecovery()
         if let session {
-            if record == nil, let reply = try? session.reply(last, deadline: .now.advanced(by: .seconds(1))) {
+            if record == nil, let reply = try? session.reply(last, desiredSpeed: desiredSpeed,
+                                                              deadline: .now.advanced(by: .seconds(1))) {
                 return reply
             }
             try? disconnect()
