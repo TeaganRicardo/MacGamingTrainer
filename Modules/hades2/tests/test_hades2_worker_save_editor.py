@@ -293,6 +293,12 @@ let quests = request("quests", "save_editor_open", [:], ["source": key(10), "tar
 let claim: Object = ["entryId": "questClaim:QuestHelpDora", "operation": "set", "value": true, "language": "en"]
 let page: Object = ["domain": "quests", "language": "en", "search": "QuestHelpDora"]
 let progress: Object = ["domain": "progression", "language": "en", "limit": 200]
+for language in ["en", "zh-CN"] {
+    for (index, term) in ["访客 first", "welcome 在这", "GuestVisit", "Encore", "Ignored", "GhostName", "Unrelated"].enumerated() {
+        request("scene-\(language)-\(index)", "save_editor_query", quests,
+            ["domain": "entities", "scope": "story", "language": language, "search": term])
+    }
+}
 request("progress", "save_editor_query", quests, progress)
 request("objective-discovery", "save_editor_query", quests,
     ["domain": "discover", "search": "UseSurfaceDoor", "stateFilter": "observed", "language": "en"])
@@ -326,6 +332,26 @@ request("marker-conflict", "save_editor_stage", quests,
 request("reward-direct", "save_editor_stage", quests,
     ["entryId": "resource:GiftPoints", "operation": "set", "value": 18], failure: true)
 let content = root.appendingPathComponent("fixture-content")
+let byCue: Object = ["domain": "entities", "scope": "story", "language": "en", "search": "welcome 在这"]
+let byName: Object = ["domain": "entities", "scope": "story", "language": "en", "search": "GuestVisit"]
+let saveBefore = try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav"))
+request("scene-before", "save_editor_review", quests, ["language": "en"])
+for (id, path) in [("text", "Game/Text/zh-CN/Scenes.sjson"), ("script", "Scripts/NPCData_Visitor.lua")] {
+    let file = content.appendingPathComponent(path)
+    let original = try Data(contentsOf: file)
+    try FileManager.default.removeItem(at: file)
+    request("scene-missing-" + id, "save_editor_query", quests, byCue)
+    request("scene-name-" + id, "save_editor_query", quests, byName)
+    if id == "script" {
+        request("scene-event-only", "save_editor_query", quests,
+            ["domain": "entities", "scope": "story", "language": "en", "search": "Encore"])
+    }
+    try original.write(to: file)
+}
+request("scene-restored", "save_editor_query", quests, byCue)
+request("scene-after", "save_editor_review", quests, ["language": "en"])
+let saveAfter = try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav"))
+precondition(saveBefore == saveAfter)
 let source = content.appendingPathComponent("Scripts/QuestData.lua")
 let original = try String(contentsOf: source, encoding: .utf8)
 try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(to: source, atomically: true, encoding: .utf8)
@@ -379,6 +405,7 @@ try declarationBytes.write(to: declaration)
 let reset = content.appendingPathComponent("Scripts/StoryResetData.lua")
 let resetBytes = try Data(contentsOf: reset)
 try Data("-- changed reset".utf8).write(to: reset)
+request("scene-unverified", "save_editor_query", quests, byCue)
 request("authored-unverified", "save_editor_query", quests, authored)
 request("reset-denied", "save_editor_review", quests, failure: true)
 try resetBytes.write(to: reset)
@@ -747,6 +774,29 @@ def reward_sources(root, game):
         ("hades2.installed_source_hashes.json", hashes),
     ]:
         (root / name).write_text(json.dumps({"owners": dict(owners, questRewardOwners={"files": group})}))
+
+    (scripts / "NPCData_Visitor.lua").write_text("""
+    GuestTextLineSets = {
+        GuestVisit = {
+            -- Cue = "/VO/Ignored"
+            { Cue = "/VO/Second" }, { Cue = "/VO/First" }, { Cue = "/VO/Second" },
+            InnerVoice = { Cue = "/VO/First" },
+        },
+    }
+    GuestVoiceLines = {
+        OtherVisit = { Cue = "/VO/Ignored" },
+    }
+    """)
+    for language, label, opening, ending in [
+        ("en", "Visitor", "Rest {#Emph} here.", "Welcome back!"),
+        ("zh-CN", "访客", "在这歇会儿。", "欢迎回来！"),
+    ]:
+        (content / "Game/Text" / language / "Scenes.sjson").write_text(
+            f'{{ Id = "NPC_Visitor_01" DisplayName = "{label}" }}\n'
+            f'{{ Id = "First" DisplayName = "{ending}" }}\n'
+            f'{{ Id = "Second" DisplayName = "{opening}" /* DisplayName = "GhostName" */ }}\n'
+            '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
+            '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" }')
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)
     investigation.reward_owner_hashes = hashes
     return investigation
@@ -762,6 +812,18 @@ def check_rewards(root, answers, workspace):
             assert answers["quests"][key] == page.pop(key)
         assert answers[reply] == dict(page, baselineGeneration=answers[source]["baselineGeneration"])
 
+    for language in ("en", "zh-CN"):
+        for i, term in enumerate(["访客 first", "welcome 在这", "GuestVisit", "Encore", "Ignored", "GhostName", "Unrelated"]):
+            expected = workspace.query(domain="entities", scope="story", language=language, search=term)
+            assert expected["total"] == int(i < 4)
+            compare_page(f"scene-{language}-{i}", "quests", expected)
+    for key in ("scene-missing-text", "scene-missing-script", "scene-unverified"):
+        assert answers[key]["total"] == 0
+    assert answers["scene-name-text"] == answers["scene-en-2"]
+    assert answers["scene-name-script"]["entities"][0]["id"] == "scene:GuestVisit"
+    assert answers["scene-event-only"] == answers["scene-name-script"]
+    assert answers["scene-restored"] == answers["scene-en-1"]
+    assert answers["scene-before"] == answers["scene-after"]
     compare_page("progress", "quests", page)
     for key, term, state, language in [
         ("objective-discovery", "UseSurfaceDoor", "observed", "en"),
@@ -990,6 +1052,8 @@ def exercise(root):
     quests.lua_state["GameState"]["LifetimeResourcesGained"] = table({"GiftPoints": 100})
     quests.lua_state["CurrentRun"]["ResourcesGained"] = table({"GiftPoints": 4})
     quests.lua_state["GameState"]["ObjectivesCompleted"] = table({"UseSurfaceDoor": 0, "FutureObjective": "A"})
+    quests.lua_state["GameState"]["TextLinesRecord"] = table({"GuestVisit": True, "InnerVoice": True, "OtherVisit": True})
+    quests.lua_state["GameState"]["TextLinesChoiceRecord"] = table({"GuestVisit": "Yes"})
     (saves / "Profile10.sav").write_bytes(quests.to_bytes())
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
