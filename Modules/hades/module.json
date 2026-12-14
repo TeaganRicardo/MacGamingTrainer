@@ -21,6 +21,7 @@
   "steamAppId": "1145360",
   "buildRequirements": {
     "lldbPython": true,
+    "swiftWorkerCandidate": true,
     "debuggerEntitlement": true,
     "entitlements": "backend/trainer-entitlements.plist",
     "luaScripts": [

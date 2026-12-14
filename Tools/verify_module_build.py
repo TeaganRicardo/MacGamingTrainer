@@ -32,8 +32,8 @@ HOST_RESOURCE_ROOTS = {
 }
 
 
-def expected_app_path(game_id, dist_dir):
-    manifest = load_selection(game_id)
+def expected_app_path(game_id, dist_dir, *, swift_worker=None):
+    manifest = load_selection(game_id, swift_worker=swift_worker)
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
 
 
@@ -209,20 +209,78 @@ def macos_build_version(executable, architecture):
     return version.groups()
 
 
-def _verify_executable_build_version(executable, manifest, linked_sdk):
+def _verify_executable_build_version(executable, manifest, linked_sdk, label='Main executable'):
     """Check the Mach-O the user gets, not the compiler's requested SDK."""
     expected_minimum = manifest.minimum_macos
     for architecture in manifest.architectures:
         minimum, sdk = macos_build_version(executable, architecture)
         if version_components(minimum) != version_components(expected_minimum):
-            raise ValueError(f'Main executable ({architecture}) minimum macOS is {minimum}; expected {expected_minimum}')
+            raise ValueError(f'{label} ({architecture}) minimum macOS is {minimum}; expected {expected_minimum}')
         if version_components(sdk) != version_components(linked_sdk):
-            raise ValueError(f'Main executable ({architecture}) linked SDK is {sdk}; expected {linked_sdk}')
-        print(f'Main executable ({architecture}): minimum macOS {minimum}, linked SDK {sdk}')
+            raise ValueError(f'{label} ({architecture}) linked SDK is {sdk}; expected {linked_sdk}')
+        print(f'{label} ({architecture}): minimum macOS {minimum}, linked SDK {sdk}')
 
 
-def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
-    app, manifest = expected_app_path(game_id, dist_dir)
+def _verify_swift_worker(contents, manifest, linked_sdk):
+    helpers = contents / 'Helpers'
+    if helpers.is_symlink() or (helpers.exists() and not helpers.is_dir()):
+        raise ValueError(f'Unsafe packaged helper directory: {helpers}')
+    actual = set(helpers.iterdir()) if helpers.is_dir() else set()
+    if manifest.swift_worker is None:
+        if actual:
+            raise ValueError(f'Unrequested packaged helpers: {helpers}')
+        return
+    worker = helpers / f'{manifest.swift_worker}-worker'
+    if actual != {worker} or worker.is_symlink() or not worker.is_file() or not os.access(worker, os.X_OK):
+        raise ValueError(f'Expected only the selected executable Swift worker: {worker}')
+    _verify_native_library_architectures(worker, manifest.architectures)
+    if linked_sdk is not None:
+        _verify_executable_build_version(worker, manifest, linked_sdk, worker.name)
+
+
+def _verify_python_backend(resources, manifest):
+    if not manifest.python_ids:
+        for path in (resources / 'Backend', resources / 'Python'):
+            if path.exists() or path.is_symlink():
+                raise ValueError(f'Unexpected Python payload in Swift-only App: {path}')
+        return set()
+    version = verify_python_runtime(resources, manifest)
+    layout = resources / 'Backend/MODULE_LAYOUT'
+    if layout.is_symlink() or not layout.is_file() or layout.read_bytes() != b'packaged\n':
+        raise ValueError(f'Invalid packaged module layout: {layout}')
+    # This directory is only the manifest-driven namespace resolver. Reject
+    # legacy packages even when no matching source module still exists.
+    games = resources / 'Backend/games'
+    if games.is_symlink() or not games.is_dir() or {entry.name for entry in games.iterdir()} != {'__init__.py'}:
+        raise ValueError(f'Unexpected packaged game backend paths: {games}')
+    resolver = games / '__init__.py'
+    if (resolver.is_symlink() or not resolver.is_file()
+            or resolver.read_bytes() != (ROOT / 'Backend/games/__init__.py').read_bytes()):
+        raise ValueError(f'Packaged game backend resolver differs from source: {resolver}')
+    backend_sources = {
+        path.relative_to(ROOT.resolve()) for path in runtime_source_files(ROOT, ROOT / 'Backend/core')
+        if path.suffix == '.py'
+    }
+    if any(module.requirements.lldb_python for module in manifest.modules):
+        source = ROOT / 'Backend/debugger'
+        packaged = resources / 'Backend/debugger'
+        expected = {path.relative_to(source.resolve()): path for path in runtime_source_files(ROOT, source)
+                    if path.suffix == '.py'}
+        actual = {path.relative_to(packaged): path for path in packaged.rglob('*.py')}
+        if packaged.is_symlink() or not expected or actual.keys() != expected.keys():
+            raise ValueError(f'Packaged debugger backend is missing or differs from source: {packaged}')
+        for relative, path in actual.items():
+            if path.is_symlink() or path.read_bytes() != expected[relative].read_bytes():
+                raise ValueError(f'Packaged debugger backend differs from source: {path}')
+        backend_sources.update(Path("Backend/debugger") / relative for relative in expected)
+    for module in manifest.modules:
+        package = _packaged_backend(module, Path("Modules") / module.id)
+        backend_sources.update(package / relative for relative in module.backend_files)
+    return verify_startup_bytecode(resources, version, manifest.architectures, backend_sources)
+
+
+def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None):
+    app, manifest = expected_app_path(game_id, dist_dir, swift_worker=swift_worker)
     if app.is_symlink() or not app.is_dir():
         raise ValueError(f'Expected built app is missing or not a real app directory: {app}')
     contents = app / 'Contents'
@@ -261,39 +319,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None):
     marker = resources / 'GAME_MODULES.json'
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
-    version = verify_python_runtime(resources, manifest)
-    layout = resources / 'Backend/MODULE_LAYOUT'
-    if layout.is_symlink() or not layout.is_file() or layout.read_bytes() != b'packaged\n':
-        raise ValueError(f'Invalid packaged module layout: {layout}')
-    # This directory is only the manifest-driven namespace resolver. Reject
-    # legacy packages even when no matching source module still exists.
-    games = resources / 'Backend/games'
-    if games.is_symlink() or not games.is_dir() or {entry.name for entry in games.iterdir()} != {'__init__.py'}:
-        raise ValueError(f'Unexpected packaged game backend paths: {games}')
-    resolver = games / '__init__.py'
-    if (resolver.is_symlink() or not resolver.is_file()
-            or resolver.read_bytes() != (ROOT / 'Backend/games/__init__.py').read_bytes()):
-        raise ValueError(f'Packaged game backend resolver differs from source: {resolver}')
-    backend_sources = {
-        path.relative_to(ROOT.resolve()) for path in runtime_source_files(ROOT, ROOT / 'Backend/core')
-        if path.suffix == '.py'
-    }
-    if any(module.requirements.lldb_python for module in manifest.modules):
-        source = ROOT / 'Backend/debugger'
-        packaged = resources / 'Backend/debugger'
-        expected = {path.relative_to(source.resolve()): path for path in runtime_source_files(ROOT, source)
-                    if path.suffix == '.py'}
-        actual = {path.relative_to(packaged): path for path in packaged.rglob('*.py')}
-        if packaged.is_symlink() or not expected or actual.keys() != expected.keys():
-            raise ValueError(f'Packaged debugger backend is missing or differs from source: {packaged}')
-        for relative, path in actual.items():
-            if path.is_symlink() or path.read_bytes() != expected[relative].read_bytes():
-                raise ValueError(f'Packaged debugger backend differs from source: {path}')
-        backend_sources.update(Path("Backend/debugger") / relative for relative in expected)
-    for module in manifest.modules:
-        package = _packaged_backend(module, Path("Modules") / module.id)
-        backend_sources.update(package / relative for relative in module.backend_files)
-    caches = verify_startup_bytecode(resources, version, manifest.architectures, backend_sources)
+    _verify_swift_worker(contents, manifest, linked_sdk)
+    caches = _verify_python_backend(resources, manifest)
     time_warp_native = resources / 'Backend/core/native'
     if any(module.requirements.process_time_warp for module in manifest.modules):
         helper = time_warp_native / 'libMGTTimeWarp.dylib'
@@ -359,11 +386,19 @@ def _probe_local_workers(app, selection):
     """Run only hello, from a trusted local build, never from the source checkout."""
     resources = app / 'Contents/Resources'
     server = resources / 'Backend/core/server.py'
-    for architecture in selection.architectures:
-        python = resources / 'Python' / architecture / 'bin/python3'
-        for module in selection.modules:
-            manifest = resources / 'Modules' / module.id / 'module.json'
-            argv = [python, '-I', '-B', '-u', server, '--game', module.id]
+    for module in selection.modules:
+        manifest = resources / 'Modules' / module.id / 'module.json'
+        # The Swift worker has one executable. Its slices were checked
+        # statically; hello exercises only the slice chosen by the local OS.
+        architectures = (None,) if module.id == selection.swift_worker else selection.architectures
+        for architecture in architectures:
+            if architecture is None:
+                argv = [app / 'Contents/Helpers' / f'{module.id}-worker', manifest, '--game', module.id]
+                label = 'Swift, local slice'
+            else:
+                python = resources / 'Python' / architecture / 'bin/python3'
+                argv = [python, '-I', '-B', '-u', server, '--game', module.id]
+                label = architecture
             try:
                 with tempfile.TemporaryDirectory(prefix='mgt-hello-') as home, WorkerSession(
                     argv, home=Path(home), manifest=manifest,
@@ -376,27 +411,28 @@ def _probe_local_workers(app, selection):
                             or game != module.runtime.public_metadata() or type(game['protocolVersion']) is not int):
                         raise ValueError('hello did not identify the selected module and protocol')
             except (OSError, RuntimeError, ValueError) as error:
-                raise ValueError(f'{module.id} ({architecture}): extracted worker failed: {error}') from error
-            print(f'{module.id} ({architecture}): extracted worker hello and shutdown verified')
+                raise ValueError(f'{module.id} ({label}): extracted worker failed: {error}') from error
+            print(f'{module.id} ({label}): extracted worker hello and shutdown verified')
 
 
-def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False):
+def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False, swift_worker=None):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
-        app = verify_module_build(game_id, extraction, linked_sdk=linked_sdk)
+        app = verify_module_build(game_id, extraction, linked_sdk=linked_sdk, swift_worker=swift_worker)
         signature = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
                                    capture_output=True, text=True)
         if signature.returncode:
             raise ValueError(f'Delivered App failed strict signature verification: {archive}\n'
                              f'{signature.stderr.strip()}')
         if probe_local_workers:
-            _probe_local_workers(app, load_selection(game_id))
+            _probe_local_workers(app, load_selection(game_id, swift_worker=swift_worker))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Verify the exact module app output.')
     parser.add_argument('game_id')
+    parser.add_argument('--swift-worker', metavar='ID', help='verify the selected bundled Swift worker instead of Python for ID')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
@@ -412,13 +448,14 @@ def main(argv=None):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
         if args.archive:
-            app, _manifest = expected_app_path(args.game_id, args.dist_dir)
+            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker)
             write_archive(app, args.archive)
             verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk,
-                           probe_local_workers=args.probe_local_workers)
+                           probe_local_workers=args.probe_local_workers, swift_worker=args.swift_worker)
             verified = args.archive
         else:
-            verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk)
+            verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk,
+                                           swift_worker=args.swift_worker)
     except (ModuleInventoryError, ManifestError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(str(error), file=sys.stderr)
         return 2

@@ -76,6 +76,19 @@ let waitBudget: TimeInterval = 4.0
 
 journey = r'''
 let args = CommandLine.arguments
+// The disposable App's helper is this same native harness. Accept only the
+// packaged manifest and module arguments, never Python flags or a script.
+if args.count == 4 && args[2] == "--game" && args[3] == "test" {
+    let manifest = URL(fileURLWithPath: args[1])
+    guard try String(contentsOf: manifest, encoding: .utf8) == "owned" else { fail("wrong manifest") }
+    while let line = readLine() {
+        let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+        let reply: [String: Any] = ["type": "result", "id": request["id"]!, "protocolVersion": 6,
+            "moduleProtocolVersion": 5, "gameID": "test", "ok": true, "result": ["native": true]]
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: reply) + Data([10]))
+    }
+    return
+}
 if args.count != 2 { fail("expected worker path") }
 let worker = args[1]
 let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
@@ -123,6 +136,52 @@ try session.start(
     backendLog: { backendLogs.append($0) }
 )
 if !session.currentStatus.backendAvailable { fail("backend not available after start") }
+
+// Keep an unrelated script worker running. Neither a missing packaged helper
+// nor a missing manifest may redirect a selected module to that worker.
+do {
+    let contents = URL(fileURLWithPath: worker).deletingLastPathComponent().appendingPathComponent("测试 App/Contents")
+    let helper = contents.appendingPathComponent("Helpers/test-worker")
+    let manifest = contents.appendingPathComponent("Resources/Modules/test/module.json")
+    let native = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
+                                      expectedModuleProtocolVersion: 5, swiftWorker: true)
+    let fm = FileManager.default
+    try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try fm.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let selected = TrainerBackendSession(bundledFor: native, contentsURL: contents)
+    func startSelected() throws {
+        try selected.start(descriptor: native, backendScriptURL: URL(fileURLWithPath: worker),
+                           applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+    }
+    for missing in [helper, manifest] {
+        do {
+            try startSelected()
+            fail("missing worker component fell back to script")
+        } catch {
+            guard selected.currentStatus.isStartFailure, !selected.isStarted,
+                  error.localizedDescription.contains(missing.path) else { fail("bad startup diagnostic: \(error)") }
+        }
+        if missing == helper {
+            try fm.copyItem(at: URL(fileURLWithPath: args[0]), to: helper)
+        } else {
+            try "owned".write(to: manifest, atomically: true, encoding: .utf8)
+        }
+    }
+    try startSelected()
+    for attempt in 0...1 {
+        if attempt == 1 {
+            selected.restart()
+            guard waitUntil(waitBudget, { selected.currentStatus.notice == "host.backend.notice.restarted" }) else {
+                fail("native restart did not settle")
+            }
+        }
+        var nativeReply: Bool?
+        selected.send("hello", operation: "hello", reply: { nativeReply = $0.result?["native"] as? Bool })
+        guard waitUntil(waitBudget, { nativeReply == true }), session.isRunning else { fail("wrong worker selected") }
+    }
+    selected.stop()
+    guard waitUntil(waitBudget, { !selected.isStarted }) else { fail("helper did not exit") }
+}
 
 func waitForRecovery(after stateIndex: Int, notice: String) {
     var sawUnavailable = false
