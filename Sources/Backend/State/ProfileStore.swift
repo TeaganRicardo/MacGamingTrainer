@@ -80,16 +80,9 @@ struct ProfileStore {
     }
 
     static func name(_ raw: Any?) throws -> String {
-        // Match Python str.strip() before hashing. Foundation also trims U+200B,
-        // which would redirect a valid profile to its plain-name sibling.
-        func isContent(_ scalar: Unicode.Scalar) -> Bool {
-            !scalar.properties.isWhitespace && !(0x1c...0x1f).contains(scalar.value)
-        }
-        guard let scalars = (raw as? String)?.unicodeScalars,
-              let start = scalars.firstIndex(where: isContent),
-              let end = scalars.lastIndex(where: isContent) else { throw ProfileFailure.invalidName }
-        let name = String(scalars[start...end])
-        guard !name.contains("/"), !name.contains("\\"), name.unicodeScalars.count <= 64,
+        guard let raw = raw as? String else { throw ProfileFailure.invalidName }
+        let name = BackendProfileName.trimmed(raw)
+        guard !name.contains("/"), !name.contains("\\"), (1...64).contains(name.unicodeScalars.count),
               name.unicodeScalars.allSatisfy({ $0.value >= 32 }) else { throw ProfileFailure.invalidName }
         return name
     }

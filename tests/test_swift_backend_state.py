@@ -469,7 +469,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
     binary = root / "StateProbe"
     subprocess.run([
         "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerTargetExecutable.swift",
-        ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        ROOT / "Sources/Core/Runtime/BackendWire.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")),
         ROOT / "tests/fixtures/swift/BootstrapPipeProbe.swift", main, "-o", binary,
     ], check=True, timeout=90)
