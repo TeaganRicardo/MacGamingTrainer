@@ -29,6 +29,13 @@ def check_status_recovery(root, run, journal):
         assert (json.loads(events.read_bytes()) if events.exists() else []) == expected
         return replies
 
+    def check_error(reply, **expected):
+        assert reply["targetScope"] == {"kind": "process", "pid": 4242}
+        keys = {"pid", "status", "connected", "scene", "catalogGeneration", "health", "recovery",
+                "lastAction", "requestId", "actionOutcome", "applied"}
+        observed = {k: v for k, v in reply["state"].items() if k in keys}
+        assert observed == dict(pid=4242, **expected), observed
+
     journal.unlink(missing_ok=True)
     previous = dict(requestId="previous", actionOutcome="completed", applied=True,
                     lastAction=dict(command="set_resource", requestId="previous", outcome="completed"))
@@ -53,7 +60,13 @@ def check_status_recovery(root, run, journal):
         assert row == dict(method="status", requestId=None, outcome="confirmed" if confirmed else "unknown",
                            receipt=receipt)
         assert document["identity"] == "birth-A" and document["pid"] == 4242
+        action = previous if confirmed else dict(lastAction=receipt)
+        for reply in (failure, fresh_id):
+            check_error(reply, status="restart_required", connected=not confirmed,
+                        scene="unknown" if confirmed else "run", catalogGeneration=None if confirmed else "A",
+                        health=44 if receipt else 43, recovery=dict(row, pid=4242), **action)
         state = passive["result"]
+        assert not {"lastAction", "requestId", "actionOutcome", "applied"} & state.keys()
         assert state["status"] == "restart_required"
         assert state["recovery"]["method"] == "status" and "receipt" not in state["recovery"]
         if confirmed:
@@ -65,8 +78,12 @@ def check_status_recovery(root, run, journal):
             worker([], start, identity="birth-B")  # Only verified replacement retires uncertainty.
         assert not journal.exists()
 
+    # A refusal has no action of its own, even when the preceding snapshot did.
+    prior = ["status:0", json.dumps(dict(first, **previous))]
     _, refused, fresh = worker([status, dict(status, id="fresh")],
-                               [*start, ["status:1", "refusal"], ["status:1", json.dumps(second)], ack])
+                               [prior, ack, ["status:1", "refusal"], ["status:1", json.dumps(second)], ack])
+    check_error(refused, status="waiting", connected=True, scene="run", catalogGeneration="A",
+                health=43, recovery=None, lastAction=None)
     assert refused["error"]["code"] == "waiting" and fresh["result"]["health"] == 44
     assert not journal.exists()
     print("Hades II warm status: clean refusal, durable unknown and confirmed receipts across worker replacement")
