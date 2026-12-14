@@ -166,3 +166,50 @@ def check_worker_session(root, launcher, invoke, steam_id):
     assert (other / "trace").read_text().splitlines() == [
         "ping", "bootstrap", "ping", "configure", "ack", "close", "ping", "status", "ack", "close",
     ]
+
+    # A command that never queried the clock keeps the last trusted sample.
+    # A failed check, missing measurement or new session cannot borrow it.
+    other = root / "clock-readback"
+    other.mkdir()
+    (other / "received").touch()
+    marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+
+    def toggle(label, enabled):
+        return dict(id=label, command="set_feature", params={"feature": "invincibility", "value": enabled})
+
+    requests = [
+        dict(id="seed", command="set_feature", params={"feature": "gameSpeed", "value": 2.5}),
+        dict(id="ready", command="connect"),
+        toggle("toggle-on", True),
+        dict(id="healthy", command="status"),
+        dict(id="fault", command="status"),
+        toggle("toggle-off", False),
+        dict(id="still-fault", command="status"),
+        dict(id="recovered", command="status"),
+        dict(id="write-failed", command="set_feature", params={"feature": "gameSpeed", "value": 2}),
+        dict(id="no-sample", command="status"),
+        toggle("unknown-on", True),
+        toggle("unknown-off", False),
+        dict(id="verified", command="status"),
+        dict(id="close", command="disconnect"),
+        dict(id="rejoined", command="connect"),
+        dict(id="rechecked", command="status"),
+        dict(id="changed-receipt", command="status"),
+    ]
+    rows = invoke(other, launcher, requests, worker=worker, replace_journal=marker)["replies"]
+    replies = {row["id"]: row for row in rows}
+    for row in rows:
+        assert row["ok"] == (row["id"] != "write-failed"), row
+    unknown = dict(desired=2.5, actual=None, active=None, errorPresentation=None, errorArguments=[])
+    healthy = dict(unknown, actual=2.5, active=True)
+    warning = dict(unknown, errorPresentation="host.timeWarp.error.verifyFailed", errorArguments=["2.5", "-"])
+    for key in ("ready", "toggle-on", "healthy", "recovered", "verified", "rechecked"):
+        assert replies[key]["result"]["features"]["gameSpeed"] == healthy, replies[key]
+    for key in ("fault", "toggle-off", "still-fault"):
+        assert replies[key]["result"]["features"]["gameSpeed"] == warning, replies[key]
+    assert replies["write-failed"]["state"]["features"]["gameSpeed"] == warning
+    for key in ("seed", "no-sample", "unknown-on", "unknown-off", "close", "rejoined", "changed-receipt"):
+        assert replies[key]["result"]["features"]["gameSpeed"] == unknown, replies[key]
+    assert replies["changed-receipt"]["result"]["status"] == "restart_required"
+    trace = (other / "trace").read_text().splitlines()
+    assert trace.count("sample") == 9 and trace.count("reset") == 1, trace

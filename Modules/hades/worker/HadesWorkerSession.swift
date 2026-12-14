@@ -23,6 +23,9 @@ final class HadesWorkerSession {
         case unobserved, observed(Double), verificationFailed
     }
 
+    // nil on a reply means the command did not sample the clock. A real
+    // .unobserved sample, unlike nil, invalidates the previous readback.
+    private var lastClock: ClockSample = .unobserved
     private var resetSpeedOnClose = false
     private var pendingPreferences: HadesPreferences.Fields?
 
@@ -145,7 +148,7 @@ final class HadesWorkerSession {
         }
     }
 
-    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double, clock: ClockSample = .unobserved,
+    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double, clock: ClockSample? = nil,
                deadline: ContinuousClock.Instant) throws -> WorkerReply {
         guard matches(process), connection.isCurrent(deadline: deadline, current: current),
               let observed = connection.observed, !observed.ready || connection.ready else {
@@ -158,7 +161,10 @@ final class HadesWorkerSession {
         var state = reply.payload
         var features = state["features"] as? HadesPreferences.Fields ?? [:]
         var speed = HadesPreferences.unobservedSpeed(desiredSpeed)
-        switch clock {
+        // Only reuse evidence after the owner, observation and journal checks.
+        if !connection.ready { lastClock = .unobserved }
+        else if let clock { lastClock = clock }
+        switch clock ?? lastClock {
         case .unobserved: break
         case .observed(let value):
             speed["actual"] = value
@@ -197,14 +203,22 @@ final class HadesWorkerSession {
 extension HadesWorkerSession {
     private func setSpeed(_ value: Double, deadline: ContinuousClock.Instant) throws -> ClockSample {
         try connection.requireClear()
-        let actual = try mailbox.setSpeed(value, journal: journal, deadline: deadline)
+        // A failed write must not leave the earlier speed looking verified.
+        lastClock = .unobserved
+        let actual: Double
+        do {
+            actual = try mailbox.setSpeed(value, journal: journal, deadline: deadline)
+        } catch let failure as WorkerFailure where failure.code == "time_warp_verify_failed" {
+            lastClock = .verificationFailed
+            throw failure
+        }
         resetSpeedOnClose = actual != 1
         return .observed(actual)
     }
 
     func change(_ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
                 catalog: HadesCatalog, store: VersionedDocumentStore, desired: HadesPreferences.Fields?,
-                deadline: ContinuousClock.Instant) throws -> ClockSample {
+                deadline: ContinuousClock.Instant) throws -> ClockSample? {
         let saveLock = action == .lockResource && (params["resource"] as? String).map(HadesPreferences.resources.contains) == true
         guard connection.isCurrent(deadline: deadline, current: current),
               connection.ready || desired != nil || action == .setResource || saveLock else {
@@ -240,7 +254,7 @@ extension HadesWorkerSession {
                 _ = try connection.perform(action.rawValue, scope: .session, requestID: requestID, deadline: deadline, current: current,
                     validate: { $0.hasResidentPreferences }, dispatch: { try send($0, action.rawValue, values) })
             }
-            var sample = ClockSample.unobserved
+            var sample: ClockSample?
             if speedOnly || action == .disableAll || action == .loadProfile {
                 guard let speed = desired["gameSpeed"] as? NSNumber else { throw BackendStorageError.malformed }
                 sample = try setSpeed(speed.doubleValue, deadline: deadline)
@@ -289,7 +303,7 @@ extension HadesWorkerSession {
         // The gameplay receipt has already been acknowledged. A separate
         // clock read must not turn a confirmed action into an apparent failure.
         if pendingPreferences != nil { pendingPreferences = try? HadesPreferences.load(from: store) }
-        return .unobserved
+        return nil
     }
 
     private func changeLock(_ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
