@@ -246,7 +246,7 @@
     "hades.invincibilityHelp": "Keeps protection across rooms and preserves native protection.",
     "hades.error.notRunning": "Launch Hades first.",
     "hades.error.ambiguousTarget": "Multiple Hades processes found. Keep one running and retry.",
-    "hades.error.directUnavailable": "This build has no Hades Direct provider. No connection was attempted.",
+    "hades.error.directUnavailable": "No running Hades mailbox was found. This Swift build can only reconnect to an existing session.",
     "hades.error.notConnected": "Hades is disconnected. Connect again.",
     "hades.error.invalidValue": "Invalid feature value.",
     "hades.input.invalid": "Invalid value. The current value has been restored.",

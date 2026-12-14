@@ -4,7 +4,7 @@ import Foundation
 /// WorkerMain, HadesWorker, target selection and journal remain in the path.
 enum HadesWorkerRuntime {
     static let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
-    static let direct: ((BackendTarget) throws -> any HadesDirectMailbox)? = { OwnedMailbox($0.lifetime) }
+    static func direct(_ target: BackendTarget, game: UUID) -> any HadesDirectMailbox { OwnedMailbox(target.lifetime) }
     static var trace = [String]()
 
     static func record(_ event: String) throws {
