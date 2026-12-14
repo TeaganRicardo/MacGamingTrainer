@@ -1353,10 +1353,13 @@ end
 local function beginWorldMutation()
   beginDeferredMutation("worldCommand")
 end
-local function closeTraitMenu()
+local function closeTraitMenu(beforeClose)
   local menu = type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen
   if not menu then return end
   assert(menu.CanClose and type(CloseAdvancedTooltipScreen) == "function", "hades.error.runtimeNotReady")
+  -- Zero-use edits must not advertise a replayable pre-effect refusal
+  -- after entering native tray teardown, even if the trait is untouched.
+  if beforeClose then beforeClose() end
   CloseAdvancedTooltipScreen()
   assert(ScreenAnchors.TraitTrayScreen == nil, "hades.error.runtimeNotReady")
   local command = runtime.traitCommand
@@ -1550,12 +1553,93 @@ function runtime.update_trait(id, rarity, level)
   end
   return runtime.status()
 end
+local function usesScene(unit)
+  if unit.HandlingDeath == true then return end
+  local scene = sceneName()
+  if scene == "run" then return scene, activeRunRoom() end
+  if scene == "house" or scene == "courtyard" then return scene, CurrentDeathAreaRoom end
+end
+local function captureUsesOwner(unit)
+  local run, objectId = CurrentRun, unit.ObjectId
+  local scene, room = usesScene(unit)
+  return function(group)
+    -- Native comparisons can replace the actor or retire the selected row
+    -- while traitGroups is still iterating the previous list.
+    local present = false
+    for _, trait in pairs(unit.Traits or {}) do
+      if trait == group.trait then present = true; break end
+    end
+    assert(present and group.trait.Name == group.name, "hades.error.staleTrait")
+    local currentScene, currentRoom = usesScene(unit)
+    assert(scene and sameOwner(run, unit) and unit.ObjectId == objectId
+      and currentScene == scene and currentRoom == room, "hades.error.staleTarget")
+  end
+end
+-- Tray teardown can change the grant inside the same OnExpire table. Pin
+-- identity and pair fields, not incidental display data or the whole trait.
+local function captureUsesExpiry(source)
+  local function target(value)
+    if type(value) ~= "table" then return function(other) return other == value end end
+    local name, id, rarity = value.Name, value.Id, value.Rarity
+    local curse, blessing = value.LastCurseName, value.LastBlessingName
+    return function(other)
+      return other == value and other.Name == name and other.Id == id and other.Rarity == rarity
+        and other.LastCurseName == curse and other.LastBlessingName == blessing
+    end
+  end
+  local expiration = source.OnExpire
+  local selected, grant = target(source), target(expiration.TraitData)
+  local traits, entries = expiration.Traits, {}
+  if type(traits) == "table" then
+    for key, item in pairs(traits) do entries[key] = target(item) end
+  end
+  return function(row)
+    if not selected(row) or row.OnExpire ~= expiration or not grant(expiration.TraitData)
+        or expiration.Traits ~= traits then return false end
+    if type(traits) == "table" then
+      for key, matches in pairs(entries) do if not matches(traits[key]) then return false end end
+      for key in pairs(traits) do if not entries[key] then return false end end
+    end
+    return true
+  end
+end
+local function expireSelectedTrait(unit, group, checkUses)
+  assert(group.canRemove and group.canExpire, "hades.error.unsupportedTrait")
+  local expiration = group.trait.OnExpire
+  local matchesExpiry
+  local function beginUsesClose()
+    matchesExpiry = captureUsesExpiry(group.trait)
+    beginTraitMutation()
+  end
+  if expiration and (expiration.Traits or expiration.TraitData) and closeTraitMenu(checkUses and beginUsesClose) then
+    local previous = group
+    group = selectedTrait(unit, previous.instanceId)
+    if checkUses then
+      assert(group.canSetUses and group.useField == "RemainingUses"
+        and group.remainingUses == previous.remainingUses and matchesExpiry(group.trait),
+        "hades.error.staleTrait")
+      checkUses(group)
+    end
+    assert(group.canRemove and group.canExpire, "hades.error.unsupportedTrait")
+  end
+  beginTraitMutation()
+  suspendProperties(unit)
+  cancelGroup(unit, group, true)
+  mount(unit, false)
+  return runtime.status()
+end
 function runtime.set_trait_uses(id, uses)
   local unit = requireHero()
+  local command = runtime.traitCommand
+  local checkUses = command and command.executionThread == coroutine.running() and command.checkUses
+    or captureUsesOwner(unit)
   local group = selectedTrait(unit, id)
   assert(group.canSetUses and finite(uses) and uses == math.floor(uses) and uses >= 0 and uses <= 1000,
     "hades.error.invalidValue")
-  if uses == 0 and group.useField == "RemainingUses" and group.canExpire then return runtime.expire_trait(id) end
+  checkUses(group)
+  if uses == 0 and group.useField == "RemainingUses" and group.canExpire then
+    return expireSelectedTrait(unit, group, checkUses)
+  end
   beginTraitMutation()
   group.trait[group.useField] = uses
   TraitUIUpdateText(group.trait)
@@ -1572,18 +1656,7 @@ function runtime.refresh_trait(id)
 end
 function runtime.expire_trait(id)
   local unit = requireHero()
-  local group = selectedTrait(unit, id)
-  assert(group.canRemove and group.canExpire, "hades.error.unsupportedTrait")
-  local expiration = group.trait.OnExpire
-  if expiration and (expiration.Traits or expiration.TraitData) and closeTraitMenu() then
-    group = selectedTrait(unit, id)
-    assert(group.canRemove and group.canExpire, "hades.error.unsupportedTrait")
-  end
-  beginTraitMutation()
-  suspendProperties(unit)
-  cancelGroup(unit, group, true)
-  mount(unit, false)
-  return runtime.status()
+  return expireSelectedTrait(unit, selectedTrait(unit, id))
 end
 function runtime.add_chaos_pair(blessingName, curseName, rarity, encounters)
   local unit = requireHero()
@@ -1700,6 +1773,7 @@ function runtime.submit_trait_command(id, name, arguments)
       command.objectId = unit.ObjectId
       command.room = activeRunRoom()
       command.menu = type(ScreenAnchors) == "table" and ScreenAnchors.TraitTrayScreen or nil
+      if name == "set_trait_uses" then command.checkUses = captureUsesOwner(unit) end
       return command
     end,
     ownsContext = function(command)
