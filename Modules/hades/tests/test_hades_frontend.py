@@ -366,9 +366,10 @@ for line in sys.stdin:
     command = request["command"]
     params = request.get("params") or {}
     if command == state.get("holdRuntimeReply"):
-        (folder / "pre-reset-receipt-captured").touch()
+        prefix = "post-load" if state.get("holdPostLoad") else "pre-reset"
+        (folder / f"{prefix}-receipt-captured").touch()
         deadline = time.monotonic() + 5
-        while not (folder / "release-pre-reset-receipt").exists():
+        while not (folder / f"release-{prefix}-receipt").exists():
             if time.monotonic() > deadline:
                 raise AssertionError("fixture did not release the captured reply")
             time.sleep(0.01)
@@ -1967,6 +1968,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             // 1. Feedback, currentIssues, Hero-less resourcesReady, recovery & scene status titles.
             for connected in [true, false] {
                 try setConnection(connected, heroReady: false)
+                try modifyState { $0["scene"] = "loading" }
                 model.refreshFromHost()
                 wait("no-hero resourcesReady check, connected=\(connected)") {
                     !model.busy && model.connected == connected && !model.heroReady
@@ -2010,6 +2012,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             }
             try setConnection(true, heroReady: true)
             try modifyState {
+                $0["scene"] = "run"
                 var desired = $0["features"] as? [String: Any] ?? [:]
                 desired["invincibility"] = true
                 desired["gameSpeed"] = ["desired": 1.5, "actual": 1.5, "active": true] as [String: Any]
@@ -2058,20 +2061,32 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 check(commands().count == sentBefore && resetFeedback.count == feedbackBefore + 1
                       && resetFeedback.last == .rejected,
                       "a pre-reset control reached the game or claimed success (\(scene))")
-                func checkRetired(_ step: String) {
+                func checkRetired(_ step: String, speed: Double) {
+                    let toggle = model.featurePresentation(.invincibility)
+                        .trainerControlState(using: .standard, localization: localization)
+                    check(toggle.isOn && toggle.isWarning && toggle.indicatorColor == TrainerTheme.standard.warning,
+                          "a waiting preference did not show the warning tint")
                     check(model.connected && model.status == "waiting" && model.scene == scene
                           && model.target == nil && model.world == nil && model.health == nil && model.resources.isEmpty
                           && !model.canMutate && !model.canMutateResources && !model.canSpawnReward
                           && model.featurePresentation(.invincibility).phase == .waiting
-                          && model.observedFeature(.gameSpeed)?.actualNumber == 1.5,
+                          && model.observedFeature(.gameSpeed)?.actualNumber == speed,
                           "\(step) resurrected a retired owner or lost preferences/Time Warp (\(scene))")
                 }
                 model.hostDidBecomeActive()
                 wait("foreground refresh at \(scene)") { model.hostActionsEnabled && commands().count > sentBefore }
-                checkRetired("foreground")
+                checkRetired("foreground", speed: 1.5)
+                func reportSpeed(_ speed: Double) throws {
+                    try modifyState {
+                        var features = $0["features"] as! [String: Any]
+                        features["gameSpeed"] = ["desired": speed, "actual": speed, "active": true] as [String: Any]
+                        $0["features"] = features
+                    }
+                }
+                try reportSpeed(1.75)
                 model.refreshFromHost()
                 wait("manual refresh at \(scene)") { model.hostActionsEnabled }
-                checkRetired("manual refresh")
+                checkRetired("manual refresh", speed: 1.75)
                 // Even a different ID on an unrelated setting receipt is not
                 // a current-room observation.
                 try updateState(hero: "run:setting-reply", health: 37)
@@ -2079,7 +2094,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 wait("durable setting accepted at \(scene)") {
                     model.hostActionsEnabled && model.number(.damageMultiplier) == 3
                 }
-                checkRetired("setting receipt")
+                checkRetired("setting receipt", speed: 1.75)
+                try reportSpeed(1.5)
                 try updateState(hero: "run:hero:1", health: 50)
                 model.setFeature(.damageMultiplier, value: 2)
                 wait("restore multiplier preference") { model.hostActionsEnabled && model.number(.damageMultiplier) == 2 }
@@ -2090,9 +2106,9 @@ func pump(_ seconds: TimeInterval = 0.05) {
                     try setConnection(true, heroReady: true)
                     model.connectFromHost(reason: .manual)
                     wait("same-process menu reconnect") { model.connected && model.hostActionsEnabled }
-                    checkRetired("reconnect")
-                    try appendRunLog("World::Begin() -> DeathArea")
-                    wait("loading after menu") { model.scene == "loading" }
+                    checkRetired("reconnect", speed: 1.5)
+                    // Begin was missed. The completion should still permit
+                    // recovery on a fresh read, even with both IDs reused.
                 }
                 try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
                 wait("verified same Hero and loaded save again (\(scene))") {
@@ -2100,6 +2116,71 @@ func pump(_ seconds: TimeInterval = 0.05) {
                         && model.target == heroTarget && model.featurePresentation(.invincibility).phase == .active
                 }
             }
+            // Load while Connect is in flight. Hold the follow-up read too
+            // so a transient stale publication cannot hide behind recovery.
+            let postLoadCaptured = folder.appendingPathComponent("post-load-receipt-captured")
+            let releasePostLoad = folder.appendingPathComponent("release-post-load-receipt")
+            try setConnection(false, heroReady: false)
+            model.disconnectFromHost()
+            wait("detached before held menu connection") { !model.connected && model.hostActionsEnabled }
+            try setConnection(true, heroReady: true)
+            try modifyState { $0["holdRuntimeReply"] = "connect" }
+            let beforeLoad = commands().count
+            model.connectFromHost(reason: .manual)
+            wait("held initial stale Connect") { FileManager.default.fileExists(atPath: captured.path) }
+            try appendRunLog("World::Begin() -> DeathArea\nend of postLoadTask")
+            wait("load observed during Connect") { model.scene == "loading" && !model.connected }
+            try modifyState {
+                $0["holdRuntimeReply"] = "status"
+                $0["holdPostLoad"] = true
+                $0["health"] = 83
+            }
+            try Data().write(to: release)
+            wait("one fresh read after Connect") { FileManager.default.fileExists(atPath: postLoadCaptured.path) }
+            check(model.connected && !model.canMutate && !model.canMutateResources && model.health == nil,
+                  "Connect published the pre-load Hero before fresh status")
+            try modifyState {
+                $0["holdRuntimeReply"] = nil
+                $0["holdPostLoad"] = nil
+                $0["health"] = 50
+            }
+            try Data().write(to: releasePostLoad)
+            wait("fresh read restored current Hero") { model.hostActionsEnabled && model.canMutate && model.health == 83 }
+            check(tail(beforeLoad) == ["connect", "status"], "load replayed Connect or duplicated its status")
+            try FileManager.default.removeItem(at: captured)
+            try FileManager.default.removeItem(at: release)
+            // If the log missed both markers, a real loading snapshot with
+            // neither old owner followed by the same Hero in a hub is enough.
+            let playableRun = try Data(contentsOf: stateURL)
+            for hub in ["house", "courtyard"] {
+                try appendRunLog("MainMenuScreen.sjson")
+                wait("menu before \(hub)") { model.scene == "main_menu" && !model.canMutateResources }
+                try modifyState {
+                    $0["scene"] = "loading"
+                    $0["heroReady"] = false
+                    $0["target"] = nil
+                    $0["world"] = nil
+                    $0["resourcesReady"] = true
+                }
+                model.refreshFromHost()
+                wait("independent save while loading \(hub)") {
+                    model.hostActionsEnabled && model.scene == "loading" && model.canMutateResources
+                }
+                check(!model.canMutate && model.featurePresentation(.invincibility).phase == .waiting,
+                      "save readiness authorized an absent Hero")
+                try modifyState {
+                    $0["scene"] = hub
+                    $0["target"] = ["heroId": "run:hero:1"]
+                    $0["heroReady"] = true
+                }
+                model.refreshFromHost()
+                wait("reused Hero at \(hub) without a world") {
+                    model.hostActionsEnabled && model.canMutate && model.scene == hub && model.world == nil
+                }
+            }
+            try playableRun.write(to: stateURL, options: .atomic)
+            model.refreshFromHost()
+            wait("run restored after hub visits") { model.hostActionsEnabled && model.world != nil }
             let pauseGeneration = model.runtimeOwnerGeneration
             try appendRunLog("PauseScreen.sjson\nWorld::Stop()")
             model.hostDidBecomeActive()

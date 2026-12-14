@@ -111,13 +111,17 @@ final class HadesRunLogWatcher {
               let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               var end = data.lastIndex(of: 0x0A) else { return nil }
         let parser = Parser()
+        var pendingReset = false
         while end > data.startIndex {
             let start = data[..<end].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
             let line = String(decoding: data[start..<end], as: UTF8.self)
-            if line.contains("App.cpp:") && (line.contains("App Initialize") || line.contains("Shutting down")) {
-                return nil
-            }
-            if let event = parser.parse(line) {
+            if line.contains("App.cpp:") && line.contains("Shutting down") { return nil }
+            if line.contains("App.cpp:") && line.contains("App Initialize") { break }
+            // Teardown after shutdown is not the next process's reset.
+            if line.contains("Lua interface destroyed") {
+                pendingReset = true
+            } else if let event = parser.parse(line) {
+                if pendingReset { return .runtimeReset }
                 switch event {
                 case .mainMenu, .runtimeReset, .roomTransitionStarted: return event
                 case .bootReady, .roomLoaded: return nil
@@ -126,6 +130,6 @@ final class HadesRunLogWatcher {
             guard start > data.startIndex else { break }
             end = start - 1
         }
-        return nil
+        return pendingReset ? .runtimeReset : nil
     }
 }
