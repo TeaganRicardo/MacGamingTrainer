@@ -724,6 +724,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 model.status == "waiting" && model.scene == "loading" && model.hostActionsEnabled
             }
             check(connectCount() == 0 && !model.canMutate, "launch alone issued Connect or authorized a Hero")
+            check(model.primaryConnectionAction == nil, "a normal launch should retain the Host action")
 
             try modifyState {
                 $0["pid"] = 42
@@ -780,6 +781,11 @@ func pump(_ seconds: TimeInterval = 0.05) {
                   && connectCount() == 2 && session.currentStatus.requiresTargetRestart && model.status == "restart_required"
                   && !model.connected && !model.canMutate && model.target == nil,
                   "an untrusted launch retried Connect, used a live read, or recovered Hero authority")
+            guard case .action(let reconnectTitle, true, let reconnectHelp, nil)? = model.primaryConnectionAction else {
+                fatalError("restart guidance must keep the Host's manual Connect action")
+            }
+            check(reconnectTitle.key == "hades.action.retryAfterRestart" && reconnectHelp?.key == "hades.error.restartRequired",
+                  "restart-required status still offers ordinary Connect")
             stopBackend()
             print("hades_automatic_connect_ok")
             return

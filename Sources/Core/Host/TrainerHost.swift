@@ -40,25 +40,16 @@ struct TrainerHostView<Module: TrainerGameModule>: View {
     }
 }
 
-package struct TrainerHostSidebarSections: View {
+/// Observe selection directly. Passing a new navigate closure through the
+/// environment invalidates every section button on each status publication.
+struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerNavigateToSection) private var navigate
-    @Environment(\.trainerSelectedSection) private var selectedSection
-    let sections: [TrainerWorkbenchSectionItem]
-    let feedback: TrainerFeedbackCenter
-    let diagnostics: TrainerDiagnosticsService
+    let context: TrainerGameContext<Module>
+    @ObservedObject var navigation: TrainerSectionNavigation
 
-    package init(
-        sections: [TrainerWorkbenchSectionItem],
-        feedback: TrainerFeedbackCenter,
-        diagnostics: TrainerDiagnosticsService
-    ) {
-        self.sections = sections
-        self.feedback = feedback
-        self.diagnostics = diagnostics
-    }
-
-    package var body: some View {
+    var body: some View {
+        let sections = Module.workbenchSections(model: context.model)
+        let selectedSection = navigation.selection
         if !sections.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Divider().padding(.vertical, 2)
@@ -71,7 +62,7 @@ package struct TrainerHostSidebarSections: View {
                             || (selectedSection == nil && section.id == sections.first?.id)
                     ) {
                         section.onSelect?()
-                        navigate(section.id)
+                        navigation.navigate(to: section.id)
                     }
                     .accessibilityIdentifier("trainer.section.\(section.id)")
                     if let shortcut = section.keyboardShortcut {
@@ -80,10 +71,10 @@ package struct TrainerHostSidebarSections: View {
                         button
                     }
                 }
-                TrainerHostSidebarIssuesEntry(feedback: feedback, diagnostics: diagnostics)
+                TrainerHostSidebarIssuesEntry(feedback: context.feedback, diagnostics: context.services.diagnostics)
             }
         } else {
-            TrainerHostSidebarIssuesEntry(feedback: feedback, diagnostics: diagnostics)
+            TrainerHostSidebarIssuesEntry(feedback: context.feedback, diagnostics: context.services.diagnostics)
         }
     }
 }
@@ -124,13 +115,12 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
     @ObservedObject private var context: TrainerGameContext<Module>
     private var model: Module.Model { context.model }
     private var targetMonitor: TrainerTargetProcessMonitor { context.targetMonitor }
-    @ObservedObject private var navigation: TrainerSectionNavigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selected: Bool
     let onSelect: () -> Void
 
     init(context: TrainerGameContext<Module>, selected: Bool, onSelect: @escaping () -> Void) {
         _context = ObservedObject(wrappedValue: context)
-        _navigation = ObservedObject(wrappedValue: context.navigation)
         self.selected = selected
         self.onSelect = onSelect
     }
@@ -147,21 +137,21 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
     }
 
     var body: some View {
+        let busyAnimation = model.defersActionDimming
+            ? TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion)?.delay(0.12) : nil
         TrainerSidebarCard(
             descriptor: Module.descriptor, presentation: Module.presentation,
             connected: model.connected, busy: context.backendStatus.busy, targetRunning: context.services.targetObservation.isRunning,
             operationToken: context.backendStatus.operation, statusToken: model.statusTitle,
-            detailToken: model.connectionDetailText, selected: selected, onSelect: onSelect
+            detailToken: model.connectionDetailText, selected: selected, onSelect: onSelect,
+            busyAnimation: busyAnimation
         ) {
             context.connectionStatusCard(onLaunch: launchAction)
-            TrainerHostSidebarSections(
-                sections: Module.workbenchSections(model: model),
-                feedback: context.feedback,
-                diagnostics: context.services.diagnostics
-            )
+                .transaction(value: model.hostActionsEnabled) { transaction in
+                    if let busyAnimation { transaction.animation = busyAnimation }
+                }
+            TrainerHostSidebarSections(context: context, navigation: context.navigation)
         }
-        .environment(\.trainerNavigateToSection, navigation.navigate)
-        .environment(\.trainerSelectedSection, navigation.selection)
         .environment(\.trainerToolWindows, context.toolWindows.actions(localization: localization, theme: theme))
         .environment(\.trainerGamePageVisibility, context.pageVisibility)
     }

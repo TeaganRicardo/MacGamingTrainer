@@ -173,6 +173,12 @@ final class HadesTrainerModel: TrainerHostModel {
     var canAcceptRuntimeAction: Bool {
         !busy && pendingBlockingRequests == 0 && !backendAccess.requiresTargetRestart
     }
+    // Presentation only. Actual admission, including the resource draft gate,
+    // remains synchronous even for a single fast switch write.
+    var defersActionDimming: Bool {
+        guard connected, canEditIntent, busy, pendingBlockingRequests > 0 else { return false }
+        return pendingBlockingRequests == featureStates.values.reduce(0) { $0 + ($1.pending?.pending.count ?? 0) }
+    }
     private var canQueueAnotherSpawn: Bool {
         !backendAccess.requiresTargetRestart && (
             canAcceptRuntimeAction || (
@@ -267,12 +273,23 @@ final class HadesTrainerModel: TrainerHostModel {
         if section == .values { numericControlsExpanded = true }
         workbenchSearch = ""
     }
+
+    private var needsGameRestart: Bool {
+        backendAccess.requiresTargetRestart || recoveryText != nil || status == "restart_required"
+    }
+
+    var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        guard !connected, !exiting, backendAvailable, needsGameRestart, services.targetObservation.isRunning else { return nil }
+        return .action(title: .init(key: "hades.action.retryAfterRestart"), enabled: true,
+                       help: .init(key: "hades.error.restartRequired"))
+    }
+
     var statusTitle: TrainerTextToken {
         if exiting { return TrainerTextToken(key: "hades.manage.exiting") }
         if backendAccess.isStartFailure || !backendAvailable {
             return TrainerTextToken(key: "hades.status.backendStopped")
         }
-        if backendAccess.requiresTargetRestart || recoveryText != nil || status == "restart_required" {
+        if needsGameRestart {
             return TrainerTextToken(key: showsLastRuntimeObservation
                 ? "hades.status.restartRequiredLastObserved" : "hades.status.restartRequired")
         }

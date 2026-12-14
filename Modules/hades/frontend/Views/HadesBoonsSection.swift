@@ -34,6 +34,7 @@ struct HadesBoonsSection: View {
                     helpText: model.shortcutUnavailableReason(.openSellTraits).map { localization.string($0) }
                 ) { _ = model.openSellTraits() }
             }
+            .modifier(HadesActionDimming(model: model, enabled: model.canOpenSellTraitsAction))
             .trainerGroupedRows()
         }
         .trainerSectionTarget(HadesWorkbenchSection.boons.id)
