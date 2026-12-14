@@ -20,10 +20,17 @@ struct Hades2SaveHeader {
     let cosmetics: UInt32?
     let easyMode: UInt8
     let hardMode: UInt8
+    let notableCountOffset: Int
     let notable: [String]
     let mapName: String
     let nextMapName: String
     let payloadOffset: Int
+
+    // Index by position, not spelling: equal names are separate physical fields.
+    func notableRange(_ index: Int) -> Range<Int> {
+        let start = notable.prefix(index).reduce(notableCountOffset + 4) { $0 + 4 + $1.utf8.count }
+        return start..<(start + 4 + notable[index].utf8.count)
+    }
 
     enum Failure: Error { case format, checksum, unsupportedVersion }
 
@@ -71,6 +78,7 @@ struct Hades2SaveHeader {
         cosmeticsSlot = slot..<cursor
         easyMode = try number("easy_mode")
         hardMode = try number("hard_mode")
+        notableCountOffset = cursor
         let count: UInt32 = try number()
         guard count <= 1_000_000, count <= (bytes.count - cursor) / 4 else { throw Failure.format }
         notable = try (0..<count).map { _ in try text() }

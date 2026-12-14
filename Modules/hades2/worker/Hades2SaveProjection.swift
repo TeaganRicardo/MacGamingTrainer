@@ -112,10 +112,12 @@ extension Hades2SaveCodec {
             items += flags.filter { $0["rawTyped"] == nil }
             items += relationships
             if story && !needle.isEmpty {
-                let dialogue = try narrative.dialogue(document.gameState())
+                let state = try document.gameState()
+                let dialogue = narrative.dialogue(state)
                 // Reuse the same request's verified source capture as the quest rows.
                 if let source = try? rewardSources() {
-                    items += sceneIndex.present(dialogue, source: source, search: needle, language: language)
+                    items += try sceneIndex.present(dialogue, state: state, source: source,
+                                                    search: needle, language: language)
                 } else {
                     items += dialogue
                 }

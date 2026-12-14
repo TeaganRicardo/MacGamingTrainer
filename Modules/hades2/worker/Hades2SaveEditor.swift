@@ -115,15 +115,17 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             var continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
             codec.equipmentDrafts = continuous.filter(Hades2SaveEquipment.owns)
             var result = try dispatch(command, params: input)
-            if let header = codec.formatSource?.header {
-                // Neither a removed field nor an ID shifted by a layout
-                // change can still identify its old input on the new baseline.
-                for row in rows where row["domain"] as? String == "advanced" {
-                    let range = header.scalarRanges[row["rawId"] as! String]!
-                    if range.lowerBound >= header.cosmeticsSlot.lowerBound {
-                        continuous.removeAll { $0 == row["id"] as! String }
-                    }
+            // A version switch moves top-level header fields, not nested
+            // name IDs. A removal shifts only that key and later names.
+            for row in rows where row["domain"] as? String == "advanced" {
+                let raw = row["rawId"] as! String
+                if let key = Int(raw) {
+                    guard let removed = codec.compactedNames?.key, key >= removed else { continue }
+                } else {
+                    guard let header = codec.formatSource?.header,
+                          header.scalarRanges[raw]!.lowerBound >= header.cosmeticsSlot.lowerBound else { continue }
                 }
+                continuous.removeAll { $0 == row["id"] as! String }
             }
             result["continuousDraftEntryIds"] = continuous.filter {
                 codec.removedInteractions[$0] == nil && (!Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0))
@@ -142,10 +144,12 @@ extension WorkerSave where Codec == Hades2SaveCodec {
         }
         var verb = command
         if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("save-container:") {
-            guard input["operation"] as? String == "set",
-                  let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
+            guard let operation = input["operation"] as? String,
+                  let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first,
+                  (row["operations"] as! [String]).contains(operation)
                 else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
-            let edit = try Hades2SaveAdvanced.HeaderEdit(row: row, header: document.file.header, input: input["value"])
+            let edit = try Hades2SaveAdvanced.HeaderEdit(row: row, header: document.file.header,
+                                                         operation: operation, input: input["value"])
             if edit.unchanged { verb = "save_editor_unstage" }
             else { input["value"] = edit }
         }
@@ -234,9 +238,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
             if let header {
                 change["beforePresent"] = true
-                change["afterPresent"] = true
+                let removed = header.after is NSNull
+                change["afterPresent"] = !removed
                 change["typedBefore"] = ["luaType": row["valueType"]!, "value": row["displayValue"]!]
-                change["typedAfter"] = (header.after as? SaveObject) ?? ["luaType": row["valueType"]!, "value": header.after]
+                change["typedAfter"] = (header.after as? SaveObject) ??
+                    ["luaType": removed ? "nil" : row["valueType"]!, "value": header.after]
                 change["typedValue"] = change["typedAfter"]
                 change["warning"] = row["warning"]
             }
