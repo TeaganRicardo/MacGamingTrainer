@@ -1476,12 +1476,53 @@ do
 -- CurrentDeathAreaRoom owns the House (DeathArea) and the Courtyard (RoomPreRun).
 local endedRoom = CurrentRun.CurrentRoom
 local endedRoomId = world().roomId
+-- Death can precede the map change: a queued pickup still has matching owners,
+-- but it must not be placed while the resident reports loading.
+_threads = {}
+local beforeDeath = spawned
+runtime.submit_world_command("dying-run-reward", "spawn_reward",
+  { [1] = { roomId = endedRoomId, reward = "GemDrop" }, n = 1 })
+CurrentRun.Hero.IsDead = true
+CurrentRun.Hero.HandlingDeath = true
+local dying = runtime.status()
+assert(dying.status == "waiting" and dying.heroReady and dying.world.roomId == endedRoomId)
+assert(coroutine.resume(_threads[1].thread))
+local refused = runtime.world_command_result("dying-run-reward")
+assert(refused.state == "error" and refused.error:find("hades.error.worldUnavailable", 1, true)
+    and not refused.mutationStarted and spawned == beforeDeath,
+  "a pickup queued before death spawned in the loading room")
+CurrentRun.Hero.HandlingDeath = nil
+CurrentRun.Hero.IsDead = nil
+
+-- Suspend the fixture's loot check so death begins after initial admission.
+_threads = {}
+local beforeLoot, nativeEligible = #loot, IsGameStateEligible
+runtime.submit_world_command("dying-loot", "spawn_reward",
+  { [1] = { roomId = endedRoomId, reward = "ZeusUpgrade" }, n = 1 })
+IsGameStateEligible = function(...)
+  IsGameStateEligible = nativeEligible
+  coroutine.yield(0)
+  return nativeEligible(...)
+end
+local thread = _threads[1].thread
+assert(coroutine.resume(thread))
+local probing = runtime.world_command_result("dying-loot")
+assert(probing.state == "running" and not probing.mutationStarted and #loot == beforeLoot)
+CurrentRun.Hero.HandlingDeath = true
+assert(coroutine.resume(thread))
+local denied = runtime.world_command_result("dying-loot")
+assert(denied.state == "error" and denied.error:find("hades.error.worldUnavailable", 1, true)
+    and not denied.mutationStarted and #loot == beforeLoot,
+  "loot created after death during the eligibility check")
+CurrentRun.Hero.HandlingDeath = nil
+
 -- A run-room reward still queued when the run ends does not act in the House.
 _threads = {}
 consumable = nil
 local queued = runtime.submit_world_command("ended-run-reward", "spawn_reward",
   { [1] = { roomId = endedRoomId, reward = "GemDrop" }, n = 1 })
 assert(queued.state == "pending" and #_threads == 1)
+CurrentRun.Hero.IsDead = true -- Native House and Courtyard retain this flag.
 CurrentDeathAreaRoom = { Name = "DeathArea" }
 assert(coroutine.resume(_threads[1].thread))
 local stale = runtime.world_command_result("ended-run-reward")
@@ -1524,6 +1565,7 @@ assert(#loot == lootBefore + 2 and loot[#loot].ForceLootName == "ZeusUpgrade")
 -- StartOver clears the House room before StartNewRun: until the first room
 -- there is neither a run room nor a hub to own a roomless reward.
 CurrentDeathAreaRoom = nil
+CurrentRun.Hero.IsDead = nil
 CurrentRun.CurrentRoom = nil
 fails("worldUnavailable", function() runtime.spawn_reward({ reward = "GemDrop" }) end)
 CurrentRun.CurrentRoom = endedRoom

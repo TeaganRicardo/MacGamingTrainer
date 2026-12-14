@@ -3096,6 +3096,8 @@ world = (function()
     local room = currentRoom()
     if room ~= nil or params.roomId ~= nil then
       requireRoom(params)
+      -- Death can leave both the Hero and the room token intact until the House loads.
+      assert(sceneName() == "run", "hades.error.worldUnavailable")
     else
       -- The House and the Courtyard have no run room: the reward is Hero-owned,
       -- with no room token, room-source eligibility or room resource multiplier.
@@ -3103,8 +3105,15 @@ world = (function()
       assert(scene == "house" or scene == "courtyard", "hades.error.worldUnavailable")
     end
     local data = definition(params.reward)
-    if room ~= nil then assert(rewardSourceEligible(data), "hades.error.worldUnavailable") end
     if data.kind == "loot" then
+      if room ~= nil then
+        local objectId = unit.ObjectId
+        local eligible = rewardSourceEligible(data)
+        -- The native eligibility callback can outlive the original scene.
+        assert(hero() == unit and unit.ObjectId == objectId, "hades.error.staleTarget")
+        requireRoom(params)
+        assert(eligible and sceneName() == "run", "hades.error.worldUnavailable")
+      end
       beginWorldMutation()
       if params.reward == "WeaponUpgrade" then
         CreateWeaponLoot({ SpawnPoint = unit.ObjectId, OffsetX = 100 })
