@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from package_app import build_python_runtime_metadata, smoke_packaged_adapters, verify_python_runtime_metadata  # noqa: E402
-from reference_module_project import MODULE_ID, create_project, stage_project  # noqa: E402
+from reference_module_project import MODULE_ID, create_project, stage_project, tool  # noqa: E402
 
 
 def test_reference_module_manifest_bindings_and_purity() -> None:
@@ -249,6 +249,13 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
         assert "expectedModuleProtocolVersion: 1" in text
         assert "supportsSaveManagement: true" in text
         assert "import ReferenceFixture\n" in catalog.read_text()
+        assert "swiftWorker: false" in text
+        tool(project, "generate_game_binding.py", MODULE_ID, "--module-sources", generated,
+             "--swift-worker", MODULE_ID)
+        assert binding.read_text() == text.replace("swiftWorker: false", "swiftWorker: true")
+        invalid = tool(project, "generate_game_binding.py", MODULE_ID, "--module-sources", generated,
+                       "--swift-worker", "absent", check=False)
+        assert invalid.returncode == 2 and "absent" in invalid.stderr
 
         core = sorted((project / "Sources/Core").rglob("*.swift"))
         frontend_sources = sorted(frontend.rglob("*.swift"))

@@ -238,14 +238,18 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     if modules_resources.exists() or modules_resources.is_symlink():
         raise ValueError(f"Runtime staging requires a fresh Modules directory: {modules_resources}")
 
-    backend.mkdir(parents=True, exist_ok=True)
-    shared = ["core"]
-    if selection["buildRequirements"]["lldbPython"]:
-        shared.append("debugger")
-    for package in shared:
-        source = _runtime_source(root, f"Backend/{package}")
-        destination = backend / package
-        stage_source_tree(root, source, destination)
+    if selection["pythonModuleIDs"]:
+        backend.mkdir(parents=True, exist_ok=True)
+        shared = ["core"]
+        if selection["buildRequirements"]["lldbPython"]:
+            shared.append("debugger")
+        for package in shared:
+            source = _runtime_source(root, f"Backend/{package}")
+            destination = backend / package
+            stage_source_tree(root, source, destination)
+        (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
+        games = backend / "games"
+        _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
 
     host_localization = _runtime_source(root, "Resources/Localization")
     for language in HOST_LANGUAGES:
@@ -253,9 +257,6 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
         _copy_runtime_file(_runtime_source(host_localization, relative), resources / relative)
     verify_host_localization(host_localization, resources)
 
-    (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
-    games = backend / "games"
-    _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
     for module in selection["modules"]:
         # Each module keeps its source shape: Modules/<id>/module.json beside its backend package.
         module_dir = modules_resources / module["id"]
@@ -263,6 +264,9 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
             raise ValueError(f"Invalid runtime module directory: {module_dir}")
         source = _runtime_source(root, module["backend"]["sourceDirectory"])
         package = module_dir / source.relative_to(_runtime_source(root, module["moduleDirectory"]))
+        # A native worker may need no module data. Preserve the declared
+        # directory and its metadata even when its Python sources are omitted.
+        package.mkdir(parents=True, exist_ok=True)
         for relative in module["backend"]["files"]:
             _copy_runtime_file(_runtime_source(source, relative), package / relative)
         _copy_runtime_file(_runtime_source(root, module["manifestPath"]), module_dir / "module.json")

@@ -34,16 +34,23 @@ if [[ "${1:-}" == "--typecheck" ]]; then
     shift
 fi
 DEVELOPMENT_WORKER=0
+SWIFT_WORKER=""
+WORKER_ARGS=()
 if [[ "${1:-}" == "--development-worker" ]]; then
     DEVELOPMENT_WORKER=1
     shift
+elif [[ "${1:-}" == "--swift-worker" ]]; then
+    [[ -n "${2:-}" && "$2" != -* ]] || { echo "--swift-worker requires a module ID." >&2; exit 2; }
+    SWIFT_WORKER="$2"
+    WORKER_ARGS=(--swift-worker "$SWIFT_WORKER")
+    shift 2
 fi
 # Build selection is explicit and independent from MGT_GAME_ID, which is a
 # runtime environment value for the backend worker. A bare build is the product.
 BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
 if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
-    echo "Usage: ./build.sh [--typecheck] [--development-worker] [--all|game-id]" >&2
+    echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|game-id]" >&2
     exit 2
 fi
 
@@ -145,13 +152,14 @@ else
 fi
 
 NORMALIZED_MANIFEST="$GENERATED_DIR/module.normalized.json"
-"$PYTHON" "$ROOT/Tools/product_support.py" "$BUILD_SELECTION" > "$NORMALIZED_MANIFEST"
+"$PYTHON" "$ROOT/Tools/product_support.py" "$BUILD_SELECTION" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"} > "$NORMALIZED_MANIFEST"
 
 manifest_field() {
     "$PYTHON" "$PACKAGE_APP" manifest-field "$NORMALIZED_MANIFEST" "$1"
 }
 
 read -r -a GAME_IDS <<< "$(manifest_field moduleIDs)"
+PYTHON_MODULES_RAW="$(manifest_field pythonModuleIDs)"
 SELECTION_ID="$(manifest_field id)"
 ACTIVE_GAME_ID="$SELECTION_ID"
 GAME_SELECTION_CSV="$(IFS=,; echo "${GAME_IDS[*]}")"
@@ -173,7 +181,7 @@ for arch in "${ARCHITECTURES[@]}"; do
         arm64|x86_64) ;;
         *) echo "Unsupported frontend architecture: $arch" >&2; exit 1 ;;
     esac
-    if [[ "$BUILD_MODE" == "full" ]]; then
+    if [[ "$BUILD_MODE" == "full" && -n "$PYTHON_MODULES_RAW" ]]; then
         prepare_python_runtime "$arch" >/dev/null
     fi
 done
@@ -183,6 +191,8 @@ DIST="${GENERATED_DIR}/dist"
 PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-${ROOT}/dist}"
 if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
     PUBLISH_DIST="$ROOT/.build/development-host"
+elif [[ -n "$SWIFT_WORKER" ]]; then
+    PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-$ROOT/.build/swift-worker-app}"
 fi
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
@@ -215,7 +225,7 @@ GENERATED_SWIFT_DIR="$GENERATED_DIR/swift-generated"
 SWIFT_SOURCE_LISTS="$GENERATED_DIR/swift-sources"
 SWIFT_MODULE_ORDER="$GENERATED_DIR/swift-modules.tsv"
 SWIFT_BUILD_DIR="$GENERATED_DIR/swift-build"
-"$PYTHON" "$BINDING_GENERATOR" "$GAME_SELECTION_CSV" --module-sources "$GENERATED_SWIFT_DIR"
+"$PYTHON" "$BINDING_GENERATOR" "$GAME_SELECTION_CSV" --module-sources "$GENERATED_SWIFT_DIR" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"}
 "$PYTHON" "$PACKAGE_APP" prepare-swift-inputs "$NORMALIZED_MANIFEST" "$ROOT" "$GENERATED_SWIFT_DIR" "$SWIFT_SOURCE_LISTS" > "$SWIFT_MODULE_ORDER"
 grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.generated.swift || {
     echo "Generated game catalog is invalid." >&2; exit 1;
@@ -315,12 +325,22 @@ compile_swift_modules() {
     done < "$SWIFT_MODULE_ORDER"
 }
 
+compile_worker() {
+    local arch="$1"
+    shift
+    "$PYTHON" "$ROOT/Tools/build_swift_worker.py" "$SWIFT_WORKER" --compiler "$SWIFTC" \
+        --target "$arch-apple-macosx$MIN_MACOS" --output "$GENERATED_DIR/worker.$arch" "$@"
+}
+
 # Compiler preflight is shared by normal builds and the lightweight PR path.
 for arch in "${ARCHITECTURES[@]}"; do
     # Semantic preflight catches cross-file access/type errors before the
     # optimized compiler path, where SwiftUI failures can otherwise crash with
     # an unhelpful constraint-solver stack dump.
     compile_swift_modules typecheck "$arch"
+    if [[ -n "$SWIFT_WORKER" ]]; then
+        compile_worker "$arch" --typecheck
+    fi
 done
 record_build_timing "swift-typecheck"
 
@@ -331,18 +351,20 @@ if [[ "$BUILD_MODE" == "typecheck" ]]; then
 fi
 
 rm -rf "$APP"
-mkdir -p "${CONTENTS}/MacOS" "$BACKEND" "${CONTENTS}/Resources"
+mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
 cp "$ROOT/Info.plist" "${CONTENTS}/Info.plist"
 
 PYTHON_RESOURCES="${CONTENTS}/Resources/Python"
-mkdir -p "$PYTHON_RESOURCES"
-for arch in "${ARCHITECTURES[@]}"; do
-    runtime_root="$GENERATED_DIR/python-runtime/$arch/python"
-    destination="$PYTHON_RESOURCES/$arch"
-    mkdir -p "$destination"
-    cp -R "$runtime_root/." "$destination/"
-done
-"$PYTHON" "$PACKAGE_APP" write-runtime-metadata "$PYTHON_RUNTIME_MANIFEST" "$PYTHON_RESOURCES/runtime.json" "${ARCHITECTURES[@]}"
+if [[ -n "$PYTHON_MODULES_RAW" ]]; then
+    mkdir -p "$PYTHON_RESOURCES"
+    for arch in "${ARCHITECTURES[@]}"; do
+        runtime_root="$GENERATED_DIR/python-runtime/$arch/python"
+        destination="$PYTHON_RESOURCES/$arch"
+        mkdir -p "$destination"
+        cp -R "$runtime_root/." "$destination/"
+    done
+    "$PYTHON" "$PACKAGE_APP" write-runtime-metadata "$PYTHON_RUNTIME_MANIFEST" "$PYTHON_RESOURCES/runtime.json" "${ARCHITECTURES[@]}"
+fi
 
 # The product purple is the application accent color. AppKit resolves popup
 # indicators, menu selection, focus rings and other native accent chrome from
@@ -373,32 +395,50 @@ ASSET_INFO_PLIST="$GENERATED_DIR/asset-catalog-info.plist"
 record_build_timing "package-runtime"
 
 ARCH_BINARIES=()
+WORKER_BINARIES=()
 for arch in "${ARCHITECTURES[@]}"; do
     binary="$GENERATED_DIR/$EXECUTABLE.$arch"
     compile_swift_modules optimized "$arch" "$binary"
     ARCH_BINARIES+=("$binary")
+    if [[ -n "$SWIFT_WORKER" ]]; then
+        compile_worker "$arch"
+        WORKER_BINARIES+=("$GENERATED_DIR/worker.$arch")
+    fi
 done
 
-if [[ ${#ARCH_BINARIES[@]} -eq 1 ]]; then
-    cp "${ARCH_BINARIES[0]}" "${CONTENTS}/MacOS/${EXECUTABLE}"
-else
-    LIPO="$(xcrun --find lipo 2>/dev/null || true)"
-    [[ -n "$LIPO" ]] || { echo "Universal build requested but lipo is unavailable." >&2; exit 1; }
-    "$LIPO" -create "${ARCH_BINARIES[@]}" -output "${CONTENTS}/MacOS/${EXECUTABLE}"
+assemble_executable() {
+    local destination="$1"
+    shift
+    if [[ $# -eq 1 ]]; then
+        cp "$1" "$destination"
+    else
+        xcrun lipo -create "$@" -output "$destination"
+    fi
+    chmod 755 "$destination"
+}
+
+assemble_executable "${CONTENTS}/MacOS/${EXECUTABLE}" "${ARCH_BINARIES[@]}"
+if [[ -n "$SWIFT_WORKER" ]]; then
+    mkdir -p "$CONTENTS/Helpers"
+    WORKER_PATH="$CONTENTS/Helpers/$SWIFT_WORKER-worker"
+    assemble_executable "$WORKER_PATH" "${WORKER_BINARIES[@]}"
 fi
 record_build_timing "swift-optimized"
 
 # Stage the selected backend and module resources from the same runtime plan.
 "$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
 
-# Construct the packaged adapter with the pinned application Python.
-# HOME is isolated so build verification cannot touch developer or runner state.
-BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
-mkdir -p "$BACKEND_SMOKE_HOME"
-# Discard archive and build-tool caches before profiling the selected adapters.
-find "$PYTHON_RESOURCES" -name '__pycache__' -type d -prune -exec rm -rf {} +
-HOME="$BACKEND_SMOKE_HOME" CFFIXED_USER_HOME="$BACKEND_SMOKE_HOME" \
-    "$PYTHON" "$PACKAGE_APP" smoke-adapters --precompile "$BACKEND" "$REQUIRES_LLDB" "${GAME_IDS[@]}"
+if [[ -n "$PYTHON_MODULES_RAW" ]]; then
+    read -r -a PYTHON_IDS <<< "$PYTHON_MODULES_RAW"
+    # Construct the packaged adapter with the pinned application Python.
+    # HOME is isolated so build verification cannot touch developer or runner state.
+    BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
+    mkdir -p "$BACKEND_SMOKE_HOME"
+    # Discard archive and build-tool caches before profiling the selected adapters.
+    find "$PYTHON_RESOURCES" -name '__pycache__' -type d -prune -exec rm -rf {} +
+    HOME="$BACKEND_SMOKE_HOME" CFFIXED_USER_HOME="$BACKEND_SMOKE_HOME" \
+        "$PYTHON" "$PACKAGE_APP" smoke-adapters --precompile "$BACKEND" "$REQUIRES_LLDB" "${PYTHON_IDS[@]}"
+fi
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
@@ -408,6 +448,9 @@ NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
     --defer-signing \
     --clang "$CLANG" --sdk "$SDK" --minimum-macos "$MIN_MACOS" \
     --architectures "${ARCHITECTURES[@]}" > "$NATIVE_SIGN_LIST"
+if [[ -n "$SWIFT_WORKER" ]]; then
+    printf '%s\n' "$WORKER_PATH" >> "$NATIVE_SIGN_LIST"
+fi
 
 for game_id in "${GAME_IDS[@]}"; do
     module_manifest="$GENERATED_DIR/$game_id.normalized.json"
@@ -435,8 +478,10 @@ fi
 
 "$PYTHON" "$PACKAGE_APP" patch-info-plist "${CONTENTS}/Info.plist" "$APP_BUNDLE_ID" "$APP_NAME" "$MIN_MACOS" "$HAS_ICON" "$ASSET_INFO_PLIST" "${ARCHITECTURES[@]}"
 
-chmod 755 "${CONTENTS}/MacOS/${EXECUTABLE}"
-find "$BACKEND" "$MODULES" -type f -exec chmod 644 {} +
+if [[ -d "$BACKEND" ]]; then
+    find "$BACKEND" -type f -exec chmod 644 {} +
+fi
+find "$MODULES" -type f -exec chmod 644 {} +
 chmod 644 "${CONTENTS}/Info.plist"
 plutil -lint "${CONTENTS}/Info.plist" >/dev/null
 
@@ -450,13 +495,15 @@ while IFS= read -r native_code; do
     codesign --verify --strict "$native_code"
 done < "$NATIVE_SIGN_LIST"
 
-# The bundled runtime contains nested Mach-O interpreters, libpython and extension
-# modules. Sign nested code before signing the outer app bundle.
-while IFS= read -r runtime_code; do
-    if file "$runtime_code" | grep -q 'Mach-O'; then
-        codesign --force --sign - --timestamp=none "$runtime_code"
-    fi
-done < <(find "$PYTHON_RESOURCES" -type f \( -perm -0100 -o -name '*.so' -o -name '*.dylib' \) | sort)
+if [[ -n "$PYTHON_MODULES_RAW" ]]; then
+    # The bundled runtime contains nested Mach-O interpreters, libpython and extension
+    # modules. Sign nested code before signing the outer app bundle.
+    while IFS= read -r runtime_code; do
+        if file "$runtime_code" | grep -q 'Mach-O'; then
+            codesign --force --sign - --timestamp=none "$runtime_code"
+        fi
+    done < <(find "$PYTHON_RESOURCES" -type f \( -perm -0100 -o -name '*.so' -o -name '*.dylib' \) | sort)
+fi
 
 if [[ -n "$ENTITLEMENTS_REL" ]]; then
     ENTITLEMENTS="$GENERATED_DIR/product-entitlements.plist"
@@ -478,7 +525,7 @@ fi
 # Validate the complete candidate while the previous published App is still
 # untouched. Publication performs its own copied-bundle signature and identity
 # checks before swapping the candidate into place.
-"$PYTHON" "$ROOT/Tools/verify_module_build.py" "$BUILD_SELECTION" --dist-dir "$DIST" >/dev/null
+"$PYTHON" "$ROOT/Tools/verify_module_build.py" "$BUILD_SELECTION" --dist-dir "$DIST" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"} >/dev/null
 mkdir -p "$PUBLISH_DIST"
 [[ ! -L "$PUBLISH_DIST" ]] || { echo "Build output dist must not be a symlink: $PUBLISH_DIST" >&2; exit 1; }
 "$PYTHON" "$ROOT/Tools/publish_module_build.py" "$APP" "$PUBLISH_DIST" "$APP_NAME"

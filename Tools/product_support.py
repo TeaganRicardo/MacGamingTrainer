@@ -1,8 +1,10 @@
 """Select the product's modules without coupling Host architecture to its targets."""
+from __future__ import annotations
+
 import json
 import platform
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from build_inputs import source_tree_entries
@@ -25,6 +27,11 @@ class BuildSelection:
     architectures: tuple
     minimum_macos: str
     product: bool
+    swift_worker: str | None = None
+
+    @property
+    def python_ids(self):
+        return tuple(game_id for game_id in self.ids if game_id != self.swift_worker)
 
     @property
     def ids(self):
@@ -47,6 +54,7 @@ class BuildSelection:
         return {
             'id': self.selection_id,
             'moduleIDs': list(self.ids),
+            'pythonModuleIDs': list(self.python_ids),
             'modules': modules,
             'app': {
                 'bundleIdentifier': self.app.bundle_identifier,
@@ -189,7 +197,24 @@ def diagnostic_selection(module):
     )
 
 
-def load_selection(selection='all'):
+def load_selection(selection='all', *, swift_worker=None):
+    result = _load_selection(selection)
+    if swift_worker is None:
+        return result
+    if swift_worker not in result.ids:
+        raise ManifestError(f'Swift worker is not in the selected App: {swift_worker}')
+    module = result.modules[result.ids.index(swift_worker)]
+    if module.raw.get('buildRequirements', {}).get('swiftWorkerCandidate') is not True:
+        raise ManifestError(f'{swift_worker}: no packaged Swift worker candidate declared.')
+    # Keep data and the resident contract, not a second executable adapter.
+    worker = replace(module, requirements=replace(module.requirements, lldb_python=False),
+                     backend_files=tuple(path for path in module.backend_files
+                                         if path.endswith('.json') or path in module.requirements.lua_scripts))
+    modules = tuple(worker if item.id == swift_worker else item for item in result.modules)
+    return replace(result, modules=modules, swift_worker=swift_worker)
+
+
+def _load_selection(selection):
     product = selection in ('all', '--all') or ',' in selection
     if not product:
         return diagnostic_selection(load_manifest(selection))
@@ -223,9 +248,10 @@ def main():
     import sys
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('selection', nargs='?', default='all')
+    parser.add_argument('--swift-worker', metavar='ID')
     args = parser.parse_args()
     try:
-        print(json.dumps(load_selection(args.selection).normalized(), ensure_ascii=False))
+        print(json.dumps(load_selection(args.selection, swift_worker=args.swift_worker).normalized(), ensure_ascii=False))
     except (ModuleInventoryError, ManifestError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2

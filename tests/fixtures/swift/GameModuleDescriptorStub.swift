@@ -8,6 +8,7 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
     let targetExecutablePathSuffix: String
     package let expectedHostProtocolVersion: Int
     package let expectedModuleProtocolVersion: Int
+    let swiftWorker: Bool
     let supportsSaveManagement: Bool
 
     package init(
@@ -18,6 +19,7 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolVersion: Int,
         expectedModuleProtocolVersion: Int,
+        swiftWorker: Bool = false,
         supportsSaveManagement: Bool = false
     ) {
         self.id = id
@@ -27,6 +29,7 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         self.targetExecutablePathSuffix = targetExecutablePathSuffix
         self.expectedHostProtocolVersion = expectedHostProtocolVersion
         self.expectedModuleProtocolVersion = expectedModuleProtocolVersion
+        self.swiftWorker = swiftWorker
         self.supportsSaveManagement = supportsSaveManagement
     }
 }
