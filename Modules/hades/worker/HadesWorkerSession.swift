@@ -26,8 +26,8 @@ final class HadesWorkerSession {
     }
 
     func matches(_ process: HadesPresence.Observation) -> Bool {
-        process.lifetime?.same(owner.lifetime) == true && process.executable == owner.executable.url
-            && process.build?.uuid != nil && process.build?.mismatch == nil && !process.ambiguous
+        guard let target = process.verifiedTarget else { return false }
+        return target.lifetime.same(owner.lifetime) && target.executable.url == owner.executable.url
     }
 
     private func current() -> ProcessLifetime? {
@@ -59,6 +59,9 @@ final class HadesWorkerSession {
               let observed = connection.observed, !observed.ready || connection.ready else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
+        // A new receipt may have arrived since the observation was accepted.
+        // Never overwrite it with a cached connected projection.
+        try connection.requireClear()
         let reply = observed.sceneReply()
         var state = reply.payload
         state["heroReady"] = connection.ready

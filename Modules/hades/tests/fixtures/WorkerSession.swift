@@ -62,6 +62,11 @@ private final class OwnedMailbox: HadesDirectMailbox {
             let record = try BackendFiles.json(Data(contentsOf: path))
             let receipt = record["receipt"] as? [String: Any]
             precondition(record["outcome"] as? String == "confirmed" && receipt?["ackId"] as? String == id)
+            if seq == 2 {
+                // The Host may install this same-owner marker after this ACK.
+                let unknown: [String: Any] = ["pid": self.owner.pid, "identity": self.owner.identity as Any, "method": "set_value"]
+                try JSONSerialization.data(withJSONObject: unknown).write(to: path.appendingPathExtension("next"))
+            }
             if seq == 6 { throw POSIXError(.ETIMEDOUT) }
             try HadesWorkerRuntime.record("ack")
         }

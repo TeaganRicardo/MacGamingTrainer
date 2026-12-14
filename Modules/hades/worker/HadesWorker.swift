@@ -59,12 +59,12 @@ final class HadesWorker: WorkerAdapter {
             guard let url = presence.launchURL else { throw BackendTargetError.invalidManifest }
             try HadesWorkerRuntime.launch(url)
             return try observe(.status)
-        case .disconnect:
+        case .disconnect, .reloadPreferences:
+            // Host ownership reacquisition reloads detached intent. Never
+            // carry a previous owner's lease or ready Hero across this boundary.
             try disconnect()
+            if action == .reloadPreferences { reload() }
             return try observe(.status)
-        case .reloadPreferences:
-            reload()
-            return try observe(action)
         case .connect, .status, .diagnostics, .observeStatus:
             return try observe(action, diagnostics: action == .diagnostics ||
                 (action == .observeStatus && params["diagnostics"] as? Bool == true))
@@ -96,8 +96,8 @@ final class HadesWorker: WorkerAdapter {
     }
 
     private func observe(_ action: SelectedWorkerCommand, diagnostics: Bool = false) throws -> WorkerReply {
-        // The Host reserves eight seconds outside the sidecar budget. A cold
-        // handoff gets at most 90 s; status and warm Connect get at most 22 s.
+        // Status and Connect on the active lease get 22 s. Opening a new
+        // lease (including a warm Ping and rejoin) shares one 90 s deadline.
         let start = ContinuousClock.now
         let statusDeadline = start.advanced(by: .seconds(SelectedWorkerCommand.status.timeout - 8))
         let passive = action == .observeStatus
@@ -108,10 +108,12 @@ final class HadesWorker: WorkerAdapter {
             let target = action == .connect ? try admit(current) : nil
             if !passive {
                 last = current
-                if let session, !session.matches(current) { try disconnect() }
+                if let session, !session.matches(current) || describeRecovery() != nil {
+                    try disconnect()
+                }
             }
             if !passive, let session {
-                if action != .reloadPreferences { try session.refresh(deadline: statusDeadline) }
+                try session.refresh(deadline: statusDeadline)
                 reply = try session.reply(current, deadline: statusDeadline)
             } else if let target {
                 guard let open = HadesWorkerRuntime.direct else {
@@ -167,10 +169,10 @@ final class HadesWorker: WorkerAdapter {
         supersededReceipt = snapshot
         // Reuse the selected Intel slice. Release metadata is advisory, and
         // matching the file does not imply a session is ready.
-        guard let build = current.build, build.mismatch == nil, build.uuid != nil, let path = current.executable else {
+        guard let target = current.verifiedTarget else {
             throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
         }
-        return BackendTarget(lifetime: owner, executable: TrainerTargetExecutable(path.path))
+        return target
     }
 
     private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil) throws -> WorkerReply {
@@ -238,8 +240,12 @@ final class HadesWorker: WorkerAdapter {
 
     func stateForError() -> WorkerReply? {
         let record = describeRecovery()
-        if let session, record == nil,
-           let reply = try? session.reply(last, deadline: .now.advanced(by: .seconds(1))) { return reply }
+        if let session {
+            if record == nil, let reply = try? session.reply(last, deadline: .now.advanced(by: .seconds(1))) {
+                return reply
+            }
+            try? disconnect()
+        }
         return last.reply(preferences: preferences, recovery: record, error: true)
     }
 

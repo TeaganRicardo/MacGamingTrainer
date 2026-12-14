@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
 from unittest.mock import patch
 
@@ -49,3 +50,33 @@ def check_worker_session(root, launcher, invoke, steam_id):
         "status", "ack", "status", "ack", "status", "ack", "close", "ping", "status", "ack", "status", "close",
     ]
     print("Hades worker session: cold, duplicate, passive, fresh status, warm reuse, lost ACK and non-replay")
+
+    # Ownership reacquisition must drop the previous ready Hero, whether or
+    # not another writer has left a same-process marker in the meantime.
+    for changed in (True, False):
+        other = root / ("replaced" if changed else "clean")
+        other.mkdir()
+        shutil.copy2(home / "Child", other / "Child")
+        marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+        requests = [dict(id="connect", command="connect"), dict(id="ready", command="status"),
+                    dict(id="changed-receipt" if changed else "reload", command="reload_preferences"),
+                    dict(id="probe", command="status")]
+        if changed:
+            requests.append(dict(id="retry", command="connect"))
+        rows = invoke(other, launcher, requests, worker=worker, replace_journal=marker if changed else None)["replies"]
+        assert rows[1]["result"]["connected"] and rows[1]["result"]["heroReady"]
+        for row in rows[2:4]:
+            observed = row["result"]
+            assert not observed["connected"] and not observed["heroReady"], observed
+            if changed:
+                assert observed["status"] == "restart_required" and observed["recovery"]["outcome"] == "unknown"
+            else:
+                assert observed["status"] == "disconnected" and observed["recovery"] is None
+        if changed:
+            assert rows[4]["error"]["code"] == "restart_required"
+            assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
+        else:
+            assert not marker.exists()
+        assert (other / "trace").read_text().splitlines() == [
+            "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
+        ]

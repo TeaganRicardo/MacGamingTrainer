@@ -99,6 +99,18 @@ final class HadesColdConnect {
 
     func detach() { session.detach() }
 
+    private func checkingRecovery<T>(_ action: () throws -> T) throws -> T {
+        do { return try action() }
+        catch RecoveryFailure.confirmed { throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost") }
+        catch is RecoveryFailure { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
+        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+    }
+
+    func requireClear() throws {
+        guard let owner = session.binding else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
+        try checkingRecovery { try journal.requireClear(owner.lifetime) }
+    }
+
     func connect(
         _ target: BackendTarget, socketPath: String, deadline: ContinuousClock.Instant,
         current: () -> ProcessLifetime?, bootstrap: (MailboxBootstrapRequest) throws -> [String: Any],
@@ -111,13 +123,11 @@ final class HadesColdConnect {
         guard session.binding == nil, target.lifetime.pid > 0, !socketPath.isEmpty,
               current()?.same(target.lifetime) == true, ContinuousClock.now < deadline else { throw disconnected }
 
-        let owner: Session.Binding
-        do {
-            owner = try session.bind(target)
-            try journal.requireClear(owner.lifetime)
-        } catch RecoveryFailure.confirmed { throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost") }
-        catch is RecoveryFailure { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
-        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+        let owner = try checkingRecovery {
+            let binding = try session.bind(target)
+            try journal.requireClear(binding.lifetime)
+            return binding
+        }
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
         func ping() throws -> Bool {
             guard valid() else { throw disconnected }
@@ -134,13 +144,10 @@ final class HadesColdConnect {
             try receive(.status, owner: owner, valid: valid, dispatch: resume)
             return
         }
-        let result: MailboxBootstrapResult
-        do {
-            result = try session.bootstrapMailbox(owner, method: "connect", socketPath: socketPath,
+        let result = try checkingRecovery {
+            try session.bootstrapMailbox(owner, method: "connect", socketPath: socketPath,
                 deadline: deadline, definiteRefusals: ["incompatible"], current: current, dispatch: bootstrap)
-        } catch RecoveryFailure.confirmed { throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost") }
-        catch is RecoveryFailure { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
-        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+        }
         switch result {
         case .notSent: throw disconnected
         case .refused: throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
