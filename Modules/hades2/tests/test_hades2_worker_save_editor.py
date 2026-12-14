@@ -707,7 +707,7 @@ def check_records(answers, editor, root):
     twins = answers["raw-ambiguous"]["items"]
     assert len(twins) == 2 and twins[0]["id"] != twins[1]["id"]
     assert [row["value"] for row in twins] == [1, 2]
-    check_detail(answers["raw-detail"], editor, answers["records"]["baselineGeneration"])
+    assert answers["raw-repeat"]["items"][0]["value"] == "Room_A"
     raw, = answers["raw-discovery"]["items"]
     assert [raw] == editor.query(domain="discover", search="foo", stateFilter="editable", language="en")["items"]
     assert raw["id"] == "objective:\u0301foo" and raw["rawTyped"] and raw["mutationKinds"] == ["set"]
@@ -724,6 +724,9 @@ def check_records(answers, editor, root):
     for i, edit in enumerate(record_edits()):
         review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
         assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
+    # Query searches the baseline. Detail follows the same staged room edit as the worker.
+    check_detail(answers["raw-detail"], editor, generation)
+    assert answers["raw-detail"]["typedValue"] == {"luaType": "string", "value": "Room_B"}
     check_detail(answers["pinned-3"], editor, generation)
     assert answers["pinned-3"]["typedValue"] == {"luaType": "number", "value": 11.25}
     assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
