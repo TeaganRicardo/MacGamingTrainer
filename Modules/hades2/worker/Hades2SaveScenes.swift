@@ -140,54 +140,96 @@ struct Hades2SaveScenes {
         return result
     }
 
-    mutating func present(_ rows: [SaveObject], source: Hades2SaveSources, search: String, language: String) -> [SaveObject] {
-        let saved = Set(rows.compactMap { row -> Data? in
-            guard (row["id"] as! String).hasPrefix("dialogue:"), let name = row["rawId"] as? String else { return nil }
-            return Data(name.utf8)
-        })
-        guard !saved.isEmpty else { return rows }
+    mutating func present(_ rows: [SaveObject], state: LuaValue, source: Hades2SaveSources,
+                          search: String, language: String) throws -> [SaveObject] {
         refresh(source)
         let zh = language == "zh-CN"
+        let narrative = Hades2SaveNarrative(zh: zh)
         let words = search.folding(options: .caseInsensitive, locale: nil).split(whereSeparator: \.isWhitespace)
-        return rows.map { row in
-            guard row["domain"] as? String == "dialogue", let id = row["rawId"] as? String else { return row }
-            let identity = Data(id.utf8)
-            let scene = scenes[identity]
-            guard saved.contains(identity), scene != nil || extras[identity] != nil else { return row }
-            var terms = [id]
-            func label(_ person: String, _ locale: String) -> String {
-                lines[locale]?[Data(("NPC_" + person + "_01").utf8)]?.first ?? person
+        var result = rows, saved = Set<Data>(), played = Set<Data>(), indices = [Data: [Int]]()
+        for (index, row) in rows.enumerated() where row["domain"] as? String == "dialogue" {
+            let key = Data((row["rawId"] as! String).utf8)
+            indices[key, default: []].append(index)
+            if (row["id"] as! String).hasPrefix("dialogue:") {
+                saved.insert(key)
+                if saveBool(row["value"]) == true { played.insert(key) }
             }
+        }
+
+        // Authored NPC scenes can be found before their first playback. An
+        // Event annotation alone only contributes terms to a stored row.
+        var matches = [Data: (scene: Scene, cues: [String], content: [String])]()
+        func label(_ person: String, _ locale: String) -> String {
+            lines[locale]?[Data(("NPC_" + person + "_01").utf8)]?.first ?? person
+        }
+        for key in Set(scenes.keys).union(saved.intersection(extras.keys)) {
+            let scene = scenes[key]
+            var terms = [String(decoding: key, as: UTF8.self)]
             if let person = scene?.person {
                 terms += [person, "NPC_" + person + "_01", label(person, "en"), label(person, "zh-CN")]
             }
-            var content = [String](), seen = Set<Data>()
-            for cue in (scene?.cues ?? []) + (extras[identity] ?? []) {
-                let key = Data(cue.utf8)
-                guard seen.insert(key).inserted else { continue }
+            var cues = [String](), content = [String](), seen = Set<Data>()
+            for cue in (scene?.cues ?? []) + (extras[key] ?? []) {
+                let id = Data(cue.utf8)
+                guard seen.insert(id).inserted else { continue }
+                cues.append(cue)
                 terms.append(cue)
-                terms += lines["en"]?[key] ?? []
-                terms += lines["zh-CN"]?[key] ?? []
-                terms += events[key] ?? []
-                content += lines[language]?[key] ?? []
+                terms += lines["en"]?[id] ?? []
+                terms += lines["zh-CN"]?[id] ?? []
+                terms += events[id] ?? []
+                content += lines[language]?[id] ?? []
             }
             let corpus = terms.joined(separator: " ").folding(options: .caseInsensitive, locale: nil)
-            guard words.allSatisfy({ corpus.utf8.contains($0.utf8) }) else { return row }
-            var result = row
-            result["_search"] = [search]
-            // An Event annotation alone is searchable even after script removal,
-            // but cannot identify the playback owner or assign an NPC.
-            guard let scene, !content.isEmpty else { return result }
-            let playback = (row["id"] as! String).hasPrefix("dialogue:")
-            let title = playback ? ("已播放", "Played") : ("选择记录", "Choice record")
-            result["entityId"] = "person:" + scene.person
-            result["entityName"] = label(scene.person, language)
-            result["name"] = zh ? title.0 : title.1
-            result["englishName"] = title.1
-            result["hostId"] = id
-            result["hostName"] = Hades2TextRendering.clean(content[0])
-            result["content"] = playback ? content.map(Hades2TextRendering.clean) : []
-            return result
+            guard words.allSatisfy({ corpus.utf8.contains($0.utf8) }) else { continue }
+            for index in indices[key] ?? [] { result[index]["_search"] = [search] }
+            if let scene { matches[key] = (scene, cues, content) }
         }
+
+        // Within each NPC, recorded scenes precede the other scene IDs. Keep
+        // saved field order, then unique spoken cues, then absent playbacks.
+        let ordered = matches.keys.sorted {
+            if played.contains($0) != played.contains($1) { return played.contains($0) }
+            return $0.lexicographicallyPrecedes($1)
+        }
+        var spoken = [Data: Set<Data>](), absent = [SaveObject]()
+        for key in ordered {
+            let (scene, cues, content) = matches[key]!
+            let person = Data(scene.person.utf8)
+            let entity = "person:" + scene.person, name = label(scene.person, language)
+            for cue in cues {
+                let id = Data(cue.utf8)
+                guard spoken[person, default: []].insert(id).inserted,
+                      var field = try narrative.speech("/VO/" + cue, state: state) else { continue }
+                let title = lines[language]?[id]?.first ?? (zh ? "未翻译台词" : "Untranslated line")
+                let english = lines["en"]?[id]?.first ?? "Untranslated line"
+                field["entityId"] = entity
+                field["entityName"] = name
+                field["name"] = (zh ? "语音记录 · " : "Speech history · ") + String(title.unicodeScalars.prefix(100))
+                field["englishName"] = "Speech history · " + String(english.unicodeScalars.prefix(100))
+                field["_search"] = [field["rawId"] as! String, title, english]
+                result.append(field)
+            }
+            guard !content.isEmpty else { continue }
+            let id = String(decoding: key, as: UTF8.self)
+            let text = content.map(Hades2TextRendering.clean)
+            func present(_ row: inout SaveObject) {
+                let playback = (row["id"] as! String).hasPrefix("dialogue:")
+                let title = playback ? ("已播放", "Played") : ("选择记录", "Choice record")
+                row["entityId"] = entity
+                row["entityName"] = name
+                row["name"] = zh ? title.0 : title.1
+                row["englishName"] = title.1
+                row["hostId"] = id
+                row["hostName"] = text[0]
+                row["content"] = playback ? text : []
+                row["_search"] = [search]
+            }
+            for index in indices[key] ?? [] { present(&result[index]) }
+            if !saved.contains(key), var field = try narrative.absentPlayback(id, state: state) {
+                present(&field)
+                absent.append(field)
+            }
+        }
+        return result + absent
     }
 }

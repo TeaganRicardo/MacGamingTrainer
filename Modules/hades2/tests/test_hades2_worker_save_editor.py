@@ -393,6 +393,17 @@ request("context-stale", "save_editor_detail", quests.merging(["baselineGenerati
 request("context-readonly", "save_editor_stage", quests,
     ["entryId": questContext["entryId"]!, "operation": "set", "value": true], failure: true)
 request("context-repeat", "save_editor_detail", quests, questContext)
+let linkedScenes = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("story-scenes.json"))) as! [Object]
+for (i, item) in linkedScenes.enumerated() {
+    let file = (item["missing"] as? String).map { content.appendingPathComponent($0) }
+    let bytes = try file.map { try Data(contentsOf: $0) }
+    if let file { try FileManager.default.removeItem(at: file) }
+    let doc = item["history"] as! Bool ? saved : quests
+    request("story-scenes-\(i)", "save_editor_query", doc, item["params"] as! Object)
+    if let file, let bytes { try bytes.write(to: file) }
+}
+request("story-speech-denied", "save_editor_stage", quests,
+    ["entryId": "speech:/VO/Shared", "operation": "set", "value": 7], failure: true)
 for (id, path) in [("text", "Game/Text/zh-CN/Scenes.sjson"), ("script", "Scripts/NPCData_Visitor.lua")] {
     let file = content.appendingPathComponent(path)
     let original = try Data(contentsOf: file)
@@ -909,6 +920,25 @@ def reward_sources(root, game):
             '{ Id = "Second" DisplayName = "GhostName" Extra = { Id /* metadata */ = "Hidden" } }\n'
             '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
             '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" Extra = { Meta = true } }')
+    (scripts / "NPCData_Wanderer.lua").write_text("""
+    WandererTextLineSets = {
+        WandererB = {
+            { Cue = "/VO/Twin" }, { Cue = "/VO/Bad" }, { Cue = "/VO/Unknown" },
+        },
+        WandererA = {
+            { Cue = "/VO/Zero" }, { Cue = "/VO/Shared" }, { Cue = "/VO/Flag" },
+        },
+        WandererZ = {
+            { Cue = "/VO/Shared" }, { Cue = "/VO/Shared" },
+        },
+    }""")
+    for language, name, line in [("en", "Wanderer", "Meet at dusk"), ("zh-CN", "旅人", "黄昏再见")]:
+        (content / "Game/Text" / language / "Wanderer.sjson").write_text(
+            f'{{ Id = "NPC_Wanderer_01" DisplayName = "{name}" }}\n'
+            f'{{ Id = "Shared" DisplayName = "{line}" }}\n'
+            '{ Id = "Zero" DisplayName = "Not yet" }\n{ Id = "Flag" DisplayName = "Goodbye" }\n'
+            '{ Id = "Twin" DisplayName = "Twice" }\n{ Id = "Bad" DisplayName = "Wrong" }\n'
+            '{ Id = "Alternative" DisplayName = "Echo" Event = "WandererB" }')
     # Python orders original path components, not canonicalized Swift strings.
     for name in ("e\u0301", "z"):
         (scripts / (name + ".lua")).write_text("-- metadata")
@@ -977,6 +1007,41 @@ def quest_detail_cases(root, quests, history):
     check("context-mismatch", reset, b"-- changed reset")
     expected["context-duplicate-status"] = history.investigate("investigate:quest:QuestHelpDora", "en")
     (root / "quest-detail.json").write_text(json.dumps(cases))
+    return expected
+
+
+def linked_scene_cases(root, quests, history):
+    cases, expected = [], []
+
+    def check(term="Wanderer", language="en", scope="story", missing=None, workspace=quests):
+        params = dict(domain="entities", scope=scope, language=language, search=term)
+        if missing:
+            path = root / "fixture-content" / missing
+            data = path.read_bytes()
+            path.unlink()
+        page = workspace.query(**params)
+        if missing:
+            path.write_bytes(data)
+        # Python allows these additional writes. Swift only presents evidence.
+        for group in page["entities"]:
+            for row in group["items"]:
+                absent = row["id"].startswith("dialogue:") and row["value"] is None
+                if row["editable"] and (row["domain"] == "speechHistory" or absent):
+                    row.update(editable=False, mutationKinds=[], reasonCode="readOnly")
+        cases.append(dict(params=params, missing=missing, history=workspace is history))
+        expected.append(("records-reopen" if workspace is history else "quests", page))
+
+    for language in ("en", "zh-CN"):
+        check(language=language)
+        check("旅人 dusk", language, "all")
+        check("Echo", language)
+        check("WandererA", language)
+    for path in ("Game/Text/en/Wanderer.sjson", "Scripts/NPCData_Wanderer.lua", "Scripts/StoryResetData.lua"):
+        check(missing=path)
+    # Same installed text, different save: only the scene definitions survive.
+    check(workspace=history)
+    check()
+    (root / "story-scenes.json").write_text(json.dumps(cases))
     return expected
 
 
@@ -1231,7 +1296,11 @@ def exercise(root):
     quests.lua_state["CurrentRun"]["ResourcesGained"] = table({"GiftPoints": 4})
     quests.lua_state["GameState"]["ObjectivesCompleted"] = table({"UseSurfaceDoor": 0, "FutureObjective": "A"})
     quests.lua_state["GameState"]["TextLinesRecord"] = table({"GuestVisit": True, "InnerVoice": True, "OtherVisit": True})
-    quests.lua_state["GameState"]["TextLinesChoiceRecord"] = table({"GuestVisit": "Yes"})
+    quests.lua_state["GameState"]["TextLinesRecord"]["WandererZ"] = True
+    quests.lua_state["GameState"]["TextLinesChoiceRecord"] = table({"GuestVisit": "Yes", "WandererZ": "Late"})
+    quests.lua_state["GameState"]["SpeechRecord"] = LuaTable(0, 7, [
+        ("/VO/Shared", 3), ("/VO/Zero", 0), ("/VO/Flag", False), ("/VO/Twin", 1),
+        ("/VO/Twin", 2), ("/VO/Bad", "wrong type"), ("/VO/Alternative", 4)])
     (saves / "Profile10.sav").write_bytes(quests.to_bytes())
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
@@ -1350,6 +1419,7 @@ def exercise(root):
     quests = Hades2SaveWorkspace.open(service, source=quest_key, target=quest_key, game_path=game)
     history._investigation = quests._investigation = investigation
     quest_details = quest_detail_cases(root, quests, history)
+    linked_scenes = linked_scene_cases(root, quests, history)
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
     watch = launch_fixture([root / "host", FixtureWorker(str(root / "worker")), root / "module.json", snapshot],
@@ -1358,6 +1428,22 @@ def exercise(root):
     assert watch.returncode == 0, watch.stderr[:3000]
     replies = json.loads((root / "answers.json").read_bytes())
     answers = {k: v["result"] if v["ok"] else v["error"] for k, v in replies.items()}
+    for index, (doc, page) in enumerate(linked_scenes):
+        actual = answers[f"story-scenes-{index}"]
+        page.pop("profile")
+        page.pop("relativePath")
+        assert actual == dict(page, baselineGeneration=answers[doc]["baselineGeneration"]), index
+    assert answers["story-scenes-0"] == answers[f"story-scenes-{len(linked_scenes) - 1}"]
+    isolated = answers[f"story-scenes-{len(linked_scenes) - 2}"]["entities"][0]["items"]
+    assert [row["id"] for row in isolated] == ["dialogue:WandererA", "dialogue:WandererB", "dialogue:WandererZ"]
+    assert all(row["value"] is None and not row["editable"] for row in isolated)
+    linked = answers["story-scenes-0"]["entities"][0]["items"]
+    assert [row["id"] for row in linked] == [
+        "dialogue:WandererZ", "dialogueChoice:WandererZ", "speech:/VO/Shared", "speech:/VO/Zero",
+        "speech:/VO/Flag", "speech:/VO/Twin", "speech:/VO/Bad", "speech:/VO/Alternative",
+        "dialogue:WandererA", "dialogue:WandererB"]
+    assert all(row["editable"] for row in linked[:2])
+    assert all(not row["editable"] and not row["mutationKinds"] for row in linked[2:])
     for key, row in quest_details.items():
         doc = "records-reopen" if key in ("context-duplicate-status", "context-paths-history") else "quests"
         assert not row["canStage"] and not row["stageID"]
