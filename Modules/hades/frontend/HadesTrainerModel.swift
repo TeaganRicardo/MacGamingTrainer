@@ -130,6 +130,8 @@ final class HadesTrainerModel: TrainerHostModel {
     private var logSink: TrainerLogSink { services.logSink }
     @ObservationIgnored private var launchAttachGate = HadesLaunchAttachGate()
     @ObservationIgnored private var runLogTargetPID: pid_t?
+    @ObservationIgnored private var retiredScene: RetiredScene?
+    @ObservationIgnored private var activeOwnerReadID: UUID?
     @ObservationIgnored private var pendingRunReadySignal = false
     @ObservationIgnored private var runLogSettleWorkItem: DispatchWorkItem?
     private var terminationRequestedFromHost = false
@@ -386,6 +388,7 @@ final class HadesTrainerModel: TrainerHostModel {
         pendingRepeatableSpawns = 0
         pendingSettingEdits = 0
         activeResourceStatusRequestID = nil
+        activeOwnerReadID = nil
         pendingRunReadySignal = false
         cancelPendingRunLogSettle()
         launchAttachGate.cancel()
@@ -488,7 +491,11 @@ final class HadesTrainerModel: TrainerHostModel {
         launchAttachGate.targetLifetimeChanged()
         pendingRunReadySignal = false
         cancelPendingRunLogSettle()
-        runLogWatcher.targetLifetimeChanged(running: observation.isRunning)
+        retiredScene = nil
+        activeOwnerReadID = nil
+        if let initial = runLogWatcher.targetLifetimeChanged(running: observation.isRunning) {
+            retiredScene = RetiredScene(scene: initial == .mainMenu ? "main_menu" : "loading")
+        }
     }
     func beginTerminationFromHost() {
         guard !terminationRequestedFromHost else { return }
@@ -511,41 +518,56 @@ final class HadesTrainerModel: TrainerHostModel {
         switch event {
         case .bootReady:
             recordLaunchReadiness()
-        case .mainMenu:
+        case .mainMenu, .runtimeReset, .roomTransitionStarted:
             cancelPendingRunLogSettle()
             pendingRunReadySignal = false
-            recordLaunchReadiness()
+            if event == .mainMenu { recordLaunchReadiness() }
+            else { launchAttachGate.observeRuntimeReset() }
+            let waitingScene = event == .mainMenu ? "main_menu" : "loading"
+            // This belongs to the game lifetime, not the backend connection.
+            retiredScene = RetiredScene(scene: waitingScene, hero: retiredScene?.hero ?? target?.heroId,
+                                        room: retiredScene?.room ?? world?.roomId)
+            activeOwnerReadID = nil
             guard connected else { return }
             withdrawRuntimeOwners()
             status = "waiting"
-            scene = "main_menu"
+            scene = waitingScene
             roomName = nil
-        case .runtimeReset:
-            cancelPendingRunLogSettle()
-            pendingRunReadySignal = false
-            launchAttachGate.observeRuntimeReset()
-            guard connected else { return }
-            withdrawRuntimeOwners()
-            status = "waiting"
-            scene = "loading"
-            roomName = nil
-        case .roomTransitionStarted:
-            cancelPendingRunLogSettle()
-            pendingRunReadySignal = false
-            launchAttachGate.observeRuntimeReset()
-            guard connected else { return }
-            withdrawRuntimeOwners()
-            status = "waiting"
-            scene = "loading"
         case .roomLoaded:
+            guard retiredScene?.scene == "loading" else { return }
             recordLaunchReadiness()
+            // A request already in flight cannot vouch for the completed load.
+            activeOwnerReadID = nil
+            retiredScene?.loaded = true
             guard connected else { return }
             scheduleRunLogSettleRefresh()
         }
     }
 
-    /// A native reset or room load retires the observed Hero, room and loaded
-    /// save. Their controls wait until a status reply verifies them again.
+    /// A new request is not by itself a new observation. If the completion
+    /// marker was missed, a different owner on a playable read also suffices.
+    private struct RetiredScene {
+        let scene: String
+        var hero: String?
+        var room: String?
+        var loaded = false
+
+        mutating func admits(_ state: HadesObservation) -> Bool {
+            guard state.connected, let scene = state.scene, state.status == nil || state.status == "ready",
+                  scene == "run" || HadesScenePolicy(scene: scene).isHub,
+                  state.heroReady, let newHero = state.target?.heroId, !newHero.isEmpty else { return false }
+            let newRoom = state.world?.roomId
+            if loaded { return true }
+            // On Trainer startup the first stale snapshot is our baseline,
+            // not proof that the player has left the menu.
+            if let hero, !hero.isEmpty, hero != newHero { return true }
+            if let room, !room.isEmpty, let newRoom, !newRoom.isEmpty, room != newRoom { return true }
+            hero = newHero
+            room = newRoom ?? room
+            return false
+        }
+    }
+
     private func withdrawRuntimeOwners() {
         diagnostics = []
         session.invalidateTargetObservation()
@@ -553,9 +575,18 @@ final class HadesTrainerModel: TrainerHostModel {
         runtimeOwnerGeneration &+= 1
         heroReady = false
         resourcesReady = false
-        // These flags describe Hero, run and save-owned activity. Process Time
-        // Warp reports separately through the gameSpeed feature value.
-        for state in featureStates.values { state.active = false }
+        invincible = false
+        target = nil
+        world = nil
+        traits = []
+        health = nil; maxHealth = nil; money = nil; rerolls = nil
+        godGauge = nil; maxGodGauge = nil
+        resources = [:]
+        // Verified process Time Warp reports separately through the gameSpeed value.
+        for state in featureStates.values {
+            state.active = false
+            state.dormant = false
+        }
         canOpenSellTraits = false
     }
 
@@ -1563,6 +1594,7 @@ final class HadesTrainerModel: TrainerHostModel {
         let restartGeneration = backendRestartGeneration
         let observesResources = request.command == .status || request.command == .observeStatus
         let observationID = observesResources ? UUID() : nil
+        let ownerReadID = request.command == .status || request.command == .connect ? UUID() : nil
         let settingEdit = request.command == .setFeature || request.command == .setBoonRarity
             || request.command == .setFishingChance || request.command == .setChaosGateChance
         if settingEdit { pendingSettingEdits += 1 }
@@ -1572,12 +1604,14 @@ final class HadesTrainerModel: TrainerHostModel {
                      announceSuccess: announceSuccess && !expectedPending,
                      started: { [weak self] in
                          if let observationID { self?.activeResourceStatusRequestID = observationID }
+                         if let ownerReadID { self?.activeOwnerReadID = ownerReadID }
                      },
                      reply: reply,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
                 self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
                 if settingEdit { self.pendingSettingEdits -= 1 }
+                if let ownerReadID, self.activeOwnerReadID == ownerReadID { self.activeOwnerReadID = nil }
                 if let observationID, self.activeResourceStatusRequestID == observationID {
                     self.activeResourceStatusRequestID = nil
                 }
@@ -1725,10 +1759,19 @@ final class HadesTrainerModel: TrainerHostModel {
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
         if connected && !state.connected { runtimeOwnerGeneration &+= 1 }
         connected = state.connected
-        heroReady = state.heroReady
+        if activeOwnerReadID != nil, !backendAccess.requiresTargetRestart,
+           retiredScene?.admits(state) == true {
+            retiredScene = nil
+        }
+        let waitingScene = state.connected ? retiredScene?.scene : nil
+        let acceptsOwners = state.connected && waitingScene == nil
+            && state.scene != "main_menu" && state.scene != "loading"
+        heroReady = acceptsOwners && state.heroReady
         let hadReadyResources = resourcesReady
-        resourcesReady = state.connected && state.resourcesReady == true
-        if recoveryText != nil && !state.connected {
+        resourcesReady = acceptsOwners && state.resourcesReady == true
+        if waitingScene != nil {
+            status = "waiting"
+        } else if recoveryText != nil && !state.connected {
             status = "restart_required"
         } else if let decodedStatus = state.status, !decodedStatus.isEmpty {
             status = decodedStatus
@@ -1737,13 +1780,13 @@ final class HadesTrainerModel: TrainerHostModel {
                 ? (state.heroReady ? "ready" : "waiting")
                 : (backendAccess.requiresTargetRestart ? "restart_required" : "disconnected")
         }
-        scene = (state.scene?.isEmpty == false ? state.scene : nil) ?? "unknown"
-        roomName = state.roomName
-        invincible = state.invincible ?? false
+        scene = waitingScene ?? (state.scene?.isEmpty == false ? state.scene : nil) ?? "unknown"
+        roomName = acceptsOwners ? state.roomName : nil
+        invincible = heroReady && state.invincible == true
         // Without a ready Hero, Hero-owned runtime fields report placeholder
         // zeros; they are not observations.
-        let heroObserved = state.connected && state.heroReady
-        let last = state.lastRuntimeObservation
+        let heroObserved = heroReady
+        let last = waitingScene == nil ? state.lastRuntimeObservation : nil
         let lastHero = last?.heroReady == true ? last : nil
         let lastResources = last?.resourcesReady == true ? last?.resources : nil
         showsLastRuntimeObservation = lastHero != nil || lastResources?.isEmpty == false
@@ -1756,11 +1799,11 @@ final class HadesTrainerModel: TrainerHostModel {
         rerollsLocked = state.rerollsLocked ?? false
         godGauge = heroObserved ? state.godGauge : lastHero?.godGauge
         maxGodGauge = heroObserved ? state.maxGodGauge : lastHero?.maxGodGauge
-        target = state.target
+        target = heroObserved ? state.target : nil
         for (feature, projection) in featureStates {
             projection.value = state.features?[feature.rawValue]
-            projection.active = state.activeFeatures?[feature.rawValue] ?? false
-            projection.dormant = state.dormantFeatures?[feature.rawValue] ?? false
+            projection.active = isFeatureOwnerReady(feature) && state.activeFeatures?[feature.rawValue] == true
+            projection.dormant = isFeatureOwnerReady(feature) && state.dormantFeatures?[feature.rawValue] == true
         }
         boonRarityTarget = state.boonRarityTarget ?? boonRarityTarget
         boonForceLegendary = state.boonForceLegendary ?? boonForceLegendary
@@ -1781,9 +1824,9 @@ final class HadesTrainerModel: TrainerHostModel {
         }
         resources = balances
         resourceLocks = state.resourceLocks ?? [:]
-        traits = state.traits ?? []
+        traits = heroObserved ? state.traits ?? [] : []
         canOpenSellTraits = heroObserved && (state.canOpenSellTraits ?? false)
-        world = state.world
+        world = heroObserved ? state.world : nil
         repairWorldActionSelection()
     }
 

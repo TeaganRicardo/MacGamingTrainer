@@ -14,13 +14,11 @@ final class HadesRunLogWatcher {
     private final class Parser {
         private var bootReadyEmitted = false
         private var runtimeResetPending = false
-        private var roomLoadPending = false
         private var shuttingDown = false
 
         func reset() {
             bootReadyEmitted = false
             runtimeResetPending = false
-            roomLoadPending = false
             shuttingDown = false
         }
 
@@ -29,7 +27,6 @@ final class HadesRunLogWatcher {
             if line.contains("App.cpp:") && line.contains("Shutting down") {
                 shuttingDown = true
                 runtimeResetPending = false
-                roomLoadPending = false
                 return nil
             }
             guard !shuttingDown else { return nil }
@@ -50,18 +47,16 @@ final class HadesRunLogWatcher {
                 return nil
             }
             if line.contains("MainMenuScreen.sjson") {
-                roomLoadPending = false
                 runtimeResetPending = false
                 return .mainMenu
             }
             if line.contains("World::Begin()") {
-                roomLoadPending = true
                 return .roomTransitionStarted
             }
-            if (runtimeResetPending || roomLoadPending)
-                && (line.contains("end of postLoadTask") || line.contains("Finished PostLaod")) {
+            // A load can begin before the Trainer opens. Pair the completion
+            // with the outstanding scene in the model, not just future lines.
+            if line.contains("end of postLoadTask") || line.contains("Finished PostLaod") {
                 runtimeResetPending = false
-                roomLoadPending = false
                 return .roomLoaded
             }
             return nil
@@ -69,6 +64,7 @@ final class HadesRunLogWatcher {
     }
 
     private let watcher: TrainerFileLogWatcher<HadesRunLogEvent>
+    private var initialLogURL: URL?
 
     init(
         directoryURL: URL? = nil,
@@ -77,6 +73,7 @@ final class HadesRunLogWatcher {
     ) {
         let support = directoryURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Supergiant Games/Hades", isDirectory: true)
+        initialLogURL = support.appendingPathComponent("Hades.log")
         let parser = Parser()
         self.watcher = TrainerFileLogWatcher(
             queueLabel: "MacGamingTrainer.HadesRunLogWatcher",
@@ -103,7 +100,32 @@ final class HadesRunLogWatcher {
     }
 
     /// Host process replacement retires queued delivery before a new cursor is installed.
-    func targetLifetimeChanged(running: Bool) {
+    @discardableResult
+    func targetLifetimeChanged(running: Bool) -> HadesRunLogEvent? {
         watcher.targetLifetimeChanged(running: running)
+        defer { initialLogURL = nil }
+        // Core primes its first cursor at EOF. Only when opening on an
+        // existing game, recover the latest unfinished scene from complete
+        // lines. Never replay launch signals or reuse the file on replacement.
+        guard running, let url = initialLogURL,
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              var end = data.lastIndex(of: 0x0A) else { return nil }
+        let parser = Parser()
+        while end > data.startIndex {
+            let start = data[..<end].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
+            let line = String(decoding: data[start..<end], as: UTF8.self)
+            if line.contains("App.cpp:") && (line.contains("App Initialize") || line.contains("Shutting down")) {
+                return nil
+            }
+            if let event = parser.parse(line) {
+                switch event {
+                case .mainMenu, .runtimeReset, .roomTransitionStarted: return event
+                case .bootReady, .roomLoaded: return nil
+                }
+            }
+            guard start > data.startIndex else { break }
+            end = start - 1
+        }
+        return nil
     }
 }
