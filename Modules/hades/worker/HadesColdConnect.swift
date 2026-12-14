@@ -75,6 +75,7 @@ final class HadesColdConnect {
         enum Reason: String {
             case invalidValue, staleRoom, staleDoor, staleTrait, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
             case resourcesNotReady, traitSlotOccupied, traitWeaponRequired, cancelledBeforeStart
+            case chamberObjectExists, chamberObjectPlacement, chamberObjectData
         }
         let id: String
         let reason: Reason
@@ -203,7 +204,8 @@ final class HadesColdConnect {
             case .invalidValue, .unsupportedTrait, .cancelledBeforeStart, .traitSlotOccupied, .traitWeaponRequired:
                 retainsOwner = true
             case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable,
-                 .resourcesNotReady, .runtimeNotReady: retainsOwner = false
+                 .resourcesNotReady, .runtimeNotReady, .chamberObjectExists, .chamberObjectPlacement,
+                 .chamberObjectData: retainsOwner = false
             }
             if retainsOwner && valid() {
                 do { try session.observe(previous, for: owner, verifiedReady: previous.ready) }
