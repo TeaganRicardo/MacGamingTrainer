@@ -797,6 +797,9 @@ def reward_sources(root, game):
             f'{{ Id = "Second" Extra = {{ Meta = true }} DisplayName = "{opening}" /* DisplayName = "GhostName" */ }}\n'
             '{ Id = "Second" DisplayName = "GhostName" Meta = { Id = "Hidden" DisplayName = "GhostName" } }\n'
             '{ Id = "First" Id = "Second" DisplayName = "GhostName" }\n'
+            '{ Id = "First" DisplayName = "V" Extra = { Id = Example DisplayName = "GhostName" } }\n'
+            '{ Id = "Second" DisplayName = "GhostName" Extra = { Id = 123 } }\n'
+            '{ Id = "Second" DisplayName = "GhostName" Extra = { Id /* metadata */ = "Hidden" } }\n'
             '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
             '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" Extra = { Meta = true } }')
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)

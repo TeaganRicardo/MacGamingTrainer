@@ -12,8 +12,9 @@ struct Hades2SaveScenes {
     // commented assignment cannot make a voice list an authored scene.
     private static let lua = try! NSRegularExpression(pattern: Hades2SaveSources.ignored +
         #"|(?m:^[ \t]*(?<table>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?\{)|\bCue\s*=\s*"/VO/(?<cue>(?:\\.|[^"\\])*)"|[{}]"#)
-    private static let sjson = try! NSRegularExpression(pattern:
-        #"//[^\n]*|/\*[\s\S]*?(?:\*/|\z)|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)|\b(Id|Event|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"|[{}]"#)
+    private static let sjsonIgnored = #"//[^\n]*|/\*[\s\S]*?(?:\*/|\z)|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)"#
+    private static let sjson = try! NSRegularExpression(pattern: sjsonIgnored +
+        #"|\b(Id|Event|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"|(\bId(?:\s|"# + sjsonIgnored + #")*=)|[{}]"#)
 
     private var scenes = [Data: Scene]()
     private var lines = [String: [Data: [String]]]()
@@ -97,6 +98,10 @@ struct Hades2SaveScenes {
                 case "DisplayName": display = (offset, value)
                 default: alias = (offset, value)
                 }
+            } else if token.range(at: 3).location != NSNotFound {
+                // Count masked Id assignments too, even without a usable string value.
+                idCount += 1
+                idOwner = -1
             } else if text.character(at: offset) == 123 {
                 latestOpen = offset
                 openings.append((offset, idCount))
