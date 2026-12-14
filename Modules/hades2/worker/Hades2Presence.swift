@@ -3,6 +3,15 @@ import Foundation
 /// observe_status reads only the current process identity and the recovery file.
 /// It cannot bind a runtime, perform a resident read or acknowledge a receipt.
 struct Hades2Presence {
+    static func waiting(_ owner: ProcessLifetime) -> [String: Any] {
+        [
+            "pid": owner.pid, "connected": true, "status": "waiting", "scene": "loading",
+            "hasCurrentRuntimeObservations": false, "catalogGeneration": NSNull(),
+            "activeFeatures": Hades2Preferences.inactiveFeatures,
+            "capabilities": Hades2Preferences.disconnectedCapabilities,
+        ]
+    }
+
     struct Snapshot {
         let owner: ProcessLifetime
         let state: [String: Any]?
@@ -11,11 +20,11 @@ struct Hades2Presence {
 
         // A failed ACK retires the connection, not the decoded counters. An
         // unknown action alone requires restart without asserting a disconnect.
-        func projected() -> [String: Any]? {
+        func projected(disconnected: Bool = false) -> [String: Any]? {
             guard var state else { return nil }
             for field in Hades2Worker.actionFields { state[field] = nil }
             state["lastAction"] = nil
-            if connectionLost {
+            if disconnected || connectionLost {
                 state["connected"] = false
                 state["scene"] = "unknown"
                 state["capabilities"] = Hades2Preferences.disconnectedCapabilities
