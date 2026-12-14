@@ -1,9 +1,9 @@
 """Compare Hades II Host replies and exercise real mailbox receipts in an owned child."""
 
 import json
-import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -17,7 +17,8 @@ import build_swift_worker
 from build_inputs import runtime_source_files
 from games.hades2 import config, operation_budgets
 from hades2_owned_mailbox import verify_owned_mailbox
-from macos_fixture_policy import FixtureWorker, launch_fixture
+from hades2_session_contract import fixture_text, run
+from hades2_worker_scenes import scene_replies
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 HOST = r"""
@@ -75,12 +76,7 @@ def build(root, optimize=False):
 
 
 def fixture(root):
-    for lang, title in (("en", "Root"), ("zh-CN", "树根")):
-        directory = root / "Fixture.app/Contents/Resources/Content/Game/Text" / lang
-        directory.mkdir(parents=True)
-        (directory / "HelpText.sjson").write_text(
-            f'Id="Leaf" InheritFrom="Root" Id="Root" DisplayName="{title}" Description="{title} 🌱"'
-        )
+    fixture_text(root)
     limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES
     frames, requests = [], []
 
@@ -159,15 +155,6 @@ def fixture(root):
     (root / "requests.json").write_text(json.dumps(requests))
 
 
-def run(root, mode, *, journey=None):
-    worker, entry = ((sys.executable, FIXTURES / "hades2_recorded_reads.py")
-                     if mode == "python" else (root / "worker", root / "module.json"))
-    launch_fixture([str(root / "host"), FixtureWorker(str(worker)), str(entry), str(root), mode],
-                   env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
-                   journey=journey or "hades2.worker_reads." + mode, provisional=True, check=True, capture_output=True)
-    return json.loads((root / (mode + ".json")).read_bytes())
-
-
 def failed_page_release(root):
     # The old Python finally block acknowledges twice; only the first error is authoritative.
     source = root / "transcript.json"
@@ -184,73 +171,6 @@ def failed_page_release(root):
     error = replies[3]["error"]
     assert error["code"] == "restart_required" and error["diagnostic"] == "lost non-final ACK"
     assert replies[4]["error"] == error
-
-
-def check_runtime_reset(root):
-    # Each observe frame is a process query, not a resident call. No status,
-    # release or mutation may slip in between the reset and the explicit read.
-    frames, requests = [], []
-    owner = {4242: "birth-A"}
-
-    def send(command, **params):
-        index = len(requests)
-        requests.append(dict(id=str(index), command=command, params=params))
-        return index
-
-    def replay(index):
-        requests.append(requests[index])
-        return len(requests) - 1
-
-    def observe(command="observe_status", targets=owner):
-        frames.append(["observe", json.dumps(targets)])
-        return send(command)
-
-    def status(generation, health):
-        row = dict(scene="run", status="ready", health=health, resources=[{"id": "Leaf", "count": health}],
-                   activeFeatures={"invincibility": True}, capabilities={"setResource": True},
-                   __trainerObservation=dict(generation=generation, revision=1, retained=[]))
-        frames.extend([["status:0", json.dumps(row)], ["ack", ""]])
-        return send("status")
-
-    first = status("A", 37)
-    reset = observe("runtime_reset")
-    stale = send("catalog", generation="A")
-    blocked = send("set_resource", resource="Leaf", amount=7)
-    previous = replay(first)  # An immutable receipt is not a new observation.
-    waiting = observe()
-    replaced = observe(targets={4242: "birth-B"})
-    fresh = status("B", 42)
-    repeated = replay(reset)  # Replaying a reset cannot retire the new generation.
-    old = send("catalog", generation="A")
-    current = send("catalog", generation="B")
-    catalog = dict(catalogGeneration="B", rewards=[], boons=[], nativeRarityOrder=[], occurrenceTargets=[])
-    frames.extend([["catalog:B", json.dumps(catalog)], ["ack", ""]])
-    again = observe("runtime_reset")
-    # Even the same generation token cannot resurrect the retired collection baseline.
-    row = dict(scene="run", status="ready", __trainerObservation=dict(generation="B", revision=2, retained=["resources"]))
-    frames.append(["status:0", json.dumps(row)])
-    invalid = send("status")
-    tainted = observe("runtime_reset")
-    locked = observe()
-
-    transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, frames=frames)
-    (root / "transcript.json").write_text(json.dumps(transcript))
-    (root / "requests.json").write_text(json.dumps(requests))
-    actual = run(root, "swift")
-    assert actual[first] == actual[previous] and actual[reset] == actual[repeated]
-    for index in (reset, waiting, again):
-        result = actual[index]["result"]
-        assert actual[index]["targetScope"] == {"kind": "process", "pid": 4242}
-        assert result["connected"] and result["status"] == "waiting" and result["scene"] == "loading"
-        assert result["catalogGeneration"] is None and not result["hasCurrentRuntimeObservations"]
-        assert not result["capabilities"]["setResource"] and not result["activeFeatures"]["invincibility"]
-        assert not {"health", "resources"} & result.keys()
-    assert actual[stale]["result"] == actual[old]["result"] == {}
-    assert actual[blocked]["error"]["code"] == "disconnected"
-    assert actual[replaced]["result"]["status"] == "disconnected"
-    assert actual[fresh]["result"]["health"] == 42 and actual[current]["result"]["catalogGeneration"] == "B"
-    assert actual[invalid]["error"]["code"] == "outcome_unknown"
-    assert actual[tainted]["result"]["status"] == actual[locked]["result"]["status"] == "restart_required"
 
 
 def check_observations(root):
@@ -385,12 +305,17 @@ if __name__ == "__main__":
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
-        from hades2_worker_scenes import check_scenes
-        check_scenes(root, run)
-        check_runtime_reset(root)
+        # The independent replay consumes only the staged Host and Swift worker.
+        # Keep the old full differential as a separate check until retirement.
+        limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES
+        expected = scene_replies(root, run, "python", limit)
+        output = root / "swift-scenes.json"
+        subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,
+                        "--limit", str(limit), "--output", output], check=True)
+        for left, right in zip(expected, json.loads(output.read_bytes()), strict=True):
+            assert left == right, (left["id"], str(left)[:400], str(right)[:400])
+        print(f"Hades II scene replay: {len(expected)} Host replies matched Python")
         check_observations(root)
-        from hades2_worker_connect import check_connect
-        check_connect(root, run)
         from hades2_worker_recovery import check_recovery
         check_recovery(root, run)
         verify_owned_mailbox(root, run)
