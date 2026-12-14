@@ -287,6 +287,46 @@ for journal in [single, multi] {
     try require(try journal.current(interrupted, lifetime: next.lifetime))
     // Exit without finishing. The Python reader must preserve the unknown.
 }
+// The legacy marker has no wire ID. A new worker may publish identical
+// bytes for a different request, or change a confirmation in place.
+for replaced in [true, false] {
+    let journal = RuntimeRecoveryJournal(path: path(replaced ? "republished.json" : "rewritten.json"),
+                                         codec: JournalFormat.singleRequest(version: 2))
+    let request = try journal.begin(target.lifetime, method: "same")
+    if replaced {
+        let pending = try Data(contentsOf: journal.path)
+        try pending.write(to: journal.path, options: .atomic)
+    } else {
+        try require(try journal.finish(request, outcome: .confirmed, receipt: ["ackId": "old"]))
+        try require(try journal.current(request, lifetime: target.lifetime))
+        let old = try String(contentsOf: journal.path, encoding: .utf8)
+        let newer = old.replacingOccurrences(of: "old", with: "new")
+        try require(old != newer)
+        let writer = try FileHandle(forWritingTo: journal.path)
+        try writer.write(contentsOf: Data(newer.utf8))
+        try writer.close()
+    }
+    let replacement = try Data(contentsOf: journal.path)
+    try require(try !journal.current(request, lifetime: target.lifetime))
+    try require(try !journal.finish(request, outcome: .confirmed, receipt: ["ackId": "stale"]))
+    try require(try !journal.finish(request))
+    try require(try Data(contentsOf: journal.path) == replacement)
+}
+// A failed unlink is not a completed request. Run without elevated
+// privileges so ordinary directory permissions can model the failure.
+if geteuid() != 0 {
+    let directory = path("read-only")
+    let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("pending.json"),
+                                         codec: JournalFormat.singleRequest(version: 2))
+    let request = try journal.begin(target.lifetime, method: "status")
+    try require(try journal.finish(request, outcome: .confirmed, receipt: ["ackId": "verified"]))
+    let before = try Data(contentsOf: journal.path)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+    do { _ = try journal.finish(request); fatalError("retired read-only receipt") } catch {}
+    try require(try journal.current(request, lifetime: target.lifetime))
+    try require(try Data(contentsOf: journal.path) == before)
+}
 let malformedJournal = RuntimeRecoveryJournal(path: path("malformed.json"), codec: JournalFormat.singleRequest(version: 2))
 let contents = try Data(contentsOf: malformedJournal.path)
 do { try malformedJournal.prepare(target.lifetime); fatalError("retired malformed journal") }

@@ -72,9 +72,10 @@ protocol RecoveryCodec {
 final class RuntimeRecoveryJournal {
     let path: URL
     let codec: any RecoveryCodec
-    // The legacy marker only stores a method. Successive calls of the same
-    // method still have different owners, even within one process lifetime.
-    private var exclusiveOwner: UUID?
+    // The legacy marker has no dispatch ID. Pin the published file so a
+    // byte-identical replacement cannot reuse its inode, and keep the bytes
+    // to detect an in-place edit. Only one reservation can be live.
+    private var exclusiveOwner: (id: UUID, file: FileHandle, bytes: Data)?
 
     init(path: URL, codec: any RecoveryCodec) {
         self.path = path
@@ -90,7 +91,7 @@ final class RuntimeRecoveryJournal {
         try BackendFiles.withLock(at: path.appendingPathExtension("lock"), body)
     }
 
-    private func write(_ document: RecoveryDocument, exclusive: Bool = false) throws {
+    private func write(_ document: RecoveryDocument, owner: UUID? = nil, exclusive: Bool = false) throws {
         if document.requests.isEmpty {
             try FileManager.default.removeItem(at: path)
             BackendFiles.syncDirectory(path.deletingLastPathComponent())
@@ -101,6 +102,9 @@ final class RuntimeRecoveryJournal {
         do { try BackendFiles.write(data, to: path, exclusive: exclusive) }
         catch let error as NSError where exclusive && error.domain == NSPOSIXErrorDomain && error.code == EEXIST {
             throw RecoveryFailure.unknown
+        }
+        if codec.exclusive, let owner {
+            exclusiveOwner = (owner, try FileHandle(forReadingFrom: path), data)
         }
     }
 
@@ -134,23 +138,30 @@ final class RuntimeRecoveryJournal {
             var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
             let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             document.requests.append(.init(id: id, method: method, requestID: requestID, outcome: .unknown))
-            try write(document, exclusive: codec.exclusive)
             let request = RecoveryRequest(lifetime: document.lifetime, identifier: id)
-            if codec.exclusive { exclusiveOwner = request.dispatchID }
+            try write(document, owner: request.dispatchID, exclusive: codec.exclusive)
             return request
         }
     }
 
-    private func ownedRow(_ request: RecoveryRequest, in document: RecoveryDocument) -> Int? {
+    private func ownedRow(_ request: RecoveryRequest) throws -> (RecoveryDocument, Int)? {
+        guard let data = try BackendFiles.read(path) else { return nil }
+        if codec.exclusive {
+            var pinned = stat(), current = stat()
+            guard let owner = exclusiveOwner, owner.id == request.dispatchID, owner.bytes == data,
+                  fstat(owner.file.fileDescriptor, &pinned) == 0, lstat(path.path, &current) == 0,
+                  pinned.st_dev == current.st_dev, pinned.st_ino == current.st_ino else { return nil }
+        }
+        let document = try codec.decode(BackendFiles.json(data))
         guard document.lifetime == request.lifetime,
-              !codec.exclusive || exclusiveOwner == request.dispatchID else { return nil }
-        return document.requests.firstIndex { $0.id == request.identifier }
+              let index = document.requests.firstIndex(where: { $0.id == request.identifier }) else { return nil }
+        return (document, index)
     }
 
     func current(_ request: RecoveryRequest, lifetime: ProcessLifetime) throws -> Bool {
         try locked {
-            guard lifetime.same(request.lifetime), let document = try read() else { return false }
-            return ownedRow(request, in: document) != nil
+            guard lifetime.same(request.lifetime) else { return false }
+            return try ownedRow(request) != nil
         }
     }
 
@@ -159,14 +170,15 @@ final class RuntimeRecoveryJournal {
         _ request: RecoveryRequest, outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil
     ) throws -> Bool {
         try locked {
-            guard var document = try read(), let index = ownedRow(request, in: document) else { return false }
+            guard let (original, index) = try ownedRow(request) else { return false }
+            var document = original
             if let outcome {
                 document.requests[index].outcome = outcome
                 document.requests[index].receipt = receipt
             } else {
                 document.requests.remove(at: index)
             }
-            try write(document)
+            try write(document, owner: request.dispatchID)
             return true
         }
     }
