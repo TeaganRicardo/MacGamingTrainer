@@ -10,18 +10,25 @@ protocol HadesDirectMailbox: AnyObject {
     func configure(_ id: String, features: HadesPreferences.Fields,
                    deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
     func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
+    func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double?
     func close() throws
 }
 
 final class HadesWorkerSession {
+    enum ClockSample {
+        case unobserved, observed(Double), verificationFailed
+    }
+
     private let owner: BackendTarget
     private let mailbox: any HadesDirectMailbox
+    private let journal: RuntimeRecoveryJournal
     private let connection: HadesColdConnect
     var observation: HadesColdConnect.Observation? { connection.observed }
 
     init(_ owner: BackendTarget, mailbox: any HadesDirectMailbox, journal: RuntimeRecoveryJournal) {
         self.owner = owner
         self.mailbox = mailbox
+        self.journal = journal
         connection = HadesColdConnect(journal: journal)
     }
 
@@ -38,7 +45,7 @@ final class HadesWorkerSession {
         return lifetime
     }
 
-    func start(preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant) throws {
+    func start(preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant) throws -> ClockSample {
         let box = mailbox
         try connection.connect(owner, socketPath: box.socketPath, deadline: deadline,
             current: current, bootstrap: box.bootstrap, verifiedPing: { path, lifetime in
@@ -46,15 +53,35 @@ final class HadesWorkerSession {
             }, configure: { id in
                 try box.configure(id, features: HadesPreferences.residentFeatures(preferences), deadline: deadline)
             }, resume: { id in try box.status(id, deadline: deadline) })
+        return try readClock(deadline: deadline)
     }
 
-    func refresh(deadline: ContinuousClock.Instant) throws {
+    func refresh(deadline: ContinuousClock.Instant) throws -> ClockSample {
         try connection.status(deadline: deadline, current: current) { id in
             try mailbox.status(id, deadline: deadline)
         }
+        return try readClock(deadline: deadline)
     }
 
-    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double,
+    // Both paths above have accepted and acknowledged a fresh observation.
+    // No clock sampling on passive reads, error projection or failed ACK.
+    private func readClock(deadline: ContinuousClock.Instant) throws -> ClockSample {
+        guard connection.ready else { return .unobserved }
+        guard connection.isCurrent(deadline: deadline, current: current) else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        try connection.requireClear()
+        do {
+            let value = try mailbox.currentSpeed(journal: journal, deadline: deadline)
+            return value.map(ClockSample.observed) ?? .unobserved
+        } catch let failure as WorkerFailure where failure.code == "time_warp_verify_failed" {
+            // The status and lease remain valid. Do not promote the rejected
+            // scalar or the desired setting to an effective speed.
+            return .verificationFailed
+        }
+    }
+
+    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double, clock: ClockSample = .unobserved,
                deadline: ContinuousClock.Instant) throws -> WorkerReply {
         guard matches(process), connection.isCurrent(deadline: deadline, current: current),
               let observed = connection.observed, !observed.ready || connection.ready else {
@@ -66,7 +93,17 @@ final class HadesWorkerSession {
         let reply = observed.sceneReply()
         var state = reply.payload
         var features = state["features"] as? HadesPreferences.Fields ?? [:]
-        features["gameSpeed"] = HadesPreferences.unobservedSpeed(desiredSpeed)
+        var speed = HadesPreferences.unobservedSpeed(desiredSpeed)
+        switch clock {
+        case .unobserved: break
+        case .observed(let value):
+            speed["actual"] = value
+            speed["active"] = abs(value - 1) > 1e-6
+        case .verificationFailed:
+            speed["errorPresentation"] = "host.timeWarp.error.verifyFailed"
+            speed["errorArguments"] = [String(format: "%g", desiredSpeed), "-"]
+        }
+        features["gameSpeed"] = speed
         state["features"] = features
         state["heroReady"] = connection.ready
         state["version"] = process.version

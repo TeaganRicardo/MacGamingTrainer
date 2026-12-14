@@ -76,9 +76,9 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
         return subprocess.Popen([binary, root / "module.json", "--game", "hades"], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, cwd=root, env=env, bufsize=0)
 
-    def request(command, name, *, cold=False):
+    def request(command, name, *, cold=False, params=None):
         stamp = time.monotonic()
-        worker.stdin.write(json.dumps(dict(command=command, id=name, params={})).encode() + b"\n")
+        worker.stdin.write(json.dumps(dict(command=command, id=name, params=params or {})).encode() + b"\n")
         if cold:
             while not (root / "received").exists():
                 assert time.monotonic() - stamp < 5 and worker.poll() is None, "missing handoff"
@@ -96,11 +96,22 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
         assert row["id"] == name
         return row, elapsed(stamp)
 
+    def check_speed(state, *, sampled):
+        speed = state["features"]["gameSpeed"]
+        assert speed["desired"] == 2.5, speed
+        assert speed["actual"] == (1.75 if sampled else None), speed
+        assert speed["active"] is (True if sampled else None), speed
+
     def observe(command, name, *, cold=False):
         row, duration = request(command, name, cold=cold)
         assert row["ok"] and row["targetScope"]["pid"] == peer.pid, row
         status = row["result"]
         assert status["heroReady"] and status["scene"] == "house" and status["health"] == 50, status
+        check_speed(status, sampled=True)
+        assert status["features"]["gameSpeed"]["errorPresentation"] is None
+        if command == "diagnostics":
+            speed = next(row for row in status["diagnostics"]["checks"] if row["id"] == "speed")
+            assert speed["ok"] and speed["detailArguments"] == ["2.5", "1.75"], speed
         assert not marker.exists()
         return status["target"]["heroId"], duration
 
@@ -112,12 +123,15 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
                 missing, _ = request("connect", "no-peer")
                 assert missing["error"]["presentation"] == "hades.error.directUnavailable", missing
                 assert not marker.exists() and not (root / "received").exists()
+                saved, _ = request("set_feature", "intent", params={"feature": "gameSpeed", "value": 2.5})
+                check_speed(saved["result"], sampled=False)
             with start(candidate) as worker:
                 assert request("hello", "hello")[0]["ok"]
                 hero, report["cold_ms"] = observe("connect", "first", cold=True)
                 assert line() == "delivered 1"
                 assert observe("connect", "first")[0] == hero
-                assert request("disconnect", "bye")[0]["ok"]
+                check_speed(request("observe_status", "passive")[0]["result"], sampled=False)
+                check_speed(request("disconnect", "bye")[0]["result"], sampled=False)
                 handoff = (root / "received").read_bytes()
                 (root / "release").unlink()
                 same, report["rejoin_ms"] = observe("connect", "again")
@@ -148,17 +162,47 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
                 assert line() == f"delivered {reads + 6}"
                 (root / "stale").unlink()
                 assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 7}"
+                for i, (mode, code) in enumerate((("clock-wait", "runtime_not_ready"),
+                                                  ("clock-invalid", "debugger_protocol"),
+                                                  ("clock-code", "debugger_protocol"))):
+                    (root / mode).touch()
+                    failure, _ = request("status", mode)
+                    assert failure["error"]["code"] == code and not marker.exists(), failure
+                    assert line() == f"delivered {reads + 8 + 2 * i}"
+                    check_speed(failure["state"], sampled=False)
+                    (root / mode).unlink()
+                    assert observe("connect", "recover-" + mode)[0] == hero
+                    assert line() == f"delivered {reads + 9 + 2 * i}"
+                assert observe("diagnostics", "clock")[0] == hero and line() == f"delivered {reads + 14}"
+                (root / "clock-verify").touch()
+                warning, _ = request("diagnostics", "clock-warning")
+                assert line() == f"delivered {reads + 15}" and warning["ok"] and not marker.exists(), warning
+                state = warning["result"]
+                assert state["connected"] and state["heroReady"] and state["target"]["heroId"] == hero, state
+                check_speed(state, sampled=False)
+                speed = state["features"]["gameSpeed"]
+                assert speed["errorPresentation"] == "host.timeWarp.error.verifyFailed", speed
+                assert speed["errorArguments"] == ["2.5", "-"], speed
+                check = next(row for row in state["diagnostics"]["checks"] if row["id"] == "speed")
+                assert not check["ok"] and check["detail"] == speed["errorPresentation"], check
+                assert check["detailArguments"] == speed["errorArguments"], check
+                (root / "clock-verify").unlink()
+                # A plain Status on this lease must recover, without another Connect.
+                assert observe("status", "clock-recovered")[0] == hero and line() == f"delivered {reads + 16}"
                 (root / "lose").touch()
                 lost, _ = request("status", "lost")
                 assert lost["error"]["code"] == "outcome_unknown", lost
-                assert line() == f"delivered {reads + 8}"
+                check_speed(lost["state"], sampled=False)
+                assert line() == f"delivered {reads + 17}"
                 pending = marker.read_bytes()
                 assert json.loads(pending).get("outcome", "unknown") == "unknown"
             with start(ordinary) as worker:
                 refused, _ = request("connect", "retry")
                 assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending
             (root / "done").touch()
-            assert line() == f"done {reads + 8}" and peer.wait(5) == 0
+            # Only the stale and lost observations lacked an eligible ACK.
+            assert line() == f"clock {reads + 15}"
+            assert line() == f"done {reads + 17}" and peer.wait(5) == 0
         finally:
             if peer.poll() is None:
                 peer.kill()

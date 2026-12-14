@@ -82,5 +82,9 @@ private final class OwnedMailbox: HadesDirectMailbox {
         }
     }
 
+    func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double? {
+        nil  // This peer does not report a native clock.
+    }
+
     func close() throws { try HadesWorkerRuntime.record("close") }
 }
