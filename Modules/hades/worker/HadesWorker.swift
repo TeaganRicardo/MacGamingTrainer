@@ -12,6 +12,7 @@ final class HadesWorker: WorkerAdapter {
     private let presence: HadesPresence
     private var session: HadesWorkerSession?
     private var last = HadesPresence.Observation()
+    private var committedShortcuts: Any?
     private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
@@ -98,8 +99,15 @@ final class HadesWorker: WorkerAdapter {
         var desired: HadesPreferences.Fields?
         if action == .loadProfile {
             let profile = try readProfile(params["name"])
-            desired = profile["features"] as? HadesPreferences.Fields
+            guard let features = profile["features"] as? HadesPreferences.Fields else {
+                throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed")
+            }
+            // A committed profile also owns its shortcuts on a partial live failure.
+            try HadesPreferences.save(features, to: preferenceStore)
+            loadedPreferences = features
+            desired = features
             shortcuts = profile["shortcuts"]
+            committedShortcuts = shortcuts
         } else if action == .disableAll {
             desired = HadesPreferences.defaults
         } else if action.supportsOfflineIntent {
@@ -115,6 +123,7 @@ final class HadesWorker: WorkerAdapter {
         }
         reload()
         let reply = try lease.reply(last, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
+        committedShortcuts = nil
         guard let shortcuts else { return reply }
         var state = reply.payload
         state["shortcuts"] = shortcuts
@@ -279,6 +288,15 @@ final class HadesWorker: WorkerAdapter {
     }
 
     func stateForError() -> WorkerReply? {
+        let reply = failureState()
+        guard let shortcuts = committedShortcuts else { return reply }
+        committedShortcuts = nil
+        var state = reply.payload
+        state["shortcuts"] = shortcuts
+        return WorkerReply(state, target: reply.target)
+    }
+
+    private func failureState() -> WorkerReply {
         let record = describeRecovery()
         if let session {
             if record == nil, let reply = try? session.reply(last, desiredSpeed: desiredSpeed,

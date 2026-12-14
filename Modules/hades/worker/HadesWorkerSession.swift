@@ -190,7 +190,6 @@ extension HadesWorkerSession {
             }
             if action == .loadProfile && !connection.ready {
                 // Locks and Hero-owned effects wait for a playable scene.
-                try HadesPreferences.save(desired, to: store)
                 pendingPreferences = desired
                 return try setSpeed((desired["gameSpeed"] as! NSNumber).doubleValue, deadline: deadline)
             }
@@ -212,10 +211,10 @@ extension HadesWorkerSession {
                 sample = try setSpeed(speed.doubleValue, deadline: deadline)
             }
             if let saveFailure { throw saveFailure }
-            if action != .disableAll {
+            if action != .disableAll && action != .loadProfile {
                 try HadesPreferences.save(desired, to: store)
-                if pendingPreferences != nil { pendingPreferences = desired }
             }
+            if pendingPreferences != nil { pendingPreferences = desired }
             return sample
         }
         switch action {
