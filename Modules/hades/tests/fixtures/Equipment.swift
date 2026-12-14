@@ -112,7 +112,14 @@ private final class EquipmentReplay: WorkerAdapter {
                     traits[index]["instanceId"] = "trait:" + target + ":" + members.joined(separator: ",")
                     if mode == "retiredTimer" { traits.removeAll { $0["name"] as? String == "CooldownTrait" } }
                     result["traits"] = traits
-                case "noRanks", "foreignRank", "changedOldRank", "editableMixed", "wrongNewRank", "implicitNewRank":
+                case "singletonMap":
+                    var traits = result["traits"] as! [Row]
+                    let index = traits.count - 1
+                    let id = (traits[index]["instanceId"] as! String).split(separator: ":").last!
+                    traits[index]["memberRarities"] = [String(id): "Rare"]
+                    result["traits"] = traits
+                case "noRanks", "foreignRank", "changedOldRank", "editableMixed", "wrongNewRank", "implicitNewRank",
+                     "flippedDisplay", "extraExplicit", "missingOwner":
                     var traits = result["traits"] as! [Row]
                     let prior = session.observed!.fields["traits"] as! [Row]
                     let target = params["trait"] as! String
@@ -123,6 +130,12 @@ private final class EquipmentReplay: WorkerAdapter {
                     if mode == "changedOldRank" { ranks[old.first { $0.value == "Rare" }!.key] = "Common" }
                     if mode == "foreignRank" { ranks["100000"] = "Common" }
                     if mode == "editableMixed" { traits[index]["canEdit"] = true }
+                    if mode == "flippedDisplay" { traits[index]["rarity"] = "Common" }
+                    if mode == "missingOwner" { traits[index].removeValue(forKey: "rarityOwner") }
+                    if mode == "extraExplicit" {
+                        let copy = ranks.keys.first { old[$0] == nil && ranks[$0] == "" }!
+                        ranks[copy] = "Common"
+                    }
                     if mode == "wrongNewRank" { ranks[added] = "Common" }
                     if mode == "implicitNewRank" { ranks[added] = "" }
                     traits[index]["memberRarities"] = mode == "noRanks" ? nil : ranks
@@ -256,7 +269,8 @@ enum Equipment {
                               ("overlap", 22), ("borrowed", 22), ("departed", 22), ("pairedOnly", 26),
                               ("foreignStack", 22), ("inertCurse", 23), ("oldRows", 24), ("extra", 24), ("lostPriorPair", 24), ("lostAck", 24),
                               ("noRanks", 28), ("foreignRank", 28), ("changedOldRank", 28), ("editableMixed", 28),
-                              ("wrongNewRank", 29), ("implicitNewRank", 29), ("lostAck", 28)]
+                              ("wrongNewRank", 29), ("implicitNewRank", 29), ("lostAck", 28),
+                              ("extraExplicit", 28), ("flippedDisplay", 28), ("missingOwner", 28), ("singletonMap", 30)]
         for (mode, index) in scenarios {
             let label = index < 0 ? mode : "\(mode)-\(index)"
             let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))

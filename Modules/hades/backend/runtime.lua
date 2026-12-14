@@ -1022,8 +1022,10 @@ function runtime.status()
     for _, group in ipairs(traitGroups(unit)) do
       -- The displayed rarity belongs to one representative, not necessarily
       -- the last grant. Level-only members have no explicit rarity.
-      local memberRarities
+      local memberRarities, rarityOwner
       if #group.members > 1 then
+        -- traitGroups selects the first explicit rank before sorting the ID tokens.
+        if group.trait.Rarity then rarityOwner = instanceId(group.trait) end
         memberRarities = {}
         for _, member in ipairs(group.members) do memberRarities[instanceId(member)] = member.Rarity or "" end
       end
@@ -1034,7 +1036,8 @@ function runtime.status()
         canExpire = group.canExpire, canRefresh = group.canRefresh,
         cooldown = group.trait.CurrentCooldown, cooldownLimit = group.cooldownLimit,
         blessing = group.trait.LastBlessingName,
-        curse = group.trait.LastCurseName, limitation = group.limitation or "", memberRarities = memberRarities,
+        curse = group.trait.LastCurseName, limitation = group.limitation or "",
+        memberRarities = memberRarities, rarityOwner = rarityOwner,
       }
     end
   end

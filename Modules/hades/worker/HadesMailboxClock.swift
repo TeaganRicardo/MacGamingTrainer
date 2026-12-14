@@ -52,7 +52,7 @@ final class HadesMailboxClock {
 
     /// Core wraps lost mutating receipts as .unknown. Bare socket failures
     /// here belong to a read or lease setup, not to journal I/O.
-    private static func transportFailure(_ error: Error) -> WorkerFailure {
+    static func transportFailure(_ error: Error) -> WorkerFailure {
         switch error {
         case let failure as WorkerFailure: return failure
         case MailboxFailure.restartRequired, MailboxFailure.unacknowledged:

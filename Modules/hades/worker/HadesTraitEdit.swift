@@ -217,13 +217,18 @@ extension HadesTraitEdit {
     /// its observed rank, including level-only copies with no explicit rank.
     private static func ranks(_ row: Row, _ members: Set<UInt64>, commonOnly: Bool) -> [String: String]? {
         guard let display = row["rarity"] as? String, !display.isEmpty else { return nil }
-        if members.count == 1, let id = members.first { return [String(id): display] }
+        if members.count == 1, let id = members.first {
+            guard row["memberRarities"] == nil, row["rarityOwner"] == nil else { return nil }
+            return [String(id): display]
+        }
         guard let ranks = row["memberRarities"] as? [String: String],
               Set(ranks.keys) == Set(members.map(String.init)) else { return nil }
         let explicit = Set(ranks.values).subtracting([""])
         // Traits with no native rarity levels always display as Common.
-        if explicit.isEmpty, commonOnly, display == "Common" { return ranks.mapValues { _ in display } }
-        guard explicit.contains(display) else { return nil }
+        if explicit.isEmpty, commonOnly, display == "Common", row["rarityOwner"] == nil {
+            return ranks.mapValues { _ in display }
+        }
+        guard let owner = row["rarityOwner"] as? String, ranks[owner] == display else { return nil }
         if explicit.count > 1 {
             guard row["limitation"] as? String == "duplicateName" else { return nil }
             for key in ["canEdit", "canRemove", "canExpire", "canRefresh", "canSetUses"] {
@@ -307,7 +312,8 @@ extension HadesTraitEdit {
             // inherit exactly one retired group, never a surviving sibling.
             let added = members.subtracting(retained)
             guard added.count == Int(count) else { return false }
-            let observed = Set(added.compactMap { ranks[String($0)] }).subtracting([""])
+            // addTraits processes a single ranked member, then level-only copies.
+            let observed = added.compactMap { ranks[String($0)] }.filter { !$0.isEmpty }
             guard observed == [rarity] else { return false }
             guard let (oldID, old) = retired.first else { return retained.isEmpty }
             guard retired.count == 1, after[oldID] == nil, priorGroups[oldID] == retained,

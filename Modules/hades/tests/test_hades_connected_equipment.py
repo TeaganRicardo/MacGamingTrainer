@@ -240,12 +240,24 @@ def capture(home, *, switching=False):
         restored = edited["traits"][-1]
         assert restored["instanceId"] != revealed[-1]["instanceId"]
         assert restored["curse"] == pair["curse"] and restored["blessing"] == pair["blessing"]
+        # Visit a level-only copy before the second Rare grant. The resident
+        # representative must follow that traversal, not the sorted token list.
+        game.native("""
+            local traits, keys = CurrentRun.Hero.Traits, {}
+            for key, item in ipairs(traits) do
+                if item.Name == "TrapDamageTrait" then keys[#keys + 1] = key end
+            end
+            local a, b, c = table.unpack(keys)
+            traits[a], traits[b], traits[c] = traits[b], traits[c], traits[a]
+        """)
         mixed = step("add_trait", trait=boon["trait"], level=2, rarity="Common", target=target)["traits"]
         grown = next(row for row in mixed if row["name"] == boon["trait"])
         assert grown["level"] == 5 and grown["rarity"] == "Rare"
         assert grown["limitation"] == "duplicateName" and not grown["canEdit"] and not grown["canRemove"]
         previous = second_grant["memberRarities"]
         ranks = grown["memberRarities"]
+        assert {grown["rarityOwner"]} == previous.keys() - first_grant["memberRarities"].keys()
+        assert ranks[grown["rarityOwner"]] == "Rare"
         assert {key: ranks[key] for key in previous} == previous
         assert sorted(ranks[key] for key in ranks.keys() - previous.keys()) == ["", "Common"]
         # The displayed Rare cannot prove a new Rare grant on an already mixed group.
@@ -365,6 +377,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         "foreignStack-22", "inertCurse-23", "oldRows-24", "extra-24", "lostPriorPair-24", "lostAck-24",
         "noRanks-28", "foreignRank-28", "changedOldRank-28", "editableMixed-28", "wrongNewRank-29",
         "implicitNewRank-29", "lostAck-28",
+        "extraExplicit-28", "flippedDisplay-28", "missingOwner-28", "singletonMap-30",
     }, counts
     for line in counts[1:]:
         label, sends, acks = line.split()
