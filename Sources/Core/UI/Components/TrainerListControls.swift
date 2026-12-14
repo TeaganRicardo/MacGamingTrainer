@@ -108,6 +108,7 @@ extension EnvironmentValues {
 /// chrome can stay enabled, but its action and AX state never follow the paint.
 struct TrainerActionButton<Label: View>: View {
     @Environment(\.trainerKeepsActionAppearance) private var keepAppearance
+    let accessibilityTitle: String
     let enabled: Bool
     var role: ButtonRole? = nil
     let action: () -> Void
@@ -123,7 +124,10 @@ struct TrainerActionButton<Label: View>: View {
             .disabled(!enabled && !keepAppearance)
             .allowsHitTesting(enabled || !keepAppearance)
             .accessibilityRepresentation {
-                Button(role: role, action: perform, label: label)
+                // AX needs a name, role and admission, not the visual label's
+                // measured width, glyph transitions or inherited button style.
+                Button(role: role, action: perform) { Text(verbatim: accessibilityTitle) }
+                    .buttonStyle(.plain)
                     .disabled(!enabled)
             }
     }
@@ -193,7 +197,7 @@ package struct TrainerPrimaryActionButton: View {
     }
 
     package var body: some View {
-        TrainerActionButton(enabled: enabled, action: action) {
+        TrainerActionButton(accessibilityTitle: title, enabled: enabled, action: action) {
             TrainerActionButtonLabel(title: title, fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil))
         }
         .buttonStyle(.borderedProminent)
@@ -242,7 +246,7 @@ package struct TrainerSecondaryActionButton: View {
     }
 
     private var button: some View {
-        TrainerActionButton(enabled: enabled, role: role, action: action) {
+        TrainerActionButton(accessibilityTitle: accessibilityLabel ?? title, enabled: enabled, role: role, action: action) {
             TrainerActionButtonLabel(
                 title: title,
                 fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil),

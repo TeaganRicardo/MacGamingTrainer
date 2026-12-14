@@ -38,6 +38,8 @@ for raw in sys.stdin:
             time.sleep(.001 if log.parent.name.startswith("timing-") else .01)
         assert release.exists(), "fixture never released " + command
         release.unlink()
+        if log.parent.name.startswith("timing-"):
+            time.sleep(.020)  # Identical simulated ACK delay for every variant.
     result = {
         "type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
@@ -61,6 +63,7 @@ for raw in sys.stdin:
 HARNESS = r'''
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
 
@@ -75,6 +78,18 @@ func wait(_ reason: String, _ test: () -> Bool) {
     let end = Date().addingTimeInterval(4)
     while Date() < end && !test() { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
     check(test(), reason)
+}
+
+// A counter isolates the native action guard from the model's own refusal.
+// A real Return equivalent must activate the same control on both sides.
+private struct KeyboardActionProbe: View {
+    let model: HadesTrainerModel
+    let perform: () -> Void
+    var body: some View {
+        TrainerSecondaryActionButton(title: "Test Return", enabled: model.canOpenSellTraitsAction, action: perform)
+            .environment(\.trainerKeepsActionAppearance, model.defersActionDimming)
+            .keyboardShortcut(.defaultAction)
+    }
 }
 
 @MainActor
@@ -254,15 +269,12 @@ func wait(_ reason: String, _ test: () -> Bool) {
 
             let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
             if caseName.hasPrefix("timing-") {
-                // Same mounted page and worker for both variants. Release the
-                // synthetic reply only after SwiftUI lays out the blocked row;
-                // stop after the ACK restores it. Exclude mounting, file setup,
-                // AX tree traversal and the quiet interval between samples.
+                // Each process tests one setting, keeping its window, model and
+                // worker mounted. Compare matched triples, not separate launches.
+                let key = String(caseName.dropFirst("timing-".count))
+                guard let feature = HadesFeature(rawValue: key) else { fatalError("unknown timing setting") }
                 let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
                 let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
-                var values: [String: Any] = ["invincibility": false, "damageMultiplier": 1.0, "gameSpeed": 1.0]
-                healthPayload(81, features: values)
-                settle()
                 func render(_ label: String, until ready: () -> Bool) {
                     let deadline = ProcessInfo.processInfo.systemUptime + 4
                     repeat {
@@ -273,39 +285,66 @@ func wait(_ reason: String, _ test: () -> Bool) {
                     } while ProcessInfo.processInfo.systemUptime < deadline
                     fatalError("timing probe failed to render \(label)")
                 }
-                let features: [HadesFeature] = [.invincibility, .damageMultiplier, .gameSpeed]
-                var times: [String: [Double]] = [:]
-                for round in 0...3 { // round zero warms every edit path
-                    let on = round.isMultiple(of: 2)
-                    for feature in features {
-                        let key = feature.rawValue
-                        if feature == .invincibility { values[key] = on }
-                        else { values[key] = on ? 1.5 : 1.0 }
+                func value(_ on: Bool) -> Any {
+                    if feature == .invincibility { return on }
+                    return on ? 1.5 : 1.0
+                }
+                func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+                func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
+
+                // Each mode runs first, middle and last once per direction.
+                // Unscored warmup, then all six permutations. No latency gate.
+                let orders = [
+                    ["plain", "rich", "stable"], ["stable", "rich", "plain"],
+                    ["rich", "stable", "plain"], ["plain", "stable", "rich"],
+                    ["stable", "plain", "rich"], ["rich", "plain", "stable"],
+                ]
+                for round in 0...orders.count {
+                    let on = !round.isMultiple(of: 2)
+                    let order = round == 0 ? orders[0] : orders[round - 1]
+                    for mode in order {
+                        // Clear any previous ACK, reset to identical conditions,
+                        // and settle the test-only variant switch before timing.
+                        HadesSidebarProbe.style.mode = mode
+                        var values: [String: Any] = ["invincibility": false, "damageMultiplier": 1.0, "gameSpeed": 1.0]
+                        values[key] = value(!on)
+                        healthPayload(81, features: values, active: ["invincibility": feature == .invincibility && !on])
+                        condition("native timing style applied") {
+                            HadesSidebarProbe.renderedStyle == mode && HadesSectionProbe.sellStates.last == true
+                        }
+                        settle()
+                        values[key] = value(on)
                         let response: [String: Any] = [
                             "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
                             "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": 81,
                             "resources": ["Gems": 12], "canOpenSellTraits": true, "features": values,
-                            "activeFeatures": ["invincibility": on],
+                            "activeFeatures": ["invincibility": feature == .invincibility && on],
                         ]
                         try! JSONSerialization.data(withJSONObject: response).write(to: snapshot)
                         try! Data().write(to: hold)
                         HadesSectionProbe.sellStates = []
-                        var accepted: Bool?
-                        let start = ProcessInfo.processInfo.systemUptime
-                        observed.setFeature(feature, value: values[key]!) { accepted = $0 }
-                        render(key + " pending") { HadesSectionProbe.sellStates.last == false && observed.busy }
+                        var acknowledged: Double?
+                        let startCPU = cpu(), start = now()
+                        observed.setFeature(feature, value: values[key]!) { ok in
+                            check(ok, "synthetic edit rejected")
+                            acknowledged = now()
+                        }
+                        render(key + " pending") {
+                            HadesSectionProbe.sellStates.last == false && observed.busy
+                                && !FileManager.default.fileExists(atPath: hold.path)
+                        }
+                        let blocked = now()
                         try! Data().write(to: release)
                         render(key + " ACK") {
-                            accepted == true && !observed.busy && HadesSectionProbe.sellStates.last == true
+                            acknowledged != nil && !observed.busy && HadesSectionProbe.sellStates.last == true
                         }
-                        let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
-                        if round > 0 { times[key, default: []].append(ms) }
-                        settle()
+                        let finish = now(), thread = cpu() - startCPU, ack = acknowledged!
+                        if round > 0 {
+                            print("hades_edit_pair \(key) \(round) \(mode) pending=\(blocked - start) " +
+                                  "reply=\(ack - blocked) restore=\(finish - ack) " +
+                                  "wall=\(finish - start) cpu=\(thread)")
+                        }
                     }
-                }
-                for feature in features {
-                    let samples = times[feature.rawValue]!
-                    print("hades_edit_latency \(caseName) \(feature.rawValue) median_ms=\(samples.sorted()[1]) samples=\(samples)")
                 }
                 return
             }
@@ -458,6 +497,29 @@ func wait(_ reason: String, _ test: () -> Bool) {
             condition("Sell enabled after eligibility restored") { sellButton()?.enabled == true }
             settle()
             checkPaint("baseline")
+            var keyPresses = 0
+            let keyWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 250, height: 80),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+            keyWindow.isReleasedWhenClosed = false
+            let keyHost = NSHostingView(rootView: KeyboardActionProbe(model: observed) { keyPresses += 1 }
+                .environmentObject(observationLocalization).trainerTheme(.standard))
+            keyWindow.contentView = keyHost
+            keyWindow.makeKeyAndOrderFront(nil)
+            defer { keyWindow.close() }
+            func keyButton() -> NativeAccessibilityControl? {
+                keyHost.layoutSubtreeIfNeeded()
+                return namedNativeControl(keyHost, role: "AXButton", name: "Test Return")
+            }
+            func sendReturn() {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: keyWindow.windowNumber,
+                    context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+                if !keyWindow.performKeyEquivalent(with: event) { keyWindow.sendEvent(event) }
+            }
+            condition("native keyboard control ready") { keyButton()?.enabled == true }
+            sendReturn()
+            condition("Return reached the enabled action") { keyPresses == 1 }
+
             func checkHeld(_ label: String, since start: TimeInterval) {
                 for duration in [0.09, 0.38] {
                     let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
@@ -496,6 +558,9 @@ func wait(_ reason: String, _ test: () -> Bool) {
                   "toggle must preserve appearance, not accessibility or admission")
             check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
                   && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
+            check(keyButton()?.enabled == false, "keyboard control exposed an enabled AX action")
+            sendReturn()
+            _ = keyButton()?.press()
             _ = sidebarButton(disconnect)?.press()
             _ = sidebarButton(refreshKey)?.press()
             _ = sellButton()?.press()
@@ -508,6 +573,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             }
             observed.performShortcut(HadesShortcutAction.openSellTraits.rawValue)
             check(shortcutResponses == [.rejected], "the shortcut bypassed pending input admission")
+            check(keyPresses == 1, "Return or AX bypassed the native action barrier")
             let heldViews = HadesSectionProbe.counts
             try! Data().write(to: release)
             condition("connected toggle acknowledged") { accepted == true && !observed.busy }
@@ -521,6 +587,9 @@ func wait(_ reason: String, _ test: () -> Bool) {
             check(HadesSectionProbe.sellStates.contains(false) && sellButton()?.enabled == true
                   && !observed.defersActionDimming, "Sell must recover after ACK")
             checkPaint("invincibility ACK")
+            check(keyPresses == 1 && keyButton()?.enabled == true, "deferred activation or missing recovery")
+            sendReturn()
+            condition("Return reached the recovered action") { keyPresses == 2 }
             let sent = try! String(contentsOf: observationLog, encoding: .utf8)
             let toggleCommands = sent.split(separator: "\n").dropFirst(sentBefore).map {
                 (try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any])["command"] as! String
@@ -1191,13 +1260,22 @@ def instrument_observation(root):
     for path in (sidebar, buttons):
         content = (patched[path] if path == sidebar else path).read_text(encoding="utf-8")
         if path == buttons:
-            # A separate process uses the same layout with simple disabled
-            # native buttons. The choice is constant for the entire run.
+            # Test-only styles: the same button with native disabling,
+            # the previous full visual-label AX surrogate, or production.
             start = content.index(marker, content.index("struct TrainerActionButton<")) + len(marker)
             end = content.index("\n    }\n}", start)
-            content = (content[:start] + '        if HadesSidebarProbe.plainButtons {\n'
-                       '            Button(role: role, action: action, label: label).disabled(!enabled)\n'
-                       '        } else {\n' + content[start:end] + '\n        }' + content[end:])
+            content = content[:start] + """        let mode = HadesSidebarProbe.buttonStyle()
+        if mode == "plain" {
+            Button(role: role, action: action, label: label).disabled(!enabled)
+        } else if mode == "rich" {
+            Button(role: role, action: perform, label: label)
+                .disabled(!enabled && !keepAppearance)
+                .allowsHitTesting(enabled || !keepAppearance)
+                .accessibilityRepresentation {
+                    Button(role: role, action: perform, label: label).disabled(!enabled)
+                }
+        } else {
+""" + content[start:end] + '\n        }' + content[end:]
         setting = r"@Environment(\.accessibilityReduceMotion) private var reduceMotion"
         assert setting in content
         patched[path].write_text(content.replace(
@@ -1205,8 +1283,17 @@ def instrument_observation(root):
             + '\n    private var reduceMotion: Bool { CommandLine.arguments.last == "reduced" || systemReduceMotion }'
         ), encoding="utf-8")
     sidebar_probe = root / "HadesSidebarProbe.swift"
-    sidebar_probe.write_text("""@MainActor package enum HadesSidebarProbe {
-    static let plainButtons = CommandLine.arguments.last == "timing-plain"
+    sidebar_probe.write_text("""import Observation
+@MainActor @Observable package final class HadesTimingStyle {
+    package var mode = "stable"
+}
+@MainActor package enum HadesSidebarProbe {
+    package static let style = HadesTimingStyle()
+    package static var renderedStyle = ""
+    static func buttonStyle() -> String {
+        renderedStyle = style.mode
+        return renderedStyle
+    }
     package static var sectionPasses = 0
     package static var deferred = false
     package static func recordSections() { sectionPasses += 1 }
@@ -1233,7 +1320,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         source,
     ], output=binary, cwd=ROOT)
     failures = []
-    for case in ("owner", "nonowner", "reduced", "timing-plain", "timing-stable"):
+    for case in ("owner", "nonowner", "reduced", "timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed"):
         folder = root / case
         folder.mkdir()
         worker = folder / "worker.py"
