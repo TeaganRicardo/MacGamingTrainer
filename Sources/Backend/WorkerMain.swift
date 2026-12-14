@@ -19,6 +19,7 @@ enum WorkerMain {
     private static let stopping = Atomic(false)
 
     static func main() {
+        if CommandLine.arguments.count == 3 { exit(SelectedWorkerAdapter.helper(CommandLine.arguments[2])) }
         stopping.store(false, ordering: .relaxed)
         signal(SIGTERM) { _ in
             if !WorkerMain.stopping.exchange(true, ordering: .relaxed) { _ = close(STDIN_FILENO) }

@@ -251,6 +251,8 @@ final class HadesWorker: WorkerAdapter {
         return last.reply(preferences: preferences, recovery: record, error: true)
     }
 
+    static func helper(_ mode: String) -> Int32 { mode == HadesDirect.mode ? HadesDirect.serve() : 64 }
+
     func close() {
         try? disconnect()
         saves.editor.close()

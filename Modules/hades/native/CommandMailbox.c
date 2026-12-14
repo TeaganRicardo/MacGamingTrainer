@@ -125,8 +125,8 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
     return 0;
 }
 
-/* Installation runs only at a verified main-thread debugger boundary with all
- * other threads stopped. Updates only the writable __DATA vtable slot. */
+/* Installation runs only at a verified main-thread debugger boundary. Other
+ * threads may run; only the main thread uses this writable __DATA vtable slot. */
 static int installHook(uintptr_t base, char *output, size_t capacity) {
     if (atomic_load_explicit(&hook_installed, memory_order_acquire)) return 0;
     uintptr_t vslot = base + HADES_APP_UPDATE_VSLOT_RVA;

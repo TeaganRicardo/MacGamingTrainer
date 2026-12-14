@@ -93,6 +93,14 @@ final class HadesColdConnect {
         let acknowledge: () throws -> Void
     }
 
+    /// The only bootstrap answers that prove the game was released without a mailbox.
+    private static let refusalKeys = [
+        "incompatible": "hades.error.unsupportedBuild", "attach_denied": "hades.error.attachDenied",
+        "debugger_start": "hades.error.directUnavailable", "debugger_lost": "hades.error.debuggerLost",
+        "not_connected": "hades.error.notConnected", "runtime_not_ready": "hades.error.runtimeNotReady",
+    ]
+    private static let refusals = Set(refusalKeys.keys)
+
     private let journal: RuntimeRecoveryJournal
     private typealias Session = RuntimeTargetSession<Void, Observation>
     private let session: Session
@@ -153,11 +161,11 @@ final class HadesColdConnect {
         }
         let result = try checkingRecovery {
             try session.bootstrapMailbox(owner, method: "connect", socketPath: socketPath,
-                deadline: deadline, definiteRefusals: ["incompatible"], current: current, dispatch: bootstrap)
+                deadline: deadline, definiteRefusals: Self.refusals, current: current, dispatch: bootstrap)
         }
         switch result {
         case .notSent: throw disconnected
-        case .refused: throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
+        case .refused(let code): throw WorkerFailure(code, Self.refusalKeys[code] ?? "hades.error.unsupportedBuild")
         case .unknown: throw unknown
         case .released: break
         }

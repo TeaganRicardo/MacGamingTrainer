@@ -8,12 +8,12 @@ final class HadesResidentMailbox: HadesDirectMailbox {
 
     private let lifetime: ProcessLifetime
     private let endpoint: MailboxEndpoint
-    private let handoff: Handoff?
+    private let handoff: Handoff
     private let resident: HadesResidentProgram
     private var lease: CommandMailbox?
     var socketPath: String { endpoint.path }
 
-    init(_ target: BackendTarget, game: UUID, module: URL, handoff: Handoff? = nil) throws {
+    init(_ target: BackendTarget, game: UUID, module: URL, handoff: @escaping Handoff) throws {
         let owner = target.lifetime
         lifetime = owner
         self.handoff = handoff
@@ -38,10 +38,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
         do {
-            guard let peer = try endpoint.ping() else {
-                if handoff != nil { return false }
-                throw WorkerFailure("operation_failed", "hades.error.directUnavailable")
-            }
+            guard let peer = try endpoint.ping() else { return false }
             guard !peer.tainted else { throw MailboxFailure.restartRequired }
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady") }
             guard .now < deadline, lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
@@ -51,7 +48,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
     }
 
     func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
-        guard let handoff, request.lifetime.same(lifetime), request.socketPath == socketPath,
+        guard request.lifetime.same(lifetime), request.socketPath == socketPath,
               endpoint.isCurrent(), lease == nil, .now < request.deadline else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }

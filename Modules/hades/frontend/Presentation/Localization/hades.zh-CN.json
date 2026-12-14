@@ -247,7 +247,7 @@
     "hades.error.notRunning": "请先启动 Hades。",
     "hades.error.ambiguousTarget": "发现多个 Hades 进程，请保留一个后重试。",
     "hades.error.directLibraryMissing": "缺少 Hades 通信组件，请重新安装此版本后再试。",
-    "hades.error.directUnavailable": "未找到正在运行的 Hades 通信组件。此 Swift 版本仅支持重新连接已有会话。",
+    "hades.error.directUnavailable": "无法启动用于连接 Hades 的 Rosetta 组件。请重新安装 Rosetta 后再连接。",
     "hades.error.notConnected": "Hades 连接已断开，请重新连接。",
     "hades.error.invalidValue": "修改值无效。",
     "hades.input.invalid": "输入值无效，已恢复当前值。",
