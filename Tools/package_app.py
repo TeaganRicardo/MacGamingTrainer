@@ -264,6 +264,9 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
             raise ValueError(f"Invalid runtime module directory: {module_dir}")
         source = _runtime_source(root, module["backend"]["sourceDirectory"])
         package = module_dir / source.relative_to(_runtime_source(root, module["moduleDirectory"]))
+        # A native worker may need no module data. Preserve the declared
+        # directory and its metadata even when its Python sources are omitted.
+        package.mkdir(parents=True, exist_ok=True)
         for relative in module["backend"]["files"]:
             _copy_runtime_file(_runtime_source(source, relative), package / relative)
         _copy_runtime_file(_runtime_source(root, module["manifestPath"]), module_dir / "module.json")
