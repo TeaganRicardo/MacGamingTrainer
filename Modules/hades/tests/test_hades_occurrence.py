@@ -10,6 +10,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from hades_chamber_journey import CHAMBER_EFFECTS, chamber_journey, chamber_faults
 from hades_exit_choices import exit_fixture, exit_journey
 from hades_room_generation import COUNTERS, generate_journey, generation_faults
 from hades_reward_journey import REWARD_EFFECTS, reward_journey, reward_faults
@@ -74,10 +75,11 @@ class Capture(PersistentGameLua):
 def capture(root, *, journey="occurrence", post_effect=False):
     game = Capture()
     room = "CurrentRun.CurrentRoom = { Name = 'RoomOpening' }"
-    if journey in ("exit", "generation", "reward"):
+    if journey in ("exit", "generation", "reward", "chamber"):
         game.mailbox_mode = "mailbox"
         counters = "\nfunction exitCounts() return table.concat({assigned, previews, roomGenerationCalls}, ':') end"
-        game.native(exit_fixture() + {"generation": COUNTERS, "exit": counters, "reward": REWARD_EFFECTS}[journey])
+        effects = {"generation": COUNTERS, "exit": counters, "reward": REWARD_EFFECTS, "chamber": CHAMBER_EFFECTS}
+        game.native(exit_fixture() + effects[journey])
     else:
         game.native("RoomSetData = {}; " + room)
     runtime = WorkerRuntime(HadesLLDBWorker(game))
@@ -114,10 +116,11 @@ def capture(root, *, journey="occurrence", post_effect=False):
                     assert game.effects == (["0:0:0", "1:1:0"] if post_effect else ["2:4:0", "2:4:0"])
                 reason = error
                 if post_effect:
-                    reason = "hades.error.staleDoor" if journey == "exit" else "hades.error.worldUnavailable"
+                    reason = {"exit": "hades.error.staleDoor", "chamber": "hades.error.chamberObjectExists"}.get(
+                        journey, "hades.error.worldUnavailable")
                     assert reason in game.failure
                 row["fault"] = {"hades.error.staleDoor": "reroll", "hades.error.staleRoom": "refused",
-                                "hades.error.worldUnavailable": "unavailable"}[reason]
+                                "hades.error.worldUnavailable": "unavailable"}.get(reason, reason.removeprefix("hades.error."))
             else:
                 row["raw"] = game.raw
             values = calls.call_args.args[1] if command not in ("connect", "status") else {}
@@ -130,8 +133,8 @@ def capture(root, *, journey="occurrence", post_effect=False):
         return reply.get("result")
 
     try:
-        if journey in ("generation", "reward"):
-            run = reward_journey if journey == "reward" else generate_journey
+        if journey in ("generation", "reward", "chamber"):
+            run = {"generation": generate_journey, "reward": reward_journey, "chamber": chamber_journey}[journey]
             run(game, step, post_effect=post_effect)
             return steps, expected, sends
         if journey == "exit":
@@ -201,8 +204,12 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     rewards, reward_results, reward_sends = capture(root / "reward-oracle", journey="reward")
     cases["rewards"] = rewards
     baselines["rewards"] = (reward_sends, reward_results)
+    chambers, chamber_results, chamber_sends = capture(root / "chamber-oracle", journey="chamber")
+    cases["chambers"] = chambers
+    baselines["chambers"] = (chamber_sends, chamber_results)
     faults = {}
-    for name, paths in (("generate", generation_faults(generated)), ("rewards", reward_faults(rewards))):
+    for name, paths in (("generate", generation_faults(generated)), ("rewards", reward_faults(rewards)),
+                        ("chambers", chamber_faults(chambers))):
         for key, path in paths:
             faults[key] = baselines[name]
             cases[key] = path
@@ -210,9 +217,9 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     assert len(attempts) == 2
     cases["effectBeforeError"] = failed
     failed_generations = {}
-    for fault in ("gate", "fish", "owner", "reward"):
+    for fault in ("gate", "fish", "owner", "reward", "chamber"):
         key = "failed-" + fault
-        journey = "reward" if fault == "reward" else "generation"
+        journey = fault if fault in ("reward", "chamber") else "generation"
         failed_steps, _, failed_sends = capture(root / (key + "-oracle"), journey=journey, post_effect=fault)
         assert len(failed_sends) == 2
         cases[key] = failed_steps
@@ -356,4 +363,5 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
             assert marker["receipt"]["requestId"] == path[-1]["request"]["id"]
         assert marker["outcome"] == ("confirmed" if lost_ack else "unknown")
         assert selected[-1]["reply"]["error"]["code"] == ("restart_required" if lost_ack else "outcome_unknown")
-    print("hades_occurrence_ok", len(steps), "exit_steps", len(doors), "generated", len(generated), "rewards", len(rewards), "cases", len(cases))
+    print("hades_occurrence_ok", len(steps), "exit_steps", len(doors), "generated", len(generated), "rewards", len(rewards),
+          "chambers", len(chambers), "cases", len(cases))

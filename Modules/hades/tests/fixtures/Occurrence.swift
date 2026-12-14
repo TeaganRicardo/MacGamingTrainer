@@ -26,14 +26,20 @@ final class OccurrenceAdapter: WorkerAdapter {
             trace.append(["method": command, "values": arguments])
             let mode = step["fault"] as? String
             if mode == "lost" { throw POSIXError(.ETIMEDOUT) }
+            let chamber = command == "generate_chamber_object"
             let measured = ["apply_world_exit", "cancel_world_exit", "generate_fishing", "generate_chaos_gate", "spawn_reward"]
-            if measured.contains(command), mode == "refused" || mode == "reroll" || mode == "unavailable" {
-                // Generation needs the room fields too: fishing takes
-                // ownership before the first callback can update its count.
-                let fields = command.hasPrefix("generate_") ? 13 : 3
+            let denial = mode.flatMap(HadesColdConnect.Refusal.Reason.init(rawValue:))
+            if chamber || measured.contains(command), mode == "refused" || mode == "reroll" || mode == "unavailable" || denial != nil {
+                // Room actions must have complete, unchanged evidence from
+                // the failing invocation, not merely a recognized error.
+                let fields = chamber ? 4 : (command.hasPrefix("generate_") ? 13 : 3)
                 guard let effects = step["effects"] as? [String], effects.count == 2,
                       effects[0].split(separator: ":").count == fields, effects[0] == effects[1]
                 else { throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown") }
+                if chamber, let denial, [.chamberObjectData, .chamberObjectExists, .chamberObjectPlacement].contains(denial) {
+                    let id = step["wrongNonce"] as? Bool == true ? "prior" : nonce
+                    throw HadesColdConnect.Refusal(id: id, reason: denial)
+                }
             }
             if mode == "unavailable" {
                 throw HadesColdConnect.Refusal(id: nonce, reason: .worldUnavailable)
@@ -105,7 +111,7 @@ enum Occurrence {
                 if (decoded["error"] as? [String: Any])?["code"] as? String == "outcome_unknown" {
                     precondition(adapter.acknowledgements == acks)
                 }
-                if sends < adapter.trace.count, ["refused", "reroll", "unavailable"].contains(step["fault"] as? String ?? ""),
+                if sends < adapter.trace.count, step["fault"] != nil,
                    (decoded["error"] as? [String: Any])?["code"] as? String == "runtime_not_ready" {
                     let pending = try adapter.journal.read()
                     precondition(pending == nil && adapter.connection.observed == nil)

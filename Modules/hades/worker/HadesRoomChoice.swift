@@ -56,6 +56,30 @@ extension HadesColdConnect {
         guard let world = ownedWorld(prior) else { throw stale }
         let matches: ([String: Any]) -> Bool
         switch action {
+        case .generateChamberObject:
+            let kinds: Set<String> = ["trove", "well", "purge"]
+            guard let kind = params["object"] as? String, kinds.contains(kind) else {
+                throw WorkerFailure("invalid_value", "hades.error.invalidValue")
+            }
+            let existing = "hades.error.chamberObjectExists"
+            let reasons = [existing, "hades.error.chamberObjectPlacement", "hades.error.chamberObjectData"]
+            func unavailable(_ state: [String: Any]) -> [String: String]? {
+                // Every facility appears exactly once, as a choice or a refusal.
+                guard let offered = state["objects"] as? [String],
+                      let blocked = state["objectReasons"] as? [String: String],
+                      offered.count + blocked.count == kinds.count,
+                      Set(offered).union(blocked.keys) == kinds,
+                      blocked.values.allSatisfy(reasons.contains) else { return nil }
+                return blocked
+            }
+            guard let blocked = unavailable(world) else {
+                throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
+            }
+            if let reason = blocked[kind] { throw WorkerFailure("runtime_not_ready", reason) }
+            values["object"] = kind
+            // The last pedestal can remove several choices. Only 'exists'
+            // on the requested one confirms its placement.
+            matches = { unavailable($0)?[kind] == existing }
         case .generateFishing, .generateChaosGate:
             let (flag, reason) = action == .generateFishing ? ("canFish", "fishingReason") : ("canChaos", "chaosReason")
             func available(_ state: [String: Any]) -> Bool? {
