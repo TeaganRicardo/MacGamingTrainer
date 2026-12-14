@@ -247,7 +247,7 @@
     "hades.error.notRunning": "Launch Hades first.",
     "hades.error.ambiguousTarget": "Multiple Hades processes found. Keep one running and retry.",
     "hades.error.directLibraryMissing": "The Hades mailbox library is missing. Reinstall this build and try again.",
-    "hades.error.directUnavailable": "No running Hades mailbox was found. This Swift build can only reconnect to an existing session.",
+    "hades.error.directUnavailable": "Unable to start the Rosetta component that connects to Hades. Reinstall Rosetta, then connect again.",
     "hades.error.notConnected": "Hades is disconnected. Connect again.",
     "hades.error.invalidValue": "Invalid feature value.",
     "hades.input.invalid": "Invalid value. The current value has been restored.",
