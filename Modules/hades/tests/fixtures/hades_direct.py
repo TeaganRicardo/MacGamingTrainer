@@ -108,6 +108,7 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
         status = row["result"]
         assert status["heroReady"] and status["scene"] == "house" and status["health"] == 50, status
         check_speed(status, sampled=True)
+        assert status["features"]["gameSpeed"]["errorPresentation"] is None
         if command == "diagnostics":
             speed = next(row for row in status["diagnostics"]["checks"] if row["id"] == "speed")
             assert speed["ok"] and speed["detailArguments"] == ["2.5", "1.75"], speed
@@ -162,7 +163,8 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
                 (root / "stale").unlink()
                 assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 7}"
                 for i, (mode, code) in enumerate((("clock-wait", "runtime_not_ready"),
-                                                  ("clock-invalid", "debugger_protocol"))):
+                                                  ("clock-invalid", "debugger_protocol"),
+                                                  ("clock-code", "debugger_protocol"))):
                     (root / mode).touch()
                     failure, _ = request("status", mode)
                     assert failure["error"]["code"] == code and not marker.exists(), failure
@@ -171,12 +173,27 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
                     (root / mode).unlink()
                     assert observe("connect", "recover-" + mode)[0] == hero
                     assert line() == f"delivered {reads + 9 + 2 * i}"
-                assert observe("diagnostics", "clock")[0] == hero and line() == f"delivered {reads + 12}"
+                assert observe("diagnostics", "clock")[0] == hero and line() == f"delivered {reads + 14}"
+                (root / "clock-verify").touch()
+                warning, _ = request("diagnostics", "clock-warning")
+                assert line() == f"delivered {reads + 15}" and warning["ok"] and not marker.exists(), warning
+                state = warning["result"]
+                assert state["connected"] and state["heroReady"] and state["target"]["heroId"] == hero, state
+                check_speed(state, sampled=False)
+                speed = state["features"]["gameSpeed"]
+                assert speed["errorPresentation"] == "host.timeWarp.error.verifyFailed", speed
+                assert speed["errorArguments"] == ["2.5", "-"], speed
+                check = next(row for row in state["diagnostics"]["checks"] if row["id"] == "speed")
+                assert not check["ok"] and check["detail"] == speed["errorPresentation"], check
+                assert check["detailArguments"] == speed["errorArguments"], check
+                (root / "clock-verify").unlink()
+                # A plain Status on this lease must recover, without another Connect.
+                assert observe("status", "clock-recovered")[0] == hero and line() == f"delivered {reads + 16}"
                 (root / "lose").touch()
                 lost, _ = request("status", "lost")
                 assert lost["error"]["code"] == "outcome_unknown", lost
                 check_speed(lost["state"], sampled=False)
-                assert line() == f"delivered {reads + 13}"
+                assert line() == f"delivered {reads + 17}"
                 pending = marker.read_bytes()
                 assert json.loads(pending).get("outcome", "unknown") == "unknown"
             with start(ordinary) as worker:
@@ -184,8 +201,8 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
                 assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending
             (root / "done").touch()
             # Only the stale and lost observations lacked an eligible ACK.
-            assert line() == f"clock {reads + 11}"
-            assert line() == f"done {reads + 13}" and peer.wait(5) == 0
+            assert line() == f"clock {reads + 15}"
+            assert line() == f"done {reads + 17}" and peer.wait(5) == 0
         finally:
             if peer.poll() is None:
                 peer.kill()

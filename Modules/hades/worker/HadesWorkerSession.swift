@@ -15,6 +15,10 @@ protocol HadesDirectMailbox: AnyObject {
 }
 
 final class HadesWorkerSession {
+    enum ClockSample {
+        case unobserved, observed(Double), verificationFailed
+    }
+
     private let owner: BackendTarget
     private let mailbox: any HadesDirectMailbox
     private let journal: RuntimeRecoveryJournal
@@ -41,7 +45,7 @@ final class HadesWorkerSession {
         return lifetime
     }
 
-    func start(preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant) throws -> Double? {
+    func start(preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant) throws -> ClockSample {
         let box = mailbox
         try connection.connect(owner, socketPath: box.socketPath, deadline: deadline,
             current: current, bootstrap: box.bootstrap, verifiedPing: { path, lifetime in
@@ -52,7 +56,7 @@ final class HadesWorkerSession {
         return try readClock(deadline: deadline)
     }
 
-    func refresh(deadline: ContinuousClock.Instant) throws -> Double? {
+    func refresh(deadline: ContinuousClock.Instant) throws -> ClockSample {
         try connection.status(deadline: deadline, current: current) { id in
             try mailbox.status(id, deadline: deadline)
         }
@@ -61,16 +65,23 @@ final class HadesWorkerSession {
 
     // Both paths above have accepted and acknowledged a fresh observation.
     // No clock sampling on passive reads, error projection or failed ACK.
-    private func readClock(deadline: ContinuousClock.Instant) throws -> Double? {
-        guard connection.ready else { return nil }
+    private func readClock(deadline: ContinuousClock.Instant) throws -> ClockSample {
+        guard connection.ready else { return .unobserved }
         guard connection.isCurrent(deadline: deadline, current: current) else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
         try connection.requireClear()
-        return try mailbox.currentSpeed(journal: journal, deadline: deadline)
+        do {
+            let value = try mailbox.currentSpeed(journal: journal, deadline: deadline)
+            return value.map(ClockSample.observed) ?? .unobserved
+        } catch let failure as WorkerFailure where failure.code == "time_warp_verify_failed" {
+            // The status and lease remain valid. Do not promote the rejected
+            // scalar or the desired setting to an effective speed.
+            return .verificationFailed
+        }
     }
 
-    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double, actualSpeed: Double? = nil,
+    func reply(_ process: HadesPresence.Observation, desiredSpeed: Double, clock: ClockSample = .unobserved,
                deadline: ContinuousClock.Instant) throws -> WorkerReply {
         guard matches(process), connection.isCurrent(deadline: deadline, current: current),
               let observed = connection.observed, !observed.ready || connection.ready else {
@@ -83,9 +94,14 @@ final class HadesWorkerSession {
         var state = reply.payload
         var features = state["features"] as? HadesPreferences.Fields ?? [:]
         var speed = HadesPreferences.unobservedSpeed(desiredSpeed)
-        if let actualSpeed {
-            speed["actual"] = actualSpeed
-            speed["active"] = abs(actualSpeed - 1) > 1e-6
+        switch clock {
+        case .unobserved: break
+        case .observed(let value):
+            speed["actual"] = value
+            speed["active"] = abs(value - 1) > 1e-6
+        case .verificationFailed:
+            speed["errorPresentation"] = "host.timeWarp.error.verifyFailed"
+            speed["errorArguments"] = [String(format: "%g", desiredSpeed), "-"]
         }
         features["gameSpeed"] = speed
         state["features"] = features

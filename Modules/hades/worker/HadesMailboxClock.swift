@@ -115,13 +115,21 @@ final class HadesMailboxClock {
         func refuse(_ code: String, _ key: String) -> MailboxControlVerdict {
             .failed(.refusal(WorkerFailure(code, key, diagnostic: reply.diagnostic)))
         }
-        if reply.status != MGT_RDV_OK || reply.tainted {
+        // A current-speed read has no mutation sequence: success requires
+        // the OK payload as well as the OK envelope. Never mask quarantine.
+        if reply.status != MGT_RDV_OK || reply.tainted || (operation == .current && reply.value != 0) {
             switch ClockStatus(rawValue: reply.value) {
             case .unknown: return .failed(.unknown(reply.diagnostic))
             case .tainted: return .failed(.refusal(MailboxFailure.restartRequired))
+            case _ where operation == .current && reply.status == MGT_RDV_OK:
+                return refuse("debugger_protocol", "hades.error.debuggerProtocol")
             case .invalidValue: return refuse("invalid_value", "hades.error.invalidValue")
             case .notReady: return refuse("runtime_not_ready", "hades.error.runtimeNotReady")
-            case .verifyFailed: return refuse("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
+            case .verifyFailed:
+                guard operation != .current || (reply.status == MGT_RDV_FAILURE && reply.ready) else {
+                    return refuse("debugger_protocol", "hades.error.debuggerProtocol")
+                }
+                return refuse("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
             case .incompatible, nil: return .failed(.refusal(MailboxFailure.rejected(reply.status, reply.diagnostic)))
             }
         }
@@ -175,9 +183,10 @@ final class HadesMailboxClock {
                 try finish(pending)
                 if case MailboxFailure.rejected(let code, _) = error, code == MGT_RDV_UNAUTHORIZED,
                    method == "disconnect", !changed { throw error }
-            case "debugger_protocol" where operation == .current:
-                // A malformed scalar proves nothing about speed, but this
-                // read cannot have changed it. Do not strand a write marker.
+            case "debugger_protocol" where operation == .current,
+                 "time_warp_verify_failed" where operation == .current:
+                // A definite read refusal proves no speed. Only retire this
+                // exact reservation; a replaced journal must remain blocked.
                 try finish(pending)
             default: box.poison()
             }

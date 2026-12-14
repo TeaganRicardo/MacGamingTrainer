@@ -43,11 +43,16 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
 static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_t *payload,
                                        uint32_t length, uint32_t *value, double *number,
                                        char *diag, size_t capacity) {
-    (void)payload; (void)value; (void)diag; (void)capacity;
+    (void)payload; (void)diag; (void)capacity;
     if (op != 1 || length || flags || !delivered || active_lease.hi != observed_hi ||
         active_lease.lo != observed_lo || mgt_mailbox_state(active_lease.slot) != MGT_MAILBOX_IDLE) abort();
     ++clock_reads;
     *number = access("clock-invalid", F_OK) == 0 ? 11.0 : 1.75;
+    if (access("clock-verify", F_OK) == 0) {
+        *value = 3; /* Verification failed despite a plausible number. */
+        return MGT_RDV_FAILURE;
+    }
+    if (access("clock-code", F_OK) == 0) *value = 3; /* Contradictory OK. */
     return MGT_RDV_OK;
 }
 
