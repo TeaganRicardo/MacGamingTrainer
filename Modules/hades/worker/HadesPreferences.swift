@@ -48,8 +48,13 @@ enum HadesPreferences {
     }
 
     static func load(from store: VersionedDocumentStore) throws -> Fields {
+        try existing(from: store) ?? defaults
+    }
+
+    // A missing document is not proof that defaults were successfully saved.
+    static func existing(from store: VersionedDocumentStore) throws -> Fields? {
         do {
-            guard let loaded = try store.load() else { return defaults }
+            guard let loaded = try store.load() else { return nil }
             guard let raw = loaded.document["features"] as? Fields else { throw BackendStorageError.malformed }
             return try normalize(raw, loaded.version)
         } catch { throw failure(error, writing: false) }

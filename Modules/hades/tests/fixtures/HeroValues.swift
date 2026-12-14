@@ -47,7 +47,7 @@ final class ValuePeer: WorkerAdapter {
                 if method == command && command != "connect" && command != "status" {
                     precondition(id != requestID && marker.receipt?["requestId"] as? String == requestID)
                 }
-                if (method == "set_value" || method == "set_resource") && (fault == "storage" || fault == "rollbackLost") {
+                if ["set_value", "set_resource", "lock_resource"].contains(method) && (fault == "storage" || fault == "rollbackLost") {
                     try Data(#"{"schemaVersion":99}"#.utf8).write(to: settings.path)
                 }
                 if fault == "ack" { throw POSIXError(.ETIMEDOUT) }
@@ -68,6 +68,16 @@ final class ValuePeer: WorkerAdapter {
         if command == "status" {
             try connection.status(deadline: deadline, current: { selected }, read: { try receipt($0, command, [:]) })
             return connection.observed!.sceneReply()
+        }
+        if command == "lock_resource" {
+            var failureCode: String?
+            defer {
+                let expected = step["fault"] as? String == "storage" ? "preferences_unsupported_schema" : nil
+                precondition(failureCode == expected)
+            }
+            return try connection.changePermanentLock(resource: params["resource"] as! String, locked: params["locked"] as! Bool,
+                requestID: requestID, preferences: settings, deadline: deadline, current: { selected },
+                onPersistenceFailure: { failureCode = $0.code }, dispatch: receipt).sceneReply()
         }
         if command == "set_resource" {
             return try connection.editPermanentResource(params: params, requestID: requestID, preferences: settings,
@@ -91,6 +101,9 @@ enum HeroValues {
             let router = try WorkerRouter(adapter: source)
             for step in data["steps"] as! [ValuePeer.Row] {
                 source.step = step
+                if let pending = step["pendingProfile"] as? ValuePeer.Row {
+                    try HadesPreferences.save(pending, to: source.settings)
+                }
                 let request = step["request"] as! ValuePeer.Row
                 let start = source.trace.count
                 let before = source.acknowledgements

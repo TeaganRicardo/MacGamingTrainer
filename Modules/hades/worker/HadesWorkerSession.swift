@@ -25,6 +25,26 @@ final class HadesWorkerSession {
 
     private var resetSpeedOnClose = false
     private var pendingPreferences: HadesPreferences.Fields?
+
+    // A valid acknowledged observation is still useful for diagnostics, but
+    // cannot authorize another edit until an explicit Connect rereads both sides.
+    private(set) var lockPersistenceFailure: WorkerFailure?
+
+    func finishLockRecoveryAfterConnect(preferences: HadesPreferences.Fields, store: VersionedDocumentStore,
+                                        deadline: ContinuousClock.Instant) throws {
+        guard let failure = lockPersistenceFailure else { return }
+        // The acknowledged status must agree with the stored lock map, not
+        // just have a valid shape. Also reject a document changed during Connect.
+        guard let row = observation, row.hasLoadedResources, row.hasValidLocks,
+              let live = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
+              let saved = try HadesPreferences.existing(from: store),
+              (saved as NSDictionary).isEqual(to: preferences),
+              live == (try HadesPreferences.resourceLocks(saved["resourceLocks"])),
+              connection.isCurrent(deadline: deadline, current: current) else { throw failure }
+        try connection.requireClear()
+        lockPersistenceFailure = nil
+    }
+
     private let owner: BackendTarget
     private let mailbox: any HadesDirectMailbox
     private let journal: RuntimeRecoveryJournal
@@ -211,6 +231,14 @@ extension HadesWorkerSession {
                 sample = try setSpeed(speed.doubleValue, deadline: deadline)
             }
             if let saveFailure { throw saveFailure }
+            if action == .disableAll, let failure = lockPersistenceFailure {
+                // Use the existing reset only. Its success does not replace
+                // the requirement for an explicit fresh Connect.
+                guard let row = observation, row.hasValidLocks,
+                      let locks = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]), locks.isEmpty,
+                      let saved = try HadesPreferences.existing(from: store),
+                      (saved as NSDictionary).isEqual(to: desired) else { throw failure }
+            }
             if action != .disableAll && action != .loadProfile {
                 try HadesPreferences.save(desired, to: store)
             }
@@ -257,9 +285,20 @@ extension HadesWorkerSession {
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         guard let flag = params["locked"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw invalid }
         let locked = flag.boolValue
+        if action == .lockResource, let name = params["resource"] as? String, name != "Money" {
+            _ = try connection.changePermanentLock(resource: name, locked: locked, requestID: requestID,
+                preferences: store, deadline: deadline, current: current, onPersistenceFailure: { failure in
+                    // The acknowledged edit is not an outstanding game request.
+                    // Retire stale profile restoration without replay or rollback.
+                    self.pendingPreferences = nil
+                    self.lockPersistenceFailure = failure
+                }) {
+                try self.mailbox.send($0, method: $1, values: $2, deadline: deadline)
+            }
+            return
+        }
         var preferences = try HadesPreferences.load(from: store)
         let key: String
-        var resource: String?
         switch action {
         case .lockVital:
             guard params["vital"] as? String == "health" else { throw invalid }
@@ -268,39 +307,19 @@ extension HadesWorkerSession {
             guard !locked || preferences["infiniteRerolls"] as? Bool == false else { throw invalid }
             key = "rerollsLock"
         case .lockResource:
-            guard let name = params["resource"] as? String else { throw invalid }
-            if name == "Money" {
-                guard !locked || preferences["infiniteMoney"] as? Bool == false else { throw invalid }
-                key = "moneyLock"
-            } else {
-                guard HadesPreferences.resources.contains(name) else { throw invalid }
-                guard previous.hasLoadedResources else {
-                    throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
-                }
-                key = "resourceLocks"
-                resource = name
-            }
+            guard params["resource"] as? String == "Money",
+                  !locked || preferences["infiniteMoney"] as? Bool == false else { throw invalid }
+            key = "moneyLock"
         default: throw invalid
         }
-        var values = params
-        if resource == nil {
-            guard let target = params["target"] as? [String: Any], let hero = target["heroId"] as? String,
-                  !hero.isEmpty, hero.utf8.elementsEqual(previous.heroID.utf8) else {
-                throw WorkerFailure("stale_target", "hades.error.staleTarget")
-            }
-        } else {
-            values.removeValue(forKey: "target")
+        guard let target = params["target"] as? [String: Any], let hero = target["heroId"] as? String,
+              !hero.isEmpty, hero.utf8.elementsEqual(previous.heroID.utf8) else {
+            throw WorkerFailure("stale_target", "hades.error.staleTarget")
         }
-        let result = try connection.perform(action.rawValue, scope: resource == nil ? .hero : .loadedSave,
-            requestID: requestID, deadline: deadline, current: current,
-            validate: { row in
-                guard row.hasValidLocks else { return false }
-                if let resource, let locks = row.fields[key] as? [String: Any] {
-                    return row.hasLoadedResources && (locks[resource] != nil) == locked
-                }
-                return row.fields[key + "ed"] as? Bool == locked
-            }, dispatch: { try self.mailbox.send($0, method: action.rawValue, values: values, deadline: deadline) })
-        preferences[key] = resource != nil || locked ? result.fields[key] : NSNull()
+        let result = try connection.perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
+            validate: { $0.hasValidLocks && $0.fields[key + "ed"] as? Bool == locked },
+            dispatch: { try self.mailbox.send($0, method: action.rawValue, values: params, deadline: deadline) })
+        preferences[key] = locked ? result.fields[key] : NSNull()
         try HadesPreferences.save(preferences, to: store)
     }
 }

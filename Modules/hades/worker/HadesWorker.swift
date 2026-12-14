@@ -95,6 +95,8 @@ final class HadesWorker: WorkerAdapter {
         guard lease.matches(last), describeRecovery() == nil else {
             throw WorkerFailure("restart_required", "hades.error.restartRequired")
         }
+        // This must precede profile persistence as well as live dispatch.
+        if action != .disableAll, let failure = lease.lockPersistenceFailure { throw failure }
         var shortcuts: Any?
         var desired: HadesPreferences.Fields?
         if action == .loadProfile {
@@ -178,11 +180,18 @@ final class HadesWorker: WorkerAdapter {
                 let journal = describeRecovery(observing: passive ? current.lifetime : nil)
                 reply = current.reply(preferences: preferences, recovery: journal)
             }
+        } catch let failure as WorkerFailure where action == .connect && session?.lockPersistenceFailure != nil &&
+            (failure.code == "preferences_failed" || failure.code == "preferences_unsupported_schema") {
+            // A failed settings reread must not close the diagnostic session.
+            throw failure
         } catch {
             // Keep any receipt. Losing a peer or its acknowledgement must not
             // re-enter discovery, bootstrap another lease or retry a command.
             if !passive { try? disconnect() }
             throw error
+        }
+        if action == .connect {
+            try session?.finishLockRecoveryAfterConnect(preferences: preferences, store: preferenceStore, deadline: statusDeadline)
         }
         guard diagnostics else { return reply }
         return current.diagnostics(reply, desiredSpeed: desiredSpeed,
@@ -196,7 +205,12 @@ final class HadesWorker: WorkerAdapter {
         guard let owner = current.lifetime else {
             throw WorkerFailure("game_not_running", "hades.error.notRunning")
         }
-        loadedPreferences = try HadesPreferences.load(from: preferenceStore)
+        if let session, session.matches(current), let failure = session.lockPersistenceFailure {
+            guard let saved = try HadesPreferences.existing(from: preferenceStore) else { throw failure }
+            loadedPreferences = saved
+        } else {
+            loadedPreferences = try HadesPreferences.load(from: preferenceStore)
+        }
         let snapshot: Data?
         let pending: RecoveryDocument?
         do {

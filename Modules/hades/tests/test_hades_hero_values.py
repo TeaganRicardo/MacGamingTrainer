@@ -205,6 +205,33 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         elif fault == "hero":
             action["request"] = cases["locked"]["steps"][1]["request"]
         cases["save-" + fault] = data
+    # Waiting for a Hero: a committed profile wants Gems, but only LockKeys
+    # is currently observed. Editing MetaPoints must not adopt or lose either sibling.
+    pending = dict(cases["permanent"]["desired"], resourceLocks={"Gems": 3})
+    for fault in ("ok", "sibling", "balance", "replacement", "lost", "ack", "storage"):
+        data = copy.deepcopy(cases["permanent"])
+        data["steps"] = data["steps"][:2]
+        loading = data["steps"][-1]["rows"][0]
+        loading["result"]["resourceLocks"] = {"LockKeys": 2}
+        loading["result"]["resources"].update(LockKeys=2, MetaPoints=5)
+        for locked in (True, False):
+            receipt = copy.deepcopy(loading)
+            receipt["__mgtReceipt"]["method"] = "lock_resource"
+            if locked:
+                receipt["result"]["resourceLocks"]["MetaPoints"] = 5
+            if fault == "sibling":
+                del receipt["result"]["resourceLocks"]["LockKeys"]
+            elif fault == "balance":
+                receipt["result"]["resources"]["MetaPoints"] = 4
+            request = dict(id="add" if locked else "remove", command="lock_resource",
+                           params=dict(resource="MetaPoints", locked=locked))
+            step = dict(request=request, rows=[receipt], fault=fault)
+            if locked:
+                step["pendingProfile"] = pending
+            data["steps"].append(step)
+            if fault != "ok":
+                break
+        cases["pending-" + fault] = data
     (root / "cases.json").write_text(json.dumps(cases))
     runtime, backend = ROOT / "Sources/Core/Runtime", ROOT / "Sources/Backend"
     binary = root / "HeroValues"
@@ -247,6 +274,28 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
                 assert actual == wanted, (name, reply["id"], actual.keys() ^ wanted.keys())
                 assert reply["targetScope"] == reference["targetScope"]
     for name in sorted(set(cases) - set(expected)):
+        if name.startswith("pending-"):
+            for row in outputs[name][2:]:
+                assert not row["ready"] and len(row["trace"]) == 1
+                reply = row["reply"]
+                if name == "pending-ok":
+                    live, durable = {"LockKeys": 2}, {"Gems": 3}
+                    if reply["id"] == "add":
+                        live["MetaPoints"] = durable["MetaPoints"] = 5
+                    assert reply["ok"] and row["acks"] == 1 and row["recovery"] is None
+                    assert reply["result"]["resourceLocks"] == live
+                    assert row["stored"]["features"] == dict(pending, resourceLocks=durable)
+                elif name == "pending-storage":
+                    assert not reply["ok"] and reply["error"]["code"] == "preferences_unsupported_schema"
+                    assert row["acks"] == 1 and row["recovery"] is None and row["stored"] == {"schemaVersion": 99}
+                    assert reply["state"]["resourceLocks"] == {"LockKeys": 2, "MetaPoints": 5}
+                else:
+                    confirmed = name == "pending-ack"
+                    assert not reply["ok"] and row["acks"] == int(confirmed)
+                    assert row["stored"]["features"] == pending
+                    assert reply["error"]["code"] == ("restart_required" if confirmed else "outcome_unknown")
+                    assert row["recovery"]["outcome"] == ("confirmed" if confirmed else "unknown")
+            continue
         if name.startswith("save-"):
             _, _, row = outputs[name]
             fault = name[5:]

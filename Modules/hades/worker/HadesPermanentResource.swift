@@ -1,6 +1,55 @@
 import Foundation
 
 extension HadesColdConnect {
+    /// During loading the pending profile and current resource locks may differ.
+    /// Validate the resident delta against its own snapshot, but apply just the
+    /// selected key to durable intent after acknowledgement.
+    func changePermanentLock(
+        resource: String, locked: Bool, requestID: String, preferences: VersionedDocumentStore,
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        onPersistenceFailure: (WorkerFailure) -> Void,
+        dispatch: (String, String, HadesPreferences.Fields) throws -> Receipt
+    ) throws -> Observation {
+        guard HadesPreferences.resources.contains(resource) else {
+            throw WorkerFailure("invalid_value", "hades.error.invalidValue")
+        }
+        guard let before = observed, before.hasLoadedResources else {
+            throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
+        }
+        guard before.hasValidLocks, let previous = try? HadesPreferences.resourceLocks(before.fields["resourceLocks"]) else {
+            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+        }
+        var desired = try HadesPreferences.load(from: preferences)
+        var locks = try HadesPreferences.resourceLocks(desired["resourceLocks"])
+        let method = SelectedWorkerCommand.lockResource.rawValue
+        let result = try perform(method, scope: .loadedSave, requestID: requestID, deadline: deadline, current: current,
+            validate: { row in
+                guard row.hasValidLocks, let actual = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
+                      (actual[resource] != nil) == locked else { return false }
+                var expected = previous
+                expected[resource] = actual[resource]
+                guard actual == expected else { return false }
+                if let value = actual[resource] {
+                    guard let counts = row.fields["resources"] as? HadesPreferences.Fields,
+                          let count = try? HadesPreferences.number(counts[resource], 0...1_000_000_000, integral: true),
+                          count == Double(value) else { return false }
+                }
+                locks[resource] = actual[resource]
+                return true
+            }, dispatch: { try dispatch($0, method, ["resource": resource, "locked": locked]) })
+        desired["resourceLocks"] = locks
+        do { try HadesPreferences.save(desired, to: preferences) }
+        catch let failure as WorkerFailure {
+            // A write can report an error after publishing. Only a complete
+            // document matching the merged intent confirms persistence.
+            if let saved = try? HadesPreferences.existing(from: preferences),
+               (saved as NSDictionary).isEqual(to: desired) { return result }
+            onPersistenceFailure(failure)
+            throw failure
+        }
+        return result
+    }
+
     /// Like the resident, this uses the loaded GameState, not a Hero target.
     /// The status protocol does not identify individual save slots.
     func editPermanentResource(
