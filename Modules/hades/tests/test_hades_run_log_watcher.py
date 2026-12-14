@@ -66,6 +66,25 @@ let logURL = directory.appendingPathComponent("Hades.log")
 
 try? fileManager.removeItem(at: directory)
 try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+// Only the latest complete boundary can seed a Trainer opened mid-session.
+// Never replay old boot signals or seed the next game from an unchanged file.
+let startupCases: [(String, HadesRunLogEvent?)] = [
+    ("MainMenuScreen.sjson\nidle\nWorld::Begin()", .mainMenu),
+    ("MainMenuScreen.sjson\nWorld::Begin()\n", .roomTransitionStarted),
+    ("MainMenuScreen.sjson\nend of postLoadTask\n", nil),
+    ("MainMenuScreen.sjson\nApp.cpp:1 Shutting down\nLua interface destroyed\n", nil),
+    ("MainMenuScreen.sjson\nApp.cpp:1 App Initialize\n", nil),
+    ("Done with boot load\nLua interface destroyed\n", .runtimeReset),
+]
+for (text, expected) in startupCases {
+    try Data(text.utf8).write(to: logURL)
+    let startup = HadesRunLogWatcher(directoryURL: directory) { _ in fatalError("replayed startup data") }
+    guard startup.targetLifetimeChanged(running: true) == expected,
+          startup.targetLifetimeChanged(running: true) == nil else {
+        fatalError("incorrect startup scene for \(text)")
+    }
+    startup.stop()
+}
 try Data("seed\n".utf8).write(to: logURL)
 
 var events: [HadesRunLogEvent] = []
