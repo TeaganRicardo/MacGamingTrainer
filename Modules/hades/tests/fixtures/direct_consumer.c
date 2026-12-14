@@ -8,6 +8,8 @@
 
 #define MGT_MAILBOX_IMAGE_NAME "OwnedHades"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_CONTROL 1
+#include "MailboxRendezvousProtocol.h"
 
 typedef struct {
     MGTMailboxSlot *slot;
@@ -17,8 +19,9 @@ typedef struct {
 #include "MailboxConsumer.h"
 
 static lua_State *state;
-static unsigned delivered;
-static int mgtMailboxIsReady(void) { return state != NULL; }
+static unsigned delivered, clock_reads;
+static uint64_t observed_hi, observed_lo;
+static int mgtMailboxIsReady(void) { return state != NULL && access("clock-wait", F_OK) != 0; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == -1000 || status == -1001; }
 
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
@@ -33,7 +36,25 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     }
     MailboxLease candidate = { slot, state, hi, lo };
     installing = 1;
-    return mgtMailboxFinishInstallWithWake(&candidate, wake_fd, 0);
+    return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, 0, pid);
+}
+
+/* A fixed scalar, not a game clock. Only a read on the acknowledged
+ * observation's own lease is valid. Even a reset is a test failure. */
+static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_t *payload,
+                                       uint32_t length, uint32_t *value, double *number,
+                                       char *diag, size_t capacity) {
+    (void)payload; (void)diag; (void)capacity;
+    if (op != 1 || length || flags || !delivered || active_lease.hi != observed_hi ||
+        active_lease.lo != observed_lo || mgt_mailbox_state(active_lease.slot) != MGT_MAILBOX_IDLE) abort();
+    ++clock_reads;
+    *number = access("clock-invalid", F_OK) == 0 ? 11.0 : 1.75;
+    if (access("clock-verify", F_OK) == 0) {
+        *value = 3; /* Verification failed despite a plausible number. */
+        return MGT_RDV_FAILURE;
+    }
+    if (access("clock-code", F_OK) == 0) *value = 3; /* Contradictory OK. */
+    return MGT_RDV_OK;
 }
 
 #include "MailboxRendezvous.h"
@@ -56,6 +77,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     size_t length = 0;
     const char *reply = lua_tolstring(state, -1, &length);
     if (status) fprintf(stderr, "fixture: %s\n", reply);
+    observed_hi = lease->hi;
+    observed_lo = lease->lo;
     printf("delivered %u\n", ++delivered);
     if (access("lose", F_OK) == 0)
         finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, 0, "lost", 4, started);
@@ -66,6 +89,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 
 static void frame(void) {
     if (access("done", F_OK) == 0) {
+        printf("clock %u\n", clock_reads);
         printf("done %u\n", delivered);
         exit(0);
     }
