@@ -9,6 +9,31 @@ struct Hades2SaveAdvanced {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
     }
 
+    // Both supported SGB1 versions expose this required header member in
+    // the same position. A Lua key with the same name is a different owner.
+    static let timestampIndex = 2
+    static let timestampID = #"save-container:["header","timestamp"]:\#(timestampIndex)"#
+
+    static func timestamp(_ input: Any?) throws -> UInt64 {
+        let failure = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                  "Save Editor timestamp must be an unsigned decimal string within UInt64.")
+        let tag = input as? SaveObject
+        guard let text = (tag?["value"] ?? input) as? String,
+              tag == nil || tag?["luaType"] as? String == "string" else { throw failure }
+        let decimal: String
+        if let encoding = tag?["encoding"], !(encoding is NSNull) {
+            guard encoding as? String == "base64", let data = Data(base64Encoded: text),
+                  let decoded = String(data: data, encoding: .utf8) else { throw failure }
+            decimal = decoded
+        } else {
+            decimal = text
+        }
+        // Match Python's decimal conversion limit, including leading zeroes.
+        guard decimal.utf8.count <= 4_300, decimal.utf8.allSatisfy({ (48...57).contains($0) }),
+              let value = UInt64(decimal) else { throw failure }
+        return value
+    }
+
     private typealias Names = (en: String, cn: String)
 
     func browse(_ document: Hades2SaveDocument, path: [Any], search: String, offset: Int, limit: Int) throws
@@ -31,6 +56,11 @@ struct Hades2SaveAdvanced {
             defer { total += 1 }
             guard total >= offset, items.count < limit else { return }
             var row = physical(prefix, index, key, value(), ambiguous, container: container || root)
+            if row["id"] as? String == Self.timestampID {
+                row["editable"] = true
+                row["mutationKinds"] = ["set"]
+                row["readOnlyReason"] = nil
+            }
             if let labels {
                 row["englishName"] = labels.en
                 row["name"] = zh ? labels.cn : labels.en
