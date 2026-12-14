@@ -34,6 +34,9 @@ package struct TrainerManagementAction: Identifiable {
     package let id: String
     let title: String
     let icon: TrainerSemanticIcon
+    // Opt-in for actions whose only temporary restriction is a shared
+    // reservation. Menus and perform() always use the live admission check.
+    package var actionPause: TrainerActionPause?
     private let availability: () -> Bool
     private let handler: () -> Void
 
@@ -204,7 +207,9 @@ package struct TrainerManagementGroups: View {
     private func buttons(_ actions: [TrainerManagementAction]) -> some View {
         ForEach(actions) { action in
             TrainerSecondaryActionButton(title: action.title,
-                                         enabled: action.isEnabled, action: action.perform)
+                                         enabled: action.isEnabled || action.actionPause?.active == true,
+                                         action: action.perform)
+                .environment(\.trainerActionPause, action.actionPause)
                 .accessibilityIdentifier("trainer.management.\(action.id)")
         }
     }

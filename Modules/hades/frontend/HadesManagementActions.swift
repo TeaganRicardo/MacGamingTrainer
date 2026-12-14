@@ -12,7 +12,7 @@ enum HadesManagementCatalog {
         }
         let canUseBackend = { model.canUseBackend }
         let canStartBackendAction = { model.hostActionsEnabled }
-        return TrainerManagementCatalog(
+        var catalog = TrainerManagementCatalog(
             titles: .init(daily: text("hades.manage.daily"), settings: text("hades.manage.settings"),
                           maintenance: text("hades.manage.maintenance")),
             refresh: .init(.refreshStatus, localization: localization,
@@ -36,5 +36,10 @@ enum HadesManagementCatalog {
                       enabled: canUseBackend, action: open)
             }
         )
+        catalog.refresh?.actionPause = model.settingPause
+        catalog.disableAll?.actionPause = model.settingPause
+        catalog.profiles?.actionPause = model.settingPause
+        catalog.diagnostics?.actionPause = model.settingPause
+        return catalog
     }
 }

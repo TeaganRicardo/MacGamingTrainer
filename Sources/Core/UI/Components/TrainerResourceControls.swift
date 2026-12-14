@@ -23,6 +23,16 @@ package struct TrainerResourceLock {
     }
 }
 
+// Only the text field needs AppKit's native disable/suspend cycle.
+// Keep catalogue construction, search and the header outside that observation.
+private struct TrainerResourceDraftPause: ViewModifier {
+    @Environment(\.trainerActionPause) private var pause
+
+    func body(content: Content) -> some View {
+        content.disabled(pause?.active == true)
+    }
+}
+
 package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == String {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -149,6 +159,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     onEditingChanged: onEditingChanged,
                     onCommit: onCommit
                 )
+                .modifier(TrainerResourceDraftPause())
                 .environment(\.trainerPreserveDisabledDraft, preserveDisabledDraft)
                 .id(selection)
 

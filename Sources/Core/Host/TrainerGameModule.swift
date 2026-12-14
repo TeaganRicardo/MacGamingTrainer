@@ -228,8 +228,8 @@ package protocol TrainerHostModel: ObservableObject {
     var connectionDetailText: TrainerTextToken { get }
     var hostActionsEnabled: Bool { get }
     var canRefreshFromHost: Bool { get }
-    /// Delay only the visual busy transition for a short edit. Never gates input.
-    var defersActionDimming: Bool { get }
+    /// A module may temporarily reserve the worker without losing eligibility.
+    var hostActionPause: TrainerActionPause? { get }
     var canAcceptManagementActionsFromHost: Bool { get }
     /// Connection / auto-attach policy declared for the Host sidebar card and
     /// lifecycle coordinator.
@@ -266,7 +266,7 @@ extension TrainerHostModel {
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }
     package var canAcceptManagementActionsFromHost: Bool { true }
     package var canRefreshFromHost: Bool { hostActionsEnabled }
-    package var defersActionDimming: Bool { false }
+    package var hostActionPause: TrainerActionPause? { nil }
     package var connectionMode: TrainerHostConnectionMode { .attachable }
     package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }

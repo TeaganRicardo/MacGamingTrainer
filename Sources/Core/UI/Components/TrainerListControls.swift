@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Observation
 
 package struct TrainerResetButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -92,6 +93,58 @@ package enum TrainerActionWidthRole {
     case sheet
 }
 
+/// Optional input barrier. Its identity never changes during a request.
+/// Only the controls which compete for the same operation observe it.
+@MainActor @Observable
+package final class TrainerActionPause {
+    package var active = false
+    package init() {}
+}
+
+private enum TrainerActionPauseKey: EnvironmentKey {
+    static let defaultValue: TrainerActionPause? = nil
+}
+
+extension EnvironmentValues {
+    package var trainerActionPause: TrainerActionPause? {
+        get { self[TrainerActionPauseKey.self] }
+        set { self[TrainerActionPauseKey.self] = newValue }
+    }
+}
+
+struct TrainerActionButton<Label: View>: View {
+    @Environment(\.trainerActionPause) private var pause
+    @Environment(\.isEnabled) private var parentEnabled
+    let title: String
+    let enabled: Bool
+    var role: ButtonRole? = nil
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    private func perform() {
+        guard enabled, parentEnabled, pause?.active != true else { return }
+        action()
+    }
+
+    var body: some View {
+        if let pause {
+            // The native style receives eligibility, while the control's
+            // single accessible element receives actual admission. No second
+            // button, styled label or animation is mounted for accessibility.
+            Button(role: role, action: perform, label: label)
+                .environment(\.isEnabled, parentEnabled && enabled)
+                .allowsHitTesting(!pause.active)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(title)
+                .accessibilityAction { perform() }
+                .disabled(!enabled || pause.active)
+        } else {
+            Button(role: role, action: action, label: label).disabled(!enabled)
+        }
+    }
+}
+
 private struct TrainerActionButtonLabel: View {
     let title: String
     let fillsWidth: Bool
@@ -156,12 +209,11 @@ package struct TrainerPrimaryActionButton: View {
     }
 
     package var body: some View {
-        Button(action: action) {
+        TrainerActionButton(title: title, enabled: enabled, action: action) {
             TrainerActionButtonLabel(title: title, fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil))
         }
         .buttonStyle(.borderedProminent)
         .tint(theme.accent)
-        .disabled(!enabled)
         .transaction { transaction in
             TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
         }
@@ -206,7 +258,7 @@ package struct TrainerSecondaryActionButton: View {
     }
 
     private var button: some View {
-        Button(role: role, action: action) {
+        TrainerActionButton(title: accessibilityLabel ?? title, enabled: enabled, role: role, action: action) {
             TrainerActionButtonLabel(
                 title: title,
                 fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil),
@@ -232,7 +284,6 @@ package struct TrainerSecondaryActionButton: View {
 
     package var body: some View {
         styledButton
-            .disabled(!enabled)
             .transaction { transaction in
                 TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
             }

@@ -180,13 +180,13 @@ struct HadesBoonAcquisitionPanel: View {
 
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
-                enabled: model.acquisitionUnavailableReason(.chaos) == nil,
+                enabled: model.acquisitionUnavailableReason(.chaos, for: .presentation) == nil,
                 widthRole: .compactRow,
-                helpText: model.acquisitionUnavailableReason(.chaos).map { localization.string($0) }
+                helpText: model.acquisitionUnavailableReason(.chaos, for: .presentation).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedChaosPair()
             }
-            .modifier(HadesActionDimming(model: model, enabled: model.acquisitionUnavailableReason(.chaos) == nil))
+            .environment(\.trainerActionPause, model.settingPause)
             }
 
             if model.acquisitionTarget == .chaos {
@@ -245,13 +245,13 @@ struct HadesBoonAcquisitionPanel: View {
 
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
-                enabled: selected != nil && model.acquisitionUnavailableReason(.exact) == nil,
+                enabled: selected != nil && model.acquisitionUnavailableReason(.exact, for: .presentation) == nil,
                 widthRole: .compactRow,
-                helpText: model.acquisitionUnavailableReason(.exact).map { localization.string($0) }
+                helpText: model.acquisitionUnavailableReason(.exact, for: .presentation).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedTrait()
             }
-            .modifier(HadesActionDimming(model: model, enabled: selected != nil && model.acquisitionUnavailableReason(.exact) == nil))
+            .environment(\.trainerActionPause, model.settingPause)
             .accessibilityIdentifier("hades.acquisition.acquireExact")
         }
     }

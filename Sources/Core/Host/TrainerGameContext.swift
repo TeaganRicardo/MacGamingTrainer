@@ -377,6 +377,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                     self.performCardRefreshAction()
                 }
             }
+            catalog.refresh?.actionPause = refresh.actionPause
         }
         let saveManagementAction: TrainerManagementAction? = Module.descriptor.supportsSaveManagement
             ? TrainerManagementAction(

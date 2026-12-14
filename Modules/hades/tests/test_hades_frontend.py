@@ -922,6 +922,10 @@ func pump(_ seconds: TimeInterval = 0.05) {
             }
             check(probabilityWire(editedOffset) == ["set_fishing_chance"],
                   "Generate crossed the boundary before the new probability was acknowledged")
+            wait("native Generate is disabled during its own pending edit") { generateButton()?.enabled == false }
+            check(model.settingPause.active && model.pairedOccurrence == .generateFishing
+                  && model.shortcutUnavailableReason(.generateChaosGate, for: .presentation) == nil,
+                  "only the paired action should dim for its own edit")
             check(!model.generateChaosGate() && !model.generateFishing(),
                   "a different or duplicate one-shot bypassed the one-followup boundary")
             try releaseProbabilityReply()
@@ -1101,15 +1105,26 @@ func pump(_ seconds: TimeInterval = 0.05) {
             }
             wait("worker holds the edit that it will refuse") { FileManager.default.fileExists(atPath: captured.path) }
             try releaseProbabilityReply()
-            wait("probability refusal settled") { !model.busy && model.backendStatus.errorCode == "fixture_refused_probability" }
+            // The backend may be idle one render before the field rolls back.
+            // Exercise the next press on the recovered native controls.
+            wait("probability refusal restored the acknowledged field and Generate") {
+                !model.busy && model.backendStatus.errorCode == "fixture_refused_probability"
+                    && generateButton()?.enabled == true && input.currentEditor() == nil && input.stringValue == "46"
+            }
             check(probabilityWire(refusedOffset) == ["set_fishing_chance"] && model.fishingChance == 46,
                   "rejected probability still generated or replaced the acknowledged probability")
 
             try holdProbabilityReply()
             let replacedOffset = commands().count
             typeProbability("57")
-            clickGenerate()
+            click(generateButton()) {
+                check(input.currentEditor()?.string == "57" && probabilityWire(replacedOffset).isEmpty,
+                      "a new press after refusal lost the draft or dispatched before release")
+            }
             wait("old target's probability reply is held") { FileManager.default.fileExists(atPath: captured.path) }
+            let retried = commands().dropFirst(replacedOffset).first?["params"] as? [String: Any]
+            check(probabilityWire(replacedOffset) == ["set_fishing_chance"] && retried?["chance"] as? Double == 57,
+                  "Generate did not wait for the replacement edit after refusal")
             fixtureTarget = .init(isRunning: false, launchGeneration: 0)
             context!.targetMonitor.refresh()
             wait("the old target retired while the click was outstanding") { !model.connected && model.pid == nil }
@@ -2330,6 +2345,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
                         && FileManager.default.fileExists(atPath: statusCaptured.path)
                 }
                 check(resourceField.stringValue == "456", "busy editor discarded its amount")
+                check(resourceField.accessibilityHelp() == localization.string(HadesTrainerModel.workbenchUnavailable),
+                      "paused resource draft lost its localized unavailability help")
                 try Data().write(to: releaseStatus)
                 wait("unrelated \(command) settled") {
                     draftHost.layoutSubtreeIfNeeded()

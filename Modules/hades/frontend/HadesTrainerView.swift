@@ -28,17 +28,3 @@ struct HadesTrainerView: View {
         }
     }
 }
-
-/// Keep native input and accessibility disabled immediately. A quick toggle
-/// settles before unrelated controls start fading; a slow write still dims.
-struct HadesActionDimming: ViewModifier {
-    let model: HadesTrainerModel
-    let enabled: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        let delay = !enabled && model.defersActionDimming
-        content.animation(delay ? TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion)?.delay(0.12) : nil,
-                          value: enabled)
-    }
-}
