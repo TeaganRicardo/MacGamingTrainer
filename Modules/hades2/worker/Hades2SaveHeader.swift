@@ -6,6 +6,7 @@ import zlib
 struct Hades2SaveHeader {
     let version: UInt16
     let flags: UInt16
+    let timestampOffset: Int
     let timestamp: UInt64
     let location: String
     let completedRuns: UInt32
@@ -51,6 +52,7 @@ struct Hades2SaveHeader {
         version = try number()
         guard version == 0x11 || version == 0x12 else { throw Failure.unsupportedVersion }
         flags = try number()
+        timestampOffset = cursor
         timestamp = try number()
         location = try text()
         completedRuns = try number()

@@ -32,6 +32,10 @@ for name in names.sorted() {
         let original = try doc.encoded()
         precondition(raw == original, name)
         if name.hasPrefix("physical-") {
+            let stamped = try doc.encoded(timestamp: UInt64.max)
+            precondition(raw[8..<12] == stamped[8..<12] && raw[20...] == stamped[20...])
+            let reopened = try Hades2SaveDocument(stamped)
+            precondition(reopened.header.timestamp == UInt64.max)
             for key in ["Echo", 1] as [Any] {
                 do {
                     try doc.setScalar(.boolean(false), path: [key], createParent: false)
