@@ -80,3 +80,22 @@ def check_worker_session(root, launcher, invoke, steam_id):
         assert (other / "trace").read_text().splitlines() == [
             "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
         ]
+
+    # A new lease can supersede a confirmed status before the ACK returns.
+    # Same lifetime and method are not enough to identify the receipt.
+    other = root / "handoff"
+    other.mkdir()
+    shutil.copy2(home / "Child", other / "Child")
+    marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+    batch = [dict(id=str(i), command=action) for i, action in enumerate(
+        ("connect", "disconnect", "connect", "status", "connect"))]
+    rows = invoke(other, launcher, batch, worker=worker)["replies"]
+    assert rows[0]["result"]["connected"] and not rows[1]["result"]["connected"]
+    for index in (2, 4):
+        assert not rows[index]["ok"] and rows[index]["error"]["code"] == "restart_required", rows[index]
+        assert not rows[index]["state"]["connected"] and not rows[index]["state"]["heroReady"]
+    assert rows[3]["result"]["status"] == "restart_required" and rows[3]["result"]["recovery"]["outcome"] == "unknown"
+    assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
+    assert (other / "trace").read_text().splitlines() == [
+        "ping", "bootstrap", "ping", "configure", "ack", "close", "ping", "status", "ack", "close",
+    ]
