@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,20 @@ def run(base: Path) -> None:
     ) + "\n" + replay)
     worker = base / "initial"
     tool(project, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+    # #1528: the build still uses development tooling. The separate replay
+    # needs just the artifact, manifest, static catalog and a stdlib driver.
+    isolated = base / "prebuilt"
+    destination = isolated / catalog.relative_to(module)
+    destination.parent.mkdir(parents=True)
+    shutil.copy2(catalog, destination)
+    shutil.copy2(manifest, isolated / manifest.name)
+    shutil.copy2(worker, isolated / "worker")
+    driver = shutil.copy2(fixture.with_name("worker_recovery.py"), isolated)
+    launch_worker_fixture(
+        [sys.executable, "-I", "-S", str(driver), str(HOST_PROTOCOL_VERSION)],
+        journey="native.reference_worker_recovery", budgets={"native.reference_worker_recovery": 45.0},
+        cwd=isolated, check=True,
+    )
     candidate = source.read_text().replace('fields["revision"] = 1', 'fields["revision"] = 2')
     source.write_text(candidate.replace('["backend/synthetic/catalog.json"]',
                                         '["backend/synthetic/catalog.json", "catalog.json"]'))
