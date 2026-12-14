@@ -9,6 +9,7 @@ final class DeadCellsWorker: WorkerAdapter {
     private let profiles: ProfileStore
     private let archive: URL
     private var preferences = DeadCellsPreferences()
+    private var hasPolledLiveState = false
 
     init(dataDirectory: URL) throws {
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
@@ -32,7 +33,19 @@ final class DeadCellsWorker: WorkerAdapter {
         switch action {
         case .status: return preferences.observation()
         case .setDesired: return try preferences.set(params)
-        case .restoreDesired: return try preferences.restore(params)
+        case .liveState:
+            if !params.isEmpty {
+                guard params.count == 1, let readOnly = params["readOnly"] as? NSNumber,
+                      CFGetTypeID(readOnly) == CFBooleanGetTypeID(), readOnly.boolValue else {
+                    throw DeadCellsPreferences.invalid
+                }
+            }
+            hasPolledLiveState = true
+            return preferences.observation(live: ["phase": "stopped", "rows": []])
+        case .restoreDesired:
+            // Only a fresh worker can be seeded. Even a stopped observation starts the session.
+            guard !hasPolledLiveState else { throw DeadCellsPreferences.invalid }
+            return try preferences.restore(params)
         case .disableAll: return preferences.commit(DeadCellsPreferences.defaults)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .diagnostics:
             return try profileCommand(action, params)

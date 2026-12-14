@@ -41,8 +41,10 @@ struct DeadCellsPreferences {
         return observation()
     }
 
-    func observation() -> WorkerReply {
-        WorkerReply(["connected": false, "desired": desired], target: ["kind": "observation"])
+    func observation(live: Fields? = nil) -> WorkerReply {
+        var payload: Fields = ["connected": false, "desired": desired]
+        payload["live"] = live
+        return WorkerReply(payload, target: ["kind": "observation"])
     }
 
     mutating func set(_ params: Fields) throws -> WorkerReply {
