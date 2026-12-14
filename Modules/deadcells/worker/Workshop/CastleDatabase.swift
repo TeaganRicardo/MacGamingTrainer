@@ -88,32 +88,23 @@ struct CastleDatabase {
         guard plan.count > 0 else {
             throw WorkshopError("Workshop rule \(rule.name) changes no values in this game database.")
         }
-        for (index, result) in plan.replacements { values.replace(index, with: result) }
+        for (index, result) in plan.replacements {
+            switch result {
+            case .number(let value): values.replace(index, with: value)
+            case .integer(let token): values.replace(index, withInteger: token)
+            }
+        }
         return plan.count
     }
 
     // A rule is offered only if one complete edit can be exported.
-    private func edits(_ rule: WorkshopRule, value: NSNumber) throws -> (count: Int, replacements: [(Int, NSNumber)]) {
-        var replacements = [(Int, NSNumber)]()
+    private func edits(_ rule: WorkshopRule, value: NSNumber) throws -> (count: Int, replacements: [(Int, WorkshopRule.Edit)]) {
+        var replacements = [(Int, WorkshopRule.Edit)]()
         var count = 0
         for target in placements(rule) {
             var edited = false
             for index in try leaves(target) {
-                let result: NSNumber
-                if let original = values[index] {
-                    result = try rule.modify(original, value)
-                    if result == original { continue }
-                } else if rule.operation == .clear, target is Int || values.comparedToZero(index) != nil {
-                    // Only a scalar field can be cleared from null. Arrays still require numeric leaves.
-                    result = 0
-                } else if let sign = values.comparedToZero(index) {
-                    if sign == .orderedAscending, [.scale, .chance, .discount].contains(rule.operation) {
-                        continue // These operations leave negative sentinels untouched.
-                    }
-                    throw WorkshopRule.OutOfRange("Integer outside the supported range for Workshop rule \(rule.name).")
-                } else {
-                    throw WorkshopError("Workshop rule expected a numeric CastleDB value.")
-                }
+                guard let result = try rule.edit(values, at: index, change: value, scalar: target is Int) else { continue }
                 edited = true
                 replacements.append((index, result))
             }

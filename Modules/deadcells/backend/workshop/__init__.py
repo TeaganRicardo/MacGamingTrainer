@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from core.save_restore import _rename_retaining
 
 from .archive import Pak, WorkshopError, workshop_pak
 
@@ -197,11 +200,12 @@ def export(path: Path, destination: Path, changes: dict) -> dict:
     data = _read_database(path)
     modified = apply_rules(data, changes)
     output = _json(data)
-    folder = Path(tempfile.mkdtemp(prefix="Dead Cells Trainer ", dir=destination))
+    stage = Path(tempfile.mkdtemp(prefix=".Dead Cells Trainer ", dir=destination))
+    folder = destination / stage.name[1:]
     try:
-        target = folder / "res.pak"
+        target = stage / "res.pak"
         target.write_bytes(workshop_pak("data.cdb", output))
-        (folder / "settings.json").write_bytes(
+        (stage / "settings.json").write_bytes(
             _json(
                 {
                     "name": "Mac Gaming Trainer",
@@ -212,7 +216,14 @@ def export(path: Path, destination: Path, changes: dict) -> dict:
         )
         if Pak(target).read("data.cdb") != output:
             raise WorkshopError("The exported Workshop archive failed verification.")
+        # Commit the verified pair in one exclusive rename, even if an
+        # empty directory with this export name already exists.
+        directory = os.open(destination, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            _rename_retaining(stage.name, folder.name, directory)
+        finally:
+            os.close(directory)
     except BaseException:
-        shutil.rmtree(folder)
+        shutil.rmtree(stage)
         raise
     return {"folder": str(folder), "changed": modified, "sourcePath": str(path)}
