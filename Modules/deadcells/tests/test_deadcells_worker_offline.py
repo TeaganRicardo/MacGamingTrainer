@@ -381,9 +381,35 @@ def check_interrupted_members(root, manifest):
                 with patch("logging.exception"):
                     return [router.handle(request) for request in requests]
 
-            backup, = run("backup", [{"id": "backup", "command": "core.save.backup", "params": {"name": "Before"}}])
+            inventory, backup = run("backup", [
+                {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+                {"id": "backup", "command": "core.save.backup", "params": {"name": "Before"}},
+            ])
+            assert inventory["result"]["sources"] == [identity(key) for key in sorted(original)]
             saved = backup["result"]["operation"]
             assert saved["valid"] and saved["fileCount"] == len(original)
+
+            # The listed account disappears. Same-named local members are not
+            # substitutes for an explicit source, even with a unique default.
+            def live_members():
+                return {key: (paths[key].read_bytes(), paths[key].stat().st_mtime_ns) for key in original}
+
+            before = live_members()
+            folder = roots["steam"] / remote
+            parked = folder.rename(home / "parked")
+            current, *missing = run("missing", [
+                {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+                *opens("missing"),
+            ])
+            assert current["result"]["defaultSource"] == identity(("local", "user_0.dat"))
+            assert len(missing) == len(selected)
+            for row in missing:
+                assert not row["ok"] and row["error"]["code"] == "invalid_value", row
+                assert row["error"]["presentation"] == "deadcells.error.invalidValue", row
+            assert not folder.exists()
+            parked.rename(folder)
+            assert live_members() == before
+
             # Simulate interrupted source writes between sessions, never a second writer.
             for key in [*selected, later]:
                 paths[key].parent.mkdir(parents=True, exist_ok=True)
