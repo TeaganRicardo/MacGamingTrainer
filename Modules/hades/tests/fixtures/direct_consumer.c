@@ -39,16 +39,39 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, 0, pid);
 }
 
-/* A fixed scalar, not a game clock. Only a read on the acknowledged
- * observation's own lease is valid. Even a reset is a test failure. */
+/* Synthetic scalar. Check single-lease ownership on reads, writes and ACKs. */
+static float speed = 1;
+static uint32_t pending_speed, next_speed;
 static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_t *payload,
                                        uint32_t length, uint32_t *value, double *number,
                                        char *diag, size_t capacity) {
     (void)payload; (void)diag; (void)capacity;
-    if (op != 1 || length || flags || !delivered || active_lease.hi != observed_hi ||
+    if (flags || !delivered || active_lease.hi != observed_hi ||
         active_lease.lo != observed_lo || mgt_mailbox_state(active_lease.slot) != MGT_MAILBOX_IDLE) abort();
+    if (op == 4) {
+        uint32_t seq;
+        if (length != sizeof(seq)) abort();
+        memcpy(&seq, payload, sizeof(seq));
+        if (!pending_speed || pending_speed != seq) abort();
+        pending_speed = 0;
+        return MGT_RDV_OK;
+    }
+    if (pending_speed) abort();
+    if (op == 2) {
+        if (length != sizeof(speed)) abort();
+        memcpy(&speed, payload, sizeof(speed));
+        *number = speed;
+        *value = pending_speed = ++next_speed;
+        return MGT_RDV_OK;
+    }
+    if (length) abort();
+    if (op == 3) {
+        *number = speed = 1;
+        return MGT_RDV_OK;
+    }
+    if (op != 1) abort();
     ++clock_reads;
-    *number = access("clock-invalid", F_OK) == 0 ? 11.0 : 1.75;
+    *number = access("clock-invalid", F_OK) == 0 ? 11.0 : speed;
     if (access("clock-verify", F_OK) == 0) {
         *value = 3; /* Verification failed despite a plausible number. */
         return MGT_RDV_FAILURE;

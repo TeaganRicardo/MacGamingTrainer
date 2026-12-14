@@ -191,8 +191,10 @@ DIST="${GENERATED_DIR}/dist"
 PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-${ROOT}/dist}"
 if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
     PUBLISH_DIST="$ROOT/.build/development-host"
-elif [[ -n "$SWIFT_WORKER" ]]; then
-    PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-$ROOT/.build/swift-worker-app}"
+fi
+SWIFT_WORKER="$(manifest_field swiftWorker)"
+if [[ -n "$SWIFT_WORKER" ]]; then
+    WORKER_ARGS=(--swift-worker "$SWIFT_WORKER")
 fi
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"

@@ -72,6 +72,23 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         return try HadesMailboxClock.currentSpeed(on: lease, endpoint: endpoint, lifetime: lifetime, journal: journal)
     }
 
+    func send(_ id: String, method: String, values: [String: Any],
+              deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        let program: String
+        do { program = try resident.command(id, method: method, values: values) }
+        catch {
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("invalid_value", "hades.error.invalidValue"))
+        }
+        return try submit(program, id: id, deadline: deadline)
+    }
+
+    func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
+        guard let lease, endpoint.isCurrent(), ContinuousClock.now.advanced(by: .seconds(3)) < deadline else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        return try HadesMailboxClock(borrowing: lease, endpoint: endpoint, lifetime: lifetime, journal: journal).setSpeed(value)
+    }
+
     private func submit(_ source: String, id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
         let remaining = min(Duration.seconds(8), ContinuousClock.now.duration(to: deadline))
         guard let lease, remaining > .zero else {
@@ -101,6 +118,10 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         }
         // This exact sentinel precedes any resident call. A reset or stale
         // revision is not permission to install or replay anything on rejoin.
+        if reply.text == "stale:\(id)" {
+            try lease.acknowledge(reply.ticket)
+            throw HadesColdConnect.Refusal(id: id, reason: .staleTarget)
+        }
         if reply.text == HadesResidentProgram.unavailable(id) {
             try lease.acknowledge(reply.ticket)
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
