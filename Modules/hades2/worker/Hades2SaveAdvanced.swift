@@ -9,18 +9,54 @@ struct Hades2SaveAdvanced {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
     }
 
-    // Both supported SGB1 versions expose this required header member in
-    // the same position. A Lua key with the same name is a different owner.
-    static let timestampIndex = 2
-    static let timestampID = #"save-container:["header","timestamp"]:\#(timestampIndex)"#
+    // The parser owns the writable scalar ranges. Never patch a version,
+    // namespace, sequence, or similarly named field in the Lua payload.
+    struct HeaderEdit {
+        let range: Range<Int>
+        let bytes: Data
+        let after: Any
+        let unchanged: Bool
 
-    static func timestamp(_ input: Any?) throws -> UInt64 {
-        let failure = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
-                                  "Save Editor timestamp must be an unsigned decimal string within UInt64.")
+        init(row: SaveObject, header: Hades2SaveHeader, input: Any?) throws {
+            let name = row["rawId"] as! String
+            let before = row["displayValue"]!
+            let failure = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                      "Invalid Save header value for " + name)
+            guard let range = header.scalarRanges[name] else { throw failure }
+            self.range = range
+            if row["valueType"] as? String == "number" {
+                guard let input, case .number(let value) = (try? Key(component: input))?.lookup,
+                      let n = UInt32(exactly: value), n <= UInt32.max >> ((4 - range.count) * 8)
+                else { throw failure }
+                bytes = withUnsafeBytes(of: n.littleEndian) { Data($0.prefix(range.count)) }
+                // Negative zero is a distinct Lua intent even though SGB1
+                // encodes the same unsigned zero and Detail reads back zero.
+                after = scalar(.number(bits: value.bitPattern)).wire
+                unchanged = value.bitPattern == (before as! Double).bitPattern
+            } else {
+                var text = try headerText(input, failure: failure)
+                if name == "timestamp" {
+                    // Python limits decimal conversion, including leading zeroes.
+                    guard text.utf8.count <= 4_300, text.utf8.allSatisfy({ (48...57).contains($0) }),
+                          let value = UInt64(text) else { throw failure }
+                    bytes = withUnsafeBytes(of: value.littleEndian) { Data($0) }
+                    text = String(value)
+                } else {
+                    guard text.utf8.count <= Hades2SaveHeader.maxTextBytes else { throw failure }
+                    var encoded = withUnsafeBytes(of: UInt32(text.utf8.count).littleEndian) { Data($0) }
+                    encoded.append(contentsOf: text.utf8)
+                    bytes = encoded
+                }
+                after = text
+                unchanged = text.utf8.elementsEqual((before as! String).utf8)
+            }
+        }
+    }
+
+    private static func headerText(_ input: Any?, failure: SaveFailure) throws -> String {
         let tag = input as? SaveObject
         guard let text = (tag?["value"] ?? input) as? String,
               tag == nil || tag?["luaType"] as? String == "string" else { throw failure }
-        let decimal: String
         if let encoding = tag?["encoding"], !(encoding is NSNull) {
             // Foundation accepts excess padding on some platforms. Require
             // complete quartets and at most two trailing '=' like Python's
@@ -29,14 +65,9 @@ struct Hades2SaveAdvanced {
             guard encoding as? String == "base64", text.utf8.count.isMultiple(of: 4),
                   !text.utf8.dropLast(padding).contains(61), let data = Data(base64Encoded: text),
                   let decoded = String(data: data, encoding: .utf8) else { throw failure }
-            decimal = decoded
-        } else {
-            decimal = text
+            return decoded
         }
-        // Match Python's decimal conversion limit, including leading zeroes.
-        guard decimal.utf8.count <= 4_300, decimal.utf8.allSatisfy({ (48...57).contains($0) }),
-              let value = UInt64(decimal) else { throw failure }
-        return value
+        return text
     }
 
     private typealias Names = (en: String, cn: String)
@@ -61,7 +92,7 @@ struct Hades2SaveAdvanced {
             defer { total += 1 }
             guard total >= offset, items.count < limit else { return }
             var row = physical(prefix, index, key, value(), ambiguous, container: container || root)
-            if row["id"] as? String == Self.timestampID {
+            if container, prefix == [.text("header")], document.header.scalarRanges[key.display] != nil {
                 row["editable"] = true
                 row["mutationKinds"] = ["set"]
                 row["readOnlyReason"] = nil

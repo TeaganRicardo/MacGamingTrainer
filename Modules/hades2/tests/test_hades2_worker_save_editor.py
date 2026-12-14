@@ -19,6 +19,7 @@ from build_inputs import runtime_source_files
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
+from games.hades2.save_advanced import AdvancedMutationError
 from games.hades2.save_arcana import CARDS, LAYOUT
 from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
 from games.hades2.save_investigation import NativeDialogueInvestigation
@@ -177,6 +178,26 @@ request("stamp-query", "save_editor_query", a, ["domain": "advanced", "language"
     "path": [["saveContainer": "header"]], "search": "timestamp"])
 request("stamp-detail", "save_editor_detail", a, ["entryId": stampID, "language": "en"])
 request("stamp-review", "save_editor_review", a, ["language": "zh-CN"])
+let headerBatch = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("header.json"))) as! [Object]
+for (index, edit) in headerBatch.enumerated() {
+    request("header-\(index)", "save_editor_stage", a, edit)
+}
+let locationID = #"save-container:["header","location"]:3"#
+request("header-undo", "save_editor_unstage", a, ["entryId": locationID, "language": "en"])
+request("header-redo", "save_editor_stage", a, headerBatch.last!)
+let invalidHeaders = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("invalid-headers.json"))) as! [Object]
+for (index, edit) in invalidHeaders.enumerated() {
+    request("header-bad-\(index)", "save_editor_stage", a, edit, failure: true)
+}
+for (index, id) in [#"save-container:["header","game_version"]:0"#,
+                    #"save-container:["header","notable_lua_data"]:11"#].enumerated() {
+    request("header-structural-\(index)", "save_editor_stage", a,
+            ["entryId": id, "operation": "set", "value": 17], failure: true)
+}
+request("header-view", "save_editor_query", a, ["domain": "advanced", "language": "en",
+    "path": [["saveContainer": "header"]], "search": "location"])
+request("header-detail", "save_editor_detail", a, ["entryId": locationID, "language": "en"])
+request("header-review", "save_editor_review", a, ["language": "zh-CN"])
 let target = root.appendingPathComponent("saves/Profile3.sav")
 let newer = try Data(contentsOf: root.appendingPathComponent("newer.sav"))
 try newer.write(to: target, options: .atomic)
@@ -185,7 +206,7 @@ let afterRollback = try Data(contentsOf: target)
 precondition(afterRollback == newer)
 request("preserved", "save_editor_review", a, ["language": "en"])
 let result = request("apply", "save_editor_apply", a, ["allowRunning": true,
-    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown", "gift:Hecate:GiftPoints", stampID]])
+    "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown", "gift:Hecate:GiftPoints", stampID, locationID]])
 try Data(contentsOf: target).write(to: root.appendingPathComponent("installed.sav"))
 request("stale", "save_editor_query", a, ["domain": "playerStats"], failure: true)
 request("stale-apply", "save_editor_apply", a, [:], failure: true)
@@ -193,6 +214,7 @@ request("clean", "save_editor_review", result, ["language": "en"])
 request("summary-clean", "save_editor_query", result, overview)
 let reopened = request("gift-open", "save_editor_open", [:], ["source": key(3)])
 request("stamp-reopen", "save_editor_detail", reopened, ["entryId": stampID, "language": "en"])
+request("location-reopen", "save_editor_detail", reopened, ["entryId": locationID, "language": "en"])
 request("gift-reopen", "save_editor_stage", reopened, gift("Hecate", "GiftPoints", 1))
 request("gift-cancel", "save_editor_cancel", reopened)
 request("gift-close", "save_editor_close", reopened)
@@ -200,6 +222,19 @@ request("peer", "save_editor_review", b, ["language": "en"])
 request("peer-untargeted", "save_editor_apply", b, [:], failure: true)
 request("close", "save_editor_close", b)
 request("expired", "save_editor_review", b, [:], failure: true)
+// Format 0x11 omits cosmetics; the following physical suffixes move left.
+let old = request("legacy-open", "save_editor_open", [:], ["source": key(15), "target": key(15)])
+for (i, id) in [#"save-container:["header","cosmetics_points"]:8"#,
+                #"save-container:["header","easy_mode"]:9"#].enumerated() {
+    request("legacy-stale-\(i)", "save_editor_stage", old,
+            ["entryId": id, "operation": "set", "value": 1], failure: true)
+}
+request("legacy-mode", "save_editor_stage", old,
+        ["entryId": #"save-container:["header","easy_mode"]:8"#, "operation": "set", "value": 255])
+request("legacy-map", "save_editor_stage", old,
+        ["entryId": #"save-container:["header","map_name"]:11"#, "operation": "set", "value": "Cafe\u{301}"])
+request("legacy-apply", "save_editor_apply", old, ["allowRunning": true])
+try Data(contentsOf: root.appendingPathComponent("saves/Profile15.sav")).write(to: root.appendingPathComponent("legacy.sav"))
 func resource(_ name: String, _ value: Any) -> Object {
     ["entryId": "resource:" + name, "operation": "set", "value": value, "language": "en"]
 }
@@ -683,10 +718,40 @@ def record_edits():
 STAMP_ID = 'save-container:["header","timestamp"]:2'
 
 
+HEADER_EDITS = [
+    ("save_flags", 1, {"luaType": "number", "encoding": "ieee754", "value": "0000000000000080"}),
+    ("save_flags", 1, 0), ("save_flags", 1, {"luaType": "integer", "value": 65535}),
+    ("completed_runs", 4, 4294967295), ("accumulated_meta_points", 5, 42),
+    ("active_shrine_points", 6, {"luaType": "number", "encoding": "ieee754", "value": "000000000000f03f"}),
+    ("meta_upgrade_level", 7, 123), ("cosmetics_points", 8, 321),
+    ("easy_mode", 9, 255), ("hard_mode", 10, 1), ("map_name", 12, ""),
+    ("next_map_name", 13, {"luaType": "string", "encoding": "base64", "value": "YWJj"}),
+    ("location", 3, "长地点 · Café 🌙\0尾"),
+]
+
+
+INVALID_HEADERS = [
+    ("save_flags", 1, 65536), ("completed_runs", 4, 4294967296), ("active_shrine_points", 6, -1),
+    ("meta_upgrade_level", 7, 1.25), ("cosmetics_points", 8, True), ("hard_mode", 10, 256),
+    ("easy_mode", 9, "1"), ("location", 3, False),
+    ("location", 3, {"luaType": "string", "encoding": "base64", "value": "/w=="}),
+    ("map_name", 12, {"luaType": "string", "encoding": "base64", "value": "MTIz="}),
+    ("map_name", 12, "月" * 349526),
+]
+
+
+def header_edits(cases):
+    return [dict(entryId=f'save-container:["header","{key}"]:{index}', operation="set", value=value, language="en")
+            for key, index, value in cases]
+
+
+WRITABLE_HEADER_IDS = {STAMP_ID, *(item["entryId"] for item in header_edits(HEADER_EDITS))}
+
+
 def check_detail(actual, editor, generation):
     row = editor.investigate(actual["entryId"], language="en")
     row["baselineGeneration"] = generation
-    if row["id"] != STAMP_ID:
+    if row["id"] not in WRITABLE_HEADER_IDS:
         row.update(editable=False, mutationKinds=[],
                    readOnlyReason="Native Save Editor can currently only display this record.")
     assert actual == row, actual["entryId"]
@@ -753,7 +818,7 @@ def check_records(answers, editor, root):
     for i, query in enumerate(advanced_queries()):
         page = editor.query(**query)
         for row in page["items"]:
-            if row["editable"] and row["id"] != STAMP_ID:
+            if row["editable"] and row["id"] not in WRITABLE_HEADER_IDS:
                 row.update(editable=False, mutationKinds=[], readOnlyReason=(
                     "原生存档编辑器暂时只支持查看这条记录。" if query["language"] == "zh-CN"
                     else "Native Save Editor can currently only display this record."))
@@ -1211,6 +1276,13 @@ def exercise(root):
         ("dup", table({"first": True})), ("dup", table({"second": True})),
         (2.0**53, 1), (2.0**53 + 2, 2), (-9_999_999_999_999_998.0, 3), (1e16, 4),
     ]))
+    edits = header_edits(HEADER_EDITS)
+    invalid_headers = header_edits(INVALID_HEADERS)
+    (root / "header.json").write_text(json.dumps(edits))
+    (root / "invalid-headers.json").write_text(json.dumps(invalid_headers, ensure_ascii=False))
+    legacy = Hades2SaveDocument.from_bytes(records.to_bytes())
+    legacy.header.game_version, legacy.header.cosmetics_points, legacy.header.map_name = 17, None, "Café"
+    (saves / "Profile15.sav").write_bytes(legacy.to_bytes())
     (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))
     (root / "edits.json").write_text(json.dumps(list(record_edits())))
     (saves / "Profile9.sav").write_bytes(records.to_bytes())
@@ -1289,18 +1361,43 @@ def exercise(root):
     assert answers["stamp-query"]["items"] == expected.query(
         domain="advanced", language="en", path=[{"saveContainer": "header"}], search="timestamp")["items"]
     assert answers["stamp-reopen"]["value"] == "18446744073709551614"
+    for index, edit in enumerate(edits):
+        compare_gifts(f"header-{index}", expected.stage(edit["entryId"], "set", edit["value"]))
+    location = edits[-1]
+    compare_gifts("header-undo", expected.unstage(location["entryId"]))
+    compare_gifts("header-redo", expected.stage(location["entryId"], "set", location["value"]))
+    for index, edit in enumerate(invalid_headers):
+        try:
+            expected.stage(edit["entryId"], "set", edit["value"])
+        except AdvancedMutationError as error:
+            actual = answers[f"header-bad-{index}"]
+            assert (actual["code"], actual["presentation"]) == (error.code, error.presentation)
+        else:
+            raise AssertionError(edit["entryId"])
+    compare_gifts("header-review", expected.review(language="zh-CN"))
+    check_detail(answers["header-detail"], expected, answers["a"]["baselineGeneration"])
+    assert answers["header-view"]["items"] == expected.query(
+        domain="advanced", language="en", path=[{"saveContainer": "header"}], search="location")["items"]
+    assert answers["location-reopen"]["value"] == location["value"]
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
     assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
     result = answers["apply"]
-    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 6
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 17
     assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
-    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints", STAMP_ID]
+    assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints", STAMP_ID, location["entryId"]]
     previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
     assert (previous["root"] / "files/main/Profile3.sav").read_bytes() == (root / "newer.sav").read_bytes()
     actual = Hades2SaveDocument.load(root / "installed.sav")
     original = Hades2SaveDocument.from_bytes(initial["Profile2.sav"])
     original.header.timestamp = 2**64 - 2
+    original.header.save_flags, original.header.completed_runs = 65535, 4294967295
+    original.header.accumulated_meta_points, original.header.active_shrine_points = 42, 1
+    original.header.meta_upgrade_level, original.header.cosmetics_points = 123, 321
+    original.header.easy_mode, original.header.hard_mode = 255, 1
+    original.header.location, original.header.map_name, original.header.next_map_name = location["value"], "", "abc"
+    legacy.header.easy_mode, legacy.header.map_name = 255, "Cafe\u0301"
+    assert (root / "legacy.sav").read_bytes() == legacy.to_bytes()
     original.lua_state["GameState"]["GameplayTime"] = 20.125
     original.lua_state["GameState"]["TotalRequiredEnemyKills"] = 12
     state = original.lua_state["GameState"]

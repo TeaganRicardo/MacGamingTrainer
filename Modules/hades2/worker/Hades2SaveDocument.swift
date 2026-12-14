@@ -259,13 +259,13 @@ struct Hades2SaveDocument {
         try values[0].setScalar(value, path: path[...], createParent: createParent)
     }
 
-    func encoded(timestamp: UInt64? = nil) throws -> Data {
+    func encoded(headerEdits: [Range<Int>: Data] = [:]) throws -> Data {
         var lua = Data([UInt8(values.count)])
         for value in values { value.append(to: &lua) }
-        // A timestamp alone must not recompress the original Lua block.
+        // A header edit alone must not recompress the original Lua block.
         var result: Data
         if lua == originalLua {
-            guard let timestamp, timestamp != header.timestamp else { return original }
+            guard !headerEdits.isEmpty else { return original }
             result = original
         } else {
             guard lua.count <= Self.luaLimit else { throw invalidDocument("Luabins size exceeded.") }
@@ -274,11 +274,10 @@ struct Hades2SaveDocument {
             result.appendLE(UInt32(block.count))
             result.append(block)
         }
-        if let timestamp {
-            withUnsafeBytes(of: timestamp.littleEndian) { bytes in
-                let start = header.timestampOffset
-                result.replaceSubrange(start..<(start + bytes.count), with: bytes)
-            }
+        // Ranges are from the pinned input. Apply later fields first so a
+        // resized UTF-8 string cannot shift the destination of another edit.
+        for (range, bytes) in headerEdits.sorted(by: { $0.key.lowerBound > $1.key.lowerBound }) {
+            result.replaceSubrange(range, with: bytes)
         }
         guard result.count <= 64 * 1024 * 1024 else { throw invalidDocument("Save size exceeded.") }
         let sum = result.dropFirst(8).withUnsafeBytes {
