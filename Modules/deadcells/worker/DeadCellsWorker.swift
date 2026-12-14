@@ -25,7 +25,13 @@ final class DeadCellsWorker: WorkerAdapter {
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
-            return WorkerReply(try saves.dispatch(command, params: params))
+            do {
+                return WorkerReply(try saves.dispatch(command, params: params))
+            } catch let failure as WorkerFailure where command == SelectedWorkerCommand.saveEditorTarget.rawValue
+                && failure.presentation == "host.backend.error.invalidRequest" {
+                // Match the module's target-selection error without remapping workspace or recovery failures.
+                throw WorkerFailure("invalid_value", "deadcells.error.invalidValue")
+            }
         }
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
