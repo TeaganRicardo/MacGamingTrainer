@@ -8,8 +8,12 @@ extension Hades2SaveAdvanced {
         for (index, entry) in owner.entries.enumerated() {
             let key = Key(entry.key)
             var spellings = [key]
-            if case .number(let value) = key, let integer = Int64(exactly: value) {
-                spellings.append(.integer(NSNumber(value: integer)))
+            if case .number(let value) = key {
+                // Lua compares both zero signs equal. Query retains the
+                // caller's numeric spelling only for parent components.
+                if value == 0 { spellings.append(.number(-value)) }
+                if let n = Int64(exactly: value) { spellings.append(.integer(NSNumber(value: n))) }
+                else if let n = UInt64(exactly: value) { spellings.append(.integer(NSNumber(value: n))) }
             }
             for spelling in spellings {
                 let token = spelling.identity

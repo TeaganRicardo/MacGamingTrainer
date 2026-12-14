@@ -389,6 +389,39 @@ request("extra-limit-kept", "save_editor_review", full, ["language": "en"])
 request("extra-limit-close", "save_editor_close", full)
 do {
     let nested = request("child-open", "save_editor_open", [:], ["source": key(20)])
+    func childPage(_ slot: Int, _ number: Any) -> Object {
+        ["domain": "advanced", "language": "en", "path": [["saveContainer": "payload"], slot, number] as [Any]]
+    }
+    // Keep the signs even when the Host would serialize integral doubles as JSON integers.
+    let positive = ["luaType": "number", "encoding": "ieee754", "value": "0000000000000000"]
+    let negative = ["luaType": "number", "encoding": "ieee754", "value": "0000000000000080"]
+    let keys: [(Int, Any, Any)] = [(2, UInt64(1) << 63, ["luaType": "number", "encoding": "ieee754", "value": "000000000000e043"]), (2, positive, negative),
+                                   (3, negative, positive), (2, wide, floating)]
+    for (i, tuple) in keys.enumerated() {
+        let prefix = "child-key-\(i)"
+        let (slot, number, alias) = tuple
+        let page = request(prefix, "save_editor_query", nested, childPage(slot, number))
+        let id = (page["items"] as! [Object])[0]["id"] as! String
+        let stage = request(prefix + "-set", "save_editor_stage", nested, field(id, 99))
+        request(prefix + "-detail", "save_editor_detail", nested, ["entryId": id, "language": "en"])
+        if i == 3 {
+            let reused = request(prefix, "save_editor_query", nested, childPage(slot, lossy), failure: true)
+            precondition(reused["code"] as? String == "duplicate_conflict")
+            request(prefix, "save_editor_query", nested, childPage(slot, number))
+            request("child-lossy", "save_editor_query", nested, childPage(slot, lossy), failure: true)
+            let tagged: Object = ["luaType": "number", "value": lossy]
+            request("child-lossy-tag", "save_editor_query", nested, childPage(slot, tagged), failure: true)
+        } else {
+            let other = request(prefix + "-alias", "save_editor_query", nested, childPage(slot, alias))
+            let alternate = (other["items"] as! [Object])[0]["id"] as! String
+            precondition(id != alternate)
+            let overlap = request(prefix + "-conflict", "save_editor_stage", nested, field(alternate, 100), failure: true)
+            precondition(overlap["presentation"] as? String == "hades2.saveEditor.error.typedLuaConflict")
+        }
+        let review = request(prefix + "-review", "save_editor_review", nested, ["language": "en"])
+        precondition((stage as NSDictionary).isEqual(to: review))
+        request(prefix + "-clear", "save_editor_cancel", nested)
+    }
     let children = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("children.json"))) as! [Object]
     for (i, var edit) in children.enumerated() {
         let rejected = edit.removeValue(forKey: "rejected") != nil
@@ -1629,6 +1662,14 @@ def check_children(root, service, game, answers):
     source = {"rootId": "main", "relativePath": "Profile20.sav"}
     editor = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
     generation = answers["child-open"]["baselineGeneration"]
+    for i, (slot, number) in enumerate(((2, 2**63), (2, 0.0), (3, -0.0), (2, float(2**64)))):
+        prefix = f"child-key-{i}"
+        query = editor.query(domain="advanced", path=[{"saveContainer": "payload"}, slot, number], language="en")
+        assert answers[prefix]["items"] == query["items"]
+        expected = editor.stage(query["items"][0]["id"], "set", 99)
+        assert answers[f"{prefix}-set"] == dict(expected, baselineGeneration=generation)
+        check_detail(answers[f"{prefix}-detail"], editor, generation)
+        editor.cancel()
     edits = child_edits()
     for i, edit in enumerate(edits):
         actual = answers[f"child-{i}"]
@@ -1908,6 +1949,10 @@ def exercise(root):
         (1, table({"N": 1})), ("1", 3), (True, 2), ("\udcff", table({"bytes": "\udcfe"})),
         ("dup", table({"N": 1})), ("dup", table({"N": 2})), ("Café", None), ("Cafe\u0301", 7),
     ]))
+    nested.lua_values.extend([
+        LuaTable(0, 3, [(key, table({"N": 3})) for key in (2**63, 2**64, -0.0)]),
+        table({0.0: table({"N": 4})}),
+    ])
     (saves / "Profile20.sav").write_bytes(nested.to_bytes())
     (root / "children.json").write_text(json.dumps(child_edits()))
     (root / "extras.json").write_text(json.dumps(extra_edits(), allow_nan=False))
