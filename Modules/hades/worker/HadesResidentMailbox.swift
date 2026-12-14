@@ -19,7 +19,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         self.handoff = handoff
         let helper = module.appendingPathComponent("native/libMGTHadesCommandMailbox.dylib")
         guard FileManager.default.fileExists(atPath: helper.path) else {
-            throw WorkerFailure("operation_failed", "hades.error.directUnavailable",
+            throw WorkerFailure("operation_failed", "hades.error.directLibraryMissing",
                                 diagnostic: "Missing packaged Hades mailbox library.")
         }
         do {
@@ -74,14 +74,23 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         }
         let (seconds, fraction) = remaining.components
         let reply: MailboxCommandReply
+        let notReady = WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
         do {
-            reply = try lease.execute(source, timeout: Double(seconds) + Double(fraction) / 1e18) {
-                _, diagnostic in .unknown(diagnostic)
+            reply = try lease.execute(source, timeout: Double(seconds) + Double(fraction) / 1e18) { status, diagnostic in
+                // The native consumer proves that generation loss and stack
+                // exhaustion precede evaluation. Core must still ACK the ticket.
+                switch status {
+                case -1000, -1001: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
+                default: return .unknown(diagnostic)
+                }
             }
         } catch MailboxFailure.notStarted(let lost) {
             let failure = lost ? WorkerFailure("not_connected", "hades.error.notConnected")
                                : WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
             throw HadesColdConnect.NotStarted(id: id, failure: failure)
+        } catch MailboxFailure.rejected, MailboxFailure.invalidRequest {
+            // execute() rejected publication before the consumer could claim it.
+            throw HadesColdConnect.NotStarted(id: id, failure: notReady)
         } catch MailboxFailure.notSent {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
         }

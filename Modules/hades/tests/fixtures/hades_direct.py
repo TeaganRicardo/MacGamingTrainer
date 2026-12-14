@@ -134,17 +134,31 @@ def run(root, target, helper, candidate, ordinary, on_cold=None, reads=4):
                     current, duration = observe("status", str(i))
                     assert current == hero and line() == f"delivered {i + 4}"
                     report["read_ms"].append(duration)
+                for i, (mode, code) in enumerate((("generation", -1000), ("stack", -1001))):
+                    (root / mode).touch()
+                    failed, _ = request("status", mode)
+                    assert line() == f"declined {code}"
+                    assert failed["error"]["code"] == "runtime_not_ready" and not marker.exists(), failed
+                    (root / mode).unlink()
+                    assert observe("connect", "resume-" + mode)[0] == hero
+                    assert line() == f"delivered {reads + 4 + i}"
+                (root / "stale").touch()
+                stale, _ = request("status", "stale")
+                assert stale["error"]["code"] == "restart_required" and not marker.exists(), stale
+                assert line() == f"delivered {reads + 6}"
+                (root / "stale").unlink()
+                assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 7}"
                 (root / "lose").touch()
                 lost, _ = request("status", "lost")
                 assert lost["error"]["code"] == "outcome_unknown", lost
-                assert line() == f"delivered {reads + 4}"
+                assert line() == f"delivered {reads + 8}"
                 pending = marker.read_bytes()
                 assert json.loads(pending).get("outcome", "unknown") == "unknown"
             with start(ordinary) as worker:
                 refused, _ = request("connect", "retry")
                 assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending
             (root / "done").touch()
-            assert line() == f"done {reads + 4}" and peer.wait(5) == 0
+            assert line() == f"done {reads + 8}" and peer.wait(5) == 0
         finally:
             if peer.poll() is None:
                 peer.kill()

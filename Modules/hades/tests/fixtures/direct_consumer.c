@@ -18,7 +18,7 @@ typedef struct {
 static lua_State *state;
 static unsigned delivered;
 static int mgtMailboxIsReady(void) { return state != NULL; }
-static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == -1000; }
+static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == -1000 || status == -1001; }
 
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                           uint32_t pid, char *output, size_t size) {
@@ -38,9 +38,20 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
 #include "MailboxRendezvous.h"
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    if (access("generation", F_OK) == 0 || access("stack", F_OK) == 0) {
+        int status = access("generation", F_OK) == 0 ? -1000 : -1001;
+        printf("declined %d\n", status);
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, status, "not evaluated", 13, started);
+        if (status == -1000) mgt_mailbox_close(lease->slot, lease->hi, lease->lo);
+        return;
+    }
+    if (access("stale", F_OK) == 0)
+        luaL_dostring(state, "local m=MacGamingTrainerHades; m.saved=m.revision; m.revision='stale'");
     int status = luaL_loadbufferx(state, (const char *)request->source, request->length, "owned", "t");
     if (!status) status = lua_pcall(state, 0, 1, 0);
     if (!status && luaL_dostring(state, "assert(MacGamingTrainerHades.worldDefinitionsIdentity==expectedIdentity)")) status = 1;
+    if (access("stale", F_OK) == 0)
+        luaL_dostring(state, "local m=MacGamingTrainerHades; m.revision=m.saved");
     size_t length = 0;
     const char *reply = lua_tolstring(state, -1, &length);
     if (status) fprintf(stderr, "fixture: %s\n", reply);
