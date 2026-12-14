@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
             label, {key for key in payload.keys() | wanted.keys() if payload.get(key) != wanted.get(key)})
         assert row["checks"] == checks and row["ready"] == (state["status"] == "ready"), label
         hub = state["scene"] in ("house", "courtyard")
-        assert row["reward"] == (state["heroReady"] and (hub or "world" in state))
+        assert row["reward"] == (state["status"] == "ready" and (hub or "world" in state)), label
         warns = hub and state["heroReady"]
         assert row["temporaryWarning"] == ("hades.warning.runOwnedReset" if warns else None)
         assert row["rewardWarning"] == ("hades.warning.spawnedRewardReset" if warns else None)

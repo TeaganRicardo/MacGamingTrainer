@@ -3016,6 +3016,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
                      .replace("MODULE_VERSION", str(MODULE_PROTOCOL_VERSION)))
     initial_state = {
         "connected": True,
+        "scene": "run",
         "pid": 42,
         "heroReady": True,
         "resourcesReady": True,
