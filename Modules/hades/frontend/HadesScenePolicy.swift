@@ -6,7 +6,7 @@ struct HadesScenePolicy {
     let scene: String
     var isHub: Bool { scene == "house" || scene == "courtyard" }
 
-    func allowsReward(hasWorld: Bool) -> Bool { hasWorld || isHub }
+    func allowsReward(hasWorld: Bool) -> Bool { hasWorld ? scene == "run" : isHub }
     func warning(runOwned: Bool, key: String = Self.temporaryReset) -> String? {
         runOwned && isHub ? key : nil
     }
