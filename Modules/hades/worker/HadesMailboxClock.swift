@@ -39,6 +39,21 @@ final class HadesMailboxClock {
         catch { throw Self.transportFailure(error) }
     }
 
+    // The ordinary worker already owns a verified slot. Borrow that exact
+    // lease for one read; never install, replace or close a slot here.
+    private init(reading lease: CommandMailbox, endpoint: MailboxEndpoint, lifetime: ProcessLifetime,
+                 journal: RuntimeRecoveryJournal) {
+        self.endpoint = endpoint
+        self.lifetime = lifetime
+        self.journal = journal
+        box = lease
+    }
+
+    static func currentSpeed(on lease: CommandMailbox, endpoint: MailboxEndpoint, lifetime: ProcessLifetime,
+                             journal: RuntimeRecoveryJournal) throws -> Double {
+        try HadesMailboxClock(reading: lease, endpoint: endpoint, lifetime: lifetime, journal: journal).currentSpeed()
+    }
+
     private static func recoveryFailure(_ error: Error) -> WorkerFailure {
         switch error {
         case RecoveryFailure.confirmed:
@@ -110,6 +125,9 @@ final class HadesMailboxClock {
             case .incompatible, nil: return .failed(.refusal(MailboxFailure.rejected(reply.status, reply.diagnostic)))
             }
         }
+        if operation == .current && !reply.ready {
+            return refuse("runtime_not_ready", "hades.error.runtimeNotReady")
+        }
         guard (0...10).contains(reply.number) else {
             if operation == .current { return refuse("debugger_protocol", "hades.error.debuggerProtocol") }
             return .failed(.unknown("Invalid Hades clock readback"))
@@ -157,6 +175,10 @@ final class HadesMailboxClock {
                 try finish(pending)
                 if case MailboxFailure.rejected(let code, _) = error, code == MGT_RDV_UNAUTHORIZED,
                    method == "disconnect", !changed { throw error }
+            case "debugger_protocol" where operation == .current:
+                // A malformed scalar proves nothing about speed, but this
+                // read cannot have changed it. Do not strand a write marker.
+                try finish(pending)
             default: box.poison()
             }
             throw failure

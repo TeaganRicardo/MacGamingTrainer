@@ -114,8 +114,8 @@ final class HadesWorker: WorkerAdapter {
                 }
             }
             if !passive, let session {
-                try session.refresh(deadline: statusDeadline)
-                reply = try session.reply(current, desiredSpeed: desiredSpeed, deadline: statusDeadline)
+                let actual = try session.refresh(deadline: statusDeadline)
+                reply = try session.reply(current, desiredSpeed: desiredSpeed, actualSpeed: actual, deadline: statusDeadline)
             } else if let target {
                 guard let uuid = current.build?.uuid, let game = UUID(uuidString: uuid) else {
                     throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
@@ -124,8 +124,8 @@ final class HadesWorker: WorkerAdapter {
                 let mailbox = try HadesWorkerRuntime.direct(target, game: game)
                 let lease = HadesWorkerSession(target, mailbox: mailbox, journal: recovery)
                 session = lease
-                try lease.start(preferences: preferences, deadline: deadline)
-                reply = try lease.reply(current, desiredSpeed: desiredSpeed, deadline: deadline)
+                let actual = try lease.start(preferences: preferences, deadline: deadline)
+                reply = try lease.reply(current, desiredSpeed: desiredSpeed, actualSpeed: actual, deadline: deadline)
             } else {
                 let journal = describeRecovery(observing: passive ? current.lifetime : nil)
                 reply = current.reply(preferences: preferences, recovery: journal)

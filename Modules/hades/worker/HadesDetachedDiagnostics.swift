@@ -72,8 +72,14 @@ extension HadesPresence.Observation {
             add("currentScene", "hades.scene.unknown", ok: nil)
             add("hero", unavailable, ok: nil, name: "hero")
         }
-        add("speed", "hades.diagnostics.detail.speedDesired", ok: nil, name: "speed",
-            arguments: [String(format: "%g", desiredSpeed)])
+        if let features = reply.payload["features"] as? HadesPreferences.Fields,
+           let speed = features["gameSpeed"] as? HadesPreferences.Fields, let actual = speed["actual"] as? Double {
+            add("speed", "hades.diagnostics.detail.speedObserved", ok: true, name: "speed",
+                arguments: [String(format: "%g", desiredSpeed), String(format: "%g", actual)])
+        } else {
+            add("speed", "hades.diagnostics.detail.speedDesired", ok: nil, name: "speed",
+                arguments: [String(format: "%g", desiredSpeed)])
+        }
 
         let desired: HadesPreferences.Fields?
         do {
