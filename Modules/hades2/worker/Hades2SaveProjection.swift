@@ -110,8 +110,16 @@ extension Hades2SaveCodec {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
             items += flags.filter { $0["rawTyped"] == nil }
-            if story && !needle.isEmpty { items += try narrative.dialogue(document.gameState()) }
             items += relationships
+            if story && !needle.isEmpty {
+                let dialogue = try narrative.dialogue(document.gameState())
+                // Reuse the same request's verified source capture as the quest rows.
+                if let source = try? rewardSources() {
+                    items += sceneIndex.present(dialogue, source: source, search: needle, language: language)
+                } else {
+                    items += dialogue
+                }
+            }
             items += quests
             items += equipment.filter { $0["id"] as? String != "familiarSelection" }
             items += cards.filter { $0["rawTyped"] == nil }

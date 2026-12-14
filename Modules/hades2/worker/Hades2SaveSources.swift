@@ -14,6 +14,9 @@ struct Hades2SaveSources {
 
     func questSearchTerms(_ id: String) -> [String] { quests.entries[id] ?? [] }
 
+    let sceneText: URL
+    private(set) var sceneScripts = [(name: String, data: Data)]()
+
     private var quests = Definitions()
     private var resources = Definitions()
     private var rewardOwners: Result<[String: String], SaveFailure> = .failure(
@@ -79,6 +82,7 @@ struct Hades2SaveSources {
                 && directory(game.appendingPathComponent(prefix + "/" + text))
         }) else { throw Self.invalid("Missing selected Hades II source roots.") }
         let root = game.appendingPathComponent(base.0 + "/Scripts")
+        sceneText = game.appendingPathComponent(base.0 + "/" + base.1)
         var digests = [String: String]()
         guard let filenames = try? fs.contentsOfDirectory(atPath: root.path) else {
             throw Self.invalid("Unreadable selected Hades II source root.")
@@ -87,9 +91,12 @@ struct Hades2SaveSources {
             where name.hasSuffix(".lua") && !name.hasPrefix("._") {
             guard let data = fs.contents(atPath: root.appendingPathComponent(name).path) else { continue }
             if reset[name] != nil || declared?[name] != nil { digests[name] = saveHash(data) }
-            guard let raw = String(data: data, encoding: .utf8),
-                  raw.contains("QuestData") || raw.contains("ResourceData") else { continue }
-            scan(raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw)
+            guard let raw = String(data: data, encoding: .utf8) else { continue }
+            let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
+            if name.hasPrefix("NPCData_"), script.contains("TextLineSets") {
+                sceneScripts.append((name, data))
+            }
+            if script.contains("QuestData") || script.contains("ResourceData") { scan(script) }
         }
         guard reset.allSatisfy({ digests[$0.key] == $0.value }) else {
             throw Self.invalid("Unverified StoryResetData.lua.")
@@ -133,7 +140,7 @@ struct Hades2SaveSources {
     }
 
     // Mask comments and strings at the same UTF-16 offsets as the ownership scan.
-    private static let ignored = ##"--\[(=*)\[[\s\S]*?(?:\]\1\]|\z)|--[^\n]*|\[(=*)\[[\s\S]*?(?:\]\2\]|\z)|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)"##
+    static let ignored = ##"--\[(=*)\[[\s\S]*?(?:\]\1\]|\z)|--[^\n]*|\[(=*)\[[\s\S]*?(?:\]\2\]|\z)|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)"##
     private static let mask = try! NSRegularExpression(pattern: ignored)
     private static let assignment = try! NSRegularExpression(pattern:
         #"(?m)(?:^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?|\bOverwriteTableKeys\s*\(\s*(QuestData|ResourceData)\s*,\s*)\{"#)
