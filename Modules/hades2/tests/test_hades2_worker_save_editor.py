@@ -158,12 +158,18 @@ func stamp(_ value: Any) -> Object {
 request("stamp-noop", "save_editor_stage", a, stamp("000100"))
 request("stamp-base64", "save_editor_stage", a,
     stamp(["luaType": "string", "encoding": "base64", "value": "MDAxMjM="]))
+request("stamp-pad-bits", "save_editor_stage", a,
+    stamp(["luaType": "string", "encoding": "base64", "value": "MR=="]))
 request("stamp-undo", "save_editor_unstage", a, ["entryId": stampID, "language": "en"])
 request("stamp-stage", "save_editor_stage", a,
     stamp(["luaType": "string", "value": "00018446744073709551614"]))
 for (i, value) in (["", " 9", "+1", "1.0", "18446744073709551616", "１２", true, 9, String(repeating: "0", count: 4_301),
                     ["luaType": "number", "value": "7"]] as [Any]).enumerated() {
     request("stamp-invalid-\(i)", "save_editor_stage", a, stamp(value), failure: true)
+}
+for (i, malformed) in ["MTIz=", "MTIz====", "MTI==", "M=Iz"].enumerated() {
+    request("stamp-padding-\(i)", "save_editor_stage", a,
+        stamp(["luaType": "string", "encoding": "base64", "value": malformed]), failure: true)
 }
 request("stamp-stale", "save_editor_stage", a,
     ["entryId": String(stampID.dropLast()) + "3", "operation": "set", "value": "8"], failure: true)
@@ -1173,6 +1179,7 @@ def exercise(root):
     assert answers["gift-cancel"]["actionCount"] == 0
     compare_gifts("stamp-noop", expected.stage(STAMP_ID, "set", "000100"))
     compare_gifts("stamp-base64", expected.stage(STAMP_ID, "set", "123"))
+    compare_gifts("stamp-pad-bits", expected.stage(STAMP_ID, "set", "1"))
     compare_gifts("stamp-undo", expected.unstage(STAMP_ID))
     compare_gifts("stamp-stage", expected.stage(STAMP_ID, "set", "18446744073709551614"))
     compare_gifts("stamp-review", expected.review(language="zh-CN"))

@@ -22,7 +22,12 @@ struct Hades2SaveAdvanced {
               tag == nil || tag?["luaType"] as? String == "string" else { throw failure }
         let decimal: String
         if let encoding = tag?["encoding"], !(encoding is NSNull) {
-            guard encoding as? String == "base64", let data = Data(base64Encoded: text),
+            // Foundation accepts excess padding on some platforms. Require
+            // complete quartets and at most two trailing '=' like Python's
+            // validate=True; unused bits need not be canonical.
+            let padding = text.hasSuffix("==") ? 2 : text.hasSuffix("=") ? 1 : 0
+            guard encoding as? String == "base64", text.utf8.count.isMultiple(of: 4),
+                  !text.utf8.dropLast(padding).contains(61), let data = Data(base64Encoded: text),
                   let decoded = String(data: data, encoding: .utf8) else { throw failure }
             decimal = decoded
         } else {
