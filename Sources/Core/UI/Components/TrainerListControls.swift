@@ -104,9 +104,8 @@ extension EnvironmentValues {
     }
 }
 
-/// SwiftUI's bordered style paints disabled buttons dimly, even with no animation.
-/// While a different setting is being saved, render the same chrome without a
-/// live action. Keyboard activation is inert, and AX sees a disabled button.
+/// Keep the same native button across a transient admission barrier. Its
+/// chrome can stay enabled, but its action and AX state never follow the paint.
 struct TrainerActionButton<Label: View>: View {
     @Environment(\.trainerKeepsActionAppearance) private var keepAppearance
     let enabled: Bool
@@ -114,18 +113,19 @@ struct TrainerActionButton<Label: View>: View {
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
+    private func perform() {
+        guard enabled else { return }
+        action()
+    }
+
     var body: some View {
-        if !enabled && keepAppearance {
-            Button(role: role, action: {}, label: label)
-                .allowsHitTesting(false)
-                .focusable(false)
-                .accessibilityRepresentation {
-                    Button(role: role, action: {}, label: label).disabled(true)
-                }
-        } else {
-            Button(role: role, action: action, label: label)
-                .disabled(!enabled)
-        }
+        Button(role: role, action: perform, label: label)
+            .disabled(!enabled && !keepAppearance)
+            .allowsHitTesting(enabled || !keepAppearance)
+            .accessibilityRepresentation {
+                Button(role: role, action: perform, label: label)
+                    .disabled(!enabled)
+            }
     }
 }
 

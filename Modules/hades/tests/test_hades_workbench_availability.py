@@ -35,7 +35,7 @@ for raw in sys.stdin:
         release = log.with_suffix(".release_" + command)
         deadline = time.monotonic() + 5
         while not release.exists() and time.monotonic() < deadline:
-            time.sleep(.01)
+            time.sleep(.001 if log.parent.name.startswith("timing-") else .01)
         assert release.exists(), "fixture never released " + command
         release.unlink()
     result = {
@@ -253,6 +253,62 @@ func wait(_ reason: String, _ test: () -> Bool) {
             }
 
             let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
+            if caseName.hasPrefix("timing-") {
+                // Same mounted page and worker for both variants. Release the
+                // synthetic reply only after SwiftUI lays out the blocked row;
+                // stop after the ACK restores it. Exclude mounting, file setup,
+                // AX tree traversal and the quiet interval between samples.
+                let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
+                let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+                var values: [String: Any] = ["invincibility": false, "damageMultiplier": 1.0, "gameSpeed": 1.0]
+                healthPayload(81, features: values)
+                settle()
+                func render(_ label: String, until ready: () -> Bool) {
+                    let deadline = ProcessInfo.processInfo.systemUptime + 4
+                    repeat {
+                        host.layoutSubtreeIfNeeded()
+                        host.displayIfNeeded()
+                        if ready() { return }
+                        RunLoop.current.run(until: Date().addingTimeInterval(0.001))
+                    } while ProcessInfo.processInfo.systemUptime < deadline
+                    fatalError("timing probe failed to render \(label)")
+                }
+                let features: [HadesFeature] = [.invincibility, .damageMultiplier, .gameSpeed]
+                var times: [String: [Double]] = [:]
+                for round in 0...3 { // round zero warms every edit path
+                    let on = round.isMultiple(of: 2)
+                    for feature in features {
+                        let key = feature.rawValue
+                        if feature == .invincibility { values[key] = on }
+                        else { values[key] = on ? 1.5 : 1.0 }
+                        let response: [String: Any] = [
+                            "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
+                            "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": 81,
+                            "resources": ["Gems": 12], "canOpenSellTraits": true, "features": values,
+                            "activeFeatures": ["invincibility": on],
+                        ]
+                        try! JSONSerialization.data(withJSONObject: response).write(to: snapshot)
+                        try! Data().write(to: hold)
+                        HadesSectionProbe.sellStates = []
+                        var accepted: Bool?
+                        let start = ProcessInfo.processInfo.systemUptime
+                        observed.setFeature(feature, value: values[key]!) { accepted = $0 }
+                        render(key + " pending") { HadesSectionProbe.sellStates.last == false && observed.busy }
+                        try! Data().write(to: release)
+                        render(key + " ACK") {
+                            accepted == true && !observed.busy && HadesSectionProbe.sellStates.last == true
+                        }
+                        let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                        if round > 0 { times[key, default: []].append(ms) }
+                        settle()
+                    }
+                }
+                for feature in features {
+                    let samples = times[feature.rawValue]!
+                    print("hades_edit_latency \(caseName) \(feature.rawValue) median_ms=\(samples.sorted()[1]) samples=\(samples)")
+                }
+                return
+            }
             let detached: [String: Any] = [
                 "connected": false, "heroReady": false, "resourcesReady": false, "status": "disconnected",
                 "features": ["damageMultiplier": 1.5, "invincibility": false, "boonRarityEnabled": false,
@@ -804,7 +860,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
             localization.language = .en
         }
 
-        if caseName == "reduced" {
+        if caseName == "reduced" || caseName.hasPrefix("timing-") {
             checkObservationScope()
         } else if occupied {
             observe(roomAllowsActions: true)
@@ -1134,6 +1190,14 @@ def instrument_observation(root):
     patched[buttons] = root / buttons.name
     for path in (sidebar, buttons):
         content = (patched[path] if path == sidebar else path).read_text(encoding="utf-8")
+        if path == buttons:
+            # A separate process uses the same layout with simple disabled
+            # native buttons. The choice is constant for the entire run.
+            start = content.index(marker, content.index("struct TrainerActionButton<")) + len(marker)
+            end = content.index("\n    }\n}", start)
+            content = (content[:start] + '        if HadesSidebarProbe.plainButtons {\n'
+                       '            Button(role: role, action: action, label: label).disabled(!enabled)\n'
+                       '        } else {\n' + content[start:end] + '\n        }' + content[end:])
         setting = r"@Environment(\.accessibilityReduceMotion) private var reduceMotion"
         assert setting in content
         patched[path].write_text(content.replace(
@@ -1142,6 +1206,7 @@ def instrument_observation(root):
         ), encoding="utf-8")
     sidebar_probe = root / "HadesSidebarProbe.swift"
     sidebar_probe.write_text("""@MainActor package enum HadesSidebarProbe {
+    static let plainButtons = CommandLine.arguments.last == "timing-plain"
     package static var sectionPasses = 0
     package static var deferred = false
     package static func recordSections() { sectionPasses += 1 }
@@ -1168,7 +1233,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         source,
     ], output=binary, cwd=ROOT)
     failures = []
-    for case in ("owner", "nonowner", "reduced"):
+    for case in ("owner", "nonowner", "reduced", "timing-plain", "timing-stable"):
         folder = root / case
         folder.mkdir()
         worker = folder / "worker.py"
