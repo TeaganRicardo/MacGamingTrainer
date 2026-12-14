@@ -9,8 +9,8 @@ struct Hades2SaveAdvanced {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
     }
 
-    // The parser owns the writable scalar ranges. Never patch a version,
-    // namespace, sequence, or similarly named field in the Lua payload.
+    // Only scalar fields with a range in the original header are writable.
+    // Format changes own the conditional cosmetics slot, not a Lua key.
     struct HeaderEdit {
         let range: Range<Int>
         let bytes: Data
@@ -28,6 +28,7 @@ struct Hades2SaveAdvanced {
                 guard let input, case .number(let value) = (try? Key(component: input))?.lookup,
                       let n = UInt32(exactly: value), n <= UInt32.max >> ((4 - range.count) * 8)
                 else { throw failure }
+                if name == "game_version", !Hades2SaveHeader.versions.contains(UInt16(n)) { throw failure }
                 bytes = withUnsafeBytes(of: n.littleEndian) { Data($0.prefix(range.count)) }
                 // Negative zero is a distinct Lua intent even though SGB1
                 // encodes the same unsigned zero and Detail reads back zero.

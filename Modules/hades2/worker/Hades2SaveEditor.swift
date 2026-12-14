@@ -112,9 +112,19 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                     editable.insert(Data(claim.id.utf8))
                 }
             }
-            let continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
+            var continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
             codec.equipmentDrafts = continuous.filter(Hades2SaveEquipment.owns)
             var result = try dispatch(command, params: input)
+            if let header = codec.formatSource?.header {
+                // Neither a removed field nor an ID shifted by a layout
+                // change can still identify its old input on the new baseline.
+                for row in rows where row["domain"] as? String == "advanced" {
+                    let range = header.scalarRanges[row["rawId"] as! String]!
+                    if range.lowerBound >= header.cosmeticsSlot.lowerBound {
+                        continuous.removeAll { $0 == row["id"] as! String }
+                    }
+                }
+            }
             result["continuousDraftEntryIds"] = continuous.filter {
                 codec.removedInteractions[$0] == nil && (!Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0))
             }
@@ -276,6 +286,18 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             let index = actions.firstIndex { $0["id"] as? String == effect.owner } ?? (actions.count - 1)
             changes.append(effect.raw)
             actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect.localized]
+        }
+        if let header = codec.formatSource?.header,
+           let index = actions.firstIndex(where: {
+               $0["domain"] as? String == "advanced" && $0["rawId"] as? String == "game_version"
+           }) {
+            var effect: SaveObject = ["id": "linked:save-container:cosmetics_points", "domain": "advanced",
+                "rawId": "cosmetics_points", "operation": "set", "name": "Cosmetics points",
+                "before": header.cosmetics.map { $0 as Any } ?? NSNull(),
+                "after": header.cosmetics == nil ? 0 : NSNull() as Any]
+            changes.append(effect)
+            effect["name"] = language == "zh-CN" ? "装饰点数 · 格式字段" : "Cosmetics points · format field"
+            actions[index]["effects"] = [effect]
         }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,
                 "physicalChangeCount": changes.count, "actionCount": actions.count,
