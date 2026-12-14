@@ -20,9 +20,9 @@ from build_inputs import runtime_source_files
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
-from games.hades2.save_advanced import AdvancedMutationError
+from games.hades2.save_advanced import AdvancedMutationError, typed_value
 from games.hades2.save_arcana import CARDS, LAYOUT
-from games.hades2.save_document import Hades2SaveDocument, LuaTable, _encode_luabins
+from games.hades2.save_document import Hades2SaveDocument, LuaTable, _MAX_DECOMPRESSED_BYTES, _encode_luabins
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
@@ -202,6 +202,8 @@ request("header-review", "save_editor_review", a, ["language": "zh-CN"])
 let target = root.appendingPathComponent("saves/Profile3.sav")
 let newer = try Data(contentsOf: root.appendingPathComponent("newer.sav"))
 try newer.write(to: target, options: .atomic)
+func extra(_ key: Int) -> String { #"save-container:["payload",\#(key)]:\#(key - 1)"# }
+request("extra-hot", "save_editor_stage", a, field(extra(1), ["luaType": "boolean", "value": false] as Object))
 request("interrupted", "save_editor_apply", a, ["allowRunning": true], failure: true)
 let afterRollback = try Data(contentsOf: target)
 precondition(afterRollback == newer)
@@ -318,6 +320,70 @@ request("names-compact", "save_editor_apply", renamed, ["allowRunning": true,
     "draftEntryIds": [notable(2), notable(3), notable(4), notable(5), flagsID]])
 try Data(contentsOf: namePath).write(to: root.appendingPathComponent("compact.sav"))
 request("names-close", "save_editor_close", renamed)
+let extras = request("extra-open", "save_editor_open", [:], ["source": key(18)])
+// NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
+let wide = NSDecimalNumber(string: "18446744073709551616")
+let lossy = NSDecimalNumber(string: "18446744073709551617")
+func nestedExtra(_ key: NSNumber, _ value: NSNumber) -> Object {
+    let pair: Object = ["key": ["luaType": "number", "value": key] as Object,
+                        "value": ["luaType": "number", "value": value] as Object]
+    let outer: Object = ["key": ["luaType": "string", "value": "nested"],
+                         "value": ["luaType": "table", "entries": [pair]] as Object]
+    return field(extra(2), ["luaType": "table", "entries": [outer]] as Object)
+}
+for position in ["key", "value"] {
+    let prefix = "extra-wide-" + position
+    let valid = nestedExtra(wide, wide)
+    let invalid = position == "key" ? nestedExtra(lossy, wide) : nestedExtra(wide, lossy)
+    let receipt = request(prefix, "save_editor_stage", extras, valid)
+    let conflict = request(prefix, "save_editor_stage", extras, invalid, failure: true)
+    precondition(conflict["code"] as? String == "duplicate_conflict")
+    let bad = request(prefix + "-bad", "save_editor_stage", extras, invalid, failure: true)
+    let replay = request(prefix + "-bad", "save_editor_stage", extras, invalid, failure: true)
+    precondition((bad as NSDictionary).isEqual(to: replay))
+    let kept = request(prefix + "-kept", "save_editor_review", extras, ["language": "en"])
+    precondition((receipt as NSDictionary).isEqual(to: kept))
+}
+let floating = NSNumber(value: Double(0x1p64))
+request("extra-wide-mixed", "save_editor_stage", extras, nestedExtra(wide, floating))
+let swapped = request("extra-wide-mixed", "save_editor_stage", extras, nestedExtra(floating, wide), failure: true)
+precondition(swapped["code"] as? String == "duplicate_conflict")
+request("extra-wide-clear", "save_editor_cancel", extras)
+let extraPath = root.appendingPathComponent("saves/Profile18.sav")
+let values = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("extras.json"))) as! [Object]
+for (i, var edit) in values.enumerated() {
+    let rejected = edit.removeValue(forKey: "rejected") != nil
+    request("extra-edit-\(i)", "save_editor_stage", extras, edit, failure: rejected)
+}
+let removeExtra: Object = ["entryId": extra(4), "operation": "unset", "language": "en"]
+request("extra-conflict", "save_editor_stage", extras, removeExtra, failure: true)
+request("extra-query", "save_editor_query", extras, ["domain": "advanced", "language": "en",
+    "path": [["saveContainer": "payload"]]])
+request("extra-detail", "save_editor_detail", extras, ["entryId": extra(4), "language": "en"])
+request("extra-target", "save_editor_target", extras, ["target": key(18)])
+request("extra-review", "save_editor_review", extras, ["language": "zh-CN"])
+let draftKeys = (1...7).map(extra) + [notable(2)]
+let edited = request("extra-apply", "save_editor_apply", extras, ["allowRunning": true, "draftEntryIds": draftKeys])
+try Data(contentsOf: extraPath).write(to: root.appendingPathComponent("extras.sav"))
+request("extra-last", "save_editor_stage", edited, ["entryId": extra(7), "operation": "unset", "language": "en"])
+request("extra-last-detail", "save_editor_detail", edited, ["entryId": extra(7), "language": "en"])
+request("extra-cancel", "save_editor_cancel", edited)
+request("extra-delete", "save_editor_stage", edited, removeExtra)
+request("extra-reverse", "save_editor_stage", edited, field(extra(3), "bad"), failure: true)
+request("extra-undo", "save_editor_unstage", edited, ["entryId": extra(4), "language": "en"])
+request("extra-redo", "save_editor_stage", edited, removeExtra)
+for i in [4, 7] {
+    request("extra-shift-\(i)", "save_editor_detail", edited, ["entryId": extra(i), "language": "en"])
+}
+request("extra-name", "save_editor_stage", edited, field(notable(2), "Second"))
+request("extra-compact", "save_editor_apply", edited, ["allowRunning": true, "draftEntryIds": draftKeys])
+try Data(contentsOf: extraPath).write(to: root.appendingPathComponent("extras-compact.sav"))
+request("extra-close", "save_editor_close", edited)
+let full = request("extra-limit-open", "save_editor_open", [:], ["source": key(19)])
+request("extra-limit-exact", "save_editor_stage", full, field(extra(1), "B"))
+request("extra-limit-over", "save_editor_stage", full, field(extra(1), "BC"), failure: true)
+request("extra-limit-kept", "save_editor_review", full, ["language": "en"])
+request("extra-limit-close", "save_editor_close", full)
 func resource(_ name: String, _ value: Any) -> Object {
     ["entryId": "resource:" + name, "operation": "set", "value": value, "language": "en"]
 }
@@ -404,9 +470,6 @@ for (id, operation, value) in [
     request("invalid-\(id)-\(value)", "save_editor_stage", records,
             ["entryId": id, "operation": operation, "value": value], failure: true)
 }
-// NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
-let wide = NSDecimalNumber(string: "18446744073709551616")
-let lossy = NSDecimalNumber(string: "18446744073709551617")
 for size in [0, 70_000] {
     var edit: Object = ["entryId": "history:run:1:GameplayTime", "operation": "set", "value": wide,
                         "extra": lossy, "padding": String(repeating: " ", count: size)]
@@ -887,14 +950,17 @@ VERSION_ID = 'save-container:["header","game_version"]:0'
 WRITABLE_HEADER_IDS = {STAMP_ID, VERSION_ID, 'save-container:["header","easy_mode"]:8', *(item["entryId"] for item in header_edits(HEADER_EDITS))}
 
 
-def writable_header(row):
+def writable_advanced(row):
+    if len(row["path"]) == 2 and row["path"][0] == {"saveContainer": "payload"}:
+        row["mutationKinds"] = ["set", "unset"]  # No table membership commands yet.
+        return True
     return row["id"] in WRITABLE_HEADER_IDS or row["id"].startswith('save-container:["header","notable_lua_data",')
 
 
 def check_detail(actual, editor, generation):
     row = editor.investigate(actual["entryId"], language="en")
     row["baselineGeneration"] = generation
-    if not writable_header(row):
+    if not writable_advanced(row):
         row.update(editable=False, mutationKinds=[],
                    readOnlyReason="Native Save Editor can currently only display this record.")
     assert actual == row, actual["entryId"]
@@ -961,7 +1027,7 @@ def check_records(answers, editor, root):
     for i, query in enumerate(advanced_queries()):
         page = editor.query(**query)
         for row in page["items"]:
-            if row["editable"] and not writable_header(row):
+            if row["editable"] and not writable_advanced(row):
                 row.update(editable=False, mutationKinds=[], readOnlyReason=(
                     "原生存档编辑器暂时只支持查看这条记录。" if query["language"] == "zh-CN"
                     else "Native Save Editor can currently only display this record."))
@@ -1417,11 +1483,99 @@ def check_equipment(root, answers, workspace):
 
 
 # Python's upgrade validator sees the uninitialized cosmetics field when a
-# second header edit sorts after game_version, regardless of click order.
+# second container edit sorts after game_version, regardless of click order.
 UPGRADE_CONFLICTS = header_edits([
     ("save_flags", 1, 9), ("timestamp", 2, "9"), ("location", 3, "New"),
     ("meta_upgrade_level", 7, 9), ("hard_mode", 9, 9), ("map_name", 11, "New"), ("next_map_name", 12, "New"),
-])
+]) + [dict(entryId='save-container:["payload",2]:1', operation="set", value=4, language="en")]
+
+
+def extra_edits():
+    replacements = LuaTable(1, 4, [(1, "number"), (True, "boolean"), ("1", "text"), ("dup", 7), ("dup", None)])
+    edits = [(1, typed_value(-0.0)), (2, typed_value(replacements)), (3, "Cafe\u0301"), (4, typed_value(None)),
+             (5, typed_value("\udcfe\x00")), (6, typed_value(float("nan"))),
+             (6, {"luaType": "number", "encoding": "ieee754", "value": "020000000000f07f"})]
+    bad = [(1, False), (1, {"luaType": "number", "encoding": "nonfinite", "value": "bad"}),
+           (1, {"luaType": "string", "encoding": "base64", "value": "MTI=="}),
+           (2, dict(typed_value(replacements), arraySize=True)),
+           (2, {"luaType": "table", "entries": [{"key": typed_value(float("nan")), "value": typed_value(1)}]})]
+    return [dict(entryId=f'save-container:["payload",{i}]:{i-1}', operation="set", value=value, **params)
+            for items, params in [(edits, {"language": "en"}), (bad, {"rejected": True})] for i, value in items] + [
+        dict(entryId='save-container:["payload",2]:0', operation="set", value=3, rejected=True)]
+
+
+def check_extras(root, service, game, answers):
+    source = {"rootId": "main", "relativePath": "Profile18.sav"}
+    editor = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
+    generation = answers["extra-open"]["baselineGeneration"]
+    ids = [f'save-container:["payload",{i}]:{i-1}' for i in range(1, 8)]
+    draft_ids = [*ids, 'save-container:["header","notable_lua_data",2]:1']
+
+    def review(key, expected):
+        for action in expected["actions"]:
+            if action["typedBefore"]["luaType"] == "table":
+                action["mutationKinds"] = ["set", "unset"]
+        assert answers[key] == dict(expected, baselineGeneration=generation), key
+
+    for position in ("key", "value"):
+        key = "extra-wide-" + position
+        pair = {"key": typed_value(2**64), "value": typed_value(2**64)}
+        nested = {"luaType": "table", "entries": [{"key": typed_value("nested"),
+                  "value": {"luaType": "table", "entries": [pair]}}]}
+        editor.stage(ids[1], "set", nested)
+        pair[position]["value"] += 1
+        try:
+            editor.stage(ids[1], "set", nested)
+        except AdvancedMutationError as error:
+            assert answers[key + "-bad"]["presentation"] == error.presentation
+        else:
+            raise AssertionError(position)
+        review(key + "-kept", editor.review())
+    editor.cancel()
+    for i, edit in enumerate(extra_edits()):
+        key = f"extra-edit-{i}"
+        try:
+            result = editor.stage(edit["entryId"], "set", edit["value"])
+        except AdvancedMutationError as error:
+            assert (answers[key]["code"], answers[key]["presentation"]) == (error.code, error.presentation)
+        else:
+            review(key, result)
+    query = editor.query(domain="advanced", path=[{"saveContainer": "payload"}], language="en")
+    for item in query["items"]:
+        assert writable_advanced(item)
+    assert answers["extra-query"]["items"] == query["items"]
+    check_detail(answers["extra-detail"], editor, generation)
+    review("extra-review", editor.review(language="zh-CN"))
+    for key in ("extra-conflict", "extra-reverse"):
+        assert answers[key]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    for suffix, answer in (("", "extra-apply"), ("-compact", "extra-compact")):
+        if suffix:
+            generation = answers["extra-apply"]["baselineGeneration"]
+            review("extra-last", editor.stage(ids[6], "unset"))
+            check_detail(answers["extra-last-detail"], editor, generation)
+            editor.cancel()
+            review("extra-delete", editor.stage(ids[3], "unset"))
+            review("extra-undo", editor.unstage(ids[3]))
+            review("extra-redo", editor.stage(ids[3], "unset"))
+            for i in (4, 7):
+                check_detail(answers[f"extra-shift-{i}"], editor, generation)
+            editor.stage(draft_ids[-1], "set", "Second")
+        result = editor.apply(draft_entry_ids=draft_ids)
+        assert answers[answer]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"]
+        actual = Hades2SaveDocument.load(root / f"extras{suffix}.sav")
+        assert actual.header == editor.document.header
+        assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
+
+    editor = Hades2SaveWorkspace.open(service, source=dict(source, relativePath="Profile19.sav"), game_path=game)
+    generation = answers["extra-limit-open"]["baselineGeneration"]
+    review("extra-limit-exact", editor.stage(ids[0], "set", "B"))
+    try:
+        editor.stage(ids[0], "set", "BC")
+    except AdvancedMutationError as error:
+        assert answers["extra-limit-over"]["presentation"] == error.presentation
+    else:
+        raise AssertionError("oversized luabins")
+    review("extra-limit-kept", editor.review())
 
 
 def check_notable(root, service, game, answers):
@@ -1560,6 +1714,7 @@ def exercise(root):
     people["Odysseus"] = table({"GiftPoints": 3, "FutureGift": 1})
     gifts.lua_state["GameState"]["GiftRecord"] = table(people)
     gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
+    gifts.lua_values.extend([12.5, "\udcfe"])
     (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
     gifts.lua_state["GameState"]["LifetimeResourcesGained"] = LuaTable(0, 6, [
         (True, 1), ("Café", 2), ("Cafe\u0301", 3), ("Duplicate", 4), ("Duplicate", 5), ("Binary\udcff", 6)])
@@ -1647,6 +1802,7 @@ def exercise(root):
     (root / "upgrade.json").write_text(json.dumps(UPGRADE_CONFLICTS))
     (root / "invalid-headers.json").write_text(json.dumps(invalid_headers, ensure_ascii=False))
     legacy = Hades2SaveDocument.from_bytes(records.to_bytes())
+    legacy.lua_values.append(1)
     legacy.header.game_version, legacy.header.cosmetics_points, legacy.header.map_name = 17, None, "Café"
     (saves / "Profile15.sav").write_bytes(legacy.to_bytes())
     legacy.header.game_version, legacy.header.cosmetics_points = 18, 5
@@ -1655,6 +1811,15 @@ def exercise(root):
     names.header.notable_lua_data = ("GameState", "Café", "Café", "Cafe\u0301", "CurrentRun")
     names.lua_values.extend([None, "\udcff"])
     (saves / "Profile17.sav").write_bytes(names.to_bytes())
+    extras = Hades2SaveDocument.from_bytes(document(18, "payload"))
+    extras.lua_values.extend([0, None, "Café", "\udcff", table({"Original": True}), float("nan"),
+                              LuaTable(0, 2, [("\udcfe", None), ("\udcfe", True)])])
+    (saves / "Profile18.sav").write_bytes(extras.to_bytes())
+    full = Hades2SaveDocument.from_bytes(document(19, "limit"))
+    full.lua_values.extend(["A", ""])
+    full.lua_values[-1] = "x" * (_MAX_DECOMPRESSED_BYTES - len(_encode_luabins(full.lua_values)))
+    (saves / "Profile19.sav").write_bytes(full.to_bytes())
+    (root / "extras.json").write_text(json.dumps(extra_edits(), allow_nan=False))
     legacy.header.game_version, legacy.header.cosmetics_points = 17, None
     (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))
     (root / "edits.json").write_text(json.dumps(list(record_edits())))
@@ -1778,17 +1943,19 @@ def exercise(root):
     assert answers["header-view"]["items"] == expected.query(
         domain="advanced", language="en", path=[{"saveContainer": "header"}], search="location")["items"]
     assert answers["location-reopen"]["value"] == location["value"]
+    compare_gifts("extra-hot", expected.stage('save-container:["payload",1]:0', "set", typed_value(False)))
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
     assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
     result = answers["apply"]
-    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 17
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 18
     assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
     assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints", STAMP_ID, location["entryId"]]
     previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
     assert (previous["root"] / "files/main/Profile3.sav").read_bytes() == (root / "newer.sav").read_bytes()
     actual = Hades2SaveDocument.load(root / "installed.sav")
     original = Hades2SaveDocument.from_bytes(initial["Profile2.sav"])
+    original.lua_values[1] = False
     original.header.timestamp = 2**64 - 2
     original.header.save_flags, original.header.completed_runs = 65535, 4294967295
     original.header.accumulated_meta_points, original.header.active_shrine_points = 42, 1
@@ -1888,6 +2055,7 @@ def exercise(root):
     assert _encode_luabins(applied.lua_values) == _encode_luabins(social.document.lua_values)
     counts = applied.lua_state["GameState"]["NPCInteractions"]
     assert "NPC_Hecate_01" not in counts and "NPC_HorseAndChariot_01" not in counts and counts["Future"] == 0
+    check_extras(root, service, game, answers)
     check_notable(root, service, game, answers)
     check_layout(root, service, game, answers)
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")

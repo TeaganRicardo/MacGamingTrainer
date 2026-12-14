@@ -115,11 +115,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             var continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
             codec.equipmentDrafts = continuous.filter(Hades2SaveEquipment.owns)
             var result = try dispatch(command, params: input)
-            // A version switch moves top-level header fields, not nested
-            // name IDs. A removal shifts only that key and later names.
+            // Deletions shift only their own vector. A format switch
+            // moves top-level header fields, not payload or name IDs.
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
-                if let key = Int(raw) {
+                if (row["id"] as! String).hasPrefix(#"save-container:["payload","#) {
+                    let key = Int(raw)!
+                    guard codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: key) }) else { continue }
+                } else if let key = Int(raw) {
                     guard let removed = codec.compactedNames?.key, key >= removed else { continue }
                 } else {
                     guard let header = codec.formatSource?.header,
@@ -148,10 +151,18 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first,
                   (row["operations"] as! [String]).contains(operation)
                 else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
-            let edit = try Hades2SaveAdvanced.HeaderEdit(row: row, header: document.file.header,
-                                                         operation: operation, input: input["value"])
-            if edit.unchanged { verb = "save_editor_unstage" }
-            else { input["value"] = edit }
+            if id.hasPrefix(#"save-container:["payload","#) {
+                let key = Int(row["rawId"] as! String)!
+                let edit = try Hades2SaveAdvanced.PayloadEdit(key: key, before: document.file.values[key],
+                                                              operation: operation, input: input["value"])
+                if edit.unchanged { verb = "save_editor_unstage" }
+                else { input["value"] = edit }
+            } else {
+                let edit = try Hades2SaveAdvanced.HeaderEdit(row: row, header: document.file.header,
+                                                             operation: operation, input: input["value"])
+                if edit.unchanged { verb = "save_editor_unstage" }
+                else { input["value"] = edit }
+            }
         }
         if command == "save_editor_stage", let id = input["entryId"] as? String, Hades2SaveEquipment.owns(id) {
             guard let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
@@ -231,7 +242,21 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             var change: SaveObject = ["id": id, "domain": row["domain"]!, "rawId": row["rawId"]!,
                 "operation": operations == ["setEnum"] ? "setEnum" : action["operation"]!,
                 "before": row["value"] ?? row["displayValue"]!, "after": header?.after ?? action["value"]!]
-            changes.append(change)
+            let payload = action["value"] as? Hades2SaveAdvanced.PayloadEdit
+            if let payload {
+                let before = Hades2SaveAdvanced.typed(payload.before), after = Hades2SaveAdvanced.typed(payload.after ?? .null)
+                change["before"] = Hades2SaveAdvanced.PayloadEdit.display(before)
+                change["after"] = Hades2SaveAdvanced.PayloadEdit.display(after)
+                changes.append(change)
+                change["beforePresent"] = true
+                change["afterPresent"] = payload.after != nil
+                change["typedBefore"] = before
+                change["typedAfter"] = after
+                change["typedValue"] = after
+                let display = payload.after == nil ? before : after
+                change["valueType"] = display["encoding"] as? String == "base64" ? "binary" : display["luaType"]
+                change["warning"] = row["warning"]
+            } else { changes.append(change) }
             if let present = row["beforePresent"] {
                 change["beforePresent"] = present
                 change["afterPresent"] = true
@@ -250,7 +275,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["entityId"] = row["entityId"] ?? "entry:" + id
             change["entityName"] = row["entityName"] ?? row["name"]
             change["mutationKinds"] = operations
-            for field in ["name", "englishName", "valueType"] { change[field] = row[field] }
+            for field in ["name", "englishName", "valueType"] where change[field] == nil { change[field] = row[field] }
             change["constraints"] = row["constraints"] ?? SaveObject()
             change["choices"] = row["choices"] ?? [String]()
             change["choiceNames"] = row["choiceNames"] ?? [String: String]()
