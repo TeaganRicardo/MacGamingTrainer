@@ -6,6 +6,7 @@ import MachO
 struct HadesPresence {
     struct Build {
         let bundle: URL
+        let selected: Bool
         let steam: String
         let uuid: String?
         let mismatch: String?
@@ -20,6 +21,14 @@ struct HadesPresence {
         var ambiguous = false
         var build: Build?
         var warnings: [String]?
+
+        // Diagnostics may report an installed fallback when the selected
+        // executable disappeared. Only an inspected selection can own a lease.
+        var verifiedTarget: BackendTarget? {
+            guard !ambiguous, let lifetime, let executable, let build, build.selected,
+                  build.uuid != nil, build.mismatch == nil else { return nil }
+            return BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable(executable.path))
+        }
 
         func reply(preferences: [String: Any], recovery: [String: Any]?, error: Bool = false) -> WorkerReply {
             let pid = lifetime?.pid
@@ -39,6 +48,10 @@ struct HadesPresence {
     private let home: URL
     private let probe: BackendTargetProbe
     private let appID: String
+    var launchURL: URL? {
+        guard !appID.isEmpty, appID.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return URL(string: "steam://run/" + appID)
+    }
     private let executableName: String
     let supportedBuild: [String: Any]
     private let supportedVersion: String
@@ -103,7 +116,8 @@ struct HadesPresence {
             let uuid = install.sliceUUID(cpu: CPU_TYPE_X86_64)
             let mismatch = uuid == supportedUUID ? nil : "uuid \(uuid ?? "?") != \(supportedUUID)"
             if active != nil { result.warnings = warnings }
-            result.build = Build(bundle: install.bundle, steam: build, uuid: uuid, mismatch: mismatch, warnings: warnings)
+            result.build = Build(bundle: install.bundle, selected: active != nil, steam: build,
+                                 uuid: uuid, mismatch: mismatch, warnings: warnings)
         }
         if active != nil && (!exists || result.build?.mismatch != nil) {
             result.status = "incompatible"

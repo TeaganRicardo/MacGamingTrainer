@@ -246,6 +246,7 @@
     "hades.invincibilityHelp": "跨房间保持无敌，保留游戏原有保护。",
     "hades.error.notRunning": "请先启动 Hades。",
     "hades.error.ambiguousTarget": "发现多个 Hades 进程，请保留一个后重试。",
+    "hades.error.directUnavailable": "此版本未包含 Hades Direct 接入组件，未尝试连接。",
     "hades.error.notConnected": "Hades 连接已断开，请重新连接。",
     "hades.error.invalidValue": "修改值无效。",
     "hades.input.invalid": "输入值无效，已恢复当前值。",

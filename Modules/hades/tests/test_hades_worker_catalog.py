@@ -33,6 +33,7 @@ from hades_worker_saves import check_save_worker
 from hades_interrupted_apply import check_interrupted_apply
 from hades_worker_profiles import check_profile_worker
 from hades_worker_recovery import check_recovery_worker
+from hades_worker_session import check_worker_session
 from unittest.mock import patch
 
 
@@ -322,4 +323,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         ])["replies"]
         assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
         assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
+        assert refused["error"]["presentation"] == "hades.error.directUnavailable"
+        check_worker_session(root, launcher, invoke, metadata["steamAppId"])
     print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 2 * len(detached) + 1} full Host receipt comparisons match")
