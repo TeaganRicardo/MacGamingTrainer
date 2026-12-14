@@ -110,8 +110,16 @@ extension Hades2SaveCodec {
                 items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
             }
             items += flags.filter { $0["rawTyped"] == nil }
-            if story && !needle.isEmpty { items += try narrative.dialogue(document.gameState()) }
             items += relationships
+            if story && !needle.isEmpty {
+                let dialogue = try narrative.dialogue(document.gameState())
+                // Reuse the same request's verified source capture as the quest rows.
+                if let source = try? rewardSources() {
+                    items += sceneIndex.present(dialogue, source: source, search: needle, language: language)
+                } else {
+                    items += dialogue
+                }
+            }
             items += quests
             items += equipment.filter { $0["id"] as? String != "familiarSelection" }
             items += cards.filter { $0["rawTyped"] == nil }
@@ -126,7 +134,8 @@ extension Hades2SaveCodec {
             let state = try document.gameState()
             items += quests + cards
             items += try Hades2SaveHistory(text: text, zh: zh).objectives(state, includeStored: true, discovery: true)
-            items = try discover(items + flags + relationships + equipment, state: state, search: needle, filter: filter, zh: zh)
+            items = try discover(items + flags + relationships + equipment, document: document,
+                                 search: needle, filter: filter, zh: zh)
         } else {
             items.removeAll { row in
                 (!["progression", "quests", "arcana", "dialogue", "resources"].contains(domain) && row["domain"] as? String != domain) || (!needle.isEmpty && !["rawId", "name", "englishName"].contains {
@@ -244,10 +253,9 @@ extension Hades2SaveCodec {
         return ((value as? NSNumber)?.doubleValue ?? 0) != 0
     }
 
-    /// Discovery in this diagnostic worker is confined to the semantic catalog.
-    /// Raw paths and authored narrative investigations stay in the Python workspace.
-    private func discover(_ rows: [SaveObject], state: LuaValue, search: String,
-                          filter: String, zh: Bool) throws -> [SaveObject] {
+    private func discover(_ rows: [SaveObject], document: Hades2SaveDocument,
+                          search: String, filter: String, zh: Bool) throws -> [SaveObject] {
+        let state = try document.gameState()
         let rank = ["observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3]
         let messages = [
             "readOnly": ("当前可识别，但尚无经过验证的独立写入所有权。",
@@ -306,10 +314,27 @@ extension Hades2SaveCodec {
             else { row["reason"] = zh ? label.0 : label.1 }
             matches.append(row)
         }
-        func key(_ row: SaveObject) -> (Int, Int, String, String, String) {
-            (rank[row["state"] as! String] ?? 4, row["editable"] as! Bool ? 0 : 1,
-             (row["group"] as? String ?? "").lowercased(), (row["name"] as! String).lowercased(), (row["rawId"] as! String).lowercased())
+        // Exclude every semantic path before search/filtering. A hidden semantic
+        // owner must not reappear under an independent raw identity.
+        if !search.isEmpty && ["all", "unknown", "ambiguous", "readOnly"].contains(filter) {
+            let paths = Set(rows.map { ($0["path"] as! [String]).map(Hades2SaveAdvanced.Key.text) })
+            matches += Hades2SaveAdvanced(zh: zh).discover(document.values[0], excluding: paths, search: search, filter: filter)
         }
-        return matches.sorted { key($0) < key($1) }
+        // Swift String comparison merges composed/decomposed spellings. Keep
+        // Python's scalar order and original occurrence order across pages.
+        let keyed = matches.map { row in
+            let order = (rank[row["state"] as! String] ?? 4, row["editable"] as! Bool ? 0 : 1)
+            let labels = ["group", "name", "rawId"].map {
+                (row[$0] as? String ?? "").folding(options: .caseInsensitive, locale: nil)
+            }
+            return (order: order, labels: labels, row: row)
+        }
+        return keyed.sorted { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            for (a, b) in zip(lhs.labels, rhs.labels) where !a.utf8.elementsEqual(b.utf8) {
+                return a.utf8.lexicographicallyPrecedes(b.utf8)
+            }
+            return false
+        }.map(\.row)
     }
 }

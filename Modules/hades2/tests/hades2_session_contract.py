@@ -17,6 +17,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 if __name__ == "__main__":
     sys.path[:0] = [str(FIXTURES.parent), str(FIXTURES.parents[3] / "tests")]
 from hades2_worker_connect import check_connect
+from hades2_worker_recovery import check_recovery
 from hades2_worker_scenes import DATA_DIR, scene_replies
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
@@ -118,7 +119,8 @@ def check(staged, limit):
         replies = scene_replies(root, run, "swift", limit)
         check_runtime_reset(root)
         check_connect(root, run, directory)
-        return replies
+        recovery = check_recovery(root, run, directory)
+        return dict(scenes=replies, recovery=recovery)
 
 
 if __name__ == "__main__":
@@ -127,7 +129,7 @@ if __name__ == "__main__":
     parser.add_argument("--limit", type=int, default=8192)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    replies = check(args.staged, args.limit)
+    evidence = check(args.staged, args.limit)
     if args.output:
-        args.output.write_text(json.dumps(replies))
-    print("Hades II independent scene, runtime reset and scripted Connect contracts passed")
+        args.output.write_text(json.dumps(evidence))
+    print("Hades II independent scene, runtime reset, Connect and recovery contracts passed")

@@ -252,6 +252,15 @@ let advanced = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appe
 for (i, query) in advanced.enumerated() {
     request("advanced-\(i)", "save_editor_query", records, query)
 }
+let rawPage = request("raw-repeat", "save_editor_query", records,
+    ["domain": "discover", "search": "Room_A", "language": "en"])
+let rawID = (rawPage["items"] as! [Object])[0]["id"] as! String
+request("raw-detail", "save_editor_detail", records, ["entryId": rawID, "language": "en"])
+let ambiguousRaw = request("raw-ambiguous", "save_editor_query", records,
+    ["domain": "discover", "search": "RawNeedle", "language": "en"])
+for (i, row) in (ambiguousRaw["items"] as! [Object]).enumerated() {
+    request("raw-denied-\(i)", "save_editor_detail", records, ["entryId": row["id"]!], failure: true)
+}
 // The file was replaced after Open. Header and extra payloads still come
 // from the captured full document, not disk or a main-Lua-only reconstruction.
 for (i, id) in [#"save-container:["header","timestamp"]:2"#, #"save-container:["payload"]:1"#,
@@ -320,6 +329,12 @@ let quests = request("quests", "save_editor_open", [:], ["source": key(10), "tar
 let claim: Object = ["entryId": "questClaim:QuestHelpDora", "operation": "set", "value": true, "language": "en"]
 let page: Object = ["domain": "quests", "language": "en", "search": "QuestHelpDora"]
 let progress: Object = ["domain": "progression", "language": "en", "limit": 200]
+for language in ["en", "zh-CN"] {
+    for (index, term) in ["访客 first", "welcome 在这", "GuestVisit", "Encore", "Ignored", "GhostName", "Unrelated"].enumerated() {
+        request("scene-\(language)-\(index)", "save_editor_query", quests,
+            ["domain": "entities", "scope": "story", "language": language, "search": term])
+    }
+}
 request("progress", "save_editor_query", quests, progress)
 request("objective-discovery", "save_editor_query", quests,
     ["domain": "discover", "search": "UseSurfaceDoor", "stateFilter": "observed", "language": "en"])
@@ -353,6 +368,26 @@ request("marker-conflict", "save_editor_stage", quests,
 request("reward-direct", "save_editor_stage", quests,
     ["entryId": "resource:GiftPoints", "operation": "set", "value": 18], failure: true)
 let content = root.appendingPathComponent("fixture-content")
+let byCue: Object = ["domain": "entities", "scope": "story", "language": "en", "search": "welcome 在这"]
+let byName: Object = ["domain": "entities", "scope": "story", "language": "en", "search": "GuestVisit"]
+let saveBefore = try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav"))
+request("scene-before", "save_editor_review", quests, ["language": "en"])
+for (id, path) in [("text", "Game/Text/zh-CN/Scenes.sjson"), ("script", "Scripts/NPCData_Visitor.lua")] {
+    let file = content.appendingPathComponent(path)
+    let original = try Data(contentsOf: file)
+    try FileManager.default.removeItem(at: file)
+    request("scene-missing-" + id, "save_editor_query", quests, byCue)
+    request("scene-name-" + id, "save_editor_query", quests, byName)
+    if id == "script" {
+        request("scene-event-only", "save_editor_query", quests,
+            ["domain": "entities", "scope": "story", "language": "en", "search": "Encore"])
+    }
+    try original.write(to: file)
+}
+request("scene-restored", "save_editor_query", quests, byCue)
+request("scene-after", "save_editor_review", quests, ["language": "en"])
+let saveAfter = try Data(contentsOf: root.appendingPathComponent("saves/Profile10.sav"))
+precondition(saveBefore == saveAfter)
 let source = content.appendingPathComponent("Scripts/QuestData.lua")
 let original = try String(contentsOf: source, encoding: .utf8)
 try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(to: source, atomically: true, encoding: .utf8)
@@ -406,6 +441,7 @@ try declarationBytes.write(to: declaration)
 let reset = content.appendingPathComponent("Scripts/StoryResetData.lua")
 let resetBytes = try Data(contentsOf: reset)
 try Data("-- changed reset".utf8).write(to: reset)
+request("scene-unverified", "save_editor_query", quests, byCue)
 request("authored-unverified", "save_editor_query", quests, authored)
 request("reset-denied", "save_editor_review", quests, failure: true)
 try resetBytes.write(to: reset)
@@ -602,6 +638,16 @@ def record_queries():
 
 
 def advanced_queries():
+    for language in ("en", "zh-CN"):
+        for term, state in [("RawNeedle", "all"), ("DuoRaw", "ambiguous"), ("Room_A", "all"),
+                            ("STRASSE", "unknown"), ("GameplayTime", "unknown"), (" key ", "unknown"),
+                            ("QuietNaN", "unknown"), ("Binary", "unknown"), ("foo", "unknown"), ("Caf", "unknown")]:
+            yield dict(domain="discover", language=language, search=term, stateFilter=state)
+        # The Base64 display spelling is not a search alias. Neither a
+        # replacement character nor a match spanning the bad byte is valid.
+        for term in ("KEYSTRASSE", "键尾", "VALSTRASSE", "值尾", "KEYSTRASSE键尾", "base64:", "�"):
+            yield dict(domain="discover", language=language, search=term, stateFilter="unknown")
+        yield dict(domain="discover", language=language, search="RawNeedle", stateFilter="readOnly", offset=1, limit=1)
     header = {"saveContainer": "header"}
     payload = {"saveContainer": "payload"}
     binary = {"luaType": "string", "encoding": "base64", "value": "/w=="}
@@ -714,6 +760,12 @@ def check_records(answers, editor, root):
         actual = answers[f"advanced-{i}"]
         assert actual["baselineGeneration"] == answers["records"]["baselineGeneration"]
         assert (actual["total"], actual["items"]) == (page["total"], page["items"]), query
+        if query.get("search") == "Room_A" and query["language"] == "en":
+            assert answers["raw-repeat"] == actual
+    twins = answers["raw-ambiguous"]["items"]
+    assert len(twins) == 2 and twins[0]["id"] != twins[1]["id"]
+    assert [row["value"] for row in twins] == [1, 2]
+    assert answers["raw-repeat"]["items"][0]["value"] == "Room_A"
     raw, = answers["raw-discovery"]["items"]
     assert [raw] == editor.query(domain="discover", search="foo", stateFilter="editable", language="en")["items"]
     assert raw["id"] == "objective:\u0301foo" and raw["rawTyped"] and raw["mutationKinds"] == ["set"]
@@ -730,6 +782,9 @@ def check_records(answers, editor, root):
     for i, edit in enumerate(record_edits()):
         review = editor.stage(edit["entryId"], edit["operation"], edit["value"], language="en")
         assert answers[f"edit-{i}"] == dict(review, baselineGeneration=generation), i
+    # Query searches the baseline. Detail follows the same staged room edit as the worker.
+    check_detail(answers["raw-detail"], editor, generation)
+    assert answers["raw-detail"]["typedValue"] == {"luaType": "string", "value": "Room_B"}
     check_detail(answers["pinned-3"], editor, generation)
     assert answers["pinned-3"]["typedValue"] == {"luaType": "number", "value": 11.25}
     assert answers["records-zh"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
@@ -778,6 +833,34 @@ def reward_sources(root, game):
         ("hades2.installed_source_hashes.json", hashes),
     ]:
         (root / name).write_text(json.dumps({"owners": dict(owners, questRewardOwners={"files": group})}))
+
+    (scripts / "NPCData_Visitor.lua").write_text("""
+    GuestTextLineSets = {
+        GuestVisit = {
+            -- Cue = "/VO/Ignored"
+            { Cue = "/VO/Second" }, { Cue = "/VO/First" }, { Cue = "/VO/Second" },
+            InnerVoice = { Cue = "/VO/First" },
+        },
+    }
+    GuestVoiceLines = {
+        OtherVisit = { Cue = "/VO/Ignored" },
+    }
+    """)
+    for language, label, opening, ending in [
+        ("en", "Visitor", "Rest {#Emph} here.", "Welcome back!"),
+        ("zh-CN", "访客", "在这歇会儿。", "欢迎回来！"),
+    ]:
+        (content / "Game/Text" / language / "Scenes.sjson").write_text(
+            f'{{ Id = "NPC_Visitor_01" DisplayName = "{label}" }}\n'
+            f'{{ Id = "First" DisplayName = "{ending}" Extra = {{ Meta = true }} }}\n'
+            f'{{ Id = "Second" Extra = {{ Meta = true }} DisplayName = "{opening}" /* DisplayName = "GhostName" */ }}\n'
+            '{ Id = "Second" DisplayName = "GhostName" Meta = { Id = "Hidden" DisplayName = "GhostName" } }\n'
+            '{ Id = "First" Id = "Second" DisplayName = "GhostName" }\n'
+            '{ Id = "First" DisplayName = "V" Extra = { Id = Example DisplayName = "GhostName" } }\n'
+            '{ Id = "Second" DisplayName = "GhostName" Extra = { Id = 123 } }\n'
+            '{ Id = "Second" DisplayName = "GhostName" Extra = { Id /* metadata */ = "Hidden" } }\n'
+            '{ Id = "Ignored" DisplayName = "Unrelated" }\n'
+            '{ Id = "Alias" DisplayName = "Encore!" Event = "GuestVisit" Extra = { Meta = true } }')
     investigation = NativeDialogueInvestigation(game, expected_hash=reset)
     investigation.reward_owner_hashes = hashes
     return investigation
@@ -793,6 +876,18 @@ def check_rewards(root, answers, workspace):
             assert answers["quests"][key] == page.pop(key)
         assert answers[reply] == dict(page, baselineGeneration=answers[source]["baselineGeneration"])
 
+    for language in ("en", "zh-CN"):
+        for i, term in enumerate(["访客 first", "welcome 在这", "GuestVisit", "Encore", "Ignored", "GhostName", "Unrelated"]):
+            expected = workspace.query(domain="entities", scope="story", language=language, search=term)
+            assert expected["total"] == int(i < 4)
+            compare_page(f"scene-{language}-{i}", "quests", expected)
+    for key in ("scene-missing-text", "scene-missing-script", "scene-unverified"):
+        assert answers[key]["total"] == 0
+    assert answers["scene-name-text"] == answers["scene-en-2"]
+    assert answers["scene-name-script"]["entities"][0]["id"] == "scene:GuestVisit"
+    assert answers["scene-event-only"] == answers["scene-name-script"]
+    assert answers["scene-restored"] == answers["scene-en-1"]
+    assert answers["scene-before"] == answers["scene-after"]
     compare_page("progress", "quests", page)
     for key, term, state, language in [
         ("objective-discovery", "UseSurfaceDoor", "observed", "en"),
@@ -1021,6 +1116,8 @@ def exercise(root):
     quests.lua_state["GameState"]["LifetimeResourcesGained"] = table({"GiftPoints": 100})
     quests.lua_state["CurrentRun"]["ResourcesGained"] = table({"GiftPoints": 4})
     quests.lua_state["GameState"]["ObjectivesCompleted"] = table({"UseSurfaceDoor": 0, "FutureObjective": "A"})
+    quests.lua_state["GameState"]["TextLinesRecord"] = table({"GuestVisit": True, "InnerVoice": True, "OtherVisit": True})
+    quests.lua_state["GameState"]["TextLinesChoiceRecord"] = table({"GuestVisit": "Yes"})
     (saves / "Profile10.sav").write_bytes(quests.to_bytes())
     for number in range(1, 4):
         (saves / f"Profile{number}.sav").write_bytes(document(10 * number, f"owner-{number}"))
@@ -1103,6 +1200,11 @@ def exercise(root):
     state["QuestStatus"] = LuaTable(0, 3, [
         ("QuestHelpDora", "Complete"), ("QuestHelpDora", "Unlocked"), ("QuestUnlockMoros", "Unlocked")])
     state["QuestsCompleted"] = False
+    state["RawProbe"] = LuaTable(0, 6, [
+        ("Twin", table({"RawNeedle": 1})), ("Twin", table({"RawNeedle": 2})),
+        ("DuoRaw", 1), ("DuoRaw", 2), ("独立", "Straße"),
+        ("KeyStraße\udcff键尾", "ValStraße\udcfe值尾"),
+    ])
     records.header.timestamp = 2**64 - 1
     records.lua_values.append(LuaTable(1, 8, [
         (1.0, table({"number": 3})), (True, table({"boolean": 4})), ("\udcff", table({"bytes": "\udcfb"})),

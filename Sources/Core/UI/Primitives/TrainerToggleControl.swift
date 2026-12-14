@@ -101,7 +101,8 @@ struct TrainerLockButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        let label = localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [title])
+        TrainerActionButton(title: label, enabled: enabled, action: action) {
             Image(systemName: locked ? "lock.fill" : "lock.open")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(locked ? theme.accent : .secondary)
@@ -113,12 +114,11 @@ struct TrainerLockButton: View {
         .buttonStyle(.plain)
         .controlSize(.mini)
         .frame(width: 26, height: 24)
-        .disabled(!enabled)
         .transaction { transaction in
             TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
         }
-        .accessibilityLabel(localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [title]))
-        .help(localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [title]))
+        .accessibilityLabel(label)
+        .help(label)
     }
 }
 

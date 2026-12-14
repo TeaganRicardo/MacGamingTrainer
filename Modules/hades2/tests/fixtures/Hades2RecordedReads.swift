@@ -19,6 +19,7 @@ private final class RecordedReads: Hades2ResidentSource {
     private var events: [String] = []
     private var deadline: ContinuousClock.Instant?
     private var connecting = false
+    private var leaseCurrent: (() -> Bool)?
     private var closeCount = 0
     private var cursor = 0
     var resourceRecovery: Hades2ResourceRecovery?
@@ -48,6 +49,7 @@ private final class RecordedReads: Hades2ResidentSource {
         try record("close")
         let record: [String: Any] = ["calls": closeCount, "frames": cursor, "allowSpeedReset": allowSpeedReset]
         try JSONSerialization.data(withJSONObject: record).write(to: closeLog)
+        if transcript.connect == "closeLost" { throw MailboxFailure.restartRequired }
     }
 
     private func read(_ command: String) -> Data {
@@ -103,7 +105,8 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     }
 
     func now(journal: RuntimeRecoveryJournal) -> ContinuousClock.Instant {
-        if transcript.connect == "latePing" && events.last == "ping" ||
+        if transcript.connect == "lateDeferred" && events.last == "observe" ||
+           transcript.connect == "latePing" && events.last == "ping" ||
            (transcript.connect == "lateACK" || transcript.connect == "latePage") && events.last == "ack" ||
            transcript.connect == "lateConfirm" && events.last == "status:0" &&
            (try? journal.read()?.requests.last?.outcome) == .confirmed {
@@ -113,7 +116,8 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     }
 
     func current() -> ProcessLifetime? {
-        if (transcript.connect == "replaced" && events.last == "ack") ||
+        if (transcript.connect == "replacedDeferred" && events.last == "observe") ||
+            (transcript.connect == "replaced" && events.last == "ack") ||
             (transcript.connect == "beforeACK" && events.last == "status:0") ||
             (transcript.connect == "replacedLease" && events.last == "lease") ||
             (transcript.connect == "beforeSend" && events.isEmpty) {
@@ -144,7 +148,9 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     }
 
     func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource {
-        precondition(isCurrent() && self.deadline == deadline)
+        // Even the same PID and birth token cannot keep the old binding alive.
+        precondition(leaseCurrent?() != true && isCurrent() && self.deadline == deadline)
+        leaseCurrent = isCurrent
         try record("lease")
         connecting = true
         tainted = transcript.connect == "taintedLease"

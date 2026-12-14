@@ -148,8 +148,61 @@ extension Hades2SaveAdvanced {
         }
     }
 
+    /// Discovery walks the original main Lua tree, not the container namespaces.
+    /// Keep the full occurrence trail for descendants of duplicate tables: the
+    /// same final index can occur under both parents, but neither can be edited.
+    func discover(_ root: LuaValue, excluding semantic: Set<[Key]>, search: String, filter: String) -> [SaveObject] {
+        let needle = search.folding(options: .caseInsensitive, locale: nil)
+        func matches(_ text: String) -> Bool {
+            text.folding(options: .caseInsensitive, locale: nil).utf8.contains(needle.utf8)
+        }
+        func matchesValue(_ value: LuaValue) -> Bool {
+            switch value {
+            case .null, .table: return false
+            case .boolean, .number: return matches(Key(value).display)
+            case .string(let bytes):
+                if let text = value.text { return matches(text) }
+                // Python searches the surrogate-escaped bytes before the UI
+                // renders Base64. Invalid bytes separate searchable UTF-8 runs.
+                var decoder = UTF8(), input = bytes.makeIterator(), run = ""
+                while true {
+                    switch decoder.decode(&input) {
+                    case .scalarValue(let scalar): run.unicodeScalars.append(scalar)
+                    case .error:
+                        if matches(run) { return true }
+                        run = ""
+                    case .emptyInput: return matches(run)
+                    }
+                }
+            }
+        }
+        var rows = [SaveObject](), path = [Key](), trail = [Int]()
+        func visit(_ entries: [LuaValue.Entry], ancestorAmbiguous: Bool) {
+            let duplicates = Self.duplicateKeys(entries)
+            for (index, entry) in entries.enumerated() {
+                let key = Key(entry.key)
+                let ambiguous = ancestorAmbiguous || duplicates.contains(key)
+                path.append(key)
+                trail.append(index)
+                defer { path.removeLast(); trail.removeLast() }
+                let state = ambiguous ? "ambiguous" : "unknown"
+                if (filter == "all" || filter == "readOnly" || filter == state),
+                   (matchesValue(entry.key) || matchesValue(entry.value)), !semantic.contains(path) {
+                    var row = physical(Array(path.dropLast()), index, key, entry.value, ambiguous,
+                                       discoveryTrail: ancestorAmbiguous ? trail : [index])
+                    row["state"] = state
+                    row["reasonCode"] = ambiguous ? "ambiguousRaw" : "unknownRaw"
+                    rows.append(row)
+                }
+                if case .table(_, let children) = entry.value { visit(children, ancestorAmbiguous: ambiguous) }
+            }
+        }
+        visit(root.entries, ancestorAmbiguous: false)
+        return rows
+    }
+
     func physical(_ prefix: [Key], _ index: Int?, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
-                  container: Bool = false) -> SaveObject {
+                  container: Bool = false, discoveryTrail: [Int]? = nil) -> SaveObject {
         let name = key.display
         let warning = zh ? "这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
             : "This edits raw data by its actual Lua type and path. Its purpose or in-game effects may be unknown; inspect the changes and linked effects."
@@ -158,13 +211,24 @@ extension Hades2SaveAdvanced {
         var wire = path.map(Self.wire)
         if container { wire[0] = ["saveContainer": path[0].display] }
         let kind = container ? "save-container:" : "advanced:"
+        let suffix: String
+        if let discoveryTrail { suffix = discoveryTrail.map(String.init).joined(separator: ".") }
+        else { suffix = index.map(String.init) ?? "new" }
         var row: SaveObject = [
-            "id": kind + "[" + path.map(\.identity).joined(separator: ",") + "]:" + (index.map(String.init) ?? "new"),
+            "id": kind + "[" + path.map(\.identity).joined(separator: ",") + "]:" + suffix,
             "domain": "advanced", "rawId": name, "name": name, "englishName": name,
             "path": wire, "valueType": item.type, "value": NSNull(),
-            "warning": warning, "reason": warning, "editable": false, "pathAmbiguous": ambiguous, "mutationKinds": [String](),
+            "editable": false, "pathAmbiguous": ambiguous, "mutationKinds": [String](),
         ]
         if item.type == "table" { row["childCount"] = value.entries.count }
+        if ambiguous && discoveryTrail != nil {
+            row["value"] = item.wire
+            row["reason"] = zh ? "此原始路径存在重复键或路径歧义；仅允许只读检查。"
+                : "This raw path contains duplicate keys or ambiguous ownership and is read-only."
+            return row
+        }
+        row["warning"] = warning
+        row["reason"] = warning
         if ambiguous {
             row["readOnlyReason"] = zh ? "此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
                 : "This path contains duplicate physical Lua keys, so its write target is ambiguous."
