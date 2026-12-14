@@ -19,7 +19,8 @@ extension HadesColdConnect {
         dispatch: (String, String, HadesPreferences.Fields) throws -> Receipt
     ) throws -> Observation {
         func send(_ method: String, _ params: HadesPreferences.Fields) throws -> Observation {
-            try perform(method, deadline: deadline, current: current, validate: { $0.hasResidentPreferences },
+            try perform(method, scope: action == .disableAll ? .session : .hero,
+                        deadline: deadline, current: current, validate: { $0.hasResidentPreferences },
                         dispatch: { try dispatch($0, method, params) })
         }
 
@@ -59,7 +60,7 @@ extension HadesColdConnect {
     }
 }
 
-private extension HadesColdConnect.Observation {
+extension HadesColdConnect.Observation {
     /// Never substitute intended values for missing readback. Validation uses
     /// the same canonical types as persistence, not equality to the request.
     var hasResidentPreferences: Bool {

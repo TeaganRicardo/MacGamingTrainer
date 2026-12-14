@@ -192,23 +192,30 @@ final class HadesColdConnect {
         }
     }
 
-    /// Only set_resource follows the loaded save rather than a verified Hero.
-    /// A response that cannot prove its owner must not be acknowledged or retried.
+    enum Scope { case hero, loadedSave, session }
+
+    /// Check the owner of the operation before dispatch and before confirmation.
+    /// Session settings can be cleared even during a scene transition.
     func perform(
-        _ method: String, requestID: String? = nil, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        _ method: String, scope: Scope = .hero, requestID: String? = nil, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         validate: (Observation) -> Bool, dispatch: (String) throws -> Receipt
     ) throws -> Observation {
-        let permanent = method == SelectedWorkerCommand.setResource.rawValue
-        guard let owner = session.binding, let previous = session.observed,
-              permanent ? previous.hasLoadedResources : session.ready else {
-            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
+        guard let owner = session.binding, let previous = session.observed else { throw disconnected }
+        switch scope {
+        case .hero: guard session.ready else { throw disconnected }
+        case .loadedSave: guard previous.hasLoadedResources else { throw disconnected }
+        case .session: break
         }
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
         do {
             try session.observe(previous, for: owner, verifiedReady: false)
             return try receive(.command(method), owner: owner, valid: valid, requestID: requestID, validate: {
-                if permanent { return $0.hasLoadedResources && validate($0) }
-                return $0.ready && $0.heroID.utf8.elementsEqual(previous.heroID.utf8) && validate($0)
+                switch scope {
+                case .session: return validate($0)
+                case .loadedSave: return $0.hasLoadedResources && validate($0)
+                case .hero: return $0.ready && $0.heroID.utf8.elementsEqual(previous.heroID.utf8) && validate($0)
+                }
             }, dispatch: dispatch)
         } catch let refusal as Refusal {
             // Only verified no-effect failures independent of a stale owner

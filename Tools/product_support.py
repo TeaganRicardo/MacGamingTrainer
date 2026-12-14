@@ -55,6 +55,7 @@ class BuildSelection:
             'id': self.selection_id,
             'moduleIDs': list(self.ids),
             'pythonModuleIDs': list(self.python_ids),
+            'swiftWorker': self.swift_worker,
             'modules': modules,
             'app': {
                 'bundleIdentifier': self.app.bundle_identifier,
@@ -199,13 +200,21 @@ def diagnostic_selection(module):
 
 def load_selection(selection='all', *, swift_worker=None):
     result = _load_selection(selection)
-    if swift_worker is None:
+    selected = [item.id for item in result.modules
+                if item.raw.get('buildRequirements', {}).get('swiftWorker') is True]
+    if len(selected) > 1:
+        raise ManifestError('Multiple Swift workers require a multi-worker build plan.')
+    if selected:
+        if swift_worker is not None and swift_worker != selected[0]:
+            raise ManifestError(f'Cannot override the selected Swift worker: {selected[0]}')
+        swift_worker = selected[0]
+    elif swift_worker is None:
         return result
     if swift_worker not in result.ids:
         raise ManifestError(f'Swift worker is not in the selected App: {swift_worker}')
     module = result.modules[result.ids.index(swift_worker)]
-    if module.raw.get('buildRequirements', {}).get('swiftWorkerCandidate') is not True:
-        raise ManifestError(f'{swift_worker}: no packaged Swift worker candidate declared.')
+    if module.raw.get('buildRequirements', {}).get('swiftWorker') is not True:
+        raise ManifestError(f'{swift_worker}: no packaged Swift worker declared.')
     # Keep data and the resident contract, not a second executable adapter.
     worker = replace(module, requirements=replace(module.requirements, lldb_python=False),
                      backend_files=tuple(path for path in module.backend_files

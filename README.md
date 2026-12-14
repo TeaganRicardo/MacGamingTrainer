@@ -2,6 +2,12 @@
 
 MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App includes **Hades II**, **Hades**, and **Dead Cells**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
 
+## Hades I
+
+Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. Other modules in the unified App have their own runtime dependencies.
+
+On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the trainer and connect to the supported build. A new game process needs a first connection. A healthy session can reconnect to the existing mailbox. Restart Hades after an unknown outcome. See the [runtime checks and limitations](Modules/hades/evidence/direct-runtime.md) for what has been verified on disposable targets.
+
 ## Dead Cells
 
 Launch Dead Cells from the trainer and enter a run for live controls. A game started outside the trainer cannot be attached. Before launch you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
@@ -41,7 +47,8 @@ xcrun lldb -P
 - `Modules/hades/frontend/` — Hades frontend and game-owned state/presentation.
 - `Modules/hades2/frontend/` — Hades II frontend and game-owned presentation/state.
 - `Backend/core/` — shared backend infrastructure.
-- `Modules/hades/backend/` — Hades x86_64 debugger/Lua bridge, gameplay controls, and native save workspace.
+- `Modules/hades/backend/` — Hades Lua runtime, catalogs, and Python reference code for development.
+- `Modules/hades/worker/` — Hades Swift session, live controls and Save Editor.
 - `Modules/hades2/backend/` — Hades II backend, transport, persistence, catalog, and resident runtime.
 - `ContractFixtures/reference_module/` — executable cross-game module contract fixture.
 - `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.
