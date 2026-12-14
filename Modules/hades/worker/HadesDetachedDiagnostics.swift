@@ -4,7 +4,8 @@ import Foundation
 /// Only explicit diagnostics read the local documents again.
 extension HadesPresence.Observation {
     func diagnostics(_ reply: WorkerReply, desiredSpeed: Double, supportedBuild: [String: Any], saves: CoreSaveService,
-                     preferences: VersionedDocumentStore, profiles: ProfileStore) -> WorkerReply {
+                     preferences: VersionedDocumentStore, profiles: ProfileStore,
+                     observation: HadesColdConnect.Observation? = nil) -> WorkerReply {
         let identity = WorkerConfiguration.identity
         let unavailable = "hades.diagnostics.detail.notAvailable"
         let display = [WorkerConfiguration.displayName]
@@ -59,10 +60,17 @@ extension HadesPresence.Observation {
         } else {
             add("process", "hades.diagnostics.detail.notRunning", ok: nil, labels: display)
         }
-        add("connection", "hades.diagnostics.detail.disconnected", ok: nil, name: "connection")
-        add("luaRevision", "hades.diagnostics.detail.disconnected", ok: nil)
-        add("currentScene", "hades.scene.unknown", ok: nil)
-        add("hero", unavailable, ok: nil, name: "hero")
+        if let observation {
+            add("connection", "hades.diagnostics.detail.connectedPid", ok: true, name: "connection",
+                arguments: [String(observation.pid), "Direct"])
+            add("luaRevision", unavailable, ok: nil)
+            checks.append(contentsOf: observation.sceneChecks)
+        } else {
+            add("connection", "hades.diagnostics.detail.disconnected", ok: nil, name: "connection")
+            add("luaRevision", "hades.diagnostics.detail.disconnected", ok: nil)
+            add("currentScene", "hades.scene.unknown", ok: nil)
+            add("hero", unavailable, ok: nil, name: "hero")
+        }
         add("speed", "hades.diagnostics.detail.speedDesired", ok: nil, name: "speed",
             arguments: [String(format: "%g", desiredSpeed)])
 

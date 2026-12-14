@@ -1,0 +1,76 @@
+import Foundation
+
+/// A single verified endpoint for the target selected by HadesPresence.
+/// Construction must not bootstrap. A false Ping means absent, never tainted,
+/// incompatible or timed out. Close releases local resources only.
+protocol HadesDirectMailbox: AnyObject {
+    var socketPath: String { get }
+    func ping(_ path: String, owner: ProcessLifetime, deadline: ContinuousClock.Instant) throws -> Bool
+    func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any]
+    func configure(_ id: String, features: HadesPreferences.Fields,
+                   deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
+    func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
+    func close() throws
+}
+
+final class HadesWorkerSession {
+    private let owner: BackendTarget
+    private let mailbox: any HadesDirectMailbox
+    private let connection: HadesColdConnect
+    var observation: HadesColdConnect.Observation? { connection.observed }
+
+    init(_ owner: BackendTarget, mailbox: any HadesDirectMailbox, journal: RuntimeRecoveryJournal) {
+        self.owner = owner
+        self.mailbox = mailbox
+        connection = HadesColdConnect(journal: journal)
+    }
+
+    func matches(_ process: HadesPresence.Observation) -> Bool {
+        process.lifetime?.same(owner.lifetime) == true && process.executable == owner.executable.url
+            && process.build?.uuid != nil && process.build?.mismatch == nil && !process.ambiguous
+    }
+
+    private func current() -> ProcessLifetime? {
+        let pid = owner.lifetime.pid
+        guard let lifetime = ProcessLifetime.identify(pid), lifetime.same(owner.lifetime),
+              let path = TrainerTargetExecutable.path(for: pid),
+              TrainerTargetExecutable(path).url == owner.executable.url else { return nil }
+        return lifetime
+    }
+
+    func start(preferences: HadesPreferences.Fields, deadline: ContinuousClock.Instant) throws {
+        let box = mailbox
+        try connection.connect(owner, socketPath: box.socketPath, deadline: deadline,
+            current: current, bootstrap: box.bootstrap, verifiedPing: { path, lifetime in
+                try box.ping(path, owner: lifetime, deadline: deadline)
+            }, configure: { id in
+                try box.configure(id, features: HadesPreferences.residentFeatures(preferences), deadline: deadline)
+            }, resume: { id in try box.status(id, deadline: deadline) })
+    }
+
+    func refresh(deadline: ContinuousClock.Instant) throws {
+        try connection.status(deadline: deadline, current: current) { id in
+            try mailbox.status(id, deadline: deadline)
+        }
+    }
+
+    func reply(_ process: HadesPresence.Observation, deadline: ContinuousClock.Instant) throws -> WorkerReply {
+        guard matches(process), connection.isCurrent(deadline: deadline, current: current),
+              let observed = connection.observed, !observed.ready || connection.ready else {
+            throw WorkerFailure("not_connected", "hades.error.notConnected")
+        }
+        let reply = observed.sceneReply()
+        var state = reply.payload
+        state["heroReady"] = connection.ready
+        state["version"] = process.version
+        state["releaseMetadataWarnings"] = process.warnings ?? []
+        state["recovery"] = NSNull()
+        return WorkerReply(state, target: reply.target)
+    }
+
+    func close() throws {
+        connection.detach()
+        do { try mailbox.close() }
+        catch { throw WorkerFailure("detach_failed", "hades.error.detachFailed", diagnostic: String(describing: error)) }
+    }
+}

@@ -2,7 +2,7 @@ import Foundation
 
 typealias SelectedWorkerAdapter = HadesWorker
 
-/// Diagnostic worker. Shipping sessions still use the Python adapter.
+/// One Swift worker, one selected process and at most one Direct lease.
 final class HadesWorker: WorkerAdapter {
     private let saves: WorkerSave<HadesSaveResources>
     private let catalog: HadesCatalog
@@ -10,6 +10,7 @@ final class HadesWorker: WorkerAdapter {
     private let preferenceStore: VersionedDocumentStore
     private let recovery: RuntimeRecoveryJournal
     private let presence: HadesPresence
+    private var session: HadesWorkerSession?
     private var last = HadesPresence.Observation()
     private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
@@ -47,23 +48,26 @@ final class HadesWorker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
         }
+        if session != nil && action.supportsOfflineIntent {
+            // Offline settings cannot truthfully acknowledge a connected edit.
+            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                diagnostic: "Connected settings are not available in this worker.")
+        }
         switch action {
         case .catalog: return WorkerReply(try catalog.reply(params))
-        case .reloadPreferences, .status, .disconnect:
-            // This worker owns no live session. Disconnect refreshes presence without asserting a speed reset.
-            if action == .reloadPreferences { reload() }
-            last = try presence.observe()
-            return last.reply(preferences: preferences, recovery: describeRecovery())
-        case .observeStatus, .diagnostics:
-            let diagnose = action == .diagnostics || params["diagnostics"] as? Bool == true
-            let current = try presence.observe(diagnostics: diagnose)
-            if action == .diagnostics { last = current }
-            let journal = describeRecovery(observing: action == .observeStatus ? current.lifetime : nil)
-            let reply = current.reply(preferences: preferences, recovery: journal)
-            guard diagnose else { return reply }
-            return current.diagnostics(reply, desiredSpeed: (preferences["gameSpeed"] as! NSNumber).doubleValue,
-                                       supportedBuild: presence.supportedBuild, saves: saves.service,
-                                       preferences: preferenceStore, profiles: profiles)
+        case .launch:
+            guard let url = presence.launchURL else { throw BackendTargetError.invalidManifest }
+            try HadesWorkerRuntime.launch(url)
+            return try observe(.status)
+        case .disconnect:
+            try disconnect()
+            return try observe(.status)
+        case .reloadPreferences:
+            reload()
+            return try observe(action)
+        case .connect, .status, .diagnostics, .observeStatus:
+            return try observe(action, diagnostics: action == .diagnostics ||
+                (action == .observeStatus && params["diagnostics"] as? Bool == true))
         case .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance:
             if loadedPreferences == nil { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
             return try commitDetached(HadesPreferences.edit(preferences, action: action, params: params))
@@ -79,19 +83,64 @@ final class HadesWorker: WorkerAdapter {
              .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait, .addChaosPair, .openSellTraits:
             // A detected game is not a session. Detached actions never enter the desired settings.
             throw WorkerFailure("not_connected", "hades.error.notConnected")
-        case .connect:
-            try checkDetachedConnect()
-            fallthrough
         default:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Hades Swift worker does not implement \(command) yet.")
         }
     }
 
-    // Match pre-session refusals only. A diagnostic probe cannot retire a previous
-    // owner's journal, claim a live session, or publish a new observation on error.
-    private func checkDetachedConnect() throws {
-        let current = try presence.observe()
+    private func disconnect() throws {
+        let lease = session
+        session = nil
+        try lease?.close()
+    }
+
+    private func observe(_ action: SelectedWorkerCommand, diagnostics: Bool = false) throws -> WorkerReply {
+        // The Host reserves eight seconds outside the sidecar budget. A cold
+        // handoff gets at most 90 s; status and warm Connect get at most 22 s.
+        let start = ContinuousClock.now
+        let statusDeadline = start.advanced(by: .seconds(SelectedWorkerCommand.status.timeout - 8))
+        let passive = action == .observeStatus
+        let current: HadesPresence.Observation
+        let reply: WorkerReply
+        do {
+            current = try presence.observe(diagnostics: diagnostics)
+            let target = action == .connect ? try admit(current) : nil
+            if !passive {
+                last = current
+                if let session, !session.matches(current) { try disconnect() }
+            }
+            if !passive, let session {
+                if action != .reloadPreferences { try session.refresh(deadline: statusDeadline) }
+                reply = try session.reply(current, deadline: statusDeadline)
+            } else if let target {
+                guard let open = HadesWorkerRuntime.direct else {
+                    throw WorkerFailure("operation_failed", "hades.error.directUnavailable",
+                                        diagnostic: "No qualified Hades Direct mailbox provider in this build.")
+                }
+                let deadline = start.advanced(by: .seconds(90))
+                let lease = HadesWorkerSession(target, mailbox: try open(target), journal: recovery)
+                session = lease
+                try lease.start(preferences: preferences, deadline: deadline)
+                reply = try lease.reply(current, deadline: deadline)
+            } else {
+                let journal = describeRecovery(observing: passive ? current.lifetime : nil)
+                reply = current.reply(preferences: preferences, recovery: journal)
+            }
+        } catch {
+            // Keep any receipt. Losing a peer or its acknowledgement must not
+            // re-enter discovery, bootstrap another lease or retry a command.
+            if !passive { try? disconnect() }
+            throw error
+        }
+        guard diagnostics else { return reply }
+        return current.diagnostics(reply, desiredSpeed: (preferences["gameSpeed"] as! NSNumber).doubleValue,
+                                   supportedBuild: presence.supportedBuild, saves: saves.service,
+                                   preferences: preferenceStore, profiles: profiles,
+                                   observation: passive ? nil : session?.observation)
+    }
+
+    private func admit(_ current: HadesPresence.Observation) throws -> BackendTarget {
         if current.ambiguous { throw WorkerFailure("ambiguous_target", "hades.error.ambiguousTarget") }
         guard let owner = current.lifetime else {
             throw WorkerFailure("game_not_running", "hades.error.notRunning")
@@ -113,14 +162,15 @@ final class HadesWorker: WorkerAdapter {
             throw WorkerFailure("restart_required", confirmed ? "hades.error.commandResultConnectionLost"
                                                              : "hades.error.restartRequired")
         }
-        // Python retires the superseded journal here. This diagnostic worker
-        // has no session to own that write; exclude only that exact record.
+        // Only binding a verified session can retire a superseded receipt.
+        // A failed preflight may exclude only the exact record it read.
         supersededReceipt = snapshot
         // Reuse the selected Intel slice. Release metadata is advisory, and
         // matching the file does not imply a session is ready.
-        guard let build = current.build, build.mismatch == nil else {
+        guard let build = current.build, build.mismatch == nil, build.uuid != nil, let path = current.executable else {
             throw WorkerFailure("incompatible", "hades.error.unsupportedBuild")
         }
+        return BackendTarget(lifetime: owner, executable: TrainerTargetExecutable(path.path))
     }
 
     private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil) throws -> WorkerReply {
@@ -187,8 +237,14 @@ final class HadesWorker: WorkerAdapter {
     }
 
     func stateForError() -> WorkerReply? {
-        last.reply(preferences: preferences, recovery: describeRecovery(), error: true)
+        let record = describeRecovery()
+        if let session, record == nil,
+           let reply = try? session.reply(last, deadline: .now.advanced(by: .seconds(1))) { return reply }
+        return last.reply(preferences: preferences, recovery: record, error: true)
     }
 
-    func close() { saves.editor.close() }
+    func close() {
+        try? disconnect()
+        saves.editor.close()
+    }
 }

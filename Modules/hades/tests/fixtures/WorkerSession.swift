@@ -1,0 +1,71 @@
+import Foundation
+
+/// Linked in place of the platform dependencies only. The ordinary Host,
+/// WorkerMain, HadesWorker, target selection and journal remain in the path.
+enum HadesWorkerRuntime {
+    static let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
+    static let direct: ((BackendTarget) throws -> any HadesDirectMailbox)? = { OwnedMailbox($0.lifetime) }
+    static var trace = [String]()
+
+    static func record(_ event: String) throws {
+        trace.append(event)
+        try Data(trace.joined(separator: "\n").utf8).write(to: home.appendingPathComponent("trace"))
+    }
+
+    static func launch(_ url: URL) throws { try record(url.absoluteString) }
+}
+
+private final class OwnedMailbox: HadesDirectMailbox {
+    let owner: ProcessLifetime
+    let socketPath = "owned"
+    let home = HadesWorkerRuntime.home
+
+    init(_ owner: ProcessLifetime) { self.owner = owner }
+
+    func ping(_ path: String, owner: ProcessLifetime, deadline: ContinuousClock.Instant) throws -> Bool {
+        precondition(path == socketPath && self.owner.same(owner) && .now < deadline)
+        try HadesWorkerRuntime.record("ping")
+        return FileManager.default.fileExists(atPath: home.appendingPathComponent("received").path)
+    }
+
+    func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
+        precondition(owner.same(request.lifetime) && request.socketPath == socketPath)
+        try HadesWorkerRuntime.record("bootstrap")
+        var frame = try JSONSerialization.data(withJSONObject: ["id": request.id, "mode": "cold"])
+        frame.append(10)
+        return try MailboxBootstrapChild().exchange(request, frame: frame) { task in
+            task.executableURL = home.appendingPathComponent("Child")
+            task.currentDirectoryURL = home
+            try task.run()
+        } stillCurrent: { ProcessLifetime.identify(self.owner.pid)?.same(self.owner) == true }
+    }
+
+    func configure(_ id: String, features: HadesPreferences.Fields,
+                   deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        precondition(features["gameSpeed"] == nil && features["fullHealth"] != nil)
+        return try receive(id, "configure", deadline)
+    }
+
+    func status(_ id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        try receive(id, "status", deadline)
+    }
+
+    private func receive(_ id: String, _ method: String, _ deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        precondition(.now < deadline)
+        try HadesWorkerRuntime.record(method)
+        let seq = HadesWorkerRuntime.trace.filter { $0 == "ack" }.count + 1
+        let result: [String: Any] = ["scene": seq == 1 ? "loading" : "house", "heroReady": true, "heroId": "hero-\(seq)",
+                                     "status": seq == 1 ? "waiting" : "ready"]
+        let row: [String: Any] = ["__mgtReceipt": ["id": id, "method": method], "result": result]
+        return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: UInt64(seq)) {
+            let path = self.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")
+            let record = try BackendFiles.json(Data(contentsOf: path))
+            let receipt = record["receipt"] as? [String: Any]
+            precondition(record["outcome"] as? String == "confirmed" && receipt?["ackId"] as? String == id)
+            if seq == 6 { throw POSIXError(.ETIMEDOUT) }
+            try HadesWorkerRuntime.record("ack")
+        }
+    }
+
+    func close() throws { try HadesWorkerRuntime.record("close") }
+}
