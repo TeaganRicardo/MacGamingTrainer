@@ -89,7 +89,9 @@ def create_peers(project):
         raw["buildRequirements"].update(swiftWorker=True)
         if name == "alpha":
             raw["buildRequirements"]["entitlements"] = "backend/permissions.plist"
-            (module / "backend/permissions.plist").write_bytes(plistlib.dumps({"org.example.fixture": True}))
+            # A standalone ad-hoc helper needs an unrestricted macOS entitlement.
+            # Keep the signatures distinct without granting the peer any capability.
+            (module / "backend/permissions.plist").write_bytes(plistlib.dumps({"com.apple.security.print": False}))
         path.write_text(json.dumps(raw))
         (module / "backend/owner.json").write_text(json.dumps(name))
         (module / "worker").rename(module / "UnusedAdapter")
