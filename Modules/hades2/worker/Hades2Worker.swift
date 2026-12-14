@@ -116,18 +116,28 @@ final class Hades2Worker: WorkerAdapter {
             }
             return reply
         case .setResource:
-            guard let reader else { throw WorkerFailure("disconnected", "hades2.error.notConnected") }
-            guard let amount = BackendFiles.integer(params["amount"]), (0...999999).contains(amount) else {
-                throw WorkerFailure("invalid_request", "hades2.error.amountRange", arguments: ["999999"])
-            }
-            guard let resource = params["resource"] as? String, !resource.isEmpty else {
-                throw WorkerFailure("invalid_request", "hades2.error.selectResource")
-            }
             do {
+                // An invalid request does not probe or retire the current observation.
+                guard let amount = BackendFiles.integer(params["amount"]), (0...999999).contains(amount) else {
+                    throw WorkerFailure("invalid_request", "hades2.error.amountRange",
+                                        diagnostic: "数量必须是 0–999999 的整数。", arguments: ["999999"])
+                }
+                guard let resource = params["resource"] as? String, !resource.isEmpty else {
+                    throw WorkerFailure("invalid_request", "hades2.error.selectResource", diagnostic: "请选择资源。")
+                }
+                guard let reader else {
+                    throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+                }
                 return try publish(reader.setResource(resource, amount: amount, requestID: requestID), full: false)
             } catch let failure as WorkerFailure {
                 previous = nil
-                errorState = reader.resourceError(failure, presence: presence)
+                if let reader {
+                    errorState = reader.resourceError(failure, presence: presence)
+                } else {
+                    errorState = failure.code == "disconnected"
+                        ? profiles?.disconnected(refreshRecoveryFrom: presence)
+                        : profiles?.observation()
+                }
                 throw failure
             }
         default:
