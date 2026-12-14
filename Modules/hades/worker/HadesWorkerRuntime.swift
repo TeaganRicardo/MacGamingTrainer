@@ -3,8 +3,9 @@ import Foundation
 /// Build-time dependencies only. Nothing in a Host request or the environment
 /// can name a provider, an executable or a replacement route.
 enum HadesWorkerRuntime {
-    // Supply the qualified Direct implementation here, not an LLDB or Python fallback.
-    static let direct: ((BackendTarget) throws -> any HadesDirectMailbox)? = nil
+    static func direct(_ target: BackendTarget, game: UUID) throws -> any HadesDirectMailbox {
+        try HadesResidentMailbox(target, game: game, module: WorkerConfiguration.manifestURL.deletingLastPathComponent())
+    }
 
     static func launch(_ url: URL) throws {
         let task = Process()
