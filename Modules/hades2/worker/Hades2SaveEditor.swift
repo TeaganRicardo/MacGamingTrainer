@@ -131,6 +131,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             input["operation"] = "set"
         }
         var verb = command
+        if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("save-container:") {
+            guard input["operation"] as? String == "set",
+                  let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
+                else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
+            let edit = try Hades2SaveAdvanced.HeaderEdit(row: row, header: document.file.header, input: input["value"])
+            if edit.unchanged { verb = "save_editor_unstage" }
+            else { input["value"] = edit }
+        }
         if command == "save_editor_stage", let id = input["entryId"] as? String, Hades2SaveEquipment.owns(id) {
             guard let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first
                 else { throw Hades2SaveEquipment.invalid }
@@ -205,18 +213,20 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 row = field
             }
             let operations = (row["mutationKinds"] ?? row["operations"]) as! [String]
+            let header = action["value"] as? Hades2SaveAdvanced.HeaderEdit
             var change: SaveObject = ["id": id, "domain": row["domain"]!, "rawId": row["rawId"]!,
-                "operation": operations == ["setEnum"] ? "setEnum" : action["operation"]!, "before": row["value"]!, "after": action["value"]!]
+                "operation": operations == ["setEnum"] ? "setEnum" : action["operation"]!,
+                "before": row["value"] ?? row["displayValue"]!, "after": header?.after ?? action["value"]!]
             changes.append(change)
             if let present = row["beforePresent"] {
                 change["beforePresent"] = present
                 change["afterPresent"] = true
             }
-            if id == Hades2SaveAdvanced.timestampID {
+            if let header {
                 change["beforePresent"] = true
                 change["afterPresent"] = true
-                change["typedBefore"] = ["luaType": "string", "value": row["value"]!]
-                change["typedAfter"] = ["luaType": "string", "value": action["value"]!]
+                change["typedBefore"] = ["luaType": row["valueType"]!, "value": row["displayValue"]!]
+                change["typedAfter"] = (header.after as? SaveObject) ?? ["luaType": row["valueType"]!, "value": header.after]
                 change["typedValue"] = change["typedAfter"]
                 change["warning"] = row["warning"]
             }
