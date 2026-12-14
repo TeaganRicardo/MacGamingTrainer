@@ -24,6 +24,8 @@ from games.hades import config
 from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import default_preferences, ONE_SHOT_COMMANDS, PREFERENCE_SCHEMA_VERSION
 from module_support import load_manifest
+from package_app import stage_runtime
+from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_journey_budgets import JOURNEY_BUDGETS
@@ -226,6 +228,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                 assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
         return home, launcher
+
+    # Exercise the selected worker against only its moved package inputs.
+    # The ordinary catalog requests do not attach to a process or open a save.
+    candidate = load_selection("hades", swift_worker="hades")
+    app = root / "candidate.app"
+    stage_runtime(candidate.normalized(), ROOT, app / "Contents/Resources")
+    helper = app / "Contents/Helpers/hades-worker"
+    helper.parent.mkdir()
+    shutil.copy2(binary, helper)
+    moved = app.rename(root / "Moved 候选.app")
+    packaged = moved / "Contents/Resources"
+    assert not (packaged / "Python").exists() and not (packaged / "Backend").exists()
+    assert not list(packaged.rglob("*.py"))
+    home = root / "package-home"
+    home.mkdir()
+    hello, catalog = invoke(home, host, requests[:2], worker=moved / "Contents/Helpers/hades-worker",
+                            module=packaged / "Modules/hades/module.json")["replies"]
+    assert hello["ok"] and hello["result"]["game"] == manifest.public_metadata()
+    assert catalog["ok"] and catalog["result"]
 
     run(0, requests)
     current = default_preferences()

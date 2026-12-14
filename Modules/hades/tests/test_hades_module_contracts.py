@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
@@ -28,6 +29,8 @@ from module_contract_helpers import (  # noqa: E402
     verify_command_swift_flags,
 )
 import module_support  # noqa: E402
+from package_app import stage_runtime  # noqa: E402
+from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout, adapter resolution, and declared resources.
 check_module_layout("hades", expected_swift_module="Hades", expected_lua=("runtime.lua",))
@@ -102,5 +105,29 @@ assert not check_module_test_isolation(ROOT, "hades"), check_module_test_isolati
 assert not check_single_module_production_isolation(ROOT, "hades"), (
     check_single_module_production_isolation(ROOT, "hades")
 )
+
+# 6. The opt-in App has exactly one Hades adapter, even in a mixed product.
+for selection in ("hades", "all"):
+    default = load_selection(selection)
+    candidate = load_selection(selection, swift_worker="hades")
+    assert default.python_ids == default.ids and candidate.python_ids == tuple(
+        game_id for game_id in default.ids if game_id != "hades"
+    )
+    assert tuple(item for item in default.modules if item.id != "hades") == tuple(
+        item for item in candidate.modules if item.id != "hades"
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        resources = Path(directory) / "Contents/Resources"
+        plan = candidate.normalized()
+        stage_runtime(plan, ROOT, resources)
+        assert (resources / "Backend").exists() == bool(candidate.python_ids)
+        assert plan["buildRequirements"]["lldbPython"] == any(
+            item.requirements.lldb_python for item in default.modules if item.id != "hades"
+        )
+        backend = resources / "Modules/hades/backend"
+        assert {path.name for path in backend.rglob("*") if path.is_file()} == {
+            "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json",
+            "symbols.json", "runtime.lua",
+        }
 
 print("hades_module_contracts_ok")
