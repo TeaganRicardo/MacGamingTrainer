@@ -240,6 +240,24 @@ def capture(home, *, switching=False):
         restored = edited["traits"][-1]
         assert restored["instanceId"] != revealed[-1]["instanceId"]
         assert restored["curse"] == pair["curse"] and restored["blessing"] == pair["blessing"]
+        mixed = step("add_trait", trait=boon["trait"], level=2, rarity="Common", target=target)["traits"]
+        grown = next(row for row in mixed if row["name"] == boon["trait"])
+        assert grown["level"] == 5 and grown["rarity"] == "Rare"
+        assert grown["limitation"] == "duplicateName" and not grown["canEdit"] and not grown["canRemove"]
+        previous = second_grant["memberRarities"]
+        ranks = grown["memberRarities"]
+        assert {key: ranks[key] for key in previous} == previous
+        assert sorted(ranks[key] for key in ranks.keys() - previous.keys()) == ["", "Common"]
+        # The displayed Rare cannot prove a new Rare grant on an already mixed group.
+        continued = step("add_trait", level=1, **boon)["traits"]
+        stacked = next(row for row in continued if row["name"] == boon["trait"])
+        assert stacked["level"] == 6 and stacked["limitation"] == "duplicateName"
+        assert not stacked["canEdit"] and not stacked["canRemove"]
+        # A Common-only trait has no explicit rank even on its first physical member.
+        game.native('TraitData.BouldyBlessing_Armor = { Name = "BouldyBlessing_Armor" }')
+        for level in (1, 2):
+            plain = step("add_trait", trait="BouldyBlessing_Armor", level=1, rarity="Common", target=target)
+            assert plain["traits"][-1]["level"] == level and plain["traits"][-1]["rarity"] == "Common"
         # The last valid snapshot still advertises the cooldown, but the
         # physical owner has since expired in the resident.
         game.native("CurrentRun.Hero.Traits = {}")
@@ -345,6 +363,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         "wrongHero-23", "wrongPair-23", "wrongDuration-23", "earlyBlessing-23",
         "overlap-22", "borrowed-22", "departed-22", "pairedOnly-26",
         "foreignStack-22", "inertCurse-23", "oldRows-24", "extra-24", "lostPriorPair-24", "lostAck-24",
+        "noRanks-28", "foreignRank-28", "changedOldRank-28", "editableMixed-28", "wrongNewRank-29",
+        "implicitNewRank-29", "lostAck-28",
     }, counts
     for line in counts[1:]:
         label, sends, acks = line.split()

@@ -112,6 +112,21 @@ private final class EquipmentReplay: WorkerAdapter {
                     traits[index]["instanceId"] = "trait:" + target + ":" + members.joined(separator: ",")
                     if mode == "retiredTimer" { traits.removeAll { $0["name"] as? String == "CooldownTrait" } }
                     result["traits"] = traits
+                case "noRanks", "foreignRank", "changedOldRank", "editableMixed", "wrongNewRank", "implicitNewRank":
+                    var traits = result["traits"] as! [Row]
+                    let prior = session.observed!.fields["traits"] as! [Row]
+                    let target = params["trait"] as! String
+                    let index = traits.firstIndex { $0["name"] as? String == target }!
+                    let old = prior.first { $0["name"] as? String == target }!["memberRarities"] as! [String: String]
+                    var ranks = traits[index]["memberRarities"] as! [String: String]
+                    let added = ranks.keys.first { old[$0] == nil }!
+                    if mode == "changedOldRank" { ranks[old.first { $0.value == "Rare" }!.key] = "Common" }
+                    if mode == "foreignRank" { ranks["100000"] = "Common" }
+                    if mode == "editableMixed" { traits[index]["canEdit"] = true }
+                    if mode == "wrongNewRank" { ranks[added] = "Common" }
+                    if mode == "implicitNewRank" { ranks[added] = "" }
+                    traits[index]["memberRarities"] = mode == "noRanks" ? nil : ranks
+                    result["traits"] = traits
                 case "overlap", "borrowed", "departed":
                     let prior = session.observed!.fields["traits"] as! [Row]
                     var previous = prior.last!
@@ -125,6 +140,9 @@ private final class EquipmentReplay: WorkerAdapter {
                         // The apparent stack's extra member belongs to the cooldown.
                         let donor = prior.first!["instanceId"] as! String
                         previous["instanceId"] = id + "," + donor.split(separator: ":").last!
+                        var ranks = previous["memberRarities"] as! [String: String]
+                        ranks[String(donor.split(separator: ":").last!)] = "Rare"
+                        previous["memberRarities"] = ranks
                         previous["level"] = 3
                         let surviving = prior.dropLast().dropFirst(mode == "departed" ? 1 : 0)
                         result["traits"] = Array(surviving) + [previous]
@@ -236,7 +254,9 @@ enum Equipment {
                               ("oldRows", 21), ("regressed", 21), ("wrongLevel", 22), ("wrongRarity", 22),
                               ("wrongHero", 23), ("wrongPair", 23), ("wrongDuration", 23), ("earlyBlessing", 23),
                               ("overlap", 22), ("borrowed", 22), ("departed", 22), ("pairedOnly", 26),
-                              ("foreignStack", 22), ("inertCurse", 23), ("oldRows", 24), ("extra", 24), ("lostPriorPair", 24), ("lostAck", 24)]
+                              ("foreignStack", 22), ("inertCurse", 23), ("oldRows", 24), ("extra", 24), ("lostPriorPair", 24), ("lostAck", 24),
+                              ("noRanks", 28), ("foreignRank", 28), ("changedOldRank", 28), ("editableMixed", 28),
+                              ("wrongNewRank", 29), ("implicitNewRank", 29), ("lostAck", 28)]
         for (mode, index) in scenarios {
             let label = index < 0 ? mode : "\(mode)-\(index)"
             let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
