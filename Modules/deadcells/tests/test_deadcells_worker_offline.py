@@ -573,85 +573,115 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for name, row in zip(before, snapshots[1:], strict=True):
         assert row["ok"] and row["result"]["target"] is None
         assert row["result"]["sourceSHA256"] == hashlib.sha256(before[name]).hexdigest()
-    # A selected out-of-range integer must never pass through Double. An
-    # unrelated rule can still export the same archive without rewriting it.
-    wide = root / "wide.pak"
+    # Integers may be wider than either the source or result machine word.
+    # Compare complete exports, not just decoded values or the first leaf.
     data = database().replace(str(2**53 + 1).encode(), str(2**63 + 1).encode())
     data = data.replace(b"35,-1,", b"35,-9223372036854775809,")
     data = data.replace(b'"tripleUps":1', b'"tripleUps":9223372036854775810')
     data = data.replace(b'"fountainLockLevel":3', b'"fountainLockLevel":9223372036854775811')
-    wide.write_bytes(stamped_pak(data))
+    exact = data.replace(b'"heroLife":9223372036854775809', b'"heroLife":18446744073709551618')
+    assert exact != data
     requests = []
-    existing = set(target.iterdir())
     swift_target, python_target = root / "wide-swift", root / "wide-python"
-    swift_target.mkdir()
-    python_target.mkdir()
-    send("workshop_catalog", source=str(wide))
-    send("export_workshop", source=str(wide), changes={"health": 2}, destination=str(swift_target))
-    send("export_workshop", source=str(wide), changes={"weaponDamage": 2, "dualScrolls": 1, "openFountains": True},
-         destination=str(target))
-    # Probe complete changes, not the first editable leaf. Both orderings
-    # reject weapon damage, and only the second archive allows loot level +1.
-    for order, (power, loot) in enumerate((([25, 2**63 + 1], 2**63 - 1), ([2**63 + 1, 25], 2**63 - 2))):
-        sample = root / f"catalog-{order}.pak"
-        mixed = database().replace(b"[25,35,-1,-0.0]", json.dumps(power, separators=(",", ":")).encode())
-        sample.write_bytes(stamped_pak(mixed.replace(b'"baseLootLevel":1', f'"baseLootLevel":{loot}'.encode())))
+    for destination in (swift_target, python_target):
+        destination.mkdir()
+        previous = destination / "Dead Cells Trainer existing"
+        previous.mkdir()
+        (previous / "res.pak").write_bytes(b"keep me")
+    archives = {}
+
+    def workshop_sample(name, contents, changes):
+        sample = root / f"{name}.pak"
+        archives[sample] = contents
+        sample.write_bytes(contents)
         send("workshop_catalog", source=str(sample))
-        send("export_workshop", source=str(sample), changes={"weaponDamage": 2}, destination=str(target))
-        send("export_workshop", source=str(sample), changes={"startingLootLevel": 1}, destination=str(target))
-    send("export_workshop", source=str(sample), changes={"startingLootLevel": 12}, destination=str(target))
-    malformed = root / "malformed.pak"
-    malformed.write_bytes(stamped_pak(database().replace(b'"baseLootLevel":1', b'"baseLootLevel":"bad"')))
-    send("workshop_catalog", source=str(malformed))
+        for change in changes:
+            send("export_workshop", source=str(sample), changes=change, destination=str(swift_target))
+
+    for version, raw in enumerate((workshop_pak("data.cdb", data), stamped_pak(data))):
+        workshop_sample(f"wide-{version}", raw, [
+            {"health": 2}, {"normalScrolls": 1}, {"health": 0.5},
+            {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True},
+            {"health": True}, {"normalScrolls": 1.5},
+        ])
+    # Both leaf orderings, carry across Int.max, and wider than Int128.
+    for order, (power, loot) in enumerate((([25, 2**63 + 1], 2**63 - 1), ([10**48 + 9, 25], 2**63 - 2))):
+        mixed = database().replace(b"[25,35,-1,-0.0]", json.dumps(power, separators=(",", ":")).encode())
+        mixed = mixed.replace(b'"baseLootLevel":1', f'"baseLootLevel":{loot}'.encode())
+        mixed = mixed.replace(b'"gates":1023', f'"gates":{2**150 + 1023}'.encode())
+        workshop_sample(f"catalog-{order}", stamped_pak(mixed), [
+            {"weaponDamage": 2}, {"startingLootLevel": 1}, {"startingLootLevel": 12},
+            {"runeGates": True, "bossGates": True},
+        ])
+    malformed = database().replace(b'"baseLootLevel":1', b'"baseLootLevel":"bad"')
+    workshop_sample("malformed", stamped_pak(malformed), [{"startingLootLevel": 1}])
+
+    for request in requests:
+        request["id"] = "wide-" + request["id"]
+    wide_replies = launch(root, requests, "deadcells_swift_wide")
+    published = {folder: {folder / "Dead Cells Trainer existing"} for folder in (swift_target, python_target)}
+    for request, actual in zip(requests, wide_replies, strict=True):
+        params = request["params"].copy()
+        if "destination" in params:
+            params["destination"] = str(python_target)
+        with patch("logging.exception"):
+            expected = router.handle({**request, "params": params})
+        if params["source"].endswith("malformed.pak"):
+            code = "workshop_read_failed" if request["command"] == "workshop_catalog" else "workshop_export_failed"
+            assert actual["error"]["code"] == code
+        elif request["command"] == "workshop_catalog":
+            assert len(actual["result"]["rules"]) == len(RULES) == 36
+        elif params["changes"] in ({"health": True}, {"normalScrolls": 1.5}):
+            assert actual["error"]["code"] == "workshop_export_failed"
+        else:
+            for row, destination in ((actual, swift_target), (expected, python_target)):
+                folder = Path(row["result"]["folder"])
+                assert folder.parent == destination and folder not in published[destination]
+                assert {entry.name for entry in folder.iterdir()} == {"settings.json", "res.pak"}
+                published[destination].add(folder)
+                if params["changes"] == {"health": 2}:
+                    assert row["result"]["changed"] == {"health": 1}
+                    assert Pak(folder / "res.pak").read("data.cdb") == exact + b"\n"
+            compare_exports(actual, expected, swift_target)
+        assert actual == expected, (request, actual, expected)
+    for destination, folders in published.items():
+        assert set(destination.iterdir()) == folders
+        assert (destination / "Dead Cells Trainer existing" / "res.pak").read_bytes() == b"keep me"
+    # Both exporters can write res.pak here, but settings.json exceeds PATH_MAX.
+    # The second write must fail without publishing or leaving a staging directory.
+    for worker in ("swift", "python"):
+        interrupted = root / worker
+        length = os.pathconf(root, "PC_PATH_MAX") - len("/.Dead Cells Trainer XXXXXX/settings.json") + 2
+        while length - len(os.fsencode(interrupted)) > 190:
+            interrupted /= "x" * 100
+        interrupted /= "y" * (length - len(os.fsencode(interrupted)) - 1)
+        interrupted.mkdir(parents=True)
+        request = {"id": "interrupted-export", "command": "export_workshop",
+                   "params": {"source": str(root / "wide-1.pak"), "changes": {"health": 2},
+                              "destination": str(interrupted)}}
+        if worker == "swift":
+            failure, = launch(root, [request], "deadcells_swift_export_interrupted")
+        else:
+            with patch("logging.exception"):
+                failure = router.handle(request)
+        assert failure["error"]["code"] == "workshop_export_failed", failure
+        assert not list(interrupted.iterdir())
+    assert all(path.read_bytes() == original for path, original in archives.items())
+
     # Explicit nulls cleared to zero, missing fields stayed absent. Clearing again is a no-op.
+    requests = []
     send("workshop_catalog", source=str(cleared))
     send("export_workshop", source=str(cleared), changes=clear_rules, destination=str(target))
     nested = root / "nested.pak"
     nested_data = stamped_pak(database().replace(b'"exitsLocked":null', b'"exitsLocked":[null]'))
     nested.write_bytes(nested_data)
+    existing = set(target.iterdir())
     send("export_workshop", source=str(nested), changes={"openDifficultyExits": True}, destination=str(target))
-    offered_wide, rejected, exported, *catalogs, repeated, no_op, invalid = launch(root, requests, "deadcells_swift_wide")
+    repeated, no_op, invalid = launch(root, requests, "deadcells_swift_clear")
     assert invalid["error"]["code"] == "workshop_export_failed" and nested.read_bytes() == nested_data
     assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
     assert no_op["error"]["code"] == "workshop_export_failed"
-    # Known cutover gap (#1372): Python can edit arbitrary-size integers. Swift
-    # must omit unsupported rules and refuse direct requests without publishing.
-    baseline = router.handle({**requests[0], "id": "wide-catalog"})
-    assert baseline["ok"] and offered_wide["ok"]
-    rules = baseline["result"]["rules"]
-    unsupported = {"health", "normalScrolls"}
-    assert unsupported.issubset(rule["id"] for rule in rules)
-    assert offered_wide["result"]["rules"] == [rule for rule in rules if rule["id"] not in unsupported]
-    assert not rejected["ok"] and rejected["error"]["code"] == "workshop_export_failed", rejected
-    assert rejected["error"]["diagnostic"] == "Integer outside the supported range for Workshop rule health."
-    assert not list(swift_target.iterdir()) and wide.read_bytes() == stamped_pak(data)
-    params = {**requests[1]["params"], "destination": str(python_target)}
-    accepted = router.handle({**requests[1], "id": "wide-health", "params": params})
-    assert accepted["ok"] and accepted["result"]["changed"] == {"health": 1}, accepted
-    published = Path(accepted["result"]["folder"])
-    assert list(python_target.iterdir()) == [published]
-    assert {file.name for file in published.iterdir()} == {"settings.json", "res.pak"}
-    exact = data.replace(b'"heroLife":9223372036854775809', b'"heroLife":18446744073709551618')
-    assert exact != data and Pak(published / "res.pak").read("data.cdb") == exact + b"\n"
-    assert exported["ok"], exported
-    folder = Path(exported["result"]["folder"])
-    for order in range(2):
-        catalog, damage, loot = catalogs[order * 3:order * 3 + 3]
-        assert catalog["ok"], catalog
-        offered = {rule["id"] for rule in catalog["result"]["rules"]}
-        assert "health" in offered and "weaponDamage" not in offered, offered
-        assert not damage["ok"] and damage["error"]["code"] == "workshop_export_failed"
-        assert ("startingLootLevel" in offered) == loot["ok"] == bool(order)
-    assert catalogs[-2]["error"]["code"] == "workshop_export_failed"
-    assert catalogs[-1]["error"]["code"] == "workshop_read_failed"
-    loot_folder = Path(catalogs[5]["result"]["folder"])
-    assert b'"baseLootLevel":9223372036854775807' in Pak(loot_folder / "res.pak").read("data.cdb")
-    assert set(target.iterdir()) - existing == {folder, loot_folder}
-    assert str(2**63 + 1).encode() in Pak(folder / "res.pak").read("data.cdb")
-    expected = router.handle({**requests[2], "id": "wide"})
-    compare_exports(exported, expected, target)
-    assert exported["result"] == expected["result"]
-    assert wide.read_bytes() == stamped_pak(data)
+    assert set(target.iterdir()) == existing
     for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
         for adapter in (native, oracle):
             file = adapter.game_directory / "res.pak"
@@ -664,4 +694,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             expected = router.handle(request)
         observed = launch(root, [request], "deadcells_swift_" + name)
         assert observed == [expected], (name, observed, expected)
-    print(f"Swift Dead Cells offline worker: {len(replies)} replies, 36 rules, both PAK versions, byte-identical exports")
+    print(f"Swift Dead Cells offline worker: {len(replies)} replies, {len(wide_replies)} wide comparisons, "
+          "36 rules, both PAK versions, byte-identical exports")

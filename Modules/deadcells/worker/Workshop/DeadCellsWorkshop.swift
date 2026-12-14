@@ -49,22 +49,25 @@ struct DeadCellsWorkshop {
     }
 
     private func publish(_ data: Data, into destination: URL) throws -> URL {
-        var template = destination.appendingPathComponent("Dead Cells Trainer XXXXXX").path.utf8CString
+        var template = destination.appendingPathComponent(".Dead Cells Trainer XXXXXX").path.utf8CString
         guard template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }) != nil else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
-        let folder = URL(fileURLWithPath: String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        let stage = URL(fileURLWithPath: String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        let folder = destination.appendingPathComponent(String(stage.lastPathComponent.dropFirst()))
         do {
-            let archive = folder.appendingPathComponent("res.pak")
+            let archive = stage.appendingPathComponent("res.pak")
             try DeadCellsPak.workshop(database: data).write(to: archive, options: .withoutOverwriting)
             let metadata = #"{"name":"Mac Gaming Trainer","category":"Gameplay","visibility":"Private"}"# + "\n"
-            try Data(metadata.utf8).write(to: folder.appendingPathComponent("settings.json"), options: .withoutOverwriting)
+            try Data(metadata.utf8).write(to: stage.appendingPathComponent("settings.json"), options: .withoutOverwriting)
             guard try DeadCellsPak(archive).read("data.cdb") == data else {
                 throw WorkshopError("The exported Workshop archive failed verification.")
             }
+            // Publish both files together, never replacing another export.
+            try saveMove(AT_FDCWD, stage.path, folder.path)
             return folder
         } catch {
-            try FileManager.default.removeItem(at: folder)
+            try FileManager.default.removeItem(at: stage)
             throw error
         }
     }

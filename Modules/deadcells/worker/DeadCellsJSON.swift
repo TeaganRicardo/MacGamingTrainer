@@ -10,6 +10,7 @@ struct DeadCellsJSON {
     private let ranges: [Range<Int>]
     private var values: [NSNumber?]
     private var changed = Set<Int>()
+    private var wideEdits = [Int: String]()
 
     init(_ data: Data, requireUniqueFields: Bool) throws {
         let bytes = Array(data)
@@ -89,17 +90,32 @@ struct DeadCellsJSON {
 
     subscript(_ index: Int) -> NSNumber? { values[index] }
 
+    /// Save settings accept only representable NSNumbers. Workshop can also
+    /// edit an oversized integer from its original digits, distinct from null.
+    func wideInteger(_ index: Int) -> String? {
+        guard values[index] == nil, source[ranges[index].lowerBound] != 110 else { return nil }
+        return wideEdits[index] ?? String(decoding: source[ranges[index]], as: UTF8.self)
+    }
+
     func comparedToZero(_ index: Int) -> ComparisonResult? {
-        // Opaque integers are nonzero; their leading sign is still exact.
         if let number = values[index] { return number.compare(0) }
-        let first = source[ranges[index].lowerBound]
-        if first == 110 { return nil } // null has no numeric value
-        return first == 45 ? .orderedAscending : .orderedDescending
+        return wideInteger(index).map { $0.hasPrefix("-") ? .orderedAscending : .orderedDescending }
+    }
+
+    mutating func replace(_ index: Int, withInteger token: String) {
+        if let n = Int(token) {
+            replace(index, with: NSNumber(value: n))
+        } else {
+            values[index] = nil
+            wideEdits[index] = token
+            changed.insert(index)
+        }
     }
 
     mutating func replace(_ index: Int, with value: NSNumber) {
         changed.insert(index)
         values[index] = value
+        wideEdits[index] = nil
     }
 
     func encoded() -> Data {
@@ -108,6 +124,11 @@ struct DeadCellsJSON {
         for index in changed.sorted() {
             let range = ranges[index]
             result.append(contentsOf: source[start..<range.lowerBound])
+            start = range.upperBound
+            if let wide = wideEdits[index] {
+                result.append(contentsOf: wide.utf8)
+                continue
+            }
             let value = values[index]!
             // NSNumber.stringValue rounds floating-point output and drops integral ".0".
             let token: String
@@ -115,7 +136,6 @@ struct DeadCellsJSON {
             else if CFNumberIsFloatType(value) { token = String(value.doubleValue) }
             else { token = value.stringValue }
             result.append(contentsOf: token.utf8)
-            start = range.upperBound
         }
         result.append(contentsOf: source[start...])
         return result
