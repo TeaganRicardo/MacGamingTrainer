@@ -97,6 +97,15 @@ enum LuaValue {
         }
     }
 
+    // Lua equality is not wire equality for NaN, -0, binary strings or
+    // tables whose ordered entries use a different array/hash partition.
+    func sameEncoding(as other: LuaValue) -> Bool {
+        var left = Data(), right = Data()
+        append(to: &left)
+        other.append(to: &right)
+        return left == right
+    }
+
     typealias Lookup = Hades2SaveDocument.Lookup
 
     private func index(_ key: Any, in entries: [Entry]) throws -> Int? {
@@ -257,6 +266,11 @@ struct Hades2SaveDocument {
 
     mutating func setScalar(_ value: LuaValue?, path: [Any], createParent: Bool) throws {
         try values[0].setScalar(value, path: path[...], createParent: createParent)
+    }
+
+    mutating func replaceExtra(_ index: Int, with value: LuaValue?) {
+        if let value { values[index] = value }
+        else { values.remove(at: index) }
     }
 
     func encoded(headerEdits: [Range<Int>: Data] = [:]) throws -> Data {

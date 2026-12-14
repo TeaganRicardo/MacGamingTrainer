@@ -62,11 +62,11 @@ final class WorkerRouter {
             return try errorReply(nil, .invalid("request id must be a UTF-8 string of 1 to 128 characters"))
         }
         let key = Data(id.utf8)
-        let wideInteger = try payload.flatMap { try WideSaveInteger(request, payload: $0) }
+        let wideIntegers = try payload.flatMap { try WideSaveIntegers(request, payload: $0) }
         var stamp = try fingerprint(request)
-        if let wideInteger {
+        if let wideIntegers {
             stamp.append(0)
-            stamp.append(contentsOf: wideInteger.token.utf8)
+            stamp.append(contentsOf: wideIntegers.witness.utf8)
         }
         if let previous = receipts[key] {
             guard stamp == previous.fingerprint else {
@@ -83,7 +83,7 @@ final class WorkerRouter {
         guard var params = (request["params"] ?? [String: Any]()) as? [String: Any] else {
             return try errorReply(id, .invalid("params must be a JSON object"), state: adapter.stateForError())
         }
-        wideInteger?.restoreIfInexact(in: &params)
+        wideIntegers?.restoreIfInexact(in: &params)
         let reply: Data
         var dispatched = false
         do {
@@ -110,36 +110,64 @@ final class WorkerRouter {
     }
 }
 
-// An integer beyond Int64/UInt64 arrives as a Double. Recover just that edit's
-// integer spelling for replay identity and the module's typed-value validation.
-// Decimal and exponent tokens intentionally keep their parsed floating value.
-private struct WideSaveInteger {
-    let token: String
+// Beyond Int64/UInt64 the parser has only a Double. Recover integer spellings
+// for Save validation and replay, never changing decimal or exponent semantics.
+private struct WideSaveIntegers {
+    let witness: String
     let exact: Bool
+
+    // Walk typed entries in physical order, key before value. JSON object
+    // member order is not significant and unrelated request fields are ignored.
+    private static func numbers(_ object: Any) -> [NSNumber] {
+        let params = (object as? [String: Any])?["params"] as? [String: Any]
+        var result = [NSNumber]()
+        func visit(_ item: Any?) {
+            if let node = item as? [String: Any] {
+                if let n = node["value"] as? NSNumber { result.append(n) }
+                if let entries = node["entries"] as? [[String: Any]] {
+                    for entry in entries {
+                        visit(entry["key"])
+                        visit(entry["value"])
+                    }
+                }
+            } else if let n = item as? NSNumber { result.append(n) }
+        }
+        visit(params?["value"])
+        return result
+    }
 
     init?(_ request: [String: Any], payload: Data) throws {
         guard request["command"] as? String == "save_editor_stage" else { return nil }
-        func number(_ object: Any) -> NSNumber? {
-            let params = (object as? [String: Any])?["params"] as? [String: Any]
-            let value = params?["value"]
-            return ((value as? [String: Any])?["value"] ?? value) as? NSNumber
+        let inputs = Self.numbers(request)
+        let wide = inputs.indices.filter {
+            abs(inputs[$0].doubleValue) >= 0x1p63 && String(cString: inputs[$0].objCType) == "d"
         }
-        guard let input = number(request), abs(input.doubleValue) >= 0x1p63,
-              String(cString: input.objCType) == "d" else { return nil }
+        guard !wide.isEmpty else { return nil }
         var tokens = [String]()
         let indexed = try TrainerJSON.object(with: payload) { token in
             tokens.append(token)
             return NSNumber(value: tokens.count - 1)
         }
-        let raw = tokens[number(indexed)!.intValue]
-        guard !raw.contains(where: { ".eE".contains($0) }) else { return nil }
-        token = raw
-        exact = TrainerJSON.exactIntegerDecimal(input.doubleValue) == raw
+        let indices = Self.numbers(indexed)
+        var integers = [String](), valid = true
+        for position in wide {
+            let raw = tokens[indices[position].intValue]
+            guard !raw.contains(where: { ".eE".contains($0) }) else { continue }
+            // Position distinguishes [wide integer, float] from the opposite
+            // pair even if every parsed Double is identical.
+            integers.append("\(position):\(raw)")
+            if TrainerJSON.exactIntegerDecimal(inputs[position].doubleValue) != raw { valid = false }
+        }
+        guard !integers.isEmpty else { return nil }
+        witness = integers.joined(separator: ",")
+        exact = valid
     }
 
     func restoreIfInexact(in params: inout [String: Any]) {
         guard !exact else { return }
-        if var typed = params["value"] as? [String: Any] {
+        // A complete table is one atomic edit. Reject the entire value
+        // rather than pass a rounded member to the selected module.
+        if var typed = params["value"] as? [String: Any], typed["entries"] == nil {
             typed["value"] = self
             params["value"] = typed
         } else { params["value"] = self }
