@@ -35,6 +35,7 @@ struct TrainerSidebarCard<Actions: View>: View {
     let presentation: TrainerGamePresentation
     let connected: Bool
     let busy: Bool
+    let preserveStatusColor: Bool
     let targetRunning: Bool
     let operationToken: TrainerTextToken
     let statusToken: TrainerTextToken
@@ -48,6 +49,7 @@ struct TrainerSidebarCard<Actions: View>: View {
         presentation: TrainerGamePresentation,
         connected: Bool,
         busy: Bool,
+        preserveStatusColor: Bool = false,
         targetRunning: Bool,
         operationToken: TrainerTextToken,
         statusToken: TrainerTextToken,
@@ -60,6 +62,7 @@ struct TrainerSidebarCard<Actions: View>: View {
         self.presentation = presentation
         self.connected = connected
         self.busy = busy
+        self.preserveStatusColor = preserveStatusColor
         self.targetRunning = targetRunning
         self.operationToken = operationToken
         self.statusToken = statusToken
@@ -76,8 +79,12 @@ struct TrainerSidebarCard<Actions: View>: View {
         return lines.joined(separator: "\n")
     }
 
+    // A short setting write reserves input, not the connection. The
+    // operation still belongs in the help and the accessible card value.
+    private var showsBusyColor: Bool { busy && !preserveStatusColor }
+
     private var statusColor: Color {
-        if busy { return theme.info }
+        if showsBusyColor { return theme.info }
         if connected { return theme.success }
         if targetRunning { return theme.warning }
         return theme.inactive
@@ -88,7 +95,7 @@ struct TrainerSidebarCard<Actions: View>: View {
             .fill(statusColor)
             .frame(width: 8, height: 8)
             .frame(width: theme.sidebarTrailingColumnWidth, height: 12)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: busy)
+            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: showsBusyColor)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: connected)
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: targetRunning)
             .help(statusHelp)
@@ -123,7 +130,7 @@ struct TrainerSidebarCard<Actions: View>: View {
             .focusable(true, interactions: .activate)
             .focusEffectDisabled()
             .accessibilityLabel(descriptor.displayName)
-            .accessibilityValue(localization.string(statusToken))
+            .accessibilityValue(busy && preserveStatusColor ? statusHelp : localization.string(statusToken))
             .accessibilityIdentifier("host.game.\(descriptor.id)")
             .accessibilityAddTraits(selected ? .isSelected : [])
             // Keep the action tree alive. Measure its intrinsic size outside

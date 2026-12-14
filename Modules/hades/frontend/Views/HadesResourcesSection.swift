@@ -111,7 +111,7 @@ struct HadesResourcesSection: View {
                 onCommit: model.workbenchCompletion(.resource(selectedResource), localization: localization)
             )
             .environment(\.trainerUnavailableFieldHelp,
-                model.resourceEditorPresentationReason.map { localization.string($0) })
+                localization.string(model.resourceEditorPresentationReason ?? HadesTrainerModel.workbenchUnavailable))
             .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
             .environment(\.trainerActionPause, model.settingPause)
             .trainerPanel()

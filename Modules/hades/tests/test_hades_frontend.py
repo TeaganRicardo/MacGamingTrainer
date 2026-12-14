@@ -2345,6 +2345,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
                         && FileManager.default.fileExists(atPath: statusCaptured.path)
                 }
                 check(resourceField.stringValue == "456", "busy editor discarded its amount")
+                check(resourceField.accessibilityHelp() == localization.string(HadesTrainerModel.workbenchUnavailable),
+                      "paused resource draft lost its localized unavailability help")
                 try Data().write(to: releaseStatus)
                 wait("unrelated \(command) settled") {
                     draftHost.layoutSubtreeIfNeeded()

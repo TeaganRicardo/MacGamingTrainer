@@ -564,6 +564,12 @@ private struct KeyboardActionProbe: View {
                   "toggle must preserve appearance, not accessibility or admission")
             check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
                   && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
+            let operation = observationLocalization.string(observed.operation)
+            let cardID = "host.game." + HadesGameModule.descriptor.id
+            check(!operation.isEmpty && operation != observed.operation.key
+                  && nativeAccessibilityControls(host).contains {
+                      $0.identifier == cardID && $0.valueText?.contains(operation) == true
+                  }, "a stable connection indicator lost the localized operation during a held edit")
             check(keyButton()?.enabled == false, "keyboard control exposed an enabled AX action")
             sendReturn()
             _ = keyButton()?.press()
