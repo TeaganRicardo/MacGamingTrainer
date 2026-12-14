@@ -145,8 +145,10 @@ final class HadesWorkerSession {
         defer { connection.detach() }
         if resetSpeedOnClose && current() != nil {
             do {
-                try connection.requireClear()
-                _ = try setSpeed(1, deadline: .now.advanced(by: .seconds(8)))
+                // Losing a scene can invalidate the observation before close.
+                // The process lease and durable journal still own this reset.
+                try journal.requireClear(owner.lifetime)
+                _ = try mailbox.setSpeed(1, journal: journal, deadline: .now.advanced(by: .seconds(8)))
             } catch {
                 try? mailbox.close()
                 throw error
@@ -168,8 +170,9 @@ extension HadesWorkerSession {
     func change(_ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
                 catalog: HadesCatalog, store: VersionedDocumentStore, desired: HadesPreferences.Fields?,
                 deadline: ContinuousClock.Instant) throws -> ClockSample {
+        let saveLock = action == .lockResource && (params["resource"] as? String).map(HadesPreferences.resources.contains) == true
         guard connection.isCurrent(deadline: deadline, current: current),
-              connection.ready || action == .setResource else {
+              connection.ready || desired != nil || action == .setResource || saveLock else {
             throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
         }
         try connection.requireClear()
@@ -178,7 +181,19 @@ extension HadesWorkerSession {
         }
         if let desired {
             let speedOnly = action == .setFeature && params["feature"] as? String == "gameSpeed"
-            let sample: ClockSample
+            // A reset must remain durable even if the subsequent clock
+            // operation fails. Never re-apply the old pending profile.
+            var saveFailure: Error?
+            if action == .disableAll {
+                pendingPreferences = nil
+                do { try HadesPreferences.save(desired, to: store) } catch { saveFailure = error }
+            }
+            if action == .loadProfile && !connection.ready {
+                // Locks and Hero-owned effects wait for a playable scene.
+                try HadesPreferences.save(desired, to: store)
+                pendingPreferences = desired
+                return try setSpeed((desired["gameSpeed"] as! NSNumber).doubleValue, deadline: deadline)
+            }
             if action == .loadProfile || action == .disableAll {
                 _ = try connection.applyResidentPreferences(action, desired: desired, deadline: deadline,
                                                               current: current, dispatch: send)
@@ -188,16 +203,20 @@ extension HadesWorkerSession {
                     values["feature"] = HadesPreferences.aliases.first { $0.value == key }?.key ?? key
                     values["value"] = desired[key]
                 }
-                _ = try connection.perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
+                _ = try connection.perform(action.rawValue, scope: .session, requestID: requestID, deadline: deadline, current: current,
                     validate: { $0.hasResidentPreferences }, dispatch: { try send($0, action.rawValue, values) })
             }
+            var sample = ClockSample.unobserved
             if speedOnly || action == .disableAll || action == .loadProfile {
                 guard let speed = desired["gameSpeed"] as? NSNumber else { throw BackendStorageError.malformed }
                 sample = try setSpeed(speed.doubleValue, deadline: deadline)
-            } else { sample = .unobserved }
-            try HadesPreferences.save(desired, to: store)
-            if case .observed = sample { return sample }
-            return try readClock(deadline: deadline)
+            }
+            if let saveFailure { throw saveFailure }
+            if action != .disableAll {
+                try HadesPreferences.save(desired, to: store)
+                if pendingPreferences != nil { pendingPreferences = desired }
+            }
+            return sample
         }
         switch action {
         case .setResource:
@@ -225,13 +244,15 @@ extension HadesWorkerSession {
             }
         default: throw WorkerFailure.invalid("Unknown connected action")
         }
-        return try readClock(deadline: deadline)
+        // The gameplay receipt has already been acknowledged. A separate
+        // clock read must not turn a confirmed action into an apparent failure.
+        if pendingPreferences != nil { pendingPreferences = try? HadesPreferences.load(from: store) }
+        return .unobserved
     }
 
     private func changeLock(_ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
                             store: VersionedDocumentStore, deadline: ContinuousClock.Instant) throws {
-        guard let target = params["target"] as? [String: Any], let hero = target["heroId"] as? String,
-              let previous = observation, !hero.isEmpty, hero.utf8.elementsEqual(previous.heroID.utf8) else {
+        guard let previous = observation else {
             throw WorkerFailure("stale_target", "hades.error.staleTarget")
         }
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
@@ -262,14 +283,24 @@ extension HadesWorkerSession {
             }
         default: throw invalid
         }
-        let result = try connection.perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
+        var values = params
+        if resource == nil {
+            guard let target = params["target"] as? [String: Any], let hero = target["heroId"] as? String,
+                  !hero.isEmpty, hero.utf8.elementsEqual(previous.heroID.utf8) else {
+                throw WorkerFailure("stale_target", "hades.error.staleTarget")
+            }
+        } else {
+            values.removeValue(forKey: "target")
+        }
+        let result = try connection.perform(action.rawValue, scope: resource == nil ? .hero : .loadedSave,
+            requestID: requestID, deadline: deadline, current: current,
             validate: { row in
                 guard row.hasValidLocks else { return false }
                 if let resource, let locks = row.fields[key] as? [String: Any] {
                     return row.hasLoadedResources && (locks[resource] != nil) == locked
                 }
                 return row.fields[key + "ed"] as? Bool == locked
-            }, dispatch: { try self.mailbox.send($0, method: action.rawValue, values: params, deadline: deadline) })
+            }, dispatch: { try self.mailbox.send($0, method: action.rawValue, values: values, deadline: deadline) })
         preferences[key] = resource != nil || locked ? result.fields[key] : NSNull()
         try HadesPreferences.save(preferences, to: store)
     }

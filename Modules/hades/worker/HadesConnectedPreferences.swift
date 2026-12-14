@@ -19,7 +19,7 @@ extension HadesColdConnect {
         dispatch: (String, String, HadesPreferences.Fields) throws -> Receipt
     ) throws -> Observation {
         func send(_ method: String, _ params: HadesPreferences.Fields) throws -> Observation {
-            try perform(method, deadline: deadline, current: current, validate: { $0.hasResidentPreferences },
+            try perform(method, scope: .session, deadline: deadline, current: current, validate: { $0.hasResidentPreferences },
                         dispatch: { try dispatch($0, method, params) })
         }
 

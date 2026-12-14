@@ -105,8 +105,14 @@ final class HadesWorker: WorkerAdapter {
         } else if action.supportsOfflineIntent {
             desired = try HadesPreferences.edit(preferences, action: action, params: params)
         }
-        let clock = try lease.change(action, params: params, requestID: id, catalog: catalog,
+        let clock: HadesWorkerSession.ClockSample
+        do {
+            clock = try lease.change(action, params: params, requestID: id, catalog: catalog,
                                      store: preferenceStore, desired: desired, deadline: deadline)
+        } catch {
+            reload()
+            throw error
+        }
         reload()
         let reply = try lease.reply(last, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
         guard let shortcuts else { return reply }

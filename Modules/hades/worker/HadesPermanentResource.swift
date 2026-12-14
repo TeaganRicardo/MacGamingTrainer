@@ -31,7 +31,7 @@ extension HadesColdConnect {
         let arguments: HadesPreferences.Fields = ["resource": resource, "value": Int(value), "requestId": requestID]
         let locked = locks[resource] != nil
         var next = previous
-        let result = try perform(method, requestID: requestID, deadline: deadline, current: current, validate: { row in
+        let result = try perform(method, scope: .loadedSave, requestID: requestID, deadline: deadline, current: current, validate: { row in
             guard row.hasValidLocks, let observed = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
                   let balances = row.fields["resources"] as? HadesPreferences.Fields,
                   let balance = try? HadesPreferences.number(balances[resource], 0...1_000_000_000, integral: true),

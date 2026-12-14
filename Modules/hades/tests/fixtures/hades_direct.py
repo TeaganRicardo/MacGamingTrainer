@@ -377,7 +377,7 @@ def journey(session, binary, report, reads):
         (root / name).unlink()
 
 
-def live_changes(session, binary):
+def live_changes(session, binary, *, loading=False):
     """Exercise the standard worker against the real resident with synthetic game state."""
     with session.start(binary) as worker:
         def send(command, **params):
@@ -388,7 +388,20 @@ def live_changes(session, binary):
             return row["result"]
 
         seq = 0
-        target = send("connect")["target"]
+        first = send("connect")
+        if loading:
+            assert not first["heroReady"] and first["resourcesReady"]
+            assert send("set_feature", feature="gameSpeed", value=2)["features"]["gameSpeed"]["actual"] == 2
+            assert send("lock_resource", resource="MetaPoints", locked=True)["resourceLocks"]["MetaPoints"] == 5
+            assert send("set_resource", resource="MetaPoints", value=310)["resources"]["MetaPoints"] == 310
+            assert send("set_feature", feature="invincibility", value=True)["features"]["invincibility"]
+            assert not send("disable_all")["features"]["invincibility"]
+            send("disconnect")
+            assert send("connect")["features"]["gameSpeed"]["desired"] == 1
+            send("disconnect")
+            session.assert_running()
+            return
+        target = first["target"]
         assert send("set_feature", feature="invincibility", value=True)["features"]["invincibility"]
         send("save_profile", name="Direct")
         assert send("set_value", target=target, field="money", value=556)["money"] == 556
@@ -398,6 +411,8 @@ def live_changes(session, binary):
         assert send("lock_vital", target=target, vital="health", locked=True)["healthLocked"]
         assert send("lock_rerolls", target=target, locked=True)["rerollsLocked"]
         assert send("set_resource", resource="MetaPoints", value=310)["resources"]["MetaPoints"] == 310
+        assert send("lock_resource", resource="MetaPoints", locked=True)["resourceLocks"]["MetaPoints"] == 310
+        assert "MetaPoints" not in send("lock_resource", resource="MetaPoints", locked=False)["resourceLocks"]
         assert send("set_feature", feature="gameSpeed", value=2.25)["features"]["gameSpeed"]["actual"] == 2.25
         send("set_boon_rarity", target="Epic", forceLegendary=True, forceDuo=False)
         assert send("set_fishing_chance", chance=0)["fishingChance"] == 0
@@ -423,4 +438,8 @@ def run(root, target, worker, unavailable, reads=4):
         live_changes(session, worker)
     signalled(session, worker)
     unknown(session, worker)
+    setup = root / "setup.lua"
+    setup.write_text(setup.read_text() + "\nCurrentRun.Hero=nil; CurrentDeathAreaRoom=nil\n")
+    with session:
+        live_changes(session, worker, loading=True)
     return report
