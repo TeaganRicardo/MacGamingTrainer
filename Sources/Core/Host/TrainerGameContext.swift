@@ -91,7 +91,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
     package convenience init() {
-        self.init(session: TrainerBackendSession(acquireTargetOwnership: {
+        self.init(session: TrainerBackendSession(bundledFor: Module.descriptor, acquireTargetOwnership: {
             let target = Module.descriptor
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                        appropriateFor: nil, create: true)

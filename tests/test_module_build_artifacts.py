@@ -40,6 +40,57 @@ def test_native_library_requires_every_declared_architecture():
                 raise AssertionError("arm64-only library passed a manifest requiring x86_64")
 
 
+def test_swift_worker_requires_selected_helper_and_never_falls_back():
+    module = SimpleNamespace(id="fixture")
+    selection = SimpleNamespace(modules=(module,), swift_worker=module.id, python_ids=(), architectures=("arm64",))
+    with tempfile.TemporaryDirectory(prefix="mgt-worker-verifier-") as temporary:
+        app = Path(temporary) / "Moved App.app"
+        contents = app / "Contents"
+        resources = contents / "Resources"
+        helper = contents / "Helpers/fixture-worker"
+        helper.parent.mkdir(parents=True)
+        resources.mkdir()
+
+        def refused(check, reason):
+            try:
+                check()
+            except ValueError as error:
+                assert reason in str(error), error
+            else:
+                raise AssertionError(f"expected rejection: {reason}")
+
+        def verify():
+            verify_module_build._verify_swift_worker(contents, selection, None)
+            verify_module_build._verify_python_backend(resources, selection)
+
+        with patch.object(verify_module_build, "_verify_native_library_architectures") as slices:
+            refused(verify, "executable Swift worker")
+            helper.write_bytes(b"not executed")
+            helper.chmod(0o644)
+            refused(verify, "executable Swift worker")
+            helper.chmod(0o755)
+            verify()
+            slices.assert_called_once_with(helper, selection.architectures)
+            for name in ("Backend", "Python"):
+                (resources / name).mkdir()
+                refused(verify, "Unexpected Python payload")
+                (resources / name).rmdir()
+            stale = helper.with_name("other-worker")
+            stale.touch()
+            refused(verify, "executable Swift worker")
+            stale.unlink()
+            selection.swift_worker = None
+            refused(verify, "Unrequested packaged helpers")
+
+        selection.swift_worker = module.id
+        manifest = resources / "Modules" / module.id / "module.json"
+        with patch.object(verify_module_build, "WorkerSession", side_effect=OSError("unavailable")) as session:
+            refused(lambda: verify_module_build._probe_local_workers(app, selection), "unavailable")
+            session.assert_called_once()
+            assert session.call_args.args == ([helper, manifest, "--game", module.id],)
+            assert session.call_args.kwargs["manifest"] == manifest
+
+
 def test_shipped_module_lua_paths_are_verified_against_source():
     synthetic = SimpleNamespace(
         id="fixture",
@@ -191,6 +242,7 @@ print(adapter.answer, adapter.__file__ in compiled)
 
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
+    test_swift_worker_requires_selected_helper_and_never_falls_back()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()

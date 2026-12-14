@@ -99,6 +99,7 @@ package final class TrainerBackendSession {
     #else
     private let client: BackendClient
     #endif
+    private let packagedWorker: (id: String, executable: URL, manifest: URL)?
     private let acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
     private var targetOwnership: TrainerTargetOwnership?
     package private(set) var targetOwnershipIssue: TrainerTextToken? {
@@ -131,11 +132,23 @@ package final class TrainerBackendSession {
     private var uncertainFailure: BackendFailure?
     private var untrustedTargetLifetimeID: UUID?
 
+    /// The generated binding chooses the executable once per context. Never
+    /// discover a route by probing for files, including during recovery.
     init(
-        client: BackendClient = BackendClient(),
+        client: BackendClient? = nil,
+        bundledFor descriptor: GameModuleDescriptor? = nil,
+        contentsURL: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
         acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil
     ) {
-        self.client = client
+        if let descriptor, descriptor.swiftWorker {
+            let executable = contentsURL.appendingPathComponent("Helpers/\(descriptor.id)-worker")
+            let manifest = contentsURL.appendingPathComponent("Resources/Modules/\(descriptor.id)/module.json")
+            packagedWorker = (descriptor.id, executable, manifest)
+            self.client = BackendClient(process: BackendProcess(executableURL: executable, argumentsPrefix: []))
+        } else {
+            packagedWorker = nil
+            self.client = client ?? BackendClient()
+        }
         self.acquireTargetOwnership = acquireTargetOwnership
         refreshTargetOwnership()
     }
@@ -229,7 +242,7 @@ package final class TrainerBackendSession {
         guard !terminationRequested, !client.isStarted else { return }
         let scriptURL: URL
         do {
-            scriptURL = try resolveScriptURL(backendScriptURL)
+            scriptURL = try resolveScriptURL(descriptor, backendScriptURL)
         } catch {
             publishStartupFailure(error, log: log)
             throw error
@@ -482,9 +495,21 @@ package final class TrainerBackendSession {
         log("后端启动失败 [\(failure.code)]：\(failure.diagnostic ?? failure.presentation)")
     }
 
-    private func resolveScriptURL(_ backendScriptURL: URL?) throws -> URL {
+    private func resolveScriptURL(_ descriptor: GameModuleDescriptor, _ backendScriptURL: URL?) throws -> URL {
         let scriptURL: URL
-        if let backendScriptURL {
+        if let packagedWorker {
+            guard descriptor.swiftWorker, packagedWorker.id == descriptor.id,
+                  FileManager.default.isExecutableFile(atPath: packagedWorker.executable.path) else {
+                throw NSError(domain: "TrainerBackendSession", code: 4, userInfo: [
+                    NSLocalizedDescriptionKey: "Packaged worker is unavailable for \(descriptor.id): \(packagedWorker.executable.path)"
+                ])
+            }
+            scriptURL = packagedWorker.manifest
+        } else if descriptor.swiftWorker {
+            throw NSError(domain: "TrainerBackendSession", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "No Swift worker configured for \(descriptor.id)."
+            ])
+        } else if let backendScriptURL {
             scriptURL = backendScriptURL
         } else {
             guard let resourceURL = Bundle.main.resourceURL else {

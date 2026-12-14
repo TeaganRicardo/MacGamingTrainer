@@ -44,22 +44,31 @@ NATIVE = ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/Co
 FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NATIVE)]
 
 
-def build_worker(game_id: str, output: Path, *, optimize: bool = True) -> None:
+def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,
+                 typecheck: bool = False, compiler: str = "swiftc") -> None:
     sources, binding = worker_inputs(game_id)
     with TemporaryDirectory(prefix="mgt-worker-") as directory:
         generated = Path(directory) / "WorkerBinding.swift"
         generated.write_text(binding)
-        subprocess.run([
-            "swiftc", *FLAGS,
-            *(["-O", "-whole-module-optimization"] if optimize else []),
-            *sources, generated, "-o", output,
-        ], check=True)
+        flags = [*FLAGS]
+        if target:
+            flags.extend(["-target", target])
+        if typecheck:
+            flags.append("-typecheck")
+        else:
+            if optimize:
+                flags.extend(["-O", "-whole-module-optimization"])
+            flags.extend(["-o", output])
+        subprocess.run([compiler, *flags, *sources, generated], check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game_id")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--target", help="Compile for the packaged Host target triple")
+    parser.add_argument("--compiler", default="swiftc")
+    parser.add_argument("--typecheck", action="store_true")
     parser.add_argument("--development", action="store_true", help="Reuse per-file objects and print a JSON build report")
     parser.add_argument("--clean", action="store_true", help="Rebuild this development worker from scratch")
     parser.add_argument("--snapshot-runtime", action="store_true",
@@ -68,6 +77,8 @@ if __name__ == "__main__":
     if args.snapshot_runtime and not args.development:
         parser.error("--snapshot-runtime requires --development")
     if args.development:
+        if args.target or args.typecheck or args.compiler != "swiftc":
+            parser.error("packaged compiler options cannot be combined with --development")
         from swift_worker_development import build_incrementally
 
         native_root = NATIVE if sys.platform == "linux" else NATIVE.parent
@@ -76,4 +87,4 @@ if __name__ == "__main__":
     elif args.clean:
         parser.error("--clean requires --development; optimized builds are always clean")
     else:
-        build_worker(args.game_id, args.output)
+        build_worker(args.game_id, args.output, target=args.target, typecheck=args.typecheck, compiler=args.compiler)
