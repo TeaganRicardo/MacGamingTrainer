@@ -77,9 +77,9 @@ final class HadesDebugserver {
         if attached { _ = try? text("D", .now.advanced(by: .seconds(2))) }
         Darwin.close(socket)
         if serverExited.wait(timeout: .now() + limit) == .timedOut {
-            // An attach that waits for approval ignores its socket, and while it
-            // waits no other Intel process can start. Pause it so it can't attach
-            // meanwhile, and end it only if it never took hold of the game.
+            // An attach that waits for approval ignores its socket and could still
+            // take hold of the game later. Pause it, so it can't do that now, and
+            // end it only if it never did.
             guard !attached else { return false }
             kill(server.processIdentifier, SIGSTOP)
             usleep(100_000)
