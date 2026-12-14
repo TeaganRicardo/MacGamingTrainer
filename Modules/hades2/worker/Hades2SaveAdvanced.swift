@@ -68,6 +68,11 @@ struct Hades2SaveAdvanced {
     }
 
     private static func headerText(_ input: Any?, failure: SaveFailure) throws -> String {
+        guard let text = String(data: try stringBytes(input, failure: failure), encoding: .utf8) else { throw failure }
+        return text
+    }
+
+    static func stringBytes(_ input: Any?, failure: SaveFailure) throws -> Data {
         let tag = input as? SaveObject
         guard let text = (tag?["value"] ?? input) as? String,
               tag == nil || tag?["luaType"] as? String == "string" else { throw failure }
@@ -77,11 +82,10 @@ struct Hades2SaveAdvanced {
             // validate=True; unused bits need not be canonical.
             let padding = text.hasSuffix("==") ? 2 : text.hasSuffix("=") ? 1 : 0
             guard encoding as? String == "base64", text.utf8.count.isMultiple(of: 4),
-                  !text.utf8.dropLast(padding).contains(61), let data = Data(base64Encoded: text),
-                  let decoded = String(data: data, encoding: .utf8) else { throw failure }
-            return decoded
+                  !text.utf8.dropLast(padding).contains(61), let data = Data(base64Encoded: text) else { throw failure }
+            return data
         }
-        return text
+        return Data(text.utf8)
     }
 
     private typealias Names = (en: String, cn: String)
@@ -158,7 +162,9 @@ struct Hades2SaveAdvanced {
             case "payload":
                 guard let component = components.first else {
                     for i in document.values.indices.dropFirst() {
-                        include(i - 1, .integer(NSNumber(value: i)), document.values[i])
+                        guard needle.isEmpty || matches(String(i)) else { continue }
+                        if total >= offset, items.count < limit { items.append(payloadRow(i, document.values[i])) }
+                        total += 1
                     }
                     return (items, total)
                 }

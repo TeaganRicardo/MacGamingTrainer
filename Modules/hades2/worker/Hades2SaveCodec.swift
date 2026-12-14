@@ -23,6 +23,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     // match the same physical IDs as the pinned document in both layouts.
     private(set) var formatSource: Hades2SaveDocument?
     private(set) var compactedNames: (source: Hades2SaveHeader, key: Int)?
+    private(set) var payloadChanges = [Hades2SaveAdvanced.PayloadEdit]()
     var equipmentDrafts = [String]()
     var removedInteractions = [String: LuaValue]()
     func finishRequest() {
@@ -30,6 +31,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         review = nil
         formatSource = nil
         compactedNames = nil
+        payloadChanges = []
         equipmentDrafts = []
         removedInteractions = [:]
     }
@@ -88,6 +90,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var headerEdits = [Range<Int>: Data]()
         var nameEdits = 0
         var removedName: Int?
+        var payloadEdits = [Hades2SaveAdvanced.PayloadEdit]()
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
@@ -217,6 +220,14 @@ final class Hades2SaveCodec: SaveEditorCodec {
         if !document.claims.isEmpty || plan != nil { try checkGiftOverlap(afterGifts) }
         var edits = document.headerEdits
         let header = document.file.header
+        if !document.payloadEdits.isEmpty {
+            guard document.payloadEdits.count == 1 || document.payloadEdits.allSatisfy({ $0.after != nil }) else {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                                  "Save Editor Advanced actions overlap; revise or remove the existing action first.")
+            }
+            for edit in document.payloadEdits { file.replaceExtra(edit.key, with: edit.after) }
+            payloadChanges = document.payloadEdits
+        }
         if let key = document.removedName {
             // Removing one entry claims the entire vector; no sibling can
             // retain its original identity in this same batch.
@@ -234,10 +245,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
                                   "Save Editor cosmetics points require Save format 0x12.")
             }
-            // Python applies header intents in field-name order. During
+            // Python orders header fields by name, then payloads. During
             // upgrade the new cosmetics field remains nil until finalize_batch,
-            // so another header operation after game_version cannot commit.
-            if slot.isEmpty, document.nameEdits > 0 || header.scalarRanges.contains(where: { name, range in
+            // so another container edit after game_version cannot commit.
+            if slot.isEmpty, !document.payloadEdits.isEmpty || document.nameEdits > 0 || header.scalarRanges.contains(where: { name, range in
                 name > "game_version" && edits[range] != nil
             }) {
                 throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
@@ -271,8 +282,19 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 let row = browser.notableRow(index, in: header)
                 if row["id"] as? String == id { selected.append(row) }
             }
+            // Normalization may have compacted away even the last slot.
+            // Resolve pending IDs against their original physical value.
+            for id in entryIDs where id.hasPrefix(#"save-container:["payload","#) {
+                guard let suffix = id.lastIndex(of: ":"), let index = Int(id[id.index(after: suffix)...]),
+                      document.file.values.indices.contains(index) else { continue }
+                let key = index + 1
+                let before = payloadChanges.first { $0.key == key }?.before
+                guard before != nil || document.file.values.indices.contains(key) else { continue }
+                let row = browser.payloadRow(key, before ?? document.file.values[key])
+                if row["id"] as? String == id { selected.append(row) }
+            }
             for var row in selected {
-                // HeaderEdit compares original typed values itself. The decoded
+                // Container edits compare original typed values themselves. The decoded
                 // scalar alone cannot distinguish -0 or byte-distinct Unicode.
                 row["operations"] = row["mutationKinds"]
                 row["displayValue"] = row.removeValue(forKey: "value")
@@ -376,6 +398,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
     }
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+        if let edit = value as? Hades2SaveAdvanced.PayloadEdit {
+            draft.payloadEdits.append(edit)
+            return
+        }
         if let edit = value as? Hades2SaveAdvanced.HeaderEdit {
             if let key = edit.notableKey {
                 draft.nameEdits += 1
