@@ -64,7 +64,9 @@ private final class RecordedReads: Hades2ResidentSource {
     func requireUsable() throws { try resourceRecovery?.requireUsable(tainted: tainted) }
     func status(acknowledgedRevision: Int?) throws -> Data {
         let data = read("status:\(acknowledgedRevision ?? 0)")
-        if transcript.connect == "notStarted" { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
+        if transcript.connect == "notStarted" || data == Data("refusal".utf8) {
+            throw WorkerFailure("waiting", "hades2.error.commandNotExecuted")
+        }
         return data
     }
     func catalog(generation: String) -> Data { read("catalog:" + generation) }
