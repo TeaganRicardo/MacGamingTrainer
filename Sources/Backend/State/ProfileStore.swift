@@ -80,8 +80,9 @@ struct ProfileStore {
     }
 
     static func name(_ raw: Any?) throws -> String {
-        guard let name = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.contains("/"), !name.contains("\\"), (1...64).contains(name.unicodeScalars.count),
+        guard let raw = raw as? String else { throw ProfileFailure.invalidName }
+        let name = BackendProfileName.trimmed(raw)
+        guard !name.contains("/"), !name.contains("\\"), (1...64).contains(name.unicodeScalars.count),
               name.unicodeScalars.allSatisfy({ $0.value >= 32 }) else { throw ProfileFailure.invalidName }
         return name
     }

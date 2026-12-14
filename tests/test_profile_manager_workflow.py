@@ -134,6 +134,19 @@ precondition(state.selectedID == "id-Restored")
 precondition(TrainerProfileEntry(id: "id-Restored", name: "Restored", updatedAt: "").title == "Restored")
 precondition(TrainerProfileEntry(id: "id-Restored", name: "Restored", updatedAt: "Today").title == "Restored · Today")
 
+// Save and Copy share the draft and must not target a plain-name sibling.
+for name in ["\u{200b}Base", "Base\u{200b}"] {
+    var selection = TrainerProfileSelection()
+    selection.draftName = "\u{1c}\u{85}\(name)\u{3000}\u{1f}"
+    let request = selection.beginSave()!
+    precondition(request.name.utf8.elementsEqual(name.utf8))
+    let copy = TrainerNewerProfileAction.copy.parameters(id: "source", name: request.name)
+    precondition((copy["name"] as! String).utf8.elementsEqual(name.utf8))
+    selection.completeSave(request, succeeded: true)
+    selection.reconcile(inventory(["Base", name]))
+    precondition(selection.selectedID == "id-" + name)
+}
+
 let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let fixtures = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
 var selections: [[String: Any]] = []
@@ -180,7 +193,10 @@ print("profile_selection_workflow_ok")
     )
     binary = folder / "selection"
     compile_swift_test(
-        modules=[SwiftModule(SWIFT_CORE_MODULE, [SOURCE, ROOT / "Sources/Core/UI/Components/TrainerSheetLifetime.swift"])],
+        modules=[SwiftModule(SWIFT_CORE_MODULE, [
+            SOURCE, ROOT / "Sources/Core/UI/Components/TrainerSheetLifetime.swift",
+            ROOT / "Sources/Core/Runtime/TrainerJSON.swift", ROOT / "Sources/Core/Runtime/BackendWire.swift",
+        ])],
         harness_sources=[main],
         output=binary,
         flags=(),
