@@ -77,7 +77,17 @@ final class ValuePeer: WorkerAdapter {
             }
             return try connection.changePermanentLock(resource: params["resource"] as! String, locked: params["locked"] as! Bool,
                 requestID: requestID, preferences: settings, deadline: deadline, current: { selected },
-                onPersistenceFailure: { failureCode = $0.code }, dispatch: receipt).sceneReply()
+                onPersistenceFailure: { failure in
+                    failureCode = failure.code
+                    let recovery = HadesLockRecovery()
+                    let replacement = ProcessLifetime(pid: owner.pid, identity: "replacement")
+                    recovery.record(failure, for: owner)
+                    precondition(recovery.failure(for: replacement) == nil)
+                    recovery.reconcile(replacement)
+                    precondition(recovery.failure(for: owner)?.code == failure.code)
+                    recovery.reconcile(owner)
+                    precondition(recovery.failure(for: owner) == nil)
+                }, dispatch: receipt).sceneReply()
         }
         if command == "set_resource" {
             return try connection.editPermanentResource(params: params, requestID: requestID, preferences: settings,

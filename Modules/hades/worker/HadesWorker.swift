@@ -10,6 +10,7 @@ final class HadesWorker: WorkerAdapter {
     private let preferenceStore: VersionedDocumentStore
     private let recovery: RuntimeRecoveryJournal
     private let presence: HadesPresence
+    private let lockRecovery = HadesLockRecovery()
     private var session: HadesWorkerSession?
     private var last = HadesPresence.Observation()
     private var committedShortcuts: Any?
@@ -74,7 +75,7 @@ final class HadesWorker: WorkerAdapter {
         case .disableAll:
             // Reset the in-memory intent even if storage refuses the write.
             if loadedPreferences != nil { loadedPreferences = HadesPreferences.defaults }
-            return try commitDetached(HadesPreferences.defaults)
+            return try commitDetached(HadesPreferences.defaults, reset: true)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profileCommand(action, params)
         case .lockVital, .lockResource, .lockRerolls, .setValue, .setResource, .gainResource,
@@ -151,6 +152,7 @@ final class HadesWorker: WorkerAdapter {
         // lease (including a warm Ping and rejoin) shares one 90 s deadline.
         let start = ContinuousClock.now
         let statusDeadline = start.advanced(by: .seconds(SelectedWorkerCommand.status.timeout - 8))
+        var recoveryDeadline = statusDeadline
         let passive = action == .observeStatus
         let current: HadesPresence.Observation
         let reply: WorkerReply
@@ -172,7 +174,8 @@ final class HadesWorker: WorkerAdapter {
                 }
                 let deadline = start.advanced(by: .seconds(90))
                 let mailbox = try HadesWorkerRuntime.direct(target, game: game)
-                let lease = HadesWorkerSession(target, mailbox: mailbox, journal: recovery)
+                recoveryDeadline = deadline
+                let lease = HadesWorkerSession(target, mailbox: mailbox, journal: recovery, lockRecovery: lockRecovery)
                 session = lease
                 let clock = try lease.start(preferences: preferences, deadline: deadline)
                 reply = try lease.reply(current, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
@@ -191,7 +194,7 @@ final class HadesWorker: WorkerAdapter {
             throw error
         }
         if action == .connect {
-            try session?.finishLockRecoveryAfterConnect(preferences: preferences, store: preferenceStore, deadline: statusDeadline)
+            try session?.finishLockRecoveryAfterConnect(preferences: preferences, store: preferenceStore, deadline: recoveryDeadline)
         }
         guard diagnostics else { return reply }
         return current.diagnostics(reply, desiredSpeed: desiredSpeed,
@@ -205,7 +208,7 @@ final class HadesWorker: WorkerAdapter {
         guard let owner = current.lifetime else {
             throw WorkerFailure("game_not_running", "hades.error.notRunning")
         }
-        if let session, session.matches(current), let failure = session.lockPersistenceFailure {
+        if let failure = lockRecovery.failure(for: owner) {
             guard let saved = try HadesPreferences.existing(from: preferenceStore) else { throw failure }
             loadedPreferences = saved
         } else {
@@ -238,8 +241,9 @@ final class HadesWorker: WorkerAdapter {
         return target
     }
 
-    private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil) throws -> WorkerReply {
+    private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil, reset: Bool = false) throws -> WorkerReply {
         let current = try presence.observe()
+        if !reset, let owner = current.lifetime, let failure = lockRecovery.failure(for: owner) { throw failure }
         try HadesPreferences.save(features, to: preferenceStore)
         loadedPreferences = features
         last = current

@@ -1,5 +1,24 @@
 import Foundation
 
+/// A worker may release and reacquire a session while the same game is
+/// loading. Changing the session must not clear a failed preference write.
+final class HadesLockRecovery {
+    private var pending: (owner: ProcessLifetime, failure: WorkerFailure)?
+
+    func record(_ failure: WorkerFailure, for owner: ProcessLifetime) {
+        pending = (owner, failure)
+    }
+
+    func failure(for owner: ProcessLifetime) -> WorkerFailure? {
+        guard let pending, !owner.replaces(pending.owner) else { return nil }
+        return pending.failure
+    }
+
+    func reconcile(_ owner: ProcessLifetime) {
+        if let pending, owner.same(pending.owner) { self.pending = nil }
+    }
+}
+
 extension HadesColdConnect {
     /// During loading the pending profile and current resource locks may differ.
     /// Validate the resident delta against its own snapshot, but apply just the

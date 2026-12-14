@@ -28,7 +28,8 @@ final class HadesWorkerSession {
 
     // A valid acknowledged observation is still useful for diagnostics, but
     // cannot authorize another edit until an explicit Connect rereads both sides.
-    private(set) var lockPersistenceFailure: WorkerFailure?
+    private let lockRecovery: HadesLockRecovery
+    var lockPersistenceFailure: WorkerFailure? { lockRecovery.failure(for: owner.lifetime) }
 
     func finishLockRecoveryAfterConnect(preferences: HadesPreferences.Fields, store: VersionedDocumentStore,
                                         deadline: ContinuousClock.Instant) throws {
@@ -42,7 +43,7 @@ final class HadesWorkerSession {
               live == (try HadesPreferences.resourceLocks(saved["resourceLocks"])),
               connection.isCurrent(deadline: deadline, current: current) else { throw failure }
         try connection.requireClear()
-        lockPersistenceFailure = nil
+        lockRecovery.reconcile(owner.lifetime)
     }
 
     private let owner: BackendTarget
@@ -51,7 +52,9 @@ final class HadesWorkerSession {
     private let connection: HadesColdConnect
     var observation: HadesColdConnect.Observation? { connection.observed }
 
-    init(_ owner: BackendTarget, mailbox: any HadesDirectMailbox, journal: RuntimeRecoveryJournal) {
+    init(_ owner: BackendTarget, mailbox: any HadesDirectMailbox, journal: RuntimeRecoveryJournal,
+         lockRecovery: HadesLockRecovery) {
+        self.lockRecovery = lockRecovery
         self.owner = owner
         self.mailbox = mailbox
         self.journal = journal
@@ -93,6 +96,8 @@ final class HadesWorkerSession {
     // Restore durable intent once, after the first playable observation.
     // A worker restart can rejoin a resident with older settings.
     private func readyClock(deadline: ContinuousClock.Instant) throws -> ClockSample {
+        // Don't restore a stale profile before checking the acknowledged state.
+        if lockPersistenceFailure != nil { pendingPreferences = nil }
         guard let settings = pendingPreferences, connection.ready, let observed = observation,
               observed.hasResidentPreferences else { return try readClock(deadline: deadline) }
         pendingPreferences = nil
@@ -291,7 +296,7 @@ extension HadesWorkerSession {
                     // The acknowledged edit is not an outstanding game request.
                     // Retire stale profile restoration without replay or rollback.
                     self.pendingPreferences = nil
-                    self.lockPersistenceFailure = failure
+                    self.lockRecovery.record(failure, for: self.owner.lifetime)
                 }) {
                 try self.mailbox.send($0, method: $1, values: $2, deadline: deadline)
             }

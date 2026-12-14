@@ -59,12 +59,34 @@ private final class OwnedMailbox: HadesDirectMailbox {
         if seq > 1 {
             result["features"] = ["moneyNoDecrease": true, "gameSpeed": 9] as [String: Any]
         }
+        let recovering = home.lastPathComponent.hasPrefix("lock-recovery-")
+        if recovering {
+            // Stay in loading: the live edit is present on the first rejoin,
+            // then the next status observes convergence with the old document.
+            let locked = [2, 3, 6].contains(seq)
+            result = ["scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
+                      "resourcesReady": true, "resources": ["Gems": 3],
+                      "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
+                      "resourceLocks": locked ? ["Gems": 3] : [String: Int]()]
+        }
         let row: [String: Any] = ["__mgtReceipt": ["id": id, "method": method], "result": result]
         return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: UInt64(seq)) {
             let path = self.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")
             let record = try BackendFiles.json(Data(contentsOf: path))
             let receipt = record["receipt"] as? [String: Any]
             precondition(record["outcome"] as? String == "confirmed" && receipt?["ackId"] as? String == id)
+            if recovering {
+                let lock = path.deletingLastPathComponent().appendingPathComponent("preferences.json.lock")
+                if seq == 2 {
+                    // Keep the old, readable file intact but make the next save fail.
+                    try FileManager.default.removeItem(at: lock)
+                    try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+                } else if seq == 3 {
+                    try FileManager.default.removeItem(at: lock)
+                }
+                try HadesWorkerRuntime.record("ack")
+                return
+            }
             if seq == 2 && self.home.lastPathComponent == "handoff" {
                 // Another lease now owns a new, unconfirmed request with the
                 // same method and target. This ACK still belongs to the old one.
@@ -88,6 +110,9 @@ private final class OwnedMailbox: HadesDirectMailbox {
 
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        if home.lastPathComponent.hasPrefix("lock-recovery-"), method == "lock_resource" {
+            return try receive(id, method, deadline)
+        }
         throw HadesColdConnect.Refusal(id: id, reason: .invalidValue)
     }
 
