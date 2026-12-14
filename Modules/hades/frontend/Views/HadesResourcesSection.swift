@@ -125,7 +125,7 @@ struct HadesResourcesSection: View {
         .trainerSectionTarget(HadesWorkbenchSection.resources.id)
         .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.resourcesReady ? focusedField : nil)
         .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
-        .trainerResetDrafts($drafts, focus: $focusedField, on: model.runtimeOwnerGeneration, to: observedRuntimeDrafts) {
+        .trainerResetDrafts($drafts, focus: $focusedField, on: resourceDraftGeneration, to: observedRuntimeDrafts) {
             if case .feature = $0 { return true }
             return false
         }
@@ -146,8 +146,12 @@ struct HadesResourcesSection: View {
         })
     }
 
+    private var resourceDraftGeneration: UInt64 {
+        model.resourceDraftGeneration(for: selectedResource)
+    }
+
     private var runtimeDraftGeneration: UInt64 {
-        model.runtimeOwnerGeneration &+ model.profileDraftGeneration
+        resourceDraftGeneration &+ model.profileDraftGeneration
     }
 
     private func draft(_ field: EditField) -> Binding<String> {
