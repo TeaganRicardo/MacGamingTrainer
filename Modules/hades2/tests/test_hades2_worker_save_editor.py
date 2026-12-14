@@ -22,7 +22,9 @@ from core.save_service import CoreSaveService
 from core.save_resolution import SaveProviderContext
 from games.hades2.save_advanced import AdvancedMutationError, typed_value
 from games.hades2.save_arcana import CARDS, LAYOUT
-from games.hades2.save_document import Hades2SaveDocument, LuaTable, _MAX_DECOMPRESSED_BYTES, _encode_luabins
+from games.hades2.save_document import (
+    AmbiguousLuaKeyError, Hades2SaveDocument, LuaTable, _MAX_DECOMPRESSED_BYTES, _encode_luabins,
+)
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
@@ -204,6 +206,7 @@ let newer = try Data(contentsOf: root.appendingPathComponent("newer.sav"))
 try newer.write(to: target, options: .atomic)
 func extra(_ key: Int) -> String { #"save-container:["payload",\#(key)]:\#(key - 1)"# }
 request("extra-hot", "save_editor_stage", a, field(extra(1), ["luaType": "boolean", "value": false] as Object))
+request("child-hot", "save_editor_stage", a, field(#"save-container:["payload",3,"Child"]:0"#, "after"))
 request("interrupted", "save_editor_apply", a, ["allowRunning": true], failure: true)
 let afterRollback = try Data(contentsOf: target)
 precondition(afterRollback == newer)
@@ -384,6 +387,27 @@ request("extra-limit-exact", "save_editor_stage", full, field(extra(1), "B"))
 request("extra-limit-over", "save_editor_stage", full, field(extra(1), "BC"), failure: true)
 request("extra-limit-kept", "save_editor_review", full, ["language": "en"])
 request("extra-limit-close", "save_editor_close", full)
+do {
+    let nested = request("child-open", "save_editor_open", [:], ["source": key(20)])
+    let children = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("children.json"))) as! [Object]
+    for (i, var edit) in children.enumerated() {
+        let rejected = edit.removeValue(forKey: "rejected") != nil
+        let verb = edit.removeValue(forKey: "verb") as! String
+        request("child-\(i)", "save_editor_" + verb, nested, edit, failure: rejected)
+    }
+    request("child-query", "save_editor_query", nested,
+            ["domain": "advanced", "language": "en", "path": [["saveContainer": "payload"], 1] as [Any]])
+    request("child-target", "save_editor_target", nested, ["target": key(20)])
+    request("child-review", "save_editor_review", nested, ["language": "zh-CN"])
+    for i in [0, 1, 2, 3] {
+        request("child-detail-\(i)", "save_editor_detail", nested, ["entryId": children[i]["entryId"]!, "language": "en"])
+    }
+    let drafts = children.prefix(5).map { $0["entryId"] as! String }
+    let published = request("child-apply", "save_editor_apply", nested, ["allowRunning": true, "draftEntryIds": drafts])
+    try Data(contentsOf: root.appendingPathComponent("saves/Profile20.sav")).write(to: root.appendingPathComponent("child.sav"))
+    request("child-stale", "save_editor_stage", published, field(drafts[2], 99), failure: true)
+    request("child-close", "save_editor_close", published)
+}
 func resource(_ name: String, _ value: Any) -> Object {
     ["entryId": "resource:" + name, "operation": "set", "value": value, "language": "en"]
 }
@@ -951,7 +975,7 @@ WRITABLE_HEADER_IDS = {STAMP_ID, VERSION_ID, 'save-container:["header","easy_mod
 
 
 def writable_advanced(row):
-    if len(row["path"]) == 2 and row["path"][0] == {"saveContainer": "payload"}:
+    if len(row["path"]) >= 2 and row["path"][0] == {"saveContainer": "payload"}:
         row["mutationKinds"] = ["set", "unset"]  # No table membership commands yet.
         return True
     return row["id"] in WRITABLE_HEADER_IDS or row["id"].startswith('save-container:["header","notable_lua_data",')
@@ -1578,6 +1602,66 @@ def check_extras(root, service, game, answers):
     review("extra-limit-kept", editor.review())
 
 
+def child_edits():
+    def edit(path, value=None, *, operation="set", rejected=False, verb="stage"):
+        result = dict(verb=verb, entryId='save-container:["payload",1' + path, language="en")
+        if verb == "stage":
+            result.update(operation=operation, value=value)
+        if rejected:
+            result["rejected"] = True
+        return result
+
+    child = ',1.0,"N"]:0'
+    parent = ',1.0]:0'
+    return [
+        edit(child, 11), edit(',"1"]:1', operation="unset"), edit(',true]:2', 22),
+        edit(r',"\udcff","bytes"]:0', typed_value("\udcfb")), edit(r',"Caf\u00e9"]:6', typed_value(0)),
+        edit(r',"Cafe\u0301"]:7', operation="unset"), edit(',1,"N"]:0', 12, rejected=True),
+        edit(parent, operation="unset", rejected=True), edit(']:0', operation="unset", rejected=True),
+        edit(',"dup"]:4', 2, rejected=True), edit(',"dup","N"]:0', 3, rejected=True),
+        edit(',true]:1', 4, rejected=True), edit(child, verb="unstage"),
+        edit(parent, typed_value(False)), edit(child, 13, rejected=True), edit(parent, verb="unstage"),
+        edit(child, 14),
+    ]
+
+
+def check_children(root, service, game, answers):
+    source = {"rootId": "main", "relativePath": "Profile20.sav"}
+    editor = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
+    generation = answers["child-open"]["baselineGeneration"]
+    edits = child_edits()
+    for i, edit in enumerate(edits):
+        actual = answers[f"child-{i}"]
+        try:
+            if edit["verb"] == "unstage":
+                expected = editor.unstage(edit["entryId"])
+            else:
+                expected = editor.stage(edit["entryId"], edit["operation"], edit["value"])
+        except (AdvancedMutationError, AmbiguousLuaKeyError) as error:
+            assert edit.get("rejected") and actual["code"] == "invalid_request"
+            if isinstance(error, AdvancedMutationError):
+                assert actual["presentation"] == error.presentation
+        else:
+            for action in expected["actions"]:
+                if action["typedBefore"]["luaType"] == "table":
+                    action["mutationKinds"] = ["set", "unset"]
+            assert actual == dict(expected, baselineGeneration=generation), i
+    query = editor.query(domain="advanced", path=[{"saveContainer": "payload"}, 1], language="en")
+    for row in query["items"]:
+        if row["editable"]:
+            assert writable_advanced(row)
+    assert answers["child-query"]["items"] == query["items"]
+    assert answers["child-review"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
+    for i in range(4):
+        check_detail(answers[f"child-detail-{i}"], editor, generation)
+    drafts = [edit["entryId"] for edit in edits[:5]]
+    result = editor.apply(draft_entry_ids=drafts)
+    assert answers["child-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [drafts[0], drafts[3]]
+    actual = Hades2SaveDocument.load(root / "child.sav")
+    assert actual.header == editor.document.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
+
+
 def check_notable(root, service, game, answers):
     source = {"rootId": "main", "relativePath": "Profile17.sav"}
     editor = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
@@ -1714,7 +1798,7 @@ def exercise(root):
     people["Odysseus"] = table({"GiftPoints": 3, "FutureGift": 1})
     gifts.lua_state["GameState"]["GiftRecord"] = table(people)
     gifts.lua_state["GameState"]["GiftResourceRecord"] = table({"GiftPoints": 3, "Other": 201})
-    gifts.lua_values.extend([12.5, "\udcfe"])
+    gifts.lua_values.extend([12.5, "\udcfe", table({"Child": "before"})])
     (saves / "Profile2.sav").write_bytes(gifts.to_bytes())
     gifts.lua_state["GameState"]["LifetimeResourcesGained"] = LuaTable(0, 6, [
         (True, 1), ("Café", 2), ("Cafe\u0301", 3), ("Duplicate", 4), ("Duplicate", 5), ("Binary\udcff", 6)])
@@ -1819,6 +1903,13 @@ def exercise(root):
     full.lua_values.extend(["A", ""])
     full.lua_values[-1] = "x" * (_MAX_DECOMPRESSED_BYTES - len(_encode_luabins(full.lua_values)))
     (saves / "Profile19.sav").write_bytes(full.to_bytes())
+    nested = Hades2SaveDocument.from_bytes(document(20, "children"))
+    nested.lua_values.append(LuaTable(2, 6, [
+        (1, table({"N": 1})), ("1", 3), (True, 2), ("\udcff", table({"bytes": "\udcfe"})),
+        ("dup", table({"N": 1})), ("dup", table({"N": 2})), ("Café", None), ("Cafe\u0301", 7),
+    ]))
+    (saves / "Profile20.sav").write_bytes(nested.to_bytes())
+    (root / "children.json").write_text(json.dumps(child_edits()))
     (root / "extras.json").write_text(json.dumps(extra_edits(), allow_nan=False))
     legacy.header.game_version, legacy.header.cosmetics_points = 17, None
     (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))
@@ -1944,11 +2035,12 @@ def exercise(root):
         domain="advanced", language="en", path=[{"saveContainer": "header"}], search="location")["items"]
     assert answers["location-reopen"]["value"] == location["value"]
     compare_gifts("extra-hot", expected.stage('save-container:["payload",1]:0', "set", typed_value(False)))
+    compare_gifts("child-hot", expected.stage('save-container:["payload",3,"Child"]:0', "set", "after"))
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
     assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
     result = answers["apply"]
-    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 18
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 19
     assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
     assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints", STAMP_ID, location["entryId"]]
     previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
@@ -1956,6 +2048,7 @@ def exercise(root):
     actual = Hades2SaveDocument.load(root / "installed.sav")
     original = Hades2SaveDocument.from_bytes(initial["Profile2.sav"])
     original.lua_values[1] = False
+    original.lua_values[3]["Child"] = "after"
     original.header.timestamp = 2**64 - 2
     original.header.save_flags, original.header.completed_runs = 65535, 4294967295
     original.header.accumulated_meta_points, original.header.active_shrine_points = 42, 1
@@ -2055,6 +2148,7 @@ def exercise(root):
     assert _encode_luabins(applied.lua_values) == _encode_luabins(social.document.lua_values)
     counts = applied.lua_state["GameState"]["NPCInteractions"]
     assert "NPC_Hecate_01" not in counts and "NPC_HorseAndChariot_01" not in counts and counts["Future"] == 0
+    check_children(root, service, game, answers)
     check_extras(root, service, game, answers)
     check_notable(root, service, game, answers)
     check_layout(root, service, game, answers)

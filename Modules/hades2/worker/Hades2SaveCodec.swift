@@ -23,6 +23,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     // match the same physical IDs as the pinned document in both layouts.
     private(set) var formatSource: Hades2SaveDocument?
     private(set) var compactedNames: (source: Hades2SaveHeader, key: Int)?
+    private var payloadSource: Hades2SaveDocument?
     private(set) var payloadChanges = [Hades2SaveAdvanced.PayloadEdit]()
     var equipmentDrafts = [String]()
     var removedInteractions = [String: LuaValue]()
@@ -31,6 +32,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         review = nil
         formatSource = nil
         compactedNames = nil
+        payloadSource = nil
         payloadChanges = []
         equipmentDrafts = []
         removedInteractions = [:]
@@ -221,11 +223,8 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var edits = document.headerEdits
         let header = document.file.header
         if !document.payloadEdits.isEmpty {
-            guard document.payloadEdits.count == 1 || document.payloadEdits.allSatisfy({ $0.after != nil }) else {
-                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
-                                  "Save Editor Advanced actions overlap; revise or remove the existing action first.")
-            }
-            for edit in document.payloadEdits { file.replaceExtra(edit.key, with: edit.after) }
+            try Hades2SaveAdvanced.PayloadEdit.install(document.payloadEdits, in: &file)
+            payloadSource = document.file
             payloadChanges = document.payloadEdits
         }
         if let key = document.removedName {
@@ -288,13 +287,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
             for id in entryIDs where id.hasPrefix(#"save-container:["payload","#) {
-                guard let suffix = id.lastIndex(of: ":"), let index = Int(id[id.index(after: suffix)...]),
-                      document.file.values.indices.contains(index) else { continue }
-                let key = index + 1
-                let before = payloadChanges.first { $0.key == key }?.before
-                guard before != nil || document.file.values.indices.contains(key) else { continue }
-                let row = browser.payloadRow(key, before ?? document.file.values[key])
-                if row["id"] as? String == id { selected.append(row) }
+                guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
+                      source.row["editable"] as? Bool == true else { continue }
+                var row = source.row
+                row["payloadIndices"] = Array(source.indices.dropFirst())
+                row["payloadValue"] = source.value
+                selected.append(row)
             }
             for var row in selected {
                 // Container edits compare original typed values themselves. The decoded
