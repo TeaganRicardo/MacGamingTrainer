@@ -276,7 +276,11 @@ struct Hades2SaveDocument {
         }
         // Ranges are from the pinned input. Apply later fields first so a
         // resized UTF-8 string cannot shift the destination of another edit.
-        for (range, bytes) in headerEdits.sorted(by: { $0.key.lowerBound > $1.key.lowerBound }) {
+        // A 0x11 → 0x12 insertion shares the start of the easy-mode byte.
+        // Replace the existing byte before inserting the new field there.
+        for (range, bytes) in headerEdits.sorted(by: {
+            ($0.key.lowerBound, $0.key.upperBound) > ($1.key.lowerBound, $1.key.upperBound)
+        }) {
             result.replaceSubrange(range, with: bytes)
         }
         guard result.count <= 64 * 1024 * 1024 else { throw invalidDocument("Save size exceeded.") }

@@ -9,26 +9,40 @@ struct Hades2SaveAdvanced {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
     }
 
-    // The parser owns the writable scalar ranges. Never patch a version,
-    // namespace, sequence, or similarly named field in the Lua payload.
+    // Only scalar fields with a range in the original header are writable.
+    // Format changes own the conditional cosmetics slot, not a Lua key.
     struct HeaderEdit {
         let range: Range<Int>
+        let notableKey: Int?
         let bytes: Data
         let after: Any
         let unchanged: Bool
 
-        init(row: SaveObject, header: Hades2SaveHeader, input: Any?) throws {
+        init(row: SaveObject, header: Hades2SaveHeader, operation: String, input: Any?) throws {
             let name = row["rawId"] as! String
             let before = row["displayValue"]!
             let failure = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
                                       "Invalid Save header value for " + name)
-            guard let range = header.scalarRanges[name] else { throw failure }
-            self.range = range
+            // Only the ordered notable names have numeric header keys.
+            notableKey = Int(name)
+            if let notableKey {
+                range = header.notableRange(notableKey - 1)
+                if operation == "unset" {
+                    bytes = Data()
+                    after = NSNull()
+                    unchanged = false
+                    return
+                }
+            } else {
+                range = header.scalarRanges[name]!
+            }
             if row["valueType"] as? String == "number" {
                 guard let input, case .number(let value) = (try? Key(component: input))?.lookup,
                       let n = UInt32(exactly: value), n <= UInt32.max >> ((4 - range.count) * 8)
                 else { throw failure }
-                bytes = withUnsafeBytes(of: n.littleEndian) { Data($0.prefix(range.count)) }
+                if name == "game_version", !Hades2SaveHeader.versions.contains(UInt16(n)) { throw failure }
+                let width = range.count
+                bytes = withUnsafeBytes(of: n.littleEndian) { Data($0.prefix(width)) }
                 // Negative zero is a distinct Lua intent even though SGB1
                 // encodes the same unsigned zero and Detail reads back zero.
                 after = scalar(.number(bits: value.bitPattern)).wire
@@ -71,6 +85,17 @@ struct Hades2SaveAdvanced {
     }
 
     private typealias Names = (en: String, cn: String)
+
+    func notableRow(_ index: Int, in header: Hades2SaveHeader) -> SaveObject {
+        var row = physical([.text("header"), .text("notable_lua_data")], index, .integer(NSNumber(value: index + 1)),
+                           .string(Data(header.notable[index].utf8)), false, container: true)
+        row["englishName"] = Self.notable.en
+        row["name"] = zh ? Self.notable.cn : Self.notable.en
+        row["editable"] = true
+        row["mutationKinds"] = ["set", "unset"]
+        row["readOnlyReason"] = nil
+        return row
+    }
 
     func browse(_ document: Hades2SaveDocument, path: [Any], search: String, offset: Int, limit: Int) throws
             -> (items: [SaveObject], total: Int) {
@@ -123,9 +148,10 @@ struct Hades2SaveAdvanced {
                 } else {
                     guard components.count == 1, let component = components.first,
                           try Key(component: component) == .text("notable_lua_data") else { throw Self.invalid }
-                    prefix.append(.text("notable_lua_data"))
-                    for (i, name) in document.header.notable.enumerated() {
-                        include(i, .integer(NSNumber(value: i + 1)), .string(Data(name.utf8)), labels: Self.notable)
+                    let all = needle.isEmpty || matches(Self.notable.en) || (zh && matches(Self.notable.cn))
+                    for i in document.header.notable.indices where all || matches(String(i + 1)) {
+                        if total >= offset, items.count < limit { items.append(notableRow(i, in: document.header)) }
+                        total += 1
                     }
                 }
                 return (items, total)

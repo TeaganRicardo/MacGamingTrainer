@@ -6,6 +6,7 @@ import zlib
 struct Hades2SaveHeader {
     static let maxTextBytes = 1024 * 1024
 
+    static let versions: ClosedRange<UInt16> = 0x11...0x12
     let version: UInt16
     let flags: UInt16
     let scalarRanges: [String: Range<Int>]
@@ -15,13 +16,21 @@ struct Hades2SaveHeader {
     let metaPoints: UInt32
     let shrinePoints: UInt32
     let grasp: UInt32
+    let cosmeticsSlot: Range<Int>
     let cosmetics: UInt32?
     let easyMode: UInt8
     let hardMode: UInt8
+    let notableCountOffset: Int
     let notable: [String]
     let mapName: String
     let nextMapName: String
     let payloadOffset: Int
+
+    // Index by position, not spelling: equal names are separate physical fields.
+    func notableRange(_ index: Int) -> Range<Int> {
+        let start = notable.prefix(index).reduce(notableCountOffset + 4) { $0 + 4 + $1.utf8.count }
+        return start..<(start + 4 + notable[index].utf8.count)
+    }
 
     enum Failure: Error { case format, checksum, unsupportedVersion }
 
@@ -55,8 +64,8 @@ struct Hades2SaveHeader {
             adler32(1, raw.bindMemory(to: UInt8.self).baseAddress! + 8, UInt32(bytes.count - 8))
         }
         guard actual == checksum else { throw Failure.checksum }
-        version = try number()
-        guard version == 0x11 || version == 0x12 else { throw Failure.unsupportedVersion }
+        version = try number("game_version")
+        guard Self.versions.contains(version) else { throw Failure.unsupportedVersion }
         flags = try number("save_flags")
         timestamp = try number("timestamp")
         location = try text("location")
@@ -64,9 +73,12 @@ struct Hades2SaveHeader {
         metaPoints = try number("accumulated_meta_points")
         shrinePoints = try number("active_shrine_points")
         grasp = try number("meta_upgrade_level")
+        let slot = cursor
         cosmetics = version == 0x12 ? try number("cosmetics_points") : nil
+        cosmeticsSlot = slot..<cursor
         easyMode = try number("easy_mode")
         hardMode = try number("hard_mode")
+        notableCountOffset = cursor
         let count: UInt32 = try number()
         guard count <= 1_000_000, count <= (bytes.count - cursor) / 4 else { throw Failure.format }
         notable = try (0..<count).map { _ in try text() }

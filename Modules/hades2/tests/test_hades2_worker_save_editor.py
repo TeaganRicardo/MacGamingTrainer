@@ -190,7 +190,7 @@ let invalidHeaders = try JSONSerialization.jsonObject(with: Data(contentsOf: roo
 for (index, edit) in invalidHeaders.enumerated() {
     request("header-bad-\(index)", "save_editor_stage", a, edit, failure: true)
 }
-for (index, id) in [#"save-container:["header","game_version"]:0"#,
+for (index, id) in [#"save-container:["header","game_version"]:1"#,
                     #"save-container:["header","notable_lua_data"]:11"#].enumerated() {
     request("header-structural-\(index)", "save_editor_stage", a,
             ["entryId": id, "operation": "set", "value": 17], failure: true)
@@ -236,6 +236,88 @@ request("legacy-map", "save_editor_stage", old,
         ["entryId": #"save-container:["header","map_name"]:11"#, "operation": "set", "value": "Cafe\u{301}"])
 request("legacy-apply", "save_editor_apply", old, ["allowRunning": true])
 try Data(contentsOf: root.appendingPathComponent("saves/Profile15.sav")).write(to: root.appendingPathComponent("legacy.sav"))
+let formatID = #"save-container:["header","game_version"]:0"#
+let cosmeticsID = #"save-container:["header","cosmetics_points"]:8"#
+let flagsID = #"save-container:["header","save_flags"]:1"#
+func field(_ id: String, _ value: Any) -> Object {
+    ["entryId": id, "operation": "set", "value": value, "language": "en"]
+}
+let slot = root.appendingPathComponent("saves/Profile16.sav")
+var layout = request("layout-open", "save_editor_open", [:], ["source": key(16)])
+for version in [16, 19] {
+    request("format-bad-\(version)", "save_editor_stage", layout, field(formatID, version), failure: true)
+}
+request("format-cosmetics", "save_editor_stage", layout, field(cosmeticsID, 42))
+request("format-conflict", "save_editor_stage", layout, field(formatID, 17), failure: true)
+request("format-kept", "save_editor_review", layout, ["language": "en"])
+request("format-clear", "save_editor_unstage", layout, ["entryId": cosmeticsID])
+for version in [17, 18] {
+    let prefix = "layout-\(version)"
+    let mode = #"save-container:["header","easy_mode"]:\#(version == 17 ? 9 : 8)"#
+    let map = #"save-container:["header","map_name"]:\#(version == 17 ? 12 : 11)"#
+    if version == 18 {
+        let conflicts = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("upgrade.json"))) as! [Object]
+        for (i, other) in conflicts.enumerated() {
+            let change = field(formatID, version)
+            for (j, pair) in [[change, other], [other, change]].enumerated() {
+                let key = "upgrade-\(i)-\(j)"
+                let before = request(key + "-first", "save_editor_stage", layout, pair[0])
+                request(key + "-invalid", "save_editor_stage", layout, pair[1], failure: true)
+                let after = request(key + "-kept", "save_editor_review", layout, ["language": "en"])
+                precondition((before as NSDictionary).isEqual(to: after))
+                request(key + "-cancel", "save_editor_cancel", layout)
+            }
+        }
+    }
+    request(prefix + "-mode", "save_editor_stage", layout, field(mode, version))
+    request(prefix + "-version", "save_editor_stage", layout, field(formatID, version))
+    if version == 17 {
+        request("format-reverse-conflict", "save_editor_stage", layout, field(cosmeticsID, 42), failure: true)
+        request("format-missing", "save_editor_detail", layout, ["entryId": cosmeticsID, "language": "en"])
+    }
+    if version == 17 { request(prefix + "-map", "save_editor_stage", layout, field(map, prefix)) }
+    request(prefix + "-target", "save_editor_target", layout, ["target": key(16)])
+    request(prefix + "-review", "save_editor_review", layout, ["language": "zh-CN"])
+    request(prefix + "-detail", "save_editor_detail", layout, ["entryId": mode, "language": "en"])
+    request(prefix + "-query", "save_editor_query", layout,
+            ["domain": "advanced", "language": "en", "path": [["saveContainer": "header"]], "search": "cosmetics"])
+    request(prefix + "-undo", "save_editor_unstage", layout, ["entryId": formatID, "language": "en"])
+    request(prefix + "-redo", "save_editor_stage", layout, field(formatID, version))
+    layout = request(prefix + "-apply", "save_editor_apply", layout,
+        ["allowRunning": true, "draftEntryIds": [formatID, mode, map, flagsID, cosmeticsID]])
+    try Data(contentsOf: slot).write(to: root.appendingPathComponent(prefix + ".sav"))
+    request(prefix + "-stale", "save_editor_stage", layout, field(mode, 2), failure: true)
+}
+request("layout-close", "save_editor_close", layout)
+let names = request("names-open", "save_editor_open", [:], ["source": key(17), "target": key(17)])
+func notable(_ key: Int) -> String { #"save-container:["header","notable_lua_data",\#(key)]:\#(key - 1)"# }
+let namePath = root.appendingPathComponent("saves/Profile17.sav")
+let deletion: Object = ["entryId": notable(3), "operation": "unset", "language": "en"]
+request("names-third", "save_editor_stage", names, field(notable(3), "Cafe\u{301}"))
+request("names-empty", "save_editor_stage", names, field(notable(2), ""))
+request("names-overlap", "save_editor_stage", names, deletion, failure: true)
+request("names-stale", "save_editor_stage", names,
+        field(#"save-container:["header","notable_lua_data",2]:2"#, "bad"), failure: true)
+request("names-invalid", "save_editor_stage", names, field(notable(2), ["luaType": "nil"]), failure: true)
+request("names-query", "save_editor_query", names, ["domain": "advanced", "language": "en",
+    "path": [["saveContainer": "header"], "notable_lua_data"] as [Any]])
+request("names-detail", "save_editor_detail", names, ["entryId": notable(3), "language": "en"])
+request("names-kept", "save_editor_review", names, ["language": "zh-CN"])
+let renamed = request("names-apply", "save_editor_apply", names, ["allowRunning": true])
+try Data(contentsOf: namePath).write(to: root.appendingPathComponent("renamed.sav"))
+request("names-remove", "save_editor_stage", renamed, deletion)
+request("names-reverse", "save_editor_stage", renamed, field(notable(2), "bad"), failure: true)
+request("names-undo", "save_editor_unstage", renamed, ["entryId": notable(3), "language": "en"])
+request("names-again", "save_editor_stage", renamed, deletion)
+request("names-stat", "save_editor_stage", renamed, set("GameplayTime", 17))
+request("names-format", "save_editor_stage", renamed, field(formatID, 17))
+for key in [3, 5] {
+    request("names-shifted-\(key)", "save_editor_detail", renamed, ["entryId": notable(key), "language": "en"])
+}
+request("names-compact", "save_editor_apply", renamed, ["allowRunning": true,
+    "draftEntryIds": [notable(2), notable(3), notable(4), notable(5), flagsID]])
+try Data(contentsOf: namePath).write(to: root.appendingPathComponent("compact.sav"))
+request("names-close", "save_editor_close", renamed)
 func resource(_ name: String, _ value: Any) -> Object {
     ["entryId": "resource:" + name, "operation": "set", "value": value, "language": "en"]
 }
@@ -801,13 +883,18 @@ def header_edits(cases):
             for key, index, value in cases]
 
 
-WRITABLE_HEADER_IDS = {STAMP_ID, *(item["entryId"] for item in header_edits(HEADER_EDITS))}
+VERSION_ID = 'save-container:["header","game_version"]:0'
+WRITABLE_HEADER_IDS = {STAMP_ID, VERSION_ID, 'save-container:["header","easy_mode"]:8', *(item["entryId"] for item in header_edits(HEADER_EDITS))}
+
+
+def writable_header(row):
+    return row["id"] in WRITABLE_HEADER_IDS or row["id"].startswith('save-container:["header","notable_lua_data",')
 
 
 def check_detail(actual, editor, generation):
     row = editor.investigate(actual["entryId"], language="en")
     row["baselineGeneration"] = generation
-    if row["id"] not in WRITABLE_HEADER_IDS:
+    if not writable_header(row):
         row.update(editable=False, mutationKinds=[],
                    readOnlyReason="Native Save Editor can currently only display this record.")
     assert actual == row, actual["entryId"]
@@ -874,7 +961,7 @@ def check_records(answers, editor, root):
     for i, query in enumerate(advanced_queries()):
         page = editor.query(**query)
         for row in page["items"]:
-            if row["editable"] and row["id"] not in WRITABLE_HEADER_IDS:
+            if row["editable"] and not writable_header(row):
                 row.update(editable=False, mutationKinds=[], readOnlyReason=(
                     "原生存档编辑器暂时只支持查看这条记录。" if query["language"] == "zh-CN"
                     else "Native Save Editor can currently only display this record."))
@@ -1329,6 +1416,101 @@ def check_equipment(root, answers, workspace):
     assert repaired["WeaponsUnlocked"]["StaffClearCastAspect4"]
 
 
+# Python's upgrade validator sees the uninitialized cosmetics field when a
+# second header edit sorts after game_version, regardless of click order.
+UPGRADE_CONFLICTS = header_edits([
+    ("save_flags", 1, 9), ("timestamp", 2, "9"), ("location", 3, "New"),
+    ("meta_upgrade_level", 7, 9), ("hard_mode", 9, 9), ("map_name", 11, "New"), ("next_map_name", 12, "New"),
+])
+
+
+def check_notable(root, service, game, answers):
+    source = {"rootId": "main", "relativePath": "Profile17.sav"}
+    editor = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
+    generation = answers["names-open"]["baselineGeneration"]
+    ids = [f'save-container:["header","notable_lua_data",{i}]:{i-1}' for i in range(1, 6)]
+    third = ids[2]
+    editor.stage(third, "set", "Cafe\u0301")
+    editor.stage(ids[1], "set", "")
+    query = editor.query(domain="advanced", path=[{"saveContainer": "header"}, "notable_lua_data"], language="en")
+    assert answers["names-query"]["items"] == query["items"]
+    check_detail(answers["names-detail"], editor, generation)
+    assert answers["names-kept"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
+    for key in ("names-overlap", "names-reverse"):
+        assert answers[key]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    editor.apply()
+    assert (root / "renamed.sav").read_bytes() == (root / "saves/Profile17.sav").read_bytes()
+    generation = answers["names-apply"]["baselineGeneration"]
+    assert answers["names-remove"] == dict(editor.stage(third, "unset"), baselineGeneration=generation)
+    assert answers["names-undo"] == dict(editor.unstage(third), baselineGeneration=generation)
+    editor.stage(third, "unset")
+    editor.stage("playerStat:GameplayTime", "set", 17)
+    assert answers["names-format"] == dict(editor.stage(VERSION_ID, "set", 17), baselineGeneration=generation)
+    for key in (3, 5):
+        check_detail(answers[f"names-shifted-{key}"], editor, generation)
+    flags = 'save-container:["header","save_flags"]:1'
+    result = editor.apply(draft_entry_ids=[*ids[1:], flags])
+    assert answers["names-compact"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [ids[1], flags]
+    actual = Hades2SaveDocument.load(root / "compact.sav")
+    assert actual.header == editor.document.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
+
+
+def check_layout(root, service, game, answers):
+    source = {"rootId": "main", "relativePath": "Profile16.sav"}
+    editor = Hades2SaveWorkspace.open(service, source=source, target=source, game_path=game)
+    cosmetics = 'save-container:["header","cosmetics_points"]:8'
+    flags = 'save-container:["header","save_flags"]:1'
+    generation = answers["layout-open"]["baselineGeneration"]
+
+    def rejected(key, name, value):
+        try:
+            editor.stage(name, "set", value)
+        except AdvancedMutationError as error:
+            assert (answers[key]["code"], answers[key]["presentation"]) == (error.code, error.presentation)
+        else:
+            raise AssertionError(name)
+
+    for version in (16, 19):
+        rejected(f"format-bad-{version}", VERSION_ID, version)
+    editor.stage(cosmetics, "set", 42)
+    rejected("format-conflict", VERSION_ID, 17)
+    assert answers["format-kept"] == dict(editor.review(language="en"), baselineGeneration=generation)
+    editor.unstage(cosmetics)
+    for version in (17, 18):
+        prefix = f"layout-{version}"
+        mode = f'save-container:["header","easy_mode"]:{9 if version == 17 else 8}'
+        map_id = f'save-container:["header","map_name"]:{12 if version == 17 else 11}'
+        if version == 18:
+            for i, other in enumerate(UPGRADE_CONFLICTS):
+                change = (VERSION_ID, version)
+                second = (other["entryId"], other["value"])
+                for j, (first, last) in enumerate(((change, second), (second, change))):
+                    editor.stage(first[0], "set", first[1])
+                    rejected(f"upgrade-{i}-{j}-invalid", *last)
+                    assert answers[f"upgrade-{i}-{j}-kept"] == dict(editor.review(), baselineGeneration=generation)
+                    editor.cancel()
+        editor.stage(mode, "set", version)
+        receipt = editor.stage(VERSION_ID, "set", version)
+        assert answers[prefix + "-version"] == dict(receipt, baselineGeneration=generation)
+        if version == 17:
+            rejected("format-reverse-conflict", cosmetics, 42)
+            check_detail(answers["format-missing"], editor, generation)
+            editor.stage(map_id, "set", prefix)
+        assert answers[prefix + "-review"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
+        check_detail(answers[prefix + "-detail"], editor, generation)
+        query = editor.query(domain="advanced", language="en", path=[{"saveContainer": "header"}], search="cosmetics")
+        assert answers[prefix + "-query"]["items"] == query["items"]
+        assert answers[prefix + "-undo"] == dict(editor.unstage(VERSION_ID), baselineGeneration=generation)
+        receipt = editor.stage(VERSION_ID, "set", version)
+        assert answers[prefix + "-redo"] == dict(receipt, baselineGeneration=generation)
+        result = editor.apply(draft_entry_ids=[VERSION_ID, mode, map_id, flags, cosmetics])
+        applied = answers[prefix + "-apply"]
+        assert applied["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [VERSION_ID, flags]
+        generation = applied["baselineGeneration"]
+        assert (root / (prefix + ".sav")).read_bytes() == (root / "saves/Profile16.sav").read_bytes()
+
+
 def exercise(root):
     saves = root / "saves"
     saves.mkdir()
@@ -1462,10 +1644,18 @@ def exercise(root):
     edits = header_edits(HEADER_EDITS)
     invalid_headers = header_edits(INVALID_HEADERS)
     (root / "header.json").write_text(json.dumps(edits))
+    (root / "upgrade.json").write_text(json.dumps(UPGRADE_CONFLICTS))
     (root / "invalid-headers.json").write_text(json.dumps(invalid_headers, ensure_ascii=False))
     legacy = Hades2SaveDocument.from_bytes(records.to_bytes())
     legacy.header.game_version, legacy.header.cosmetics_points, legacy.header.map_name = 17, None, "Café"
     (saves / "Profile15.sav").write_bytes(legacy.to_bytes())
+    legacy.header.game_version, legacy.header.cosmetics_points = 18, 5
+    (saves / "Profile16.sav").write_bytes(legacy.to_bytes())
+    names = Hades2SaveDocument.from_bytes(document(17, "notable"))
+    names.header.notable_lua_data = ("GameState", "Café", "Café", "Cafe\u0301", "CurrentRun")
+    names.lua_values.extend([None, "\udcff"])
+    (saves / "Profile17.sav").write_bytes(names.to_bytes())
+    legacy.header.game_version, legacy.header.cosmetics_points = 17, None
     (root / "advanced.json").write_text(json.dumps(list(advanced_queries())))
     (root / "edits.json").write_text(json.dumps(list(record_edits())))
     (saves / "Profile9.sav").write_bytes(records.to_bytes())
@@ -1698,6 +1888,8 @@ def exercise(root):
     assert _encode_luabins(applied.lua_values) == _encode_luabins(social.document.lua_values)
     counts = applied.lua_state["GameState"]["NPCInteractions"]
     assert "NPC_Hecate_01" not in counts and "NPC_HorseAndChariot_01" not in counts and counts["Future"] == 0
+    check_notable(root, service, game, answers)
+    check_layout(root, service, game, answers)
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
 
 
