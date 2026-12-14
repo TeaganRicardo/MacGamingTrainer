@@ -304,6 +304,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         MODULE / "worker/HadesExitChoice.swift", MODULE / "worker/HadesCatalog.swift",
         MODULE / "tests/fixtures/Occurrence.swift", "-o", binary,
     ], check=True, timeout=90)
+    subprocess.run([sys.executable, "-I", "-S", Path(__file__).with_name("hades_reward_contract.py"), binary], check=True)
     result = launch_worker_fixture([str(binary), str(root), str(MODULE / "backend")], journey="hades.occurrence",
                                    budgets={"hades.occurrence": 15}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
