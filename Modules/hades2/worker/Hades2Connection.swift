@@ -38,6 +38,7 @@ struct Hades2Connection {
     struct Candidate {
         let owner: ProcessLifetime
         let requireLease: () throws -> Void
+        let clearConnectDeadline: () -> Void
         let firstStatus: () throws -> (reader: Hades2SnapshotReader, reply: WorkerReply)
         let discard: () throws -> Void
     }
@@ -66,6 +67,18 @@ struct Hades2Connection {
         do { return try body() }
         catch MailboxFailure.wrongPeer, MailboxFailure.incompatible, MailboxFailure.notSent, RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
+        } catch MailboxFailure.rejected(let status, let detail) where status == MGT_RDV_WAITING {
+            throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: detail)
+        } catch MailboxFailure.rejected(_, let detail) {
+            throw WorkerFailure("mailbox_unavailable", "hades2.error.commandConnectionUnavailable", diagnostic: detail)
+        } catch MailboxFailure.notStarted(let lost) {
+            throw WorkerFailure(lost ? "disconnected" : "waiting", "hades2.error.commandNotExecuted")
+        } catch MailboxFailure.unknown(let detail) {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+        } catch MailboxFailure.unacknowledged {
+            throw WorkerFailure("mailbox_unacknowledged", "hades2.error.commandConnectionUnavailable")
+        } catch MailboxFailure.invalidRequest {
+            throw WorkerFailure("invalid_request", "hades2.error.featureCodeTooLong")
         } catch RecoveryFailure.unknown {
             // Like Python bind, distinguish an unresolved command from an
             // interrupted bootstrap. Neither may dispatch another bootstrap.
@@ -89,10 +102,11 @@ struct Hades2Connection {
         let current = {
             session.binding == owner && checkCurrent()?.same(owner.lifetime) == true
         }
+        var enforceDeadline = true
         // Synchronous journal I/O cannot be preempted. Recheck after it rather
         // than racing an orphaned task or authorizing a late ACK/publication.
         func requireCurrent() throws {
-            guard current(), now() < deadline else { throw lost }
+            guard current(), !enforceDeadline || now() < deadline else { throw lost }
         }
         var acquired = false
         defer { if !acquired { session.detach() } }
@@ -101,7 +115,8 @@ struct Hades2Connection {
         var warmReady = false
         if let warm = try peer.warmPing(until: deadline) {
             guard !warm.tainted else { throw restart }
-            guard warm.status == MGT_RDV_OK, warm.ready, warm.value == owner.lifetime.pid else { throw lost }
+            guard warm.status == MGT_RDV_OK, warm.value == owner.lifetime.pid else { throw lost }
+            guard warm.ready else { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
             warmReady = true
         }
         if !warmReady {
@@ -136,21 +151,38 @@ struct Hades2Connection {
             defer { session.detach() }
             try source.close(allowSpeedReset: false)
         }
+        var didConnectSource = false
+        func markSourceConnected() {
+            guard !didConnectSource else { return }
+            didConnectSource = true
+            source.didConnect()
+        }
         func firstStatus() throws -> (reader: Hades2SnapshotReader, reply: WorkerReply) {
             try requireLease()
             let reader = Hades2SnapshotReader(source: source, text: text, journal: journal, releaseOwner: session.detach)
-            let initial = Hades2SnapshotReader.InitialStatus(deadline: deadline, requireLease: requireLease)
+            let initial = Hades2SnapshotReader.InitialStatus(
+                deadline: enforceDeadline ? deadline : now().advanced(by: .seconds(SelectedWorkerCommand.status.timeout)),
+                requireLease: requireLease
+            )
             let reply = try reader.status(initial: initial)
             try requireLease()
             try session.observe((), for: owner, verifiedReady: true, retireConfirmed: true)
             guard session.ready else { throw restart }
             try requireLease()
-            source.didConnect()
+            markSourceConnected()
             try requireLease()
             return (reader, reply)
         }
         acquired = true
-        return Candidate(owner: owner.lifetime, requireLease: requireLease,
-                         firstStatus: { try translated(firstStatus) }, discard: discard)
+        return Candidate(
+            owner: owner.lifetime,
+            requireLease: requireLease,
+            clearConnectDeadline: {
+                enforceDeadline = false
+                markSourceConnected()
+            },
+            firstStatus: { try translated(firstStatus) },
+            discard: discard
+        )
     }
 }

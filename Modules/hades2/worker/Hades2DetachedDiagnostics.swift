@@ -1,8 +1,13 @@
+import CoreFoundation
 import Foundation
 
 /// Observation only. A previously seen PID is not evidence of a current session.
 extension Hades2DetachedScan {
-    func diagnostics(installation: Hades2Installation, service: CoreSaveService) -> WorkerReply {
+    func diagnostics(
+        installation: Hades2Installation,
+        service: CoreSaveService,
+        liveRefresh: (() throws -> [String: Any])? = nil
+    ) -> WorkerReply {
         let identity = WorkerConfiguration.identity
         let unavailable = "hades2.diagnostics.detail.unavailable"
         var checks = [[String: Any]]()
@@ -15,7 +20,23 @@ extension Hades2DetachedScan {
             if !arguments.isEmpty { row["detailArguments"] = arguments }
             checks.append(row)
         }
-        add("runtimeRefresh", "hades2.diagnostics.detail.residentDisconnected", status: "unknown")
+
+        var liveState = [String: Any]()
+        var liveAvailable = false
+        if let liveRefresh {
+            do {
+                liveState = try liveRefresh()
+                liveAvailable = true
+                add("runtimeRefresh", "hades2.diagnostics.detail.liveRuntime", ok: true)
+            } catch let failure as WorkerFailure {
+                add("runtimeRefresh", failure.diagnostic ?? failure.presentation, ok: false)
+            } catch {
+                add("runtimeRefresh", String(describing: error), ok: false)
+            }
+        } else {
+            add("runtimeRefresh", "hades2.diagnostics.detail.residentDisconnected", status: "unknown")
+        }
+
         add("protocolVersion", "hades2.diagnostics.detail.protocolVersion", ok: true, arguments: [
             String(identity.hostProtocolVersion), String(identity.moduleProtocolVersion), WorkerConfiguration.backendVersion,
         ])
@@ -64,26 +85,78 @@ extension Hades2DetachedScan {
         }
         add("lldb", unavailable, status: "unknown")
         add("nativeDebugger", unavailable, status: "unknown")
-        add("process", pid == nil ? unavailable : "hades2.diagnostics.detail.unavailableLastPid",
-            status: "unknown", labels: [WorkerConfiguration.displayName], arguments: pid.map { [String($0)] } ?? [])
-        for id in ["luaConnection", "luaRevision", "heroObjectId", "runCount", "currentScene"] {
-            add(id, unavailable, status: "unknown")
+
+        let connected = liveAvailable && (liveState["connected"] as? NSNumber) === kCFBooleanTrue
+        let livePID = connected ? BackendFiles.integer(liveState["pid"]) : nil
+        if let livePID {
+            add("process", String(livePID), status: "passed", labels: [WorkerConfiguration.displayName])
+        } else {
+            add("process", pid == nil ? unavailable : "hades2.diagnostics.detail.unavailableLastPid",
+                status: "unknown", labels: [WorkerConfiguration.displayName], arguments: pid.map { [String($0)] } ?? [])
         }
+        add("luaConnection", connected ? (liveState["status"] as? String ?? unavailable) : unavailable,
+            status: connected ? "passed" : "unknown")
+
+        let diag = (connected ? liveState["runtimeDiagnostics"] as? [String: Any] : nil) ?? [:]
+        let scene = connected ? (liveState["scene"] as? String) : nil
+        let observationFields: [(String, Any?)] = [
+            ("luaRevision", diag["revision"]),
+            ("heroObjectId", diag["heroObjectId"]),
+            ("runCount", connected ? liveState["runCount"] : nil),
+            ("currentScene", scene == "unknown" ? nil : scene),
+        ]
+        for (id, rawValue) in observationFields {
+            if let value = rawValue, !(value is NSNull) {
+                add(id, String(describing: value), status: "passed")
+            } else {
+                add(id, unavailable, status: "unknown")
+            }
+        }
+
+        let featureSupport = (connected ? liveState["featureSupport"] as? [String: Any] : nil) ?? [:]
+        let statSupport = (connected ? liveState["statSupport"] as? [String: Any] : nil) ?? [:]
+        func addSupport(domain: String, key: String, raw: Any?, label: String) {
+            let status: String
+            let detail: String
+            if let num = raw as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() {
+                status = num.boolValue ? "passed" : "warning"
+                detail = num.boolValue ? "hades2.diagnostics.detail.supported" : "hades2.diagnostics.detail.unsupported"
+            } else {
+                status = "unknown"
+                detail = unavailable
+            }
+            add("\(domain).\(key)", detail, status: status, name: domain, labels: [label])
+        }
+
         for id in Hades2Preferences.toggles + ["damageMultiplier", "gameSpeed"] {
             let label = id == "gameSpeed" ? "hades2.gameSpeed.title" : "hades2.feature." +
                 (id.hasSuffix("Enabled") ? String(id.dropLast("Enabled".count)) : id)
-            add("featureSupport." + id, unavailable, status: "unknown", name: "featureSupport", labels: [label])
+            addSupport(domain: "featureSupport", key: id, raw: featureSupport[id], label: label)
         }
         for id in ["dodge", "crit", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed",
                    "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost",
                    "enemyProjectileSpeed", "manaRegen", "enemyDamage", "enemyHealth"] {
-            add("statSupport." + id, unavailable, status: "unknown", name: "statSupport", labels: ["hades2.stat." + id])
+            addSupport(domain: "statSupport", key: id, raw: statSupport[id], label: "hades2.stat." + id)
         }
-        for id in ["castRuntime", "hexRuntime"] { add(id, unavailable, status: "unknown") }
+        for (id, feature) in [("castRuntime", "instantCastCooldown"), ("hexRuntime", "hexAlwaysReady")] {
+            let supported = (featureSupport[feature] as? NSNumber).flatMap {
+                CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil
+            }
+            if supported == false {
+                add(id, "hades2.diagnostics.detail.unsupported", status: "warning")
+            } else if supported == true, let observed = diag[id] as? [String: Any], !observed.isEmpty,
+                      let data = try? JSONSerialization.data(withJSONObject: observed, options: [.sortedKeys]),
+                      let json = String(data: data, encoding: .utf8) {
+                add(id, json, ok: true)
+            } else {
+                add(id, unavailable, status: "unknown")
+            }
+        }
+        let target: [String: Any] = livePID.map { ["kind": "process", "pid": Int32($0)] } ?? ["kind": "observation"]
         return WorkerReply([
             "checks": checks, "passed": checks.filter { $0["ok"] as? Bool == true }.count, "total": checks.count,
             "protocolVersion": identity.hostProtocolVersion, "moduleProtocolVersion": identity.moduleProtocolVersion,
-            "backendVersion": WorkerConfiguration.backendVersion, "state": [String: Any](),
-        ], target: ["kind": "observation"])
+            "backendVersion": WorkerConfiguration.backendVersion, "state": liveState,
+        ], target: target)
     }
 }
