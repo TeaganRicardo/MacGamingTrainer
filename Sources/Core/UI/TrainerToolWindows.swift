@@ -5,6 +5,14 @@ package enum TrainerToolCloseReason {
     case window, application
 }
 
+struct TrainerToolCloseStamp: Equatable {
+    let window: UUID
+    let revision: UInt64
+    let ready: Bool
+}
+
+typealias TrainerToolCloseApprovals = [String: TrainerToolCloseStamp]
+
 /// A tool supplies its own content and close policy. The Host owns the native
 /// window; modules keep document/session meaning inside their content owner.
 package struct TrainerToolWindowContent {
@@ -12,15 +20,18 @@ package struct TrainerToolWindowContent {
     let canClose: () -> Bool
     /// Unlike the readiness probe, a native close request may ask the user.
     let approveClose: (TrainerToolCloseReason, @escaping (Bool) -> Void) -> Bool
+    let closeRevision: () -> UInt64
     let onClose: () -> Void
 
     package init<Content: View>(canClose: @escaping () -> Bool = { true },
                         approveClose: @escaping (TrainerToolCloseReason, @escaping (Bool) -> Void) -> Bool = { _, _ in true },
+                        closeRevision: @escaping () -> UInt64 = { 0 },
                         onClose: @escaping () -> Void = {},
                         @ViewBuilder content: () -> Content) {
         view = AnyView(content())
         self.canClose = canClose
         self.approveClose = approveClose
+        self.closeRevision = closeRevision
         self.onClose = onClose
     }
 }
@@ -62,6 +73,11 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
     private struct Entry {
         let window: NSWindow
         let content: TrainerToolWindowContent
+        let identity = UUID()
+
+        var closeStamp: TrainerToolCloseStamp {
+            .init(window: identity, revision: content.closeRevision(), ready: content.canClose())
+        }
     }
     private var entries: [String: Entry] = [:]
     @Published private(set) var interactionEnabled = true
@@ -79,19 +95,38 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
 
     var canCloseAll: Bool { entries.values.allSatisfy { $0.content.canClose() } }
 
-    func approveApplicationClose(completion: @escaping (Bool) -> Void) {
+    var closeStamps: TrainerToolCloseApprovals { entries.mapValues(\.closeStamp) }
+
+    func approveApplicationClose(
+        keeping previous: TrainerToolCloseApprovals,
+        completion: @escaping (TrainerToolCloseApprovals?) -> Void
+    ) {
         let ids = entries.keys.sorted()
+        var approved: TrainerToolCloseApprovals = [:]
         func next(_ index: Int) {
-            guard index < ids.count else { completion(true); return }
-            guard let entry = entries[ids[index]] else { next(index + 1); return }
+            guard index < ids.count else { completion(approved); return }
+            let id = ids[index]
+            guard let entry = entries[id] else { next(index + 1); return }
+            if previous[id] == entry.closeStamp {
+                approved[id] = previous[id]
+                next(index + 1)
+                return
+            }
+
             var awaitingDecision = true
             let immediate = entry.content.approveClose(.application) { accepted in
                 awaitingDecision = false
-                if accepted { next(index + 1) }
-                else { completion(false) }
+                if accepted {
+                    approved[id] = entry.closeStamp
+                    next(index + 1)
+                } else {
+                    completion(nil)
+                }
             }
-            if immediate { next(index + 1) }
-            else if awaitingDecision {
+            if immediate {
+                approved[id] = entry.closeStamp
+                next(index + 1)
+            } else if awaitingDecision {
                 if entry.window.isMiniaturized { entry.window.deminiaturize(nil) }
                 entry.window.makeKeyAndOrderFront(nil)
             }

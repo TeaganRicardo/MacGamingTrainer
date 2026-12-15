@@ -583,7 +583,8 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let connectedValue: () -> Bool
     private let canTerminateValue: () -> Bool
     private let terminate: (@escaping () -> Void) -> Void
-    private let approveWindowClose: (@escaping (Bool) -> Void) -> Void
+    private let readToolCloseStamps: () -> TrainerToolCloseApprovals
+    private let approveWindowClose: (TrainerToolCloseApprovals, @escaping (TrainerToolCloseApprovals?) -> Void) -> Void
     private let closeWindows: () -> Void
     private let registerPresentationResolver: (TrainerLocalizationStore) -> Void
     #if MGT_DEVELOPMENT_WORKER
@@ -606,6 +607,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         connectedValue = { context.model.connected }
         canTerminateValue = { context.canTerminate }
         terminate = context.prepareForTermination
+        readToolCloseStamps = { context.toolWindows.closeStamps }
         approveWindowClose = context.toolWindows.approveApplicationClose
         closeWindows = context.toolWindows.closeAll
         suspendInteraction = context.beginTermination
@@ -641,7 +643,13 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     }
 
     func prepareForTermination(completion: @escaping () -> Void) { terminate(completion) }
-    func approveClosingToolWindows(completion: @escaping (Bool) -> Void) { approveWindowClose(completion) }
+    var toolCloseStamps: TrainerToolCloseApprovals { readToolCloseStamps() }
+    func approveClosingToolWindows(
+        keeping previous: TrainerToolCloseApprovals,
+        completion: @escaping (TrainerToolCloseApprovals?) -> Void
+    ) {
+        approveWindowClose(previous, completion)
+    }
     func closeToolWindows() { closeWindows() }
     private let suspendInteraction: () -> Void
     func suspendUserActions() { suspendInteraction() }
@@ -715,9 +723,16 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     package func prepareForTermination(completion: @escaping (Bool) -> Void) {
         guard !approvingTermination, !terminationRequested else { return }
         approvingTermination = true
+        var approvals = Array(repeating: TrainerToolCloseApprovals(), count: contexts.count)
 
         func approve(_ index: Int) {
             if index == contexts.count {
+                // Other windows remain usable during a sheet. Recheck the
+                // whole application before making shutdown irreversible.
+                if !zip(contexts, approvals).allSatisfy({ $0.0.toolCloseStamps == $0.1 }) {
+                    approve(0)
+                    return
+                }
                 approvingTermination = false
                 terminationCompletion = { completion(true) }
                 terminationRequested = true
@@ -726,8 +741,9 @@ package final class TrainerApplicationCoordinator: ObservableObject {
                 attemptTermination()
                 return
             }
-            contexts[index].approveClosingToolWindows { accepted in
-                if accepted {
+            contexts[index].approveClosingToolWindows(keeping: approvals[index]) { approved in
+                if let approved {
+                    approvals[index] = approved
                     approve(index + 1)
                 } else {
                     self.approvingTermination = false

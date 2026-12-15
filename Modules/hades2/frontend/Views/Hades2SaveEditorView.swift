@@ -31,7 +31,10 @@ struct Hades2SaveEditorView: View {
     }
 
     static func windowContent(_ model: Hades2SaveEditorModel) -> TrainerToolWindowContent {
-        TrainerToolWindowContent(canClose: { !model.busy }, approveClose: model.requestClose, onClose: model.close) {
+        TrainerToolWindowContent(
+            canClose: { !model.busy }, approveClose: model.requestClose,
+            closeRevision: { model.closeRevision }, onClose: model.close
+        ) {
             Hades2SaveEditorView(model: model)
         }
     }

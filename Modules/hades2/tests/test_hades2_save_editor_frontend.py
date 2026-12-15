@@ -3085,9 +3085,37 @@ struct Main {
             }
             choose(discard, in: firstWindow)
             stillRunning()
+            pumpUntil { second.pendingExit == .close && secondWindow.attachedSheet != nil }
+            recordPhase("refresh approvals after native draft and new window")
+            let (third, thirdWindow) = open("quit-4")
+            firstWindow.makeKeyAndOrderFront(nil)
+            guard let entry = first.items.first, let view = firstWindow.contentView,
+                  let field = fields(view).first(where: { $0.accessibilityLabel() == entry.displayName && $0.isEditable }),
+                  firstWindow.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+                fail("could not edit the approved window while its sibling asks for approval")
+            }
+            editor.selectAll(nil)
+            editor.insertText("1007", replacementRange: editor.selectedRange())
+            pumpUntil { first.textDrafts[entry.id] == "1007" }
+            if first.pendingCount != 0 || first.pendingExit != nil || quitApp.replies != [false] {
+                fail("replacement input was not an unstaged draft under the earlier approval")
+            }
             choose(discard, in: secondWindow)
+            pumpUntil { quitApp.replies.count == 2 || first.pendingExit == .close }
+            if quitApp.replies != [false] || coordinator.terminationRequested || !quitSession.isStarted
+                || first.textDrafts[entry.id] != "1007" || second.pendingExit != nil {
+                fail("quit discarded new native input or repeated an unchanged approval")
+            }
+            choose(discard, in: firstWindow)
+            pumpUntil { quitApp.replies.count == 2 || third.pendingExit == .close }
+            if quitApp.replies != [false] || coordinator.terminationRequested || !quitSession.isStarted
+                || second.pendingExit != nil || first.pendingExit != nil || third.textDrafts.values.first != "unfinished quit-4" {
+                fail("quit skipped the newly opened document or repeated an unchanged approval")
+            }
+            choose(discard, in: thirdWindow)
             pumpUntil { quitApp.replies == [false, true] && !quitSession.isStarted }
-            if first.workspaceID != nil || second.workspaceID != nil || !ordinaryToolClosed || ordinary.isVisible {
+            if first.workspaceID != nil || second.workspaceID != nil || third.workspaceID != nil
+                || !ordinaryToolClosed || ordinary.isVisible {
                 fail("unanimous quit did not close the tools after shutdown")
             }
             main.close()

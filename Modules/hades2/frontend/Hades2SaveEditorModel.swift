@@ -409,7 +409,7 @@ struct Hades2SaveEditorFile: Identifiable, Equatable {
     }
 }
 
-struct Hades2SaveRetiredDraft: Identifiable {
+struct Hades2SaveRetiredDraft: Identifiable, Equatable {
     let id: String
     let name: String
     let text: String
@@ -424,7 +424,10 @@ final class Hades2SaveEditorModel: ObservableObject {
         case read(String)
     }
 
-    @Published private(set) var pendingExit: DocumentExit?
+    private(set) var closeRevision: UInt64 = 0
+    @Published private(set) var pendingExit: DocumentExit? {
+        didSet { if oldValue != pendingExit { closeRevision &+= 1 } }
+    }
     private var closeDecision: ((Bool) -> Void)?
     private var quitAfterSave: AnyCancellable?
 
@@ -517,7 +520,9 @@ final class Hades2SaveEditorModel: ObservableObject {
     @Published private(set) var sourceFiles: [Hades2SaveEditorFile] = []
     @Published private(set) var writeTargets: [Hades2SaveEditorFile] = []
     @Published private(set) var selectedSourceID = ""
-    @Published private(set) var selectedTargetID = ""
+    @Published private(set) var selectedTargetID = "" {
+        didSet { if oldValue != selectedTargetID { closeRevision &+= 1 } }
+    }
     @Published private(set) var sourceRelativePath = ""
     @Published private(set) var sourceRootID = ""
     @Published private(set) var sourceSHA256 = ""
@@ -544,18 +549,28 @@ final class Hades2SaveEditorModel: ObservableObject {
     @Published private(set) var selectedInvestigationID: String?
     @Published private(set) var investigationDetail: Hades2SaveInvestigationDetail?
     @Published private(set) var investigationSourceStatus = "missing"
-    @Published private(set) var pendingActions: [Hades2SaveEditorAction] = []
+    @Published private(set) var pendingActions: [Hades2SaveEditorAction] = [] {
+        didSet { if oldValue != pendingActions { closeRevision &+= 1 } }
+    }
     @Published private(set) var pendingEffectCount = 0
     @Published private(set) var pendingPhysicalChangeCount = 0
     @Published private(set) var editRevision = 0
     private(set) var reconciledEntryIDs: Set<String>?
     @Published private(set) var operationFailures: [Hades2Command: TrainerTextToken] = [:]
     @Published private(set) var editFailures: [String: TrainerTextToken] = [:]
-    @Published private(set) var textDrafts: [String: String] = [:]
+    @Published private(set) var textDrafts: [String: String] = [:] {
+        didSet { if oldValue != textDrafts { closeRevision &+= 1 } }
+    }
     private(set) var continuousDraftEntryIDs: Set<String> = []
-    @Published private(set) var typedDrafts: [String: String] = [:]
-    @Published private(set) var membershipDrafts: [String: Hades2SaveAdvancedMembershipDraft] = [:]
-    @Published private(set) var retiredDrafts: [Hades2SaveRetiredDraft] = []
+    @Published private(set) var typedDrafts: [String: String] = [:] {
+        didSet { if oldValue != typedDrafts { closeRevision &+= 1 } }
+    }
+    @Published private(set) var membershipDrafts: [String: Hades2SaveAdvancedMembershipDraft] = [:] {
+        didSet { if oldValue != membershipDrafts { closeRevision &+= 1 } }
+    }
+    @Published private(set) var retiredDrafts: [Hades2SaveRetiredDraft] = [] {
+        didSet { if oldValue != retiredDrafts { closeRevision &+= 1 } }
+    }
     @Published private(set) var lastApplyReceipt: Hades2SaveEditorApplyReceipt?
 
     var pendingCount: Int { pendingActions.count }
