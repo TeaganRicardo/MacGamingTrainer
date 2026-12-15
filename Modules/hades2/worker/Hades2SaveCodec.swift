@@ -79,15 +79,20 @@ final class Hades2SaveCodec: SaveEditorCodec {
         return (String(match.1), match.2 == nil ? "profile" : match.2 == "_Temp" ? "temp" : "variant")
     }
 
-    // A damaged target can still receive a valid draft. Only sources must decode.
+    private func inventoryRow(_ key: SaveKey) -> SaveObject? {
+        guard let id = Self.identity(key.relativePath) else { return nil }
+        var row = key.identity
+        row["profile"] = id.profile
+        row["variant"] = id.variant
+        return row
+    }
+
+    // Preserve the existing normal editor target policy. Recovery advertises
+    // its narrower target list separately and never makes a damaged file readable.
     private func inventory(_ files: [SaveFile], sources: Bool) -> [SaveObject] {
         files.compactMap { file in
-            guard let id = Self.identity(file.key.relativePath) else { return nil }
-            if sources, (try? decode(file.data())) == nil { return nil }
-            var row = file.key.identity
-            row["profile"] = id.profile
-            row["variant"] = id.variant
-            return row
+            guard let row = inventoryRow(file.key) else { return nil }
+            return !sources || (try? decode(file.data())) != nil ? row : nil
         }
     }
 
@@ -112,6 +117,30 @@ final class Hades2SaveCodec: SaveEditorCodec {
         } catch {
             return SaveFailure("save_unreadable", "hades2.saveEditor.error.sourceUnreadable", String(describing: error))
         }
+    }
+
+    func inventoryAnnotations(
+        sourceFiles: [SaveFile], readableKeys: Set<SaveKey>, liveFiles: [SaveFile], snapshotID: String?, spec: SaveManagement
+    ) -> SaveObject {
+        let missing = Hades2SaveProvider.missingActiveSources(sourceFiles)
+        let unreadable = sourceFiles.filter { !readableKeys.contains($0.key) }.map { ($0.key, Optional($0)) }
+        let issueCandidates = unreadable + missing.map { ($0, nil) }
+        let issues: [SaveObject] = issueCandidates.sorted {
+            ($0.0.rootID, $0.0.relativePath) < ($1.0.rootID, $1.0.relativePath)
+        }.compactMap { key, file in
+            guard let failure = sourceSelectionFailure(key, file: file, in: spec) else { return nil }
+            var row = key.identity
+            row["code"] = failure.code
+            row["presentation"] = failure.presentation
+            return row
+        }
+        let recoveryTargets = liveFiles.compactMap { file -> SaveObject? in
+            guard snapshotID != nil || !readableKeys.contains(file.key),
+                  let row = inventoryRow(file.key), let bytes = try? file.data(),
+                  (try? validateRecoveryTarget(bytes)) != nil else { return nil }
+            return row
+        }
+        return ["sourceIssues": issues, "recoveryTargets": recoveryTargets]
     }
 
     func validateRecoveryTarget(_ bytes: Data) throws {

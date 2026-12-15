@@ -4,6 +4,12 @@ The Swift save worker exposes slot recovery separately from Apply and
 whole-snapshot Restore. It does not require an editor workspace or make a
 damaged slot readable as a source. It never writes through on Open.
 
+Inventory adds `sourceIssues` with file identity and localized presentation
+for unreadable files (or a missing active profile named by the marker).
+`recoveryTargets` contains only present, eligible live slots, even in backup
+mode. The ordinary `sources`, `targets`, and `defaultSource` behavior is
+unchanged; listing or selecting a slot does not write it.
+
 1. `save_editor_preview_recovery` requires explicit `source` and `target`
    selections, each a `{rootId, relativePath}` pair. Omit `snapshotId` for
    a live source; pass a managed `snapshotId` to select one verified member.

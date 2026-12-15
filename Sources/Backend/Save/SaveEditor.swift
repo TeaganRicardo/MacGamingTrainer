@@ -13,6 +13,9 @@ protocol SaveEditorCodec {
     func defaultSource(_ files: [SaveFile]) throws -> SaveKey?
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure?
     func validateRecoveryTarget(_ bytes: Data) throws
+    func inventoryAnnotations(
+        sourceFiles: [SaveFile], readableKeys: Set<SaveKey>, liveFiles: [SaveFile], snapshotID: String?, spec: SaveManagement
+    ) -> SaveObject
     func decode(_ bytes: Data) throws -> Document
     func encode(_ document: Document) throws -> Data
     func domains(_ document: Document, language: String) throws -> [SaveObject]
@@ -30,6 +33,9 @@ extension SaveEditorCodec {
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
     func validateRecoveryTarget(_ bytes: Data) throws { throw SaveFailure.editor("Slot recovery is not supported.") }
     func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
+    func inventoryAnnotations(
+        sourceFiles: [SaveFile], readableKeys: Set<SaveKey>, liveFiles: [SaveFile], snapshotID: String?, spec: SaveManagement
+    ) -> SaveObject { [:] }
     // Flat codecs already enumerate all rows. Hierarchical codecs can resolve
     // just the requested physical IDs against this document's generation.
     func stagedRows(_ document: Document, entryIDs: [String], generation: String, language: String) throws -> [SaveObject] {
@@ -529,9 +535,15 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             let files = try service.sourceFiles(snapshotID: snapshotID)
             let sources = try codec.sources(files)
             let preferred = try codec.defaultSource(files)
-            let available = sources.contains { SaveKey(row: $0) == preferred }
-            return ["sources": sources, "targets": try codec.targets(service.resolve()),
-                    "defaultSource": available ? preferred?.identity as Any? ?? NSNull() : NSNull()]
+            let readableKeys = Set(sources.compactMap { SaveKey(row: $0) })
+            let available = preferred.map(readableKeys.contains) ?? false
+            let liveFiles = try service.resolve()
+            let annotations = codec.inventoryAnnotations(sourceFiles: files, readableKeys: readableKeys, liveFiles: liveFiles,
+                                                        snapshotID: snapshotID, spec: service.spec)
+            var inventory: SaveObject = ["sources": sources, "targets": try codec.targets(liveFiles),
+                                         "defaultSource": available ? preferred?.identity as Any? ?? NSNull() : NSNull()]
+            inventory.merge(annotations) { original, _ in original }
+            return inventory
         }
         if command == "save_editor_preview_recovery" { return try previewRecovery(params, snapshotID: snapshotID) }
         if command == "save_editor_confirm_recovery" { return try confirmRecovery(params) }

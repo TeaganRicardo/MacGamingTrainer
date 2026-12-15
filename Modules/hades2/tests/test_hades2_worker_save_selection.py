@@ -66,6 +66,23 @@ precondition(names(initial, "sources") == ["Profile1.sav", "Profile1_Temp.sav"])
 precondition(names(initial, "targets").contains("Profile2.sav"))
 precondition(!names(initial, "targets").contains("Profile99.sav"))
 precondition(initial["defaultSource"] is NSNull, "a corrupt source was offered as the default")
+precondition(names(initial, "recoveryTargets") == ["Profile2.sav", "Profile4.sav"])
+func sourceIssues(_ inventory: SaveObject) -> [String: String] {
+    Dictionary(uniqueKeysWithValues: (inventory["sourceIssues"] as! [SaveObject]).map {
+        ($0["relativePath"] as! String, $0["code"] as! String)
+    })
+}
+precondition(sourceIssues(initial) == ["Profile2.sav": "save_checksum_mismatch",
+                                       "Profile3.sav": "save_unsupported_format",
+                                       "Profile4.sav": "save_invalid_format"])
+let marker = saves.appendingPathComponent("activeProfile")
+let active = try Data(contentsOf: marker)
+try Data("SGB1\u{09}\0\0\0Profile99".utf8).write(to: marker)
+let missingActive = try run("inventory")
+precondition(missingActive["defaultSource"] is NSNull)
+precondition(sourceIssues(missingActive)["Profile99.sav"] == "save_not_found")
+precondition(!names(missingActive, "recoveryTargets").contains("Profile99.sav"))
+try active.write(to: marker)
 
 let prefix = "hades2.saveEditor.error."
 for (file, code, label) in [("Profile99.sav", "save_not_found", "sourceMissing"),
@@ -94,6 +111,8 @@ precondition(!manager.fileExists(atPath: dataDirectory.path), "editor created da
 let backup = try service.backup(name: "Fixture")
 let backupInventory = try run("inventory", ["snapshotId": backup.id])
 precondition(names(backupInventory, "sources") == names(initial, "sources"))
+precondition(sourceIssues(backupInventory) == sourceIssues(initial))
+precondition(names(backupInventory, "recoveryTargets") == names(initial, "recoveryTargets"))
 try expect("save_checksum_mismatch", prefix + "checksumMismatch") {
     try run("open", ["snapshotId": backup.id, "source": key("Profile2.sav")])
 }
