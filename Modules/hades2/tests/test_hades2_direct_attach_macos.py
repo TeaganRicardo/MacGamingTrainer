@@ -35,6 +35,20 @@ from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
 MH_EXECUTE = 2
+# The prepared game's signature: what Hades II ships with plus what Prepare adds
+# (backend/preparation.py). Page enforcement, and so whether the hook can be
+# installed at all, depends on allow-unsigned-executable-memory.
+PREPARED_ENTITLEMENTS = frozenset(
+    {
+        "com.apple.security.cs.allow-dyld-environment-variables",
+        "com.apple.security.cs.allow-unsigned-executable-memory",
+        "com.apple.security.cs.disable-library-validation",
+        "com.apple.security.get-task-allow",
+    }
+)
+KILL_TRIALS = 24
+KILL_SWEEP_SECONDS = 0.048
+CLEAN_STATE = {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}
 
 
 def _tool(name: str) -> str:
@@ -76,6 +90,15 @@ def _entitlements(binary: Path) -> dict[str, Any]:
         return {}
     loaded = plistlib.loads(combined[start : end + len(b"</plist>")])
     return dict(loaded) if isinstance(loaded, dict) else {}
+
+
+def _sign_target(binary: Path, entitlements: frozenset[str]) -> None:
+    plist = binary.with_suffix(".entitlements.plist")
+    plist.write_bytes(plistlib.dumps(dict.fromkeys(sorted(entitlements), True)))
+    command = ["codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime"]
+    subprocess.run([*command, "--entitlements", str(plist), str(binary)], check=True, capture_output=True)
+    subprocess.run(["codesign", "--verify", "--strict", str(binary)], check=True, capture_output=True)
+    assert set(_entitlements(binary)) == entitlements
 
 
 def _developer_mode_enabled() -> bool:
@@ -194,42 +217,15 @@ def _prepare(root: Path) -> dict[str, Any]:
         ],
         check=True,
     )
-    target_entitlements = root / "target-entitlements.plist"
-    target_entitlements.write_bytes(
-        plistlib.dumps(
-            {
-                "com.apple.security.get-task-allow": True,
-                "com.apple.security.cs.disable-library-validation": True,
-            }
-        )
-    )
-    subprocess.run(
-        [
-            "codesign",
-            "--force",
-            "--sign",
-            "-",
-            "--timestamp=none",
-            "--options",
-            "runtime",
-            "--entitlements",
-            str(target_entitlements),
-            str(target_bin),
-        ],
-        check=True,
-        capture_output=True,
-    )
-    subprocess.run(["codesign", "--verify", "--strict", str(target_bin)], check=True, capture_output=True)
-
-    unprepared_target = root / "Hades2DirectUnprepared"
-    shutil.copy2(target_bin, unprepared_target)
-    subprocess.run(
-        ["codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime", str(unprepared_target)],
-        check=True,
-        capture_output=True,
-    )
-    subprocess.run(["codesign", "--verify", "--strict", str(unprepared_target)], check=True, capture_output=True)
-    assert not _entitlements(unprepared_target).get("com.apple.security.get-task-allow")
+    variants = {}
+    for name, missing in (
+        ("unprepared", "com.apple.security.get-task-allow"),
+        ("enforced", "com.apple.security.cs.allow-unsigned-executable-memory"),
+    ):
+        variants[name] = root / f"Hades2Direct-{name}"
+        shutil.copy2(target_bin, variants[name])
+        _sign_target(variants[name], PREPARED_ENTITLEMENTS - {missing})
+    _sign_target(target_bin, PREPARED_ENTITLEMENTS)
 
     app_update_rva = _nm_rva(target_bin, "__ZN3sgg3App6UpdateEf")
     lua_rva = _nm_rva(target_bin, "_g_lua_interface")
@@ -334,7 +330,8 @@ def _prepare(root: Path) -> dict[str, Any]:
 
     return {
         "target": str(target_bin),
-        "unprepared_target": str(unprepared_target),
+        "unprepared_target": str(variants["unprepared"]),
+        "enforced_target": str(variants["enforced"]),
         "manifest": str(manifest_path),
         "signed_worker": str(signed_worker),
         "unsigned_worker": str(unsigned_worker),
@@ -400,6 +397,18 @@ class TargetRun:
             time.sleep(0.005)
 
 
+def _request(target_bin: Path, pid: int, socket_path: Path, *, req_id: str, milliseconds: int = 8000) -> bytes:
+    payload = {
+        "id": req_id,
+        "pid": pid,
+        "identity": _process_identity(pid),
+        "executable": str(target_bin.resolve()),
+        "socketPath": str(socket_path),
+        "milliseconds": milliseconds,
+    }
+    return json.dumps(payload).encode("utf-8") + b"\n"
+
+
 def _bootstrap(
     worker: Path,
     manifest: Path,
@@ -409,23 +418,13 @@ def _bootstrap(
     *,
     req_id: str,
     milliseconds: int = 8000,
-    safe_point_ms: int | None = None,
     timeout: float = 15.0,
 ) -> tuple[dict[str, Any], float]:
-    payload: dict[str, object] = {
-        "id": req_id,
-        "pid": pid,
-        "identity": _process_identity(pid),
-        "executable": str(target_bin.resolve()),
-        "socketPath": str(socket_path),
-        "milliseconds": milliseconds,
-    }
-    if safe_point_ms is not None:
-        payload["safePointMilliseconds"] = safe_point_ms
+    payload = _request(target_bin, pid, socket_path, req_id=req_id, milliseconds=milliseconds)
     start = time.monotonic()
     completed = subprocess.run(
         [str(worker), str(manifest), "--bootstrap-mailbox"],
-        input=json.dumps(payload).encode("utf-8") + b"\n",
+        input=payload,
         capture_output=True,
         timeout=timeout,
         check=True,
@@ -440,7 +439,6 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
     target_bin = Path(str(cfg["target"]))
-    unprepared_target = Path(str(cfg["unprepared_target"]))
     manifest = Path(str(cfg["manifest"]))
     signed_worker = Path(str(cfg["signed_worker"]))
     unsigned_worker = Path(str(cfg["unsigned_worker"]))
@@ -451,21 +449,21 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     mailbox_uuid_bytes = slice_uuid_bytes(mailbox_dylib, architecture="arm64")
     dev_mode = _developer_mode_enabled()
 
-    # 1a. Hardened-runtime target without get-task-allow -> attach_denied everywhere (even when DevToolsSecurity is enabled)
-    with TargetRun(unprepared_target, root / "case-unprepared") as run:
-        row, _ = _bootstrap(signed_worker, manifest, unprepared_target, run.pid, root / "unp.sock", req_id="unprepared")
-        assert row["error"]["code"] == "attach_denied", row
-        assert row["state"] == {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}, row
-        run.assert_running()
+    # 1a. Refused from the signing flags alone. Asking for the task port of an unprepared
+    # game opens a macOS approval window, and hooking an enforced one kills it.
+    for key, code in (("unprepared_target", "attach_denied"), ("enforced_target", "incompatible")):
+        refused = Path(str(cfg[key]))
+        with TargetRun(refused, root / f"case-{key}") as run:
+            row, _ = _bootstrap(signed_worker, manifest, refused, run.pid, root / "r.sock", req_id=key, timeout=5.0)
+            assert row["error"]["code"] == code and row["state"] == CLEAN_STATE, row
+            run.assert_running()
 
     # 1b. Unsigned worker (no com.apple.security.cs.debugger) -> attach_denied when DevToolsSecurity is disabled
     if not dev_mode:
         with TargetRun(target_bin, root / "case-unsigned") as run:
             row, _ = _bootstrap(unsigned_worker, manifest, target_bin, run.pid, root / "u.sock", req_id="unsigned")
             assert row["error"]["code"] == "attach_denied", row
-            assert row["state"] == {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}, (
-                row
-            )
+            assert row["state"] == CLEAN_STATE, row
             run.assert_running()
 
     # 2. Wrong target UUID, wrong symbol prefix, missing query export, and loaded-vs-packaged dylib UUID mismatches
@@ -561,8 +559,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             run.pid,
             root / "nosp.sock",
             req_id="no-safe-point",
-            milliseconds=4000,
-            safe_point_ms=350,
+            milliseconds=1500,
         )
         assert row["error"]["code"] == "runtime_not_ready" and row["state"]["tainted"] is False, row
         assert not (root / "nosp.sock").exists()
@@ -586,9 +583,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         with TargetRun(target_bin, root / f"case-ok-{trial}") as run:
             row, elapsed = _bootstrap(signed_worker, manifest, target_bin, run.pid, sock, req_id=f"ok-{trial}")
             assert row.get("result") is True and "error" not in row, row
-            assert row["state"] == {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}, (
-                row
-            )
+            assert row["state"] == CLEAN_STATE, row
             assert run.proc is not None and run.proc.stdout is not None
             hooked_line = read_fixture_line(run.proc.stdout, deadline=time.monotonic() + 5.0, description="hooked line")
             assert hooked_line.startswith("hooked "), f"Unexpected hooked line: {hooked_line!r}"
@@ -613,60 +608,48 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                 assert pong2 is not None and pong2.pid == run.pid and pong2.ready and not pong2.tainted, pong2
                 run.assert_running()
 
-    # 6. Parent worker SIGKILL mid-attach -> bootstrap child finishes without leaving target suspended
-    kill_dir = root / "case-parent-kill"
+    # 6. Worker SIGKILL at swept moments, from before it attaches until after it answers:
+    # the game always keeps running, with or without the hook.
+    for trial in range(KILL_TRIALS):
+        with TargetRun(target_bin, root / f"case-kill-{trial}") as run:
+            request = _request(target_bin, run.pid, root / f"kill-{trial}.sock", req_id="kill")
+            with subprocess.Popen(
+                [str(signed_worker), str(manifest), "--bootstrap-mailbox"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+            ) as worker:
+                assert worker.stdin is not None
+                worker.stdin.write(request)
+                worker.stdin.flush()
+                time.sleep(KILL_SWEEP_SECONDS * trial / KILL_TRIALS)
+                worker.kill()
+            time.sleep(0.05)
+            run.assert_running()
+
+    # Killed while its call runs: the library finishes the connection alone.
+    kill_dir = root / "case-kill-entered"
     kill_dir.mkdir()
     (kill_dir / "hang").touch()
     kill_sock = root / "kill.sock"
     with TargetRun(target_bin, kill_dir) as run:
-        parent_script = (
-            "import subprocess, sys, time\n"
-            "p = subprocess.Popen([sys.argv[1], sys.argv[2], '--bootstrap-mailbox'], "
-            "stdin=subprocess.PIPE, stdout=subprocess.PIPE)\n"
-            "p.stdin.write(sys.argv[3].encode() + b'\\n')\n"
-            "p.stdin.flush()\n"
-            "print(p.pid, flush=True)\n"
-            "time.sleep(60)\n"
-        )
-        req_json = json.dumps(
-            {
-                "id": "parent-kill",
-                "pid": run.pid,
-                "identity": _process_identity(run.pid),
-                "executable": str(target_bin.resolve()),
-                "socketPath": str(kill_sock),
-                "milliseconds": 10000,
-            }
-        )
-        parent = subprocess.Popen(
-            [sys.executable, "-c", parent_script, str(signed_worker), str(manifest), req_json],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=0,
-        )
-        assert parent.stdout is not None and parent.stderr is not None
-        child_pid = int(read_fixture_line(parent.stdout, deadline=time.monotonic() + 5.0, description="child pid"))
-        entered = kill_dir / "entered-hang"
-        deadline = time.monotonic() + 5.0
-        while not entered.exists():
-            assert time.monotonic() < deadline, "bootstrap child never reached hang gate"
-            time.sleep(0.005)
-        os.kill(parent.pid, signal.SIGKILL)
-        parent.wait(timeout=5)
-        parent.stdout.close()
-        parent.stderr.close()
+        with subprocess.Popen(
+            [str(signed_worker), str(manifest), "--bootstrap-mailbox"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+        ) as worker:
+            assert worker.stdin is not None
+            worker.stdin.write(_request(target_bin, run.pid, kill_sock, req_id="kill-entered"))
+            worker.stdin.flush()
+            deadline = time.monotonic() + 5.0
+            while not (kill_dir / "entered-hang").exists():
+                assert time.monotonic() < deadline, "bootstrap never reached the hang gate"
+                time.sleep(0.005)
+            worker.kill()
         (kill_dir / "hang").unlink()
-
-        child_deadline = time.monotonic() + 8.0
-        while time.monotonic() < child_deadline:
-            try:
-                os.kill(child_pid, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.01)
-        else:
-            os.kill(child_pid, signal.SIGKILL)
-            raise AssertionError("bootstrap child did not finish after parent SIGKILL")
+        deadline = time.monotonic() + 5.0
+        while not kill_sock.exists():
+            assert time.monotonic() < deadline, "the library did not finish without its worker"
+            time.sleep(0.005)
         run.assert_running()
         pong = MailboxRendezvousClient(
             kill_sock,

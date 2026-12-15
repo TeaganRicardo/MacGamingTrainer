@@ -427,21 +427,22 @@ typedef struct {
     uint32_t reserved;
     uint64_t image_base;
     uint64_t safe_point_timeout_ns;
+    uint8_t expected_mailbox_uuid[16];
     uint8_t expected_query_uuid[16];
     char query_library_path[1024];
     char socket_path[256];
     char output[4096];
 } MGTDirectBootstrapArgs;
 
-_Static_assert(sizeof(MGTDirectBootstrapArgs) == 5424, "MGTDirectBootstrapArgs size mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, done) == 4, "done offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, status) == 8, "status offset mismatch");
+/* Hades2MachAttacher.swift writes this layout into the game. */
 _Static_assert(offsetof(MGTDirectBootstrapArgs, image_base) == 16, "image_base offset mismatch");
 _Static_assert(offsetof(MGTDirectBootstrapArgs, safe_point_timeout_ns) == 24, "timeout offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_query_uuid) == 32, "uuid offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, query_library_path) == 48, "query path offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 1072, "socket path offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 1328, "output offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_mailbox_uuid) == 32, "mailbox uuid offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_query_uuid) == 48, "query uuid offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, query_library_path) == 64, "query path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 1088, "socket path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 1344, "output offset mismatch");
+_Static_assert(sizeof(MGTDirectBootstrapArgs) == 5440, "MGTDirectBootstrapArgs size mismatch");
 
 static int verifyDylibUuid(const void *image, const uint8_t expected_uuid[16], char *output, size_t capacity) {
     uint32_t header[8];
@@ -606,8 +607,11 @@ static int installHookAtSafePoint(uintptr_t base, uint64_t timeout_ns, char *out
     return failure(output, capacity, INSTALL_SAFE_POINT_TIMEOUT, "Timed out waiting for App::Update safe point");
 }
 
+/* Thread entry for the worker's loader stub. The worker owns `args` again as
+ * soon as `done` is set, so nothing touches them after that store. */
 EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
     MGTDirectBootstrapArgs *args = (MGTDirectBootstrapArgs *)raw_arg;
+    (void)pthread_detach(pthread_self());
     if (args == NULL) return NULL;
     if (args->version != 1u) {
         args->status = INSTALL_FAILURE;
@@ -632,6 +636,13 @@ EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
         || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL) {
         result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
                          "Direct bootstrap arguments are invalid");
+        goto finish;
+    }
+    /* The file may have changed after the worker read its UUID. */
+    if (!mgtRdvEnsureUuids()
+        || memcmp(mgt_rdv_self_uuid, args->expected_mailbox_uuid, sizeof(mgt_rdv_self_uuid)) != 0) {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         "Loaded mailbox library UUID does not match the package");
         goto finish;
     }
     result = verifyImage((uintptr_t)args->image_base, args->output, sizeof(args->output));
@@ -688,7 +699,6 @@ EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
     result = mgtRdvStartDirect(args->socket_path, args->output, sizeof(args->output));
 finish:
     args->status = result;
-    atomic_thread_fence(memory_order_release);
     atomic_store_explicit(&args->done, 1u, memory_order_release);
     return NULL;
 }

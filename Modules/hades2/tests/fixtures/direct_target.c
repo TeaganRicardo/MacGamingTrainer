@@ -1,5 +1,5 @@
 /* Owned arm64 process shaped like Hades II for Direct attach verification (#1488):
- * hardened runtime + get-task-allow + exact shipping App::Update prologue,
+ * the prepared game's signature, the exact shipping App::Update prologue,
  * continuous lock contention (malloc/dyld/pthread), and same-page busy-spinner
  * support for safe-point timeout verification. */
 #include <dlfcn.h>
