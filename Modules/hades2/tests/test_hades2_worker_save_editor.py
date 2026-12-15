@@ -557,6 +557,10 @@ for (i, var edit) in (vectors["edits"] as! [Object]).enumerated() {
     request("vector-\(i)", "save_editor_" + verb, mixed, edit, failure: rejected)
 }
 let local = vectors["drafts"] as! [String]
+// Retarget an existing mixed draft after a newer publication replaced the source.
+try newer.write(to: root.appendingPathComponent("saves/Profile8.sav"), options: .atomic)
+var siblings = try saveTree()
+request("vector-target", "save_editor_target", mixed, ["target": key(5)])
 request("vector-query", "save_editor_query", mixed, ["domain": "advanced", "language": "en",
     "path": [["saveContainer": "payload"]]])
 request("vector-review", "save_editor_review", mixed, ["language": "zh-CN"])
@@ -565,8 +569,13 @@ for (i, id) in local.dropLast().enumerated() {
 }
 let vectorResult = request("sibling-apply", "save_editor_apply", mixed, ["draftEntryIds": local])
 request("vector-reopen", "save_editor_detail", vectorResult, ["entryId": local[2], "language": "en"])
-try Data(contentsOf: root.appendingPathComponent("saves/Profile8.sav")).write(
-    to: root.appendingPathComponent("mixed-edited.sav"))
+let installedTree = try saveTree()
+siblings["Profile5.sav"] = installedTree["Profile5.sav"]
+precondition(installedTree == siblings)
+try installedTree["Profile5.sav"]!.write(to: root.appendingPathComponent("mixed-edited.sav"))
+let redirected = request("vector-open-target", "save_editor_open", [:], ["source": key(5)])
+request("vector-target-detail", "save_editor_detail", redirected, ["entryId": local[2], "language": "en"])
+request("vector-close-target", "save_editor_close", redirected)
 let records = request("records", "save_editor_open", [:], ["source": key(9)])
 // Changing the underlying file must not change the open document or its generation.
 try newer.write(to: root.appendingPathComponent("saves/Profile9.sav"), options: .atomic)
@@ -1931,6 +1940,12 @@ def check_vectors(root, service, game, answers):
             assert item.get("rejected") and answers[key]["presentation"] == error.presentation, key
         else:
             review(key, expected)
+    (root / "saves/Profile8.sav").write_bytes((root / "newer.sav").read_bytes())
+    target = editor.set_target({"rootId": "main", "relativePath": "Profile5.sav"})
+    selected = answers["vector-target"]
+    assert selected["baselineGeneration"] == generation
+    for key in ("source", "sourceSHA256", "target", "pendingCount"):
+        assert selected[key] == target[key], key
     review("vector-review", editor.review(language="zh-CN"))
     query = editor.query(domain="advanced", path=[{"saveContainer": "payload"}], language="en")
     for row in query["items"]:
@@ -1941,6 +1956,8 @@ def check_vectors(root, service, game, answers):
     result = editor.apply(draft_entry_ids=cases["drafts"])
     assert answers["sibling-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == ["playerStat:TotalTime"]
     check_detail(answers["vector-reopen"], editor, answers["sibling-apply"]["baselineGeneration"])
+    assert answers["sibling-apply"]["relativePath"] == "Profile5.sav"
+    check_detail(answers["vector-target-detail"], editor, answers["vector-open-target"]["baselineGeneration"])
     actual = Hades2SaveDocument.load(root / "mixed-edited.sav")
     assert actual.header == editor.document.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
@@ -2283,6 +2300,8 @@ def exercise(root):
     deck.lua_state["GameState"] = LuaTable(0, len(fields), fields)
     (saves / "Profile13.sav").write_bytes(deck.to_bytes())
     (saves / "Profile5.sav").write_bytes(b"corrupt but a replaceable target")
+    (saves / "Profile5_Temp.sav").write_bytes(document(5, "untouched recovery"))
+    (saves / "Profile5.v.sav").write_bytes(b"untouched marker")
     (saves / "Profile4.v.sav").write_bytes(b"marker")
     (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
     (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile2")
