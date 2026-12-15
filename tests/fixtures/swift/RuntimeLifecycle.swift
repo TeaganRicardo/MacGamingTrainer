@@ -14,35 +14,50 @@ func checkRuntimeLifecycle(_ root: URL) throws {
         func detached(_ observing: ProcessLifetime? = nil) throws -> RuntimeLifecycle {
             try journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil, observing: observing)
         }
-        try require(try detached() == .detached)
-        try require(try journal.lifecycle(bound: owner, verifiedReady: false, inFlight: nil) == .waiting)
-        try require(try journal.lifecycle(bound: owner, verifiedReady: true, inFlight: nil) == .ready)
+        try require(try detached() == .init(phase: .detached, recovery: .none))
+        try require(try journal.lifecycle(bound: owner, verifiedReady: false, inFlight: nil) ==
+                    .init(phase: .waitingForObservation, recovery: .none))
+        try require(try journal.lifecycle(bound: owner, verifiedReady: true, inFlight: nil) ==
+                    .init(phase: .ready, recovery: .none))
         let request = try journal.begin(owner, method: "sample")
         let bytes = try Data(contentsOf: path)
-        try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: request) == .waiting)
-        try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: nil) == .fenced)
+        try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: request) ==
+                    .init(phase: .inFlight, recovery: .none))
+        try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: nil, observing: reused) ==
+                    .init(phase: .blocked, recovery: .receipt(.unknown, .verifiedSame)))
         do {
             _ = try journal.lifecycle(bound: reused, verifiedReady: true, inFlight: nil)
             fatalError("replacement must not authorize a stale binding")
         } catch RecoveryFailure.lifetime {}
-        try require(try detached() == .fenced)
-        try require(try detached(same) == .fenced)
-        try require(try detached(uncertain) == .fenced)
-        try require(try detached(otherUnverified) == .fenced)
-        try require(try detached(otherVerified) == .detached)
-        try require(try detached(reused) == .detached)
+        try require(try detached() == .init(phase: .detached, recovery: .receipt(.unknown, .notObserved)))
+        try require(try detached(same) == .init(phase: .detached, recovery: .receipt(.unknown, .verifiedSame)))
+        try require(try detached(uncertain) == .init(phase: .detached, recovery: .receipt(.unknown, .unverified)))
+        try require(try detached(otherUnverified) == detached(uncertain))
+        try require(try detached(otherVerified) == .init(phase: .detached, recovery: .superseded))
+        try require(try detached(reused) == detached(otherVerified))
+        try require(try journal.describe(observing: uncertain)?["outcome"] as? String == "unknown")
         try require(try journal.describe(observing: reused) == nil)
         try require(try Data(contentsOf: path) == bytes)
         try require(try journal.current(request, lifetime: same))
         let reopened = RuntimeRecoveryJournal(path: path, codec: codec)
-        try require(try reopened.lifecycle(bound: nil, verifiedReady: false, inFlight: nil) == .fenced)
+        try require(try reopened.lifecycle(bound: nil, verifiedReady: false, inFlight: nil) == detached())
         if codec.exclusive {
-            try require(try reopened.lifecycle(bound: same, verifiedReady: true, inFlight: request) == .fenced)
+            try require(try reopened.lifecycle(bound: same, verifiedReady: true, inFlight: request) ==
+                        .init(phase: .blocked, recovery: .receipt(.unknown, .verifiedSame)))
         }
         try require(try journal.finish(request, outcome: .confirmed))
-        try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: nil) == .waiting)
-        try require(try detached(same) == .detached)
+        try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: nil) ==
+                    .init(phase: .blocked, recovery: .receipt(.confirmed, .verifiedSame)))
+        try require(try detached(same) == .init(phase: .detached, recovery: .receipt(.confirmed, .verifiedSame)))
+        try require(try detached() == .init(phase: .detached, recovery: .receipt(.confirmed, .notObserved)))
+        try require(try detached(uncertain) == .init(phase: .detached, recovery: .receipt(.confirmed, .unverified)))
+        try require(try detached(reused) == .init(phase: .detached, recovery: .superseded))
         try require(try journal.describe()?["outcome"] as? String == "confirmed")
+        if !codec.exclusive {
+            let next = try journal.begin(owner, method: "independent", allowConfirmed: true)
+            try require(try journal.lifecycle(bound: same, verifiedReady: true, inFlight: next) ==
+                        .init(phase: .inFlight, recovery: .receipt(.confirmed, .verifiedSame)))
+        }
     }
 }
 
@@ -63,7 +78,8 @@ private func checkEmptyRecoveryRows(_ root: URL, owner: ProcessLifetime,
     let bytes = Data("{}".utf8)
     try bytes.write(to: path)
     let journal = RuntimeRecoveryJournal(path: path, codec: EmptyRowsCodec(lifetime: owner))
-    try require(try journal.lifecycle(bound: owner, verifiedReady: true, inFlight: nil) == .waiting)
+    try require(try journal.lifecycle(bound: owner, verifiedReady: true, inFlight: nil) ==
+                .init(phase: .blocked, recovery: .journalWithoutReceipt))
     do {
         try journal.requireClear(owner)
         fatalError("an empty journal must not grant admission")
@@ -74,7 +90,8 @@ private func checkEmptyRecoveryRows(_ root: URL, owner: ProcessLifetime,
             fatalError("an empty journal must still check lifetime")
         } catch RecoveryFailure.lifetime {}
     }
-    try require(try journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil, observing: other) == .detached)
+    try require(try journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil, observing: other) ==
+                .init(phase: .detached, recovery: .superseded))
     try require(try journal.describe() == nil)
     try require(try Data(contentsOf: path) == bytes)
 }

@@ -246,7 +246,8 @@ for journal in [single, multi] {
     catch RecoveryFailure.unknown {}
     session.detach()
     try require(try journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil,
-                                      observing: owner.lifetime) == .fenced)
+                                      observing: owner.lifetime) ==
+                .init(phase: .detached, recovery: .receipt(.unknown, .verifiedSame)))
     try require(try Data(contentsOf: journal.path) == original)
     try require(try journal.describe()?["method"] as? String == "old-mutation")
     let replacement = try probe.locate { _ in }!

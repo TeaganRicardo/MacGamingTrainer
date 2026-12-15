@@ -21,7 +21,7 @@ final class RuntimeTargetSession<Settings, Observation> {
     // Admission reads the last verified observation without re-reading the journal.
     var ready: Bool {
         RuntimeLifecycle.project(bound: binding != nil, verifiedReady: verifiedReady,
-                                 busy: inFlight != nil, evidence: nil) == .ready
+                                 busy: inFlight != nil).phase == .ready
     }
 
     init(journal: RuntimeRecoveryJournal, desired: Settings) {
@@ -73,7 +73,7 @@ final class RuntimeTargetSession<Settings, Observation> {
         } else {
             // Do not publish readiness until the journal read has succeeded.
             self.verifiedReady = try journal.lifecycle(bound: owner.lifetime, verifiedReady: true,
-                                                       inFlight: nil) == .ready
+                                                       inFlight: nil).phase == .ready
         }
     }
 
