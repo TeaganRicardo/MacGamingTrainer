@@ -737,9 +737,9 @@ let sceneContext: Object = ["entryId": "investigate:GuestVisit", "language": "en
 let visitor = content.appendingPathComponent("Scripts/NPCData_Visitor.lua")
 let visitorScript = try String(contentsOf: visitor, encoding: .utf8)
 for (i, unsupported) in [
-    visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { Requirements = { { ChanceToPlay = 0.5 } },"),
+    visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { Requirements = { { ChanceToPlay = DynamicChance() } },"),
     visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { ['LineRequirements'] = {},"),
-    "GuestTextLineSets = {\n GuestVisit = { GameStateRequirements = { { ChanceToPlay = 0.5 } } },\n}",
+    "GuestTextLineSets = {\n GuestVisit = { GameStateRequirements = { { ChanceToPlay = DynamicChance() } } },\n}",
 ].enumerated() {
     try unsupported.write(to: visitor, atomically: true, encoding: .utf8)
     let error = request("scene-detail-condition-\(i)", "save_editor_detail", quests, sceneContext, failure: true)
@@ -789,10 +789,13 @@ try original.replacingOccurrences(of: "Amount = 3", with: "Amount = 03").write(t
 request("reward-stale", "save_editor_review", quests, failure: true)
 request("reward-stale-apply", "save_editor_apply", quests, failure: true)
 for (i, condition) in [
-    "UnlockGameStateRequirements = {{ OrRequirements = {} }}",
+    "UnlockGameStateRequirements = {{ OrRequirements = { DynamicCondition() } }}",
     "CompleteGameStateRequirements = {{ PathTrue = { DynamicName } }}",
     #"UnlockGameStateRequirements = {{ PathFalse = { "GameState", "X" }, Comparison = ">" }}"#,
-    "SetupEvents = {}",
+    "SetupEvents = {{ FunctionName = RuntimeOnly() }}",
+    "CompleteGameStateRequirements = {{ Value = 1, Value = 2 }}",
+    "CompleteGameStateRequirements = {{ PathTrue = { true } }}",
+    "UnlockGameStateRequirements = {{ OrRequirements = { Nested = {} } }}",
 ].enumerated() {
     try original.replacingOccurrences(of: "RewardResourceAmount = 3", with: condition)
         .write(to: source, atomically: true, encoding: .utf8)
@@ -1436,6 +1439,25 @@ def investigation_cases(root, quests, history):
     for language in ("en", "zh-CN"):
         check("context-paths-" + language, quest, paths, language=language)
     check("context-paths-history", quest, paths, workspace=history)
+    compound = b"""QuestData = {
+        QuestHelpDora = {
+            InheritFrom = { "BaseGrant" },
+            CompleteGameStateRequirements = { { OrRequirements = {
+                { PathTrue = { "GameState", "TextLinesRecord", "GuestVisit" } },
+                { NamedRequirements = { "AnotherStage" } },
+            } } },
+        },
+        BaseGrant = {
+            SetupEvents = {{ FunctionName = "OverwriteSelf", Args = {
+                CompleteGameStateRequirements = {{ NamedRequirements = { "LaterStage" } }}
+            } }},
+        },
+    }"""
+    for language in ("en", "zh-CN"):
+        check("context-compound-" + language, quest, compound, language=language)
+    check("context-empty-setup", quest, original.replace(b"RewardResourceAmount = 3", b"SetupEvents = {}"))
+    check("context-empty-or", quest, original.replace(b"RewardResourceAmount = 3",
+          b"UnlockGameStateRequirements = {{ OrRequirements = {} }}"))
     check("context-english", quest, original, "QuestUnlockMoros")
     check("context-overwrite", quest, original, "QuestUnlockMoros", "zh-CN")
     assert expected["context-english"]["character"] == "The Herald"
@@ -1477,6 +1499,16 @@ def investigation_cases(root, quests, history):
         GuestVisit = { Partner = "Wanderer" },
     }"""
     check("scene-detail-conditions", script, requirements, scene="GuestVisit")
+    chance = requirements.replace(b'PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" }', b"ChanceToPlay = 0.5")
+    check("scene-detail-chance", script, chance, scene="GuestVisit")
+    predicate = requirements.replace(b'PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" }',
+        b'Path = { "GameState", "Resources", "GiftPoints" }, Comparison = ">=", Value = 3')
+    for language in ("en", "zh-CN"):
+        check("scene-detail-predicate-" + language, script, predicate, scene="GuestVisit", language=language)
+    observed = expected["scene-detail-predicate-en"]["definitions"][0]["requirements"][0]["tree"]
+    leaf = observed["children"][0]["children"][0]
+    assert leaf["evidence"] == "recorded" and leaf["text"].endswith("Comparison: >=, Value: 3")
+    assert leaf["observation"] is not None
     wanderer = scripts / "NPCData_Wanderer.lua"
     check("scene-detail-nested", wanderer, NESTED_SCENES, scene="WandererB")
     nested = expected["scene-detail-nested"]
