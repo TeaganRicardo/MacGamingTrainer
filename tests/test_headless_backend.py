@@ -111,6 +111,14 @@ for line in sys.stdin:
     if request["command"] == "hello":
         receipt["result"] = {"game": {"id": module["id"], "protocolVersion": module["protocolVersion"]},
                              "hostProtocolVersion": version}
+    if request["id"] == "probe":
+        for schema, phase, timing in (
+            (1, "old", {"seconds": 0.005}),
+            (99, "future", {"future_time": 15}),
+            (2, "current", {"elapsed_ms": 0.125}),
+        ):
+            record = dict(schema=schema, component="fixture", request_id="probe", phase=phase, **timing)
+            print("INFO OperationProfile " + json.dumps(record), file=sys.stderr, flush=True)
     print(json.dumps({**identity, "id": request["id"], **receipt}), flush=True)
 """)
 
@@ -129,7 +137,11 @@ for line in sys.stdin:
         assert commands == ["hello", "status", "status", *tail], report
         return report
 
-    check(vectors["success"], 0)
+    success = check(vectors["success"], 0)
+    phases = success["steps"][2]["phases"]
+    assert [(row["schema"], row["phase"], row["elapsed_ms"]) for row in phases] == [
+        (2, "old", 5), (2, "current", 0.125),
+    ]
     check(vectors["refusal"], 1)
     for name, receipt in vectors["invalid"].items():
         report = check(receipt, 2)

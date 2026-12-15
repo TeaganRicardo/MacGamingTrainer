@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.framing import SESSION_ENVIRONMENT, JsonLineFileSession, decode_json  # noqa: E402
-from core.operation_profile import normalize_record  # noqa: E402
+from core.operation_profile import PROFILE_SCHEMA, normalize_record  # noqa: E402
 from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
@@ -163,6 +163,10 @@ class WorkerSession:
                 if marker and (not prefix or prefix.startswith(b"MGT-REQUEST ")):
                     record = decode_json(payload)
                     if record.get("request_id") == request_id:
+                        schema = record["schema"]
+                        # Optional diagnostics from a newer worker must not invalidate a reply.
+                        if type(schema) is int and schema > PROFILE_SCHEMA:
+                            continue
                         phases.append(normalize_record(record))
             if phases:
                 step["phases"] = phases
