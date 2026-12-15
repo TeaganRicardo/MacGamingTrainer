@@ -4,26 +4,32 @@ extension Hades2SaveAdvanced {
     // Match the opaque token against actual source keys, not a lossy decoded
     // JSON string: Lua may contain arbitrary bytes escaped as unpaired surrogates.
     // A parent path from the Host can spell an integral Lua number as 1 or 1.0.
-    private static func consume(_ path: inout Substring, in owner: LuaValue) throws -> Key {
-        for entry in owner.entries {
+    private static func consume(_ path: inout Substring, in owner: LuaValue) throws -> (Key, Int) {
+        for (index, entry) in owner.entries.enumerated() {
             let key = Key(entry.key)
             var spellings = [key]
-            if case .number(let value) = key, let integer = Int64(exactly: value) {
-                spellings.append(.integer(NSNumber(value: integer)))
+            if case .number(let value) = key {
+                // Lua compares both zero signs equal. Query retains the
+                // caller's numeric spelling only for parent components.
+                if value == 0 { spellings.append(.number(-value)) }
+                if let n = Int64(exactly: value) { spellings.append(.integer(NSNumber(value: n))) }
+                else if let n = UInt64(exactly: value) { spellings.append(.integer(NSNumber(value: n))) }
             }
             for spelling in spellings {
                 let token = spelling.identity
                 if path == token || path.hasPrefix(token + ",") {
                     path = path.dropFirst(token.count)
-                    return spelling
+                    return (spelling, index)
                 }
             }
         }
         throw invalid
     }
 
-    func detail(_ id: String, original: Hades2SaveDocument,
-                effective: () throws -> Hades2SaveDocument) throws -> SaveObject {
+    // Stage and Detail must agree on the exact physical owner, including
+    // duplicate ancestors, numeric parent spellings and the original suffix.
+    func resolve(_ id: String, original: Hades2SaveDocument) throws
+            -> (row: SaveObject, path: [Key], indices: [Int], value: LuaValue) {
         let container = id.hasPrefix("save-container:")
         let prefix = container ? "save-container:[" : "advanced:["
         guard id.hasPrefix(prefix), let end = id.lastIndex(of: "]"), end >= id.index(id.startIndex, offsetBy: prefix.count),
@@ -31,7 +37,7 @@ extension Hades2SaveAdvanced {
         let suffix = id[end...].dropFirst(2)
         var remaining = id[..<end].dropFirst(prefix.count)
         var owner = container ? Self.containerView(original) : original.values[0]
-        var path = [Key]()
+        var path = [Key](), indices = [Int]()
         var row: SaveObject
         while true {
             guard path.count < 130, case .table = owner else { throw Self.invalid }
@@ -43,14 +49,15 @@ extension Hades2SaveAdvanced {
                 guard try Self.child(key, of: owner) == nil else { throw Self.invalid }
                 row = physical(path, nil, key, .null, false)
                 path.append(key)
+                owner = .null
                 break
             }
-            let key = try Self.consume(&remaining, in: owner)
+            let (key, position) = try Self.consume(&remaining, in: owner)
+            indices.append(position)
             path.append(key)
             guard let child = try Self.child(key, of: owner) else { throw Self.invalid }
             if remaining.isEmpty {
-                guard let index = Int(suffix), owner.entries.indices.contains(index),
-                      Key(owner.entries[index].key) == key.lookup else { throw Self.invalid }
+                guard let index = Int(suffix), index == position else { throw Self.invalid }
                 // Reuse Query's row, including names, types and read-only
                 // permissions. Container roots follow all physical Lua keys.
                 var parent = path.dropLast().map(Self.wire)
@@ -59,6 +66,7 @@ extension Hades2SaveAdvanced {
                 let page = try browse(original, path: parent, search: "", offset: offset, limit: 1)
                 guard let item = page.items.first else { throw Self.invalid }
                 row = item
+                owner = child
                 break
             }
             guard remaining.first == ",", !container || path != [.text("main")] else { throw Self.invalid }
@@ -68,14 +76,22 @@ extension Hades2SaveAdvanced {
         // Verify the complete source identity before building the candidate.
         // Its physical offsets can change; follow only the original typed keys.
         guard (row["id"] as? String)?.utf8.elementsEqual(id.utf8) == true else { throw Self.invalid }
+        return (row, path, indices, owner)
+    }
+
+    func detail(_ id: String, original: Hades2SaveDocument,
+                effective: () throws -> Hades2SaveDocument) throws -> SaveObject {
+        let source = try resolve(id, original: original)
+        var row = source.row
+        let container = id.hasPrefix("save-container:")
         let candidate = try effective()
         var value: LuaValue? = container ? Self.containerView(candidate) : candidate.values[0]
-        for key in path {
+        for key in source.path {
             guard let current = value else { break }
             value = try Self.child(key, of: current)
         }
         row["entryId"] = id
-        row["sourcePresent"] = suffix != "new"
+        row["sourcePresent"] = !id.hasSuffix(":new")
         row["effectivePresent"] = value != nil
         row["typedValue"] = Self.typed(value ?? .null)
         return row
