@@ -509,7 +509,8 @@ def check_workshop_rules(exchange, home):
     assert [row["castCD"] for row in sheets["item"]] == [6, 12]
     assert sheets["difficulty"][0]["cellDropMultiplier"] == 8 and sheets["difficulty"][0]["fountainLockLevel"] == 0
     assert sheets["blueprintDrop"][0]["chance"] == 1 and [row["tripleUps"] for row in sheets["level"]] == [3, 0]
-    # No effect, an unknown rule and a rule with nothing to change are refused.
+    # No effect and an unknown rule are refused. The last export is refused only because this
+    # source has no gravity value to change, even though its health change is valid.
     for reply in refused:
         refusal(reply, "workshop_export_failed", "deadcells.workshop.exportFailed")
     assert set(destination.iterdir()) == {folder} and source.read_bytes() == raw
