@@ -23,8 +23,10 @@ struct Hades2SaveAdvancedValueView: View {
 
     private enum TypedStage { case idle, pending, finishWhenAccepted }
 
-    private var typedDraft: Binding<String> {
+    private func typedDraft(for presentationID: UUID) -> Binding<String> {
         Binding(get: { valueDraft }, set: { text in
+            // A retired native field may still publish while its sheet closes.
+            guard lifetime.accepts(presentationID) else { return }
             valueDraft = text
             if completingTypedField {
                 // The field publishes its normalized display immediately after
@@ -106,7 +108,7 @@ struct Hades2SaveAdvancedValueView: View {
                 }
                 if loaded {
                     TrainerTextField(
-                        title: text("hades2.saveEditor.advanced.typedValue"), text: typedDraft,
+                        title: text("hades2.saveEditor.advanced.typedValue"), text: typedDraft(for: presentationID),
                         accessibilityLabel: entry.displayName + " · " + text("hades2.saveEditor.advanced.typedValue"),
                         helpText: typedFieldHelp,
                         onCommit: { edit in
