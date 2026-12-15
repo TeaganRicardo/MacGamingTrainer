@@ -157,9 +157,21 @@ this file instead of `test_deadcells_binary_editor`, which imports the backend.
 | `test_deadcells_settings_codec` codec cases | Saved and current assist paths edit separately; unknown values survive. Type, range and unknown-field refusals. Malformed, duplicate, non-finite and unrecognized documents refuse. Each owned field accepts its upper bound. |
 | `test_deadcells_worker_binary` comparison | The same container, HXS and settings inputs, plus nine taken from the two tests above. |
 
-All three tests remain. Not covered here: editor queries (localized names and
-owners) and Core hot Apply. `test_deadcells_worker_save_provider.py` still
-compares those with Python; the offline contract replays only the Apply part.
+All three tests remain. Editor queries and Core hot Apply have a separate
+provider replay below.
+
+### Dead Cells Save provider (#1530)
+
+`test_deadcells_worker_save_provider.py` keeps its Python comparison and also
+runs `deadcells_editor_vectors.py` with `-I -S` against the same Swift probe
+in a fresh home. Only the slot builder, manifest and three JSON resources
+accompany the driver. No expected label or owner comes from those resources.
+
+| Existing assertion | Independent replay |
+| --- | --- |
+| Python provider selection and defaults | Exact 15 local and Steam identities, including leading zeros, and four default-source decisions. |
+| Slot, options and preset queries in English and Simplified Chinese | Six complete pages, 52 rows: names, owners, values, bounds, operations, order and generation. Also test paging within a blueprint owner and searching a translated name or English alias in one domain. |
+| Hot Apply, rollback and draft ownership | Check both checkpoint copies and all other slot bytes after decompression, options and retargeted preset contents. The same probe exercises failed verification recovery, target refusals and mixed-document eviction. |
 
 ### Dead Cells Host ownership (#1518, #1530)
 
