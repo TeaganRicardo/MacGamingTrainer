@@ -302,6 +302,13 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
         if (nresults != 0) push_str_copy(err, strlen(err));
         return 2;
     }
+    if (strcmp(mode, "unknown-once") == 0) {
+        append_event(had_bootstrap, mode, g_revision);
+        write_scene_mode("ready");
+        const char *err = "MGT_OUTCOME_UNKNOWN: simulated ambiguous state";
+        if (nresults != 0) push_str_copy(err, strlen(err));
+        return 2;
+    }
     if (strcmp(mode, "reset-gen-once") == 0) {
         append_event(had_bootstrap, mode, g_revision);
         write_scene_mode("ready");
@@ -340,10 +347,20 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
     return 0;
 }
 
+static int g_fake_lua_state_2 = 0x5678;
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     puts("started");
     while (access("stop", F_OK) != 0) {
+        if (access("reload_lua", F_OK) == 0) {
+            unlink("reload_lua");
+            g_lua_interface = &g_fake_lua_state_2;
+            g_reg_has = 0;
+            snprintf(g_generation, sizeof(g_generation), "gen-3");
+            g_revision = 0;
+            puts("reloaded");
+        }
         app_update(0.016f);
         usleep(500);
     }

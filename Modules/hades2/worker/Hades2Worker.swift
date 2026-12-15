@@ -88,6 +88,7 @@ final class Hades2Worker: WorkerAdapter {
         do {
             if deferred {
                 try candidate.requireLease()
+                if provider != nil { candidate.clearConnectDeadline() }
                 let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
                                           target: ["kind": "process", "pid": candidate.owner.pid])
                 return publish(waiting, full: true)
@@ -95,6 +96,20 @@ final class Hades2Worker: WorkerAdapter {
             let accepted = try candidate.firstStatus()
             session = .observed(accepted.reader)
             return publish(accepted.reply, full: true)
+        } catch let failure as WorkerFailure where provider != nil && failure.code == "waiting" {
+            // A live game still loading its Lua tables keeps its verified lease
+            // in waiting/loading state instead of dropping the connection.
+            do {
+                try candidate.requireLease()
+                candidate.clearConnectDeadline()
+                let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
+                                          target: ["kind": "process", "pid": candidate.owner.pid])
+                return publish(waiting, full: true)
+            } catch {
+                try retire()
+                if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired(candidate.owner) }
+                throw error
+            }
         } catch {
             try retire()
             if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired(candidate.owner) }
@@ -192,12 +207,15 @@ final class Hades2Worker: WorkerAdapter {
                 // The peer can require restart before a lease exists. Keep the
                 // same owner fence as a lost acknowledgement or failed release.
                 session = .restartRequired(target.lifetime)
+                profiles?.refreshRecovery(from: presence)
                 errorState = profiles?.observation()
                 throw failure
             } catch {
+                profiles?.refreshRecovery(from: presence)
                 errorState = profiles?.observation()
                 throw error
             }
+            profiles?.refreshRecovery(from: presence)
             session = .waiting(candidate)
             return try admit(candidate, deferred: params["probeRuntime"] as? Bool == false)
         }
@@ -262,25 +280,54 @@ final class Hades2Worker: WorkerAdapter {
                     try retire()
                     return publish(refreshed, full: true)
                 }
-                if var live = latest?.projected() {
-                    for key in ["version", "warnings", "warningArguments", "steamBuild", "runtimeImageRequired"] {
+                if let snapshot = latest, var live = snapshot.projected() {
+                    for key in ["version", "warnings", "warningArguments", "steamBuild", "runtimeImageRequired", "recovery"] {
                         if let value = refreshed.payload[key] { live[key] = value }
+                    }
+                    if snapshot.connectionLost || snapshot.tainted || presence.recovery(observing: boundOwner) != nil {
+                        live["status"] = "restart_required"
                     }
                     return publish(WorkerReply(live, target: ["kind": "process", "pid": boundOwner.pid]), full: true)
                 }
             }
+            if case .restartRequired(let owner) = session,
+               try presence.observedApplication()?.lifetime.same(owner) == true {
+                var payload = refreshed.payload
+                payload["status"] = "restart_required"
+                return publish(WorkerReply(payload, target: ["kind": "process", "pid": owner.pid]), full: true)
+            }
             return publish(refreshed, full: true)
         case .reloadPreferences, .resetDesired:
-            return try publish(configuration(action, params), full: true)
+            let updated = try configuration(action, params)
+            if let snapshot = latest, var live = snapshot.projected(), session != nil {
+                for key in ["desiredFeatures", "desiredLocks", "boonRarity", "gatheringProbabilities", "chaosGateProbability"]
+                    + Hades2Preferences.toggles + Array(Hades2Preferences.multipliers.keys) {
+                    if let value = updated.payload[key] { live[key] = value }
+                }
+                return publish(WorkerReply(live, target: ["kind": "process", "pid": snapshot.owner.pid]), full: true)
+            }
+            return publish(updated, full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
-            return try publish(configuration(action, params), full: false)
+            let updated = try configuration(action, params)
+            if let snapshot = latest, var live = snapshot.projected(), session != nil {
+                for key in ["desiredFeatures", "desiredLocks", "boonRarity", "gatheringProbabilities", "chaosGateProbability"]
+                    + Hades2Preferences.toggles + Array(Hades2Preferences.multipliers.keys) {
+                    if let value = updated.payload[key] { live[key] = value }
+                }
+                return publish(WorkerReply(live, target: ["kind": "process", "pid": snapshot.owner.pid]), full: false)
+            }
+            return publish(updated, full: false)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             previous = nil
             return try configuration(action, params)
-        case .diagnostics where reader == nil:
+        case .diagnostics:
             previous = nil
             guard let profiles, let saves else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
-            return profiles.scan.diagnostics(installation: saves.codec.installation, service: saves.worker.service)
+            return profiles.scan.diagnostics(
+                installation: saves.codec.installation,
+                service: saves.worker.service,
+                liveRefresh: reader.map { activeReader in { try activeReader.status().payload } }
+            )
         case .observeStatus, .runtimeReset:
             previous = nil
             if action == .runtimeReset { reader?.invalidateGeneration() }
@@ -473,7 +520,16 @@ final class Hades2SnapshotReader {
         try source.requireUsable()
         // Every explicit status can synchronize resident state, not just the
         // first one. Passive observation and catalogs never enter this path.
-        let pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
+        let pending: RecoveryRequest?
+        do {
+            pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
+        } catch RecoveryFailure.unknown {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        } catch RecoveryFailure.confirmed {
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        } catch RecoveryFailure.lifetime {
+            throw WorkerFailure("disconnected", "hades2.error.notAttached")
+        }
         var crossed = false
         do {
             try initial?.requireLease()
@@ -484,8 +540,8 @@ final class Hades2SnapshotReader {
             try finishStatus(pending)
             return reply
         } catch let failure as WorkerFailure where !crossed && !source.tainted &&
-            ["waiting", "disconnected", "resident_generation_missing"].contains(failure.code) {
-            // Only a proved refusal before a reply can withdraw the reservation.
+            !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code) {
+            // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
             throw failure
         }

@@ -99,6 +99,7 @@ def check_connect(root, run, directory):
     assert not check("rejectedPing", ping, "disconnected")
     assert not check("latePing", ping, "disconnected")
     assert not check("replacedLease", [*ping, "lease", "close"], "disconnected")
+    assert not check("stalledLease", ping, "waiting")
     assert not check("taintedLease", [*ping, "lease", "close"], "restart_required")
     assert not check("tainted", ping, "restart_required")
     # Warm Connect reuses a healthy resident without re-running bootstrap,
@@ -107,7 +108,7 @@ def check_connect(root, run, directory):
     assert not check("warm:ready", ["warmPing", "lease", "status:0", "ack", "status:1", "ack", "close"], prior="confirmed")
     assert not check("warm:absent", ["warmPing", *success])
     assert not check("warm:tainted", ["warmPing"], "restart_required")
-    assert not check("warm:notReady", ["warmPing"], "disconnected")
+    assert not check("warm:notReady", ["warmPing"], "waiting")
     assert not check("warm:wrongPeer", ["warmPing"], "disconnected")
     check("warm:ready", [], "restart_required", prior="unknown", method="transport.bootstrap_mailbox")
     check("ready", [], "restart_required", prior="unknown", method="transport.bootstrap_mailbox")

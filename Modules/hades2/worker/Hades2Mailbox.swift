@@ -112,7 +112,8 @@ final class Hades2Mailbox: Hades2ConnectingSource {
     private let endpoint: MailboxEndpoint
     let lifetime: ProcessLifetime
     private let journal: RuntimeRecoveryJournal
-    private let mailbox: CommandMailbox
+    private var mailbox: CommandMailbox?
+    private var stickyTainted = false
     private let timeout: TimeInterval
     private let speedHelper: UUID?
     private let resident: Hades2ResidentProgram?
@@ -122,8 +123,13 @@ final class Hades2Mailbox: Hades2ConnectingSource {
     private var ticket: MailboxTicket?
     private let resourceRecovery: Hades2ResourceRecovery
     var tainted: Bool {
-        get { mailbox.tainted }
-        set { if newValue { mailbox.poison() } }
+        get { stickyTainted || mailbox?.tainted == true }
+        set {
+            if newValue {
+                stickyTainted = true
+                mailbox?.poison()
+            }
+        }
     }
     let resultLimit = Int(MGTClientResultCapacity)
     var pageTimeout: Duration { .seconds(timeout) }
@@ -141,6 +147,29 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         self.resident = resident
         self.connectDeadline = connectDeadline
         mailbox = try CommandMailbox(endpoint)
+    }
+
+    private func ensureMailbox() throws -> CommandMailbox {
+        if let mailbox { return mailbox }
+        guard !stickyTainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        do {
+            let fresh = try CommandMailbox(endpoint)
+            mailbox = fresh
+            return fresh
+        } catch MailboxFailure.rejected(let status, let detail) where status == MGT_RDV_WAITING {
+            throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: detail)
+        } catch MailboxFailure.rejected(_, let detail) {
+            throw WorkerFailure("mailbox_unavailable", "hades2.error.commandConnectionUnavailable", diagnostic: detail)
+        } catch MailboxFailure.restartRequired {
+            stickyTainted = true
+            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        } catch MailboxFailure.unknown(let detail) {
+            stickyTainted = true
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+        } catch MailboxFailure.notSent, MailboxFailure.wrongPeer, MailboxFailure.incompatible {
+            throw WorkerFailure("disconnected", "hades2.error.notAttached")
+        }
     }
 
     func didConnect() {
@@ -175,9 +204,11 @@ final class Hades2Mailbox: Hades2ConnectingSource {
 
     private func execute(_ source: String) throws -> Data {
         let budget = try effectiveTimeout()
+        let activeMailbox = try ensureMailbox()
+        var slotClosed = false
         let reply: MailboxCommandReply
         do {
-            reply = try mailbox.execute(source, timeout: budget) { status, detail in
+            reply = try activeMailbox.execute(source, timeout: budget) { status, detail in
                 if detail.contains("MGT_OUTCOME_UNKNOWN:") { return .unknown(detail) }
                 if detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
                     return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))
@@ -185,6 +216,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
                 if status == -1000 || detail == "Hades II generation changed"
                     || (detail.contains("__MacGamingTrainerV1") && detail.contains("nil value"))
                 {
+                    if status == -1000 { slotClosed = true }
                     return .refusal(WorkerFailure("resident_generation_missing",
                                                   "Lua runtime generation changed before command execution",
                                                   diagnostic: detail))
@@ -192,6 +224,15 @@ final class Hades2Mailbox: Hades2ConnectingSource {
                 return .refusal(WorkerFailure("lua_error", detail.isEmpty ? "hades2.error.luaFailed" : detail,
                                               diagnostic: detail.isEmpty ? nil : detail))
             }
+        } catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
+            if slotClosed {
+                // CommandMailbox.c closed this slot when lua_State changed.
+                // Retire the dead lease so the next status can open a fresh slot.
+                try? activeMailbox.close()
+                mailbox = nil
+                generationBootstrapped = false
+            }
+            throw failure
         } catch MailboxFailure.notStarted(let lost) {
             throw WorkerFailure(lost ? "disconnected" : "waiting", "hades2.error.commandNotExecuted")
         } catch MailboxFailure.invalidRequest {
@@ -203,13 +244,16 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         } catch MailboxFailure.notSent {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         } catch MailboxFailure.unknown(let detail) {
+            stickyTainted = true
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
         } catch MailboxFailure.restartRequired {
+            stickyTainted = true
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         }
         ticket = reply.ticket
         guard endpoint.isCurrent() else {
-            mailbox.poison()
+            stickyTainted = true
+            activeMailbox.poison()
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         }
         return Data(reply.text.utf8)
@@ -239,7 +283,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         let includeBootstrap = resident != nil && !generationBootstrapped
         do {
             return try runStatus(revision: revision, includeBootstrap: includeBootstrap)
-        } catch let failure as WorkerFailure where failure.code == "resident_generation_missing" && resident != nil && !includeBootstrap {
+        } catch let failure as WorkerFailure where failure.code == "resident_generation_missing" && resident != nil {
             generationBootstrapped = false
             return try runStatus(revision: nil, includeBootstrap: true)
         }
@@ -272,14 +316,14 @@ final class Hades2Mailbox: Hades2ConnectingSource {
           {resource=\(literal(change.resource)),amount=\(change.amount),requestId=\(literal(change.requestID)),includeCatalogs=false},
           \(literal(change.generation)),\(acknowledgedRevision)))
         """
-        return try resourceRecovery.send(change, tainted: { mailbox.tainted }) { try execute(command) }
+        return try resourceRecovery.send(change, tainted: { self.tainted }) { try self.execute(command) }
     }
 
     func acknowledge(_ receipt: [String: Any]?) throws {
-        guard let ticket else { throw MailboxFailure.unacknowledged }
+        guard let ticket, let activeMailbox = mailbox else { throw MailboxFailure.unacknowledged }
         self.ticket = nil
         guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
-        try resourceRecovery.acknowledge(receipt) { try mailbox.acknowledge(ticket) }
+        try resourceRecovery.acknowledge(receipt) { try activeMailbox.acknowledge(ticket) }
     }
 }
 
@@ -299,6 +343,7 @@ extension Hades2Mailbox {
         guard let speedHelper else { throw WorkerFailure("incompatible", "hades2.error.commandConnectionUnavailable") }
         guard !tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        let activeMailbox = try ensureMailbox()
         let pending: RecoveryRequest?
         do {
             pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
@@ -309,15 +354,17 @@ extension Hades2Mailbox {
 
         let reply: MailboxReply
         do {
-            (reply, _) = try mailbox.control(operation.request(speed, helper: speedHelper), mutating: pending != nil) {
+            (reply, _) = try activeMailbox.control(operation.request(speed, helper: speedHelper), mutating: pending != nil) {
                 operation.classify($0, expected: speed)
             }
         } catch {
             if let pending, !tainted, try !journal.finish(pending) { throw RecoveryFailure.lifetime }
             switch error {
             case MailboxFailure.unknown(let detail):
+                stickyTainted = true
                 throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
             case MailboxFailure.restartRequired:
+                stickyTainted = true
                 throw WorkerFailure("restart_required", "hades2.error.restartRequired")
             case MailboxFailure.notSent, MailboxFailure.wrongPeer:
                 throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
@@ -326,7 +373,8 @@ extension Hades2Mailbox {
         }
         guard endpoint.isCurrent() else {
             if pending == nil { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
-            mailbox.poison()
+            stickyTainted = true
+            activeMailbox.poison()
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         }
         if let pending {
@@ -339,13 +387,14 @@ extension Hades2Mailbox {
     }
 
     func close(allowSpeedReset: Bool = true) throws {
+        defer { mailbox = nil }
         if allowSpeedReset && needsSpeedReset && !tainted && endpoint.isCurrent() {
             do { _ = try setSpeed(1) }
             catch {
-                try mailbox.close()
+                try mailbox?.close()
                 throw error
             }
         }
-        try mailbox.close()
+        try mailbox?.close()
     }
 }

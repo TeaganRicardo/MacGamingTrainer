@@ -10,7 +10,7 @@ import Glibc
 final class MailboxBootstrapPipes {
     struct NotSent: Error {
         let id: String
-        fileprivate init(_ request: MailboxBootstrapRequest) { id = request.id }
+        init(_ request: MailboxBootstrapRequest) { id = request.id }
     }
 
     private static let sidecarLimit = 8 * 1024 * 1024 // v1 framing, including newline
