@@ -74,9 +74,10 @@ def measure(project, samples, clean_samples):
         assert result["cleanShutdown"] and result["steps"][-1]["reply"]["result"]["gold"] == 42
         groups.setdefault("offline", []).append(
             {
-                "startup_through_hello": result["startupThroughHelloSeconds"],
-                "hello_exchange": result["steps"][0]["seconds"],
-                "warm_case": result["warmSeconds"],
+                # Preserve the benchmark's existing report schema.
+                "startup_through_hello": result["startupThroughHelloMs"] / 1000,
+                "hello_exchange": result["steps"][0]["elapsedMs"] / 1000,
+                "warm_case": result["warmMs"] / 1000,
             }
         )
     for _ in range(clean_samples):

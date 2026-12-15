@@ -36,6 +36,9 @@ HARNESS = r'''
 import Foundation
 
 func fail(_ message: String) -> Never { fputs(message + "\n", stderr); exit(1) }
+for seconds in [0, 0.000125, 1.25] {
+    BackendOperationProfile.emit("host.units", id: "units", seconds: seconds, log: { print($0) })
+}
 let process = BackendProcess(executableURL: URL(fileURLWithPath: CommandLine.arguments[1]))
 for mode in ["valid-invalid", "invalid-valid", "valid-valid", "file-invalid"] {
     var events: [String] = []
@@ -81,6 +84,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-stdout-ordering-') as directory:
         if enabled == '0':
             assert not rows
             continue
+        assert [r.get('elapsed_ms') for r in rows if r['phase'] == 'host.units'] == [0, 0.125, 1250]
+        assert all(r['schema'] == 2 and 'seconds' not in r for r in rows)
         expected = [tuple(map(int, line.split())) for line in counts.read_text().splitlines()]
         assert len(expected) == 5 and expected[-1][0] > 16_000_000 > expected[-1][1]
         decoded = [row for row in rows if row['phase'] == 'host.payload_decode']

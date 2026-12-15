@@ -327,11 +327,11 @@ class CommandMailbox:
         record("mailbox.queue", queue)
         record("mailbox.execution", execution)
         logging.info(
-            "MailboxBoundary request=%d duration=%.6fs queue=%.6fs execution=%.6fs outcome=%d status=%d",
+            "MailboxBoundary request=%d duration=%.3fms queue=%.3fms execution=%.3fms outcome=%d status=%d",
             sequence,
-            duration,
-            queue,
-            execution,
+            duration * 1000,
+            queue * 1000,
+            execution * 1000,
             receipt.outcome,
             receipt.status,
         )

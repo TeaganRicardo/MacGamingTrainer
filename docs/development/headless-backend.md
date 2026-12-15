@@ -77,12 +77,16 @@ offline. The CLI never starts a product Python backend.
   command's partial or historical result. An omitted side means absent, distinct
   from null, false or zero. The worker's own error and target scope remain on the
   original receipt; the tool does not invent scope for a failure.
-- `startupThroughHelloSeconds` measures session creation through hello;
-  `warmSeconds` measures both status observations and intervening commands,
-  excluding build, fixture creation, startup and teardown. Per-step `seconds`
-  measures the exchange through the control frame. Python also reports available
-  correlated `phases`; nested intervals are not additive. Timings are diagnostic,
-  not machine-specific test gates.
+- All report timings are in milliseconds. `startupThroughHelloMs` measures
+  session creation through hello; `warmMs` measures both status observations and
+  intervening commands, excluding build, fixture creation, startup and teardown.
+  Per-step `elapsedMs` measures the exchange through the control frame. These
+  replace `startupThroughHelloSeconds`, `warmSeconds` and per-step `seconds`.
+- Python also reports available correlated `phases`. Host and worker
+  `OperationProfile` records use schema 2 with `elapsed_ms`; archived schema 1
+  records used `seconds`. The CLI normalizes old phases on read. Nested intervals
+  are not additive. Timings are diagnostic, not machine-specific test gates.
+  Plain-text duration logs use an `ms` suffix. Historical log files are not rewritten.
 
 ## Synthetic transition replay
 
@@ -96,7 +100,7 @@ python3 Tools/run_backend.py --scenario hades2-journey
 
 Each case owns its disposable home, target generations and logical clock.
 The report contains `initial`, ordered `steps` with the request ID, tick and
-checked observations, and `warmSeconds`: elapsed time inside the steps, excluding
+checked observations, and `warmMs`: elapsed milliseconds inside the steps, excluding
 compilation, process creation and Reference handshakes. Compare the steps, not
 the duration. A divergence stops the case at the first request and reports the
 expected and observed values. Expected refusals count as a match, not a CLI error.

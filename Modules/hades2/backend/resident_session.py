@@ -432,9 +432,9 @@ class Hades2ResidentSession:
 
         if trait_tray_started is not None:
             logging.info(
-                "TraitTrayHandoff command=%s duration=%.3fs boundaries=%d",
+                "TraitTrayHandoff command=%s duration=%.0fms boundaries=%d",
                 command,
-                time.monotonic() - trait_tray_started,
+                (time.monotonic() - trait_tray_started) * 1000,
                 trait_tray_boundaries + 1,
             )
 
@@ -742,15 +742,15 @@ class Hades2ResidentSession:
             if crossed:
                 self._transport.tainted = True
             logging.info(
-                "LuaBoundary command=%s duration=%.3fs outcome=%s crossed_transport=%s replay=%s readOnly=%s decodeError=%s expression=%.3fs",
+                "LuaBoundary command=%s duration=%.0fms outcome=%s crossed_transport=%s replay=%s readOnly=%s decodeError=%s expression=%.0fms",
                 command,
-                boundary_duration,
+                boundary_duration * 1000,
                 "outcome_unknown" if crossed else getattr(error, "code", type(error).__name__),
                 "yes" if crossed else "no",
                 bool(replay),
                 bool(read_only),
                 type(error).__name__ if crossed else "none",
-                metrics.expression_duration,
+                metrics.expression_duration * 1000,
             )
             if crossed:
                 raise ResidentSessionError(
@@ -770,12 +770,12 @@ class Hades2ResidentSession:
             expression_duration=(getattr(self._transport, "last_expression_duration", 0.0) or 0.0),
         )
         logging.info(
-            "LuaBoundary command=%s duration=%.3fs outcome=ok crossed_transport=yes replay=%s readOnly=%s expression=%.3fs",
+            "LuaBoundary command=%s duration=%.0fms outcome=ok crossed_transport=yes replay=%s readOnly=%s expression=%.0fms",
             command,
-            metrics.boundary_duration,
+            metrics.boundary_duration * 1000,
             bool(replay),
             bool(read_only),
-            metrics.expression_duration,
+            metrics.expression_duration * 1000,
         )
         return ResidentReply(
             payload=payload,
