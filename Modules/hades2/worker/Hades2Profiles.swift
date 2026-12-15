@@ -132,6 +132,7 @@ final class Hades2Profiles {
         catch { throw desiredFailure(error, reading: false) }
         values = next
         initialized = true
+        runtimeDirty = true
         persistenceDirty = false
     }
 
