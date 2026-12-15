@@ -67,6 +67,29 @@ and an unresolved synthetic receipt.
 The original preset, unresolved receipt, second slot and companion files stayed byte-identical. This checks
 offline worker compatibility, not a full UI session, live recovery, release performance or clean-Mac installation.
 
+## Unified App offline co-load (#1499, #1509)
+
+A single Host harness kept two `TrainerBackendSession` instances active in the same process.
+It picked both helpers from the [signed unified CI archive at `bb2fbf5a`](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/49590551012/artifacts/16908807934)
+using the generated game descriptors. The archive hash matched GitHub and its app passed strict deep
+signature verification. The harness used the Host session code from `993fa2a3` on Apple Silicon macOS
+27.0.1. Only the helpers ran; neither game nor a connection was started.
+
+The 24 accepted receipts covered both concurrent handshakes, saving a preset with the same name in
+each module, applying edits to separate files both named `Profile1.sav`, and opening the Hades I session again
+while Hades II remained active. Hades I kept its 2.5× preset and committed Darkness 43→53. Hades II
+kept its own desired preference and committed gameplay time 100→123. Each write left the other
+module’s save byte-identical; both companion files and active-profile selectors also stayed unchanged.
+Hades II kept the same session lifecycle ID and still listed its preset and opened its save while Hades I was stopped.
+
+The existing reusable Host seam is [`test_packaged_swift_workers.py`](../../../tests/test_packaged_swift_workers.py),
+which checks concurrently selected mock helpers and rejects a mismatched sibling. The run above
+used the actual packaged workers and the existing Hades I and Hades II synthetic save fixtures.
+It is not a rendered unified UI or live mixed-game acceptance run; it does not qualify diagnostic
+builds, live recovery, or release performance. The [Hades II version rollback](../../hades2/evidence/offline-release-rollback.md)
+is separate from this co-load check.
+
+
 ## Native Save inventory and #584
 
 Read-only source inspection used the supported native image declared in `module.json.supportedBuild`. The local scripts under `Game.macOS.app/Contents/Resources/Content/Scripts` establish these owners:
