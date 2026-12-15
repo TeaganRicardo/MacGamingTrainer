@@ -833,6 +833,59 @@ struct Main {
             check(model.acquisitionLevel == "1", "returning to exact reused the Chaos level draft")
         }
 
+        func roomReport(_ pid: Int, scope: String? = nil) -> [String: Any] {
+            var report: [String: Any] = ["pid": pid, "connected": true, "status": "ready", "scene": "run",
+                "capabilities": ["matureGarden": true, "worldActions": true]]
+            if let scope {
+                report["gardenScopeToken"] = scope + "-garden"
+                report["gatheringTargets"] = ["flora": ["available": true, "scopeToken": scope + "-gather"]]
+                report["chaosGateTarget"] = ["available": true, "scopeToken": scope + "-chaos"]
+                report["facilityOptions"] = [["id": "well", "labelKey": "hades2.facility.title",
+                                               "scopeToken": scope + "-facility"]]
+                report["worldActions"] = ["exits": [["doorToken": scope + "-exit", "objectId": 17, "ordinal": 1,
+                                                   "targets": [["kind": "roomCategory", "id": "story"]]]],
+                                          "occurrence": ["target": "story", "leaseToken": scope + "-occurrence"]]
+                report["occurrenceTargets"] = [["id": "story", "kind": "story", "sourceId": "fixture"]]
+                report["gatheringProbabilities"] = ["flora": 45]
+            }
+            return report
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            check(model.canMatureGarden, "old room report did not arm the control")
+            model.applyBackendPayload(roomReport(5151))
+            _ = model.matureGarden()
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            model.applyBackendPayload(roomReport(4141))
+            check(model.canMatureGarden && model.canGenerateGathering(.flora) && model.canGenerateChaosGate
+                  && model.canGenerateFacility && model.canApplyWorldExit && model.occurrenceActionAvailable,
+                  "same-owner sparse report dropped current room targets")
+            model.applyBackendPayload(roomReport(5151))
+            check(!model.canMatureGarden && !model.canGenerateGathering(.flora) && !model.canGenerateChaosGate
+                  && !model.canGenerateFacility && !model.canApplyWorldExit && !model.occurrenceActionAvailable,
+                  "replacement report inherited old room targets or leases")
+            check(model.selectedWorldExitToken.isEmpty && model.selectedWorldExitTarget.isEmpty
+                  && model.selectedNextOccurrenceTarget.isEmpty && model.selectedFacilityID.isEmpty,
+                  "replacement report kept an old room selection")
+            check(model.gatheringProbabilities[.flora] == 45, "replacement report discarded durable gathering intent")
+            model.applyBackendPayload(roomReport(5151, scope: "fresh"))
+            check(model.canMatureGarden && model.gardenScopeToken == "fresh-garden"
+                  && model.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable,
+                  "replacement owner's own room observation did not re-enable actions")
+        }
+
+        try withModel(expectedNewCommands: 1) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            model.applyBackendPayload(roomReport(5151, scope: "fresh"))
+            check(model.matureGarden(), "fresh room scope in the replacement report was discarded")
+        }
+        let garden = commands(at: commandLog).last
+        check(garden?["command"] as? String == "mature_garden"
+              && (garden?["params"] as? [String: Any])?["scopeToken"] as? String == "fresh-garden",
+              "room action carried the wrong owner's scope")
+
         // The shipped model owns decoding and completion on this path. No
         // native view, field editor, window or foreground activation is used.
         let observation = worker.deletingPathExtension().appendingPathExtension("observation.json")
