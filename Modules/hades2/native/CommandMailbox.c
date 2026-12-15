@@ -6,13 +6,20 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "MailboxExports.h"
+#if defined(MGT_HADES2_DIRECT_FIXTURE) && defined(MGT_SUPPORTED_GAME_UUID_BYTES)
+#ifndef MGT_SUPPORTED_GAME_DESCRIPTION
+#define MGT_SUPPORTED_GAME_DESCRIPTION "OwnedHades2"
+#endif
+#else
 #include "SupportedBuildIdentity.h"
+#endif
 
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST))
 #if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <dlfcn.h>
 #include <mach-o/loader.h>
 #include <libkern/OSCacheControl.h>
+#include <time.h>
 #include "ProcessTimeWarpIdentity.h"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
@@ -51,8 +58,17 @@ enum {
     LUA_REGISTRY = -1001000,
     LUA_STRING = 4
 };
+#ifdef MGT_HADES2_DIRECT_FIXTURE
+#ifndef APP_UPDATE_RVA
+#define APP_UPDATE_RVA ((uintptr_t)UINT64_C(0x320428))
+#endif
+#ifndef LUA_INTERFACE_RVA
+#define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x602b648))
+#endif
+#else
 #define APP_UPDATE_RVA ((uintptr_t)UINT64_C(0x320428))
 #define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x602b648))
+#endif
 
 typedef struct {
     MGTMailboxSlot *slot;
@@ -137,12 +153,16 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
                                          "Mailbox requires " MGT_SUPPORTED_GAME_DESCRIPTION, output, capacity);
     if (verified != 0) return verified;
     LuaAPI candidate;
+#ifndef MGT_HADES2_DIRECT_FIXTURE
 #define RESOLVE_API(result, name, arguments, rva, prefix) \
     if (!prefixMatches(base + rva, prefix)) \
         return failure(output, capacity, INSTALL_FAILURE, "Hades Lua binding mismatch: " #name); \
     candidate.name = (result (*) arguments)(base + rva);
     LUA_APIS(RESOLVE_API)
 #undef RESOLVE_API
+#else
+    memset(&candidate, 0, sizeof(candidate));
+#endif
     if (atomic_load_explicit(&hook_installed, memory_order_acquire)) {
         uint8_t expected[16], observed[16];
         entryPatch(expected);
@@ -396,6 +416,281 @@ EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, uintptr_t query_installer,
     if (result != 0) return result;
     // The listener reports a distinct status when only socket setup failed.
     return mgtRdvStart(socket_path, output, capacity);
+}
+
+enum { INSTALL_SAFE_POINT_TIMEOUT = -4 };
+
+typedef struct {
+    uint32_t version;
+    _Atomic uint32_t done;
+    int32_t status;
+    uint32_t reserved;
+    uint64_t image_base;
+    uint64_t safe_point_timeout_ns;
+    uint8_t expected_query_uuid[16];
+    char query_library_path[1024];
+    char socket_path[256];
+    char output[4096];
+} MGTDirectBootstrapArgs;
+
+_Static_assert(sizeof(MGTDirectBootstrapArgs) == 5424, "MGTDirectBootstrapArgs size mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, done) == 4, "done offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, status) == 8, "status offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, image_base) == 16, "image_base offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, safe_point_timeout_ns) == 24, "timeout offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_query_uuid) == 32, "uuid offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, query_library_path) == 48, "query path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 1072, "socket path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 1328, "output offset mismatch");
+
+static int verifyDylibUuid(const void *image, const uint8_t expected_uuid[16], char *output, size_t capacity) {
+    uint32_t header[8];
+    uintptr_t base = (uintptr_t)image;
+    if (base == 0 || !readSelf(base, header, sizeof(header)) || header[0] != UINT32_C(0xfeedfacf)
+        || header[1] != CPU_TYPE_ARM64 || header[3] != MH_DYLIB) {
+        return failure(output, capacity, INSTALL_FAILURE, "Native query library image header mismatch");
+    }
+    uint8_t actual_uuid[16];
+    if (!mgtRdvReadImageUuid(base, actual_uuid) || memcmp(actual_uuid, expected_uuid, sizeof(actual_uuid)) != 0) {
+        return failure(output, capacity, INSTALL_FAILURE, "Native query library UUID mismatch");
+    }
+    return 0;
+}
+
+/* Suspend peer threads briefly and patch App::Update only when every thread's
+ * PC sits outside its code page; zero allocator/dyld/stdio calls while paused. */
+static int installHookAtSafePoint(uintptr_t base, uint64_t timeout_ns, char *output, size_t capacity) {
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire)) return 0;
+    uintptr_t entry = base + APP_UPDATE_RVA;
+    mach_vm_address_t region = entry;
+    mach_vm_size_t region_size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    kern_return_t result = mach_vm_region(mach_task_self(), &region, &region_size,
+        VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object);
+    if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+    if (result != KERN_SUCCESS || region > entry || region_size < 16
+        || entry - region > region_size - 16 || !(info.protection & VM_PROT_EXECUTE))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot identify executable App::Update memory");
+    mach_vm_address_t page = entry & ~((mach_vm_address_t)vm_page_size - 1);
+    if (entry + 16 > page + vm_page_size)
+        return failure(output, capacity, INSTALL_FAILURE, "Unsupported App::Update page boundary");
+
+    uint8_t patch[16];
+    entryPatch(patch);
+    mgt_app_update_resume = entry + sizeof(patch);
+
+    uint64_t start = mgt_mailbox_monotonic_ns();
+    uint64_t deadline = timeout_ns > UINT64_MAX - start ? UINT64_MAX : start + timeout_ns;
+
+    for (;;) {
+        thread_act_t self = mach_thread_self();
+        thread_act_t suspended[512];
+        mach_msg_type_number_t suspended_count = 0;
+        int suspend_ok = 1;
+        int converged = 0;
+
+        for (int pass = 0; pass < 8; ++pass) {
+            thread_act_array_t list = NULL;
+            mach_msg_type_number_t thread_count = 0;
+            if (task_threads(mach_task_self(), &list, &thread_count) != KERN_SUCCESS) {
+                suspend_ok = 0;
+                break;
+            }
+            int added = 0;
+            for (mach_msg_type_number_t i = 0; i < thread_count; ++i) {
+                thread_act_t th = list[i];
+                if (th == self) {
+                    mach_port_deallocate(mach_task_self(), th);
+                    continue;
+                }
+                int already = 0;
+                for (mach_msg_type_number_t j = 0; j < suspended_count; ++j) {
+                    if (suspended[j] == th) {
+                        already = 1;
+                        break;
+                    }
+                }
+                if (already) {
+                    mach_port_deallocate(mach_task_self(), th);
+                    continue;
+                }
+                if (suspended_count >= (mach_msg_type_number_t)(sizeof(suspended) / sizeof(suspended[0]))) {
+                    mach_port_deallocate(mach_task_self(), th);
+                    suspend_ok = 0;
+                    continue;
+                }
+                kern_return_t sr = thread_suspend(th);
+                if (sr == KERN_SUCCESS) {
+                    suspended[suspended_count++] = th;
+                    added = 1;
+                } else {
+                    mach_port_deallocate(mach_task_self(), th);
+                    if (sr != KERN_TERMINATED && sr != MACH_SEND_INVALID_DEST && sr != KERN_INVALID_ARGUMENT) {
+                        suspend_ok = 0;
+                    }
+                }
+            }
+            vm_deallocate(mach_task_self(), (vm_address_t)list, (vm_size_t)thread_count * sizeof(thread_act_t));
+            if (!suspend_ok || !added) {
+                if (suspend_ok) converged = 1;
+                break;
+            }
+        }
+
+        int safe = suspend_ok && converged;
+        if (safe) {
+            for (mach_msg_type_number_t i = 0; i < suspended_count; ++i) {
+                arm_thread_state64_t state;
+                mach_msg_type_number_t state_count = ARM_THREAD_STATE64_COUNT;
+                kern_return_t gr = thread_get_state(suspended[i], ARM_THREAD_STATE64,
+                                                    (thread_state_t)&state, &state_count);
+                if (gr == KERN_TERMINATED || gr == MACH_SEND_INVALID_DEST || gr == KERN_INVALID_ARGUMENT) continue;
+                if (gr != KERN_SUCCESS) {
+                    safe = 0;
+                    break;
+                }
+                uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(state);
+                if (pc >= (uintptr_t)page && pc < (uintptr_t)(page + vm_page_size)) {
+                    safe = 0;
+                    break;
+                }
+            }
+        }
+
+        int attempted_patch = 0;
+        int patch_result = 0;
+        const char *patch_error = NULL;
+        if (safe) {
+            attempted_patch = 1;
+            kern_return_t prot = mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE,
+                                                 VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+            if (prot != KERN_SUCCESS) {
+                patch_result = INSTALL_FAILURE;
+                patch_error = "Cannot prepare private App::Update code page";
+            } else {
+                volatile uint8_t *dst = (volatile uint8_t *)entry;
+                for (size_t k = 0; k < sizeof(patch); ++k) dst[k] = patch[k];
+                sys_icache_invalidate((void *)entry, sizeof(patch));
+                kern_return_t restore = mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection);
+                if (restore != KERN_SUCCESS) {
+                    process_tainted = 1;
+                    patch_result = INSTALL_RESTART_REQUIRED;
+                    patch_error = "Cannot restore executable protection after installing mailbox hook";
+                } else {
+                    image_base = base;
+                    atomic_store_explicit(&hook_installed, 1, memory_order_release);
+                    patch_result = 0;
+                }
+            }
+        }
+
+        for (mach_msg_type_number_t i = 0; i < suspended_count; ++i) {
+            (void)thread_resume(suspended[i]);
+            (void)mach_port_deallocate(mach_task_self(), suspended[i]);
+        }
+        (void)mach_port_deallocate(mach_task_self(), self);
+
+        if (!suspend_ok)
+            return failure(output, capacity, INSTALL_FAILURE, "Cannot suspend target threads for safe-point installation");
+        if (attempted_patch) {
+            if (patch_result != 0) return failure(output, capacity, patch_result, patch_error);
+            return 0;
+        }
+        if (mgt_mailbox_monotonic_ns() >= deadline) break;
+        struct timespec pause = { 0, 500000 };
+        nanosleep(&pause, NULL);
+    }
+
+    return failure(output, capacity, INSTALL_SAFE_POINT_TIMEOUT, "Timed out waiting for App::Update safe point");
+}
+
+EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
+    MGTDirectBootstrapArgs *args = (MGTDirectBootstrapArgs *)raw_arg;
+    if (args == NULL) return NULL;
+    if (args->version != 1u) {
+        args->status = INSTALL_FAILURE;
+        atomic_store_explicit(&args->done, 1u, memory_order_release);
+        return NULL;
+    }
+    args->output[0] = 0;
+    int result = 0;
+    int locked __attribute__((cleanup(mgtMailboxUnlockControl))) =
+        pthread_mutex_trylock(&mgt_mailbox_control_lock) == 0;
+    if (!locked) {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         "Time Warp control owns the current mailbox lease");
+        goto finish;
+    }
+    if (atomic_load_explicit(&process_tainted, memory_order_acquire)) {
+        result = failure(args->output, sizeof(args->output), INSTALL_RESTART_REQUIRED,
+                         "The game's previous command outcome is unknown");
+        goto finish;
+    }
+    if (memchr(args->query_library_path, 0, sizeof(args->query_library_path)) == NULL
+        || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL) {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         "Direct bootstrap arguments are invalid");
+        goto finish;
+    }
+    result = verifyImage((uintptr_t)args->image_base, args->output, sizeof(args->output));
+    if (result != 0) goto finish;
+    if (args->query_library_path[0] != '/') {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         "Native query library path is invalid");
+        goto finish;
+    }
+    void *query_handle = dlopen(args->query_library_path, RTLD_NOW | RTLD_LOCAL);
+    if (query_handle == NULL) {
+        const char *detail = dlerror();
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         detail != NULL ? detail : "Cannot load native query library");
+        goto finish;
+    }
+    void *query_sym = dlsym(query_handle, "MGTNativeEffectQueryInstall");
+    Dl_info query_info;
+    if (query_sym == NULL || !dladdr(query_sym, &query_info) || query_info.dli_saddr != query_sym
+        || query_info.dli_fbase == NULL) {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         "Native query installer is unavailable");
+        goto finish;
+    }
+    result = verifyDylibUuid(query_info.dli_fbase, args->expected_query_uuid,
+                             args->output, sizeof(args->output));
+    if (result != 0) goto finish;
+    result = verifyQueryInstaller((uintptr_t)query_sym, args->output, sizeof(args->output));
+    if (result != 0) goto finish;
+#ifdef MGT_HADES2_DIRECT_FIXTURE
+    if (access("refuse", F_OK) == 0) {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE, "Fixture refused direct install");
+        goto finish;
+    }
+    if (access("taint", F_OK) == 0) {
+        atomic_store_explicit(&process_tainted, 1, memory_order_release);
+        result = failure(args->output, sizeof(args->output), INSTALL_RESTART_REQUIRED, "Fixture tainted direct install");
+        goto finish;
+    }
+    if (access("hang", F_OK) == 0) {
+        int hfd = open("entered-hang", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (hfd >= 0) close(hfd);
+        while (access("hang", F_OK) == 0) usleep(1000);
+    }
+#endif
+    if (mgt_mailbox_monotonic_ns() == 0) {
+        result = failure(args->output, sizeof(args->output), INSTALL_FAILURE,
+                         "Cannot read mailbox monotonic clock");
+        goto finish;
+    }
+    result = installHookAtSafePoint((uintptr_t)args->image_base, args->safe_point_timeout_ns,
+                                    args->output, sizeof(args->output));
+    if (result != 0) goto finish;
+    result = mgtRdvStartDirect(args->socket_path, args->output, sizeof(args->output));
+finish:
+    args->status = result;
+    atomic_thread_fence(memory_order_release);
+    atomic_store_explicit(&args->done, 1u, memory_order_release);
+    return NULL;
 }
 
 #endif

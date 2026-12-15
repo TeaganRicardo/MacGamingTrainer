@@ -242,6 +242,8 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    static func helper(_ mode: String) -> Int32 { mode == Hades2Direct.mode ? Hades2Direct.serve() : 64 }
+
     func stateForError() -> WorkerReply? {
         defer { errorState = nil }
         return errorState
