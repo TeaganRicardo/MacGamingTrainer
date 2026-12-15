@@ -115,7 +115,9 @@ for raw in sys.stdin:
             time.sleep(0.005)
         result = {'health': 999, 'lastAction': {
             'requestId': req['id'], 'command': 'remove_trait', 'outcome': 'completed',
-        }}
+        }, 'currentRunTraits': [{'generationId': 'retired-generation', 'runId': 'retired-run',
+                                 'instanceId': '4242', 'name': 'OmegaExplodeBoon'}],
+            'worldActions': {'exits': [], 'occurrence': {'target': 'npc:Nemesis', 'leaseToken': 'retired-occurrence'}}}
     if req['command'] == 'stale-pid':
         result = {'connected': True, 'pid': 4141, 'health': 999}
     if req['command'] == 'queued-observation':
@@ -357,6 +359,10 @@ func makeBoon(
 }
 
 func makeTrait(
+    generationID: String = "generation-55",
+    runID: String = "run-table-1",
+    level: Int = 2,
+    displayName: String = "爆裂欧米伽",
     family: String = "directSpecial",
     lifecycleState: String = "",
     linkedTrait: String = "",
@@ -370,17 +376,17 @@ func makeTrait(
     removalCapability: TraitRemovalCapability = .singleInstanceForce
 ) -> CurrentRunTrait {
     CurrentRunTrait(
-        generationID: "generation-55",
-        runID: "run-table-1",
+        generationID: generationID,
+        runID: runID,
         instanceID: "4242",
         name: "OmegaExplodeBoon",
-        displayName: "爆裂欧米伽",
+        displayName: displayName,
         englishName: "Omega Explosion",
         family: family,
         sourceID: "Icarus",
         sourceName: "伊卡洛斯",
         sourceEnglishName: "Icarus",
-        level: 2,
+        level: level,
         rarity: "Rare",
         availableRarities: ["Common", "Rare", "Epic", "Heroic"],
         sameNameCount: 1,
@@ -594,10 +600,36 @@ struct Main {
             linkedEnglishName: "Affluence",
             canAdvanceLifecycle: true
         )
-        try withModel(expectedNewCommands: 1) { $0.setTraitLevel(trait, targetLevel: "5") }
-        try withModel(expectedNewCommands: 1) { $0.setTraitRarity(trait, rarity: "Epic") }
-        try withModel(expectedNewCommands: 1) { $0.removeTrait(trait) }
-        try withModel(expectedNewCommands: 1) { $0.advanceTraitLifecycle(chaosTrait) }
+        // An old row must not be submitted after the same instance ID is
+        // replaced in a new generation/run, or after its observed value changes.
+        for current in [makeTrait(generationID: "generation-56"), makeTrait(runID: "run-table-2"),
+                        makeTrait(level: 3)] {
+            try withModel(expectedNewCommands: 0) { model in
+                model.currentRunTraits = [current]
+                model.setTraitLevel(trait, targetLevel: "5")
+            }
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.currentRunTraits = [makeTrait(generationID: "generation-e\u{0301}")]
+            model.removeTrait(makeTrait(generationID: "generation-\u{00e9}"))
+        }
+        try withModel(expectedNewCommands: 0) { $0.removeTrait(trait) }  // Already absent.
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [trait]
+            model.setTraitLevel(trait, targetLevel: "5")
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [makeTrait(displayName: "Omega Explosion")]
+            model.setTraitRarity(trait, rarity: "Epic")
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [trait]
+            model.removeTrait(trait)
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [chaosTrait]
+            model.advanceTraitLifecycle(chaosTrait)
+        }
 
         let sent = commands(at: commandLog)
         check(sent.count == 4, "expected exactly four live-trait commands, got \(sent)")
@@ -619,10 +651,12 @@ struct Main {
                 rarityCapability: .none,
                 removalCapability: .none
             )
+            model.currentRunTraits = [blocked]
             model.setTraitLevel(blocked, targetLevel: "5")
             model.setTraitRarity(blocked, rarity: "Epic")
             model.removeTrait(blocked)
             model.advanceTraitLifecycle(blocked)
+            model.currentRunTraits = [trait, chaosTrait]
             model.capabilities["traitMutation"] = false
             model.scene = "loading"
             model.setTraitLevel(trait, targetLevel: "5")
@@ -730,6 +764,59 @@ struct Main {
         check(chaosParams["level"] == nil, "nonstackable Chaos pair forwarded a level")
         check(chaosParams["encounters"] == nil, "Chaos pair overrode native duration: \(chaosParams)")
 
+        func traitStatus(_ pid: Int, generation: String? = nil, connected: Bool = true) -> [String: Any] {
+            var status: [String: Any] = ["pid": pid, "connected": connected, "status": connected ? "ready" : "disconnected",
+                                         "scene": "run", "capabilities": ["traitMutation": true]]
+            if let generation {
+                status["currentRunTraits"] = [["generationId": generation, "runId": "run-table-1",
+                                               "instanceId": "4242", "name": "OmegaExplodeBoon",
+                                               "level": 2, "rarity": "Rare", "levelCapability": "increaseOne"]]
+                status["currentRunTraitIdentityScope"] = generation + "-scope"
+                status["currentRunTraitIdentityPersistent"] = true
+            }
+            return status
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
+            guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
+            model.selectedManagedTraitID = old.id
+            model.applyBackendPayload(traitStatus(4141))
+            check(model.selectedManagedTrait == old && model.currentRunTraitScope.identityScope == "generation-55-scope",
+                  "same-owner sparse status cleared a valid trait observation")
+            model.applyBackendPayload(traitStatus(5151))
+            model.setTraitLevel(old, targetLevel: "5")
+            check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
+                  && model.selectedManagedTraitID.isEmpty, "replacement kept the earlier process's trait owner")
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
+            guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
+            model.selectedManagedTraitID = old.id
+            // The worker may echo decoded counters and traits when it retires
+            // the connection, but explicitly marks those observations stale.
+            var disconnected = traitStatus(4141, generation: "generation-55", connected: false)
+            disconnected["hasCurrentRuntimeObservations"] = false
+            model.applyBackendPayload(disconnected)
+            check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
+                  && model.selectedManagedTraitID.isEmpty, "disconnected reply restored its echoed trait observation")
+            model.applyBackendPayload(traitStatus(4141))
+            model.setTraitLevel(old, targetLevel: "5")
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
+            model.selectedManagedTraitID = model.currentRunTraits.first?.id ?? ""
+            model.applyBackendPayload(traitStatus(5151, generation: "generation-56"))
+            guard let fresh = model.currentRunTraits.first else { fail("replacement trait was not decoded") }
+            check(fresh.generationID == "generation-56" && model.selectedManagedTraitID.isEmpty
+                  && model.currentRunTraitScope.identityScope == "generation-56-scope",
+                  "the replacement packet did not supply its own trait observation")
+            model.setTraitLevel(fresh, targetLevel: "5")
+        }
+        let freshEdit = commands(at: commandLog).last
+        check(freshEdit?["command"] as? String == "set_trait_level"
+              && (freshEdit?["params"] as? [String: Any])?["generationId"] as? String == "generation-56",
+              "replacement dispatched the wrong trait owner")
+
         // The same Core level editor serves multiple native targets. A target
         // change resets its draft; unchanged observations retain the draft.
         try withModel(expectedNewCommands: 0) { model in
@@ -746,6 +833,94 @@ struct Main {
             check(model.acquisitionLevel == "4", "unchanged Chaos target reset the level draft")
             check(model.activateAcquisition(.exact), "return to exact target refused")
             check(model.acquisitionLevel == "1", "returning to exact reused the Chaos level draft")
+        }
+
+        func roomReport(_ pid: Int, scope: String? = nil) -> [String: Any] {
+            var report: [String: Any] = ["pid": pid, "connected": true, "status": "ready", "scene": "run",
+                "capabilities": ["matureGarden": true, "worldActions": true]]
+            if let scope {
+                report["gardenScopeToken"] = scope + "-garden"
+                report["gatheringTargets"] = ["flora": ["available": true, "scopeToken": scope + "-gather"]]
+                report["chaosGateTarget"] = ["available": true, "scopeToken": scope + "-chaos"]
+                report["facilityOptions"] = [["id": "well", "labelKey": "hades2.facility.title",
+                                               "scopeToken": scope + "-facility"]]
+                report["worldActions"] = ["exits": [["doorToken": scope + "-exit", "objectId": 17, "ordinal": 1,
+                                                   "targets": [["kind": "roomCategory", "id": "story"]]]],
+                                          "occurrence": ["target": "story", "leaseToken": scope + "-occurrence"]]
+                report["occurrenceTargets"] = [["id": "story", "kind": "story", "sourceId": "fixture"]]
+                report["gatheringProbabilities"] = ["flora": 45]
+            }
+            return report
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            check(model.canMatureGarden, "old room report did not arm the control")
+            model.applyBackendPayload(roomReport(5151))
+            _ = model.matureGarden()
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            model.applyBackendPayload(roomReport(4141))
+            check(model.canMatureGarden && model.canGenerateGathering(.flora) && model.canGenerateChaosGate
+                  && model.canGenerateFacility && model.canApplyWorldExit && model.occurrenceActionAvailable,
+                  "same-owner sparse report dropped current room targets")
+            model.applyBackendPayload(roomReport(5151))
+            check(!model.canMatureGarden && !model.canGenerateGathering(.flora) && !model.canGenerateChaosGate
+                  && !model.canGenerateFacility && !model.canApplyWorldExit && !model.occurrenceActionAvailable,
+                  "replacement report inherited old room targets or leases")
+            check(model.selectedWorldExitToken.isEmpty && model.selectedWorldExitTarget.isEmpty
+                  && model.selectedNextOccurrenceTarget.isEmpty && model.selectedFacilityID.isEmpty,
+                  "replacement report kept an old room selection")
+            check(model.gatheringProbabilities[.flora] == 45, "replacement report discarded durable gathering intent")
+            model.applyBackendPayload(roomReport(5151, scope: "fresh"))
+            check(model.canMatureGarden && model.gardenScopeToken == "fresh-garden"
+                  && model.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable,
+                  "replacement owner's own room observation did not re-enable actions")
+        }
+
+        try withModel(expectedNewCommands: 1) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            model.applyBackendPayload(roomReport(5151, scope: "fresh"))
+            check(model.matureGarden(), "fresh room scope in the replacement report was discarded")
+        }
+        let garden = commands(at: commandLog).last
+        check(garden?["command"] as? String == "mature_garden"
+              && (garden?["params"] as? [String: Any])?["scopeToken"] as? String == "fresh-garden",
+              "room action carried the wrong owner's scope")
+
+        // A disconnected worker echoes the last snapshot with its observation
+        // flag withdrawn. The old occurrence lease is not a cancellable target.
+        func withdrawnRoom(connected: Bool, observations: Bool?) -> [String: Any] {
+            var report = roomReport(4141, scope: "old")
+            report["status"] = connected ? "waiting" : "disconnected"
+            report["scene"] = connected ? "loading" : "unknown"
+            report["connected"] = connected
+            report["hasCurrentRuntimeObservations"] = observations
+            report["capabilities"] = ["worldActions": false, "matureGarden": false]
+            report["gardenScopeToken"] = NSNull()
+            report["gatheringTargets"] = [String: Any]()
+            return report
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            model.applyBackendPayload(withdrawnRoom(connected: false, observations: false))
+            model.applyBackendPayload(roomReport(4141))
+            _ = model.toggleNextOccurrence()
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            for withdrawn in [withdrawnRoom(connected: false, observations: nil),
+                              withdrawnRoom(connected: true, observations: false)] {
+                model.applyBackendPayload(roomReport(4141, scope: "old"))
+                model.applyBackendPayload(withdrawn)
+                model.applyBackendPayload(roomReport(4141))
+                check(!model.canApplyWorldExit && !model.occurrenceActionAvailable
+                      && !model.canGenerateFacility && !model.canGenerateChaosGate,
+                      "a sparse reconnect re-armed an echoed room target")
+                model.applyBackendPayload(roomReport(4141, scope: "fresh"))
+                check(model.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable
+                      && model.canGenerateFacility && model.canGenerateChaosGate,
+                      "verified room targets did not recover")
+            }
         }
 
         // The shipped model owns decoding and completion on this path. No
@@ -990,7 +1165,12 @@ struct Main {
         let notices = observedModel.feedbackCenter.$notice.compactMap { $0?.text.key }.sink { receiptKeys.append($0) }
         var lateDone: Bool?
         observedSession.send("late-observation", operation: "late", announceSuccess: false,
-            completion: { lateDone = $0 })
+            completion: { success in
+                // Check before the next status can retire these rows again.
+                check(observedModel.currentRunTraits.isEmpty && observedModel.worldOccurrence == nil,
+                      "an old target's partial reply re-established retired action owners")
+                lateDone = success
+            })
         waitFor("late request did not start") { commands(at: commandLog).last?["command"] as? String == "late-observation" }
         var queuedObservationDone: Bool?
         observedSession.send("queued-observation", operation: "queued", announceSuccess: false,
