@@ -61,6 +61,8 @@ struct Hades2SaveRecoveryPlan {
 struct Hades2SaveRecoveryReceipt {
     let plan: Hades2SaveRecoveryPlan
     let previousSnapshotID: String
+    let maintenanceWarning: String?
+    let namingWarning: String?
 
     init?(_ result: [String: Any], plan: Hades2SaveRecoveryPlan) {
         guard result["recovered"] as? Bool == true, result["verified"] as? Bool == true,
@@ -69,5 +71,7 @@ struct Hades2SaveRecoveryReceipt {
               let snapshot = result["previousSnapshotId"] as? String, !snapshot.isEmpty else { return nil }
         self.plan = plan
         previousSnapshotID = snapshot
+        maintenanceWarning = result["maintenanceWarning"] as? String
+        namingWarning = result["namingWarning"] as? String
     }
 }

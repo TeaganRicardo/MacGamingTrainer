@@ -189,7 +189,8 @@ for raw in sys.stdin:
                      'error': {'code': 'save_target_changed', 'presentation': 'host.save.error.recoveryTargetChanged'}})
             continue
         result = dict(repair_preview, recovered=True, verified=True, installedSHA256='a' * 64,
-                      previousSnapshotId='fixture-protected-backup')
+                      previousSnapshotId='fixture-protected-backup',
+                      maintenanceWarning='rollback_cleanup_failed', namingWarning='provider_invalid')
         repair_preview = None
     elif command == 'save_editor_open':
         refusal = worker_path.with_suffix('.refuse-open')
@@ -3102,7 +3103,10 @@ struct Main {
             pumpUntil { !editor.busy && editor.repairPlan != nil }
             press("confirm", in: sheet)
             pumpUntil { !editor.busy && editor.repairReceipt != nil }
-            for receipt in [text("backupReceipt", ["fixture-protected-backup"]), text("wholeSetRestore")] {
+            for receipt in [
+                text("backupReceipt", ["fixture-protected-backup"]), text("wholeSetRestore"),
+                localization.localized("host.save.warning.maintenance"), localization.localized("host.save.warning.providerName")
+            ] {
                 pumpUntil { namedNativeControl(sheet, role: "AXStaticText", name: receipt) != nil }
             }
             let sent = Array(commands(at: commandLog).dropFirst(before))

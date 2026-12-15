@@ -23,7 +23,11 @@ struct Hades2SaveRecoveryView: View {
                 TrainerSaveEditorFailureBanner(failures: [error], topPadding: 0, bottomPadding: 0)
             }
             if let receipt = model.repairReceipt {
-                TrainerSaveEditorReceiptPanel(title: text("verified"), maintenanceWarning: nil, namingWarning: nil) {
+                TrainerSaveEditorReceiptPanel(
+                    title: text("verified"),
+                    maintenanceWarning: receipt.maintenanceWarning,
+                    namingWarning: receipt.namingWarning
+                ) {
                     files(receipt.plan)
                     Text(text("installed", [receipt.plan.sourceSHA256])).font(.caption.monospaced()).textSelection(.enabled)
                     Text(text("backupReceipt", [receipt.previousSnapshotID])).font(.callout)
