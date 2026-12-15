@@ -250,6 +250,11 @@ let flagsID = #"save-container:["header","save_flags"]:1"#
 func field(_ id: String, _ value: Any) -> Object {
     ["entryId": id, "operation": "set", "value": value, "language": "en"]
 }
+func saveTree() throws -> [String: Data] {
+    let files = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("saves"),
+                                                           includingPropertiesForKeys: nil)
+    return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+}
 let slot = root.appendingPathComponent("saves/Profile16.sav")
 var layout = request("layout-open", "save_editor_open", [:], ["source": key(16)])
 for version in [16, 19] {
@@ -291,8 +296,18 @@ for version in [17, 18] {
             ["domain": "advanced", "language": "en", "path": [["saveContainer": "header"]], "search": "cosmetics"])
     request(prefix + "-undo", "save_editor_unstage", layout, ["entryId": formatID, "language": "en"])
     request(prefix + "-redo", "save_editor_stage", layout, field(formatID, version))
-    layout = request(prefix + "-apply", "save_editor_apply", layout,
-        ["allowRunning": true, "draftEntryIds": [formatID, mode, map, flagsID, cosmeticsID]])
+    let apply: Object = ["allowRunning": true, "draftEntryIds": [formatID, mode, map, flagsID, cosmeticsID]]
+    var before = try saveTree()
+    try Data().write(to: root.appendingPathComponent("interrupt-" + prefix))
+    request(prefix + "-interrupted", "save_editor_apply", layout, apply, failure: true)
+    let rolledBack = try saveTree()
+    precondition(rolledBack == before)
+    request(prefix + "-retained", "save_editor_review", layout, ["language": "en"])
+    request(prefix + "-retained-detail", "save_editor_detail", layout, ["entryId": mode, "language": "en"])
+    layout = request(prefix + "-apply", "save_editor_apply", layout, apply)
+    let installed = try saveTree()
+    before[slot.lastPathComponent] = try Data(contentsOf: root.appendingPathComponent("interrupted-" + prefix + ".sav"))
+    precondition(installed == before)
     try Data(contentsOf: slot).write(to: root.appendingPathComponent(prefix + ".sav"))
     request(prefix + "-stale", "save_editor_stage", layout, field(mode, 2), failure: true)
 }
@@ -542,6 +557,10 @@ for (i, var edit) in (vectors["edits"] as! [Object]).enumerated() {
     request("vector-\(i)", "save_editor_" + verb, mixed, edit, failure: rejected)
 }
 let local = vectors["drafts"] as! [String]
+// Retarget an existing mixed draft after a newer publication replaced the source.
+try newer.write(to: root.appendingPathComponent("saves/Profile8.sav"), options: .atomic)
+var siblings = try saveTree()
+request("vector-target", "save_editor_target", mixed, ["target": key(5)])
 request("vector-query", "save_editor_query", mixed, ["domain": "advanced", "language": "en",
     "path": [["saveContainer": "payload"]]])
 request("vector-review", "save_editor_review", mixed, ["language": "zh-CN"])
@@ -550,8 +569,13 @@ for (i, id) in local.dropLast().enumerated() {
 }
 let vectorResult = request("sibling-apply", "save_editor_apply", mixed, ["draftEntryIds": local])
 request("vector-reopen", "save_editor_detail", vectorResult, ["entryId": local[2], "language": "en"])
-try Data(contentsOf: root.appendingPathComponent("saves/Profile8.sav")).write(
-    to: root.appendingPathComponent("mixed-edited.sav"))
+let installedTree = try saveTree()
+siblings["Profile5.sav"] = installedTree["Profile5.sav"]
+precondition(installedTree == siblings)
+try installedTree["Profile5.sav"]!.write(to: root.appendingPathComponent("mixed-edited.sav"))
+let redirected = request("vector-open-target", "save_editor_open", [:], ["source": key(5)])
+request("vector-target-detail", "save_editor_detail", redirected, ["entryId": local[2], "language": "en"])
+request("vector-close-target", "save_editor_close", redirected)
 let records = request("records", "save_editor_open", [:], ["source": key(9)])
 // Changing the underlying file must not change the open document or its generation.
 try newer.write(to: root.appendingPathComponent("saves/Profile9.sav"), options: .atomic)
@@ -1916,6 +1940,12 @@ def check_vectors(root, service, game, answers):
             assert item.get("rejected") and answers[key]["presentation"] == error.presentation, key
         else:
             review(key, expected)
+    (root / "saves/Profile8.sav").write_bytes((root / "newer.sav").read_bytes())
+    target = editor.set_target({"rootId": "main", "relativePath": "Profile5.sav"})
+    selected = answers["vector-target"]
+    assert selected["baselineGeneration"] == generation
+    for key in ("source", "sourceSHA256", "target", "pendingCount"):
+        assert selected[key] == target[key], key
     review("vector-review", editor.review(language="zh-CN"))
     query = editor.query(domain="advanced", path=[{"saveContainer": "payload"}], language="en")
     for row in query["items"]:
@@ -1926,6 +1956,8 @@ def check_vectors(root, service, game, answers):
     result = editor.apply(draft_entry_ids=cases["drafts"])
     assert answers["sibling-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == ["playerStat:TotalTime"]
     check_detail(answers["vector-reopen"], editor, answers["sibling-apply"]["baselineGeneration"])
+    assert answers["sibling-apply"]["relativePath"] == "Profile5.sav"
+    check_detail(answers["vector-target-detail"], editor, answers["vector-open-target"]["baselineGeneration"])
     actual = Hades2SaveDocument.load(root / "mixed-edited.sav")
     assert actual.header == editor.document.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
@@ -2161,8 +2193,13 @@ def check_layout(root, service, game, answers):
         assert answers[prefix + "-undo"] == dict(editor.unstage(VERSION_ID), baselineGeneration=generation)
         receipt = editor.stage(VERSION_ID, "set", version)
         assert answers[prefix + "-redo"] == dict(receipt, baselineGeneration=generation)
+        assert answers[prefix + "-interrupted"]["code"] == "restore_failed"
+        assert answers[prefix + "-retained"] == answers[prefix + "-redo"]
+        assert answers[prefix + "-retained-detail"] == answers[prefix + "-detail"]
         result = editor.apply(draft_entry_ids=[VERSION_ID, mode, map_id, flags, cosmetics])
         applied = answers[prefix + "-apply"]
+        assert applied["hot"] and applied["verified"] and not applied["runtimeReloaded"]
+        assert applied["baselineGeneration"] != generation
         assert applied["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [VERSION_ID, flags]
         generation = applied["baselineGeneration"]
         assert (root / (prefix + ".sav")).read_bytes() == (root / "saves/Profile16.sav").read_bytes()
@@ -2263,6 +2300,8 @@ def exercise(root):
     deck.lua_state["GameState"] = LuaTable(0, len(fields), fields)
     (saves / "Profile13.sav").write_bytes(deck.to_bytes())
     (saves / "Profile5.sav").write_bytes(b"corrupt but a replaceable target")
+    (saves / "Profile5_Temp.sav").write_bytes(document(5, "untouched recovery"))
+    (saves / "Profile5.v.sav").write_bytes(b"untouched marker")
     (saves / "Profile4.v.sav").write_bytes(b"marker")
     (saves / "Profile6_Future.sav").write_bytes(document(60, "variant"))
     (saves / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile2")
@@ -2312,6 +2351,9 @@ def exercise(root):
     (saves / "Profile15.sav").write_bytes(legacy.to_bytes())
     legacy.header.game_version, legacy.header.cosmetics_points = 18, 5
     (saves / "Profile16.sav").write_bytes(legacy.to_bytes())
+    (saves / "Profile16_Temp.sav").write_bytes(document(16, "untouched recovery"))
+    (saves / "Profile16.v.sav").write_bytes(b"untouched marker")
+    (saves / "saveinfo").write_bytes(b"untouched metadata")
     names = Hades2SaveDocument.from_bytes(document(17, "notable"))
     names.header.notable_lua_data = ("GameState", "Café", "Café", "Cafe\u0301", "CurrentRun")
     names.lua_values.extend([None, "\udcff"])
