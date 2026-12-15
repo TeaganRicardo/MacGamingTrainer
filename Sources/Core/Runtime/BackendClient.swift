@@ -355,7 +355,7 @@ final class BackendClient {
             return
         }
         guard let request = current, id == request.id else {
-            onLog?("忽略未知请求结果 \(id)")
+            onLog?("忽略未知请求结果")
             return
         }
         guard message["type"] as? String == "result" else {

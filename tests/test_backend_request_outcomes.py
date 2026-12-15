@@ -1,0 +1,155 @@
+"""Exercise the unified App's Swift routes with quiet, synthetic packaged peers."""
+MGT_PLATFORM = "macos"
+
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from generate_game_binding import descriptor_source
+from product_support import load_selection
+
+HARNESS = r'''
+let args = CommandLine.arguments
+if args.count == 4 && args[2] == "--game" {
+    let module = descriptors.first { $0.id == args[3] }!
+    precondition(URL(fileURLWithPath: args[1]).deletingLastPathComponent().lastPathComponent == module.id)
+    let identity = BackendProtocolExpectation(gameID: module.id,
+        hostProtocolVersion: module.expectedHostProtocolVersion,
+        moduleProtocolVersion: module.expectedModuleProtocolVersion)
+    func emit(_ message: [String: Any]) throws {
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: message) + Data([10]))
+    }
+    var refusedID: String?
+    while let line = readLine() {
+        let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+        let id = request["id"] as! String
+        let command = request["command"] as! String
+        if command == "missing" { continue }
+        if command == "mismatch" {
+            var wrong = identity.envelope("PRIVATE-request-id", ok: true)
+            wrong["result"] = [:] as [String: Any]
+            try emit(wrong)
+            wrong["id"] = id
+            wrong["gameID"] = "PRIVATE-game-id"
+            try emit(wrong)
+            continue
+        }
+        if let previous = refusedID {
+            // Contradict a settled refusal while another request is in flight.
+            var late = identity.envelope(previous, ok: true)
+            late["result"] = ["value": "PRIVATE-late"]
+            try emit(late)
+            refusedID = nil
+        }
+        if command == "refuse" || command == "uncertain" {
+            var reply = identity.envelope(id, ok: false)
+            reply["error"] = ["code": "PRIVATE-code", "presentation": "PRIVATE-label",
+                "diagnostic": "PRIVATE-detail", "arguments": ["PRIVATE-argument"],
+                "recoveryPath": "/PRIVATE-save", "outcomeUnknown": command == "uncertain"]
+            reply["state"] = ["value": "PRIVATE-state"]
+            try emit(reply)
+            if command == "refuse" { refusedID = id }
+        } else {
+            var reply = identity.envelope(id, ok: true)
+            reply["result"] = ["value": "PRIVATE-result"]
+            try emit(reply)
+        }
+    }
+    return
+}
+
+let root = URL(fileURLWithPath: args[1])
+let contents = root.appendingPathComponent("App/Contents")
+func wait(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(6)
+    while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(condition(), "request or shutdown did not settle")
+}
+for descriptor in descriptors {
+    let helper = contents.appendingPathComponent("Helpers/\(descriptor.id)-worker")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: args[2]), to: helper)
+    let sink = TrainerLogSink(gameID: descriptor.id, homeDirectory: root)
+    sink.targetLifetimeChanged(running: true, identity: .init(
+        processName: "Fixture", bundleIdentifier: "test.fixture", processIdentifier: 42))
+    func run(_ commands: [String]) throws {
+        let session = TrainerBackendSession(bundledFor: descriptor, contentsURL: contents)
+        try session.start(descriptor: descriptor, applyPayload: { _ in }, resetGameState: {},
+            log: { sink.append($0) }, backendLog: { sink.append($0, source: "BACKEND") },
+            unscopedBackendLog: { sink.appendUnscopedBackend($0) })
+        for command in commands {
+            var done: Bool?
+            session.send(command, params: ["value": "PRIVATE-param"], operation: "PRIVATE-operation",
+                operationArguments: ["PRIVATE-title"], announceSuccess: false,
+                timeout: command == "missing" ? 0.15 : 5, requiresTrustedTarget: false,
+                started: { if command == "retired" { session.invalidateTargetObservation() } },
+                completion: { done = $0 })
+            if command == "missing" {
+                // The timeout also cancels this queued request. It was never dispatched.
+                session.send("unsent", operation: "ignored", started: { preconditionFailure("unexpected dispatch") })
+            }
+            wait { done != nil }
+            if command == "hello" {
+                let log = sink.exportSnapshot().logs["backend.log"]!
+                precondition(log.contains(" BACKEND RequestOutcome "), "missing outcome before shutdown")
+            }
+            precondition(done == ["hello", "status", "retired"].contains(command))
+        }
+        session.stop()
+        wait { !session.isStarted }
+        session.flushDiagnostics()
+    }
+    try run(["hello", "refuse", "status", "uncertain", "retired", "missing"])
+    try run(["mismatch"])
+    let exported = sink.exportSnapshot().logs["backend.log"]
+    let file = sink.currentSessionURL()!.appendingPathComponent("backend.log")
+    let persisted = try String(contentsOf: file, encoding: .utf8)
+    precondition(exported == persisted)
+}
+'''
+
+selection = load_selection("all")
+routes = [module for module in selection.modules if module.id in selection.swift_ids]
+assert routes
+with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
+    root = Path(tmp)
+    contents = root / "App/Contents"
+    (contents / "Helpers").mkdir(parents=True)
+    declarations = ["import Foundation"]
+    for module in routes:
+        manifest = contents / f"Resources/Modules/{module.id}/module.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({"id": module.id}))
+        declarations.append(f"enum {module.frontend.module_type} {{}}")
+        declarations.append(descriptor_source(module, swift_worker=True))
+    descriptors = ", ".join(f"{module.frontend.module_type}.descriptor" for module in routes)
+    source = root / "Harness.swift"
+    source.write_text("\n".join(declarations) + main_actor_entrypoint(f"let descriptors = [{descriptors}]\n" + HARNESS))
+    host = root / "Harness"
+    compile_swift_test(harness_sources=[source], output=host)
+    launch_fixture([str(host), str(root), FixtureWorker(str(host))], check=True,
+                   env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp),
+                   journey="native.backend_request_outcomes", provisional=True)
+
+    def outcomes(log):
+        return [json.loads(line.split(" RequestOutcome ", 1)[1])
+                for line in log.splitlines() if " RequestOutcome " in line]
+
+    for module in routes:
+        directory = root / "Library/Application Support/MacGamingTrainer" / module.id
+        bundle, = (directory / "sessions").iterdir()
+        host_log = (bundle / "host.log").read_text()
+        backend = (bundle / "backend.log").read_text()
+        ids = dict(re.findall(r"请求 (\w+) · ([A-F0-9-]+)", host_log))
+        expected = {"hello": "success", "refuse": "error", "status": "success",
+                    "uncertain": "unknown", "missing": "unknown", "mismatch": "unknown"}
+        records = outcomes(backend)
+        print(module.id, [record["outcome"] for record in records])
+        assert records == [{"request_id": ids[name], "outcome": outcome} for name, outcome in expected.items()]
+        assert all(backend.count(record["request_id"]) == 1 for record in records)
+        unscoped = (directory / "trainer-host.log").read_text()
+        assert outcomes(unscoped) == [{"request_id": ids["retired"], "outcome": "success"}]
+        assert "PRIVATE-" not in backend + unscoped + host_log

@@ -86,6 +86,25 @@ package final class TrainerBackendSession {
         let log: (String) -> Void
         let backendLog: (String) -> Void
         let unscopedBackendLog: ((String) -> Void)?
+
+        // Swift workers need no stderr output for the Host to settle a request.
+        // Only log the Host-generated correlation ID and the wire outcome.
+        func logOutcome(id: String, failure: BackendFailure?, scoped: Bool) {
+            guard descriptor.swiftWorker else { return }
+            let outcome = failure.map { $0.outcomeUnknown ? "unknown" : "error" } ?? "success"
+            let record = ["request_id": id, "outcome": outcome]
+            guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
+                  let text = String(data: data, encoding: .utf8) else { return }
+            let write = scoped ? backendLog : (unscopedBackendLog ?? backendLog)
+            write("RequestOutcome " + text)
+        }
+
+        // Client codes are Host constants. The detail may repeat the request
+        // ID or quote an untrusted field from an invalid response.
+        func logClientFailure(_ label: String, _ failure: BackendFailure) {
+            let message = "\(label) [\(failure.code)]"
+            backendLog(descriptor.swiftWorker ? message : "\(message)：\(failure.diagnostic ?? failure.presentation)")
+        }
     }
 
     #if MGT_DEVELOPMENT_WORKER
@@ -349,6 +368,9 @@ package final class TrainerBackendSession {
         // before it can cross a target boundary.
         let admittedTargetLifetimeID = targetLifetimeID
         let admittedTargetObservationID = targetObservationID
+        // The failure callback also runs for unsent cancellations. Capture the
+        // ID at dispatch so these cannot settle a different request.
+        var dispatchedID: String?
         client.send(
             command,
             params: params,
@@ -366,6 +388,7 @@ package final class TrainerBackendSession {
             },
             started: { [weak self] in
                 if let self {
+                    dispatchedID = self.client.lastDispatchedRequestID
                     self.activeRequestTargetLifetimeID = admittedTargetLifetimeID
                     self.activeRequestTargetObservationID = admittedTargetObservationID
                     self.activeRequestRequiresTrustedTarget = requiresTrustedTarget
@@ -374,7 +397,13 @@ package final class TrainerBackendSession {
                 started?()
             },
             reply: reply,
-            failed: failed,
+            failed: { [weak self] failure in
+                if let self, let dispatchedID {
+                    self.configuration?.logOutcome(id: dispatchedID, failure: failure,
+                        scoped: admittedTargetObservationID == self.targetObservationID)
+                }
+                failed?(failure)
+            },
             completion: completion
         )
     }
@@ -588,6 +617,7 @@ package final class TrainerBackendSession {
                     } ?? true)
                 }
                 let accepted = reply.targetAccepted
+                configuration.logOutcome(id: reply.requestID, failure: reply.failure, scoped: epochMatches && accepted)
                 let isProcess = reply.targetScope.isProcess
                 let requestID = reply.requestID
                 let command = reply.command
@@ -621,10 +651,12 @@ package final class TrainerBackendSession {
                             $0.errorArguments = coreOwned ? [] : failure.presentationArguments
                         }
                     }
-                    let diagnostic = failure.diagnostic ?? failure.presentation
-                    let write = epochMatches && accepted ? configuration.backendLog
-                        : (configuration.unscopedBackendLog ?? configuration.backendLog)
-                    write("\(reply.operation.key)失败 [\(failure.code)]：\(diagnostic)")
+                    if !configuration.descriptor.swiftWorker {
+                        let diagnostic = failure.diagnostic ?? failure.presentation
+                        let write = epochMatches && accepted ? configuration.backendLog
+                            : (configuration.unscopedBackendLog ?? configuration.backendLog)
+                        write("\(reply.operation.key)失败 [\(failure.code)]：\(diagnostic)")
+                    }
                 }
             },
             onProtocolMismatch: { [weak self] failure in
@@ -637,8 +669,7 @@ package final class TrainerBackendSession {
                     $0.errorCode = failure.code
                     $0.error = "host.backend.error.protocolMismatch"
                 }
-                let diagnostic = failure.diagnostic ?? failure.presentation
-                configuration.backendLog("协议不兼容 [\(failure.code)]：\(diagnostic)")
+                configuration.logClientFailure("协议不兼容", failure)
             },
             onStderr: { clean in configuration.backendLog(clean) },
             onLog: configuration.log,
@@ -648,9 +679,8 @@ package final class TrainerBackendSession {
             onClientError: { [weak self] failure, terminal in
                 guard let self else { return }
                 self.preserveUnknownOutcome(failure)
-                let diagnostic = failure.diagnostic ?? failure.presentation
                 if terminal {
-                    configuration.backendLog("后端通信终止 [\(failure.code)]：\(diagnostic)")
+                    configuration.logClientFailure("后端通信终止", failure)
                     let recoveryOwned = self.client.isStarted
                         || self.recoveryWorkItem != nil
                         || self.restartPending
@@ -675,7 +705,7 @@ package final class TrainerBackendSession {
                         }
                     }
                 } else {
-                    configuration.backendLog("后端通信错误 [\(failure.code)]：\(diagnostic)")
+                    configuration.logClientFailure("后端通信错误", failure)
                     self.updateStatus {
                         $0.busy = self.client.hasInFlightRequest
                         $0.errorCode = failure.code
