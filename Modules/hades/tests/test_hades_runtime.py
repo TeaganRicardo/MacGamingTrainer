@@ -103,6 +103,16 @@ local function newHero(id)
   }
 end
 CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
+-- Thing properties belong to the engine object, independent of damage flags.
+local things = {}
+function GetThingDataValue(args)
+  return things[args.Id] and things[args.Id][args.Property] or false
+end
+function SetThingProperty(args)
+  local id = args.DestinationId
+  things[id] = things[id] or {}
+  things[id][args.Property] = args.Value
+end
 function SetPlayerInvulnerable(flag)
   CurrentRun.Hero.InvulnerableFlags[flag] = true
   CurrentRun.InvulnerableFlags[flag] = true
@@ -125,6 +135,7 @@ end
 -- Native SetupHeroObject clears protection each room and rebinds the native object.
 function SetupHeroObject(run)
   run.Hero.ObjectId = run.Hero.ObjectId + 1
+  things[run.Hero.ObjectId] = {}
   run.Hero.InvulnerableFlags = {}
   run.InvulnerableFlags = {}
   run.Hero.properties = {
@@ -670,8 +681,44 @@ assert(olympian.UpgradeOptions[1].Rarity == "Common")
 expectError("invalidValue", function() runtime.set_feature("boonRarityEnabled", 1) end)
 expectError("invalidValue", function() runtime.set_boon_rarity("Legendary") end)
 
+do
+  local id = CurrentRun.Hero.ObjectId
+  local function nativeForce(value)
+    SetThingProperty({ DestinationId = id, Property = "ImmuneToForce", Value = value })
+  end
+  local enabled = runtime.set_feature("invincibility", true)
+  assert(enabled.activeFeatures.invincibility and enabled.invincible and CurrentRun.InvulnerableFlags.NativeMenu)
+  assert(things[id] and things[id].ImmuneToForce, "damage protection alone still permits knockback")
+  -- A native surge starts and expires while Invincibility is on.
+  nativeForce(true)
+  nativeForce(false)
+  assert(things[id].ImmuneToForce, "native expiry dropped knockback protection")
+  SetThingProperty({ DestinationId = 999, Property = "ImmuneToForce", Value = false })
+  SetThingProperty({ DestinationId = id, Property = "Other", Value = 12 })
+  assert(things[999].ImmuneToForce == false and things[id].Other == 12)
+  runtime.set_feature("invincibility", true)
+  runtime.set_feature("invincibility", false)
+  assert(not things[id].ImmuneToForce, "repeat enable recaptured Trainer immunity")
+
+  nativeForce(true)
+  runtime.configure({ invincibility = true })
+  runtime.configure({ invincibility = false })
+  assert(things[id].ImmuneToForce, "removed pre-existing native immunity")
+  nativeForce(false)
+  runtime.set_feature("invincibility", true)
+  nativeForce(true)
+  runtime.set_feature("invincibility", false)
+  assert(things[id].ImmuneToForce, "removed immunity acquired while enabled")
+  nativeForce(false)
+  runtime.set_feature("invincibility", true)
+  things[id].ImmuneToForce = false
+  local partial = runtime.status()
+  assert(not partial.invincible and not partial.activeFeatures.invincibility, "reported only damage protection as active")
+  assert(runtime.set_feature("invincibility", true).invincible, "re-enable did not restore knockback protection")
+  runtime.set_feature("invincibility", false)
+  assert(not things[id].ImmuneToForce)
+end
 runtime.set_feature("invincibility", true)
-assert(runtime.status().invincible and CurrentRun.InvulnerableFlags.NativeMenu)
 runtime.set_feature("damageMultiplier", 3)
 runtime.set_feature("moveSpeedMultiplier", 2)
 runtime.set_feature("attackSpeedMultiplier", 4)
@@ -689,6 +736,7 @@ assert(a == "room" and b == nil and c == 7, "native return slots changed")
 near(unit.properties.Speed, 1620)
 near(unit.properties.ChargeTime, 0.5)
 assert(unit.properties.ClipSize == 7 and runtime.status().invincible)
+assert(things[unit.ObjectId].ImmuneToForce, "room transition lost knockback protection")
 assert(EquipPlayerWeapon() == "equipped")
 near(unit.properties.ChargeTime, 0.75)
 -- Restore the new weapon's native charge time for the remaining fixtures.
@@ -948,6 +996,7 @@ near(unit.properties.Speed, 594)
 near(unit.properties.ChargeTime, 2)
 near(unit.properties.Duration, 0.4)
 assert(unit.properties.ClipSize == 2 and not runtime.status().invincible)
+assert(not things[unit.ObjectId].ImmuneToForce, "Disable All left knockback protection enabled")
 assert(unit.InvulnerableFlags.NativeScene and CurrentRun.InvulnerableFlags.NativeScene)
 assert(unit.OutgoingDamageModifiers[1].Name == "NativeDamage" and unit.OutgoingDamageModifiers[2] == nil)
 local normalDrain = coroutine.create(PostEncounterDrainSuper)
@@ -1604,7 +1653,6 @@ function thread(fn, ...)
     assert(coroutine.resume(pendingReset))
   end
 end
-function SetThingProperty() end
 function AddInputBlock() end
 function RemoveInputBlock() end
 function AddTimerBlock() end

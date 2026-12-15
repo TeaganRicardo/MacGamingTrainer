@@ -34,6 +34,9 @@ function UpdateResourceUI(name, value) end
 function ValidateMaxHealth() end
 function AddOutgoingDamageModifier(unit, modifier) table.insert(unit.OutgoingDamageModifiers, modifier) end
 function AddIncomingDamageModifier(unit, modifier) table.insert(unit.IncomingDamageModifiers, modifier) end
+local thingProperties = {}
+function GetThingDataValue(args) return thingProperties[args.Property] or false end
+function SetThingProperty(args) thingProperties[args.Property] = args.Value end
 function SetPlayerInvulnerable(flag) CurrentRun.Hero.InvulnerableFlags[flag]=true; CurrentRun.InvulnerableFlags[flag]=true end
 function SetPlayerVulnerable(flag) CurrentRun.Hero.InvulnerableFlags[flag]=nil; CurrentRun.InvulnerableFlags[flag]=nil end
 -- Native spending refreshes the HUD, which is where the resident enforces a gold lock.

@@ -260,6 +260,19 @@ local function fillGauge(unit)
     runtime.fillingGauge = false
   end
 end
+local function immuneToForce(unit)
+  return GetThingDataValue({ Id = unit.ObjectId, Property = "ImmuneToForce" }) == true
+end
+local function mountForceImmunity(mounted, enabled)
+  if not enabled and mounted.nativeForceImmunity == nil then return end
+  local current = immuneToForce(mounted.unit)
+  if mounted.nativeForceImmunity == nil then mounted.nativeForceImmunity = current end
+  local desired = enabled or mounted.nativeForceImmunity
+  if current ~= desired then
+    runtime.nativeSetThingProperty({ DestinationId = mounted.objectId, Property = "ImmuneToForce", Value = desired })
+  end
+  if not enabled then mounted.nativeForceImmunity = nil end
+end
 local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
@@ -269,12 +282,14 @@ local function mount(unit, rebuilt)
   local desired = runtime.features
   if desired.invincibility then
     assert(type(unit.InvulnerableFlags) == "table" and type(CurrentRun.InvulnerableFlags) == "table"
-      and type(SetPlayerInvulnerable) == "function", "hades.error.outcomeUnknown")
+      and type(SetPlayerInvulnerable) == "function" and type(GetThingDataValue) == "function"
+      and type(runtime.nativeSetThingProperty) == "function", "hades.error.outcomeUnknown")
     if not unit.InvulnerableFlags[trainerFlag] then SetPlayerInvulnerable(trainerFlag) end
   elseif type(unit.InvulnerableFlags) == "table" and unit.InvulnerableFlags[trainerFlag] then
     assert(type(SetPlayerVulnerable) == "function", "hades.error.outcomeUnknown")
     SetPlayerVulnerable(trainerFlag)
   end
+  mountForceImmunity(mounted, desired.invincibility)
   mountIncomingDamage(unit)
   refillAmmo(unit)
   if desired.fullHealth and playable(unit) then unit.Health = unit.MaxHealth; UpdateHealthUI() end
@@ -472,9 +487,25 @@ local function installHooks()
       return table.unpack(result, 2, result.n)
     end
   end)
+  -- Hades I has a single force-immunity bit. Remember the game's latest
+  -- value (including the end of a surge) while the Trainer holds it on.
+  hook("SetThingProperty", function(original)
+    runtime.nativeSetThingProperty = original
+    return function(args, ...)
+      local mounted = runtime.mounted
+      if args.Property == "ImmuneToForce" and runtime.features.invincibility
+          and mounted and mounted.nativeForceImmunity ~= nil
+          and args.DestinationId == mounted.objectId and mounted.unit == hero() then
+        mounted.nativeForceImmunity = args.Value
+        if not args.Value then return end
+      end
+      return original(args, ...)
+    end
+  end)
   hook("SetupHeroObject", function(original)
     return function(...)
       local unit = hero()
+      if runtime.mounted then runtime.mounted.nativeForceImmunity = nil end
       if unit then runtime.movementOwners[unit] = nil end
       runtime.propertyDepth = runtime.propertyDepth + 1
       local result = table.pack(original(...))
@@ -979,8 +1010,9 @@ function runtime.status()
     activeFeatures[name] = requested and owned
     dormantFeatures[name] = requested and not owned
   end
-  activeFeatures.invincibility = activeFeatures.invincibility
-    and type(unit.InvulnerableFlags) == "table" and unit.InvulnerableFlags[trainerFlag] == true or false
+  local invincible = ready and type(unit.InvulnerableFlags) == "table"
+    and unit.InvulnerableFlags[trainerFlag] == true and immuneToForce(unit)
+  activeFeatures.invincibility = activeFeatures.invincibility and invincible
   activeFeatures.fullHealth = activeFeatures.fullHealth and unit.Health == unit.MaxHealth or false
   activeFeatures.infiniteAmmo = activeFeatures.infiniteAmmo and type(unit.Weapons) == "table"
     and (unit.Weapons.RangedWeapon or unit.Weapons.GunWeapon) and true or false
@@ -1051,7 +1083,7 @@ function runtime.status()
   return {
     status = status, scene = scene, roomName = roomName,
     heroReady = ready, resourcesReady = resourcesReady, heroId = ready and (runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":" .. instanceId(unit) .. ":" .. tostring(unit.ObjectId)) or "",
-    invincible = ready and type(unit.InvulnerableFlags) == "table" and unit.InvulnerableFlags[trainerFlag] == true or false,
+    invincible = invincible,
     health = ready and tonumber(unit.Health) or 0, maxHealth = ready and tonumber(unit.MaxHealth) or 0,
     money = ready and tonumber(CurrentRun.Money) or 0, rerolls = ready and tonumber(CurrentRun.NumRerolls) or 0,
     godGauge = ready and tonumber(unit.SuperMeter) or 0, maxGodGauge = ready and tonumber(unit.SuperMeterLimit) or 0,
