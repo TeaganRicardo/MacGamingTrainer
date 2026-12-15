@@ -3,7 +3,7 @@ import Foundation
 /// A read projection over a pinned document. Filtering and paging are presentation only;
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
-    static let projectedDomains = ["entities", "playerStats", "resources", "progression", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover", "advanced"]
+    static let projectedDomains = ["entities", "playerStats", "resources", "progression", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover", "investigate", "advanced"]
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -15,7 +15,8 @@ extension Hades2SaveCodec {
               ["records", "resources", "story", "growth", "all"].contains(scope),
               let path = (params["path"] ?? [Any]()) as? [Any], path.isEmpty || (domain == "advanced" && path.count <= 130),
               let filter = (params["stateFilter"] ?? "all") as? String,
-              filter == "all" || (domain == "discover" && Self.discoveryFilters.contains(filter)),
+              filter == "all" || (domain == "discover" && Self.discoveryFilters.contains(filter))
+                    || (domain == "investigate" && ["recorded", "notRecorded", "ambiguous", "unknown"].contains(filter)),
               let search = (params["search"] ?? "") as? String, search.unicodeScalars.count <= 256,
               let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
               let limit = BackendFiles.integer(params["limit"] ?? 100), (1...200).contains(limit) else {
@@ -24,6 +25,11 @@ extension Hades2SaveCodec {
         var page: SaveObject = ["domain": domain, "offset": offset, "limit": limit]
         let needle = search.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let zh = language == "zh-CN"
+        if domain == "investigate" {
+            let evidence = try investigationPage(document, language: language, search: search, filter: filter,
+                                                 offset: offset, limit: limit)
+            return page.merging(evidence) { _, value in value }
+        }
         if domain != "discover" { page["nativeEvidenceUnavailable"] = false }
         if domain == "advanced" {
             let result = try Hades2SaveAdvanced(zh: zh).browse(document, path: path, search: search, offset: offset, limit: limit)
@@ -136,6 +142,9 @@ extension Hades2SaveCodec {
             let state = try document.gameState()
             items += quests + cards
             items += try Hades2SaveHistory(text: text, zh: zh).objectives(state, includeStored: true, discovery: true)
+            let evidence = try investigationPage(document, language: language, search: search, filter: "all",
+                                                 offset: 0, limit: 100_000, includeUnobserved: filter != "all")
+            items += evidence["items"] as! [SaveObject]
             items = try discover(items + flags + relationships + equipment, document: document,
                                  search: needle, filter: filter, zh: zh)
         } else {
@@ -271,6 +280,20 @@ extension Hades2SaveCodec {
         ]
         var matches = [SaveObject]()
         for var row in rows {
+            // Investigation already matched the full bilingual cue corpus.
+            // Keep each physical path in the exclusion set below, even if
+            // its status or read-only policy hides this row from the page.
+            if row["domain"] as? String == "investigate" {
+                let status = row["status"] as! String
+                let owner = status == "recorded" ? "observed" : status == "notRecorded" ? "absent" : status
+                if filter == "all" {
+                    if search.isEmpty && owner != "observed" { continue }
+                } else if filter != "readOnly" && filter != owner { continue }
+                row["state"] = owner
+                row["reasonCode"] = row["blockReasonCode"]
+                matches.append(row)
+                continue
+            }
             let absentQuest = row["state"] as? String == "absent" && (row["id"] as! String).hasPrefix("quest:")
             let fields = absentQuest ? ["name", "rawId", "englishName"] : ["name", "rawId", "englishName", "chineseName", "group"]
             let terms = fields.compactMap { row[$0] as? String }
