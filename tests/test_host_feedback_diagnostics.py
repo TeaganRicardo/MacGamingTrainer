@@ -367,7 +367,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-feedback-diag-") as temporary:
         "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
     sha = git("rev-parse", "HEAD")
     manifest = temp / "selection.json"
-    manifest.write_text(json.dumps({"id": "all", "moduleIDs": ["hades2", "hades"]}))
+    module_ids = ["fixture_alpha", "fixture_beta"]
+    manifest.write_text(json.dumps({"id": "all", "moduleIDs": module_ids}))
     asset = temp / "assets.plist"
     asset.write_bytes(plistlib.dumps({"NSAccentColorName": "AccentColor"}))
 
@@ -404,7 +405,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-feedback-diag-") as temporary:
             "codeDirectoryHash": cdhash,
         }
         assert (identity["sourceRevision"], identity["origin"], identity["sourceState"]) == (sha, origin, state)
-        assert identity["productSelection"] == "all" and identity["moduleIDs"] == ["hades2", "hades"]
+        assert identity["productSelection"] == "all" and identity["moduleIDs"] == module_ids
         assert "private-build" not in json.dumps(identity)
         return identity, moved
 
