@@ -13,12 +13,12 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 from core.module_manifest import GameModuleManifest, SaveManagementSpec, SaveRootSpec  # noqa: E402
 from core.save_resolution import SaveProviderContext, resolve_save_files  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
+from deadcells_save_vectors import slot  # noqa: E402
 from games.deadcells.editor.binary import SlotCodec  # noqa: E402
 from games.deadcells.editor.workspace import make_settings_editor  # noqa: E402
 from games.deadcells.save_provider import DeadCellsSaveProvider  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
-from test_deadcells_binary_editor import slot  # noqa: E402
 
 HARNESS = r'''
 import Foundation

@@ -142,6 +142,25 @@ The original differential, binary and profile checks remain in place. This does
 not make the build legacy-free or cover the post-#1359 connected lifecycle and
 real-game acceptance needed for #1517.
 
+### Dead Cells Save codec vectors (#1530)
+
+`deadcells_save_vectors.py` builds slot and settings inputs with only the
+stdlib and states each outcome by hand: exact refusal text, catalog rows, and
+the edited chunk bytes or JSON. `test_deadcells_worker_binary.py` replays it
+with `-I -S` against the prebuilt Swift codec probe, then keeps the Python
+comparison on the same inputs. Tests that need slot bytes now take them from
+this file instead of `test_deadcells_binary_editor`, which imports the backend.
+
+| Legacy-backed coverage kept | Independent codec assertion |
+| --- | --- |
+| `test_deadcells_binary_editor` codec cases | Widening keeps unknown chunks. A checkpoint edit rewrites both copies and keeps the scene suffix; profile edits leave both copies alone. Rune and Boss Cell order, hidden tier 0 and duplicate tiers. Refusals for unknown runes, tiers and blueprints, ordered pairs, bounds and checksums. |
+| `test_deadcells_settings_codec` codec cases | Saved and current assist paths edit separately; unknown values survive. Type, range and unknown-field refusals. Malformed, duplicate, non-finite and unrecognized documents refuse. Each owned field accepts its upper bound. |
+| `test_deadcells_worker_binary` comparison | The same container, HXS and settings inputs, plus nine taken from the two tests above. |
+
+All three tests remain. Not covered here: editor queries (localized names and
+owners) and Core hot Apply. `test_deadcells_worker_save_provider.py` still
+compares those with Python; the offline contract replays only the Apply part.
+
 ### Dead Cells Host ownership (#1518, #1530)
 
 `test_deadcells_live_lifecycle_macos.py` runs the same Swift Host assertions
