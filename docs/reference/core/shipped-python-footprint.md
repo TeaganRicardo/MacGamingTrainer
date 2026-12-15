@@ -105,6 +105,41 @@ sandbox. Python generated the input and drove the test **outside** the App.
 This proves a signed, relocated standalone **worker** can read Save data without bundled Python.
 It does not cover the Host UI, Apply/restore, Dead Cells Workshop, or a separate Mac without Xcode.
 
+### Relocated Hades I diagnostic archive
+
+A separate Hades-only build from [`946c3a34`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/946c3a34ecb1ce2ac6e01a03c6252cfe21fc92d7)
+on the same arm64 build Mac produced this **local ad-hoc signed diagnostic ZIP, not a release
+or notarized build**. `hades-signed.zip` was 5,963,119 bytes with SHA-256
+`25cc9c5e23ed04aedfe2ef90123d01e87136d2a3889ae475bc44611908df25a5`.
+
+Repeat the archive and relocation steps above with selection `hades`. On two fresh relocations,
+strict signature verification passed and the 22 payload entries matched the extracted paths and
+bytes; the ZIP also included 33 AppleDouble metadata entries. The selected and active module was
+`hades` only. The copied module manifest matched source, and `Contents/Helpers/hades-worker` was
+the only worker. The App contained no `Resources/Python/`, `Backend/core/server.py`, `libpython`,
+`.py` or `.pyc`. Under the same restricted read probe, the checkout's `AGENTS.md` was denied
+and the relocated manifest was readable.
+
+Use [`hades_save.build_save`](../../../Modules/hades/tests/fixtures/hades_save.py) to create
+`Profile1.sav` with Darkness 43 and `Profile1_Temp.sav` with 53. In the disposable Hades Save root,
+write `activeProfile` as `SGB1` plus `sized("Profile1")`, give `Profile1.v.sav` a timestamp one
+nanosecond newer than the main save, and add synthetic `.ctrls` and `.sjson` companions. Generate
+`Profile3.sav` with Darkness 91 and flip the checksum byte at offset 4. Use the same JSONL harness
+but read Darkness with `save_editor_detail` and entry ID `resource:MetaPoints`.
+
+| Offline receipt | Verified result |
+| --- | --- |
+| `hello` | Hades I, Host protocol 6 and module protocol 10. |
+| Inventory, default open, detail | Selected `Profile1_Temp.sav`; its SHA-256 matched and the typed number was 53. |
+| Explicit main open and detail | `Profile1.sav` SHA-256 matched and the typed number was 43. |
+| Open nonexistent `Profile99.sav` | `save_editor_invalid`; `hades.saveEditor.error.operationFailed`; “Missing or unsupported source.” |
+| Open bad-checksum `Profile3.sav` | `save_editor_invalid`; `hades.saveEditor.error.checksumMismatch`; “Checksum mismatch”. |
+| Reopen checkpoint and close | Same hash and 53; clean close and worker exit. All seven input files were byte-identical. |
+
+This checks the standalone Hades I worker and read-only Save path; it does not cover Host UI,
+Apply/restore, installed games, or a separate Mac without Xcode. Python ran only as the external
+fixture generator and harness. No hosted runner was used for these measurements.
+
 ### Repeat on the next signed build
 
 1. Compare the ZIP hashes below with `shasum -a 256`. For Actions, extract the outer artifact first;
