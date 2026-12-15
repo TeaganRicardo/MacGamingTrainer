@@ -415,11 +415,13 @@ def write_archive(app, archive):
     subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(archive)], check=True)
 
 
-def _probe_local_workers(app, selection):
+def _probe_local_workers(app, selection, *, swift_only=False):
     """Run only hello, from a trusted local build, never from the source checkout."""
     resources = app / 'Contents/Resources'
     server = resources / 'Backend/core/server.py'
     for module in selection.modules:
+        if swift_only and module.id not in selection.swift_ids:
+            continue
         manifest = resources / 'Modules' / module.id / 'module.json'
         # The Swift worker has one executable. Its slices were checked
         # statically; hello exercises only the slice chosen by the local OS.
@@ -448,7 +450,8 @@ def _probe_local_workers(app, selection):
             print(f'{module.id} ({label}): extracted worker hello and shutdown verified')
 
 
-def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False, swift_worker=None):
+def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False,
+                   probe_local_swift_workers=False, swift_worker=None):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
@@ -458,8 +461,9 @@ def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=Fal
         if signature.returncode:
             raise ValueError(f'Delivered App failed strict signature verification: {archive}\n'
                              f'{signature.stderr.strip()}')
-        if probe_local_workers:
-            _probe_local_workers(app, load_selection(game_id, swift_worker=swift_worker))
+        if probe_local_workers or probe_local_swift_workers:
+            selection = load_selection(game_id, swift_worker=swift_worker)
+            _probe_local_workers(app, selection, swift_only=probe_local_swift_workers)
 
 
 def main(argv=None):
@@ -470,13 +474,19 @@ def main(argv=None):
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
                              'including its strict code signature, instead of the App itself')
-    parser.add_argument('--probe-local-workers', action='store_true',
+    probes = parser.add_mutually_exclusive_group()
+    probes.add_argument('--probe-local-workers', action='store_true',
                         help='with --archive, run an offline hello using each extracted worker. '
                              'Only for your own trusted local builds; never use with downloaded Apps.')
+    probes.add_argument('--probe-local-swift-workers', action='store_true',
+                        help='with --archive, run an offline hello only for extracted Swift workers '
+                             'on the local slice. Only for your own trusted local builds.')
     parser.add_argument('--linked-sdk', help='require this linked macOS SDK and the declared minimum OS in every slice')
     args = parser.parse_args(argv)
     if args.probe_local_workers and not args.archive:
         parser.error('--probe-local-workers requires --archive')
+    if args.probe_local_swift_workers and not args.archive:
+        parser.error('--probe-local-swift-workers requires --archive')
     if args.linked_sdk is not None and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}', args.linked_sdk):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
@@ -484,7 +494,8 @@ def main(argv=None):
             app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker)
             write_archive(app, args.archive)
             verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk,
-                           probe_local_workers=args.probe_local_workers, swift_worker=args.swift_worker)
+                           probe_local_workers=args.probe_local_workers,
+                           probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker)
             verified = args.archive
         else:
             verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk,
