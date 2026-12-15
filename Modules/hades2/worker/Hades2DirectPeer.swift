@@ -137,7 +137,11 @@ final class Hades2DirectPeer: Hades2PreparedPeer {
 
 /// Resolves the live Hades II process and constructs a build-verified Direct
 /// connection on each Connect without holding stale target state across launches.
-final class Hades2SessionProvider {
+protocol Hades2SessionProviding: AnyObject {
+    func prepare(presence: Hades2Presence, profiles: Hades2Profiles) throws -> (connection: Hades2Connection, target: BackendTarget)
+}
+
+final class Hades2SessionProvider: Hades2SessionProviding {
     private let moduleDirectory: URL
     private let probe: BackendTargetProbe
     private let journal: RuntimeRecoveryJournal

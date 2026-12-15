@@ -96,6 +96,10 @@ final class Hades2Presence {
     }
 
     func observe(_ latest: Snapshot?) throws -> WorkerReply {
+        try observeSnapshot(latest).reply
+    }
+
+    func observeSnapshot(_ latest: Snapshot?) throws -> (reply: WorkerReply, matched: Bool) {
         let owner = try observedApplication()?.lifetime
         let pid = owner?.pid
         let current = latest.flatMap { owner?.same($0.owner) == true ? $0 : nil }
@@ -114,6 +118,6 @@ final class Hades2Presence {
         }
         state["runtimeImageRequired"] = requiresImage(owner)
         let target: [String: Any] = pid.map { ["kind": "process", "pid": $0] } ?? ["kind": "observation"]
-        return WorkerReply(state, target: target)
+        return (WorkerReply(state, target: target), current != nil)
     }
 }

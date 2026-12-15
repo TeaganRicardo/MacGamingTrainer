@@ -1,10 +1,61 @@
 import Darwin
 import Foundation
+import MGTMailboxClient
 
 /// Live Lua 5.2 fixture for Swift-vs-Python parity testing (#1503/#1504/#1505/#1506).
 /// Drives `offline_resident.lua` (`serve-mailbox` mode) over stdin/stdout pipes so
 /// the real shipped `hades.lua` executes every resident command without needing C Lua headers.
-private final class LiveLuaSource: Hades2ResidentSource {
+private final class LiveLuaFixtureState {
+    let url: URL?
+    let defaultPID: Int32
+
+    init(url: URL?, defaultPID: Int32) {
+        self.url = url
+        self.defaultPID = defaultPID
+    }
+
+    func read() -> [String: Any] {
+        guard let url,
+              let data = try? Data(contentsOf: url),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [:] }
+        return dict
+    }
+
+    func write(_ dict: [String: Any]) {
+        guard let url, let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    var currentLifetime: ProcessLifetime {
+        let state = read()
+        let pid = (state["pid"] as? NSNumber)?.int32Value ?? defaultPID
+        let identity = (state["identity"] as? String) ?? "live-lua-A"
+        return ProcessLifetime(pid: pid, identity: identity)
+    }
+
+    var isBooting: Bool {
+        (read()["booting"] as? NSNumber) === kCFBooleanTrue
+    }
+
+    func consumeFlag(_ key: String) -> Bool {
+        var state = read()
+        guard (state[key] as? NSNumber) === kCFBooleanTrue else { return false }
+        state.removeValue(forKey: key)
+        write(state)
+        return true
+    }
+
+    func consumeString(_ key: String, matching expected: String) -> Bool {
+        var state = read()
+        guard state[key] as? String == expected else { return false }
+        state.removeValue(forKey: key)
+        write(state)
+        return true
+    }
+}
+
+private final class LiveLuaSource: Hades2ConnectingSource {
     let lifetime: ProcessLifetime
     var tainted = false
     let resultLimit: Int = 8192
@@ -17,6 +68,8 @@ private final class LiveLuaSource: Hades2ResidentSource {
     private let resourceRecovery: Hades2ResourceRecovery
     private let resident: Hades2ResidentProgram
     private let timeWarpStateURL: URL?
+    private let fixtureState: LiveLuaFixtureState
+    private let onClose: (() -> Void)?
     private var generationBootstrapped = false
     private var pendingAck = false
     private var serial = 0
@@ -30,10 +83,14 @@ private final class LiveLuaSource: Hades2ResidentSource {
         moduleDirectory: URL,
         lifetime: ProcessLifetime,
         journal: RuntimeRecoveryJournal,
-        timeWarpStateURL: URL? = nil
+        timeWarpStateURL: URL? = nil,
+        fixtureState: LiveLuaFixtureState,
+        onClose: (() -> Void)? = nil
     ) throws {
         self.lifetime = lifetime
         self.timeWarpStateURL = timeWarpStateURL
+        self.fixtureState = fixtureState
+        self.onClose = onClose
         resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: lifetime)
         resident = try Hades2ResidentProgram(moduleDirectory: moduleDirectory)
 
@@ -108,6 +165,8 @@ private final class LiveLuaSource: Hades2ResidentSource {
         return Data(text.utf8)
     }
 
+    func didConnect() {}
+
     func requireUsable() throws {
         try resourceRecovery.requireUsable(tainted: tainted)
     }
@@ -117,6 +176,9 @@ private final class LiveLuaSource: Hades2ResidentSource {
     }
 
     func status(acknowledgedRevision: Int?) throws -> Data {
+        if fixtureState.isBooting {
+            throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: "Game still loading")
+        }
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let observe = "__MacGamingTrainerV1.observe(\"status\",{includeCatalogs=false},\(Hades2LuaCodec.literal(nonce)),\(acknowledgedRevision.map(String.init) ?? "nil"))"
         let dispatch = "return __MacGamingTrainerV1.encodeStatus(\(observe),\(resultLimit))"
@@ -172,7 +234,16 @@ private final class LiveLuaSource: Hades2ResidentSource {
             acknowledgedRevision: acknowledgedRevision
         )
         return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
-            try self.eval(command, source: source)
+            if self.fixtureState.consumeFlag("loseNextReply") {
+                self.tainted = true
+                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
+                                    diagnostic: "Injected lost reply for \(command)")
+            }
+            if self.fixtureState.consumeString("failNextCommand", matching: command) {
+                throw WorkerFailure("lua_error", "Injected Lua failure for \(command)",
+                                    diagnostic: "Injected Lua failure for \(command)")
+            }
+            return try self.eval(command, source: source)
         }
     }
 
@@ -199,7 +270,12 @@ private final class LiveLuaSource: Hades2ResidentSource {
     func acknowledge(_ receipt: [String: Any]?) throws {
         guard pendingAck else { return }
         pendingAck = false
-        try resourceRecovery.acknowledge(receipt) {}
+        let failAck = fixtureState.consumeFlag("failNextAck")
+        try resourceRecovery.acknowledge(receipt) {
+            if failAck {
+                throw Hades2ResidentObservation.Failure("Injected acknowledgement failure")
+            }
+        }
     }
 
     private func readTimeWarpState() -> [String: Any] {
@@ -276,6 +352,108 @@ private final class LiveLuaSource: Hades2ResidentSource {
             process.terminate()
             process.waitUntilExit()
         }
+        onClose?()
+    }
+}
+
+private final class LiveLuaPeer: Hades2PreparedPeer {
+    let target: BackendTarget
+    let socketPath: String
+    private let fixtureState: LiveLuaFixtureState
+    private let makeSource: (ProcessLifetime) throws -> LiveLuaSource
+
+    init(
+        target: BackendTarget,
+        fixtureState: LiveLuaFixtureState,
+        makeSource: @escaping (ProcessLifetime) throws -> LiveLuaSource
+    ) {
+        self.target = target
+        self.socketPath = "/tmp/mgt-live-lua-\(target.lifetime.pid).sock"
+        self.fixtureState = fixtureState
+        self.makeSource = makeSource
+    }
+
+    func current() -> ProcessLifetime? { fixtureState.currentLifetime }
+
+    func warmPing(until deadline: ContinuousClock.Instant) throws -> MailboxReply? {
+        MailboxReply(status: 0, value: UInt32(target.lifetime.pid), number: 0,
+                     ready: true, tainted: false, diagnostic: "")
+    }
+
+    func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
+        ["id": request.id, "result": true,
+         "state": ["pid": NSNull(), "pendingResumePid": NSNull(), "cleanupPending": false, "tainted": false]]
+    }
+
+    func ping(until deadline: ContinuousClock.Instant) throws -> MailboxReply? {
+        MailboxReply(status: 0, value: UInt32(target.lifetime.pid), number: 0,
+                     ready: true, tainted: false, diagnostic: "")
+    }
+
+    func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource {
+        guard isCurrent() else { throw MailboxFailure.notSent(0) }
+        return try makeSource(target.lifetime)
+    }
+}
+
+private final class LiveLuaConnectProvider: Hades2SessionProviding {
+    private let luaBinary: URL
+    private let fixtureScript: URL
+    private let runtimeScript: URL
+    private let moduleDirectory: URL
+    private let gameBundle: URL
+    private let journal: RuntimeRecoveryJournal
+    private let timeWarpStateURL: URL?
+    private let fixtureState: LiveLuaFixtureState
+    private var activeProducers: Set<String> = []
+
+    init(
+        luaBinary: URL,
+        fixtureScript: URL,
+        runtimeScript: URL,
+        moduleDirectory: URL,
+        gameBundle: URL,
+        journal: RuntimeRecoveryJournal,
+        timeWarpStateURL: URL?,
+        fixtureState: LiveLuaFixtureState
+    ) {
+        self.luaBinary = luaBinary
+        self.fixtureScript = fixtureScript
+        self.runtimeScript = runtimeScript
+        self.moduleDirectory = moduleDirectory
+        self.gameBundle = gameBundle
+        self.journal = journal
+        self.timeWarpStateURL = timeWarpStateURL
+        self.fixtureState = fixtureState
+    }
+
+    func prepare(presence: Hades2Presence, profiles: Hades2Profiles) throws -> (connection: Hades2Connection, target: BackendTarget) {
+        let lifetime = fixtureState.currentLifetime
+        let target = BackendTarget(
+            lifetime: lifetime,
+            executable: TrainerTargetExecutable(gameBundle.appendingPathComponent("Contents/MacOS/Hades II").path)
+        )
+        let key = "\(lifetime.pid):\(lifetime.identity ?? "")"
+        let peer = LiveLuaPeer(target: target, fixtureState: fixtureState) { [self] owner in
+            if self.activeProducers.contains(key) {
+                throw MailboxFailure.rejected(1, "Another live producer owns this mailbox")
+            }
+            self.activeProducers.insert(key)
+            return try LiveLuaSource(
+                luaBinary: self.luaBinary,
+                fixtureScript: self.fixtureScript,
+                runtimeScript: self.runtimeScript,
+                moduleDirectory: self.moduleDirectory,
+                lifetime: owner,
+                journal: self.journal,
+                timeWarpStateURL: self.timeWarpStateURL,
+                fixtureState: self.fixtureState,
+                onClose: { [weak self] in self?.activeProducers.remove(key) }
+            )
+        }
+        let text = Hades2InstalledText(game: gameBundle)
+        let connection = Hades2Connection(peer: peer, journal: journal, text: text, now: { .now })
+        return (connection, target)
     }
 }
 
@@ -290,18 +468,41 @@ extension Hades2Worker {
         let moduleDirectory = URL(fileURLWithPath: env["MGT_LIVE_MODULE_DIR"]!)
         let home = URL(fileURLWithPath: env["HOME"]!)
         let pid = Int32(env["MGT_LIVE_PID"] ?? "4242") ?? 4242
-        let lifetime = ProcessLifetime(pid: pid, identity: "live-lua-A")
+        let fixtureState = LiveLuaFixtureState(
+            url: env["MGT_LIVE_FIXTURE_STATE"].map { URL(fileURLWithPath: $0) },
+            defaultPID: pid
+        )
         let gameBundle = root.appendingPathComponent("Fixture.app")
 
         let probe = try BackendTargetProbe(
             targetApplication: ["executablePathSuffix": "Fixture.app/Contents/MacOS/Hades II"],
-            candidates: { [.init(pid: pid, command: "Hades II")] },
+            candidates: {
+                let current = fixtureState.currentLifetime
+                return [.init(pid: current.pid, command: "Hades II")]
+            },
             path: { _ in gameBundle.appendingPathComponent("Contents/MacOS/Hades II").path },
-            identify: { _ in lifetime }
+            identify: { _ in fixtureState.currentLifetime }
         )
         let presence = Hades2Presence(directory: dataDirectory, probe: probe)
         let profiles = try Hades2Profiles(directory: dataDirectory, home: home, manifest: manifest, recovery: presence.recovery())
         let timeWarpStateURL = env["MGT_LIVE_TIME_WARP_STATE"].map { URL(fileURLWithPath: $0) }
+        if env["MGT_LIVE_CONNECT_MODE"] == "1" {
+            let provider = LiveLuaConnectProvider(
+                luaBinary: luaBinary,
+                fixtureScript: fixtureScript,
+                runtimeScript: runtimeScript,
+                moduleDirectory: moduleDirectory,
+                gameBundle: gameBundle,
+                journal: presence.journal,
+                timeWarpStateURL: timeWarpStateURL,
+                fixtureState: fixtureState
+            )
+            let codec = Hades2SaveCodec(installation: .missing, manifest: manifest)
+            let saves = try WorkerSave(dataDirectory: dataDirectory, codec: codec, running: { false })
+            self.init(reader: nil, presence: presence, saves: (saves, codec), profiles: profiles, provider: provider)
+            return
+        }
+        let lifetime = fixtureState.currentLifetime
         let source = try LiveLuaSource(
             luaBinary: luaBinary,
             fixtureScript: fixtureScript,
@@ -309,7 +510,8 @@ extension Hades2Worker {
             moduleDirectory: moduleDirectory,
             lifetime: lifetime,
             journal: presence.journal,
-            timeWarpStateURL: timeWarpStateURL
+            timeWarpStateURL: timeWarpStateURL,
+            fixtureState: fixtureState
         )
         let text = Hades2InstalledText(game: gameBundle)
         let reader = Hades2SnapshotReader(source: source, text: text, journal: presence.journal)
