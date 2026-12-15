@@ -973,6 +973,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func resetTargetObservation() {
+        selectedManagedTraitID = ""
         runtimeImageRequired = false
         connected = false
         scene = "unknown"
@@ -1109,12 +1110,18 @@ final class Hades2TrainerModel: TrainerHostModel {
         )
         let wasConnected = connected
         let oldPID = pid
+        let targetChanged = patch.pid.isPresent && oldPID != patch.pid.value
 
+        if patch.connected == false || targetChanged {
+            // A sparse report from a replacement process cannot verify an old trait row.
+            currentRunTraits = []
+            currentRunTraitScope = .currentRun
+            selectedManagedTraitID = ""
+        }
         if let value = patch.connected, wasConnected && !value { invalidateTextEdits() }
-        if patch.pid.isPresent, oldPID != patch.pid.value { invalidateTextEdits() }
+        if targetChanged { invalidateTextEdits() }
         if let value = patch.connected { connected = value }
         if patch.pid.isPresent { pid = patch.pid.value }
-        let targetChanged = patch.pid.isPresent && oldPID != pid
         if patch.connected == false || targetChanged {
             resources = []
             materialObservationVersion = nil

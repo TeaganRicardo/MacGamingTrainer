@@ -762,6 +762,55 @@ struct Main {
         check(chaosParams["level"] == nil, "nonstackable Chaos pair forwarded a level")
         check(chaosParams["encounters"] == nil, "Chaos pair overrode native duration: \(chaosParams)")
 
+        func traitStatus(_ pid: Int, generation: String? = nil, connected: Bool = true) -> [String: Any] {
+            var status: [String: Any] = ["pid": pid, "connected": connected, "status": "ready", "scene": "run",
+                                         "capabilities": ["traitMutation": true]]
+            if let generation {
+                status["currentRunTraits"] = [["generationId": generation, "runId": "run-table-1",
+                                               "instanceId": "4242", "name": "OmegaExplodeBoon",
+                                               "level": 2, "rarity": "Rare", "levelCapability": "increaseOne"]]
+                status["currentRunTraitIdentityScope"] = generation + "-scope"
+                status["currentRunTraitIdentityPersistent"] = true
+            }
+            return status
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
+            guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
+            model.selectedManagedTraitID = old.id
+            model.applyBackendPayload(traitStatus(4141))
+            check(model.selectedManagedTrait == old && model.currentRunTraitScope.identityScope == "generation-55-scope",
+                  "same-owner sparse status cleared a valid trait observation")
+            model.applyBackendPayload(traitStatus(5151))
+            model.setTraitLevel(old, targetLevel: "5")
+            check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
+                  && model.selectedManagedTraitID.isEmpty, "replacement kept the earlier process's trait owner")
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
+            guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
+            model.selectedManagedTraitID = old.id
+            model.applyBackendPayload(traitStatus(4141, connected: false))
+            check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
+                  && model.selectedManagedTraitID.isEmpty, "disconnect kept the earlier trait observation")
+            model.applyBackendPayload(traitStatus(4141))
+            model.setTraitLevel(old, targetLevel: "5")
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
+            model.selectedManagedTraitID = model.currentRunTraits.first?.id ?? ""
+            model.applyBackendPayload(traitStatus(5151, generation: "generation-56"))
+            guard let fresh = model.currentRunTraits.first else { fail("replacement trait was not decoded") }
+            check(fresh.generationID == "generation-56" && model.selectedManagedTraitID.isEmpty
+                  && model.currentRunTraitScope.identityScope == "generation-56-scope",
+                  "the replacement packet did not supply its own trait observation")
+            model.setTraitLevel(fresh, targetLevel: "5")
+        }
+        let freshEdit = commands(at: commandLog).last
+        check(freshEdit?["command"] as? String == "set_trait_level"
+              && (freshEdit?["params"] as? [String: Any])?["generationId"] as? String == "generation-56",
+              "replacement dispatched the wrong trait owner")
+
         // The same Core level editor serves multiple native targets. A target
         // change resets its draft; unchanged observations retain the draft.
         try withModel(expectedNewCommands: 0) { model in
