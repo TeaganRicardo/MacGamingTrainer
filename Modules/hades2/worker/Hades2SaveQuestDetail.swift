@@ -260,6 +260,7 @@ private struct InvestigationEvidence {
             // against the localized text from this same capture.
             for (name, script) in sceneScripts { scenes.scan(script, file: name, target: target) }
         }
+        sceneScripts.removeAll()
     }
 
     private mutating func capture(_ owner: String, _ name: String, _ folder: URL) {
@@ -330,6 +331,10 @@ private struct InvestigationEvidence {
     }
 
     private var context: SaveObject {
+        sourceContext.merging(["canStage": false, "stageID": "", "futureEligibility": "unknown"]) { _, value in value }
+    }
+
+    private var sourceContext: SaveObject {
         let manifest = #"{"roots":[\#(roots.map(quote).joined(separator: ","))],"inputs":[\#(inputs.joined(separator: ","))]}"#
         let verification = reset == expected ? "matched" : (reset == nil ? "missing" : "mismatch")
         let provenance: SaveObject = [
@@ -340,18 +345,14 @@ private struct InvestigationEvidence {
         return [
             "sourceStatus": verification == "matched" ? "available" : verification,
             "sourceIdentity": saveHash(Data(manifest.utf8)), "sourceProvenance": provenance, "sourceErrors": errors,
-            "canStage": false, "stageID": "", "futureEligibility": "unknown",
         ]
     }
 
     func page(file: Hades2SaveDocument, language: String, search: String, filter: String,
               offset: Int, limit: Int, includeUnobserved: Bool) -> SaveObject {
-        var evidence = context
+        var evidence = sourceContext
         let result = scenes.investigation(file: file, language: language, source: evidence, search: search,
                                           filter: filter, offset: offset, limit: limit, includeUnobserved: includeUnobserved)
-        evidence["canStage"] = nil
-        evidence["stageID"] = nil
-        evidence["futureEligibility"] = nil
         evidence["items"] = result.items
         evidence["total"] = result.total
         return evidence

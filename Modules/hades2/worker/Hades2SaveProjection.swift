@@ -142,6 +142,9 @@ extension Hades2SaveCodec {
             let state = try document.gameState()
             items += quests + cards
             items += try Hades2SaveHistory(text: text, zh: zh).objectives(state, includeStored: true, discovery: true)
+            let evidence = try investigationPage(document, language: language, search: search, filter: "all",
+                                                 offset: 0, limit: 100_000, includeUnobserved: filter != "all")
+            items += evidence["items"] as! [SaveObject]
             items = try discover(items + flags + relationships + equipment, document: document,
                                  search: needle, filter: filter, zh: zh)
         } else {
@@ -277,6 +280,20 @@ extension Hades2SaveCodec {
         ]
         var matches = [SaveObject]()
         for var row in rows {
+            // Investigation already matched the full bilingual cue corpus.
+            // Keep each physical path in the exclusion set below, even if
+            // its status or read-only policy hides this row from the page.
+            if row["domain"] as? String == "investigate" {
+                let status = row["status"] as! String
+                let owner = status == "recorded" ? "observed" : status == "notRecorded" ? "absent" : status
+                if filter == "all" {
+                    if search.isEmpty && owner != "observed" { continue }
+                } else if filter != "readOnly" && filter != owner { continue }
+                row["state"] = owner
+                row["reasonCode"] = row["blockReasonCode"]
+                matches.append(row)
+                continue
+            }
             let absentQuest = row["state"] as? String == "absent" && (row["id"] as! String).hasPrefix("quest:")
             let fields = absentQuest ? ["name", "rawId", "englishName"] : ["name", "rawId", "englishName", "chineseName", "group"]
             let terms = fields.compactMap { row[$0] as? String }

@@ -986,7 +986,14 @@ request("bad-revoke", "save_editor_stage", repaired, gear("aspect:BaseStaffAspec
 try Data(contentsOf: root.appendingPathComponent("saves/Profile11.sav")).write(to: root.appendingPathComponent("repaired.sav"))
 let duplicateRoot = request("duplicate-root", "save_editor_open", [:], ["source": key(13), "target": key(13)])
 request("duplicate-default", "save_editor_query", duplicateRoot, ["domain": "discover", "limit": 200])
-request("duplicate-readonly", "save_editor_query", duplicateRoot, ["domain": "discover", "stateFilter": "readOnly", "limit": 200])
+// Source-backed dialogue can move a duplicate flag beyond the first page.
+let blockedFilter: Object = ["domain": "discover", "stateFilter": "readOnly", "limit": 200]
+let blockedPage = request("duplicate-readonly", "save_editor_query", duplicateRoot, blockedFilter)
+for offset in stride(from: 200, to: blockedPage["total"] as! Int, by: 200) {
+    var filter = blockedFilter
+    filter["offset"] = offset
+    request("duplicate-readonly-\(offset)", "save_editor_query", duplicateRoot, filter)
+}
 let equipCard = card("ChanneledCast:Equipped", true)
 let give = gift("Hecate", "GiftPoints", 8)
 for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [equipCard, claim]].enumerated() {
@@ -998,6 +1005,14 @@ for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [eq
 try Data(contentsOf: root.appendingPathComponent("saves/Profile13.sav")).write(to: root.appendingPathComponent("duplicate.sav"))
 let social = request("social-open", "save_editor_open", [:], ["source": key(12), "target": key(12)])
 request("scene-detail-duplicate", "save_editor_detail", social, ["entryId": "investigate:NPC's\tline", "language": "en"])
+for language in ["en", "zh-CN"] {
+    for domain in ["investigate", "discover"] {
+        request("scene-duplicate-\(domain)-\(language)", "save_editor_query", social,
+            ["domain": domain, "language": language, "search": "NPC's", "stateFilter": "ambiguous"])
+    }
+    request("scene-spelling-\(language)", "save_editor_query", social,
+        ["domain": "investigate", "language": language, "search": "Caf"])
+}
 request("flags", "save_editor_query", social, ["domain": "flags", "language": "zh-CN"])
 request("dialogue", "save_editor_query", social, ["domain": "dialogue", "language": "en"])
 request("scene", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "zh-CN", "search": "Café"])
@@ -1386,6 +1401,12 @@ EVENT_SCENES = b"""WandererData = {
 }"""
 
 
+PLAYBACK_SCENES = b"""OtherTable = {
+    AchillesTrueEnding01 = { Cue = "/VO/Zero" },
+    NotAPlayback = { Cue = "/VO/Zero" },
+}"""
+
+
 NESTED_SCENES = b"""WandererData = {
     WandererB = {
         { Cue = "/VO/Shared" },
@@ -1512,6 +1533,8 @@ def investigation_cases(root, quests, history):
     assert leaf["evidence"] == "recorded" and leaf["text"].endswith("Comparison: >=, Value: 3")
     assert leaf["observation"] is not None
     wanderer = scripts / "NPCData_Wanderer.lua"
+    check("scene-detail-index-linked", scripts / "z.lua", PLAYBACK_SCENES, scene="AchillesTrueEnding01")
+    assert expected["scene-detail-index-linked"]["definitions"][0]["cueIDs"] == ["Zero"]
     check("scene-detail-index-only", wanderer, NESTED_SCENES, scene="AchillesTrueEnding01")
     assert expected["scene-detail-index-only"]["status"] == "notRecorded"
     check("scene-detail-nested", wanderer, NESTED_SCENES, scene="WandererB")
@@ -1629,7 +1652,26 @@ def linked_scene_cases(root, quests, history):
         assert investigate("GuestVisit", file="Scripts/StoryResetData.lua")["sourceStatus"] == "missing"
         assert investigate("GuestVisit", file="Scripts/StoryResetData.lua", data=b"-- changed")["sourceStatus"] == "mismatch"
         assert investigate("AchillesTrueEnding01", state="notRecorded")["items"][0]["playbackKnown"]
+        linked, = investigate("AchillesTrueEnding01 Zero", file="Scripts/z.lua", data=PLAYBACK_SCENES)["items"]
+        assert linked["playbackKnown"] and linked["entityId"] is None
+        assert not investigate("NotAPlayback Zero", file="Scripts/z.lua", data=PLAYBACK_SCENES)["items"]
+        partial = investigate("GuestVisit", file=chinese, data=b"\xff")
+        assert partial["sourceErrors"] and partial["sourceIdentity"] != default["sourceIdentity"]
+        assert partial["items"][0]["status"] == "recorded"
         assert investigate("") == default
+        # Discovery must preserve investigation status and reason without
+        # exposing a second raw identity for the same saved path.
+        def discover(term, state, **kwargs):
+            return check(term, language, domain="discover", state=state, **kwargs)["items"]
+
+        observed, = discover("GuestVisit", "observed")
+        assert observed["id"] == recorded["id"] and observed["reasonCode"] == recorded["blockReasonCode"]
+        assert not discover("访客 first", "editable")
+        assert discover("访客 first", "readOnly") == [observed]
+        assert discover("旅人 dusk", "absent")[0]["id"] == authored["id"]
+        assert discover("Echo", "unknown", file=script)[0]["id"] == "investigate:WandererB"
+        assert discover("Echo", "ambiguous", workspace=history)[0]["status"] == "ambiguous"
+        assert discover("GuestVisit", "all", file="Scripts/StoryResetData.lua")[0]["reasonCode"] == "sourceUnavailable"
     # Same installed text, different save: only the scene definitions survive.
     check(workspace=history)
     check()
@@ -2688,7 +2730,12 @@ def exercise(root):
         assert answers[f"prior-{i}"] == answers[f"retained-{i}"]
     observed = {row["id"] for row in answers["duplicate-default"]["items"]}
     assert "flag:HasPinnedAnyBoon" in observed and "flag:" not in observed
-    blocked, = [row for row in answers["duplicate-readonly"]["items"] if row["id"] == "flag:"]
+    first = answers["duplicate-readonly"]
+    blocked_rows = list(first["items"])
+    for offset in range(200, first["total"], 200):
+        blocked_rows.extend(answers[f"duplicate-readonly-{offset}"]["items"])
+    assert len(blocked_rows) == first["total"]
+    blocked, = [row for row in blocked_rows if row["id"] == "flag:"]
     assert blocked["state"] == "ambiguous" and blocked["reasonCode"] == "ambiguousOwner"
     assert not blocked["editable"] and not blocked["mutationKinds"] and blocked["value"] is None
     assert (root / "duplicate.sav").read_bytes() == initial["Profile13.sav"]
@@ -2706,6 +2753,15 @@ def exercise(root):
     duplicate = social.investigate("investigate:NPC's\tline", "en")
     assert duplicate["status"] == "ambiguous" and not duplicate["canStage"]
     assert answers["scene-detail-duplicate"] == dict(duplicate, baselineGeneration=answers["social-open"]["baselineGeneration"])
+    for language in ("en", "zh-CN"):
+        for domain in ("investigate", "discover"):
+            page = social.query(domain=domain, language=language, search="NPC's", stateFilter="ambiguous")
+            row, = page["items"]
+            assert row["status"] == "ambiguous" and not row["editable"]
+            assert answers[f"scene-duplicate-{domain}-{language}"]["items"] == page["items"]
+        page = social.query(domain="investigate", language=language, search="Caf")
+        assert [row["rawId"] for row in page["items"]] == ["Café", "Cafe\u0301"]
+        assert answers[f"scene-spelling-{language}"]["items"] == page["items"]
     assert answers["flags"]["items"] == social.query(domain="flags", language="zh-CN")["items"]
     dialogue = social.query(domain="dialogue", language="en")["items"]
     assert answers["dialogue"]["items"] == dialogue
