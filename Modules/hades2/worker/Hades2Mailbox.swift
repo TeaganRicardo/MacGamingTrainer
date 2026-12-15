@@ -15,13 +15,27 @@ protocol Hades2ResidentSource: AnyObject {
     func catalog(generation: String) throws -> Data
     func page(offset: Int, catalogGeneration: String?) throws -> Data
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
     func acknowledge(_ receipt: [String: Any]?) throws
+    func recordUnknown(_ receipt: [String: Any]?) throws
     func invalidateGeneration()
     func close(allowSpeedReset: Bool) throws
 }
 
 extension Hades2ResidentSource {
+    func recordUnknown(_ receipt: [String: Any]?) throws {}
     func invalidateGeneration() {}
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+    }
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+    }
 }
 
 /// A value change belongs to the generation from which it was chosen.
@@ -67,9 +81,9 @@ final class Hades2ResourceRecovery {
         throw WorkerFailure("restart_required", "hades2.error.restartRequired")
     }
 
-    func send(_ change: Hades2ResourceChange, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
+    func send(method: String, requestID: String?, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
         let request: RecoveryRequest
-        do { request = try journal.begin(lifetime, method: "set_resource", requestID: change.requestID) }
+        do { request = try journal.begin(lifetime, method: method, requestID: requestID) }
         catch RecoveryFailure.unknown {
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         } catch RecoveryFailure.confirmed {
@@ -84,6 +98,16 @@ final class Hades2ResourceRecovery {
             if !tainted(), try !journal.finish(request) { throw RecoveryFailure.lifetime }
             throw error
         }
+    }
+
+    func send(_ change: Hades2ResourceChange, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
+        try send(method: "set_resource", requestID: change.requestID, tainted: tainted, execute: execute)
+    }
+
+    func recordUnknown(_ receipt: [String: Any]?) throws {
+        guard let mutation else { return }
+        _ = try journal.finish(mutation, outcome: .unknown, receipt: receipt)
+        self.mutation = nil
     }
 
     func acknowledge(_ receipt: [String: Any]?, release: () throws -> Void) throws {
@@ -180,30 +204,24 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         generationBootstrapped = false
     }
 
-    private func effectiveTimeout() throws -> TimeInterval {
-        guard let connectDeadline else { return timeout }
+    private func effectiveTimeout(override: TimeInterval? = nil) throws -> TimeInterval {
+        let base = override ?? timeout
+        guard let connectDeadline else { return base }
         let remaining = ContinuousClock.now.duration(to: connectDeadline)
         let seconds = Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
         guard seconds > 0.01 else {
             throw WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: "Connect deadline expired")
         }
-        return min(timeout, seconds)
+        return min(base, seconds)
     }
 
     // An opaque string in a Lua 5.2 literal must preserve the exact UTF-8 bytes, including controls.
     private func literal(_ value: String) -> String {
-        let digits = Array("0123456789abcdef".utf8)
-        var bytes: [UInt8] = [34]
-        for byte in value.utf8 {
-            if byte >= 32 && byte != 34 && byte != 92 { bytes.append(byte) }
-            else { bytes += [92, 120, digits[Int(byte >> 4)], digits[Int(byte & 15)]] }
-        }
-        bytes.append(34)
-        return String(decoding: bytes, as: UTF8.self)
+        Hades2LuaCodec.literal(value)
     }
 
-    private func execute(_ source: String) throws -> Data {
-        let budget = try effectiveTimeout()
+    private func execute(_ source: String, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
+        let budget = try effectiveTimeout(override: overrideTimeout)
         let activeMailbox = try ensureMailbox()
         var slotClosed = false
         let reply: MailboxCommandReply
@@ -300,23 +318,45 @@ final class Hades2Mailbox: Hades2ConnectingSource {
     }
 
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
+        try mutate(
+            command: "set_resource",
+            params: ["resource": change.resource, "amount": change.amount, "requestId": change.requestID],
+            generation: change.generation,
+            requestID: change.requestID,
+            acknowledgedRevision: acknowledgedRevision,
+            timeout: nil
+        )
+    }
+
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
-        let command = """
-        local m=__MacGamingTrainerV1
-        if not m or m.traitInventoryGeneration~=\(literal(change.generation)) then error("Hades II generation changed",0) end
-        local tray=type(ActiveScreens)=="table" and ActiveScreens.TraitTrayScreen or nil
-        if tray then
-          if type(thread)~="function" or type(TraitTrayScreenClose)~="function" then
-            return m.encodeObservation({__trainerTraitTrayHandoff="unsupported"})
-          end
-          if not tray.Closing then thread(TraitTrayScreenClose,tray) end
-          return m.encodeObservation({__trainerTraitTrayHandoff="closing"})
-        end
-        return m.encodeObservation(m.observe("set_resource",
-          {resource=\(literal(change.resource)),amount=\(change.amount),requestId=\(literal(change.requestID)),includeCatalogs=false},
-          \(literal(change.generation)),\(acknowledgedRevision)))
-        """
-        return try resourceRecovery.send(change, tainted: { self.tainted }) { try self.execute(command) }
+        let source = try Hades2LuaCodec.mutationSource(
+            command: command,
+            params: params,
+            generation: generation,
+            acknowledgedRevision: acknowledgedRevision
+        )
+        return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
+            try self.execute(source, timeout: overrideTimeout)
+        }
+    }
+
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        let source = try Hades2LuaCodec.batchSource(
+            calls: calls,
+            generation: generation,
+            acknowledgedRevision: acknowledgedRevision
+        )
+        return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
+            try self.execute(source, timeout: overrideTimeout ?? 5.0)
+        }
+    }
+
+    func recordUnknown(_ receipt: [String: Any]?) throws {
+        try resourceRecovery.recordUnknown(receipt)
     }
 
     func acknowledge(_ receipt: [String: Any]?) throws {

@@ -76,6 +76,13 @@ hades2_keys = set(tables["hades2"]["en"])
 for key in {rule["key"] for rule in error_presentation.REGISTRY} | {error_presentation.RUNTIME_FALLBACK_KEY}:
     assert key in hades2_keys, f"Hades II backend key {key} is not localized"
 
+sys.path.insert(0, str(ROOT / "Modules/hades2/tools"))
+import generate_hades2_runtime_errors as runtime_error_codegen  # noqa: E402
+
+assert runtime_error_codegen.OUTPUT.read_text(encoding="utf-8") == runtime_error_codegen.render(), (
+    "Hades2RuntimeErrorPresentation.generated.swift is out of date with error_presentation.py"
+)
+
 for raw, expected in {
     "(#Echo) 回声祝福": "回声祝福",
     "（#Echo） 回声祝福": "回声祝福",
