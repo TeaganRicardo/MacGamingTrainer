@@ -368,7 +368,12 @@ request("extra-query", "save_editor_query", extras, ["domain": "advanced", "lang
 request("extra-detail", "save_editor_detail", extras, ["entryId": extra(4), "language": "en"])
 request("extra-target", "save_editor_target", extras, ["target": key(18)])
 request("extra-review", "save_editor_review", extras, ["language": "zh-CN"])
-let draftKeys = (1...7).map(extra) + [notable(2)]
+// A valid sibling preserves run 1. A scalar in any RunHistory
+// slot disables that semantic owner, not run 1's physical key.
+let sibling = #"advanced:["GameState","RunHistory",8.0]:1"#
+let draftKeys = (1...7).map(extra) + [notable(2), "history:run:1:GameplayTime",
+    #"advanced:["GameState","RunHistory",1,"GameplayTime"]:0"#, "playerStat:TotalTime"]
+request("sibling-table", "save_editor_stage", extras, field(sibling, ["luaType": "table", "entries": [Object]()] as Object))
 let edited = request("extra-apply", "save_editor_apply", extras, ["allowRunning": true, "draftEntryIds": draftKeys])
 try Data(contentsOf: extraPath).write(to: root.appendingPathComponent("extras.sav"))
 request("extra-last", "save_editor_stage", edited, ["entryId": extra(7), "operation": "unset", "language": "en"])
@@ -382,6 +387,7 @@ for i in [4, 7] {
     request("extra-shift-\(i)", "save_editor_detail", edited, ["entryId": extra(i), "language": "en"])
 }
 request("extra-name", "save_editor_stage", edited, field(notable(2), "Second"))
+request("sibling-leaf", "save_editor_stage", edited, field(sibling, ["luaType": "string", "value": "leaf"]))
 request("extra-compact", "save_editor_apply", edited, ["allowRunning": true, "draftEntryIds": draftKeys])
 try Data(contentsOf: extraPath).write(to: root.appendingPathComponent("extras-compact.sav"))
 request("extra-close", "save_editor_close", edited)
@@ -1670,6 +1676,8 @@ def check_extras(root, service, game, answers):
     review("extra-review", editor.review(language="zh-CN"))
     for key in ("extra-conflict", "extra-reverse"):
         assert answers[key]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    sibling = 'advanced:["GameState","RunHistory",8.0]:1'
+    local = ["history:run:1:GameplayTime", 'advanced:["GameState","RunHistory",1,"GameplayTime"]:0', "playerStat:TotalTime"]
     for suffix, answer in (("", "extra-apply"), ("-compact", "extra-compact")):
         if suffix:
             generation = answers["extra-apply"]["baselineGeneration"]
@@ -1682,8 +1690,10 @@ def check_extras(root, service, game, answers):
             for i in (4, 7):
                 check_detail(answers[f"extra-shift-{i}"], editor, generation)
             editor.stage(draft_ids[-1], "set", "Second")
-        result = editor.apply(draft_entry_ids=draft_ids)
+        editor.stage(sibling, "set", typed_value("leaf" if suffix else table({})))
+        result = editor.apply(draft_entry_ids=draft_ids + local)
         assert answers[answer]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"]
+        assert [entry for entry in result["continuousDraftEntryIds"] if entry in local] == (local[1:] if suffix else local)
         actual = Hades2SaveDocument.load(root / f"extras{suffix}.sav")
         assert actual.header == editor.document.header
         assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
@@ -2116,6 +2126,7 @@ def exercise(root):
     names.lua_values.extend([None, "\udcff"])
     (saves / "Profile17.sav").write_bytes(names.to_bytes())
     extras = Hades2SaveDocument.from_bytes(document(18, "payload"))
+    extras.lua_state["GameState"]["RunHistory"] = table({1: table({"GameplayTime": 0.5}), 8: table({"RunResult": 999})})
     extras.lua_values.extend([0, None, "Café", "\udcff", table({"Original": True}), float("nan"),
                               LuaTable(0, 2, [("\udcfe", None), ("\udcfe", True)])])
     (saves / "Profile18.sav").write_bytes(extras.to_bytes())
