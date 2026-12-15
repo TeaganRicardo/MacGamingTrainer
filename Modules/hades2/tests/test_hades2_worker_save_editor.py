@@ -374,14 +374,23 @@ do {
     }
     for (i, id) in [#"advanced:["Future"]:new"#, #"advanced:["GameState","Future"]:new"#,
                     #"advanced:["GameState","Resources","Future"]:new"#, #"save-container:["header","Future"]:new"#,
-                    #"save-container:["payload",8,"1"]:new"#].enumerated() {
+                    #"save-container:["payload",8,"1"]:new"#, #"save-container:["payload",8,"\udc7f"]:new"#,
+                    #"save-container:["payload",8,"\udcFE"]:new"#, #"save-container:["payload",8,"\ud800"]:new"#,
+                    #"save-container:["payload",8,"\udcc3\udca9"]:new"#,
+                    #"advanced:["GameState","Resources","\udcfe"]:new"#].enumerated() {
         request("append-direct-\(i)", "save_editor_stage", appending,
                 field(id, ["luaType": "nil"] as Object), failure: true)
     }
     request("append-kept", "save_editor_review", appending, ["language": "zh-CN"])
-    request("append-apply", "save_editor_apply", appending,
+    let aliases = ["8,2.0", "8.0,2", "8.0,2.0", "8,-0.0", "8,0.0", "8,3", "8,false"].map {
+        #"save-container:["payload",\#($0)]:new"#
+    }
+    let published = request("append-apply", "save_editor_apply", appending,
             ["draftEntryIds": [namesID, payloadID, notable(1), extra(1),
-                               #"save-container:["header","notable_lua_data",9]:new"#, #"save-container:["payload",10]:new"#]])
+                               #"save-container:["header","notable_lua_data",9]:new"#, #"save-container:["payload",10]:new"#] + aliases])
+    for (i, path) in [["GameState", "AdvancedFixture", "Members"] as [Any], [["saveContainer": "payload"], 8]].enumerated() {
+        request("append-reopen-\(i)", "save_editor_query", published, ["domain": "advanced", "language": "en", "path": path])
+    }
     try Data(contentsOf: root.appendingPathComponent("saves/Profile21.sav")).write(to: root.appendingPathComponent("append.sav"))
     request("append-close", "save_editor_close", appending)
 }
@@ -555,7 +564,8 @@ do {
     request("replace-pinned", "save_editor_query", nested,
             ["domain": "advanced", "language": "en", "path": ["GameState", "RunHistory"]])
     let drafts = children.prefix(5).map { $0["entryId"] as! String } + mainEdits.map { $0["entryId"] as! String }
-        + ["playerStat:TotalTime", "playerStat:GameplayTime", table, member, counter]
+        + ["playerStat:TotalTime", "playerStat:GameplayTime", table, member, counter,
+           #"save-container:["payload",1,"\udcff","Future"]:new"#]
     let published = request("child-apply", "save_editor_apply", nested, ["allowRunning": true, "draftEntryIds": drafts])
     try Data(contentsOf: root.appendingPathComponent("saves/Profile20.sav")).write(to: root.appendingPathComponent("child.sav"))
     request("replace-reopen", "save_editor_detail", published, ["entryId": table, "language": "en"])
@@ -2148,9 +2158,10 @@ def check_children(root, service, game, answers):
     # Replacement retains the exact raw child ID and semantic path on
     # disk, but neither can inherit a text draft from the previous table.
     drafts.extend(item["entryId"] for item in replacements[:3])
+    drafts.append(r'save-container:["payload",1,"\udcff","Future"]:new')
     result = editor.apply(draft_entry_ids=drafts)
     check_detail(answers["replace-reopen"], editor, answers["child-apply"]["baselineGeneration"])
-    assert answers["child-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [drafts[0], drafts[3], *drafts[5:7], *drafts[9:13], "playerStat:TotalTime"]
+    assert answers["child-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [drafts[0], drafts[3], *drafts[5:7], *drafts[9:13], "playerStat:TotalTime", drafts[-1]]
     actual = Hades2SaveDocument.load(root / "child.sav")
     assert actual.header == editor.document.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
@@ -2225,6 +2236,9 @@ def append_cases():
                    language="en", rejected=True)
         yield add(parent, 10, "ten")
         yield add(parent, 2, table({"nested": True}))
+        for key in ("\udcfe", "x\udcfe", "\U000100fe\udc80", "\\udcfe"):
+            yield add(parent, key, 42)
+        yield dict(verb="detail", entryId=prefix + r'"\udcfe"]:new', language="en")
         yield add(parent, "Café", "\udcff")
         yield add(parent, "Cafe\u0301", "distinct")
         yield add(parent, float("inf"), -0.0)
@@ -2232,7 +2246,10 @@ def append_cases():
         yield dict(verb="detail", entryId=child, language="en")
         yield dict(verb="stage", entryId=child, operation="set", value=typed_value("edited"), language="en")
         yield dict(verb="unstage", entryId=child, language="en")
-        yield add(parent, False, None)
+        if parent == extra:
+            yield add(parent, 0, 43)
+        else:
+            yield add(parent, False, None)
         yield dict(verb="stage", entryId=parent, operation="unset", value=None, language="en", rejected=True)
         yield dict(verb="detail", entryId=parent, language="en")
 
@@ -2257,9 +2274,13 @@ def check_appends(root, service, game, answers):
     drafts = [NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data",1]:0',
               'save-container:["payload",1]:0', 'save-container:["header","notable_lua_data",9]:new',
               'save-container:["payload",10]:new']
-    result = editor.apply(draft_entry_ids=drafts)
+    aliases = [f'save-container:["payload",{pair}]:new' for pair in ("8,2.0", "8.0,2", "8.0,2.0", "8,-0.0", "8,0.0", "8,3", "8,false")]
+    result = editor.apply(draft_entry_ids=drafts + aliases)
     assert answers["append-apply"]["verified"] and answers["append-apply"]["baselineGeneration"] != generation
-    assert answers["append-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == drafts[:4]
+    assert answers["append-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == drafts[:4] + aliases[-2:]
+    for i, path in enumerate((["GameState", "AdvancedFixture", "Members"], [{"saveContainer": "payload"}, 8])):
+        expected = editor.query(domain="advanced", path=path, language="en")
+        assert answers[f"append-reopen-{i}"]["items"] == expected["items"], i
     actual = Hades2SaveDocument.load(root / "append.sav")
     assert actual.header == editor.document.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)

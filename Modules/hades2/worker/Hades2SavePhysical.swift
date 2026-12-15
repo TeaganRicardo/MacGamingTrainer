@@ -70,6 +70,25 @@ extension Hades2SaveAdvanced {
             }
         }
 
+        // Python compares payload keys as Unicode scalars after surrogateescape.
+        // Use the same lossless byte walk for ordering and opaque identities.
+        static func scalars(_ bytes: Data) -> AnyIterator<UInt32> {
+            var index = bytes.startIndex
+            return AnyIterator {
+                guard index < bytes.endIndex else { return nil }
+                var decoder = UTF8(), tail = bytes[index...].makeIterator()
+                switch decoder.decode(&tail) {
+                case .scalarValue(let scalar):
+                    index += scalar.utf8.count
+                    return scalar.value
+                case .error:
+                    defer { index += 1 }
+                    return 0xdc00 + UInt32(bytes[index])
+                case .emptyInput: preconditionFailure("Missing path byte")
+                }
+            }
+        }
+
         var identity: String {
             switch self {
             case .integer(let n): return n.stringValue
@@ -80,12 +99,8 @@ extension Hades2SaveAdvanced {
                 // Match the escaped path token, including Python's surrogate
                 // escapes for individual non-UTF8 Lua bytes.
                 var result = "\""
-                var index = bytes.startIndex
-                while index < bytes.endIndex {
-                    var decoder = UTF8(), tail = bytes[index...].makeIterator()
-                    switch decoder.decode(&tail) {
-                    case .scalarValue(let scalar):
-                        index += scalar.utf8.count
+                for code in Self.scalars(bytes) {
+                    if let scalar = Unicode.Scalar(code) {
                         switch scalar {
                         case "\"": result += "\\\""
                         case "\\": result += "\\\\"
@@ -98,10 +113,8 @@ extension Hades2SaveAdvanced {
                         default:
                             for unit in scalar.utf16 { result += String(format: "\\u%04x", unit) }
                         }
-                    case .error:
-                        result += String(format: "\\udc%02x", bytes[index])
-                        index += 1
-                    case .emptyInput: preconditionFailure("Missing path byte")
+                    } else {
+                        result += String(format: "\\u%04x", code)
                     }
                 }
                 return result + "\""

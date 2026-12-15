@@ -27,14 +27,14 @@ extension Hades2SaveAdvanced {
             return false
         }
 
-        func invalidatesDraft(at path: [Int]) -> Bool {
+        func invalidatesDraft(at path: [Int], absent: Bool) -> Bool {
             if member != nil { return false }
             if let vector { return appendAt == nil && vector == .extras && path[0] != 0 }
             if after == nil {
                 if indices.count == 1 { return path[0] >= indices[0] }
                 // Only the final index is serialized in the row ID. Sibling
                 // suffixes move, but their descendants retain their own IDs.
-                if path.count == indices.count, path.dropLast() == indices.dropLast(),
+                if !absent, path.count == indices.count, path.dropLast() == indices.dropLast(),
                    path.last! > indices.last! { return true }
             }
             return structural && path.starts(with: indices)
@@ -131,7 +131,7 @@ extension Hades2SaveAdvanced {
                 switch (left.key, right.key) {
                 case let (.boolean(a), .boolean(b)): return !a && b
                 case let (.number(a), .number(b)): return a < b
-                case let (.string(a), .string(b)): return a.lexicographicallyPrecedes(b)
+                case let (.string(a), .string(b)): return Key.scalars(a).lexicographicallyPrecedes(Key.scalars(b))
                 case (.boolean, _), (.number, .string): return true
                 default: return false
                 }

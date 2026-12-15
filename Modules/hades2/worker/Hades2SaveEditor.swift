@@ -139,9 +139,13 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                     }
                 } else if let path = row["payloadIndices"] as? [Int] {
                     let id = row["id"] as! String
-                    let missing = path[0] == 0 ? !codec.mainDrafts.contains(id)
-                        : codec.payloadChanges.contains(where: { $0.member?.id == id })
-                    guard missing || codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
+                    let key = (row["newKey"] as? Hades2SaveAdvanced.Key)?.lookup
+                    let missing = path[0] == 0 ? !codec.mainDrafts.contains(id) : key.map { key in
+                        codec.payloadChanges.contains { $0.indices == path && $0.member?.key == key }
+                    } ?? false
+                    guard missing || codec.payloadChanges.contains(where: {
+                        $0.invalidatesDraft(at: path, absent: key != nil)
+                    }) else { continue }
                 } else if let key = Int(raw) {
                     guard let removed = codec.compactedNames?.key, key >= removed else { continue }
                 } else {
