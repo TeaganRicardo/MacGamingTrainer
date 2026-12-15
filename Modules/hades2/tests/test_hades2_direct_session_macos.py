@@ -527,18 +527,35 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("prepare")
             assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.prepareWhileRunning", row
 
-            # Failed candidate cleanup (early boot -> waiting): cold bootstrap installs mailbox,
-            # first status returns waiting (clean refusal withdraws status reservation & discards lease),
-            # then once ready, warm Connect succeeds without re-running bootstrap.
+            # Connecting while the game is still booting (missing SessionState) keeps
+            # the verified lease in waiting/loading state instead of dropping it, and
+            # promotes cleanly on the next status once the game is ready.
             row, _ = client.call("connect", {"probeRuntime": True})
-            assert row["ok"] is False and row["error"]["code"] == "waiting", row
+            assert row["ok"] is True and row["result"]["connected"] is True, row
+            assert row["result"]["status"] == "waiting" and row["result"]["scene"] == "loading", row
+            assert run1.proc is not None and run1.proc.stdout is not None
+            hooked1 = read_fixture_line(run1.proc.stdout, deadline=time.monotonic() + 5.0, description="run1 hooked")
+            assert hooked1 == "hooked", hooked1
 
             run1.set_scene("ready")
-            row, _ = client.call("connect", {"probeRuntime": True})
+            row, _ = client.call("status")
             assert row["ok"] is True, row
             assert row["result"]["connected"] is True and row["result"]["status"] == "ready", row
             assert row["result"]["health"] == 88 and row["result"]["catalogGeneration"] == "gen-1", row
             assert row["targetScope"] == {"kind": "process", "pid": run1.pid}, row
+
+            # Editing a setting while connected must preserve connected state (never report disconnect)
+            row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
+            assert row["ok"] is True, row
+            assert row["result"].get("connected", True) is True, row
+
+            # Diagnostics works while connected and reports live runtime checks
+            row, _ = client.call("diagnostics")
+            assert row["ok"] is True and row["targetScope"] == {"kind": "process", "pid": run1.pid}, row
+            diag_checks = {c["id"]: c for c in row["result"]["checks"]}
+            assert diag_checks["runtimeRefresh"]["ok"] is True, diag_checks["runtimeRefresh"]
+            assert diag_checks["process"]["detail"] == str(run1.pid), diag_checks["process"]
+            assert diag_checks["luaConnection"]["ok"] is True, diag_checks["luaConnection"]
 
             # Prepare refused while connected
             row, _ = client.call("prepare")
@@ -558,11 +575,29 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready" and row["result"]["health"] == 88, row
 
-            # Generation reset triggers automatic single re-bootstrap of hades.lua
+            # Soft generation reset (__MacGamingTrainerV1 nil) triggers automatic single re-bootstrap
             run1.set_scene("reset-gen-once")
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready", row
             assert row["result"]["catalogGeneration"] == "gen-2", row
+
+            # Native lua_State reload (GENERATION_CHANGED = -1000 closing the slot) transparently
+            # opens a fresh mailbox slot and re-bootstraps hades.lua without needing a restart.
+            (run1.workdir / "reload_lua").write_text("1", encoding="utf-8")
+            assert run1.proc is not None and run1.proc.stdout is not None
+            reloaded = read_fixture_line(run1.proc.stdout, deadline=time.monotonic() + 5.0, description="run1 reloaded")
+            assert reloaded == "reloaded", reloaded
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["result"]["catalogGeneration"] == "gen-3", row
+
+            # A clean pre-reply Lua error during status withdraws its reservation and does NOT
+            # force a game restart.
+            run1.set_scene("lua-fail-once")
+            row, _ = client.call("status")
+            assert row["ok"] is False and row["error"]["code"] == "lua_error", row
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
 
             # Deferred Connect (probeRuntime=false) -> waiting -> observe_status -> status admission
             row, _ = client.call("disconnect")
@@ -579,15 +614,24 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready" and row["result"]["health"] == 88, row
 
-            # Lua error during initial status preserves durable unknown recovery and blocks
-            # subsequent Connect on the same process lifetime until the game restarts.
-            row, _ = client.call("disconnect")
-            assert row["ok"] is True, row
-            run1.set_scene("lua-fail-once")
-            row, _ = client.call("connect", {"probeRuntime": True})
-            assert row["ok"] is False and row["error"]["code"] == "lua_error", row
-            row, _ = client.call("connect", {"probeRuntime": True})
+            # True unknown outcome persists durable unknown recovery, reports restart_required
+            # on connected scan, reports outcome_unknown (not generic operation_failed) on
+            # subsequent status, and blocks reconnect on the same process lifetime.
+            run1.set_scene("unknown-once")
+            row, _ = client.call("status")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+
+            row, _ = client.call("scan")
+            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+
+            row, _ = client.call("status")
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is False and row["error"]["code"] == "restart_required", row
+            assert row["state"]["recovery"]["outcome"] == "unknown", row
 
             eval_log = run1.eval_lines()
             assert any("bootstrap=1" in line for line in eval_log), eval_log
@@ -628,6 +672,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
             row, _ = client.call("disconnect")
             assert row["ok"] is True, row
+
+            # After a good reconnect on run2 retired run1's journal, detached observations
+            # (e.g. reset_desired) must NOT revive run1's stale recovery warning.
+            row, _ = client.call("reset_desired")
+            assert row["ok"] is True and row["result"]["status"] == "disconnected", row
+            assert row["result"]["recovery"] is None, row
 
         # Final restore brings the disposable executable back to exact original bytes
         row, _ = client.call("restore")

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MGTMailboxClient
 
 /// The selected diagnostic uses the same manifest, Host, adapter and wire as the regular build.
 /// Only this fixture can turn a synthetic transcript into resident reads.
@@ -167,6 +168,9 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource {
         // Even the same PID and birth token cannot keep the old binding alive.
         precondition(leaseCurrent?() != true && isCurrent() && self.deadline == deadline)
+        if transcript.connect == "stalledLease" {
+            throw MailboxFailure.rejected(Int32(MGT_RDV_WAITING), "Game mailbox stalled")
+        }
         leaseCurrent = isCurrent
         try record("lease")
         connecting = true

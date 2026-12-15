@@ -100,7 +100,7 @@ final class Hades2DirectPeer: Hades2PreparedPeer {
     func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
         guard request.lifetime.same(target.lifetime), request.socketPath == socketPath,
               current() != nil, ContinuousClock.now < request.deadline else {
-            throw MailboxFailure.notSent(ESRCH)
+            throw MailboxBootstrapPipes.NotSent(request)
         }
         return try handoff(request, target)
     }
