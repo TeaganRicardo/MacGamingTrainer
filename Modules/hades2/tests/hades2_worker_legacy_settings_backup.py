@@ -153,8 +153,19 @@ def check_legacy_settings_backup(root, run):
         def files(folder):
             return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
+        def complete_migration():
+            # The wire emits a delta; the second write must change the value.
+            state, enabled, written = send(home, ("reload_preferences", {}),
+                ("set_desired", {"feature": "invincibility", "value": True}),
+                ("set_desired", {"feature": "invincibility", "value": False}))
+            assert state["ok"] and not state["result"].get("warnings"), state
+            marker = json.loads((data / PREFS).read_bytes())
+            assert marker["relocatedTo"] == "hades2/desired-state.json" and marker["sourceWasPresent"] is True
+            assert enabled["ok"] and written["ok"] and written["result"]["invincibility"] is False, (enabled, written)
+            assert json.loads((data / "hades2" / PREFS).read_bytes())["invincibility"] is False
+
         seed(newer)
-        assert send(home, ("reload_preferences", {}))[0]["ok"]
+        complete_migration()
         assert not archive.exists(), "mixed data must not be represented as a verified v0.5.1 restore"
         first = files(mixed)
         partial = json.loads(first["manifest.json"])
@@ -163,13 +174,13 @@ def check_legacy_settings_backup(root, run):
 
         # A later legitimate old root can still produce the first verified pair.
         seed(originals)
-        assert send(home, ("reload_preferences", {}))[0]["ok"]
+        complete_migration()
         manifest = verify(home, data, originals)
         assert files(mixed) == first
 
         # A later mixed retry cannot replace either previously published copy.
         seed(newer)
-        assert send(home, ("reload_preferences", {}))[0]["ok"]
+        complete_migration()
         assert verify(home, data, originals) == manifest and files(mixed) == first
 
     print("Hades II legacy rollback: preservation, retry, missing inputs and mixed formats verified")
