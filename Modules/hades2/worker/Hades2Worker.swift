@@ -8,6 +8,8 @@ final class Hades2Worker: WorkerAdapter {
     static let actionFields: Set<String> = ["requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId"]
     private let presence: Hades2Presence
     private let connection: Hades2Connection?
+    private let provider: Hades2SessionProvider?
+    private let preparation: Hades2Preparation?
     private enum Session {
         case waiting(Hades2Connection.Candidate)
         case observed(Hades2SnapshotReader)
@@ -55,8 +57,11 @@ final class Hades2Worker: WorkerAdapter {
     func replyReplayed() { previous = nil }
 
     init(reader: Hades2SnapshotReader?, presence: Hades2Presence, saves: Saves? = nil, profiles: Hades2Profiles? = nil,
-         connection: Hades2Connection? = nil) {
+         connection: Hades2Connection? = nil, provider: Hades2SessionProvider? = nil,
+         preparation: Hades2Preparation? = nil) {
         self.connection = connection
+        self.provider = provider
+        self.preparation = preparation
         self.presence = presence
         self.profiles = profiles
         self.saves = saves
@@ -127,34 +132,111 @@ final class Hades2Worker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
         }
-        if action == .connect, let connection {
-            let target = connection.peer.target
-            switch session {
-            case .waiting, .observed: throw WorkerFailure.invalid("Already connected")
-            case .restartRequired(let owner):
-                guard target.lifetime.replaces(owner) else {
-                    throw WorkerFailure("restart_required", "hades2.error.restartRequired")
-                }
-            case nil: break
-            }
+        if action == .connect, connection != nil || provider != nil {
             for key in ["probeRuntime", "recoverLostAttach"] {
                 if let value = params[key], (value as? NSNumber) !== kCFBooleanTrue, (value as? NSNumber) !== kCFBooleanFalse {
                     throw WorkerFailure("invalid_request", "hades2.error.\(key)Boolean")
                 }
             }
+            let activeConnection: Hades2Connection
+            let target: BackendTarget
+            if let connection {
+                target = connection.peer.target
+                switch session {
+                case .waiting, .observed: throw WorkerFailure.invalid("Already connected")
+                case .restartRequired(let owner):
+                    guard target.lifetime.replaces(owner) else {
+                        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                    }
+                    session = nil
+                case nil: break
+                }
+                activeConnection = connection
+            } else {
+                guard let provider, let profiles else {
+                    throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+                }
+                switch session {
+                case .waiting(let candidate):
+                    if try presence.observedApplication()?.lifetime.same(candidate.owner) == true {
+                        throw WorkerFailure.invalid("Already connected")
+                    }
+                    try retire()
+                case .observed(let currentReader):
+                    if try presence.observedApplication()?.lifetime.same(currentReader.latest.owner) == true {
+                        throw WorkerFailure.invalid("Already connected")
+                    }
+                    try retire()
+                case .restartRequired, nil: break
+                }
+                do {
+                    (activeConnection, target) = try provider.prepare(presence: presence, profiles: profiles)
+                } catch {
+                    previous = nil
+                    errorState = profiles.observation()
+                    throw error
+                }
+                if case .restartRequired(let owner) = session {
+                    guard target.lifetime.replaces(owner) else {
+                        previous = nil
+                        errorState = profiles.observation()
+                        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                    }
+                    session = nil
+                }
+            }
             previous = nil
             let candidate: Hades2Connection.Candidate
-            do { candidate = try connection.prepare(target) }
+            do { candidate = try activeConnection.prepare(target) }
             catch let failure as WorkerFailure where failure.code == "restart_required" {
                 // The peer can require restart before a lease exists. Keep the
                 // same owner fence as a lost acknowledgement or failed release.
                 session = .restartRequired(target.lifetime)
+                errorState = profiles?.observation()
                 throw failure
+            } catch {
+                errorState = profiles?.observation()
+                throw error
             }
             session = .waiting(candidate)
             return try admit(candidate, deferred: params["probeRuntime"] as? Bool == false)
         }
         switch action {
+        case .prepare, .restore:
+            guard let preparation, let profiles else {
+                throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+            }
+            switch session {
+            case .waiting, .observed:
+                throw WorkerFailure("invalid_request", "hades2.error.disconnectBeforePrepare",
+                                    diagnostic: "请断开连接并退出游戏后操作。")
+            case .restartRequired, nil: break
+            }
+            previous = nil
+            do {
+                let info = action == .prepare
+                    ? try preparation.prepare(presence: presence, scan: profiles.scan)
+                    : try preparation.restore(presence: presence, scan: profiles.scan)
+                let refreshed = try profiles.refresh(presence)
+                var payload = refreshed.payload
+                payload["operation"] = info
+                return publish(WorkerReply(payload, target: refreshed.target), full: true)
+            } catch {
+                errorState = profiles.observation()
+                throw error
+            }
+        case .launch:
+            guard let preparation, let profiles else {
+                throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+            }
+            previous = nil
+            do {
+                try preparation.launch()
+                return try publish(profiles.refresh(presence), full: true)
+            } catch {
+                errorState = profiles.observation()
+                throw error
+            }
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
             try retire()
@@ -167,7 +249,28 @@ final class Hades2Worker: WorkerAdapter {
             return publish(WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid]), full: true)
         case .disconnect where session == nil, .runtimeReset where session == nil:
             return try publish(configuration(action, params), full: true)
-        case .scan, .reloadPreferences, .resetDesired:
+        case .scan:
+            let refreshed = try configuration(.scan, params)
+            let boundOwner: ProcessLifetime?
+            switch session {
+            case .waiting(let candidate): boundOwner = candidate.owner
+            case .observed(let currentReader): boundOwner = currentReader.latest.owner
+            case .restartRequired, nil: boundOwner = nil
+            }
+            if let boundOwner {
+                if try presence.observedApplication()?.lifetime.same(boundOwner) != true {
+                    try retire()
+                    return publish(refreshed, full: true)
+                }
+                if var live = latest?.projected() {
+                    for key in ["version", "warnings", "warningArguments", "steamBuild", "runtimeImageRequired"] {
+                        if let value = refreshed.payload[key] { live[key] = value }
+                    }
+                    return publish(WorkerReply(live, target: ["kind": "process", "pid": boundOwner.pid]), full: true)
+                }
+            }
+            return publish(refreshed, full: true)
+        case .reloadPreferences, .resetDesired:
             return try publish(configuration(action, params), full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
             return try publish(configuration(action, params), full: false)
@@ -301,6 +404,7 @@ final class Hades2SnapshotReader {
     // obligations. Only a fresh resident status can supply another baseline.
     func invalidateGeneration() {
         observation.invalidate()
+        source.invalidateGeneration()
         text.revalidate()
         guard lastObservation != nil else { return }
         lastObservation = Hades2Presence.waiting(source.lifetime)

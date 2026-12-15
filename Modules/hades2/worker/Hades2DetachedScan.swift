@@ -69,6 +69,10 @@ struct Hades2DetachedScan {
         ]) { _, current in current }
     }
 
+    mutating func markRuntimeImageRequired() {
+        fields["runtimeImageRequired"] = true
+    }
+
     // A manual disconnect keeps the last recovery evidence. A failed status
     // read refreshes it and gives any pending operation precedence.
     mutating func disconnect(refreshRecoveryFrom presence: Hades2Presence? = nil) {

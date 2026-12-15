@@ -8,14 +8,21 @@ protocol Hades2ConnectingSource: Hades2ResidentSource {
 }
 
 /// A prepared, build-verified target, not a discovery or debugger interface.
-/// Only the recorded journey supplies one. The same peer owns Ping and lease.
+/// The same peer owns Ping, optional warm-Ping, and lease acquisition.
 protocol Hades2PreparedPeer: AnyObject {
     var target: BackendTarget { get }
     var socketPath: String { get }
     func current() -> ProcessLifetime?  // Local identity snapshot, not a blocking discovery.
+    var currentProvider: () -> ProcessLifetime? { get }
+    func warmPing(until deadline: ContinuousClock.Instant) throws -> MailboxReply?
     func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any]
     func ping(until deadline: ContinuousClock.Instant) throws -> MailboxReply?
     func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource
+}
+
+extension Hades2PreparedPeer {
+    var currentProvider: () -> ProcessLifetime? { { [weak self] in self?.current() } }
+    func warmPing(until deadline: ContinuousClock.Instant) throws -> MailboxReply? { nil }
 }
 
 /// Each Connect requires fresh proof. Release, peer identity and an acknowledged
@@ -78,8 +85,9 @@ struct Hades2Connection {
         guard target.lifetime.pid > 0, peer.current()?.same(target.lifetime) == true, now() < deadline else { throw lost }
         let session = RuntimeTargetSession<Void, Void>(journal: journal, desired: ())
         let owner = try session.bind(target)
-        let current = { [weak peer] in
-            session.binding == owner && peer?.current()?.same(owner.lifetime) == true
+        let checkCurrent = peer.currentProvider
+        let current = {
+            session.binding == owner && checkCurrent()?.same(owner.lifetime) == true
         }
         // Synchronous journal I/O cannot be preempted. Recheck after it rather
         // than racing an orphaned task or authorizing a late ACK/publication.
@@ -88,25 +96,35 @@ struct Hades2Connection {
         }
         var acquired = false
         defer { if !acquired { session.detach() } }
-        var diagnostic: String?
-        switch try session.bootstrapMailbox(owner, method: "transport.bootstrap_mailbox",
-            socketPath: peer.socketPath, deadline: deadline, definiteRefusals: Self.refusals,
-            allowConfirmed: true, current: peer.current, dispatch: { request in
-                let reply = try peer.bootstrap(request)
-                diagnostic = (reply["error"] as? [String: Any])?["diagnostic"] as? String
-                return reply
-            }) {
-        case .notSent: throw lost
-        case .refused(let code): throw Self.refused(code, diagnostic)
-        case .unknown: throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
-        case .released: break
-        }
-
-        // A successful Core Ping has already authenticated its peer and image IDs.
         try requireCurrent()
-        guard let pong = try peer.ping(until: deadline) else { throw lost }
-        guard !pong.tainted else { throw restart }
-        guard pong.status == MGT_RDV_OK, pong.ready, pong.value == owner.lifetime.pid else { throw lost }
+        try journal.prepare(owner.lifetime, allowConfirmed: true)
+        var warmReady = false
+        if let warm = try peer.warmPing(until: deadline) {
+            guard !warm.tainted else { throw restart }
+            guard warm.status == MGT_RDV_OK, warm.ready, warm.value == owner.lifetime.pid else { throw lost }
+            warmReady = true
+        }
+        if !warmReady {
+            var diagnostic: String?
+            switch try session.bootstrapMailbox(owner, method: "transport.bootstrap_mailbox",
+                socketPath: peer.socketPath, deadline: deadline, definiteRefusals: Self.refusals,
+                allowConfirmed: true, current: peer.current, dispatch: { request in
+                    let reply = try peer.bootstrap(request)
+                    diagnostic = (reply["error"] as? [String: Any])?["diagnostic"] as? String
+                    return reply
+                }) {
+            case .notSent: throw lost
+            case .refused(let code): throw Self.refused(code, diagnostic)
+            case .unknown: throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            case .released: break
+            }
+
+            // A successful Core Ping has already authenticated its peer and image IDs.
+            try requireCurrent()
+            guard let pong = try peer.ping(until: deadline) else { throw lost }
+            guard !pong.tainted else { throw restart }
+            guard pong.status == MGT_RDV_OK, pong.ready, pong.value == owner.lifetime.pid else { throw lost }
+        }
         try requireCurrent()
         let source = try peer.acquire(until: deadline, isCurrent: current)
         func requireLease() throws {
