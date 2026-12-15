@@ -121,11 +121,9 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             // moves top-level header fields, not payload or name IDs.
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
-                if (row["id"] as! String).hasPrefix("advanced:") {
-                    guard !codec.mainDrafts.contains(row["id"] as! String) else { continue }
-                } else if (row["id"] as! String).hasPrefix(#"save-container:["payload","#) {
-                    let path = row["payloadIndices"] as! [Int]
-                    guard codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
+                if let path = row["payloadIndices"] as? [Int] {
+                    let missing = path[0] == 0 && !codec.mainDrafts.contains(row["id"] as! String)
+                    guard missing || codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
                 } else if let key = Int(raw) {
                     guard let removed = codec.compactedNames?.key, key >= removed else { continue }
                 } else {

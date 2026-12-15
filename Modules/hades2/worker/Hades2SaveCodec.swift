@@ -237,15 +237,19 @@ final class Hades2SaveCodec: SaveEditorCodec {
             try Hades2SaveAdvanced.PayloadEdit.install(document.payloadEdits, source: document.file.values[0], in: &file)
             payloadSource = document.file
             payloadChanges = document.payloadEdits
-            // Recheck a local semantic draft when its raw scalar was
-            // removed or changed type. A default for a missing field is
-            // not continuity of the previous physical entry.
+            // A replacement severs descendant drafts even if the old
+            // keys reappear. Recheck siblings in the same GameState owner:
+            // a single malformed run can disable all of RunHistory.
+            let affectedOwners = Set(payloadChanges.compactMap { $0.structural ? $0.mainPath?.prefix(2) : nil })
             for row in semanticDrafts {
                 guard let raw = row["path"] as? [Any],
-                      let path = try? raw.map({ try Hades2SaveAdvanced.Key(component: $0).lookup }),
-                      let edit = payloadChanges.first(where: { $0.mainPath == path }) else { continue }
+                      let path = try? raw.map({ try Hades2SaveAdvanced.Key(component: $0).lookup }) else { continue }
+                let edit = payloadChanges.first { change in
+                    change.mainPath.map { path.starts(with: $0) } == true
+                }
+                guard edit != nil || affectedOwners.contains(path.prefix(2)) else { continue }
                 let id = row["id"] as! String
-                guard edit.after != nil,
+                guard edit?.structural != true,
                       let fields = try? stagedRows(Document(file: file), entryIDs: [id], generation: "", language: "en"),
                       fields.contains(where: { ($0["id"] as! String).utf8.elementsEqual(id.utf8) && $0["editable"] as? Bool == true })
                 else { discardedDrafts.insert(Data(id.utf8)); continue }

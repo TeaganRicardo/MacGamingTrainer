@@ -12,6 +12,13 @@ extension Hades2SaveAdvanced {
 
         var unchanged: Bool { after.map { before.sameEncoding(as: $0) } ?? false }
 
+        var structural: Bool {
+            if after == nil { return true }
+            if case .table = before { return true }
+            if case .table? = after { return true }
+            return false
+        }
+
         func invalidatesDraft(at path: [Int]) -> Bool {
             if after == nil {
                 if indices.count == 1 { return path[0] >= indices[0] }
@@ -19,12 +26,8 @@ extension Hades2SaveAdvanced {
                 // suffixes move, but their descendants retain their own IDs.
                 if path.count == indices.count, path.dropLast() == indices.dropLast(),
                    path.last! > indices.last! { return true }
-                return path.starts(with: indices)
             }
-            guard path.starts(with: indices) else { return false }
-            if case .table = before { return true }
-            if case .table? = after { return true }
-            return false
+            return structural && path.starts(with: indices)
         }
 
         init(row: SaveObject, operation: String, input: Any?) throws {
@@ -36,7 +39,6 @@ extension Hades2SaveAdvanced {
             if operation == "unset" { after = nil }
             else if let node = input as? SaveObject { after = try Self.decode(node, depth: indices.count - 1) }
             else { after = try Self.decode(["luaType": scalar(before).type, "value": input ?? NSNull()]) }
-            if main, case .table? = after { throw Self.invalidValue }
         }
 
         // The semantic projection may have inserted or removed siblings.
