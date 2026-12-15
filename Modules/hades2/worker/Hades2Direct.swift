@@ -1,0 +1,44 @@
+import Darwin
+import Foundation
+
+/// The first connection to a running Hades II (#1488), in a short-lived copy of
+/// the worker. Nothing starts it yet: the adapter switch adds the parent side.
+enum Hades2Direct {
+    static let mode = "--bootstrap-mailbox"
+
+    static func serve() -> Int32 {
+        // A parent that gives up must not cut off the answer.
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGPIPE, SIG_IGN)
+        guard let line = readLine(),
+              let request = try? JSONDecoder().decode(Hades2MachAttacher.Request.self, from: Data(line.utf8)) else {
+            return EX_DATAERR
+        }
+        guard var reply = try? JSONSerialization.data(withJSONObject: perform(request)) else { return EX_SOFTWARE }
+        reply.append(10)
+        try? FileHandle.standardOutput.write(contentsOf: reply)
+        while readLine() != nil {}
+        return 0
+    }
+
+    private static func perform(_ request: Hades2MachAttacher.Request) -> [String: Any] {
+        func reply(_ refusal: Hades2MachAttacher.Refusal?) -> [String: Any] {
+            let state: [String: Any] = ["pid": NSNull(), "pendingResumePid": NSNull(),
+                                        "cleanupPending": false, "tainted": refusal?.tainted == true]
+            guard let refusal else { return ["id": request.id, "state": state, "result": true] }
+            return ["id": request.id, "state": state,
+                    "error": ["code": refusal.code, "diagnostic": refusal.diagnostic]]
+        }
+
+        // Keep time to answer before the parent gives up.
+        let budget = request.milliseconds - min(2000, request.milliseconds / 5)
+        do {
+            try Hades2MachAttacher.install(request, until: .now.advanced(by: .milliseconds(budget)))
+            return reply(nil)
+        } catch let refusal as Hades2MachAttacher.Refusal {
+            return reply(refusal)
+        } catch {
+            return reply(.init("debugger_lost", String(describing: error)))
+        }
+    }
+}

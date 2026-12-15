@@ -6,13 +6,20 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "MailboxExports.h"
+#if defined(MGT_HADES2_DIRECT_FIXTURE) && defined(MGT_SUPPORTED_GAME_UUID_BYTES)
+#ifndef MGT_SUPPORTED_GAME_DESCRIPTION
+#define MGT_SUPPORTED_GAME_DESCRIPTION "OwnedHades2"
+#endif
+#else
 #include "SupportedBuildIdentity.h"
+#endif
 
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST))
 #if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <dlfcn.h>
 #include <mach-o/loader.h>
 #include <libkern/OSCacheControl.h>
+#include <time.h>
 #include "ProcessTimeWarpIdentity.h"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
@@ -51,8 +58,17 @@ enum {
     LUA_REGISTRY = -1001000,
     LUA_STRING = 4
 };
+#ifdef MGT_HADES2_DIRECT_FIXTURE
+#ifndef APP_UPDATE_RVA
+#define APP_UPDATE_RVA ((uintptr_t)UINT64_C(0x320428))
+#endif
+#ifndef LUA_INTERFACE_RVA
+#define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x602b648))
+#endif
+#else
 #define APP_UPDATE_RVA ((uintptr_t)UINT64_C(0x320428))
 #define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x602b648))
+#endif
 
 typedef struct {
     MGTMailboxSlot *slot;
@@ -137,12 +153,16 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
                                          "Mailbox requires " MGT_SUPPORTED_GAME_DESCRIPTION, output, capacity);
     if (verified != 0) return verified;
     LuaAPI candidate;
+#ifndef MGT_HADES2_DIRECT_FIXTURE
 #define RESOLVE_API(result, name, arguments, rva, prefix) \
     if (!prefixMatches(base + rva, prefix)) \
         return failure(output, capacity, INSTALL_FAILURE, "Hades Lua binding mismatch: " #name); \
     candidate.name = (result (*) arguments)(base + rva);
     LUA_APIS(RESOLVE_API)
 #undef RESOLVE_API
+#else
+    memset(&candidate, 0, sizeof(candidate));
+#endif
     if (atomic_load_explicit(&hook_installed, memory_order_acquire)) {
         uint8_t expected[16], observed[16];
         entryPatch(expected);
@@ -396,6 +416,221 @@ EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, uintptr_t query_installer,
     if (result != 0) return result;
     // The listener reports a distinct status when only socket setup failed.
     return mgtRdvStart(socket_path, output, capacity);
+}
+
+/* Nothing changed in the game; the same request may succeed later. */
+enum { INSTALL_NOT_READY = -4 };
+#define SAFE_POINT_SEARCH_NS UINT64_C(3000000000)
+
+typedef struct {
+    uint32_t version;
+    _Atomic uint32_t done;
+    int32_t status;
+    uint32_t reserved;
+    uint64_t image_base;
+    uint64_t deadline_ns; /* CLOCK_MONOTONIC: no change to the game may start after it */
+    uint8_t expected_mailbox_uuid[16];
+    uint8_t expected_query_uuid[16];
+    char query_library_path[1024];
+    char socket_path[256];
+    char output[4096];
+} MGTDirectBootstrapArgs;
+
+/* Hades2MachAttacher.swift writes this layout into the game. */
+_Static_assert(offsetof(MGTDirectBootstrapArgs, image_base) == 16, "image_base offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, deadline_ns) == 24, "deadline offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_mailbox_uuid) == 32, "mailbox uuid offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_query_uuid) == 48, "query uuid offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, query_library_path) == 64, "query path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 1088, "socket path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 1344, "output offset mismatch");
+_Static_assert(sizeof(MGTDirectBootstrapArgs) == 5440, "MGTDirectBootstrapArgs size mismatch");
+
+static int verifyDylibUuid(const void *image, const uint8_t expected_uuid[16], char *output, size_t capacity) {
+    uint32_t header[8];
+    uintptr_t base = (uintptr_t)image;
+    if (base == 0 || !readSelf(base, header, sizeof(header)) || header[0] != UINT32_C(0xfeedfacf)
+        || header[1] != CPU_TYPE_ARM64 || header[3] != MH_DYLIB) {
+        return failure(output, capacity, INSTALL_FAILURE, "Native query library image header mismatch");
+    }
+    uint8_t actual_uuid[16];
+    if (!mgtRdvReadImageUuid(base, actual_uuid) || memcmp(actual_uuid, expected_uuid, sizeof(actual_uuid)) != 0) {
+        return failure(output, capacity, INSTALL_FAILURE, "Native query library UUID mismatch");
+    }
+    return 0;
+}
+
+/* Suspend peer threads briefly and patch App::Update only when every thread's
+ * PC sits outside its code page; zero allocator/dyld/stdio calls while paused. */
+static int installHookAtSafePoint(uintptr_t base, uint64_t deadline, char *output, size_t capacity) {
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire)) return 0;
+    uintptr_t entry = base + APP_UPDATE_RVA;
+    mach_vm_address_t region = entry;
+    mach_vm_size_t region_size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    kern_return_t result = mach_vm_region(mach_task_self(), &region, &region_size,
+        VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object);
+    if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+    if (result != KERN_SUCCESS || region > entry || region_size < 16
+        || entry - region > region_size - 16 || !(info.protection & VM_PROT_EXECUTE))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot identify executable App::Update memory");
+    mach_vm_address_t page = entry & ~((mach_vm_address_t)vm_page_size - 1);
+    if (entry + 16 > page + vm_page_size)
+        return failure(output, capacity, INSTALL_FAILURE, "Unsupported App::Update page boundary");
+
+    uint8_t patch[16];
+    entryPatch(patch);
+    mgt_app_update_resume = entry + sizeof(patch);
+
+    uint64_t start = mgt_mailbox_monotonic_ns();
+    if (start == 0) return failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
+    if (deadline > start + SAFE_POINT_SEARCH_NS) deadline = start + SAFE_POINT_SEARCH_NS;
+
+    while (mgt_mailbox_monotonic_ns() < deadline) {
+        thread_act_t self = mach_thread_self();
+        thread_act_t suspended[512];
+        mach_msg_type_number_t suspended_count = 0;
+        int complete = 0, overflow = 0;
+
+        /* Finished when a pass lists no thread that is not already suspended. One
+         * that is exiting may refuse, and is gone from a later pass or attempt. */
+        for (int pass = 0; pass < 8 && !complete && !overflow; ++pass) {
+            thread_act_array_t list = NULL;
+            mach_msg_type_number_t thread_count = 0;
+            if (task_threads(mach_task_self(), &list, &thread_count) != KERN_SUCCESS) break;
+            complete = 1;
+            for (mach_msg_type_number_t i = 0; i < thread_count; ++i) {
+                int known = list[i] == self;
+                for (mach_msg_type_number_t j = 0; j < suspended_count && !known; ++j) known = suspended[j] == list[i];
+                if (!known) {
+                    complete = 0;
+                    if (suspended_count == sizeof(suspended) / sizeof(suspended[0])) overflow = 1;
+                    else if (thread_suspend(list[i]) == KERN_SUCCESS) {
+                        suspended[suspended_count++] = list[i];
+                        continue;
+                    }
+                }
+                mach_port_deallocate(mach_task_self(), list[i]);
+            }
+            vm_deallocate(mach_task_self(), (vm_address_t)list, (vm_size_t)thread_count * sizeof(thread_act_t));
+        }
+
+        int safe = complete;
+        for (mach_msg_type_number_t i = 0; i < suspended_count && safe; ++i) {
+            arm_thread_state64_t state;
+            mach_msg_type_number_t state_count = ARM_THREAD_STATE64_COUNT;
+            kern_return_t read = thread_get_state(suspended[i], ARM_THREAD_STATE64,
+                                                  (thread_state_t)&state, &state_count);
+            if (read == KERN_TERMINATED || read == MACH_SEND_INVALID_DEST || read == KERN_INVALID_ARGUMENT) continue;
+            uintptr_t pc = read == KERN_SUCCESS ? (uintptr_t)arm_thread_state64_get_pc(state) : (uintptr_t)page;
+            safe = pc < (uintptr_t)page || pc >= (uintptr_t)(page + vm_page_size);
+        }
+
+        int attempted_patch = 0;
+        int patch_result = 0;
+        const char *patch_error = NULL;
+        if (safe) {
+            attempted_patch = 1;
+            kern_return_t prot = mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE,
+                                                 VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+            if (prot != KERN_SUCCESS) {
+                patch_result = INSTALL_FAILURE;
+                patch_error = "Cannot prepare private App::Update code page";
+            } else {
+                volatile uint8_t *dst = (volatile uint8_t *)entry;
+                for (size_t k = 0; k < sizeof(patch); ++k) dst[k] = patch[k];
+                sys_icache_invalidate((void *)entry, sizeof(patch));
+                kern_return_t restore = mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection);
+                if (restore != KERN_SUCCESS) {
+                    process_tainted = 1;
+                    patch_result = INSTALL_RESTART_REQUIRED;
+                    patch_error = "Cannot restore executable protection after installing mailbox hook";
+                } else {
+                    image_base = base;
+                    atomic_store_explicit(&hook_installed, 1, memory_order_release);
+                    patch_result = 0;
+                }
+            }
+        }
+
+        for (mach_msg_type_number_t i = 0; i < suspended_count; ++i) {
+            (void)thread_resume(suspended[i]);
+            (void)mach_port_deallocate(mach_task_self(), suspended[i]);
+        }
+        (void)mach_port_deallocate(mach_task_self(), self);
+
+        if (overflow)
+            return failure(output, capacity, INSTALL_FAILURE, "Too many threads for safe-point installation");
+        if (attempted_patch) {
+            if (patch_result != 0) return failure(output, capacity, patch_result, patch_error);
+            return 0;
+        }
+        struct timespec pause = { 0, 500000 };
+        nanosleep(&pause, NULL);
+    }
+
+    return failure(output, capacity, INSTALL_NOT_READY, "Timed out waiting for App::Update safe point");
+}
+
+static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t capacity) {
+    int locked __attribute__((cleanup(mgtMailboxUnlockControl))) =
+        pthread_mutex_trylock(&mgt_mailbox_control_lock) == 0;
+    if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox operation is running");
+    if (atomic_load_explicit(&process_tainted, memory_order_acquire))
+        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
+    if (args->query_library_path[0] != '/'
+        || memchr(args->query_library_path, 0, sizeof(args->query_library_path)) == NULL
+        || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
+    /* The file may have changed after the worker read its UUID. */
+    if (!mgtRdvEnsureUuids()
+        || memcmp(mgt_rdv_self_uuid, args->expected_mailbox_uuid, sizeof(mgt_rdv_self_uuid)) != 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Loaded mailbox library UUID does not match the package");
+    int result = verifyImage((uintptr_t)args->image_base, output, capacity);
+    if (result != 0) return result;
+    void *query = dlopen(args->query_library_path, RTLD_NOW | RTLD_LOCAL);
+    if (query == NULL) {
+        const char *detail = dlerror();
+        return failure(output, capacity, INSTALL_FAILURE, detail != NULL ? detail : "Cannot load native query library");
+    }
+    void *installer = dlsym(query, "MGTNativeEffectQueryInstall");
+    Dl_info info;
+    if (installer == NULL || !dladdr(installer, &info) || info.dli_saddr != installer || info.dli_fbase == NULL)
+        return failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
+    result = verifyDylibUuid(info.dli_fbase, args->expected_query_uuid, output, capacity);
+    if (result != 0) return result;
+    result = verifyQueryInstaller((uintptr_t)installer, output, capacity);
+    if (result != 0) return result;
+#ifdef MGT_HADES2_DIRECT_FIXTURE
+    if (access("refuse", F_OK) == 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Fixture refused direct install");
+    if (access("taint", F_OK) == 0) {
+        atomic_store_explicit(&process_tainted, 1, memory_order_release);
+        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Fixture tainted direct install");
+    }
+    if (access("hang", F_OK) == 0) {
+        int entered = open("entered-hang", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (entered >= 0) close(entered);
+        while (access("hang", F_OK) == 0) usleep(1000);
+    }
+#endif
+    result = installHookAtSafePoint((uintptr_t)args->image_base, args->deadline_ns, output, capacity);
+    return result != 0 ? result : mgtRdvStartDirect(args->socket_path, output, capacity);
+}
+
+/* Thread entry for the worker's loader stub. The worker owns `args` again as
+ * soon as `done` is set, so nothing touches them after that store. The lock is
+ * free by then: the worker's next request may follow at once. */
+EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
+    MGTDirectBootstrapArgs *args = (MGTDirectBootstrapArgs *)raw_arg;
+    (void)pthread_detach(pthread_self());
+    if (args == NULL) return NULL;
+    args->status = args->version == 1u
+        ? directBootstrap(args, args->output, sizeof(args->output)) : INSTALL_FAILURE;
+    atomic_store_explicit(&args->done, 1u, memory_order_release);
+    return NULL;
 }
 
 #endif

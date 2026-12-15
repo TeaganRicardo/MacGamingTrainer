@@ -405,9 +405,12 @@ static void *mgtRdvListenerLoop(void *argument) {
 
 enum { MGT_RDV_START_UNAVAILABLE = -3 };
 
-static int mgtRdvStart(const char *socket_path, char *output, size_t capacity) {
-    if (!pthread_main_np() || socket_path == NULL || socket_path[0] != '/')
-        return failure(output, capacity, INSTALL_FAILURE, "Rendezvous requires main-thread setup and an absolute path");
+static int mgtRdvStartImpl(const char *socket_path, int require_main_thread, char *output, size_t capacity) {
+    if ((require_main_thread && !pthread_main_np()) || socket_path == NULL || socket_path[0] != '/')
+        return failure(output, capacity, INSTALL_FAILURE,
+                       require_main_thread
+                           ? "Rendezvous requires main-thread setup and an absolute path"
+                           : "Rendezvous requires an absolute path");
     if (mgt_rdv_socket_path[0] != 0) {
         if (strcmp(mgt_rdv_socket_path, socket_path) == 0) return 0;
         return failure(output, capacity, MGT_RDV_START_UNAVAILABLE, "Rendezvous listener is already active at another path");
@@ -455,6 +458,14 @@ static int mgtRdvStart(const char *socket_path, char *output, size_t capacity) {
     mgt_rdv_owner_pid = getpid();
     atexit(mgtRdvAtExit);
     return 0;
+}
+
+static int mgtRdvStart(const char *socket_path, char *output, size_t capacity) {
+    return mgtRdvStartImpl(socket_path, 1, output, capacity);
+}
+
+__attribute__((unused)) static int mgtRdvStartDirect(const char *socket_path, char *output, size_t capacity) {
+    return mgtRdvStartImpl(socket_path, 0, output, capacity);
 }
 
 #endif
