@@ -315,6 +315,11 @@ request("layout-close", "save_editor_close", layout)
 let names = request("names-open", "save_editor_open", [:], ["source": key(17), "target": key(17)])
 func notable(_ key: Int) -> String { #"save-container:["header","notable_lua_data",\#(key)]:\#(key - 1)"# }
 let namePath = root.appendingPathComponent("saves/Profile17.sav")
+let namesID = #"save-container:["header","notable_lua_data"]:11"#
+let payloadID = #"save-container:["payload"]:1"#
+func removeMember(_ id: String, _ key: Any) -> Object {
+    ["entryId": id, "operation": "removeMembership", "language": "en", "value": ["key": key]]
+}
 let deletion: Object = ["entryId": notable(3), "operation": "unset", "language": "en"]
 request("names-third", "save_editor_stage", names, field(notable(3), "Cafe\u{301}"))
 request("names-empty", "save_editor_stage", names, field(notable(2), ""))
@@ -331,7 +336,13 @@ try Data(contentsOf: namePath).write(to: root.appendingPathComponent("renamed.sa
 request("names-remove", "save_editor_stage", renamed, deletion)
 request("names-reverse", "save_editor_stage", renamed, field(notable(2), "bad"), failure: true)
 request("names-undo", "save_editor_unstage", renamed, ["entryId": notable(3), "language": "en"])
-request("names-again", "save_editor_stage", renamed, deletion)
+request("names-again", "save_editor_stage", renamed, removeMember(namesID, ["luaType": "number", "value": 3] as Object))
+for (i, bad) in ([["luaType": "number", "value": 0], ["luaType": "number", "value": 6],
+                  ["luaType": "number", "value": 1.5], ["luaType": "boolean", "value": true],
+                  ["luaType": "number", "value": true], ["luaType": "string", "value": "3"], 3] as [Any]).enumerated() {
+    request("names-member-bad-\(i)", "save_editor_stage", renamed, removeMember(namesID, bad), failure: true)
+}
+request("names-member-kept", "save_editor_review", renamed, ["language": "en"])
 request("names-stat", "save_editor_stage", renamed, set("GameplayTime", 17))
 request("names-format", "save_editor_stage", renamed, field(formatID, 17))
 for key in [3, 5] {
@@ -397,7 +408,7 @@ request("extra-cancel", "save_editor_cancel", edited)
 request("extra-delete", "save_editor_stage", edited, removeExtra)
 request("extra-reverse", "save_editor_stage", edited, field(extra(3), "bad"), failure: true)
 request("extra-undo", "save_editor_unstage", edited, ["entryId": extra(4), "language": "en"])
-request("extra-redo", "save_editor_stage", edited, removeExtra)
+request("extra-redo", "save_editor_stage", edited, removeMember(payloadID, ["luaType": "number", "value": 4] as Object))
 for i in [4, 7] {
     request("extra-shift-\(i)", "save_editor_detail", edited, ["entryId": extra(i), "language": "en"])
 }
@@ -1140,7 +1151,7 @@ EXTRA_VECTOR = 'save-container:["payload"]:1'
 
 def writable_advanced(row):
     if row["id"] in (NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data"]:10'):
-        row["mutationKinds"] = ["set"]
+        row["mutationKinds"].remove("addMembership")
         return True
     if row["id"].startswith("advanced:") and not row["id"].endswith(":new"):
         if row["path"] in (["GameState"], ["CurrentRun"]):
@@ -1825,7 +1836,7 @@ def check_extras(root, service, game, answers):
             editor.cancel()
             review("extra-delete", editor.stage(ids[3], "unset"))
             review("extra-undo", editor.unstage(ids[3]))
-            review("extra-redo", editor.stage(ids[3], "unset"))
+            review("extra-redo", editor.stage(EXTRA_VECTOR, "removeMembership", {"key": typed_value(4)}))
             for i in (4, 7):
                 check_detail(answers[f"extra-shift-{i}"], editor, generation)
             editor.stage(draft_ids[-1], "set", "Second")
@@ -1928,7 +1939,7 @@ def check_vectors(root, service, game, answers):
     def review(key, expected):
         for action in expected["actions"]:
             if action["id"] in (NAME_VECTOR, EXTRA_VECTOR):
-                action["mutationKinds"] = ["set"]
+                action["mutationKinds"].remove("addMembership")
         assert answers[key] == dict(expected, baselineGeneration=generation), key
 
     for i, item in enumerate(cases["edits"]):
@@ -2132,7 +2143,8 @@ def check_notable(root, service, game, answers):
     generation = answers["names-apply"]["baselineGeneration"]
     assert answers["names-remove"] == dict(editor.stage(third, "unset"), baselineGeneration=generation)
     assert answers["names-undo"] == dict(editor.unstage(third), baselineGeneration=generation)
-    editor.stage(third, "unset")
+    removed = editor.stage(NAME_VECTOR, "removeMembership", {"key": typed_value(3)})
+    assert answers["names-member-kept"] == answers["names-again"] == dict(removed, baselineGeneration=generation)
     editor.stage("playerStat:GameplayTime", "set", 17)
     assert answers["names-format"] == dict(editor.stage(VERSION_ID, "set", 17), baselineGeneration=generation)
     for key in (3, 5):

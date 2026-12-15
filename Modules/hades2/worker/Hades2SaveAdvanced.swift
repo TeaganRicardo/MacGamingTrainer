@@ -129,7 +129,8 @@ struct Hades2SaveAdvanced {
                       (container && prefix == [.text("header")] &&
                        (document.header.scalarRanges[key.display] != nil || key == .text("notable_lua_data"))) {
                 row["editable"] = true
-                row["mutationKinds"] = ["set"]
+                row["mutationKinds"] = key == .text("payload") || key == .text("notable_lua_data")
+                    ? ["set", "removeMembership"] : ["set"]
                 row["readOnlyReason"] = nil
             }
             if let labels {

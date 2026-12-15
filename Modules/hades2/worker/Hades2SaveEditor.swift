@@ -163,6 +163,25 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             } else { input["value"] = edit }
             input["operation"] = "set"
         }
+        // Vector keys are one-based. Stage the original physical child so
+        // direct Unset and membership removal share one review/undo identity.
+        if command == "save_editor_stage", input["operation"] as? String == "removeMembership" {
+            let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
+            guard let id = input["entryId"] as? String,
+                  let owner = try? browser.resolve(id, original: document.file),
+                  (owner.row["mutationKinds"] as! [String]).contains("removeMembership"),
+                  let member = input["value"] as? SaveObject, let key = member["key"] as? SaveObject,
+                  key["luaType"] as? String == "number",
+                  case .number(let number)? = try? Hades2SaveAdvanced.Key(component: key).lookup,
+                  let position = Int(exactly: number), position > 0, position <= owner.value.entries.count
+            else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
+            let index = position - 1
+            let row = browser.physical(owner.path, index, .integer(NSNumber(value: position)),
+                                       owner.value.entries[index].value, false, container: true)
+            input["entryId"] = row["id"]
+            input["operation"] = "unset"
+            input.removeValue(forKey: "value")
+        }
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            id.hasPrefix("save-container:") || id.hasPrefix("advanced:") {
             guard let operation = input["operation"] as? String,
