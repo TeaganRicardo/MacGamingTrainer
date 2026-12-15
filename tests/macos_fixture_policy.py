@@ -15,6 +15,7 @@ which is a different outcome from a failed semantic assertion.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import platform
@@ -463,6 +464,33 @@ def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
             process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
 
 
+def _raw_text_capture(options: dict) -> tuple[str, str] | None:
+    """Use binary pipes without changing the caller's requested text format."""
+    text, universal = options.get("text"), options.get("universal_newlines")
+    if text is not None and universal is not None and bool(text) != bool(universal):
+        return None  # Popen diagnoses conflicting options.
+    if subprocess.PIPE not in (options.get("stdout"), options.get("stderr")):
+        return None
+    encoding, errors = options.get("encoding"), options.get("errors")
+    if not (text or universal or encoding or errors):
+        return None
+    with io.TextIOWrapper(io.BytesIO(), encoding=encoding, errors=errors) as stream:
+        mode = stream.encoding, stream.errors
+    for name in ("text", "universal_newlines", "encoding", "errors"):
+        options.pop(name, None)
+    if options.get("bufsize") == 1:
+        options["bufsize"] = -1  # Popen likewise uses default binary buffering for line-buffered text.
+    return mode
+
+
+def _capture_output(output: str | bytes | None, mode: tuple[str, str] | None, *,
+                    expired: bool = False) -> str | bytes | None:
+    if mode is None or not isinstance(output, bytes):
+        return output
+    encoding, errors = mode
+    return output.decode(encoding, "replace" if expired else errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _drain(process: subprocess.Popen,
            timeout: float) -> tuple[str | bytes | None, str | bytes | None]:
     """Collect the fixture's output without outliving its own watchdog.
@@ -508,6 +536,7 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
     if capture:
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
+    text_capture = _raw_text_capture(kwargs)
     started = time.monotonic()
     deadline = started + budget.seconds
     ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
@@ -534,10 +563,9 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                         out, err = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
                         stdout = out if out is not None else stdout
                         stderr = err if err is not None else stderr
-                    except UnicodeDecodeError:
-                        print("macos_fixture_watchdog_drain=undecodable_using_partial_output",
-                              file=sys.stderr, flush=True)
                     finally:
+                        stdout = _capture_output(stdout, text_capture, expired=True)
+                        stderr = _capture_output(stderr, text_capture, expired=True)
                         _report_expiry(budget, elapsed, phase, phase_file, stdout, stderr, tuple(diagnostics), env)
                         _record_timing(budget, elapsed, "watchdog_expired", env)
                     raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
@@ -550,6 +578,8 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                 # Cancellation or a communication failure remains the outcome,
                 # including when cleanup cannot decode the same buffered output.
                 raise error
+    stdout = _capture_output(stdout, text_capture)
+    stderr = _capture_output(stderr, text_capture)
     elapsed = time.monotonic() - started
     print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
           f"returncode={process.returncode}", flush=True)
