@@ -4,7 +4,7 @@ import Security
 
 /// Host identity stamped into the signed App, independent of game and worker versions.
 struct TrainerAppBuildIdentity: Codable, Equatable, Sendable {
-    static let current = TrainerAppBuildIdentity(bundle: .main)
+    static let current = TrainerAppBuildIdentity()
 
     let version: String
     let build: String
@@ -15,11 +15,14 @@ struct TrainerAppBuildIdentity: Codable, Equatable, Sendable {
     let productSelection: String
     let moduleIDs: [String]
 
-    init(bundle: Bundle) {
-        let stamp = bundle.object(forInfoDictionaryKey: "MGTBuildIdentity") as? [String: Any] ?? [:]
-        version = Self.token(bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString")) ?? "unknown"
-        build = Self.token(bundle.object(forInfoDictionaryKey: "CFBundleVersion")) ?? "unknown"
-        codeDirectoryHash = Self.runningCodeDirectoryHash() ?? "unknown"
+    private init() {
+        let signing = Self.runningSigningInformation()
+        let info = signing[kSecCodeInfoPList as String] as? [String: Any] ?? [:]
+        let stamp = info["MGTBuildIdentity"] as? [String: Any] ?? [:]
+        version = Self.token(info["CFBundleShortVersionString"]) ?? "unknown"
+        build = Self.token(info["CFBundleVersion"]) ?? "unknown"
+        let hash = signing[kSecCodeInfoUnique as String] as? Data
+        codeDirectoryHash = hash?.map { String(format: "%02x", $0) }.joined() ?? "unknown"
         let origin = stamp["origin"] as? String
         self.origin = origin.flatMap { ["ci", "local"].contains($0) ? $0 : nil } ?? "unknown"
         let revision = Self.hex(stamp["sourceRevision"], lengths: [40, 64])
@@ -30,17 +33,18 @@ struct TrainerAppBuildIdentity: Codable, Equatable, Sendable {
         moduleIDs = (stamp["moduleIDs"] as? [String] ?? []).compactMap(Self.token)
     }
 
-    /// Read the signing identity of this running executable. The selected
-    /// slice's existing CodeDirectory seals its executable and App metadata.
-    private static func runningCodeDirectoryHash() -> String? {
+    /// Bind the on-disk signature to the running process before reading the
+    /// hash and sealed Info.plist from that same signing object. Bundle.main's
+    /// Info.plist alone can belong to a replacement App at the old path.
+    private static func runningSigningInformation() -> [String: Any] {
         var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCheckValidity(code, .noNetworkAccess, nil) == errSecSuccess else { return [:] }
         var signed: SecStaticCode?
-        guard SecCodeCopyStaticCode(code, [], &signed) == errSecSuccess, let signed else { return nil }
+        guard SecCodeCopyStaticCode(code, [], &signed) == errSecSuccess, let signed else { return [:] }
         var info: CFDictionary?
-        guard SecCodeCopySigningInformation(signed, [], &info) == errSecSuccess,
-              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return nil }
-        return hash.map { String(format: "%02x", $0) }.joined()
+        guard SecCodeCopySigningInformation(signed, [], &info) == errSecSuccess else { return [:] }
+        return info as? [String: Any] ?? [:]
     }
 
     private static func hex(_ raw: Any?, lengths: Set<Int>) -> String? {

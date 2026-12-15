@@ -14,6 +14,9 @@ extracted App with `codesign --display --verbose=4` (specify the running archite
 universal App). It identifies signed code, not the downloaded ZIP; use the released
 SHA-256 for download verification. A dirty build's revision is its base commit, not the
 uncommitted changes. Older packages without a stamp report unknown source information.
+The Host matches the signed metadata to the running process without network access. If it
+cannot verify that the signature still belongs to the process (for example, the App on
+disk was replaced while it was running), it reports unknown rather than reading the new App's stamp.
 An exported log's session manifest keeps its original App identity even if a newer App
 resumes the session; the export's top-level identity identifies the exporter.
 

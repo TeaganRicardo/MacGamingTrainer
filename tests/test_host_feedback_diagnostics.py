@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import selectors
 import shutil
 import subprocess
 import tempfile
@@ -64,6 +65,12 @@ struct StubModule: TrainerGameModule {
 @main
 struct HostFeedbackDiagnosticsTest {
     static func main() throws {
+        if CommandLine.arguments.dropFirst() == ["--wait-before-build-identity"] {
+            // The owner replaces the bundle at this path before the first read.
+            // Use raw stdout so the handshake cannot be stuck in a stdio buffer.
+            FileHandle.standardOutput.write(Data("ready\n".utf8))
+            precondition(readLine() == "continue")
+        }
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("mgt-host-feedback-diag-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
@@ -332,12 +339,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-feedback-diag-") as temporary:
         swiftc=SWIFT,
         cwd=ROOT,
     )
+    def export_identity(stdout):
+        assert "host_feedback_diagnostics_ok" in stdout
+        return json.loads(next(line.removeprefix("appIdentity: ") for line in stdout.splitlines()
+                               if line.startswith("appIdentity: ")))
+
     def check_export(binary):
         result = subprocess.run([str(binary)], cwd=temp, text=True, capture_output=True)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "host_feedback_diagnostics_ok" in result.stdout
-        return json.loads(next(line.removeprefix("appIdentity: ") for line in result.stdout.splitlines()
-                               if line.startswith("appIdentity: ")))
+        return export_identity(result.stdout)
 
     unstamped = check_export(executable)
     assert unstamped["sourceRevision"] == unstamped["sourceState"] == "unknown"
@@ -396,11 +406,37 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-feedback-diag-") as temporary:
         assert (identity["sourceRevision"], identity["origin"], identity["sourceState"]) == (sha, origin, state)
         assert identity["productSelection"] == "all" and identity["moduleIDs"] == ["hades2", "hades"]
         assert "private-build" not in json.dumps(identity)
-        return identity
+        return identity, moved
 
-    clean = build_export("ci", "clean")
+    clean, clean_app = build_export("ci", "clean")
     (source / "fixture").write_text("dirty content")
-    dirty = build_export("local", "dirty")
+    dirty, dirty_app = build_export("local", "dirty")
     for key in ("version", "build", "sourceRevision"):
         assert clean[key] == dirty[key]
     assert clean["codeDirectoryHash"] != dirty["codeDirectoryHash"]
+
+    # Changing a sealed bundle while the old process is idle must not give
+    # its first manifest or diagnostic export the replacement's identity.
+    installed = temp / "Installed.app"
+    clean_app.rename(installed)
+    retired = temp / "Retired.app"
+    binary = installed / "Contents/MacOS/MacGamingTrainer"
+    with subprocess.Popen([str(binary), "--wait-before-build-identity"], cwd=temp, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as old:
+        try:
+            with selectors.DefaultSelector() as ready:
+                ready.register(old.stdout, selectors.EVENT_READ)
+                assert ready.select(timeout=10) and old.stdout.readline() == "ready\n"
+            installed.rename(retired)
+            dirty_app.rename(installed)
+            shutil.rmtree(retired)
+            stdout, stderr = old.communicate("continue\n", timeout=25)
+            assert old.returncode == 0, stdout + stderr
+            expired = export_identity(stdout)
+            unknown = {key: "unknown" for key in clean if key != "moduleIDs"} | {"moduleIDs": []}
+            assert expired in (clean, unknown), (expired, clean, dirty)
+            print("replaced-host-first-query:", expired["sourceState"])
+        finally:
+            if old.poll() is None:
+                old.kill()
+    assert check_export(binary) == dirty
