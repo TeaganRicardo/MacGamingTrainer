@@ -270,6 +270,10 @@ struct Hades2SaveDocument {
         try values[0].setScalar(value, path: path[...], createParent: createParent)
     }
 
+    mutating func replaceExtras(_ extras: [LuaValue]) {
+        values.replaceSubrange(1..., with: extras)
+    }
+
     mutating func replacePayload(_ index: Int, with value: LuaValue?) {
         if let value { values[index] = value }
         else { values.remove(at: index) }

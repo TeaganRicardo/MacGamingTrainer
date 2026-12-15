@@ -234,7 +234,21 @@ final class Hades2SaveCodec: SaveEditorCodec {
             if document.payloadEdits.contains(where: { $0.main }) {
                 semanticProjection = file
             }
-            try Hades2SaveAdvanced.PayloadEdit.install(document.payloadEdits, source: document.file.values[0], in: &file)
+            let slots = document.payloadEdits.filter { $0.vector == nil }
+            for edit in document.payloadEdits {
+                switch edit.vector {
+                case .names:
+                    guard document.nameEdits == 0 else { throw Hades2SaveAdvanced.PayloadEdit.conflict }
+                    let end = header.scalarRanges["map_name"]!.lowerBound
+                    edits[header.notableCountOffset..<end] = try edit.nameBytes()
+                    compactedNames = (header, 1)
+                case .extras:
+                    guard !slots.contains(where: { !$0.main }) else { throw Hades2SaveAdvanced.PayloadEdit.conflict }
+                    file.replaceExtras(try edit.sequence())
+                case nil: break
+                }
+            }
+            try Hades2SaveAdvanced.PayloadEdit.install(slots, source: document.file.values[0], in: &file)
             payloadSource = document.file
             payloadChanges = document.payloadEdits
             // A replacement severs descendant drafts even if the old
@@ -317,7 +331,9 @@ final class Hades2SaveCodec: SaveEditorCodec {
             let page = try browser.browse(formatSource ?? document.file, path: [["saveContainer": "header"]],
                                           search: "", offset: 0, limit: .max)
             let header = compactedNames?.source ?? document.file.header
-            var selected = page.items.filter { $0["editable"] as! Bool && entryIDs.contains($0["id"] as! String) }
+            var selected = page.items.filter {
+                $0["editable"] as! Bool && $0["valueType"] as? String != "table" && entryIDs.contains($0["id"] as! String)
+            }
             for id in entryIDs where id.hasPrefix(#"save-container:["header","notable_lua_data","#) {
                 guard let suffix = id.lastIndex(of: ":"), let index = Int(id[id.index(after: suffix)...]),
                       header.notable.indices.contains(index) else { continue }
@@ -326,13 +342,18 @@ final class Hades2SaveCodec: SaveEditorCodec {
             }
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
-            for id in entryIDs where id.hasPrefix(#"save-container:["payload","#) || id.hasPrefix("advanced:") {
+            for id in entryIDs where id.hasPrefix(#"save-container:["payload""#) || id.hasPrefix("advanced:")
+                || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#) {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
                 if id.hasPrefix("advanced:") {
                     row["payloadIndices"] = [0] + source.indices
                     row["mainPath"] = source.path.map(\.lookup)
+                } else if source.path.first == .text("header") {
+                    row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.names
+                } else if source.path.count == 1 {
+                    row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.extras
                 } else {
                     row["payloadIndices"] = [source.indices[1] + 1] + source.indices.dropFirst(2)
                 }
