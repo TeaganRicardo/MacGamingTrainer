@@ -6,13 +6,17 @@ import SwiftUI
 package struct TrainerToolWindowContent {
     let view: AnyView
     let canClose: () -> Bool
+    /// Unlike the readiness probe, a native close request may ask the user.
+    let approveClose: (@escaping () -> Void) -> Bool
     let onClose: () -> Void
 
     package init<Content: View>(canClose: @escaping () -> Bool = { true },
+                        approveClose: @escaping (@escaping () -> Void) -> Bool = { _ in true },
                         onClose: @escaping () -> Void = {},
                         @ViewBuilder content: () -> Content) {
         view = AnyView(content())
         self.canClose = canClose
+        self.approveClose = approveClose
         self.onClose = onClose
     }
 }
@@ -120,7 +124,8 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        entries.values.first(where: { $0.window === sender })?.content.canClose() ?? true
+        guard let content = entries.values.first(where: { $0.window === sender })?.content else { return true }
+        return content.canClose() && content.approveClose { [weak sender] in sender?.close() }
     }
 
     func windowWillClose(_ notification: Notification) {

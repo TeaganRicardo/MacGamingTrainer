@@ -23,12 +23,17 @@ struct Hades2SaveEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
-    @State private var confirmingSource = false
     @State private var advancedEditingEntry: Hades2SaveEditorEntry?
     @State private var retiredDraftsExpanded = false
 
     init(model: Hades2SaveEditorModel) {
         _model = StateObject(wrappedValue: model)
+    }
+
+    static func windowContent(_ model: Hades2SaveEditorModel) -> TrainerToolWindowContent {
+        TrainerToolWindowContent(canClose: { !model.busy }, approveClose: model.requestClose, onClose: model.close) {
+            Hades2SaveEditorView(model: model)
+        }
     }
 
     private func text(_ key: String, arguments: [String] = []) -> String {
@@ -56,10 +61,8 @@ struct Hades2SaveEditorView: View {
                     && model.sourceFiles.contains(where: { $0.id == loadedSourceID }),
                 doneTitle: localization.localized("host.done"),
                 doneEnabled: !model.busy,
-                onRefresh: requestCurrentSourceRead,
-                onDone: {
-                    if let closeWindow { closeWindow() } else { dismiss() }
-                }
+                onRefresh: model.requestReadCurrentSource,
+                onDone: requestClose
             )
             Divider()
             documentBar
@@ -147,20 +150,9 @@ struct Hades2SaveEditorView: View {
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.queryFailure)
         .sheet(item: $advancedEditingEntry) { entry in
             Hades2SaveAdvancedValueView(model: model, entry: entry)
+                .modifier(SaveEditorDiscardAlert(model: model, enabled: true))
         }
-        .confirmationDialog(
-            text("hades2.saveEditor.source.confirmTitle"),
-            isPresented: $confirmingSource
-        ) {
-            Button(text("hades2.saveEditor.source.read"), role: .destructive) {
-                model.openSelection()
-            }
-            Button(text("hades2.saveEditor.workbench.cancel"), role: .cancel) {
-                model.selectedSourceID = loadedSourceID
-            }
-        } message: {
-            Text(text("hades2.saveEditor.source.confirmBody"))
-        }
+        .modifier(SaveEditorDiscardAlert(model: model, enabled: advancedEditingEntry == nil))
         .onAppear {
             model.open(language: localization.language)
         }
@@ -177,19 +169,6 @@ struct Hades2SaveEditorView: View {
         }
         .onChange(of: model.lastApplyReceipt) { _, receipt in
             if receipt != nil { TrainerSaveEditorAccessibility.announce(text("hades2.saveEditor.applyOutcome.title")) }
-        }
-        .onChange(of: model.selectedSourceID) { _, identifier in
-            guard !identifier.isEmpty, identifier != loadedSourceID else { return }
-            if model.busy {
-                if model.workspaceID != nil { model.selectedSourceID = loadedSourceID }
-                return
-            }
-            guard model.sourceFiles.contains(where: { $0.id == identifier }) else {
-                model.selectedSourceID = loadedSourceID
-                return
-            }
-            if model.pendingCount > 0 { confirmingSource = true }
-            else { model.openSelection() }
         }
         .onChange(of: model.baselineGeneration) { _, _ in
             advancedEditingEntry = nil
@@ -211,7 +190,7 @@ struct Hades2SaveEditorView: View {
         TrainerSaveEditorDocumentBar(
             sourceLabel: text("hades2.saveEditor.source.label"),
             sourcePlaceholder: text("hades2.saveEditor.source.choose"),
-            sourceSelection: $model.selectedSourceID,
+            sourceSelection: Binding(get: { model.selectedSourceID }, set: model.requestSourceChange),
             sources: sourceOptions,
             sourceEnabled: !model.busy,
             sourceRefreshTitle: text("hades2.saveEditor.source.refreshFiles"),
@@ -269,11 +248,9 @@ struct Hades2SaveEditorView: View {
         return options
     }
 
-    private func requestCurrentSourceRead() {
-        guard !model.busy else { return }
-        model.selectedSourceID = loadedSourceID
-        if model.pendingCount > 0 { confirmingSource = true }
-        else { model.openSelection() }
+    private func requestClose() {
+        if let closeWindow { closeWindow() }
+        else if model.requestClose(afterDiscard: { dismiss() }) { dismiss() }
     }
 
     private var selectedSection: Hades2SaveWorkbenchSection? {
@@ -860,10 +837,7 @@ struct Hades2SaveEditorView: View {
         return components.count == 2 ? String(components[1]) : model.selectedTargetID
     }
 
-    private var loadedSourceID: String {
-        guard !model.sourceRelativePath.isEmpty else { return "" }
-        return model.sourceRootID + "/" + model.sourceRelativePath
-    }
+    private var loadedSourceID: String { model.loadedSourceID }
 
     private func reviewValue(
         _ value: AnyHashable?, for action: Hades2SaveEditorAction
@@ -946,13 +920,70 @@ struct Hades2SaveEditorView: View {
             : fallback
     }
 
-    private func valueText(_ value: AnyHashable?) -> String {
-        guard let value else { return "—" }
-        if let number = value.base as? NSNumber {
-            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
-            let type = String(cString: number.objCType)
-            return type == "f" || type == "d" ? TrainerJSONNumericInput.numberText(number.doubleValue) : number.stringValue
+    private func valueText(_ value: AnyHashable?) -> String { Hades2SaveEditorModel.displayText(value) }
+}
+
+private struct SaveEditorDiscardAlert: ViewModifier {
+    @ObservedObject var model: Hades2SaveEditorModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content.background(SaveEditorDiscardSheet(
+            presented: enabled && model.pendingExit != nil,
+            title: localization.string("hades2.saveEditor.discardPrompt.title"),
+            message: localization.string("hades2.saveEditor.discardPrompt.message"),
+            keep: localization.string("hades2.saveEditor.discardPrompt.keep"),
+            discard: localization.string("hades2.saveEditor.discardPrompt.discard"),
+            cancel: model.keepEditing,
+            confirm: model.discardAndContinue
+        ).allowsHitTesting(false).accessibilityHidden(true))
+    }
+}
+
+// Attach to the active document or Advanced sheet. AppKit's field editor
+// owns its caret selection; restoring the actual editor avoids committing
+// unsubmitted text as a side effect of keeping the document.
+private struct SaveEditorDiscardSheet: NSViewRepresentable {
+    let presented: Bool
+    let title: String
+    let message: String
+    let keep: String
+    let discard: String
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    final class Anchor: NSView {
+        var presenting = false
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {
+        guard presented, !view.presenting else { return }
+        view.presenting = true
+        DispatchQueue.main.async { [weak view] in
+            guard let view, let window = view.window else { return }
+            let editor = window.firstResponder as? NSTextView
+            let field = editor?.isFieldEditor == true ? editor?.delegate as? NSTextField : nil
+            let selection = editor?.selectedRange()
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            alert.addButton(withTitle: keep)
+            alert.addButton(withTitle: discard).hasDestructiveAction = true
+            alert.beginSheetModal(for: window) { [weak view, weak field, weak window] result in
+                if result == .alertSecondButtonReturn {
+                    confirm()
+                } else {
+                    cancel()
+                    if let field, let window, field.window === window, window.makeFirstResponder(field),
+                       let selection, let restoredEditor = field.currentEditor() {
+                        restoredEditor.selectedRange = selection
+                    }
+                }
+                view?.presenting = false
+            }
         }
-        return String(describing: value.base)
     }
 }
