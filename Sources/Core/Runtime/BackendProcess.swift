@@ -11,11 +11,14 @@ struct BackendOperationProfile {
     static let enabled = ProcessInfo.processInfo.environment["MGT_PROFILE_OPERATIONS"] == "1"
     static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
     static func emit(_ phase: String, id: String, command: String = "", seconds: @autoclosure () -> TimeInterval,
-                     bytes: Int? = nil, log: ((String) -> Void)?) {
+                     bytes: (reply: Int, payload: Int)? = nil, log: ((String) -> Void)?) {
         guard enabled, let log else { return }
         var record: [String: Any] = ["schema": 1, "component": "host", "phase": phase,
             "request_id": id, "command": command, "seconds": seconds()]
-        if let bytes { record["reply_bytes"] = bytes }
+        if let bytes {
+            record["reply_bytes"] = bytes.reply     // Stdout line including LF, possibly just a control frame.
+            record["payload_bytes"] = bytes.payload // JSON body without framing.
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return }
         log("OperationProfile " + text)
@@ -549,7 +552,7 @@ final class BackendProcess {
             }
             do {
                 let decodeStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-                guard let object = try TrainerJSON.object(with: line) as? [String: Any] else {
+                guard let envelope = try TrainerJSON.object(with: line) as? [String: Any] else {
                     reportProtocolError("后端 stdout 包含非对象 JSON。", callback: onProtocolError)
                     continue
                 }
@@ -557,12 +560,16 @@ final class BackendProcess {
                 let log = profileLog
                 payloadQueue.async {
                     do {
-                        let object = try session?.decode(object) ?? object
+                        let object = try session?.decode(envelope) ?? envelope
                         let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
+                        // File decoding has already verified the actual payload length.
+                        let fileBytes = BackendOperationProfile.enabled && envelope["type"] as? String == "mgt.file"
+                            ? envelope["bytes"] as? Int : nil
                         DispatchQueue.main.async {
                             if BackendOperationProfile.enabled, let id = object["id"] as? String {
                                 BackendOperationProfile.emit("host.payload_decode", id: id,
-                                    seconds: decodedAt - decodeStarted, bytes: line.count + 1, log: log)
+                                    seconds: decodedAt - decodeStarted,
+                                    bytes: (line.count + 1, fileBytes ?? line.count), log: log)
                                 BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
                                     seconds: BackendOperationProfile.now() - decodedAt, log: log)
                             }

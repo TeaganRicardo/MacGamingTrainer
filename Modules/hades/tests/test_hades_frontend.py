@@ -593,7 +593,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
-        guard ["interlock", "automatic_connect", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
+        guard ["interlock", "automatic_connect", "model_controls", "model_workbench", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -681,7 +681,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             try stageDetachedTarget(nil)
         }
         let model: HadesTrainerModel
-        if ["automatic_connect", "model_controls", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
+        if ["automatic_connect", "model_controls", "model_workbench", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -2668,6 +2668,14 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(model.statusTitle.key == "hades.status.notRunning", "target exit did not update statusTitle to notRunning")
             model.applyBackendPayload(try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any])
 
+            stopBackend()
+            print("hades_model_controls_ok")
+            return
+        }
+
+        // Workbench actions start on their own ready run. Keep the native
+        // owner/reset sequence above together, with a separate watchdog.
+        if journey == "model_workbench" {
             // 2. Profiles, diagnostics, catalog search, and shortcut store.
             model.listProfiles()
             wait("list_profiles reply") { !model.busy && model.profiles.count == 1 }
@@ -3114,7 +3122,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                   "prepareForTermination sent disable_all to a mismatched PID")
 
             stopBackend()
-            print("hades_model_controls_ok")
+            print("hades_model_workbench_ok")
             return
         }
 
@@ -3391,6 +3399,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "interlock": "hades.interlock",
         "automatic_connect": "hades.automatic_connect",
         "model_controls": "hades.model_controls",
+        "model_workbench": "hades.model_workbench",
         "edit_transition": "hades.edit_transition",
         "selection_filter": "hades.selection_filter",
         "probability_generate": "hades.probability_generate",
@@ -3401,6 +3410,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("automatic_connect", "hades_automatic_connect_ok"),
         ("model_controls", "hades_model_controls_ok"),
+        ("model_workbench", "hades_model_workbench_ok"),
         ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
         ("selection_filter", "hades_exact_selection_filter_ok"),
         ("probability_generate", "hades_probability_generate_click_ok"),
