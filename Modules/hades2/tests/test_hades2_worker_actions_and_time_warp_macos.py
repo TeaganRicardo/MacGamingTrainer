@@ -523,7 +523,198 @@ end
     assert after_tainted["speed"] == 2.0, after_tainted
     assert "close:no-reset" in after_tainted["calls"], after_tainted
 
-    return {"parityCommands": len(requests), "lifecycleChecks": 10}
+    review_checks = _run_review_regressions(worker, root, env2, ctrl_file, tw_state_file)
+
+    return {"parityCommands": len(requests), "lifecycleChecks": 10, "reviewRegressions": review_checks}
+
+
+def _run_review_regressions(
+    worker: Path,
+    root: Path,
+    base_env: dict[str, str],
+    ctrl_file: Path,
+    tw_state_file: Path,
+) -> int:
+    """Regression coverage for the 9 Important post-cutover review findings on #1648."""
+    checks = 0
+
+    def make_env(home_name: str, state_path: Path) -> tuple[Path, dict[str, str]]:
+        home = root / home_name
+        home.mkdir(parents=True, exist_ok=True)
+        env = dict(
+            base_env,
+            HOME=str(home),
+            CFFIXED_USER_HOME=str(home),
+            MGT_LIVE_CONNECT_MODE="1",
+            MGT_LIVE_FIXTURE_STATE=str(state_path),
+        )
+        return home, env
+
+    # 1. Settings chosen on a fresh install before first Connect must reach the game.
+    tw_state_file.write_text(json.dumps({"speed": 1.0, "calls": []}), encoding="utf-8")
+    state1 = root / "rev-state-1.json"
+    state1.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False}), encoding="utf-8")
+    home1, env1 = make_env("rev-home-1", state1)
+    assert not (hades2_adapter_context(home1).data_dir / "desired-state.json").exists()
+    with _SwiftWorkerClient(worker, root, env1) as client:
+        set_before = client.call(
+            {"id": "r1-01", "command": "set_desired", "params": {"feature": "infiniteHealth", "value": True}}
+        )
+        assert set_before["ok"] is True, set_before
+        conn = client.call({"id": "r1-02", "command": "connect", "params": {}})
+        assert conn["ok"] is True and conn["result"]["activeFeatures"]["infiniteHealth"] is True, conn
+        st = client.call({"id": "r1-03", "command": "status", "params": {}})
+        assert st["ok"] is True and st["result"]["activeFeatures"]["infiniteHealth"] is True, st
+    checks += 1
+
+    # 2. Failed disable_all with an ordinary Lua error keeps the live game connected.
+    # 3. disable_all right after runtime_reset (including attachedPid) recovers generation and succeeds.
+    # 4. diagnostics after an unnoticed Lua generation reset marks preferences dirty so next status restores them.
+    # 5. Direct connect after a game restart (new PID/identity, no scan/status first) reconciles saved settings.
+    tw_state_file.write_text(json.dumps({"speed": 1.0, "calls": []}), encoding="utf-8")
+    state2 = root / "rev-state-2.json"
+    state2.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False}), encoding="utf-8")
+    _, env2 = make_env("rev-home-2", state2)
+    with _SwiftWorkerClient(worker, root, env2) as client:
+        assert client.call({"id": "r2-01", "command": "connect", "params": {}})["ok"]
+        assert client.call(
+            {"id": "r2-02", "command": "set_desired", "params": {"feature": "infiniteHealth", "value": True}}
+        )["ok"]
+        state2.write_text(
+            json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False, "failNextCommand": "disable_all"}),
+            encoding="utf-8",
+        )
+        da_err = client.call({"id": "r2-03", "command": "disable_all", "params": {}})
+        assert da_err["ok"] is False and da_err["error"]["code"] == "lua_error", da_err
+        assert da_err["state"]["connected"] is True and da_err["state"]["status"] == "ready", da_err
+        checks += 1
+
+        # Re-enable infiniteHealth, send runtime_reset, then disable_all with attachedPid.
+        assert client.call(
+            {"id": "r2-04", "command": "set_desired", "params": {"feature": "infiniteHealth", "value": True}}
+        )["ok"]
+        assert client.call({"id": "r2-05", "command": "runtime_reset", "params": {}})["ok"]
+        da_after_reset = client.call({"id": "r2-06", "command": "disable_all", "params": {"attachedPid": 4242}})
+        assert da_after_reset["ok"] is True and da_after_reset["result"]["status"] == "ready", da_after_reset
+        assert da_after_reset["result"]["activeFeatures"]["infiniteHealth"] is False, da_after_reset
+        checks += 1
+
+        # Turn infiniteHealth on, silently reset resident Lua generation, run diagnostics, then status.
+        assert client.call(
+            {"id": "r2-07", "command": "set_desired", "params": {"feature": "infiniteHealth", "value": True}}
+        )["ok"]
+        ctrl_file.write_text("reset-gen", encoding="utf-8")
+        diag = client.call({"id": "r2-08", "command": "diagnostics", "params": {}})
+        assert diag["ok"] is True, diag
+        st_restored = client.call({"id": "r2-09", "command": "status", "params": {}})
+        assert st_restored["ok"] is True and st_restored["result"]["activeFeatures"]["infiniteHealth"] is True, (
+            st_restored
+        )
+        checks += 1
+
+        # Game restarts to PID 5353 / live-lua-B (fresh Lua VM); direct connect without scan/status must restore settings.
+        state2.write_text(json.dumps({"pid": 5353, "identity": "live-lua-B", "booting": False}), encoding="utf-8")
+        reconn = client.call({"id": "r2-10", "command": "connect", "params": {}})
+        assert reconn["ok"] is True and reconn["result"]["pid"] == 5353, reconn
+        assert reconn["result"]["activeFeatures"]["infiniteHealth"] is True, reconn
+        checks += 1
+
+    # 6. load_profile while game is loading (.waiting) keeps connected=true/waiting and applies when ready.
+    # 7. disable_all while game is loading (.waiting, with and without attachedPid) reuses the waiting candidate
+    #    without fighting its own mailbox, and promotes cleanly once ready before any status ran.
+    tw_state_file.write_text(json.dumps({"speed": 1.0, "calls": []}), encoding="utf-8")
+    state3 = root / "rev-state-3.json"
+    state3.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": True}), encoding="utf-8")
+    _, env3 = make_env("rev-home-3", state3)
+    with _SwiftWorkerClient(worker, root, env3) as client:
+        assert client.call(
+            {"id": "r3-01", "command": "set_desired", "params": {"feature": "infiniteHealth", "value": True}}
+        )["ok"]
+        assert client.call({"id": "r3-02", "command": "save_profile", "params": {"name": "BootPreset"}})["ok"]
+        assert client.call({"id": "r3-03", "command": "reset_desired", "params": {}})["ok"]
+        conn_wait = client.call({"id": "r3-04", "command": "connect", "params": {}})
+        assert conn_wait["ok"] is True and conn_wait["result"]["connected"] is True, conn_wait
+        assert conn_wait["result"]["status"] == "waiting", conn_wait
+
+        loaded = client.call({"id": "r3-05", "command": "load_profile", "params": {"name": "BootPreset"}})
+        assert loaded["ok"] is True and loaded["result"]["connected"] is True, loaded
+        assert loaded["result"]["status"] == "waiting" and loaded["result"]["loadedProfile"] == "BootPreset", loaded
+        assert loaded["result"]["desiredFeatures"]["infiniteHealth"] is True, loaded
+        checks += 1
+
+        # disable_all with attachedPid while still booting keeps the waiting session alive and saves reset.
+        da_wait = client.call({"id": "r3-06", "command": "disable_all", "params": {"attachedPid": 4242}})
+        assert da_wait["ok"] is True and da_wait["result"]["connected"] is True, da_wait
+        assert da_wait["result"]["status"] == "waiting", da_wait
+        assert da_wait["result"]["desiredFeatures"]["infiniteHealth"] is False, da_wait
+
+        # Reload profile while still waiting, flip booting=False, and confirm status applies it.
+        assert client.call({"id": "r3-07", "command": "load_profile", "params": {"name": "BootPreset"}})["ok"]
+        state3.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False}), encoding="utf-8")
+        st_ready = client.call({"id": "r3-08", "command": "status", "params": {}})
+        assert st_ready["ok"] is True and st_ready["result"]["activeFeatures"]["infiniteHealth"] is True, st_ready
+        checks += 1
+
+    # Also test disable_all promoting .waiting -> .observed directly when ready before any status ran.
+    state3b = root / "rev-state-3b.json"
+    state3b.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": True}), encoding="utf-8")
+    _, env3b = make_env("rev-home-3b", state3b)
+    with _SwiftWorkerClient(worker, root, env3b) as client:
+        conn_wait2 = client.call({"id": "r3b-01", "command": "connect", "params": {}})
+        assert conn_wait2["ok"] is True and conn_wait2["result"]["status"] == "waiting", conn_wait2
+        state3b.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False}), encoding="utf-8")
+        da_promote = client.call({"id": "r3b-02", "command": "disable_all", "params": {}})
+        assert da_promote["ok"] is True and da_promote["result"]["status"] == "ready", da_promote
+
+    # 8. Confirmed lock_vital whose acknowledgement fails (restart_required) still persists vitalLocks.health.
+    tw_state_file.write_text(json.dumps({"speed": 1.0, "calls": []}), encoding="utf-8")
+    state4 = root / "rev-state-4.json"
+    state4.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False}), encoding="utf-8")
+    home4, env4 = make_env("rev-home-4", state4)
+    with _SwiftWorkerClient(worker, root, env4) as client:
+        assert client.call({"id": "r4-01", "command": "connect", "params": {}})["ok"]
+        assert client.call(
+            {"id": "r4-02", "command": "set_vital", "params": {"vital": "health", "field": "current", "value": 90}}
+        )["ok"]
+        state4.write_text(
+            json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False, "failNextAck": True}),
+            encoding="utf-8",
+        )
+        lock_ack_fail = client.call(
+            {"id": "r4-03", "command": "lock_vital", "params": {"vital": "health", "locked": True}}
+        )
+        assert lock_ack_fail["ok"] is False and lock_ack_fail["error"]["code"] == "restart_required", lock_ack_fail
+        assert lock_ack_fail["state"]["healthLocked"] is True, lock_ack_fail
+    desired4 = json.loads((hades2_adapter_context(home4).data_dir / "desired-state.json").read_text(encoding="utf-8"))
+    assert desired4["vitalLocks"]["health"] == {"current": 90, "max": 100}, desired4
+    checks += 1
+
+    # 9. observe_status after a lost reply keeps saved desired settings overlaid (infiniteMana=True).
+    tw_state_file.write_text(json.dumps({"speed": 1.0, "calls": []}), encoding="utf-8")
+    state5 = root / "rev-state-5.json"
+    state5.write_text(json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False}), encoding="utf-8")
+    home5, env5 = make_env("rev-home-5", state5)
+    with _SwiftWorkerClient(worker, root, env5) as client:
+        assert client.call({"id": "r5-01", "command": "connect", "params": {}})["ok"]
+        state5.write_text(
+            json.dumps({"pid": 4242, "identity": "live-lua-A", "booting": False, "loseNextReply": True}),
+            encoding="utf-8",
+        )
+        lost = client.call(
+            {"id": "r5-02", "command": "set_desired", "params": {"feature": "infiniteMana", "value": True}}
+        )
+        assert lost["ok"] is True and lost["result"]["infiniteMana"] is True, lost
+        assert lost["result"]["status"] == "restart_required", lost
+        obs = client.call({"id": "r5-03", "command": "observe_status", "params": {}})
+        assert obs["ok"] is True and obs["result"]["status"] == "restart_required", obs
+        assert obs["result"]["infiniteMana"] is True, obs
+        assert obs["result"]["desiredFeatures"]["infiniteMana"] is True, obs
+        assert "receipt" not in (obs["result"].get("recovery") or {}), obs
+    desired5 = json.loads((hades2_adapter_context(home5).data_dir / "desired-state.json").read_text(encoding="utf-8"))
+    assert desired5["infiniteMana"] is True, desired5
+    checks += 1
+
+    return checks
 
 
 def main() -> None:
