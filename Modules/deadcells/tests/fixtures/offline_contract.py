@@ -243,6 +243,77 @@ def check_workshop(exchange, home):
     assert source.read_bytes() == before and sentinel.read_bytes() == b"untouched"
 
 
+def translations_mo(messages, byte_order):
+    strings = bytearray()
+    sources, translations = [], []
+    for source, translation in messages.items():
+        for value, records in ((source, sources), (translation, translations)):
+            data = value.encode()
+            records.append(struct.pack(byte_order + "II", len(data), 28 + 16 * len(messages) + len(strings)))
+            strings += data + b"\0"
+    head = struct.pack(byte_order + "7I", 0x950412DE, 0, len(messages), 28, 28 + 8 * len(messages), 0, 0)
+    return head + b"".join(sources + translations) + strings
+
+
+def descriptions_pak(rows, en, zh):
+    contents = bytearray()
+
+    def entry(name, data):
+        directory = bytes((len(name),)) + name + b"\0"
+        directory += struct.pack("<III", len(contents), len(data), zlib.adler32(data))
+        contents.extend(data)
+        return directory
+
+    data = json.dumps({"sheets": [{"name": "item", "lines": rows}]}).encode()
+    directory = b"\0\1" + struct.pack("<I", 2) + entry(b"data.cdb", data)
+    directory += b"\x04lang\1" + struct.pack("<I", 2) + entry(b"main.en.mo", en) + entry(b"main.zh.mo", zh) + b"DATA"
+    return struct.pack("<3sBII", b"PAK", 0, 12 + len(directory), len(contents)) + directory + contents
+
+
+def check_data_descriptions(exchange, home):
+    archive = home / "Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    missing, = exchange(request("descriptions-missing", "item_description_catalog"))
+    assert result(missing)["itemDescriptions"] == {} and not archive.exists()
+
+    rows = [
+        {"id": "FixtureBlade", "name": "Same name", "group": 4, "gameplayDesc": " BLADE \n",
+         "commonProps": {"count": 1}, "props": {"count": 3, "power": [5, 12]}},
+        {"id": "FixtureMutation", "name": "Same name", "group": 12, "gameplayDesc": "MUTATION",
+         "commonProps": {"cooldown": 0.4, "cooldownIncPerTier": 0.1}},
+        {"id": "FixtureHead", "group": 14, "gameplayDesc": "IMAGE", "ambiantDesc": "HEAD"},
+        {"id": "NotEquipment", "group": 8, "gameplayDesc": "BLADE"},
+    ]
+    en = translations_mo({"BLADE": " Hit ::count::. {Strong@rare}\n\n::+power::% {icon@img}\n",
+                          "MUTATION": "Recharge ::cooldown:: seconds.",
+                          "IMAGE": "{icon@img}", "HEAD": "A warm light."}, "<")
+    zh = translations_mo({"BLADE": "命中 ::count:: 次；::+power::％。"}, ">")
+    raw = descriptions_pak(rows, en, zh)
+    archive.write_bytes(raw)
+    valid, extra = exchange(request("descriptions", "item_description_catalog"),
+                            request("descriptions-extra", "item_description_catalog", unexpected=True))
+    assert result(valid)["itemDescriptions"] == {
+        "FixtureBlade": {"en": "Hit 3. Strong\n\n…%", "zh-CN": "命中 3 次；…％。"},
+        "FixtureMutation": {"en": "Recharge … seconds."},
+        "FixtureHead": {"en": "A warm light."},
+    }
+    refusal(extra, "invalid_command", "deadcells.error.invalidCommand")
+    assert archive.read_bytes() == raw
+
+    for kind, damaged in (
+        ("checksum", raw[:-1] + b"!"),
+        ("gettext", descriptions_pak(rows, en, b"\x95\x04\x12\xde")),
+    ):
+        archive.write_bytes(damaged)
+        rejected, = exchange(request("descriptions-" + kind, "item_description_catalog"))
+        refusal(rejected, "invalid_request", "host.backend.error.invalidRequest")
+        assert archive.read_bytes() == damaged
+
+    archive.write_bytes(raw)
+    restored, = exchange(request("descriptions-restored", "item_description_catalog"))
+    assert result(restored) == result(valid) and archive.read_bytes() == raw
+
+
 def main(root, worker):
     manifest = json.loads((root / "module.json").read_bytes())
     home = root / "home"
@@ -265,6 +336,7 @@ def main(root, worker):
     roots = {item["id"]: home / item["path"].removeprefix("~/") for item in manifest["saveManagement"]["roots"]}
     check_saves(exchange, roots, manifest["steamAppId"], home)
     check_workshop(exchange, home)
+    check_data_descriptions(exchange, home)
     print(f"Dead Cells independent offline contract: {claimed} Swift Host replies")
 
 
