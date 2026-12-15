@@ -26,6 +26,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     private var payloadSource: Hades2SaveDocument?
     private(set) var payloadChanges = [Hades2SaveAdvanced.PayloadEdit]()
     private var semanticProjection: Hades2SaveDocument?
+    private(set) var rootBatch: (leaves: [Hades2SaveAdvanced.PayloadEdit], value: LuaValue)?
     var mainDrafts = [String]()
     var semanticDrafts = [SaveObject]()
     private(set) var discardedDrafts = Set<Data>()
@@ -38,6 +39,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         compactedNames = nil
         payloadSource = nil
         payloadChanges = []
+        rootBatch = nil
         semanticProjection = nil
         mainDrafts = []
         semanticDrafts = []
@@ -101,6 +103,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var nameEdits = 0
         var removedName: Int?
         var payloadEdits = [Hades2SaveAdvanced.PayloadEdit]()
+        var rootLeaves = [Hades2SaveAdvanced.PayloadEdit]()
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
@@ -234,23 +237,48 @@ final class Hades2SaveCodec: SaveEditorCodec {
             if document.payloadEdits.contains(where: { $0.main }) {
                 semanticProjection = file
             }
+            typealias Payload = Hades2SaveAdvanced.PayloadEdit
             let slots = document.payloadEdits.filter { $0.vector == nil }
-            for edit in document.payloadEdits {
+            let addedNames = try Payload.additions(document.payloadEdits, to: .names, count: header.notable.count)
+            let addedExtras = try Payload.additions(document.payloadEdits, to: .extras, count: file.values.count - 1)
+            let field = header.notableCountOffset
+            let end = header.scalarRanges["map_name"]!.lowerBound
+            if !addedNames.isEmpty {
+                guard document.removedName == nil else { throw Payload.conflict }
+                let count = UInt32(header.notable.count + addedNames.count).littleEndian
+                edits[field..<(field + 4)] = withUnsafeBytes(of: count) { Data($0) }
+                edits[end..<end] = try Payload.nameBytes(addedNames)
+            }
+            if !addedExtras.isEmpty {
+                guard !slots.contains(where: { !$0.main && $0.indices.count == 1 && $0.after == nil }) else {
+                    throw Payload.conflict
+                }
+                file.replaceExtras(Array(file.values.dropFirst()) + addedExtras)
+            }
+            for edit in document.payloadEdits where edit.appendAt == nil {
                 switch edit.vector {
+                case .header:
+                    guard edits.isEmpty, !document.payloadEdits.contains(where: { $0.vector == .names }) else {
+                        throw Payload.conflict
+                    }
+                    let start = header.scalarRanges["game_version"]!.lowerBound
+                    edits[start..<header.payloadOffset] = try edit.headerBytes(header)
                 case .names:
-                    guard document.nameEdits == 0 else { throw Hades2SaveAdvanced.PayloadEdit.conflict }
-                    let end = header.scalarRanges["map_name"]!.lowerBound
-                    edits[header.notableCountOffset..<end] = try edit.nameBytes()
+                    guard document.nameEdits == 0, addedNames.isEmpty else { throw Payload.conflict }
+                    let names = try Payload.sequence(edit.after, in: .names)
+                    let count = withUnsafeBytes(of: UInt32(names.count).littleEndian) { Data($0) }
+                    edits[field..<end] = try count + Payload.nameBytes(names)
                     compactedNames = (header, 1)
                 case .extras:
-                    guard !slots.contains(where: { !$0.main }) else { throw Hades2SaveAdvanced.PayloadEdit.conflict }
-                    file.replaceExtras(try edit.sequence())
+                    guard addedExtras.isEmpty, !slots.contains(where: { !$0.main }) else { throw Payload.conflict }
+                    file.replaceExtras(try Payload.sequence(edit.after, in: .extras))
                 case nil: break
                 }
             }
             try Hades2SaveAdvanced.PayloadEdit.install(slots, source: document.file.values[0], in: &file)
             payloadSource = document.file
             payloadChanges = document.payloadEdits
+            if !document.rootLeaves.isEmpty { rootBatch = (document.rootLeaves, file.values[0]) }
             // A replacement severs descendant drafts even if the old
             // keys reappear. Recheck siblings in the same GameState owner:
             // a single malformed run can disable all of RunHistory.
@@ -343,19 +371,28 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
             for id in entryIDs where id.hasPrefix(#"save-container:["payload""#) || id.hasPrefix("advanced:")
-                || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#) {
+                || id == Hades2SaveAdvanced.rootID || id == #"save-container:["header"]:0"# || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#)
+                || (id.hasSuffix(":new") && id.hasPrefix(#"save-container:["header","notable_lua_data","#)) {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
-                if id.hasPrefix("advanced:") {
+                if id == Hades2SaveAdvanced.rootID {
+                    row["payloadIndices"] = [0]
+                    row["mainPath"] = [Hades2SaveAdvanced.Key]()
+                } else if id.hasPrefix("advanced:") {
                     row["payloadIndices"] = [0] + source.indices
                     row["mainPath"] = source.path.map(\.lookup)
                 } else if source.path.first == .text("header") {
-                    row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.names
-                } else if source.path.count == 1 {
+                    row["vector"] = source.path.count == 1 ? Hades2SaveAdvanced.PayloadEdit.Vector.header
+                        : Hades2SaveAdvanced.PayloadEdit.Vector.names
+                } else if source.path.count == 1 || (source.path.count == 2 && id.hasSuffix(":new")) {
                     row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.extras
                 } else {
                     row["payloadIndices"] = [source.indices[1] + 1] + source.indices.dropFirst(2)
+                }
+                if id.hasSuffix(":new") {
+                    if row["vector"] != nil, case .integer(let key) = source.path.last { row["appendAt"] = key.intValue }
+                    else { row["newKey"] = source.path.last }
                 }
                 row["payloadValue"] = source.value
                 selected.append(row)
@@ -466,7 +503,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
         if let edit = value as? Hades2SaveAdvanced.PayloadEdit {
-            draft.payloadEdits.append(edit)
+            if let leaves = edit.rootLeaves {
+                draft.rootLeaves = leaves
+                draft.payloadEdits += leaves
+            } else {
+                draft.payloadEdits.append(edit)
+            }
             return
         }
         if let edit = value as? Hades2SaveAdvanced.HeaderEdit {

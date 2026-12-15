@@ -1,0 +1,745 @@
+"""End-to-end Hades II Direct session provider, preparation, restore, launch and warm/cold Connect (#1500)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+from uuid import UUID
+
+MGT_PLATFORM = "macos"
+
+ROOT = Path(__file__).resolve().parents[3]
+MODULE = ROOT / "Modules/hades2"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
+
+import build_swift_worker  # noqa: E402
+from build_module_native import build_process_time_warp  # noqa: E402
+from core.macho import macho_slice_uuid  # noqa: E402
+from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
+
+MH_EXECUTE = 2
+MH_DYLIB = 6
+EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
+
+
+def _tool(name: str) -> str:
+    return shutil.which(name) or subprocess.check_output(["xcrun", "--find", name], text=True).strip()
+
+
+def _sdk() -> str:
+    return subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+
+
+def _nm_rva(binary: Path, symbol: str) -> int:
+    listing = subprocess.check_output(["nm", str(binary)], text=True)
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[-1] == symbol:
+            return int(parts[0], 16) - 0x100000000
+    raise AssertionError(f"Missing symbol {symbol} in {binary}")
+
+
+def _entitlements(binary: Path) -> dict[str, Any]:
+    result = subprocess.run(
+        ["/usr/bin/codesign", "-d", "--entitlements", ":-", str(binary)],
+        capture_output=True,
+        check=False,
+    )
+    combined = result.stdout + result.stderr
+    start = combined.find(b"<?xml")
+    end = combined.find(b"</plist>", start)
+    if start < 0 or end < 0:
+        return {}
+    loaded = plistlib.loads(combined[start : end + len(b"</plist>")])
+    return dict(loaded) if isinstance(loaded, dict) else {}
+
+
+def _compile_fixture(root: Path) -> dict[str, Any]:
+    clang = _tool("clang")
+    sdk = _sdk()
+    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+    minimum_macos = manifest["frontend"]["minimumMacOS"]
+    supported = manifest["supportedBuild"]
+
+    tag = "".join(ch for ch in root.name[-8:] if ch.isalnum()) or "fixture"
+    process_name = f"H2S{tag}"
+    bundle_id = f"com.supergiantgames.macos.hades2.test.{tag.lower()}"
+
+    home = root / "home"
+    steamapps = home / "Library/Application Support/Steam/steamapps"
+    app_bundle = steamapps / f"common/{process_name}/{process_name}.app"
+    exe_path = app_bundle / f"Contents/MacOS/{process_name}"
+    exe_path.parent.mkdir(parents=True)
+
+    (app_bundle / "Contents/Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleExecutable": process_name,
+                "CFBundleIdentifier": bundle_id,
+                "CFBundleVersion": supported["bundleVersion"],
+            }
+        )
+    )
+    (steamapps / "appmanifest_1145350.acf").write_text(
+        f'"AppState"\n{{\n\t"appid"\t"1145350"\n\t"installdir"\t"{process_name}"\n\t"buildid"\t"{supported["steamBuildID"]}"\n}}\n',
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        [
+            clang,
+            "-isysroot",
+            sdk,
+            "-arch",
+            "arm64",
+            f"-mmacosx-version-min={minimum_macos}",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            str(FIXTURES / "direct_session_target.c"),
+            "-lpthread",
+            "-o",
+            str(exe_path),
+        ],
+        check=True,
+    )
+    # Match stock shipping Hades II before Prepare: hardened runtime with
+    # allow-unsigned-executable-memory, without get-task-allow or disable-library-validation.
+    stock_entitlements = root / "stock-entitlements.plist"
+    stock_entitlements.write_bytes(plistlib.dumps({"com.apple.security.cs.allow-unsigned-executable-memory": True}))
+    subprocess.run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            bundle_id,
+            "--timestamp=none",
+            "--options",
+            "runtime",
+            "--entitlements",
+            str(stock_entitlements),
+            str(exe_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["codesign", "--verify", "--strict", str(exe_path)], check=True, capture_output=True)
+
+    app_update_rva = _nm_rva(exe_path, "__ZN3sgg3App6UpdateEf")
+    lua_rva = _nm_rva(exe_path, "_g_lua_interface")
+    symbol_rva = _nm_rva(exe_path, "_mgt_fixture_symbol")
+    binary_bytes = exe_path.read_bytes()
+    actual_prologue = binary_bytes[app_update_rva : app_update_rva + 16].hex()
+    assert actual_prologue == EXPECTED_APP_UPDATE_PROLOGUE, f"Unexpected App::Update prologue: {actual_prologue}"
+    symbol_prefix = binary_bytes[symbol_rva : symbol_rva + 16].hex()
+    target_uuid = macho_slice_uuid(exe_path, architecture="arm64", require_filetype=MH_EXECUTE, dashed=True)
+    uuid_bytes_c = ", ".join(f"0x{b:02x}" for b in UUID(target_uuid).bytes)
+
+    module_dir = root / "Modules/hades2"
+    native_dir = module_dir / "native"
+    backend_dir = module_dir / "backend"
+    runtime_dir = backend_dir / "runtime"
+    native_dir.mkdir(parents=True)
+    runtime_dir.mkdir(parents=True)
+
+    query_dylib = native_dir / "libMGTNativeEffectQuery.dylib"
+    subprocess.run(
+        [
+            clang,
+            "-dynamiclib",
+            "-isysroot",
+            sdk,
+            "-arch",
+            "arm64",
+            f"-mmacosx-version-min={minimum_macos}",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fvisibility=hidden",
+            str(FIXTURES / "direct_query.c"),
+            "-o",
+            str(query_dylib),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["codesign", "--force", "--sign", "-", "--timestamp=none", str(query_dylib)],
+        check=True,
+        capture_output=True,
+    )
+
+    temp_inc = root / "inc"
+    temp_inc.mkdir()
+    tw_stage = root / "tw-stage"
+    tw_stage.mkdir()
+    tw_out = root / "Backend/core/native"
+    tw_out.mkdir(parents=True)
+    prod_manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+    assert build_process_time_warp(
+        {"buildRequirements": {"processTimeWarp": True}, "modules": [prod_manifest]},
+        ROOT / "Native/ProcessTimeWarp",
+        tw_stage,
+        output_dir=tw_out,
+        clang=clang,
+        sdk=sdk,
+        minimum_macos=minimum_macos,
+        defer_signing=False,
+    )
+    tw_uuid = macho_slice_uuid(
+        tw_out / "libMGTTimeWarp.dylib", architecture="arm64", require_filetype=MH_DYLIB, dashed=True
+    )
+    tw_uuid_bytes_c = ", ".join(f"0x{b:02x}" for b in UUID(tw_uuid).bytes)
+    (temp_inc / "ProcessTimeWarpIdentity.h").write_text(
+        f"#define MGT_PROCESS_TIME_WARP_UUID_BYTES {tw_uuid_bytes_c}\n",
+        encoding="ascii",
+    )
+
+    mailbox_dylib = native_dir / "libMGTCommandMailbox.dylib"
+    subprocess.run(
+        [
+            clang,
+            "-dynamiclib",
+            "-isysroot",
+            sdk,
+            "-arch",
+            "arm64",
+            f"-mmacosx-version-min={minimum_macos}",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Os",
+            "-fvisibility=hidden",
+            "-DMGT_HADES2_DIRECT_FIXTURE=1",
+            f"-DAPP_UPDATE_RVA=((uintptr_t)UINT64_C(0x{app_update_rva:x}))",
+            f"-DLUA_INTERFACE_RVA=((uintptr_t)UINT64_C(0x{lua_rva:x}))",
+            f"-DMGT_SUPPORTED_GAME_UUID_BYTES={uuid_bytes_c}",
+            '-DMGT_SUPPORTED_GAME_DESCRIPTION="OwnedHades2Session"',
+            f"-I{ROOT / 'Native/CommandMailbox'}",
+            f"-I{temp_inc}",
+            str(MODULE / "native/CommandMailbox.c"),
+            "-o",
+            str(mailbox_dylib),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["codesign", "--force", "--sign", "-", "--timestamp=none", str(mailbox_dylib)],
+        check=True,
+        capture_output=True,
+    )
+
+    shutil.copyfile(MODULE / "backend/runtime/hades.lua", runtime_dir / "hades.lua")
+    shutil.copyfile(
+        MODULE / supported["referenceDirectory"] / "ui_terminology.json",
+        module_dir / "ui_terminology.json",
+    )
+    (backend_dir / "symbols.json").write_text(
+        json.dumps({"symbols": {"_mgt_fixture_symbol": {"rva": symbol_rva, "prefix": symbol_prefix}}}),
+        encoding="utf-8",
+    )
+
+    manifest["targetApplication"] = {"processName": process_name, "bundleIdentifier": bundle_id}
+    manifest["supportedBuild"]["uuid"] = target_uuid
+    manifest_path = module_dir / "module.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    no_app_id_manifest = dict(manifest)
+    no_app_id_manifest["steamAppId"] = ""
+    no_app_id_manifest_path = module_dir / "module-no-appid.json"
+    no_app_id_manifest_path.write_text(json.dumps(no_app_id_manifest), encoding="utf-8")
+
+    worker = root / "hades2-worker"
+    build_swift_worker.build_worker("hades2", worker, optimize=False)
+    subprocess.run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--timestamp=none",
+            "--entitlements",
+            str(MODULE / "backend/trainer-entitlements.plist"),
+            str(worker),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert _entitlements(worker).get("com.apple.security.cs.debugger") is True
+
+    return {
+        "home": str(home),
+        "app_bundle": str(app_bundle),
+        "exe_path": str(exe_path),
+        "bundle_id": bundle_id,
+        "manifest": str(manifest_path),
+        "no_app_id_manifest": str(no_app_id_manifest_path),
+        "worker": str(worker),
+    }
+
+
+class WorkerClient:
+    def __init__(self, worker: Path, manifest: Path, home: Path, rdv_dir: Path, ipc_dir: Path) -> None:
+        self.worker = worker
+        self.manifest = manifest
+        self.home = home
+        self.rdv_dir = rdv_dir
+        self.ipc_dir = ipc_dir
+        self.proc: subprocess.Popen[bytes] | None = None
+        self._seq = 0
+
+    def __enter__(self) -> WorkerClient:
+        self.ipc_dir.mkdir(parents=True, exist_ok=True)
+        self.rdv_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.rdv_dir, 0o700)
+        (self.ipc_dir / "session.json").write_text(
+            json.dumps({"version": 1, "inlineBytes": 65536, "hostPID": os.getpid()}),
+            encoding="utf-8",
+        )
+        env = dict(
+            os.environ,
+            HOME=str(self.home),
+            MGT_JSONL_SESSION_V1=str(self.ipc_dir),
+            MGT_MAILBOX_RENDEZVOUS_DIR=str(self.rdv_dir),
+        )
+        self.proc = subprocess.Popen(
+            [str(self.worker), str(self.manifest), "--game", "hades2"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            bufsize=0,
+        )
+        hello, _ = self.call("hello")
+        assert hello.get("ok") is True and hello["result"]["game"]["id"] == "hades2", hello
+        return self
+
+    def call(
+        self, command: str, params: dict[str, Any] | None = None, *, timeout: float = 20.0
+    ) -> tuple[dict[str, Any], float]:
+        assert self.proc is not None and self.proc.stdin is not None and self.proc.stdout is not None
+        self._seq += 1
+        req_id = f"req-{self._seq}"
+        payload = json.dumps({"id": req_id, "command": command, "params": params or {}}).encode("utf-8") + b"\n"
+        started = time.monotonic()
+        self.proc.stdin.write(payload)
+        self.proc.stdin.flush()
+        raw = read_fixture_line(
+            self.proc.stdout,
+            deadline=time.monotonic() + timeout,
+            description=f"reply for {command}",
+        )
+        elapsed_ms = (time.monotonic() - started) * 1000.0
+        row = json.loads(raw)
+        if row.get("type") == "file":
+            ref = Path(row["path"])
+            row = json.loads(ref.read_text(encoding="utf-8"))
+        assert row.get("id") == req_id, row
+        return row, elapsed_ms
+
+    def __exit__(self, *_args: object) -> None:
+        if self.proc is None:
+            return
+        if self.proc.stdin is not None:
+            self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=5)
+        if self.proc.stdout is not None:
+            self.proc.stdout.close()
+        if self.proc.stderr is not None:
+            self.proc.stderr.close()
+
+
+class TargetAppRun:
+    def __init__(self, exe: Path, workdir: Path, *, initial_scene: str = "ready") -> None:
+        self.exe = exe
+        self.workdir = workdir
+        self.initial_scene = initial_scene
+        self.proc: subprocess.Popen[bytes] | None = None
+
+    def __enter__(self) -> TargetAppRun:
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        (self.workdir / "scene.txt").write_text(self.initial_scene, encoding="utf-8")
+        (self.workdir / "eval.log").unlink(missing_ok=True)
+        (self.workdir / "stop").unlink(missing_ok=True)
+        self.proc = subprocess.Popen(
+            [str(self.exe)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(self.workdir),
+            bufsize=0,
+        )
+        assert self.proc.stdout is not None
+        line = read_fixture_line(self.proc.stdout, deadline=time.monotonic() + 5.0, description="target start")
+        assert line == "started", f"Unexpected startup line: {line!r}"
+        return self
+
+    @property
+    def pid(self) -> int:
+        assert self.proc is not None
+        return self.proc.pid
+
+    def set_scene(self, mode: str) -> None:
+        (self.workdir / "scene.txt").write_text(mode, encoding="utf-8")
+
+    def eval_lines(self) -> list[str]:
+        log = self.workdir / "eval.log"
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def stop(self) -> None:
+        if self.proc is None:
+            return
+        (self.workdir / "stop").touch()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            os.kill(self.proc.pid, signal.SIGKILL)
+            self.proc.wait(timeout=5)
+        if self.proc.stdout is not None:
+            self.proc.stdout.close()
+        if self.proc.stderr is not None:
+            self.proc.stderr.close()
+        self.proc = None
+
+    def __exit__(self, *_args: object) -> None:
+        self.stop()
+
+
+def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    home = Path(str(cfg["home"]))
+    app_bundle = Path(str(cfg["app_bundle"]))
+    exe_path = Path(str(cfg["exe_path"]))
+    bundle_id = str(cfg["bundle_id"])
+    manifest = Path(str(cfg["manifest"]))
+    no_app_id_manifest = Path(str(cfg["no_app_id_manifest"]))
+    worker = Path(str(cfg["worker"]))
+    rdv_dir = root / "rdv"
+
+    # 1. Missing steamAppId -> launch fails cleanly at its source without running /usr/bin/open.
+    with WorkerClient(worker, no_app_id_manifest, home, rdv_dir, root / "ipc-noapp") as client:
+        row, _ = client.call("launch")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.steamLaunchUnavailable", row
+
+    original_bytes = exe_path.read_bytes()
+
+    with WorkerClient(worker, manifest, home, rdv_dir, root / "ipc-main") as client:
+        # 2. Missing installation scan -> not_installed
+        hidden_bundle = app_bundle.with_name(app_bundle.name + ".hidden")
+        app_bundle.rename(hidden_bundle)
+        try:
+            row, _ = client.call("scan")
+            assert row["ok"] is False and row["error"]["code"] == "not_installed", row
+            assert row["error"]["presentation"] == "hades2.error.gameNotInstalled", row
+        finally:
+            hidden_bundle.rename(app_bundle)
+
+        # 3. Verified install scan & connect while stopped
+        row, _ = client.call("scan")
+        assert row["ok"] is True and row["result"]["status"] == "not_running" and row["result"]["warnings"] == [], row
+
+        row, _ = client.call("connect")
+        assert row["ok"] is False and row["error"]["code"] == "not_running", row
+        assert row["error"]["presentation"] == "hades2.error.gameNotRunning", row
+
+        # 4. Prepare, idempotent repeat, restore, idempotent repeat, and backup/upgrade edge cases
+        row, _ = client.call("prepare")
+        assert row["ok"] is True, row
+        op = row["result"]["operation"]
+        assert op["prepared"] is True and op["already_prepared"] is False, op
+        ent = _entitlements(exe_path)
+        assert ent.get("com.apple.security.get-task-allow") is True, ent
+        assert ent.get("com.apple.security.cs.disable-library-validation") is True, ent
+        assert ent.get("com.apple.security.cs.allow-unsigned-executable-memory") is True, ent
+        backup_dir = Path(op["backup"])
+        assert (backup_dir / "manifest.json").is_file() and (backup_dir / "original-signature.txt").is_file()
+
+        row, _ = client.call("prepare")
+        assert row["ok"] is True and row["result"]["operation"]["already_prepared"] is True, row
+
+        row, _ = client.call("restore")
+        assert row["ok"] is True and row["result"]["operation"]["restored"] is True, row
+        assert row["result"]["operation"]["already_restored"] is False, row
+        assert exe_path.read_bytes() == original_bytes
+
+        row, _ = client.call("restore")
+        assert row["ok"] is True and row["result"]["operation"]["already_restored"] is True, row
+
+        # Upgrade path: simulate an older prepared signature with get-task-allow only (missing disable-library-validation)
+        old_plist = root / "old-prepared.plist"
+        old_plist.write_bytes(
+            plistlib.dumps(
+                {
+                    "com.apple.security.get-task-allow": True,
+                    "com.apple.security.cs.allow-unsigned-executable-memory": True,
+                }
+            )
+        )
+        subprocess.run(
+            [
+                "codesign",
+                "--force",
+                "--sign",
+                "-",
+                "--identifier",
+                bundle_id,
+                "--timestamp=none",
+                "--options",
+                "runtime",
+                "--entitlements",
+                str(old_plist),
+                str(exe_path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        # Without matching backup record SHA -> refuses with noMatchingBackup
+        row, _ = client.call("prepare")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.noMatchingBackup", row
+
+        # Restore fails when file doesn't match any known backup SHA
+        row, _ = client.call("restore")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.noOriginalBackup", row
+
+        # Update manifest's prepared_sha256 to simulate older prepared install -> prepare upgrades cleanly
+        manifest_file = backup_dir / "manifest.json"
+        saved_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        import hashlib
+
+        saved_manifest["prepared_sha256"] = hashlib.sha256(exe_path.read_bytes()).hexdigest()
+        manifest_file.write_text(json.dumps(saved_manifest), encoding="utf-8")
+
+        # Also verify unverified-build warning does not block prepare/restore
+        info_plist = app_bundle / "Contents/Info.plist"
+        saved_info = info_plist.read_bytes()
+        unverified_info = plistlib.loads(saved_info)
+        unverified_info["CFBundleVersion"] = "999999"
+        info_plist.write_bytes(plistlib.dumps(unverified_info))
+        try:
+            row, _ = client.call("prepare")
+            assert row["ok"] is True and row["result"]["operation"].get("upgraded") is True, row
+            assert "hades2.error.unverifiedBuildWarning" in row["result"]["warnings"], row
+            assert _entitlements(exe_path).get("com.apple.security.cs.disable-library-validation") is True
+        finally:
+            info_plist.write_bytes(saved_info)
+
+        # 5. Live arm64 Direct Connect journeys on the prepared fixture
+        with TargetAppRun(exe_path, root / "run-1", initial_scene="booting") as run1:
+            # Prepare refused while running
+            row, _ = client.call("prepare")
+            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.prepareWhileRunning", row
+
+            # Connecting while the game is still booting (missing SessionState) keeps
+            # the verified lease in waiting/loading state instead of dropping it, and
+            # promotes cleanly on the next status once the game is ready.
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["connected"] is True, row
+            assert row["result"]["status"] == "waiting" and row["result"]["scene"] == "loading", row
+            assert run1.proc is not None and run1.proc.stdout is not None
+            hooked1 = read_fixture_line(run1.proc.stdout, deadline=time.monotonic() + 5.0, description="run1 hooked")
+            assert hooked1 == "hooked", hooked1
+
+            run1.set_scene("ready")
+            row, _ = client.call("status")
+            assert row["ok"] is True, row
+            assert row["result"]["connected"] is True and row["result"]["status"] == "ready", row
+            assert row["result"]["health"] == 88 and row["result"]["catalogGeneration"] == "gen-1", row
+            assert row["targetScope"] == {"kind": "process", "pid": run1.pid}, row
+
+            # Editing a setting while connected must preserve connected state (never report disconnect)
+            row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
+            assert row["ok"] is True, row
+            assert row["result"].get("connected", True) is True, row
+
+            # Diagnostics works while connected and reports live runtime checks
+            row, _ = client.call("diagnostics")
+            assert row["ok"] is True and row["targetScope"] == {"kind": "process", "pid": run1.pid}, row
+            diag_checks = {c["id"]: c for c in row["result"]["checks"]}
+            assert diag_checks["runtimeRefresh"]["ok"] is True, diag_checks["runtimeRefresh"]
+            assert diag_checks["process"]["detail"] == str(run1.pid), diag_checks["process"]
+            assert diag_checks["luaConnection"]["ok"] is True, diag_checks["luaConnection"]
+
+            # Prepare refused while connected
+            row, _ = client.call("prepare")
+            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.disconnectBeforePrepare", row
+
+            # Disconnect -> waiting scene stays waiting
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True and row["result"]["connected"] is False, row
+
+            run1.set_scene("waiting")
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["connected"] is True, row
+            assert row["result"]["status"] == "waiting" and row["result"]["scene"] == "loading", row
+
+            # Transition waiting -> ready on status
+            run1.set_scene("ready")
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready" and row["result"]["health"] == 88, row
+
+            # Soft generation reset (__MacGamingTrainerV1 nil) triggers automatic single re-bootstrap
+            run1.set_scene("reset-gen-once")
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["result"]["catalogGeneration"] == "gen-2", row
+
+            # Native lua_State reload (GENERATION_CHANGED = -1000 closing the slot) transparently
+            # opens a fresh mailbox slot and re-bootstraps hades.lua without needing a restart.
+            (run1.workdir / "reload_lua").write_text("1", encoding="utf-8")
+            assert run1.proc is not None and run1.proc.stdout is not None
+            reloaded = read_fixture_line(run1.proc.stdout, deadline=time.monotonic() + 5.0, description="run1 reloaded")
+            assert reloaded == "reloaded", reloaded
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["result"]["catalogGeneration"] == "gen-3", row
+
+            # A clean pre-reply Lua error during status withdraws its reservation and does NOT
+            # force a game restart.
+            run1.set_scene("lua-fail-once")
+            row, _ = client.call("status")
+            assert row["ok"] is False and row["error"]["code"] == "lua_error", row
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+
+            # Real native Process Time Warp via CommandMailbox.c -> libMGTTimeWarp.dylib:
+            # observe 1.0x, apply 2.0x, disconnect automatically resets native speed to 1.0x,
+            # and after reset_desired warm reconnect observes 1.0x.
+            row, _ = client.call("set_desired", {"feature": "gameSpeed", "value": 2.0})
+            assert row["ok"] is True and row["result"]["activeFeatures"]["gameSpeed"] is True, row
+            assert row["result"]["runtimeDiagnostics"]["gameSpeedMethod"] == "processTimeWarp", row
+            assert row["result"]["runtimeDiagnostics"]["gameSpeedAppliedValue"] == 2.0, row
+
+            # Deferred Connect (probeRuntime=false) -> waiting -> observe_status -> status admission
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True and row["result"]["connected"] is False, row
+            row, _ = client.call("reset_desired")
+            assert row["ok"] is True, row
+
+            row, _ = client.call("connect", {"probeRuntime": False})
+            assert row["ok"] is True and row["result"]["connected"] is True and row["result"]["status"] == "waiting", (
+                row
+            )
+            row, _ = client.call("observe_status")
+            assert row["ok"] is True and row["result"]["connected"] is True and row["result"]["status"] == "waiting", (
+                row
+            )
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready" and row["result"]["health"] == 88, row
+            assert row["result"]["activeFeatures"]["gameSpeed"] is False, row
+            assert row["result"]["runtimeDiagnostics"]["gameSpeedAppliedValue"] == 1.0, row
+
+            # True unknown outcome persists durable unknown recovery, reports restart_required
+            # on connected scan, reports outcome_unknown (not generic operation_failed) on
+            # subsequent status, and blocks reconnect on the same process lifetime.
+            run1.set_scene("unknown-once")
+            row, _ = client.call("status")
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+
+            row, _ = client.call("scan")
+            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+
+            row, _ = client.call("status")
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is False and row["error"]["code"] == "restart_required", row
+            assert row["state"]["recovery"]["outcome"] == "unknown", row
+
+            eval_log = run1.eval_lines()
+            assert any("bootstrap=1" in line for line in eval_log), eval_log
+            assert any("bootstrap=0" in line for line in eval_log), eval_log
+            assert any("mode=reset-gen-once" in line for line in eval_log), eval_log
+
+        # 6. Process replacement non-overlap & cold vs warm reconnect timings
+        with TargetAppRun(exe_path, root / "run-2", initial_scene="ready") as run2:
+            row, _ = client.call("observe_status")
+            assert row["ok"] is True and row["result"]["status"] == "disconnected", row
+            assert row["result"]["pid"] == run2.pid and row["result"]["recovery"] is None, row
+
+            row, _ = client.call("scan")
+            assert row["ok"] is True and row["result"]["pid"] == run2.pid, row
+            assert row["result"]["status"] == "restart_required", row
+            assert row["result"]["recovery"]["outcome"] == "unknown", row
+            assert row["result"]["recovery"]["pid"] != run2.pid, row
+
+            row, cold_ms = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["targetScope"] == {"kind": "process", "pid": run2.pid}, row
+            assert run2.proc is not None and run2.proc.stdout is not None
+            hooked = read_fixture_line(run2.proc.stdout, deadline=time.monotonic() + 5.0, description="run2 hooked")
+            assert hooked == "hooked", hooked
+
+            row, _ = client.call("scan")
+            assert row["ok"] is True and row["result"]["connected"] is True and row["result"]["status"] == "ready", row
+            assert row["result"]["pid"] == run2.pid, row
+
+            warm_ms: list[float] = []
+            for _ in range(5):
+                row, _ = client.call("disconnect")
+                assert row["ok"] is True and row["result"]["connected"] is False, row
+                row, elapsed = client.call("connect", {"probeRuntime": True})
+                assert row["ok"] is True and row["result"]["status"] == "ready", row
+                assert row["targetScope"] == {"kind": "process", "pid": run2.pid}, row
+                warm_ms.append(round(elapsed, 3))
+
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True, row
+
+            # After a good reconnect on run2 retired run1's journal, detached observations
+            # (e.g. reset_desired) must NOT revive run1's stale recovery warning.
+            row, _ = client.call("reset_desired")
+            assert row["ok"] is True and row["result"]["status"] == "disconnected", row
+            assert row["result"]["recovery"] is None, row
+
+        # Final restore brings the disposable executable back to exact original bytes
+        row, _ = client.call("restore")
+        assert row["ok"] is True and row["result"]["operation"]["restored"] is True, row
+        assert exe_path.read_bytes() == original_bytes
+
+    return {
+        "coldConnectMs": round(cold_ms, 3),
+        "warmReconnectMedianMs": round(statistics.median(warm_ms), 3),
+        "warmReconnectMaxMs": round(max(warm_ms), 3),
+        "warmTrials": len(warm_ms),
+    }
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="h2s-", dir="/tmp") as tmp:
+        root = Path(tmp).resolve()
+        cfg = _compile_fixture(root)
+        cfg_path = root / "config.json"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        launch_fixture(
+            [sys.executable, __file__, "--owned", str(root), str(cfg_path)],
+            journey="hades2.direct_session",
+            provisional=True,
+            check=True,
+        )
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--owned"]:
+        summary = _run_suite(Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")))
+        print("hades2_direct_session_macos_ok", json.dumps(summary, sort_keys=True))
+    else:
+        main()

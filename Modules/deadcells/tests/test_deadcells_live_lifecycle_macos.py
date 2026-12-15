@@ -238,6 +238,94 @@ for line in sys.stdin:
 """
 
 
+HOST_TRANSITION_WORKER = r"""
+# Handwritten Host replies for the #1518 ownership journey; no adapter or game fixture.
+import json
+from pathlib import Path
+import sys
+import time
+
+
+def gear(slot, token, item):
+    return {
+        "slot": slot, "token": token, "itemId": item, "title": item, "names": {}, "level": 7,
+        "quality": 1, "legendary": False, "canMakeLegendary": True, "ranged": False,
+        "affixes": [], "inactiveAffixes": [],
+    }
+
+
+assert sys.flags.isolated and sys.flags.no_site
+home = Path.home()
+advance = home / "advance"
+run, profile, gold = 12, 41, 7
+both = ["IceShield", "Whip"]
+choices = both
+equipment = [gear("weapon1", 2, "QuickSword"), gear("backpack", 3, "BeginnerBow")]
+running = False
+for line in sys.stdin:
+    request = json.loads(line)
+    command = request["command"]
+    step = None
+    scope = {"kind": "independent"}
+    if command.startswith("live_"):
+        with (home / "live-requests.log").open("a") as trace:
+            trace.write(command + "\n")
+    if command in ("status", "core.save.apply_staged"):
+        result = {}
+    elif command == "item_description_catalog":
+        result = {"itemDescriptions": {}}
+    elif command == "live_launch":
+        running = True
+        (home / "native.pid").write_text("1234")
+        result = {"connected": False, "live": {"phase": "waiting", "pid": 1234, "rows": []}}
+    elif command in ("live_state", "live_set"):
+        if command == "live_set":
+            with (home / "set-requests.jsonl").open("a") as trace:
+                trace.write(json.dumps(request["params"]) + "\n")
+            gold = request["params"]["value"]
+        elif advance.exists():
+            step = advance.read_text()
+            advance.unlink()
+            if step == "discovery":
+                choices = ["IceShield"]
+            elif step == "slot":
+                equipment[0] = gear("weapon1", 8, "IceShield")
+            elif step == "profile":
+                profile, choices = 42, ["Whip"]
+            elif step == "run":
+                run, gold, choices = 13, 11, both
+                equipment = equipment[:1]
+            elif step == "exit":
+                running = False
+        if running:
+            scope = {"kind": "process", "pid": 1234}
+            result = {"connected": True, "live": {
+                "phase": "ready", "pid": 1234, "runId": run, "rows": [{"id": "money", "value": gold}],
+                "permanentRunes": {"profileGeneration": profile, "grants": []},
+                "blueprintDiscovery": {"choices": [{"id": key, "title": key} for key in choices]},
+                "equipment": equipment,
+            }}
+        else:
+            scope = {"kind": "observation"}
+            result = {"connected": False, "live": {"phase": "stopped", "rows": []}}
+    else:
+        raise AssertionError(command)
+    encoded = json.dumps({
+        "type": "result", "id": request["id"], "protocolVersion": 6, "gameID": "deadcells",
+        "moduleProtocolVersion": __MODULE_PROTOCOL__, "ok": True, "result": result, "targetScope": scope,
+    })
+    if step:
+        # Freeze the reply before the Host queues an edit or changes selection.
+        (home / f"held-{step}").touch()
+        release = home / f"release-{step}"
+        deadline = time.monotonic() + 8
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert release.exists(), step
+    print(encoded, flush=True)
+"""
+
+
 JOURNEY = r"""
 func wait(_ predicateDescription: String, _ condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(8)
@@ -264,7 +352,10 @@ let monitor = TrainerTargetProcessMonitor(snapshot: {
     return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: launchGeneration, processIdentifier: identifier)
 })
 let client = BackendClient(
-    process: BackendProcess(executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: ["-u"])
+    process: BackendProcess(
+        executableURL: URL(fileURLWithPath: CommandLine.arguments[1]),
+        argumentsPrefix: mode == "host-transitions" ? ["-I", "-S", "-u"] : ["-u"]
+    )
 )
 let session = mode == "occupied"
     ? TrainerBackendSession(client: client, acquireTargetOwnership: { .occupied(ownerPID: nil) })
@@ -304,7 +395,7 @@ for (feature, _) in liveToggles {
     precondition(!model.liveTogglePresentation(feature).canActivate)
     precondition(model.liveTogglePresentation(feature).canEditDesired)
 }
-if mode == "transitions" {
+if mode == "host-transitions" || mode == "transitions" {
     waitForLaunchAdmission()
     context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
     wait("the generated owner never became ready") { model.liveReady && !model.busy }
@@ -920,6 +1011,7 @@ def main() -> None:
             cwd=temp,
         )
         for mode in (
+            "host-transitions",
             "disconnect-eof", "disconnect-refused", "disconnect-late", "disconnect-unknown",
             "scroll-reused", "scroll-late-launch", "clean", "unknown", "scroll-unknown", "scroll-unknown-card",
             "scroll-replaced",
@@ -928,8 +1020,13 @@ def main() -> None:
         ):
             home = temp / mode
             home.mkdir()
+            script = worker
+            if mode == "host-transitions":
+                module = json.loads((ROOT / "Modules/deadcells/module.json").read_text())
+                script = home / "host-transitions.py"
+                script.write_text(HOST_TRANSITION_WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
             result = launch_fixture(
-                [str(binary), FixtureWorker(sys.executable), str(worker)],
+                [str(binary), FixtureWorker(sys.executable), str(script)],
                 journey=f"deadcells.live_lifecycle.{mode}",
                 provisional=True,
                 diagnostics=[
@@ -943,7 +1040,7 @@ def main() -> None:
                     "CFFIXED_USER_HOME": str(home),
                     "TMPDIR": str(home),
                     "MGT_DEADCELLS_FIXTURE_MODE": mode,
-                    "MGT_DEADCELLS_FIXTURE_REPO": str(ROOT),
+                    **({} if mode == "host-transitions" else {"MGT_DEADCELLS_FIXTURE_REPO": str(ROOT)}),
                     "PYTHONDONTWRITEBYTECODE": "1",
                 },
                 text=True,
@@ -956,6 +1053,10 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode == "host-transitions":
+                sets = [json.loads(line) for line in (home / "set-requests.jsonl").read_text().splitlines()]
+                assert sets == [{"field": "money", "value": 73}], sets
+                continue
             if mode == "transitions":
                 from test_deadcells_live import EDITABLE
 

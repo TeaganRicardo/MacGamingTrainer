@@ -11,7 +11,12 @@ final class Hades2Profiles {
     private let desired: VersionedDocumentStore
     private(set) var scan: Hades2DetachedScan
     private var writeFailure: WorkerFailure?
-    private var values: Fields = [:]
+    var values: Fields = [:]
+    var initialized = false
+    var runtimeDirty = false
+    var persistenceDirty = false
+    var isWriteBlocked: Bool { legacy.desiredBlocked || writeFailure != nil }
+    var isPreferenceDirty: Bool { runtimeDirty || persistenceDirty }
 
     init(directory: URL, home: URL, manifest: Fields, recovery: Fields?) throws {
         scan = try Hades2DetachedScan(home: home, manifest: manifest, recovery: recovery)
@@ -75,14 +80,18 @@ final class Hades2Profiles {
                              diagnostic: String(describing: error))
     }
 
-    private func reload() {
+    func reload() {
         do {
             let stored = try desired.load()
             values = Hades2Preferences.normalize(stored?.document ?? [:], stored?.version ?? desired.versions.upperBound)
             writeFailure = nil
+            initialized = stored != nil
+            runtimeDirty = stored != nil
+            persistenceDirty = false
         } catch {
             values = Hades2Preferences.normalize([:], desired.versions.upperBound)
             writeFailure = desiredFailure(error, reading: true)
+            initialized = false
         }
     }
 
@@ -100,12 +109,20 @@ final class Hades2Profiles {
         return observation()
     }
 
+    func markRuntimeImageRequired() {
+        scan.markRuntimeImageRequired()
+    }
+
+    func refreshRecovery(from presence: Hades2Presence) {
+        scan.refreshRecovery(from: presence)
+    }
+
     func disconnected(refreshRecoveryFrom presence: Hades2Presence? = nil) -> WorkerReply {
         scan.disconnect(refreshRecoveryFrom: presence)
         return observation()
     }
 
-    private func commit(_ next: Fields) throws {
+    func commit(_ next: Fields) throws {
         if legacy.desiredBlocked {
             throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
                                 diagnostic: "Legacy desired-state migration is incomplete.")
@@ -114,6 +131,65 @@ final class Hades2Profiles {
         do { try desired.save(next) }
         catch { throw desiredFailure(error, reading: false) }
         values = next
+        initialized = true
+        persistenceDirty = false
+    }
+
+    func saveCurrent() throws {
+        if legacy.desiredBlocked {
+            throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
+                                diagnostic: "Legacy desired-state migration is incomplete.")
+        }
+        if let writeFailure { throw writeFailure }
+        do {
+            try desired.save(values)
+            persistenceDirty = false
+        } catch {
+            persistenceDirty = true
+            throw desiredFailure(error, reading: false)
+        }
+    }
+
+    func loadProfileForConnected(_ name: Any?) throws -> (name: Any, shortcuts: Any, profiles: [Fields]) {
+        do {
+            let row = try profiles.load(name)
+            try commit(row["desired"] as! Fields)
+            runtimeDirty = true
+            let list = try profiles.list()
+            return (row["name"]!, row["shortcuts"]!, list)
+        } catch {
+            throw translateProfileError(error, action: .loadProfile, params: ["name": name as Any])
+        }
+    }
+
+    private func translateProfileError(_ error: Error, action: SelectedWorkerCommand, params: Fields) -> WorkerFailure {
+        let name = params["name"]
+        switch error {
+        case let failure as WorkerFailure:
+            return failure
+        case ProfileFailure.invalidName:
+            let id = params["profileId"] as? String ?? ""
+            let key: String
+            if action == .manageNewerProfile && (id.isEmpty || id.contains("/") || id.contains("\\") || id.contains("\0")) {
+                key = "profileNameSeparator"
+            } else if let name = name as? String, action != .manageNewerProfile || params["action"] as? String == "copy" {
+                key = name.contains("/") || name.contains("\\") ? "profileNameSeparator" : "profileNameLength"
+            } else { key = "profileNameInvalid" }
+            return WorkerFailure("invalid_request", "hades2.error." + key)
+        case ProfileFailure.invalidShortcuts:
+            return WorkerFailure("invalid_request", "hades2.error.profileShortcutsInvalid")
+        case ProfileFailure.notFound:
+            return WorkerFailure("invalid_request", "hades2.error.profileNotFound")
+        case BackendStorageError.unsupportedVersion(let version):
+            return Self.schema("Profile", String(version), Self.versions.upperBound, older: version < Self.versions.lowerBound)
+        case BackendStorageError.malformed:
+            return WorkerFailure("invalid_request", "hades2.error.profileCorrupt")
+        default:
+            let reading = action == .loadProfile || action == .listProfiles ||
+                (action == .manageNewerProfile && params["action"] as? String == "export")
+            return WorkerFailure("persistence_failed", reading ? "hades2.error.profileReadFailed" : "hades2.error.localWriteFailed",
+                                 diagnostic: String(describing: error))
+        }
     }
 
     func run(_ action: SelectedWorkerCommand, _ params: Fields) throws -> WorkerReply {
@@ -145,29 +221,8 @@ final class Hades2Profiles {
                     identifier: params["profileId"] as? String ?? "", name: name))
             default: preconditionFailure("Not a profile command")
             }
-        } catch let error as WorkerFailure { throw error }
-        catch ProfileFailure.invalidName {
-            let id = params["profileId"] as? String ?? ""
-            let key: String
-            if action == .manageNewerProfile && (id.isEmpty || id.contains("/") || id.contains("\\") || id.contains("\0")) {
-                key = "profileNameSeparator"
-            } else if let name = name as? String, action != .manageNewerProfile || params["action"] as? String == "copy" {
-                key = name.contains("/") || name.contains("\\") ? "profileNameSeparator" : "profileNameLength"
-            } else { key = "profileNameInvalid" }
-            throw WorkerFailure("invalid_request", "hades2.error." + key)
-        } catch ProfileFailure.invalidShortcuts {
-            throw WorkerFailure("invalid_request", "hades2.error.profileShortcutsInvalid")
-        } catch ProfileFailure.notFound {
-            throw WorkerFailure("invalid_request", "hades2.error.profileNotFound")
-        } catch BackendStorageError.unsupportedVersion(let version) {
-            throw Self.schema("Profile", String(version), Self.versions.upperBound, older: version < Self.versions.lowerBound)
-        } catch BackendStorageError.malformed {
-            throw WorkerFailure("invalid_request", "hades2.error.profileCorrupt")
         } catch {
-            let reading = action == .loadProfile || action == .listProfiles ||
-                (action == .manageNewerProfile && params["action"] as? String == "export")
-            throw WorkerFailure("persistence_failed", reading ? "hades2.error.profileReadFailed" : "hades2.error.localWriteFailed",
-                                diagnostic: String(describing: error))
+            throw translateProfileError(error, action: action, params: params)
         }
     }
 }

@@ -4,6 +4,7 @@ import Foundation
 /// occurrence on that owner's ordered table, never the filtered page index.
 struct Hades2SaveAdvanced {
     let zh: Bool
+    static let rootID = #"save-container:["main"]:2"#
 
     static var invalid: WorkerFailure {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
@@ -21,8 +22,6 @@ struct Hades2SaveAdvanced {
         init(row: SaveObject, header: Hades2SaveHeader, operation: String, input: Any?) throws {
             let name = row["rawId"] as! String
             let before = row["displayValue"]!
-            let failure = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
-                                      "Invalid Save header value for " + name)
             // Only the ordered notable names have numeric header keys.
             notableKey = Int(name)
             if let notableKey {
@@ -36,17 +35,24 @@ struct Hades2SaveAdvanced {
             } else {
                 range = header.scalarRanges[name]!
             }
-            if row["valueType"] as? String == "number" {
+            (bytes, after, unchanged) = try Self.encode(name, before: before, width: range.count, input: input)
+        }
+
+        // A full replacement and an individual edit must use identical wire
+        // widths, UTF-8 limits and unsigned timestamp rules.
+        static func encode(_ name: String, before: Any, width: Int, input: Any?) throws -> (Data, Any, Bool) {
+            let failure = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
+                                      "Invalid Save header value for " + name)
+            let bytes: Data
+            if let original = before as? Double {
                 guard let input, case .number(let value) = (try? Key(component: input))?.lookup,
-                      let n = UInt32(exactly: value), n <= UInt32.max >> ((4 - range.count) * 8)
+                      let n = UInt32(exactly: value), n <= UInt32.max >> ((4 - width) * 8)
                 else { throw failure }
                 if name == "game_version", !Hades2SaveHeader.versions.contains(UInt16(n)) { throw failure }
-                let width = range.count
                 bytes = withUnsafeBytes(of: n.littleEndian) { Data($0.prefix(width)) }
                 // Negative zero is a distinct Lua intent even though SGB1
                 // encodes the same unsigned zero and Detail reads back zero.
-                after = scalar(.number(bits: value.bitPattern)).wire
-                unchanged = value.bitPattern == (before as! Double).bitPattern
+                return (bytes, scalar(.number(bits: value.bitPattern)).wire, value.bitPattern == original.bitPattern)
             } else {
                 var text = try headerText(input, failure: failure)
                 if name == "timestamp" {
@@ -61,8 +67,7 @@ struct Hades2SaveAdvanced {
                     encoded.append(contentsOf: text.utf8)
                     bytes = encoded
                 }
-                after = text
-                unchanged = text.utf8.elementsEqual((before as! String).utf8)
+                return (bytes, text, text.utf8.elementsEqual((before as! String).utf8))
             }
         }
     }
@@ -72,7 +77,7 @@ struct Hades2SaveAdvanced {
         return text
     }
 
-    static func stringBytes(_ input: Any?, failure: SaveFailure) throws -> Data {
+    static func stringBytes(_ input: Any?, failure: Error) throws -> Data {
         let tag = input as? SaveObject
         guard let text = (tag?["value"] ?? input) as? String,
               tag == nil || tag?["luaType"] as? String == "string" else { throw failure }
@@ -88,7 +93,7 @@ struct Hades2SaveAdvanced {
         return Data(text.utf8)
     }
 
-    private typealias Names = (en: String, cn: String)
+    typealias Names = (en: String, cn: String)
 
     func notableRow(_ index: Int, in header: Hades2SaveHeader) -> SaveObject {
         var row = physical([.text("header"), .text("notable_lua_data")], index, .integer(NSNumber(value: index + 1)),
@@ -123,13 +128,14 @@ struct Hades2SaveAdvanced {
             var row = physical(prefix, index, key, value(), ambiguous, container: container || root)
             if container, prefix.first == .text("payload"), !ambiguous {
                 row["editable"] = true
-                row["mutationKinds"] = ["set", "unset"]
+                row["mutationKinds"] = Self.operations(value())
                 row["readOnlyReason"] = nil
-            } else if (root && key == .text("payload")) ||
+            } else if (root && (key == .text("payload") || key == .text("header"))) ||
                       (container && prefix == [.text("header")] &&
                        (document.header.scalarRanges[key.display] != nil || key == .text("notable_lua_data"))) {
                 row["editable"] = true
-                row["mutationKinds"] = ["set"]
+                row["mutationKinds"] = key == .text("payload") || key == .text("notable_lua_data")
+                    ? ["set", "addMembership", "removeMembership"] : ["set"]
                 row["readOnlyReason"] = nil
             }
             if let labels {
@@ -137,7 +143,14 @@ struct Hades2SaveAdvanced {
                 row["name"] = zh ? labels.cn : labels.en
             }
             if let count { row["childCount"] = count }
-            if root && key == .text("main") { row["childCount"] = nil }
+            if root && key == .text("main") {
+                // Main edits plan scalar leaves only; structural changes
+                // remain separate, explicitly addressed member actions.
+                row["childCount"] = nil
+                row["editable"] = true
+                row["mutationKinds"] = ["set", "addMembership", "removeMembership"]
+                row["readOnlyReason"] = nil
+            }
             items.append(row)
         }
 
@@ -242,9 +255,9 @@ struct Hades2SaveAdvanced {
         return found
     }
 
-    private static let notable: Names = ("Notable Lua data names", "关键 Lua 数据名称")
+    static let notable: Names = ("Notable Lua data names", "关键 Lua 数据名称")
 
-    private static func headerFields(_ h: Hades2SaveHeader) -> [(key: String, names: Names, value: LuaValue)] {
+    static func headerFields(_ h: Hades2SaveHeader, cosmetics: Bool? = nil) -> [(key: String, names: Names, value: LuaValue)] {
         func number(_ n: some BinaryInteger) -> LuaValue { .number(bits: Double(n).bitPattern) }
         func text(_ s: String) -> LuaValue { .string(Data(s.utf8)) }
         var fields: [(String, Names, LuaValue)] = [
@@ -257,7 +270,9 @@ struct Hades2SaveAdvanced {
             ("active_shrine_points", ("Active shrine points", "当前誓约点数"), number(h.shrinePoints)),
             ("meta_upgrade_level", ("Meta upgrade level", "强化等级"), number(h.grasp)),
         ]
-        if let cosmetics = h.cosmetics { fields.append(("cosmetics_points", ("Cosmetics points", "装饰点数"), number(cosmetics))) }
+        if cosmetics ?? (h.cosmetics != nil) {
+            fields.append(("cosmetics_points", ("Cosmetics points", "装饰点数"), number(h.cosmetics ?? 0)))
+        }
         fields += [
             ("easy_mode", ("Easy mode byte", "简单模式字节"), number(h.easyMode)),
             ("hard_mode", ("Hard mode byte", "困难模式字节"), number(h.hardMode)),

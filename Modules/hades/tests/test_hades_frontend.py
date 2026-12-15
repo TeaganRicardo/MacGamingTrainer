@@ -593,7 +593,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
-        guard ["interlock", "automatic_connect", "model_controls", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
+        guard ["interlock", "automatic_connect", "model_controls", "model_workbench", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -681,7 +681,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
             try stageDetachedTarget(nil)
         }
         let model: HadesTrainerModel
-        if ["automatic_connect", "model_controls", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
+        if ["automatic_connect", "model_controls", "model_workbench", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -1496,6 +1496,23 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 gemsMenuTitles().contains { $0.contains(lockSuffix) }
             }
             wait("observed run locks in Values") { shownRunLocks().count == unlockLabels.count }
+            for enabled in [true, false] {
+                var currencyObservation = lockObservation
+                currencyObservation["features"] = ["infiniteMoney": enabled, "infiniteRerolls": enabled]
+                currencyObservation["moneyLocked"] = false
+                currencyObservation["rerollsLocked"] = false
+                model.applyBackendPayload(currencyObservation)
+                for key in ["hades.money", "hades.rerolls"] {
+                    let name = localization.localized("host.lockValue", arguments: [localization.string(key)])
+                    wait("Infinite should only gate the fixed lock: " + name) {
+                        host.layoutSubtreeIfNeeded()
+                        return namedNativeControl(host, role: "AXButton", name: name)?.enabled == !enabled
+                    }
+                    check(field(key).isEditable, "Infinite blocked a numeric edit: " + key)
+                }
+            }
+            model.applyBackendPayload(lockObservation)
+            wait("fixed locks shown again before Hero retirement") { shownRunLocks().count == unlockLabels.count }
             lockObservation["heroReady"] = false
             model.applyBackendPayload(lockObservation)
             wait("run locks retire without a Hero") { shownRunLocks().isEmpty }
@@ -2022,6 +2039,47 @@ func pump(_ seconds: TimeInterval = 0.05) {
             model.refreshFromHost()
             wait("restored hero status") { !model.busy && model.canMutate && model.isActive(.invincibility) }
 
+            // Exercise the actual Hades page's native editors and SwiftUI bindings
+            // without presenting a window or waiting for a real game.
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            enableNativeAccessibility()
+            model.numericControlsExpanded = true
+            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+            draftWindow.isReleasedWhenClosed = false
+            draftWindow.appearance = NSAppearance(named: .darkAqua)
+            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            draftWindow.contentView = draftHost
+            // The native switch is dimmed in a background window. Check its
+            // phase help and the painted row icon, not just the model's tint.
+            func verifyIndicator(_ step: String, waiting: Bool) {
+                let name = localization.string("hades.invincibility")
+                let help = waiting ? localization.string("host.feature.phase.waiting") : ""
+                wait("render Invincibility after \(step)") {
+                    draftHost.layoutSubtreeIfNeeded()
+                    guard let toggle = namedNativeControl(draftHost, role: "AXCheckBox", name: name),
+                          (toggle.help ?? "") == help,
+                          let label = namedNativeControl(draftHost, role: "AXStaticText", name: name) else { return false }
+                    let rect = draftHost.convert(draftWindow.convertFromScreen(label.frame), from: nil).integral
+                    guard !rect.isEmpty, draftHost.bounds.contains(rect),
+                          let image = draftHost.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+                    draftHost.cacheDisplay(in: rect, to: image)
+                    var orange = 0, purple = 0
+                    for y in 0..<image.pixelsHigh {
+                        for x in 0..<image.pixelsWide {
+                            let pixel = image.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                            // Ignore the neutral background and title at either display scale.
+                            let r = pixel.redComponent, g = pixel.greenComponent, b = pixel.blueComponent
+                            if r - g > 0.15 && g - b > 0.15 { orange += 1 }
+                            if b - max(r, g) > 0.15 { purple += 1 }
+                        }
+                    }
+                    return waiting ? orange > purple : purple > orange
+                }
+            }
+            verifyIndicator("a ready run", waiting: false)
+
             // 1b. A native reset, room load or return to the main menu retires the
             // observed Hero, room and loaded save until a status reply verifies them.
             for (logLine, scene) in [("World.cpp:1526 INFO| World::Begin() -> RoomOpening", "loading"),
@@ -2064,6 +2122,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 func checkRetired(_ step: String, speed: Double) {
                     let toggle = model.featurePresentation(.invincibility)
                         .trainerControlState(using: .standard, localization: localization)
+                    if scene == "main_menu" { verifyIndicator(step, waiting: true) }
                     check(toggle.isOn && toggle.isWarning && toggle.indicatorColor == TrainerTheme.standard.warning,
                           "a waiting preference did not show the warning tint")
                     check(model.connected && model.status == "waiting" && model.scene == scene
@@ -2116,6 +2175,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                         && model.target == heroTarget && model.featurePresentation(.invincibility).phase == .active
                 }
             }
+            verifyIndicator("same-Hero recovery", waiting: false)
             // Load while Connect is in flight. Hold the follow-up read too
             // so a transient stale publication cannot hide behind recovery.
             let postLoadCaptured = folder.appendingPathComponent("post-load-receipt-captured")
@@ -2216,16 +2276,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let retiredTarget = model.target
             let retiredGeneration = model.runtimeOwnerGeneration
 
-            // Exercise the actual Hades page's native editors and SwiftUI bindings
-            // without presenting a window or waiting for a real game.
-            _ = NSApplication.shared.setActivationPolicy(.prohibited)
-            model.numericControlsExpanded = true
-            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
-                                       styleMask: [.titled], backing: .buffered, defer: false)
-            draftWindow.isReleasedWhenClosed = false
-            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
-                .environmentObject(localization).trainerTheme(.standard))
-            draftWindow.contentView = draftHost
             func textFields(in view: NSView) -> [NSTextField] {
                 let current = (view as? NSTextField).map { [$0] } ?? []
                 return current + view.subviews.flatMap { textFields(in: $0) }
@@ -2618,6 +2668,14 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(model.statusTitle.key == "hades.status.notRunning", "target exit did not update statusTitle to notRunning")
             model.applyBackendPayload(try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any])
 
+            stopBackend()
+            print("hades_model_controls_ok")
+            return
+        }
+
+        // Workbench actions start on their own ready run. Keep the native
+        // owner/reset sequence above together, with a separate watchdog.
+        if journey == "model_workbench" {
             // 2. Profiles, diagnostics, catalog search, and shortcut store.
             model.listProfiles()
             wait("list_profiles reply") { !model.busy && model.profiles.count == 1 }
@@ -3064,7 +3122,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                   "prepareForTermination sent disable_all to a mismatched PID")
 
             stopBackend()
-            print("hades_model_controls_ok")
+            print("hades_model_workbench_ok")
             return
         }
 
@@ -3341,6 +3399,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "interlock": "hades.interlock",
         "automatic_connect": "hades.automatic_connect",
         "model_controls": "hades.model_controls",
+        "model_workbench": "hades.model_workbench",
         "edit_transition": "hades.edit_transition",
         "selection_filter": "hades.selection_filter",
         "probability_generate": "hades.probability_generate",
@@ -3351,6 +3410,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("automatic_connect", "hades_automatic_connect_ok"),
         ("model_controls", "hades_model_controls_ok"),
+        ("model_workbench", "hades_model_workbench_ok"),
         ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
         ("selection_filter", "hades_exact_selection_filter_ok"),
         ("probability_generate", "hades_probability_generate_click_ok"),

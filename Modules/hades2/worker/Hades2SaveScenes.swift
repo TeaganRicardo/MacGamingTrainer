@@ -23,9 +23,9 @@ struct Hades2SaveScenes {
     private var speakers = [Data: String]()
     // Only an explicit Detail retains the requested definition bodies.
     struct Definition {
-        let file: String, line: Int, person: String, body: String, cues: [String], partner: Bool
+        let file: String, line: Int, body: String, cues: [String], partner: Bool
     }
-    private var candidates = [Definition]()
+    private(set) var definitions = [Definition]()
 
     // Cache only parsed source evidence on this installation's codec. Every
     // lookup checks all selected file bytes, including newly added/removed files.
@@ -62,46 +62,58 @@ struct Hades2SaveScenes {
         }
     }
 
+    private func linkedIdentity(_ key: Data) -> Bool {
+        extras[key] != nil || Hades2SaveNarrative.storyIDs.contains(key)
+    }
+
+    private func playbackKnown(_ key: Data) -> Bool {
+        scenes[key] != nil || Hades2SaveNarrative.storyIDs.contains(key)
+    }
+
     mutating func scan(_ script: String, file: String, target: String? = nil) {
-        guard file.hasPrefix("NPCData_"), script.contains("TextLineSets") else { return }
-        let person = String(file.dropFirst("NPCData_".count).prefix { $0 != "." })
-        guard !person.isEmpty else { return }
+        let person = file.hasPrefix("NPCData_") ? String(file.dropFirst("NPCData_".count).prefix { $0 != "." }) : ""
         let text = script as NSString
-        var stack = [String](), cues = [String]()
-        var active: Int?, start = 0, line = 0
+        var stack = [(name: String, source: NSRange?, firstCue: Int)](), cues = [String]()
+        var hits = [(offset: Int, key: Data, cues: Range<Int>, definition: Definition?)]()
         for token in Self.lua.matches(in: script, range: NSRange(location: 0, length: text.length)) {
             if token.range(withName: "table").location != NSNotFound {
                 let name = text.substring(with: token.range(withName: "table"))
-                if stack.last?.hasSuffix("TextLineSets") == true, target?.utf8.elementsEqual(name.utf8) != false {
-                    active = stack.count
-                    start = NSMaxRange(token.range) - 1
-                    if target != nil {
-                        line = 1 + script.utf16.prefix(token.range.location).count { $0 == 10 }
-                    }
-                    cues = []
-                }
-                stack.append(name)
-            } else if active != nil, token.range(withName: "cue").location != NSNotFound {
+                // Outside TextLineSets, require an explicit Event or a known
+                // playback ID. Voice-list owners do not become scenes.
+                let direct = stack.last?.name.hasSuffix("TextLineSets") == true
+                let linked = !name.hasSuffix("VoiceLines") && !name.hasSuffix("TextLineSets")
+                    && linkedIdentity(Data(name.utf8))
+                let selected = (direct || linked) && target?.utf8.elementsEqual(name.utf8) != false
+                stack.append((name, selected ? token.range : nil, cues.count))
+            } else if token.range(withName: "cue").location != NSNotFound {
                 cues.append(text.substring(with: token.range(withName: "cue")))
             } else if text.character(at: token.range.location) == 123 {
-                stack.append("")
-            } else if text.character(at: token.range.location) == 125, let name = stack.popLast(), stack.count == active {
-                active = nil
-                let key = Data(name.utf8)
-                if target != nil || cues.isEmpty {
-                    guard target != nil || extras[key] != nil else { continue }
+                stack.append(("", nil, cues.count))
+            } else if text.character(at: token.range.location) == 125, let frame = stack.popLast(),
+                      let assignment = frame.source {
+                let key = Data(frame.name.utf8), spoken = cues[frame.firstCue...]
+                var definition: Definition?
+                if target != nil || spoken.isEmpty {
+                    let start = NSMaxRange(assignment) - 1
                     let body = text.substring(with: NSRange(location: start, length: NSMaxRange(token.range) - start))
                     let words = Hades2SaveSources.words(body)
                     let partner = words.contains { $0 == "Partner" || $0 == "CopyDataFromPartner" }
-                    guard !cues.isEmpty || partner || words.contains(where: { $0.contains("GameStateRequirements") })
+                    guard !spoken.isEmpty || partner || (linkedIdentity(key) && words.contains("GameStateRequirements"))
                     else { continue }
                     if target != nil {
-                        candidates.append(Definition(file: file, line: line, person: person, body: body,
-                                                     cues: cues, partner: partner))
+                        let line = 1 + script.utf16.prefix(assignment.location).count { $0 == 10 }
+                        definition = Definition(file: file, line: line, body: body,
+                                                cues: Array(spoken), partner: partner)
                     }
                 }
-                scenes[key, default: Scene(person: person)].cues += cues
+                hits.append((assignment.location, key, frame.firstCue..<cues.count, definition))
             }
+        }
+        // Nested assignments close inside-out. Their definitions and cues
+        // follow opening order, even if both use the same Event identity.
+        for hit in hits.sorted(by: { $0.offset < $1.offset }) {
+            scenes[hit.key, default: Scene(person: person)].cues += cues[hit.cues]
+            if let definition = hit.definition { definitions.append(definition) }
         }
     }
 
@@ -156,19 +168,138 @@ struct Hades2SaveScenes {
         return ((scenes[key]?.cues ?? []) + (extras[key] ?? [])).filter { seen.insert(Data($0.utf8)).inserted }
     }
 
-    func definitions(for name: String) -> [Definition] {
-        // Scripts precede localization in the identity manifest. A condition-only
-        // scene needs a matching Event from either language in this same capture.
-        if extras[Data(name.utf8)] != nil { return candidates }
-        return candidates.filter { $0.partner || !$0.cues.isEmpty }
-    }
-
     func textRecords(_ name: String) -> [SaveObject] {
         orderedCues(Data(name.utf8)).map { cue in
             let id = Data(cue.utf8)
             let aliases = Set((events[id] ?? []).map { Data($0.utf8) }).sorted { $0.lexicographicallyPrecedes($1) }
             return ["cueId": cue, "en": lines["en"]?[id] ?? [], "zhCN": lines["zh-CN"]?[id] ?? [],
                     "speaker": speakers[id] ?? "", "events": aliases.map { String(decoding: $0, as: UTF8.self) }]
+        }
+    }
+
+    private func matchesSearch(_ words: [Substring], scene: String, person: String?, cues: [String]) -> Bool {
+        var terms = [scene]
+        if let person, !person.isEmpty {
+            let npc = "NPC_" + person + "_01", id = Data(npc.utf8)
+            terms += [person, npc, lines["en"]?[id]?.first ?? person, lines["zh-CN"]?[id]?.first ?? person]
+        }
+        for cue in cues {
+            let id = Data(cue.utf8)
+            terms.append(cue)
+            terms += lines["en"]?[id] ?? []
+            terms += lines["zh-CN"]?[id] ?? []
+            terms += events[id] ?? []
+        }
+        let corpus = terms.joined(separator: " ").folding(options: .caseInsensitive, locale: nil)
+        return words.allSatisfy { corpus.utf8.contains($0.utf8) }
+    }
+
+    // Detail and paginated searches must agree on status, speaker and why
+    // this observation cannot authorize a reset. Keys retain save-byte identity.
+    func investigation(file: Hades2SaveDocument, language: String, source: SaveObject, selected: String? = nil,
+                       search: String = "", filter: String = "all", offset: Int = 0, limit: Int = 1,
+                       includeUnobserved: Bool = false) -> (items: [SaveObject], total: Int) {
+        let state = try? file.gameState()
+        var recorded = [Data: Bool](), ambiguous = Set<Data>(), invalidOwner = true
+        if let table = try? state?.child("TextLinesRecord"), case .table = table {
+            invalidOwner = false
+            for entry in table.entries {
+                guard case .string(let key) = entry.key, entry.key.text != nil else { continue }
+                if recorded[key] != nil { ambiguous.insert(key) }
+                else if case .boolean(true) = entry.value { recorded[key] = true }
+                else { recorded[key] = false }
+            }
+        }
+        let words = search.folding(options: .caseInsensitive, locale: nil).split(whereSeparator: \.isWhitespace)
+        let candidates: Set<Data>
+        if let selected {
+            let key = Data(selected.utf8)
+            guard recorded[key] != nil || scenes[key] != nil || linkedIdentity(key) else { return ([], 0) }
+            candidates = [key]
+        } else if words.isEmpty && filter == "all" && !includeUnobserved {
+            candidates = Set(recorded.compactMap { $0.value ? $0.key : nil })
+        } else {
+            candidates = Hades2SaveNarrative.storyIDs.union(recorded.keys).union(extras.keys).union(scenes.keys)
+        }
+        let other = language == "en" ? "Other dialogue" : "其他对话"
+        var matches = [(key: Data, status: String, group: String, order: Data)]()
+        for key in candidates {
+            let status: String
+            if invalidOwner || ambiguous.contains(key) { status = "ambiguous" }
+            else if recorded[key] == true { status = "recorded" }
+            else if playbackKnown(key) { status = "notRecorded" }
+            else { status = "unknown" }
+            guard filter == "all" || filter == status else { continue }
+            let scene = String(decoding: key, as: UTF8.self)
+            let person = personFor(scene, key)
+            if !words.isEmpty && !matchesSearch(words, scene: scene, person: person, cues: orderedCues(key)) { continue }
+            let group = person.isEmpty ? other : person
+            matches.append((key, status, group, Data(group.folding(options: .caseInsensitive, locale: nil).utf8)))
+        }
+        matches.sort {
+            if ($0.status == "recorded") != ($1.status == "recorded") { return $0.status == "recorded" }
+            if $0.order != $1.order { return $0.order.lexicographicallyPrecedes($1.order) }
+            return $0.key.lexicographicallyPrecedes($1.key)
+        }
+        let items = matches.dropFirst(offset).prefix(limit).map { match -> SaveObject in
+            let key = match.key, status = match.status
+            let scene = String(decoding: key, as: UTF8.self)
+            let person = personFor(scene, key)
+            let npc = Data(("NPC_" + person + "_01").utf8)
+            let speaker = speakerName(person, key: key, language: language)
+            let label = speaker ?? person
+            let english = lines["en"]?[npc]?.first ?? person
+            let content = orderedCues(key).flatMap { lines[language]?[Data($0.utf8)] ?? [] }
+            let block = Self.block(status, available: source["sourceStatus"] as? String == "available", state: state)
+            return [
+                "id": "investigate:" + scene, "domain": "investigate", "rawId": scene,
+                "path": ["GameState", "TextLinesRecord", scene],
+                "name": person.isEmpty ? scene : label + " · " + scene,
+                "englishName": person.isEmpty ? scene : english + " · " + scene,
+                "value": status == "recorded", "valueType": "boolean", "editable": false, "mutationKinds": [],
+                "group": match.group, "entityId": speaker != nil ? "person:" + person as Any : NSNull(),
+                "entityName": speaker as Any? ?? NSNull(), "status": status, "snippet": content.first ?? "",
+                "sourceStatus": source["sourceStatus"]!, "content": content.map(Hades2TextRendering.clean),
+                "playbackKnown": playbackKnown(key),
+                "sourceIdentity": source["sourceIdentity"]!, "reason": block.1, "blockReasonCode": block.0,
+                "canStage": false, "stageID": "",
+            ]
+        }
+        return (items, matches.count)
+    }
+
+    private func personFor(_ name: String, _ key: Data) -> String {
+        if let person = scenes[key]?.person, !person.isEmpty { return person }
+        return ["About", "Post", "With"].reduce(name) { $0.components(separatedBy: $1)[0] }
+    }
+
+    // A name prefix is a search hint, not proof of an NPC identity.
+    private func speakerName(_ person: String, key: Data, language: String) -> String? {
+        let npc = Data(("NPC_" + person + "_01").utf8)
+        guard !person.isEmpty, scenes[key]?.person.isEmpty == false ||
+            lines["en"]?[npc] != nil || lines["zh-CN"]?[npc] != nil else { return nil }
+        return lines[language]?[npc]?.first ?? person
+    }
+
+    private static func block(_ status: String, available: Bool, state: LuaValue?) -> (String, String) {
+        switch status {
+        case _ where !available:
+            return ("sourceUnavailable", "Game source missing or reset-manifest mismatch; native context unavailable.")
+        case "recorded":
+            // The Swift reader cannot authorize a reset or infer that a complete
+            // companion history is safe to edit from the playback flag alone.
+            if case .table? = try? state?.child("GiftTextLinesOrderRecord"),
+               case .table? = try? state?.child("TextLinesChoiceRecord") {
+                return ("invalidOwner", "The native dialogue owner was not validated for a standalone reset.")
+            } else {
+                return ("companionMissing", "Save Editor dialogue companion history is unavailable.")
+            }
+        case "notRecorded":
+            return ("notPlayed", "No cold-save record: absence is not proof an event never occurred.")
+        case "ambiguous":
+            return ("ambiguousOwner", "Duplicate or inaccessible native record owner; write blocked.")
+        default:
+            return ("unverified", "No verified script scene identity: localization Event tags alone can name voice-line entrypoints.")
         }
     }
 
@@ -207,32 +338,17 @@ struct Hades2SaveScenes {
             }
         }
 
-        // Authored NPC scenes can be found before their first playback. An
-        // Event annotation alone only contributes terms to a stored row.
-        var matches = [Data: (scene: Scene, cues: [String], content: [String])]()
-        func label(_ person: String, _ locale: String) -> String {
-            lines[locale]?[Data(("NPC_" + person + "_01").utf8)]?.first ?? person
-        }
-        for key in Set(scenes.keys).union(saved.intersection(extras.keys)) {
-            let scene = scenes[key]
-            var terms = [String(decoding: key, as: UTF8.self)]
-            if let person = scene?.person {
-                terms += [person, "NPC_" + person + "_01", label(person, "en"), label(person, "zh-CN")]
-            }
-            let cues = orderedCues(key)
-            var content = [String]()
-            for cue in cues {
-                let id = Data(cue.utf8)
-                terms.append(cue)
-                terms += lines["en"]?[id] ?? []
-                terms += lines["zh-CN"]?[id] ?? []
-                terms += events[id] ?? []
-                content += lines[language]?[id] ?? []
-            }
-            let corpus = terms.joined(separator: " ").folding(options: .caseInsensitive, locale: nil)
-            guard words.allSatisfy({ corpus.utf8.contains($0.utf8) }) else { continue }
+        // Without a script, an Event can still describe a known playback
+        // or add search terms to a saved record. It cannot create a scene.
+        let linked = saved.union(Hades2SaveNarrative.storyIDs).intersection(extras.keys)
+        var matches = [Data: (person: String, cues: [String], content: [String])]()
+        for key in Set(scenes.keys).union(linked) {
+            let id = String(decoding: key, as: UTF8.self)
+            let person = personFor(id, key), cues = orderedCues(key)
+            guard matchesSearch(words, scene: id, person: person, cues: cues) else { continue }
+            let content = cues.flatMap { lines[language]?[Data($0.utf8)] ?? [] }
             for index in indices[key] ?? [] { result[index]["_search"] = [search] }
-            if let scene { matches[key] = (scene, cues, content) }
+            if playbackKnown(key) { matches[key] = (person, cues, content) }
         }
 
         // Within each NPC, recorded scenes precede the other scene IDs. Keep
@@ -243,12 +359,15 @@ struct Hades2SaveScenes {
         }
         var spoken = [Data: Set<Data>](), absent = [SaveObject]()
         for key in ordered {
-            let (scene, cues, content) = matches[key]!
-            let person = Data(scene.person.utf8)
-            let entity = "person:" + scene.person, name = label(scene.person, language)
-            for cue in cues {
+            let (person, cues, content) = matches[key]!
+            let id = String(decoding: key, as: UTF8.self)
+            let speaker = speakerName(person, key: key, language: language)
+            let text = content.map(Hades2TextRendering.clean)
+            guard let name = speaker ?? text.first else { continue }
+            let entity = speaker == nil ? "scene:" + id : "person:" + person
+            for cue in cues where speaker != nil {
                 let id = Data(cue.utf8)
-                guard spoken[person, default: []].insert(id).inserted,
+                guard spoken[Data(person.utf8), default: []].insert(id).inserted,
                       var field = try narrative.speech("/VO/" + cue, state: state) else { continue }
                 let title = lines[language]?[id]?.first ?? (zh ? "未翻译台词" : "Untranslated line")
                 let english = lines["en"]?[id]?.first ?? "Untranslated line"
@@ -259,9 +378,7 @@ struct Hades2SaveScenes {
                 field["_search"] = [field["rawId"] as! String, title, english]
                 result.append(field)
             }
-            guard !content.isEmpty else { continue }
-            let id = String(decoding: key, as: UTF8.self)
-            let text = content.map(Hades2TextRendering.clean)
+            guard !text.isEmpty else { continue }
             func present(_ row: inout SaveObject) {
                 let playback = (row["id"] as! String).hasPrefix("dialogue:")
                 let title = playback ? ("已播放", "Played") : ("选择记录", "Choice record")

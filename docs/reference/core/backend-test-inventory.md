@@ -57,6 +57,36 @@ Shared Hades consumers for #1528 (names under `tests/` and
   even though none imports a backend directly. Verify which call actually asks
   for layout; a compiler import alone is not evidence it did so.
 
+## Core and Reference exit checks (#1528)
+
+The original table is historical. Keep the old differential checks running.
+The following oracles do not import the old implementation, including in
+their children. Tooling can still build the executables before this boundary.
+
+| Behavior retained | Independent check |
+| --- | --- |
+| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_client_reliability.py`, `test_backend_reply_callbacks.py` and `test_backend_session_recovery.py` with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. These use `portable_runtime_core_module`, not the product layout subprocess. |
+| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and `test_backend_large_message_lifecycle.py` independently of Python's file session. |
+| Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | `test_development_worker_restart.py` → `worker_recovery.py` checks exact replies, journal bytes and synthetic effect counts across fresh workers. Keep `reference_replay.py` and the headless runner as differential tooling, not as the oracle. |
+| Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
+
+The three prebuilt Python drivers above live in `tests/fixtures/reference_fixture/`
+and run with `-I -S`. Only `worker_exchange` in `portable_worker_fixture`
+loads Python framing. Keep the Reference project builder and Python package,
+source-import, static-check and compiler-layout tests for their own toolchains.
+The embedded Core Save manager and generic editor workers remain useful UI
+comparisons; the native transaction tests do not replace their visual coverage.
+
+Remaining comparison-helper consumers (including non-entry helpers):
+`lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
+both Hades games; `persistence_test_helpers` also serves atomic persistence.
+`save_transaction_fixture` serves both games' editor recovery, Hades I's
+interrupted Apply, and Core generic editing, retention, restore, service and
+structured edits. `module_contract_helpers` serves all three module contracts,
+cross-game isolation, localization, fixture preference isolation, command,
+native tool path and standard-control checks. Recount these imports before
+removing a helper; none is a reason to delete its legacy assertion now.
+
 ## Remaining handoffs
 
 **Core/Reference (#1528).** Keep build-validation and Python harness tests.
@@ -93,6 +123,39 @@ ownership assertions, not obsolete transport details. Compare connected cases
 against post-#1359 behavior. #1522 covers corrupt members, not disappearing
 sources, hot retarget or interrupted transactions. Carry those, account choice,
 Workshop output ownership and exact large integers into #1517's evidence.
+
+### Dead Cells independent offline contract (#1530)
+
+The existing macOS offline test builds the Swift Host and Worker once, then
+runs a copied stdlib-only driver with isolated Python. Its input is generated;
+the driver needs no legacy imports, game install or real saves.
+
+| Legacy-backed coverage kept | Independent Swift Host assertion |
+| --- | --- |
+| Same-basename slot selection and automatic checkpoint | Distinguish local and two accounts, edit only the selected slot, verify the physical slot and opaque chunks, and open the pre-edit snapshot. |
+| Settings retarget and disappeared account (#1605) | Keep the selected settings destination and draft after a cross-family refusal. Reject explicitly selected missing slot, options and preset, even with a local default. |
+| Corrupt members, restore and checkpoint | Truncated members refuse. Denying write access to a later restore root leaves the damaged baseline intact; retry restores exact membership and bytes and preserves the damaged set in its checkpoint. |
+| Workshop ownership and precision (#1602) | Two input archive versions yield exact large integers and output bytes. A replay yields one folder, existing files stay unchanged, and a failed metadata write leaves neither an export nor staging. |
+| Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
+
+The original differential, binary and profile checks remain in place. This does
+not make the build legacy-free or cover the post-#1359 connected lifecycle and
+real-game acceptance needed for #1517.
+
+### Dead Cells Host ownership (#1518, #1530)
+
+`test_deadcells_live_lifecycle_macos.py` runs the same Swift Host assertions
+twice: `transitions` keeps the adapter comparison; `host-transitions` uses
+handwritten, delayed replies from an isolated stdlib-only Python worker.
+The Host sees discovery choices change, retires the replaced slot's action
+and keeps the backpack selected. Only the same-owner Gold edit (73) is sent.
+Changes of profile, run and process exit discard drafts 74, 75 and 76; the
+new run selects the remaining item and exit clears the observation.
+
+Only the synthetic worker is independent of legacy imports. The build still
+uses module metadata. Keep the existing receipt-loss tests: these Host
+assertions do not cover uncertain delivery or the post-#1359 connected
+Worker required for #1517.
 
 ## Reproduce the file list
 

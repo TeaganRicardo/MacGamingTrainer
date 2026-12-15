@@ -237,6 +237,18 @@ else { fail("future local layout was writable or missing its warning") }
 shortcutDefaults.set(1, forKey: layoutKey)
 model.clearProfileShortcutWarning()
 
+// The sheet help must describe saved settings, not just the original two controls.
+let helpKey = "deadcells.profile.explanation"
+let profileHelp: [(TrainerPresentationLanguage, String)] = [
+    (.en, "A profile saves feature toggles, speed and other multipliers, drop rates, and shortcuts. It does not save run progress."),
+    (.zhCN, "配置保存功能开关、速度和其他倍率、掉落概率及快捷键，不保存本局进度。"),
+]
+for (language, expected) in profileHelp {
+    localization.language = language
+    if localization.string(helpKey) != expected { fail("Profile help misstates what is saved for \(language)") }
+}
+localization.language = .en
+
 // A profile keeps the settings and shortcuts; Disable All resets the settings.
 var saved: Bool?
 model.saveProfile("Speedrun") { saved = $0 }
@@ -255,6 +267,8 @@ wait("Disable All did not reset") {
         && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
         && model.acknowledgedGameSpeed == 1.0 && !model.busy
 }
+model.saveProfile("Stock") { saved = $0 }
+wait("the second profile was not saved") { saved == true && Set(model.profiles.map(\.name)) == ["Speedrun", "Stock"] }
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
     model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
@@ -264,6 +278,41 @@ wait("the profile did not restore the settings and shortcut") {
         && lootChances.allSatisfy { model.dropChance($0.key) == $0.value }
         && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
+}
+
+// Corrupt only the generated second profile. A refusal must leave the loaded
+// settings and shortcut intact, and the same profile must work after repair.
+let profileRoot = URL(fileURLWithPath: args[3]).appendingPathComponent(
+    "home/Library/Application Support/MacGamingTrainer/deadcells/profiles"
+)
+let profileFiles = try FileManager.default.contentsOfDirectory(at: profileRoot, includingPropertiesForKeys: nil)
+    .filter { $0.pathExtension == "json" }
+let stockFile = try profileFiles.first {
+    let record = try JSONSerialization.jsonObject(with: Data(contentsOf: $0)) as! [String: Any]
+    return record["name"] as? String == "Stock"
+}!
+let stockBytes = try Data(contentsOf: stockFile)
+let corrupt = Data("{".utf8)
+try corrupt.write(to: stockFile)
+model.loadProfile("Stock")
+wait("malformed profile was not refused") {
+    !model.busy && model.backendStatus.error == "deadcells.error.profileReadFailed"
+}
+precondition(!model.connected && model.live == nil &&
+             model.liveTogglePresentation("infiniteGold") == desiredOnly &&
+             model.localMultiplier(.movementSpeed) == 1.75 && model.acknowledgedGameSpeed == 2.5 &&
+             model.shortcutText(.decreaseGameSpeed) == savedSpeedDown)
+let retained = try Data(contentsOf: stockFile)
+precondition(retained == corrupt, "a refusal rewrote the unreadable profile")
+try stockBytes.write(to: stockFile)
+model.loadProfile("Stock")
+wait("the repaired profile did not replace the desired settings") {
+    !model.busy && model.backendStatus.error.isEmpty && !model.connected
+        && !model.infiniteHealth && model.acknowledgedGameSpeed == 1.0 && model.cellsMultiplier == 1
+        && model.localMultiplier(.movementSpeed) == 1.0
+        && model.shortcutText(.decreaseGameSpeed) == changedSpeedDown.displayText
+        && !model.liveTogglePresentation("infiniteGold").enabled
+        && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
 }
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.

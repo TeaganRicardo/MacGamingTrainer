@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MGTMailboxClient
 
 /// The selected diagnostic uses the same manifest, Host, adapter and wire as the regular build.
 /// Only this fixture can turn a synthetic transcript into resident reads.
@@ -131,14 +132,26 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
         return lifetime
     }
 
+    func warmPing(until deadline: ContinuousClock.Instant) throws -> MailboxReply? {
+        guard let mode = transcript.connect, mode.hasPrefix("warm:") else { return nil }
+        self.deadline = deadline
+        try record("warmPing")
+        let kind = String(mode.dropFirst("warm:".count))
+        if kind == "wrongPeer" { throw MailboxFailure.wrongPeer }
+        if kind == "absent" { return nil }
+        return MailboxReply(status: kind == "rejected" ? 1 : 0, value: UInt32(lifetime.pid), number: 0,
+                            ready: kind != "notReady", tainted: kind == "tainted", diagnostic: "")
+    }
+
     func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
         precondition(request.lifetime.same(lifetime) && request.socketPath == socketPath)
         deadline = request.deadline
         try record("bootstrap")
         let state: [String: Any] = ["pid": NSNull(), "pendingResumePid": NSNull(), "tainted": false,
                                     "cleanupPending": transcript.connect == "pending"]
-        if transcript.connect == "refusal" {
-            return ["id": request.id, "error": ["code": "incompatible"], "state": state]
+        if let mode = transcript.connect, mode.hasPrefix("refusal:") {
+            let error = ["code": String(mode.dropFirst("refusal:".count)), "diagnostic": "recorded reason"]
+            return ["id": request.id, "error": error, "state": state]
         }
         return ["id": request.id, "result": true, "state": state]
     }
@@ -155,6 +168,9 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     func acquire(until deadline: ContinuousClock.Instant, isCurrent: @escaping () -> Bool) throws -> any Hades2ConnectingSource {
         // Even the same PID and birth token cannot keep the old binding alive.
         precondition(leaseCurrent?() != true && isCurrent() && self.deadline == deadline)
+        if transcript.connect == "stalledLease" {
+            throw MailboxFailure.rejected(Int32(MGT_RDV_WAITING), "Game mailbox stalled")
+        }
         leaseCurrent = isCurrent
         try record("lease")
         connecting = true

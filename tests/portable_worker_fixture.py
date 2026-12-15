@@ -12,8 +12,6 @@ from macos_fixture_policy import launch_fixture
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from core.framing import JsonLineFileSession, SESSION_ENVIRONMENT  # noqa: E402
-
 LINUX_FLAGS = ["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []
 
 
@@ -25,6 +23,9 @@ def launch_worker_fixture(argv, *, journey, budgets, **kwargs):
 
 def worker_exchange(worker: Path, manifest: Path, home: Path, requests: list[dict], *, expected=0) -> list[dict]:
     """Run one actual worker instance, with an independent private session on every restart."""
+    # Launching a prebuilt worker does not need the Python framing implementation.
+    from core.framing import JsonLineFileSession, SESSION_ENVIRONMENT
+
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mgt-ipc-") as temporary:
         session = Path(temporary)
