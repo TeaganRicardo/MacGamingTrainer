@@ -121,7 +121,10 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             // moves top-level header fields, not payload or name IDs.
             let replacedHeader = codec.payloadChanges.contains { $0.vector == .header }
             for row in rows where row["domain"] as? String == "advanced" {
-                if row["id"] as? String == Hades2SaveAdvanced.rootID { continue }
+                if row["id"] as? String == Hades2SaveAdvanced.rootID {
+                    if codec.rootBatch != nil { continuous.removeAll { $0 == Hades2SaveAdvanced.rootID } }
+                    continue
+                }
                 if replacedHeader, let id = row["id"] as? String, id.hasPrefix(#"save-container:["header""#) {
                     continuous.removeAll { $0 == id }
                     continue
@@ -150,7 +153,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                     let missing = path[0] == 0 ? !codec.mainDrafts.contains(id) : key.map { key in
                         codec.payloadChanges.contains { $0.indices == path && $0.member?.key == key }
                     } ?? false
-                    guard missing || codec.payloadChanges.contains(where: {
+                    let replaced = key == nil && codec.rootBatch?.leaves.contains { $0.indices == path } == true
+                    guard missing || replaced || codec.payloadChanges.contains(where: {
                         $0.invalidatesDraft(at: path, absent: key != nil)
                     }) else { continue }
                 } else if let key = Int(raw) {
@@ -237,7 +241,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 }
             }
             if row["payloadValue"] != nil {
-                let edit = try Hades2SaveAdvanced.PayloadEdit(row: row, operation: operation, input: input["value"])
+                var edit = try Hades2SaveAdvanced.PayloadEdit(row: row, operation: operation, input: input["value"])
+                if id == Hades2SaveAdvanced.rootID {
+                    _ = try dispatch("save_editor_detail", params: input, detail: { _, _, candidate in
+                        let effective = try candidate().file.values[0]
+                        try edit.planRoot(effective: effective, previous: codec.rootBatch?.leaves ?? [])
+                        return [:]
+                    })
+                }
                 if edit.unchanged { verb = "save_editor_unstage" }
                 else { input["value"] = edit }
             } else {
@@ -327,7 +338,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 "before": row["value"] ?? row["displayValue"]!, "after": header?.after ?? action["value"]!]
             let payload = action["value"] as? Hades2SaveAdvanced.PayloadEdit
             if let payload {
-                let before = Hades2SaveAdvanced.typed(payload.before), after = Hades2SaveAdvanced.typed(payload.after ?? .null)
+                let projected = payload.rootLeaves == nil ? payload.after : codec.rootBatch?.value
+                let before = Hades2SaveAdvanced.typed(payload.before), after = Hades2SaveAdvanced.typed(projected ?? .null)
                 change["before"] = Hades2SaveAdvanced.PayloadEdit.display(before)
                 change["after"] = Hades2SaveAdvanced.PayloadEdit.display(after)
                 changes.append(change)

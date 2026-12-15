@@ -29,8 +29,11 @@ def payload(seconds, added=False):
     game = table((b"GameplayTime", b"N" + struct.pack("<d", seconds)),
                  (b"TotalTime", b"N" + struct.pack("<d", 91.0)),
                  (b"Opaque", text(b"\xff\0")))
-    current_run = table((b"Unrelated", text(b"\xfdkeep")))
-    entries = [(b"GameState", game), (b"CurrentRun", current_run), (b"Future", text(b"\xfe"))]
+    current_run = table((b"Unrelated", text(b"\xfdkeep")), (b"Sentinel", text(b"managed")))
+    batch = table((b"First", text(b"leaf-final" if added else b"leaf-first")),
+                  (b"Keep", text(b"preserved")), (b"Other", text(b"other-final" if added else b"other-first")),
+                  (b"Repeated", text(b"duplicate-a")), (b"Repeated", text(b"duplicate-b")))
+    entries = [(b"GameState", game), (b"CurrentRun", current_run), (b"Future", text(b"\xfe")), (b"Batch", batch)]
     if added:
         entries.append((b"Added", b"-"))  # Present nil, not deletion.
     return b"\x03" + table(*entries) + bytes.fromhex("4e0000000000000080") + bytes.fromhex("4e121234560000f87f")
@@ -97,7 +100,13 @@ def replay(host, worker, manifest):
         review = answers["review"]
         generation = workspace["baselineGeneration"]
         assert review["baselineGeneration"] == generation
-        assert (review["actionCount"], review["effectCount"], review["physicalChangeCount"]) == (3, 1, 4)
+        assert (review["actionCount"], review["effectCount"], review["physicalChangeCount"]) == (4, 1, 5)
+        assert answers["main-undo"]["actionCount"] == 3 and answers["unwound"] == answers["prefill"]
+        assert answers["main-revise"] == answers["main-redo"] == review
+        for key in ("managed", "duplicate", "rekey", "collision"):
+            assert answers[key]["code"] == "invalid_request"
+        batch, = [row for row in review["actions"] if row["entryId"] == 'save-container:["main"]:2']
+        assert batch["typedAfter"] == answers["proposed-root"]["typedValue"] == answers["installed-root"]["typedValue"]
         membership, = [row for row in review["actions"] if row["entryId"] == 'advanced:["Added"]:new']
         assert membership["beforePresent"] is False and membership["afterPresent"] is True
         assert membership["typedAfter"] == {"luaType": "nil", "value": None}
@@ -108,9 +117,9 @@ def replay(host, worker, manifest):
         assert answers["stale"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
         assert (root / "before-apply.sav").read_bytes() == (root / "rolled-back.sav").read_bytes() == source()
         applied = answers["retry"]
-        assert applied["hot"] and applied["verified"] and not applied["runtimeReloaded"] and applied["changeCount"] == 3
+        assert applied["hot"] and applied["verified"] and not applied["runtimeReloaded"] and applied["changeCount"] == 4
         assert applied["baselineGeneration"] != generation and applied["relativePath"] == "Profile16.sav"
-        assert applied["continuousDraftEntryIds"] == ["playerStat:TotalTime", 'save-container:["main"]:2']
+        assert applied["continuousDraftEntryIds"] == ["playerStat:TotalTime", 'advanced:["Batch","Keep"]:1']
         assert answers["clean"]["count"] == 0 and answers["reopened"]["typedValue"] == {"luaType": "number", "value": 1.25}
         files = {path.name: path.read_bytes() for path in (root / "saves").iterdir()}
         candidate = files.pop("Profile16.sav")

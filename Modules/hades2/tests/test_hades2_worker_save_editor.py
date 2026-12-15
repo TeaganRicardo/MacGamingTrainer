@@ -1,6 +1,7 @@
 """Python snapshots → Swift Host/worker editor → Python reopen, with a synthetic hot install fault."""
 
 import base64
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -86,11 +87,35 @@ if args[3] == "--transaction" {
     request("time", "save_editor_stage", doc, set("GameplayTime", 1.25))
     request("membership", "save_editor_stage", doc, ["entryId": owner, "operation": "addMembership",
         "value": ["key": ["luaType": "string", "value": "Added"], "value": ["luaType": "nil"]]])
+    let page = request("main-query", "save_editor_query", doc, ["domain": "advanced", "language": "en"])
+    let row = (page["items"] as! [Object]).first { $0["id"] as? String == owner }!
+    precondition((row["mutationKinds"] as! [String]).contains("set"))
+    let detail = Hades2SaveAdvancedDetail(request("prefill", "save_editor_detail", doc, ["entryId": owner]))!
+    precondition(detail.editable && detail.mutationKinds.contains("set"))
+    func submit(_ key: String, _ text: String, failure: Bool = false) {
+        let node = Hades2SaveTypedValue(text: text)!
+        request(key, "save_editor_stage", doc, ["entryId": owner, "operation": "set", "value": node.object],
+                failure: failure)
+    }
+    let first = detail.value.json.replacingOccurrences(of: "leaf-first", with: "leaf-final")
+    let revised = first.replacingOccurrences(of: "other-first", with: "other-final")
+    submit("main-first", first)
+    submit("main-revise", revised)
+    request("main-undo", "save_editor_unstage", doc, ["entryId": owner])
+    request("unwound", "save_editor_detail", doc, ["entryId": owner])
+    submit("main-redo", revised)
+    submit("managed", revised.replacingOccurrences(of: "managed", with: "tampered"), failure: true)
+    submit("duplicate", revised.replacingOccurrences(of: "duplicate-a", with: "invalid"), failure: true)
+    submit("rekey", revised.replacingOccurrences(of: "Keep", with: "OtherKey"), failure: true)
+    let leaf = #"advanced:["Batch","First"]:0"#
+    let keep = #"advanced:["Batch","Keep"]:1"#
+    request("collision", "save_editor_stage", doc, ["entryId": leaf, "operation": "set", "value": "overlap"], failure: true)
     request("review", "save_editor_review", doc)
+    request("proposed-root", "save_editor_detail", doc, ["entryId": owner])
     request("after-stage", "save_editor_detail", doc, gameplay)
     try Data(contentsOf: slot).write(to: root.appendingPathComponent("before-apply.sav"))
     try Data().write(to: root.appendingPathComponent("interrupt-layout-18"))
-    let apply: Object = ["allowRunning": true, "draftEntryIds": ["playerStat:TotalTime", owner, added, "playerStat:TotalTime"]]
+    let apply: Object = ["allowRunning": true, "draftEntryIds": ["playerStat:TotalTime", owner, added, leaf, keep, "playerStat:TotalTime"]]
     request("interrupted", "save_editor_apply", doc, apply, failure: true)
     try Data(contentsOf: slot).write(to: root.appendingPathComponent("rolled-back.sav"))
     request("retained", "save_editor_review", doc)
@@ -101,6 +126,7 @@ if args[3] == "--transaction" {
     request("close", "save_editor_close", committed)
     let reopened = request("reopen", "save_editor_open", [:], ["source": key(16)])
     request("reopened", "save_editor_detail", reopened, gameplay)
+    request("installed-root", "save_editor_detail", reopened, ["entryId": owner])
     request("done", "save_editor_close", reopened)
     try finish()
     return
@@ -469,6 +495,14 @@ do {
     }
     request("root-set", "save_editor_stage", session,
             field(rootID, ["luaType": "table", "entries": [Object]()] as Object), failure: true)
+    // A root value, a semantic action and an extra payload have separate ownership.
+    let prefill = Hades2SaveAdvancedDetail(request("root-original", "save_editor_detail", session, ["entryId": rootID]))!
+    let updatedText = prefill.value.json.replacingOccurrences(of: "\"old\"", with: "\"modified\"")
+    request("root-batch", "save_editor_stage", session, field(rootID, Hades2SaveTypedValue(text: updatedText)!.object))
+    request("root-extra", "save_editor_stage", session, field(extra(1), "new payload"))
+    let mixed = request("root-semantic", "save_editor_stage", session, set("GameplayTime", 23))
+    precondition(mixed["actionCount"] as? Int == 3)
+    request("root-reset", "save_editor_cancel", session)
     let edits = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("root.json"))) as! [Object]
     for (i, var edit) in edits.enumerated() {
         let verb = edit.removeValue(forKey: "verb") as! String
@@ -1224,7 +1258,10 @@ def build(root):
         build_swift_worker.build_worker("hades2", root / "worker", optimize=False)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    core = portable_runtime_core_module(ROOT)
+    core = replace(core, sources=(*core.sources, ROOT / "Sources/Core/Input/TrainerJSONNumericInput.swift"))
+    compile_swift_test(modules=[core], harness_sources=[main, MODULE / "frontend/Hades2SaveAdvancedValue.swift"],
+                       output=root / "host")
     manifest = json.loads((MODULE / "module.json").read_bytes())
     manifest["saveManagement"]["roots"][0]["path"] = "~/saves"
     (root / "module.json").write_text(json.dumps(manifest))
@@ -1319,10 +1356,7 @@ EXTRA_VECTOR = 'save-container:["payload"]:1'
 
 
 def writable_advanced(row):
-    if row["id"] == MAIN_ROOT:
-        row["mutationKinds"].remove("set")  # No blanket replacement of linked owners.
-        return True
-    if row["id"] in (WHOLE_HEADER, NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data"]:10'):
+    if row["id"] in (MAIN_ROOT, WHOLE_HEADER, NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data"]:10'):
         return True
     if row["id"].startswith("advanced:"):
         if row["path"] in (["GameState"], ["CurrentRun"]):
@@ -2527,6 +2561,16 @@ def append_cases():
     for parent, prefix in ((main, 'advanced:["GameState","AdvancedFixture","Members",'),
                            (extra, 'save-container:["payload",8,')):
         yield add(parent, "1", "exists", reject=True)
+        # Foundation accepts extra padding, aliasing the existing "1"
+        # or the valid binary key added below. Reject both before staging.
+        yield dict(verb="stage", entryId=parent, operation="removeMembership", language="en", rejected=True,
+                   value={"key": {"luaType": "string", "encoding": "base64", "value": "MQ==="}})
+        malformed = add(parent, "\udcfe", 42, reject=True)
+        malformed["value"]["key"]["value"] += "="
+        yield malformed
+        yield dict(verb="stage", entryId=parent, operation="removeMembership", language="en",
+                   value={"key": {"luaType": "string", "encoding": "base64", "value": "MQ=="}})
+        yield dict(verb="unstage", entryId=prefix + ('"1"]:2' if parent == main else '"1"]:0'), language="en")
         yield add(parent, False, None)
         yield dict(verb="stage", entryId=parent, operation="removeMembership", value={"key": typed_value(False)},
                    language="en", rejected=True)

@@ -26,6 +26,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     private var payloadSource: Hades2SaveDocument?
     private(set) var payloadChanges = [Hades2SaveAdvanced.PayloadEdit]()
     private var semanticProjection: Hades2SaveDocument?
+    private(set) var rootBatch: (leaves: [Hades2SaveAdvanced.PayloadEdit], value: LuaValue)?
     var mainDrafts = [String]()
     var semanticDrafts = [SaveObject]()
     private(set) var discardedDrafts = Set<Data>()
@@ -38,6 +39,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         compactedNames = nil
         payloadSource = nil
         payloadChanges = []
+        rootBatch = nil
         semanticProjection = nil
         mainDrafts = []
         semanticDrafts = []
@@ -101,6 +103,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var nameEdits = 0
         var removedName: Int?
         var payloadEdits = [Hades2SaveAdvanced.PayloadEdit]()
+        var rootLeaves = [Hades2SaveAdvanced.PayloadEdit]()
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
@@ -275,6 +278,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             try Hades2SaveAdvanced.PayloadEdit.install(slots, source: document.file.values[0], in: &file)
             payloadSource = document.file
             payloadChanges = document.payloadEdits
+            if !document.rootLeaves.isEmpty { rootBatch = (document.rootLeaves, file.values[0]) }
             // A replacement severs descendant drafts even if the old
             // keys reappear. Recheck siblings in the same GameState owner:
             // a single malformed run can disable all of RunHistory.
@@ -373,10 +377,9 @@ final class Hades2SaveCodec: SaveEditorCodec {
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
                 if id == Hades2SaveAdvanced.rootID {
-                    selected.append(row)
-                    continue
-                }
-                if id.hasPrefix("advanced:") {
+                    row["payloadIndices"] = [0]
+                    row["mainPath"] = [Hades2SaveAdvanced.Key]()
+                } else if id.hasPrefix("advanced:") {
                     row["payloadIndices"] = [0] + source.indices
                     row["mainPath"] = source.path.map(\.lookup)
                 } else if source.path.first == .text("header") {
@@ -500,7 +503,12 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
         if let edit = value as? Hades2SaveAdvanced.PayloadEdit {
-            draft.payloadEdits.append(edit)
+            if let leaves = edit.rootLeaves {
+                draft.rootLeaves = leaves
+                draft.payloadEdits += leaves
+            } else {
+                draft.payloadEdits.append(edit)
+            }
             return
         }
         if let edit = value as? Hades2SaveAdvanced.HeaderEdit {
