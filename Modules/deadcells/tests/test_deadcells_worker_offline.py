@@ -497,6 +497,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     send("diagnostics")
     manifest = load_manifest("deadcells").runtime
     stage(root, manifest)
+    # Run with only the staged Swift artifacts, metadata and a stdlib-only driver.
+    # The legacy-backed build and differential tests below stay available.
+    isolated = root / "isolated"
+    shutil.copytree(root / "backend", isolated / "backend")
+    for name in ("host", "worker", "module.json"):
+        shutil.copy2(root / name, isolated / name)
+    driver = shutil.copy2(Path(__file__).with_name("fixtures") / "offline_contract.py", isolated)
+    launch_fixture([sys.executable, "-I", "-S", driver, FixtureWorker(str(isolated / "worker"))],
+                   journey="deadcells_swift_offline_contract", provisional=True, cwd=isolated, check=True)
     check_steam_slots(root, manifest)
     check_account_settings(root, manifest)
     check_interrupted_members(root, manifest)
