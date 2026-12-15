@@ -1496,6 +1496,23 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 gemsMenuTitles().contains { $0.contains(lockSuffix) }
             }
             wait("observed run locks in Values") { shownRunLocks().count == unlockLabels.count }
+            for enabled in [true, false] {
+                var currencyObservation = lockObservation
+                currencyObservation["features"] = ["infiniteMoney": enabled, "infiniteRerolls": enabled]
+                currencyObservation["moneyLocked"] = false
+                currencyObservation["rerollsLocked"] = false
+                model.applyBackendPayload(currencyObservation)
+                for key in ["hades.money", "hades.rerolls"] {
+                    let name = localization.localized("host.lockValue", arguments: [localization.string(key)])
+                    wait("Infinite should only gate the fixed lock: " + name) {
+                        host.layoutSubtreeIfNeeded()
+                        return namedNativeControl(host, role: "AXButton", name: name)?.enabled == !enabled
+                    }
+                    check(field(key).isEditable, "Infinite blocked a numeric edit: " + key)
+                }
+            }
+            model.applyBackendPayload(lockObservation)
+            wait("fixed locks shown again before Hero retirement") { shownRunLocks().count == unlockLabels.count }
             lockObservation["heroReady"] = false
             model.applyBackendPayload(lockObservation)
             wait("run locks retire without a Hero") { shownRunLocks().isEmpty }
