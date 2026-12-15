@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.framing import SESSION_ENVIRONMENT, JsonLineFileSession, decode_json  # noqa: E402
+from core.operation_profile import PROFILE_SCHEMA, normalize_record  # noqa: E402
 from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
@@ -142,7 +143,7 @@ class WorkerSession:
             encoded = json.dumps(request, ensure_ascii=False, allow_nan=False)
             control = self.channel.encode(encoded, request_id)
             line = self._exchange((control + "\n").encode(), started + timeout)
-            step["seconds"] = time.monotonic() - started
+            step["elapsedMs"] = (time.monotonic() - started) * 1000
             step["requestFramed"] = control != encoded
             descriptor = decode_json(line)
             step["replyFramed"] = isinstance(descriptor, dict) and descriptor.get("type") == "mgt.file"
@@ -162,7 +163,11 @@ class WorkerSession:
                 if marker and (not prefix or prefix.startswith(b"MGT-REQUEST ")):
                     record = decode_json(payload)
                     if record.get("request_id") == request_id:
-                        phases.append(record)
+                        schema = record["schema"]
+                        # Optional diagnostics from a newer worker must not invalidate a reply.
+                        if type(schema) is int and schema > PROFILE_SCHEMA:
+                            continue
+                        phases.append(normalize_record(record))
             if phases:
                 step["phases"] = phases
             return reply

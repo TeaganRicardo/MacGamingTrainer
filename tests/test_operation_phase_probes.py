@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 from core.adapter import GameAdapter, GameAdapterContext
 from core.protocol import JsonlRequestRouter
 from core.server import process_line
-from core.operation_profile import correlation, operation, phase, record
+from core.operation_profile import correlation, normalize_record, operation, phase, record
 from core.sidecar import JsonLineSidecarClient, SidecarTerminalError, serve_jsonl_requests
 
 class Fixture(GameAdapter):
@@ -87,6 +87,20 @@ try:
     assert seen == [{'request_id': 'request-2', 'command': 'echo'}]
     assert json.loads(outgoing.getvalue()) == {'id': '1', 'result': True, 'state': {}}
     assert correlation() is None
+
+    stream.seek(0); stream.truncate()
+    with patch.dict(os.environ, {'MGT_PROFILE_OPERATIONS': '1'}):
+        with operation('units', 'echo'):
+            for seconds in (0, 0.000125, 1.25):
+                record('timing.units', seconds)
+    rows = [json.loads(line.split('OperationProfile ', 1)[1]) for line in stream.getvalue().splitlines()]
+    assert [r.get('elapsed_ms') for r in rows] == [0, 0.125, 1250]
+    assert all(r['schema'] == 2 and 'seconds' not in r for r in rows)
+    for row in rows:
+        assert normalize_record(row) == row
+    archived = {'schema': 1, 'component': 'backend', 'seconds': 0.000125}
+    assert normalize_record(archived) == {'schema': 2, 'component': 'backend', 'elapsed_ms': 0.125}
+    assert archived['seconds'] == 0.000125
 finally:
     logger.removeHandler(handler); logger.setLevel(previous)
 print('operation_phase_probes_ok')

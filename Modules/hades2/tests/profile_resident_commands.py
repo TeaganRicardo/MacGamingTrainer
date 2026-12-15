@@ -23,7 +23,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 
-from core.operation_profile import operation
+from core.operation_profile import normalize_record, operation
 from games.hades2.resident_session import Hades2ResidentSession
 from offline_lua_transport import OfflineLuaTransport
 
@@ -77,7 +77,7 @@ def summarize(events, samples):
     for line in events.read_text().splitlines():
         if not line.startswith("OperationProfile "):
             continue
-        event = json.loads(line.split(" ", 1)[1])
+        event = normalize_record(json.loads(line.split(" ", 1)[1]))
         key = (event["request_id"], event["command"])
         phase = event["phase"]
         if phase in requests[key]:
@@ -89,7 +89,7 @@ def summarize(events, samples):
         p95 = values[ceil(.95 * len(values)) - 1]
         return f"{median(values):g}/{p95}" if isinstance(p95, int) else f"{median(values):.3f}/{p95:.3f}"
 
-    print("case  dispatch*  reconciliation  observation  JSON  resident  reply_bytes")
+    print("case  dispatch_ms*  reconciliation_ms  observation_ms  JSON_ms  resident_ms  reply_bytes")
     for case in CASES:
         command = case.split(".")[0]
         rows = []
@@ -100,9 +100,9 @@ def summarize(events, samples):
                 raise ValueError(f"Unexpected observation type for {case}")
             dispatch = "resident.read_dispatch" if command == "status" else "resident.mutation_dispatch"
             # materialize_dispatch already contains the first three columns.
-            rows.append((phases[dispatch]["seconds"] * 1000, phases["resident.reconciliation"]["seconds"] * 1000,
-                         phases["resident.observation"]["seconds"] * 1000, encoded["seconds"] * 1000,
-                         (phases["resident.materialize_dispatch"]["seconds"] + encoded["seconds"]) * 1000,
+            rows.append((phases[dispatch]["elapsed_ms"], phases["resident.reconciliation"]["elapsed_ms"],
+                         phases["resident.observation"]["elapsed_ms"], encoded["elapsed_ms"],
+                         phases["resident.materialize_dispatch"]["elapsed_ms"] + encoded["elapsed_ms"],
                          encoded["reply_bytes"]))
         print(case, *(pair(values) for values in zip(*rows, strict=True)))
     print("* Remaining read/mutation dispatch including bookkeeping. Resident = materialize + JSON per request.")

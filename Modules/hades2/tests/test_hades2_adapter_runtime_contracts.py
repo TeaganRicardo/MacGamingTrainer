@@ -436,7 +436,7 @@ def test_timeout_policy_and_boundary_ledger() -> None:
             adapter.execute("status", {})
             log = stream.getvalue()
             assert "LuaBoundary command=status" in log
-            assert "duration=0.125s" in log
+            assert "duration=125ms" in log
             assert "outcome=ok" in log
             assert "crossed_transport=yes" in log
             assert "replay=False" in log
@@ -452,7 +452,7 @@ def test_timeout_policy_and_boundary_ledger() -> None:
                 raise AssertionError("transport failure was unexpectedly swallowed")
             log = stream.getvalue()
             assert "LuaBoundary command=status" in log
-            assert "duration=0.125s" in log
+            assert "duration=125ms" in log
             assert "outcome=waiting" in log
             assert "crossed_transport=no" in log
             assert "replay=False" in log

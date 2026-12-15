@@ -142,10 +142,10 @@ class Hades2LuaTransport:
             self.process = None
             profile['total'] = time.monotonic() - started
             logging.info(
-                'LLDBAttachProfile outcome=attach_denied total=%.3fs createTarget=%.3fs attachProcess=%.3fs',
-                profile['total'],
-                profile.get('createTarget', 0.0),
-                profile.get('attachProcess', 0.0),
+                'LLDBAttachProfile outcome=attach_denied total=%.0fms createTarget=%.0fms attachProcess=%.0fms',
+                profile['total'] * 1000,
+                profile.get('createTarget', 0.0) * 1000,
+                profile.get('attachProcess', 0.0) * 1000,
             )
             raise TransportError(
                 'attach_denied',
@@ -226,13 +226,13 @@ class Hades2LuaTransport:
         except Exception as exc:
             profile['total'] = time.monotonic() - started
             logging.info(
-                'LLDBAttachProfile outcome=%s total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs',
+                'LLDBAttachProfile outcome=%s total=%.0fms createTarget=%.0fms attachProcess=%.0fms identity=%.0fms symbols=%.0fms',
                 getattr(exc, 'code', type(exc).__name__),
-                profile['total'],
-                profile.get('createTarget', 0.0),
-                profile.get('attachProcess', 0.0),
-                profile.get('identity', 0.0),
-                profile.get('symbols', 0.0),
+                profile['total'] * 1000,
+                profile.get('createTarget', 0.0) * 1000,
+                profile.get('attachProcess', 0.0) * 1000,
+                profile.get('identity', 0.0) * 1000,
+                profile.get('symbols', 0.0) * 1000,
             )
             self._rollback_failed_attach(exc)
 
@@ -244,14 +244,14 @@ class Hades2LuaTransport:
                 profile['resume'] = time.monotonic() - phase
                 profile['total'] = time.monotonic() - started
                 logging.info(
-                    'LLDBAttachProfile outcome=%s total=%.3fs createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
+                    'LLDBAttachProfile outcome=%s total=%.0fms createTarget=%.0fms attachProcess=%.0fms identity=%.0fms symbols=%.0fms resume=%.0fms',
                     getattr(exc, 'code', type(exc).__name__),
-                    profile['total'],
-                    profile.get('createTarget', 0.0),
-                    profile.get('attachProcess', 0.0),
-                    profile.get('identity', 0.0),
-                    profile.get('symbols', 0.0),
-                    profile.get('resume', 0.0),
+                    profile['total'] * 1000,
+                    profile.get('createTarget', 0.0) * 1000,
+                    profile.get('attachProcess', 0.0) * 1000,
+                    profile.get('identity', 0.0) * 1000,
+                    profile.get('symbols', 0.0) * 1000,
+                    profile.get('resume', 0.0) * 1000,
                 )
                 self._rollback_failed_attach(exc)
             profile['resume'] = time.monotonic() - phase
@@ -259,16 +259,16 @@ class Hades2LuaTransport:
             profile['resume'] = 0.0
         profile['total'] = time.monotonic() - started
         logging.info(
-            'LLDBAttachProfile outcome=ok total=%.3fs prewarmSeconds=%.3fs prewarmModules=%d createTarget=%.3fs '
-            'attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs',
-            profile['total'],
-            profile.get('prewarmSeconds', 0.0),
+            'LLDBAttachProfile outcome=ok total=%.0fms prewarm=%.0fms prewarmModules=%d createTarget=%.0fms '
+            'attachProcess=%.0fms identity=%.0fms symbols=%.0fms resume=%.0fms',
+            profile['total'] * 1000,
+            profile.get('prewarmSeconds', 0.0) * 1000,
             profile.get('prewarmModules', 0),
-            profile.get('createTarget', 0.0),
-            profile.get('attachProcess', 0.0),
-            profile.get('identity', 0.0),
-            profile.get('symbols', 0.0),
-            profile.get('resume', 0.0),
+            profile.get('createTarget', 0.0) * 1000,
+            profile.get('attachProcess', 0.0) * 1000,
+            profile.get('identity', 0.0) * 1000,
+            profile.get('symbols', 0.0) * 1000,
+            profile.get('resume', 0.0) * 1000,
         )
 
     def bootstrap_mailbox(self, pid, socket_path, identity):

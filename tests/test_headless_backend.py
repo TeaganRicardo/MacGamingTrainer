@@ -39,13 +39,17 @@ def sequence(root, *requests, options=(), **kwargs):
 def journeys(root, *options):
     report = run(root, *options, "--scenario", "reference-smoke")
     assert report["stateDiff"] == {"connected": {"before": False, "after": True}, "gold": {"after": 42}}
-    assert report["cleanShutdown"] and report["startupThroughHelloSeconds"] > 0 and report["warmSeconds"] > 0
+    assert report["cleanShutdown"] and report["startupThroughHelloMs"] > 0 and report["warmMs"] > 0
+    assert not {"startupThroughHelloSeconds", "warmSeconds"} & report.keys()
     steps = report["steps"]
     assert [s["request"]["command"] for s in steps] == ["hello", "status", "connect", "set_gold", "status"]
     assert steps[-1]["reply"]["targetScope"] == {"kind": "observation"}
     assert steps[-1]["reply"]["result"]["gold"] == 42
+    assert all(step["elapsedMs"] >= 0 and "seconds" not in step for step in steps)
     if not options:
-        assert "backend.adapter_dispatch" in {p["phase"] for p in steps[3]["phases"]}
+        phases = steps[3]["phases"]
+        assert "backend.adapter_dispatch" in {p["phase"] for p in phases}
+        assert all(p["schema"] == 2 and p["elapsed_ms"] >= 0 and "seconds" not in p for p in phases)
 
     report = run(root, *options, "--scenario", "reference-save")
     opened, query, close = report["steps"][2:5]
@@ -107,6 +111,14 @@ for line in sys.stdin:
     if request["command"] == "hello":
         receipt["result"] = {"game": {"id": module["id"], "protocolVersion": module["protocolVersion"]},
                              "hostProtocolVersion": version}
+    if request["id"] == "probe":
+        for schema, phase, timing in (
+            (1, "old", {"seconds": 0.005}),
+            (99, "future", {"future_time": 15}),
+            (2, "current", {"elapsed_ms": 0.125}),
+        ):
+            record = dict(schema=schema, component="fixture", request_id="probe", phase=phase, **timing)
+            print("INFO OperationProfile " + json.dumps(record), file=sys.stderr, flush=True)
     print(json.dumps({**identity, "id": request["id"], **receipt}), flush=True)
 """)
 
@@ -125,7 +137,11 @@ for line in sys.stdin:
         assert commands == ["hello", "status", "status", *tail], report
         return report
 
-    check(vectors["success"], 0)
+    success = check(vectors["success"], 0)
+    phases = success["steps"][2]["phases"]
+    assert [(row["schema"], row["phase"], row["elapsed_ms"]) for row in phases] == [
+        (2, "old", 5), (2, "current", 0.125),
+    ]
     check(vectors["refusal"], 1)
     for name, receipt in vectors["invalid"].items():
         report = check(receipt, 2)

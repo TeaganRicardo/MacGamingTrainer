@@ -131,7 +131,7 @@ def exercise(args, base: Path, report: dict) -> None:
         ):
             raise RuntimeError("worker hello does not match selected module")
         warm = time.monotonic()
-        report["startupThroughHelloSeconds"] = warm - start
+        report["startupThroughHelloMs"] = (warm - start) * 1000
         before = probe("status")
         seen = {}
         for request in requests:
@@ -153,7 +153,7 @@ def exercise(args, base: Path, report: dict) -> None:
                     ]
                 )
         after = probe("status")
-        report["warmSeconds"] = time.monotonic() - warm
+        report["warmMs"] = (time.monotonic() - warm) * 1000
         report["stateDiff"] = difference(before, after)
     report["cleanShutdown"] = True
     if args.scenario == "reference-save" and slot.read_bytes() != ORIGINAL:

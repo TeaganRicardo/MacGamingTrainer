@@ -1308,22 +1308,22 @@ class Hades2Adapter(GameAdapter):
         finally:
             profile['total'] = time.monotonic() - started
             logging.info(
-                'ConnectProfile outcome=%s total=%.3fs scan=%.3fs attachTotal=%.3fs '
-                'createTarget=%.3fs attachProcess=%.3fs identity=%.3fs symbols=%.3fs resume=%.3fs '
-                'firstStatusTotal=%.3fs firstLuaBoundary=%.3fs jsonDecode=%.3fs catalogLocalization=%.3fs',
+                'ConnectProfile outcome=%s total=%.0fms scan=%.0fms attachTotal=%.0fms '
+                'createTarget=%.0fms attachProcess=%.0fms identity=%.0fms symbols=%.0fms resume=%.0fms '
+                'firstStatusTotal=%.0fms firstLuaBoundary=%.0fms jsonDecode=%.0fms catalogLocalization=%.0fms',
                 outcome,
-                profile['total'],
-                profile.get('scan', 0.0),
-                profile.get('attachTotal', 0.0),
-                attach_profile.get('createTarget', 0.0),
-                attach_profile.get('attachProcess', 0.0),
-                attach_profile.get('identity', 0.0),
-                attach_profile.get('symbols', 0.0),
-                attach_profile.get('resume', 0.0),
-                profile.get('firstStatusTotal', 0.0),
-                self._last_status_boundary_duration,
-                self._last_status_json_duration,
-                self._last_status_localize_duration,
+                profile['total'] * 1000,
+                profile.get('scan', 0.0) * 1000,
+                profile.get('attachTotal', 0.0) * 1000,
+                attach_profile.get('createTarget', 0.0) * 1000,
+                attach_profile.get('attachProcess', 0.0) * 1000,
+                attach_profile.get('identity', 0.0) * 1000,
+                attach_profile.get('symbols', 0.0) * 1000,
+                attach_profile.get('resume', 0.0) * 1000,
+                profile.get('firstStatusTotal', 0.0) * 1000,
+                self._last_status_boundary_duration * 1000,
+                self._last_status_json_duration * 1000,
+                self._last_status_localize_duration * 1000,
             )
 
     def catalog(self, generation):
@@ -1569,10 +1569,10 @@ class Hades2Adapter(GameAdapter):
                 raise teardown_persistence_error
             reward_context = f" reward={runtime_params.get('reward')}" if command == 'spawn_reward' else ''
             logging.info(
-                'Lua %s%s %.3fs scene=%s desired=%s active=%s featureErrors=%s diagnostics=%s',
+                'Lua %s%s %.0fms scene=%s desired=%s active=%s featureErrors=%s diagnostics=%s',
                 command,
                 reward_context,
-                reply.metrics.boundary_duration,
+                reply.metrics.boundary_duration * 1000,
                 self.state.get('scene'),
                 self.state.get('desiredFeatures'),
                 self.state.get('activeFeatures'),

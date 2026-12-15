@@ -105,9 +105,9 @@ assert adapter._last_status_localize_duration >= 0
 log = stream.getvalue()
 assert 'ConnectProfile outcome=ok' in log
 for field in (
-    'total=', 'scan=', 'attachTotal=', 'createTarget=0.010s',
-    'attachProcess=0.100s', 'identity=0.020s', 'symbols=0.030s',
-    'resume=0.040s', 'firstStatusTotal=', 'firstLuaBoundary=0.321s',
+    'total=', 'scan=', 'attachTotal=', 'createTarget=10ms',
+    'attachProcess=100ms', 'identity=20ms', 'symbols=30ms',
+    'resume=40ms', 'firstStatusTotal=', 'firstLuaBoundary=321ms',
     'jsonDecode=', 'catalogLocalization=',
 ):
     assert field in log, field
@@ -145,9 +145,9 @@ assert adapter._last_status_json_duration == 0.0
 assert adapter._last_status_localize_duration == 0.0
 failed_log = failed_scan_stream.getvalue()
 assert 'ConnectProfile outcome=RuntimeError' in failed_log
-assert 'firstLuaBoundary=0.000s' in failed_log
-assert 'jsonDecode=0.000s' in failed_log
-assert 'catalogLocalization=0.000s' in failed_log
+assert 'firstLuaBoundary=0ms' in failed_log
+assert 'jsonDecode=0ms' in failed_log
+assert 'catalogLocalization=0ms' in failed_log
 
 # Reusing a live attachment must not repeat the previous attach phases in
 # ConnectProfile. Run the shipped attach method without LLDB to show it.
@@ -179,7 +179,7 @@ print('connect_phase_profile_failure_paths_ok')
 
 # A status that reaches the LLDB/Lua boundary but returns "waiting" still spent
 # real debugger time. ConnectProfile must preserve that boundary duration so a
-# manual #4 sample does not report a misleading 0.000s firstLuaBoundary.
+# manual #4 sample does not report a misleading 0ms firstLuaBoundary.
 class WaitingTransport(FakeTransport):
     def execute(self, source):
         self.last_duration = 2.750
@@ -213,7 +213,7 @@ assert waiting_result['status'] == 'waiting'
 assert waiting_adapter._last_status_boundary_duration == 2.750
 waiting_log = waiting_stream.getvalue()
 assert 'ConnectProfile outcome=waiting' in waiting_log
-assert 'firstLuaBoundary=2.750s' in waiting_log
+assert 'firstLuaBoundary=2750ms' in waiting_log
 
 print('connect_phase_profile_waiting_ok')
 
@@ -297,7 +297,7 @@ assert deferred_result['scene'] == 'loading'
 assert deferred_adapter.runtime.allows_process_time_warp() is False
 deferred_log = deferred_stream.getvalue()
 assert 'ConnectProfile outcome=deferred' in deferred_log
-assert 'firstStatusTotal=0.000s' in deferred_log
-assert 'firstLuaBoundary=0.000s' in deferred_log
+assert 'firstStatusTotal=0ms' in deferred_log
+assert 'firstLuaBoundary=0ms' in deferred_log
 
 print('connect_phase_profile_deferred_probe_ok')

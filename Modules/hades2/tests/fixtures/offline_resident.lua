@@ -129,8 +129,8 @@ if serve then
   local identity, command
   local originalJSON = M.json
   local function phase(name, seconds, bytes, kind)
-    local record = { schema = 1, component = "resident", request_id = identity,
-      command = command, phase = name, seconds = seconds, response_kind = kind or "full" }
+    local record = { schema = 2, component = "resident", request_id = identity,
+      command = command, phase = name, elapsed_ms = seconds * 1000, response_kind = kind or "full" }
     if bytes then record.reply_bytes = bytes end
     io.stderr:write("OperationProfile " .. originalJSON(record) .. "\n")
     io.stderr:flush()

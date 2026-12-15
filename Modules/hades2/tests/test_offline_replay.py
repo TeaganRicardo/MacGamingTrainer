@@ -23,7 +23,7 @@ def run():
     assert result.returncode == 0, (result.stdout, result.stderr)
     report = json.loads(result.stdout)
     assert report["ok"] and len(report["steps"]) == 7
-    print("hades2_offline_replay_ok", report.pop("warmSeconds"))
+    print("hades2_offline_replay_ok", f"warm_ms={report.pop('warmMs'):.3f}")
     return report
 
 
