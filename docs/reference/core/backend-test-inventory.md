@@ -188,6 +188,17 @@ uses module metadata. Keep the existing receipt-loss tests: these Host
 assertions do not cover uncertain delivery or the post-#1359 connected
 Worker required for #1517.
 
+### Dead Cells Save Editor refresh ownership (#1530)
+
+`test_deadcells_save_refresh_macos.py` runs the production Save Editor
+model with handwritten JSONL replies from isolated Python. Hold each reply
+until the Host has queued a newer page or selected a different slot. The
+existing draft survives a late refresh and is retired only when the
+replacement source opens. The old callback cannot stage into the new slot
+even with the same field ID and baseline generation. The fixture sees one
+stage, both workspace closes and no Apply. This is a Host assertion, not a
+codec, runtime connection or real-game check.
+
 ## Reproduce the file list
 
 Run from the repository root with Python 3.11 or newer. Replace the revision
