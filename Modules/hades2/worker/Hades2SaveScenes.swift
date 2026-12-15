@@ -242,9 +242,8 @@ struct Hades2SaveScenes {
             let scene = String(decoding: key, as: UTF8.self)
             let person = personFor(scene, key)
             let npc = Data(("NPC_" + person + "_01").utf8)
-            let named = !person.isEmpty && (scenes[key]?.person.isEmpty == false ||
-                lines["en"]?[npc] != nil || lines["zh-CN"]?[npc] != nil)
-            let label = lines[language]?[npc]?.first ?? person
+            let speaker = speakerName(person, key: key, language: language)
+            let label = speaker ?? person
             let english = lines["en"]?[npc]?.first ?? person
             let content = orderedCues(key).flatMap { lines[language]?[Data($0.utf8)] ?? [] }
             let block = Self.block(status, available: source["sourceStatus"] as? String == "available", state: state)
@@ -254,8 +253,8 @@ struct Hades2SaveScenes {
                 "name": person.isEmpty ? scene : label + " · " + scene,
                 "englishName": person.isEmpty ? scene : english + " · " + scene,
                 "value": status == "recorded", "valueType": "boolean", "editable": false, "mutationKinds": [],
-                "group": match.group, "entityId": named ? "person:" + person as Any : NSNull(),
-                "entityName": named ? label as Any : NSNull(), "status": status, "snippet": content.first ?? "",
+                "group": match.group, "entityId": speaker != nil ? "person:" + person as Any : NSNull(),
+                "entityName": speaker as Any? ?? NSNull(), "status": status, "snippet": content.first ?? "",
                 "sourceStatus": source["sourceStatus"]!, "content": content.map(Hades2TextRendering.clean),
                 "playbackKnown": scenes[key] != nil || Hades2SaveNarrative.storyIDs.contains(key),
                 "sourceIdentity": source["sourceIdentity"]!, "reason": block.1, "blockReasonCode": block.0,
@@ -268,6 +267,14 @@ struct Hades2SaveScenes {
     private func personFor(_ name: String, _ key: Data) -> String {
         if let person = scenes[key]?.person, !person.isEmpty { return person }
         return ["About", "Post", "With"].reduce(name) { $0.components(separatedBy: $1)[0] }
+    }
+
+    // A name prefix is a search hint, not proof of an NPC identity.
+    private func speakerName(_ person: String, key: Data, language: String) -> String? {
+        let npc = Data(("NPC_" + person + "_01").utf8)
+        guard !person.isEmpty, scenes[key]?.person.isEmpty == false ||
+            lines["en"]?[npc] != nil || lines["zh-CN"]?[npc] != nil else { return nil }
+        return lines[language]?[npc]?.first ?? person
     }
 
     private static func block(_ status: String, available: Bool, state: LuaValue?) -> (String, String) {
@@ -327,20 +334,16 @@ struct Hades2SaveScenes {
             }
         }
 
-        // Authored NPC scenes can be found before their first playback. An
+        // Authored scenes can be found before their first playback. An
         // Event annotation alone only contributes terms to a stored row.
-        var matches = [Data: (scene: Scene, cues: [String], content: [String])]()
-        func label(_ person: String, _ locale: String) -> String {
-            lines[locale]?[Data(("NPC_" + person + "_01").utf8)]?.first ?? person
-        }
+        var matches = [Data: (person: String, cues: [String], content: [String])]()
         for key in Set(scenes.keys).union(saved.intersection(extras.keys)) {
-            let scene = scenes[key]
-            let cues = orderedCues(key)
-            guard matchesSearch(words, scene: String(decoding: key, as: UTF8.self), person: scene?.person, cues: cues)
-            else { continue }
+            let id = String(decoding: key, as: UTF8.self)
+            let person = personFor(id, key), cues = orderedCues(key)
+            guard matchesSearch(words, scene: id, person: person, cues: cues) else { continue }
             let content = cues.flatMap { lines[language]?[Data($0.utf8)] ?? [] }
             for index in indices[key] ?? [] { result[index]["_search"] = [search] }
-            if let scene { matches[key] = (scene, cues, content) }
+            if scenes[key] != nil { matches[key] = (person, cues, content) }
         }
 
         // Within each NPC, recorded scenes precede the other scene IDs. Keep
@@ -351,12 +354,15 @@ struct Hades2SaveScenes {
         }
         var spoken = [Data: Set<Data>](), absent = [SaveObject]()
         for key in ordered {
-            let (scene, cues, content) = matches[key]!
-            let person = Data(scene.person.utf8)
-            let entity = "person:" + scene.person, name = label(scene.person, language)
-            for cue in cues {
+            let (person, cues, content) = matches[key]!
+            let id = String(decoding: key, as: UTF8.self)
+            let speaker = speakerName(person, key: key, language: language)
+            let text = content.map(Hades2TextRendering.clean)
+            guard let name = speaker ?? text.first else { continue }
+            let entity = speaker == nil ? "scene:" + id : "person:" + person
+            for cue in cues where speaker != nil {
                 let id = Data(cue.utf8)
-                guard spoken[person, default: []].insert(id).inserted,
+                guard spoken[Data(person.utf8), default: []].insert(id).inserted,
                       var field = try narrative.speech("/VO/" + cue, state: state) else { continue }
                 let title = lines[language]?[id]?.first ?? (zh ? "未翻译台词" : "Untranslated line")
                 let english = lines["en"]?[id]?.first ?? "Untranslated line"
@@ -367,9 +373,7 @@ struct Hades2SaveScenes {
                 field["_search"] = [field["rawId"] as! String, title, english]
                 result.append(field)
             }
-            guard !content.isEmpty else { continue }
-            let id = String(decoding: key, as: UTF8.self)
-            let text = content.map(Hades2TextRendering.clean)
+            guard !text.isEmpty else { continue }
             func present(_ row: inout SaveObject) {
                 let playback = (row["id"] as! String).hasPrefix("dialogue:")
                 let title = playback ? ("已播放", "Played") : ("选择记录", "Choice record")

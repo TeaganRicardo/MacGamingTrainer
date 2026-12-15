@@ -1607,6 +1607,28 @@ def linked_scene_cases(root, quests, history):
             assert check("dusk", language, scope, chinese)["entities"]
             assert check("明天", language, scope, chinese, modified)["entities"]
             assert check("黄昏", language, scope)["entities"]
+    # A named line set need not live in an NPCData file. A verified label
+    # joins it to an NPC; a name fragment on its own is not that evidence.
+    generic = "Scripts/z.lua"
+    dawn = b"""WandererTextLineSets = {
+        WandererAboutDawn = {
+            { Cue = "/VO/Shared" },
+        },
+    }"""
+    unnamed = dawn.replace(b"Wanderer", b"Unlisted")
+    for language in ("en", "zh-CN"):
+        for scope in ("story", "all"):
+            speaker, = check("WandererAboutDawn", language, scope, generic, dawn)["entities"]
+            assert speaker["id"] == "person:Wanderer"
+            assert [row["id"] for row in speaker["items"]] == ["speech:/VO/Shared", "dialogue:WandererAboutDawn"]
+            assert all(not row["editable"] and not row["mutationKinds"] for row in speaker["items"])
+            check("Wanderer dusk", language, scope, generic, dawn)
+            scene, = check("UnlistedAboutDawn", language, scope, generic, unnamed)["entities"]
+            assert scene["id"] == "scene:UnlistedAboutDawn"
+            assert [row["id"] for row in scene["items"]] == ["dialogue:UnlistedAboutDawn"]
+        for missing in (None, b"\xff"):
+            assert not check("WandererAboutDawn", language, file=generic, data=missing)["entities"]
+            assert check("Wanderer dusk", language, file=generic, data=missing)["entities"]
     # The same cue-less scene used by Detail is discoverable through the
     # workbench only while both its definition and its Event are present.
     script = "Scripts/NPCData_Wanderer.lua"
