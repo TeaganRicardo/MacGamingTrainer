@@ -158,7 +158,7 @@ struct Hades2SaveSources {
         #"(?m)(?:^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?|\bOverwriteTableKeys\s*\(\s*(QuestData|ResourceData)\s*,\s*)\{"#)
     private static let inlineMember = try! NSRegularExpression(pattern:
         #"(?<=[{,;])[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?\{"#)
-    private static let tokens = try! NSRegularExpression(pattern: ignored + #"|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[^\s]"#)
+    static let tokens = try! NSRegularExpression(pattern: ignored + #"|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|[^\s]"#)
 
     // Both the read-only evidence and the verified reward path recognize
     // the same immediate members. Keep the assignment offset for source lines.

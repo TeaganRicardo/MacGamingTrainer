@@ -14,12 +14,18 @@ struct Hades2SaveScenes {
         #"|(?m:^[ \t]*(?<table>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?\{)|\bCue\s*=\s*"/VO/(?<cue>(?:\\.|[^"\\])*)"|[{}]"#)
     private static let sjsonIgnored = #"//[^\n]*|/\*[\s\S]*?(?:\*/|\z)|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)"#
     private static let sjson = try! NSRegularExpression(pattern: sjsonIgnored +
-        #"|\b(Id|Event|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"|(\bId(?:\s|"# + sjsonIgnored + #")*=)|[{}]"#)
+        #"|\b(Id|Event|Speaker|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"|(\bId(?:\s|"# + sjsonIgnored + #")*=)|[{}]"#)
 
     private var scenes = [Data: Scene]()
     private var lines = [String: [Data: [String]]]()
     private var events = [Data: [String]]()
     private var extras = [Data: [String]]()
+    private var speakers = [Data: String]()
+    // Only an explicit Detail retains the requested definition bodies.
+    struct Definition {
+        let file: String, line: Int, person: String, body: String, cues: [String], partner: Bool
+    }
+    private var candidates = [Definition]()
 
     // Cache only parsed source evidence on this installation's codec. Every
     // lookup checks all selected file bytes, including newly added/removed files.
@@ -46,25 +52,30 @@ struct Hades2SaveScenes {
         self = Hades2SaveScenes()
         hashes = inputs
         for (name, data) in source.sceneScripts {
-            let person = name.dropFirst("NPCData_".count).prefix { $0 != "." }
-            guard !person.isEmpty else { continue }
             let script = String(decoding: data.dropFirst(data.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0), as: UTF8.self)
-            scan(script, person: String(person))
+            scan(script, file: name)
         }
         for (language, data) in texts {
             if let text = String(data: data, encoding: .utf8) { read(text, language: language) }
         }
     }
 
-    private mutating func scan(_ script: String, person: String) {
+    mutating func scan(_ script: String, file: String, target: String? = nil) {
+        guard file.hasPrefix("NPCData_"), script.contains("TextLineSets") else { return }
+        let person = String(file.dropFirst("NPCData_".count).prefix { $0 != "." })
+        guard !person.isEmpty else { return }
         let text = script as NSString
         var stack = [String](), cues = [String]()
-        var active: Int?
+        var active: Int?, start = 0, line = 0
         for token in Self.lua.matches(in: script, range: NSRange(location: 0, length: text.length)) {
             if token.range(withName: "table").location != NSNotFound {
                 let name = text.substring(with: token.range(withName: "table"))
-                if stack.last?.hasSuffix("TextLineSets") == true {
+                if stack.last?.hasSuffix("TextLineSets") == true, target?.utf8.elementsEqual(name.utf8) != false {
                     active = stack.count
+                    start = NSMaxRange(token.range) - 1
+                    if target != nil {
+                        line = 1 + script.utf16.prefix(token.range.location).count { $0 == 10 }
+                    }
                     cues = []
                 }
                 stack.append(name)
@@ -73,19 +84,30 @@ struct Hades2SaveScenes {
             } else if text.character(at: token.range.location) == 123 {
                 stack.append("")
             } else if text.character(at: token.range.location) == 125, let name = stack.popLast(), stack.count == active {
-                if !cues.isEmpty { scenes[Data(name.utf8), default: Scene(person: person)].cues += cues }
                 active = nil
+                if target != nil {
+                    let body = text.substring(with: NSRange(location: start, length: NSMaxRange(token.range) - start))
+                    let words = Hades2SaveSources.words(body)
+                    let partner = words.contains { $0 == "Partner" || $0 == "CopyDataFromPartner" }
+                    guard !cues.isEmpty || partner || words.contains(where: { $0.contains("GameStateRequirements") })
+                    else { continue }
+                    candidates.append(Definition(file: file, line: line, person: person, body: body,
+                                                 cues: cues, partner: partner))
+                }
+                if !cues.isEmpty {
+                    scenes[Data(name.utf8), default: Scene(person: person)].cues += cues
+                }
             }
         }
     }
 
     // Authored text needs every direct translation, not the first inherited
     // display label. Event aliases follow the explicit Lua cue sequence.
-    private mutating func read(_ source: String, language: String) {
+    mutating func read(_ source: String, language: String) {
         let text = source as NSString
         var openings = [(start: Int, count: Int)]()
         var latestOpen = -1, idCount = 0, idOwner = -1, id = ""
-        var display = (offset: -1, value: ""), alias = (offset: -1, value: "")
+        var display = (offset: -1, value: ""), alias = (offset: -1, value: ""), speaker = (offset: -1, value: "")
         for token in Self.sjson.matches(in: source, range: NSRange(location: 0, length: text.length)) {
             let offset = token.range.location
             if token.range(at: 1).location != NSNotFound {
@@ -96,6 +118,7 @@ struct Hades2SaveScenes {
                     idOwner = latestOpen
                     id = value
                 case "DisplayName": display = (offset, value)
+                case "Speaker": speaker = (offset, value)
                 default: alias = (offset, value)
                 }
             } else if token.range(at: 3).location != NSNotFound {
@@ -113,11 +136,35 @@ struct Hades2SaveScenes {
                 let name = display.value, event = alias.offset > start ? alias.value : ""
                 let key = Data(id.utf8)
                 lines[language, default: [:]][key, default: []].append(name)
+                if speaker.offset > start, !speaker.value.isEmpty, speakers[key] == nil { speakers[key] = speaker.value }
                 if !event.isEmpty {
                     events[key, default: []].append(event)
                     extras[Data(event.utf8), default: []].append(id)
                 }
             }
+        }
+    }
+
+    // Preserve Lua playback order; localized Event references may add
+    // alternate or shared cues but cannot replace a scripted definition.
+    private func orderedCues(_ key: Data) -> [String] {
+        var seen = Set<Data>()
+        return ((scenes[key]?.cues ?? []) + (extras[key] ?? [])).filter { seen.insert(Data($0.utf8)).inserted }
+    }
+
+    func definitions(for name: String) -> [Definition] {
+        // Scripts precede localization in the identity manifest. A condition-only
+        // scene needs a matching Event from either language in this same capture.
+        if extras[Data(name.utf8)] != nil { return candidates }
+        return candidates.filter { $0.partner || !$0.cues.isEmpty }
+    }
+
+    func textRecords(_ name: String) -> [SaveObject] {
+        orderedCues(Data(name.utf8)).map { cue in
+            let id = Data(cue.utf8)
+            let aliases = Set((events[id] ?? []).map { Data($0.utf8) }).sorted { $0.lexicographicallyPrecedes($1) }
+            return ["cueId": cue, "en": lines["en"]?[id] ?? [], "zhCN": lines["zh-CN"]?[id] ?? [],
+                    "speaker": speakers[id] ?? "", "events": aliases.map { String(decoding: $0, as: UTF8.self) }]
         }
     }
 
@@ -168,11 +215,10 @@ struct Hades2SaveScenes {
             if let person = scene?.person {
                 terms += [person, "NPC_" + person + "_01", label(person, "en"), label(person, "zh-CN")]
             }
-            var cues = [String](), content = [String](), seen = Set<Data>()
-            for cue in (scene?.cues ?? []) + (extras[key] ?? []) {
+            let cues = orderedCues(key)
+            var content = [String]()
+            for cue in cues {
                 let id = Data(cue.utf8)
-                guard seen.insert(id).inserted else { continue }
-                cues.append(cue)
                 terms.append(cue)
                 terms += lines["en"]?[id] ?? []
                 terms += lines["zh-CN"]?[id] ?? []
