@@ -7,10 +7,12 @@ from pathlib import Path
 from types import SimpleNamespace as Record
 
 MODULE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(MODULE.parents[1] / "Backend"))
-from games.deadcells.runtime.fields import HEAD, OUTFIT  # noqa: E402
 sys.path.insert(0, str(MODULE / "tools"))
 from live_appearance import appearance  # noqa: E402
+
+# Mailbox operation numbers for the two wardrobe requests, stated here rather
+# than imported from the legacy runtime. The emitted branches only compare them.
+OUTFIT, HEAD = 141, 145
 
 
 class Builder:
