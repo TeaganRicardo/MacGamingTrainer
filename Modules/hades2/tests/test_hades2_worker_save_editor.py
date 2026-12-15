@@ -423,6 +423,14 @@ do {
         precondition((stage as NSDictionary).isEqual(to: review))
         request(prefix + "-clear", "save_editor_cancel", nested)
     }
+    let zeros = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("zeros.json"))) as! [[Object]]
+    for (i, pair) in zeros.enumerated() {
+        for (j, var edit) in pair.enumerated() {
+            let rejected = edit.removeValue(forKey: "rejected") != nil
+            request("zero-\(i)-\(j)", "save_editor_stage", nested, edit, failure: rejected)
+        }
+        request("zero-\(i)-clear", "save_editor_cancel", nested)
+    }
     let stat = #"advanced:["GameState","GameplayTime"]:1"#
     for rawFirst in [false, true] {
         let pair = [field(stat, 77), set("GameplayTime", 22)]
@@ -1670,6 +1678,26 @@ def check_extras(root, service, game, answers):
     review("extra-limit-kept", editor.review())
 
 
+def zero_cases():
+    def set_field(entry, value):
+        return dict(entryId=entry, operation="set", value=value, language="en")
+
+    for path, semantic in [
+        ('"TotalTime"]:2', "playerStat:TotalTime"),
+        ('"ObjectivesCompleted","UseSurfaceDoor"]:0', "objective:UseSurfaceDoor"),
+        ('"NPCInteractions","NPC_Hecate_01"]:0', "interaction:NPC_Hecate_01"),
+        ('"RunHistory",1,"GameplayTime"]:0', "history:run:1:GameplayTime"),
+    ]:
+        pair = [set_field('advanced:["GameState",' + path, 77), set_field(semantic, 0)]
+        for first, second in (pair, pair[::-1]):
+            # Unlike a player statistic, a stored history -0 has a tagged
+            # descriptor. Setting +0 here is not a no-op.
+            if semantic.startswith("history:"):
+                second = dict(second, rejected=True)
+            yield [first, second]
+    yield [set_field("objective:TimeChallengeValue", 0), set_field("history:gathering:fishing:FishingFails", 0)]
+
+
 def main_edits():
     def change(tail, value, operation="set"):
         return dict(entryId='advanced:["GameState","AdvancedFixture",' + tail, operation=operation, value=value, language="en")
@@ -1717,6 +1745,16 @@ def check_children(root, service, game, answers):
         expected = editor.stage(query["items"][0]["id"], "set", 99)
         assert answers[f"{prefix}-set"] == dict(expected, baselineGeneration=generation)
         check_detail(answers[f"{prefix}-detail"], editor, generation)
+        editor.cancel()
+    for i, pair in enumerate(zero_cases()):
+        for j, edit in enumerate(pair):
+            actual = answers[f"zero-{i}-{j}"]
+            try:
+                expected = editor.stage(edit["entryId"], "set", edit["value"])
+            except AdvancedMutationError as error:
+                assert edit.get("rejected") and actual["presentation"] == error.presentation
+            else:
+                assert actual == dict(expected, baselineGeneration=generation), (i, j)
         editor.cancel()
     for raw_first in (False, True):
         prefix = "main-owner-" + str(raw_first).lower()
@@ -2019,6 +2057,12 @@ def exercise(root):
     full.lua_values[-1] = "x" * (_MAX_DECOMPRESSED_BYTES - len(_encode_luabins(full.lua_values)))
     (saves / "Profile19.sav").write_bytes(full.to_bytes())
     nested = Hades2SaveDocument.from_bytes(document(20, "children"))
+    counters = nested.lua_state["GameState"]
+    counters["TotalTime"] = -0.0
+    counters["ObjectivesCompleted"]["UseSurfaceDoor"] = 0
+    counters["NPCInteractions"]["NPC_Hecate_01"] = 0
+    counters["RunHistory"] = table({1: table({"GameplayTime": -0.0})})
+    (root / "zeros.json").write_text(json.dumps(list(zero_cases())))
     nested.lua_values.append(LuaTable(2, 6, [
         (1, table({"N": 1})), ("1", 3), (True, 2), ("\udcff", table({"bytes": "\udcfe"})),
         ("dup", table({"N": 1})), ("dup", table({"N": 2})), ("Café", None), ("Cafe\u0301", 7),

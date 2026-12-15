@@ -506,6 +506,9 @@ final class Hades2SaveCodec: SaveEditorCodec {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.invalidMutation",
                               "Expected a finite nonnegative statistic or an exact Lua integer count.")
         }
+        // A semantic baseline selection must leave the original sign of
+        // zero untouched, even while a raw edit owns this physical field.
+        if !field.resource, try draft.file.number(path: field.path) == input.doubleValue { return }
         draft.writes.append((entryID, field.path, .number(bits: input.doubleValue.bitPattern), field.resource))
     }
 }

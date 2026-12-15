@@ -139,17 +139,23 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
             return result
         }
+        var verb = command
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            Hades2SaveHistory.owns(id) || Hades2SaveNarrative.Entry(id) != nil {
             let rows = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language)
             guard let row = rows.first else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
-            input["value"] = try Hades2SaveHistory.Edit(row: row, operation: input["operation"] as? String,
-                                                       input: input["value"])
+            let edit = try Hades2SaveHistory.Edit(row: row, operation: input["operation"] as? String,
+                                                  input: input["value"])
+            // Compare validated numbers before a zero counter becomes a
+            // physical deletion. An absent history zero still creates a key.
+            if saveBool(row["beforePresent"]) != false, let before = row["value"] as? NSNumber,
+               let after = input["value"] as? NSNumber, saveBool(before) == nil, before.isEqual(after) {
+                verb = "save_editor_unstage"
+            } else { input["value"] = edit }
             input["operation"] = "set"
         }
-        var verb = command
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            id.hasPrefix("save-container:") || id.hasPrefix("advanced:") {
             guard let operation = input["operation"] as? String,
