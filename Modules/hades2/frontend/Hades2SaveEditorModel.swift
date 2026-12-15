@@ -519,6 +519,15 @@ final class Hades2SaveEditorModel: ObservableObject {
     @Published private(set) var relativePath = ""
     @Published private(set) var sourceFiles: [Hades2SaveEditorFile] = []
     @Published private(set) var writeTargets: [Hades2SaveEditorFile] = []
+    @Published private(set) var sourceIssues: [Hades2SaveSourceIssue] = []
+    @Published private(set) var repairTargets: [Hades2SaveEditorFile] = []
+    @Published private(set) var repairSourceID = ""
+    @Published private(set) var repairTargetID = ""
+    @Published private(set) var repairPlan: Hades2SaveRecoveryPlan?
+    @Published private(set) var repairReceipt: Hades2SaveRecoveryReceipt?
+    @Published private(set) var repairFailure: TrainerTextToken?
+    @Published private(set) var repairUnconfirmed = false
+    private var repairLifecycle: UUID?
     @Published private(set) var selectedSourceID = ""
     @Published private(set) var selectedTargetID = "" {
         didSet { if oldValue != selectedTargetID { closeRevision &+= 1 } }
@@ -647,6 +656,11 @@ final class Hades2SaveEditorModel: ObservableObject {
             self.scheduledSearch = nil
             self.querying = false
             self.operationFailures[.saveEditorOpen] = TrainerTextToken(key: "host.save.error.workspaceExpired")
+            if self.repairPlan != nil {
+                self.repairPlan = nil
+                self.repairLifecycle = nil
+                self.repairFailure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
+            }
         }
     }
 
@@ -671,8 +685,12 @@ final class Hades2SaveEditorModel: ObservableObject {
                 self.operationFailures[.saveEditorInventory] = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
                 return
             }
+            let issues = result["sourceIssues"] as? [[String: Any]] ?? []
+            let damaged = result["recoveryTargets"] as? [[String: Any]] ?? []
             self.sourceFiles = decodedSources
             self.writeTargets = decodedTargets
+            self.sourceIssues = issues.compactMap(Hades2SaveSourceIssue.init)
+            self.repairTargets = damaged.compactMap(Hades2SaveEditorFile.init)
             self.operationFailures.removeValue(forKey: .saveEditorInventory)
             if openDefault, self.workspaceID == nil,
                let source = result["defaultSource"] as? [String: String],
@@ -684,6 +702,106 @@ final class Hades2SaveEditorModel: ObservableObject {
                 self.openSelection(selected)
             }
         }
+    }
+
+    private var repairSelection: (Hades2SaveEditorFile, Hades2SaveEditorFile)? {
+        guard let source = sourceFiles.first(where: { $0.id == repairSourceID }),
+              let target = repairTargets.first(where: { $0.id == repairTargetID }),
+              snapshotID != nil || source.id != target.id else { return nil }
+        return (source, target)
+    }
+
+    var canPreviewRepair: Bool {
+        repairSelection != nil && repairPlan == nil && !busy && !repairUnconfirmed && !recoveryUnresolved
+    }
+
+    func beginRepair() {
+        repairSourceID = ""
+        repairTargetID = ""
+        repairReceipt = nil
+        repairUnconfirmed = false
+        resetRepairPlan()
+    }
+
+    func selectRepairSource(_ id: String) {
+        guard !busy, repairSourceID != id else { return }
+        repairSourceID = id
+        resetRepairPlan()
+    }
+
+    func selectRepairTarget(_ id: String) {
+        guard !busy, repairTargetID != id else { return }
+        repairTargetID = id
+        resetRepairPlan()
+    }
+
+    func resetRepairPlan() {
+        guard !busy else { return }
+        repairPlan = nil
+        repairLifecycle = nil
+        if !repairUnconfirmed { repairFailure = nil }
+    }
+
+    func previewRepair() {
+        guard canPreviewRepair, let (source, target) = repairSelection else { return }
+        repairFailure = nil
+        let lifecycle = client.backendLifecycleID
+        performRepair(.saveEditorPreviewRecovery(snapshotID: snapshotID, source: source.identity,
+                                                target: target.identity, language: language.rawValue)) { [weak self] reply in
+            guard let self, let result = reply.result else { return }
+            guard let plan = Hades2SaveRecoveryPlan(result, source: source, target: target, snapshotID: self.snapshotID)
+            else { self.repairFailure = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse"); return }
+            self.repairLifecycle = lifecycle
+            self.repairPlan = plan
+        }
+    }
+
+    func confirmRepair() {
+        guard !busy, !recoveryUnresolved, let plan = repairPlan else { return }
+        let lifecycle = repairLifecycle
+        // Forget the one-use confirmation before sending it, even on loss.
+        resetRepairPlan()
+        guard lifecycle == client.backendLifecycleID else {
+            repairFailure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
+            return
+        }
+        performRepair(.saveEditorConfirmRecovery(confirmationID: plan.confirmationID, language: language.rawValue)) { [weak self] reply in
+            guard let self, let result = reply.result else { return }
+            guard let receipt = Hades2SaveRecoveryReceipt(result, plan: plan) else {
+                self.setRepairUnconfirmed()
+                return
+            }
+            self.repairReceipt = receipt
+        }
+    }
+
+    private func setRepairUnconfirmed() {
+        repairUnconfirmed = true
+        repairFailure = TrainerTextToken(key: "hades2.saveEditor.recovery.unconfirmed")
+    }
+
+    private func performRepair(_ request: Hades2Request, success: @escaping (BackendReply) -> Void) {
+        client.send(
+            request.command.rawValue, params: request.params, operation: "hades2.saveEditor.recovery.title",
+            announceSuccess: false, timeout: request.command.timeout, bindsWorkspace: false, lock: .workspace,
+            onReply: { [weak self] reply in
+                if reply.success { success(reply) }
+                else if let failure = reply.failure {
+                    if request.command == .saveEditorConfirmRecovery && failure.code == "outcome_unknown" {
+                        self?.setRepairUnconfirmed()
+                    } else {
+                        self?.repairFailure = TrainerTextToken(key: failure.presentation, arguments: failure.presentationArguments)
+                    }
+                }
+            },
+            onTransportFailure: { [weak self] transport in
+                if request.command == .saveEditorConfirmRecovery && transport.outcomeUnknown {
+                    self?.setRepairUnconfirmed()
+                } else {
+                    self?.repairFailure = transport.token
+                }
+            }
+        )
     }
 
     private func openSelection(_ source: Hades2SaveEditorFile) {
@@ -735,6 +853,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         invalidateQuery()
         invalidateDetail()
         client.retireAndClose()
+        beginRepair()
         lastRequestedSearch = nil
         clearExitRequest()
         pendingActions = []

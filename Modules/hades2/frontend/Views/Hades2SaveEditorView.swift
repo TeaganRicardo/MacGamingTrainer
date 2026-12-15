@@ -23,6 +23,7 @@ struct Hades2SaveEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
+    @State private var showingRecovery = false
     @State private var advancedEditingEntry: Hades2SaveEditorEntry?
     @State private var retiredDraftsExpanded = false
 
@@ -70,6 +71,7 @@ struct Hades2SaveEditorView: View {
             Divider()
             documentBar
             documentContext
+            recoveryAvailability
             Divider()
             TrainerSaveEditorFailureBanner(
                 failures: model.operationFailures.keys.sorted(by: { $0.rawValue < $1.rawValue }).compactMap { model.operationFailures[$0] }
@@ -155,7 +157,14 @@ struct Hades2SaveEditorView: View {
             Hades2SaveAdvancedValueView(model: model, entry: entry)
                 .modifier(SaveEditorDiscardAlert(model: model, enabled: true))
         }
-        .modifier(SaveEditorDiscardAlert(model: model, enabled: advancedEditingEntry == nil))
+        .sheet(isPresented: $showingRecovery, onDismiss: {
+            model.resetRepairPlan()
+            if model.repairReceipt != nil { model.refreshFiles() }
+        }) {
+            Hades2SaveRecoveryView(model: model)
+                .modifier(SaveEditorDiscardAlert(model: model, enabled: true))
+        }
+        .modifier(SaveEditorDiscardAlert(model: model, enabled: advancedEditingEntry == nil && !showingRecovery))
         .onAppear {
             model.open(language: localization.language)
         }
@@ -224,6 +233,42 @@ struct Hades2SaveEditorView: View {
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+            }
+            .padding(.horizontal, theme.rowHorizontalPadding)
+            .padding(.bottom, theme.inlineRowVerticalPadding)
+        }
+    }
+
+    @ViewBuilder
+    private var recoveryAvailability: some View {
+        if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty {
+            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                if !model.sourceIssues.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                            ForEach(model.sourceIssues) { issue in
+                                TrainerInlineNotice(color: theme.warning) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(issue.id).font(.caption.monospaced())
+                                        Text(localization.string(issue.presentation))
+                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: model.sourceIssues.count == 1 ? 60 : 120)
+                }
+                if !model.repairTargets.isEmpty {
+                    TrainerSecondaryActionButton(
+                        title: text("hades2.saveEditor.recovery.title"), enabled: !model.busy,
+                        widthRole: .sheet
+                    ) {
+                        model.beginRepair()
+                        showingRecovery = true
+                    }
+                }
             }
             .padding(.horizontal, theme.rowHorizontalPadding)
             .padding(.bottom, theme.inlineRowVerticalPadding)
