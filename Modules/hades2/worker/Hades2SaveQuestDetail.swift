@@ -2,7 +2,7 @@ import Foundation
 
 /// A deliberate Detail captures the selected source bytes anew. Unlike a
 /// reward proof this capture admits partial evidence and cannot authorize edits.
-private struct QuestEvidence {
+private struct InvestigationEvidence {
     private struct Definition {
         let file: String
         let line: Int
@@ -68,6 +68,28 @@ private struct QuestEvidence {
             return group("AND", members)
         }
 
+        // Match the native scene/line split at the first Cue assignment.
+        // Conditions outside the literal path subset must not disappear.
+        func sceneRequirements(root: LuaValue) throws -> [SaveObject] {
+            let text = body as NSString
+            let tokens = Hades2SaveSources.tokens.matches(in: body, range: NSRange(location: 0, length: text.length))
+                .filter { !text.substring(with: $0.range).hasPrefix("--") }
+            let words = tokens.map { text.substring(with: $0.range) }
+            var scope = "scene", requirements = [SaveObject]()
+            for i in words.indices where i + 1 < words.count && words[i + 1] == "=" {
+                let bracketed = words[i] == "]" && i >= 2 && words[i - 2] == "["
+                    && ["'", "\""].contains(words[i - 1].prefix(1))
+                let key = bracketed ? String(words[i - 1].dropFirst().dropLast()) : words[i]
+                if key == "Cue" { scope = "line" }
+                guard ["GameStateRequirements", "LineRequirements", "Requirements"].contains(key) else { continue }
+                guard !bracketed else { throw Hades2SaveAdvanced.invalid }
+                let sourceLine = line + body.utf16.prefix(tokens[i].range.location).count { $0 == 10 }
+                requirements.append(["line": sourceLine, "scope": scope,
+                                     "tree": try paths(words.dropFirst(i + 2), root: root)])
+            }
+            return requirements
+        }
+
         func read(_ id: String, inherited: Bool, root: LuaValue, zh: Bool) throws
             -> (parents: [String], requirements: [SaveObject]) {
             let words = Hades2SaveSources.words(body)
@@ -117,6 +139,8 @@ private struct QuestEvidence {
     private var reset: String?
     private var quests = [String: [Definition]]()
     private let expected: String
+    private let target: String?
+    private var scenes = Hades2SaveScenes()
 
     // Use the same compact ASCII JSON tokens as Python's source manifest.
     private func quote(_ text: String) -> String { Hades2SaveAdvanced.Key.text(text).identity }
@@ -128,8 +152,9 @@ private struct QuestEvidence {
         }
     }
 
-    init(installation: Hades2Installation, expected: String) {
+    init(installation: Hades2Installation, expected: String, scene: String? = nil) {
         self.expected = expected
+        target = scene
         guard case let .selected(game, _) = installation, let (scripts, text) = Hades2SaveSources.roots(game) else { return }
         roots = [scripts, text].map(\.savePhysicalPath)
         let fs = FileManager.default
@@ -145,7 +170,10 @@ private struct QuestEvidence {
             }.sorted(by: Self.sourceOrder)
             for path in paths { capture(language, path, folder) }
         }
-        if reset != expected { quests.removeAll() }
+        if reset != expected {
+            quests.removeAll()
+            scenes = Hades2SaveScenes()
+        }
     }
 
     private mutating func capture(_ owner: String, _ name: String, _ folder: URL) {
@@ -157,8 +185,13 @@ private struct QuestEvidence {
             errors.append(["input": owner + "/" + name, "reason": data == nil ? "unreadable" : "invalidEncoding"])
             return
         }
-        guard owner == "Scripts", raw.contains("QuestData") else { return }
         let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
+        if let target {
+            if owner == "Scripts" { scenes.scan(script, file: name, target: target) }
+            else { scenes.read(script, language: owner) }
+            return
+        }
+        guard owner == "Scripts", raw.contains("QuestData") else { return }
         let breaks = script.utf16.enumerated().compactMap { $0.element == 10 ? $0.offset : nil }
         Hades2SaveSources.scan(script) { table, id, body, offset in
             guard table == "QuestData" else { return }
@@ -167,7 +200,7 @@ private struct QuestEvidence {
         }
     }
 
-    func detail(_ name: String, file: Hades2SaveDocument, title: String, language: String) throws -> SaveObject {
+    func questDetail(_ name: String, file: Hades2SaveDocument, title: String, language: String) throws -> SaveObject {
         var status = "unknown", known = quests[name] != nil
         let state = try? file.gameState()
         do {
@@ -199,6 +232,18 @@ private struct QuestEvidence {
             active.remove(id)
         }
         try collect(name)
+        return context.merging([
+            "scene": "quest:" + name, "status": status,
+            "reason": language == "zh-CN" ? "此项展示原生条件和调查结果；保存字段在同一任务下单独编辑。"
+                : "Shows authored conditions and investigation results; edit saved fields on this quest.",
+            "blockReasonCode": unresolved.isEmpty ? "questContextReadOnly" : "questSourceUnresolved",
+            "character": title, "definitions": definitions,
+            "sourceResolution": unresolved.isEmpty ? "resolved" : "unresolved", "unresolvedOwners": unresolved,
+            "lines": [], "language": language,
+        ]) { _, value in value }
+    }
+
+    private var context: SaveObject {
         let manifest = #"{"roots":[\#(roots.map(quote).joined(separator: ","))],"inputs":[\#(inputs.joined(separator: ","))]}"#
         let verification = reset == expected ? "matched" : (reset == nil ? "missing" : "mismatch")
         let provenance: SaveObject = [
@@ -207,27 +252,82 @@ private struct QuestEvidence {
             "limitation": "The complete installed script/localization set has no supported-build digest manifest.",
         ]
         return [
-            "scene": "quest:" + name, "status": status, "sourceStatus": verification == "matched" ? "available" : verification,
+            "sourceStatus": verification == "matched" ? "available" : verification,
             "sourceIdentity": saveHash(Data(manifest.utf8)), "sourceProvenance": provenance, "sourceErrors": errors,
-            "reason": language == "zh-CN" ? "此项展示原生条件和调查结果；保存字段在同一任务下单独编辑。"
-                : "Shows authored conditions and investigation results; edit saved fields on this quest.",
-            "blockReasonCode": unresolved.isEmpty ? "questContextReadOnly" : "questSourceUnresolved",
-            "canStage": false, "stageID": "", "character": title, "definitions": definitions,
-            "sourceResolution": unresolved.isEmpty ? "resolved" : "unresolved", "unresolvedOwners": unresolved,
-            "lines": [], "futureEligibility": "unknown", "language": language,
+            "canStage": false, "stageID": "", "futureEligibility": "unknown",
         ]
+    }
+
+    func sceneDetail(_ name: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
+        let lines = scenes.textRecords(name)
+        let state = try? file.gameState()
+        let sources = scenes.definitions(for: name)
+        var known = !sources.isEmpty || !lines.isEmpty
+        var status = sources.isEmpty ? "unknown" : "notRecorded"
+        if let records = try? state?.child("TextLinesRecord"), case .table = records {
+            do {
+                if let value = try records.child(name) {
+                    known = true
+                    if case .boolean(true) = value { status = "recorded" }
+                }
+            } catch LuaValue.Lookup.ambiguous {
+                // Duplicate physical keys prove the scene exists but not its value.
+                known = true
+                status = "ambiguous"
+            }
+        } else { status = "ambiguous" }
+        guard known else { throw Hades2SaveAdvanced.invalid }
+
+        let block: (String, String)
+        switch status {
+        case _ where reset != expected:
+            block = ("sourceUnavailable", "Game source missing or reset-manifest mismatch; native context unavailable.")
+        case "recorded":
+            // The Swift reader cannot authorize a reset or infer that a complete
+            // companion history is safe to edit from the playback flag alone.
+            if case .table? = try? state?.child("GiftTextLinesOrderRecord"),
+               case .table? = try? state?.child("TextLinesChoiceRecord") {
+                block = ("invalidOwner", "The native dialogue owner was not validated for a standalone reset.")
+            } else {
+                block = ("companionMissing", "Save Editor dialogue companion history is unavailable.")
+            }
+        case "notRecorded":
+            block = ("notPlayed", "No cold-save record: absence is not proof an event never occurred.")
+        case "ambiguous":
+            block = ("ambiguousOwner", "Duplicate or inaccessible native record owner; write blocked.")
+        default:
+            block = ("unverified", "No verified script scene identity: localization Event tags alone can name voice-line entrypoints.")
+        }
+        let definitions: [SaveObject] = try sources.map { item in
+            let source = Definition(file: item.file, line: item.line, body: item.body)
+            return ["file": item.file, "line": item.line, "partner": item.partner, "cueIDs": item.cues,
+                    "requirements": try source.sceneRequirements(root: file.values[0])]
+        }
+        let person = sources.first?.person ?? ["About", "Post", "With"].reduce(name) { $0.components(separatedBy: $1)[0] }
+        return context.merging([
+            "scene": name, "status": status, "reason": block.1, "blockReasonCode": block.0,
+            "character": person.isEmpty ? (language == "zh-CN" ? "其他对话" : "Other dialogue") : person,
+            "definitions": definitions, "sourceResolution": definitions.isEmpty ? "unresolved" : "resolved",
+            "lines": lines, "language": language,
+        ]) { _, value in value }
     }
 }
 
 extension Hades2SaveCodec {
-    func questDetail(_ id: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
-        let name = String(id.dropFirst("investigate:quest:".count))
-        guard Self.questIDs.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else { throw Hades2SaveAdvanced.invalid }
+    func investigationDetail(_ id: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
+        guard id.unicodeScalars.count <= 512, ["en", "zh-CN"].contains(language) else { throw Hades2SaveAdvanced.invalid }
         guard let expected = storyHash else {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable")
         }
+        let scene = String(id.dropFirst("investigate:".count))
+        if !scene.hasPrefix("quest:") {
+            return try InvestigationEvidence(installation: installation, expected: expected, scene: scene)
+                .sceneDetail(scene, file: file, language: language)
+        }
+        let name = String(scene.dropFirst("quest:".count))
+        guard Self.questIDs.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else { throw Hades2SaveAdvanced.invalid }
         let title = text?.locationName(name, language) ?? (language == "zh-CN" ? "任务 · " : "Quest · ") + name
-        return try QuestEvidence(installation: installation, expected: expected)
-            .detail(name, file: file, title: title, language: language)
+        return try InvestigationEvidence(installation: installation, expected: expected)
+            .questDetail(name, file: file, title: title, language: language)
     }
 }
