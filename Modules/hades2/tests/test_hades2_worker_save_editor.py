@@ -1357,6 +1357,18 @@ EVENT_SCENES = b"""WandererData = {
 }"""
 
 
+NESTED_SCENES = b"""WandererData = {
+    WandererB = {
+        { Cue = "/VO/Shared" },
+        WandererB = { Cue = "/VO/Zero" },
+    },
+    Unlinked = { Cue = "/VO/Zero" },
+}
+WandererTextLineSets = {
+    PartnerVisit = { Partner = "AnotherScene" },
+}"""
+
+
 def investigation_cases(root, quests, history):
     scripts = root / "fixture-content/Scripts"
     quest, reset = scripts / "QuestData.lua", scripts / "StoryResetData.lua"
@@ -1442,6 +1454,13 @@ def investigation_cases(root, quests, history):
     }"""
     check("scene-detail-conditions", script, requirements, scene="GuestVisit")
     wanderer = scripts / "NPCData_Wanderer.lua"
+    check("scene-detail-nested", wanderer, NESTED_SCENES, scene="WandererB")
+    nested = expected["scene-detail-nested"]
+    assert [d["cueIDs"] for d in nested["definitions"]] == [["Shared", "Zero"], ["Zero"]]
+    assert [r["cueId"] for r in nested["lines"]] == ["Shared", "Zero", "Alternative"]
+    check("scene-detail-partner", wanderer, NESTED_SCENES, scene="PartnerVisit")
+    owner, = expected["scene-detail-partner"]["definitions"]
+    assert owner["partner"] and not owner["cueIDs"] and not expected["scene-detail-partner"]["lines"]
     check("scene-detail-linked", wanderer, EVENT_SCENES, scene="WandererB", language="zh-CN")
     assert [row["cueId"] for row in expected["scene-detail-linked"]["lines"]] == ["Shared", "Alternative"]
     check("scene-detail-conditional", wanderer, CONDITIONAL_SCENES, scene="WandererB", language="zh-CN")
@@ -1513,6 +1532,9 @@ def linked_scene_cases(root, quests, history):
         assert [row["id"] for row in entity["items"]] == ["speech:/VO/Alternative", "dialogue:WandererB"]
         assert all(not row["editable"] and not row["mutationKinds"] for row in entity["items"])
     for language in ("en", "zh-CN"):
+        assert check("WandererB Zero", language, "all", script, NESTED_SCENES)["entities"]
+        assert not check("Unlinked Zero", language, "story", script, NESTED_SCENES)["entities"]
+        assert not check("PartnerVisit", language, "story", script, NESTED_SCENES)["entities"]
         linked, = check("WandererB dusk", language, "story", script, EVENT_SCENES)["entities"]
         assert linked["id"] == "person:Wanderer"
         assert not check("WandererA Zero", language, "all", script, EVENT_SCENES)["entities"]
