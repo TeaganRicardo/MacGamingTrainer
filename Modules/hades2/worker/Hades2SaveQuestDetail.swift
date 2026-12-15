@@ -36,40 +36,117 @@ private struct InvestigationEvidence {
             ["kind": "and", "text": title, "evidence": "unknown", "children": children]
         }
 
-        // Accept only a flat list of single-key literal paths. Require the
-        // complete field: an extra predicate must not vanish from the tree.
-        private func paths(_ words: ArraySlice<String>, root: LuaValue) throws -> SaveObject {
-            var rest = words
-            func take(_ token: String) -> Bool {
-                guard rest.first == token else { return false }
-                rest.removeFirst()
-                return true
-            }
-            func boundary() -> Bool { take(",") || take(";") || rest.first == "}" }
+        // Decode literal evidence only. Script calls and dynamic selectors are
+        // neither run nor partially represented as a simpler condition.
+        private enum Literal {
+            case string(String)
+            case scalar(String)
+            case table([(String, Literal)], [Literal])
 
-            guard take("{") else { throw Hades2SaveAdvanced.invalid }
-            var members = [SaveObject]()
-            while !take("}") {
-                guard take("{"), let kind = rest.popFirst(), ["PathTrue", "PathFalse"].contains(kind),
-                      take("="), take("{") else { throw Hades2SaveAdvanced.invalid }
-                var path = [String]()
-                while !take("}") {
-                    guard let part = rest.popFirst(), part.wholeMatch(of: #/"[A-Za-z_][A-Za-z0-9_]*"/#) != nil,
-                          boundary() else { throw Hades2SaveAdvanced.invalid }
-                    path.append(String(part.dropFirst().dropLast()))
+            var text: String {
+                switch self {
+                case .scalar(let value), .string(let value): return value
+                case let .table(fields, members):
+                    let pairs = fields.map { $0.0 + " = " + $0.1.text }
+                    return "{" + (pairs + members.map(\.text)).joined(separator: ", ") + "}"
                 }
-                guard !path.isEmpty, boundary(), take("}"), boundary() else { throw Hades2SaveAdvanced.invalid }
-                let (evidence, value) = try observe(path, root: root)
-                let leaf: SaveObject = ["kind": "path", "text": kind + ": " + path.joined(separator: "."),
-                                        "evidence": evidence, "observation": value, "children": []]
-                members.append(group("AND", [leaf]))
             }
-            guard boundary() else { throw Hades2SaveAdvanced.invalid }
-            return group("AND", members)
+
+            static func read(_ rest: inout ArraySlice<String>, depth: Int = 0) throws -> Self {
+                guard depth < 64, let token = rest.popFirst() else { throw Hades2SaveAdvanced.invalid }
+                if token != "{" {
+                    if token.wholeMatch(of: #/"[^"\\]*"/#) != nil {
+                        return .string(String(token.dropFirst().dropLast()))
+                    }
+                    guard token.wholeMatch(of: #/-?\d+(?:\.\d+)?|true|false/#) != nil else {
+                        throw Hades2SaveAdvanced.invalid
+                    }
+                    return .scalar(token)
+                }
+                var fields = [(String, Literal)](), members = [Literal]()
+                var seen = Set<String>()
+                while rest.first != "}" {
+                    if rest.dropFirst().first == "=" {
+                        let key = rest.removeFirst()
+                        guard key.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*/#) != nil,
+                              seen.insert(key).inserted else { throw Hades2SaveAdvanced.invalid }
+                        rest.removeFirst()
+                        fields.append((key, try read(&rest, depth: depth + 1)))
+                    } else {
+                        members.append(try read(&rest, depth: depth + 1))
+                    }
+                    if rest.first == "," || rest.first == ";" { rest.removeFirst() }
+                    else if rest.first != "}" { throw Hades2SaveAdvanced.invalid }
+                }
+                rest.removeFirst()
+                return .table(fields, members)
+            }
+        }
+
+        private func conditionTree(_ words: ArraySlice<String>, root: LuaValue) throws -> SaveObject {
+            var rest = words
+            let literal = try Literal.read(&rest)
+            guard case .table = literal, let next = rest.first, [",", ";", "}"].contains(next) else {
+                throw Hades2SaveAdvanced.invalid
+            }
+            return try tree(literal, root: root)
+        }
+
+        private func tree(_ value: Literal, root: LuaValue) throws -> SaveObject {
+            guard case let .table(fields, members) = value else {
+                return ["kind": "unknown", "text": value.text, "evidence": "unknown", "children": []]
+            }
+            var children = [SaveObject]()
+            let paths = ["PathTrue", "PathFalse", "Path"]
+            let selectors = fields.filter { paths.contains($0.0) }
+            if let (name, args) = selectors.first {
+                guard selectors.count == 1, case let .table(keys, parts) = args,
+                      keys.isEmpty, !parts.isEmpty else { throw Hades2SaveAdvanced.invalid }
+                let path = try parts.map { part -> String in
+                    guard case let .string(component) = part,
+                          component.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*/#) != nil else {
+                        throw Hades2SaveAdvanced.invalid
+                    }
+                    return component
+                }
+                if fields.contains(where: { $0.0 == "Comparison" }) {
+                    guard name == "Path", fields.contains(where: { $0.0 == "Value" }) else {
+                        throw Hades2SaveAdvanced.invalid
+                    }
+                }
+                let (evidence, observation) = try observe(path, root: root)
+                let predicates = fields.filter { $0.0 != name }.map { $0.0 + ": " + $0.1.text }
+                let suffix = predicates.isEmpty ? "" : " / " + predicates.joined(separator: ", ")
+                children.append(["kind": "path", "text": name + ": " + path.joined(separator: ".") + suffix,
+                                 "evidence": evidence, "observation": observation, "children": []])
+            }
+            for (key, item) in fields where !paths.contains(key) {
+                if !selectors.isEmpty && ["HasAll", "HasAny", "HasNone", "Comparison", "Value", "Min", "Max"].contains(key) {
+                    continue
+                }
+                if ["NamedRequirements", "NamedRequirementsFalse", "FunctionName", "ChanceToPlay"].contains(key) {
+                    children.append(["kind": "dynamic", "text": key + ": " + item.text,
+                                     "evidence": "unknown", "children": []])
+                } else if case let .table(subfields, values) = item {
+                    var nodes = try values.map { try tree($0, root: root) }
+                    if key == "OrRequirements" || key == "GameStateRequirements" {
+                        guard subfields.isEmpty else { throw Hades2SaveAdvanced.invalid }
+                    } else {
+                        nodes += try subfields.map { try tree(.table([$0], []), root: root) }
+                    }
+                    children.append(["kind": key == "OrRequirements" ? "or" : "and", "text": key,
+                                     "evidence": "unknown", "children": nodes])
+                } else {
+                    children.append(["kind": "predicate", "text": key + ": " + item.text,
+                                     "evidence": "unknown", "children": []])
+                }
+            }
+            children += try members.map { try tree($0, root: root) }
+            return group("AND", children)
         }
 
         // Match the native scene/line split at the first Cue assignment.
-        // Conditions outside the literal path subset must not disappear.
+        // Conditions outside the literal subset must not disappear.
         func sceneRequirements(root: LuaValue) throws -> [SaveObject] {
             let text = body as NSString
             let tokens = Hades2SaveSources.tokens.matches(in: body, range: NSRange(location: 0, length: text.length))
@@ -85,7 +162,7 @@ private struct InvestigationEvidence {
                 guard !bracketed else { throw Hades2SaveAdvanced.invalid }
                 let sourceLine = line + body.utf16.prefix(tokens[i].range.location).count { $0 == 10 }
                 requirements.append(["line": sourceLine, "scope": scope,
-                                     "tree": try paths(words.dropFirst(i + 2), root: root)])
+                                     "tree": try conditionTree(words.dropFirst(i + 2), root: root)])
             }
             return requirements
         }
@@ -104,10 +181,9 @@ private struct InvestigationEvidence {
                     && ["'", "\""].contains(words[i - 1].prefix(1))
                 let key = bracketed ? String(words[i - 1].dropFirst().dropLast()) : words[i]
                 switch key {
-                case "UnlockGameStateRequirements", "CompleteGameStateRequirements":
-                    guard !bracketed else { throw Hades2SaveAdvanced.invalid }
-                    conditions[key] = try paths(words.dropFirst(i + 2), root: root)
-                case "SetupEvents": throw Hades2SaveAdvanced.invalid
+                case "UnlockGameStateRequirements", "CompleteGameStateRequirements", "SetupEvents":
+                    guard !bracketed, conditions[key] == nil else { throw Hades2SaveAdvanced.invalid }
+                    conditions[key] = try conditionTree(words.dropFirst(i + 2), root: root)
                 case "InheritFrom":
                     guard !bracketed, i + 2 < words.count, words[i + 2] == "{" else {
                         throw Hades2SaveAdvanced.invalid
@@ -124,7 +200,8 @@ private struct InvestigationEvidence {
             }
             var requirements = [SaveObject]()
             for (key, title) in [("UnlockGameStateRequirements", zh ? "解锁条件" : "Unlock conditions"),
-                                 ("CompleteGameStateRequirements", zh ? "完成条件" : "Completion conditions")] {
+                                 ("CompleteGameStateRequirements", zh ? "完成条件" : "Completion conditions"),
+                                 ("SetupEvents", zh ? "阶段条件（由原生运行时选择）" : "Stage conditions (selected by native runtime)")] {
                 guard let condition = conditions[key] else { continue }
                 let suffix = inherited ? (zh ? "（继承定义）" : " (inherited definition)") : ""
                 requirements.append(["line": line, "scope": id + " · " + key, "tree": group(title + suffix, [condition])])
@@ -139,7 +216,11 @@ private struct InvestigationEvidence {
     private var reset: String?
     private var quests = [String: [Definition]]()
     private let expected: String
-    private let target: String?
+    enum Scope {
+        case quests
+        case scenes(String?)
+    }
+    private let scope: Scope
     private var scenes = Hades2SaveScenes()
     private var sceneScripts = [(String, String)]()
 
@@ -153,9 +234,9 @@ private struct InvestigationEvidence {
         }
     }
 
-    init(installation: Hades2Installation, expected: String, scene: String? = nil) {
+    init(installation: Hades2Installation, expected: String, scope: Scope = .quests) {
         self.expected = expected
-        target = scene
+        self.scope = scope
         guard case let .selected(game, _) = installation, let (scripts, text) = Hades2SaveSources.roots(game) else { return }
         roots = [scripts, text].map(\.savePhysicalPath)
         let fs = FileManager.default
@@ -174,11 +255,12 @@ private struct InvestigationEvidence {
         if reset != expected {
             quests.removeAll()
             scenes = Hades2SaveScenes()
-        } else if let target {
+        } else if case let .scenes(target) = scope {
             // Preserve script-first manifest order, but resolve Event IDs
             // against the localized text from this same capture.
             for (name, script) in sceneScripts { scenes.scan(script, file: name, target: target) }
         }
+        sceneScripts.removeAll()
     }
 
     private mutating func capture(_ owner: String, _ name: String, _ folder: URL) {
@@ -191,9 +273,9 @@ private struct InvestigationEvidence {
             return
         }
         let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
-        if let target {
+        if case let .scenes(target) = scope {
             if owner != "Scripts" { scenes.read(script, language: owner) }
-            else if name.hasPrefix("NPCData_"), script.contains(target) { sceneScripts.append((name, script)) }
+            else if target.map({ script.contains($0) }) ?? true { sceneScripts.append((name, script)) }
             return
         }
         guard owner == "Scripts", raw.contains("QuestData") else { return }
@@ -249,6 +331,10 @@ private struct InvestigationEvidence {
     }
 
     private var context: SaveObject {
+        sourceContext.merging(["canStage": false, "stageID": "", "futureEligibility": "unknown"]) { _, value in value }
+    }
+
+    private var sourceContext: SaveObject {
         let manifest = #"{"roots":[\#(roots.map(quote).joined(separator: ","))],"inputs":[\#(inputs.joined(separator: ","))]}"#
         let verification = reset == expected ? "matched" : (reset == nil ? "missing" : "mismatch")
         let provenance: SaveObject = [
@@ -259,66 +345,49 @@ private struct InvestigationEvidence {
         return [
             "sourceStatus": verification == "matched" ? "available" : verification,
             "sourceIdentity": saveHash(Data(manifest.utf8)), "sourceProvenance": provenance, "sourceErrors": errors,
-            "canStage": false, "stageID": "", "futureEligibility": "unknown",
         ]
     }
 
-    func sceneDetail(_ name: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
-        let lines = scenes.textRecords(name)
-        let state = try? file.gameState()
-        let sources = scenes.definitions
-        var known = !sources.isEmpty || !lines.isEmpty
-        var status = sources.isEmpty ? "unknown" : "notRecorded"
-        if let records = try? state?.child("TextLinesRecord"), case .table = records {
-            do {
-                if let value = try records.child(name) {
-                    known = true
-                    if case .boolean(true) = value { status = "recorded" }
-                }
-            } catch LuaValue.Lookup.ambiguous {
-                // Duplicate physical keys prove the scene exists but not its value.
-                known = true
-                status = "ambiguous"
-            }
-        } else { status = "ambiguous" }
-        guard known else { throw Hades2SaveAdvanced.invalid }
+    func page(file: Hades2SaveDocument, language: String, search: String, filter: String,
+              offset: Int, limit: Int, includeUnobserved: Bool) -> SaveObject {
+        var evidence = sourceContext
+        let result = scenes.investigation(file: file, language: language, source: evidence, search: search,
+                                          filter: filter, offset: offset, limit: limit, includeUnobserved: includeUnobserved)
+        evidence["items"] = result.items
+        evidence["total"] = result.total
+        return evidence
+    }
 
-        let block: (String, String)
-        switch status {
-        case _ where reset != expected:
-            block = ("sourceUnavailable", "Game source missing or reset-manifest mismatch; native context unavailable.")
-        case "recorded":
-            // The Swift reader cannot authorize a reset or infer that a complete
-            // companion history is safe to edit from the playback flag alone.
-            if case .table? = try? state?.child("GiftTextLinesOrderRecord"),
-               case .table? = try? state?.child("TextLinesChoiceRecord") {
-                block = ("invalidOwner", "The native dialogue owner was not validated for a standalone reset.")
-            } else {
-                block = ("companionMissing", "Save Editor dialogue companion history is unavailable.")
-            }
-        case "notRecorded":
-            block = ("notPlayed", "No cold-save record: absence is not proof an event never occurred.")
-        case "ambiguous":
-            block = ("ambiguousOwner", "Duplicate or inaccessible native record owner; write blocked.")
-        default:
-            block = ("unverified", "No verified script scene identity: localization Event tags alone can name voice-line entrypoints.")
-        }
+    func sceneDetail(_ name: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
+        let evidence = context
+        guard let row = scenes.investigation(file: file, language: language, source: evidence, selected: name).items.first
+        else { throw Hades2SaveAdvanced.invalid }
+        let sources = scenes.definitions
         let definitions: [SaveObject] = try sources.map { item in
             let source = Definition(file: item.file, line: item.line, body: item.body)
             return ["file": item.file, "line": item.line, "partner": item.partner, "cueIDs": item.cues,
                     "requirements": try source.sceneRequirements(root: file.values[0])]
         }
-        let person = sources.first?.person ?? ["About", "Post", "With"].reduce(name) { $0.components(separatedBy: $1)[0] }
-        return context.merging([
-            "scene": name, "status": status, "reason": block.1, "blockReasonCode": block.0,
-            "character": person.isEmpty ? (language == "zh-CN" ? "其他对话" : "Other dialogue") : person,
+        return evidence.merging([
+            "scene": name, "status": row["status"]!, "reason": row["reason"]!, "blockReasonCode": row["blockReasonCode"]!,
+            "character": row["group"]!,
             "definitions": definitions, "sourceResolution": definitions.isEmpty ? "unresolved" : "resolved",
-            "lines": lines, "language": language,
+            "lines": scenes.textRecords(name), "language": language,
         ]) { _, value in value }
     }
 }
 
 extension Hades2SaveCodec {
+    func investigationPage(_ file: Hades2SaveDocument, language: String, search: String, filter: String,
+                           offset: Int, limit: Int, includeUnobserved: Bool = false) throws -> SaveObject {
+        guard let expected = storyHash else {
+            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable")
+        }
+        return InvestigationEvidence(installation: installation, expected: expected, scope: .scenes(nil))
+            .page(file: file, language: language, search: search, filter: filter,
+                  offset: offset, limit: limit, includeUnobserved: includeUnobserved)
+    }
+
     func investigationDetail(_ id: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
         guard id.unicodeScalars.count <= 512, ["en", "zh-CN"].contains(language) else { throw Hades2SaveAdvanced.invalid }
         guard let expected = storyHash else {
@@ -326,7 +395,7 @@ extension Hades2SaveCodec {
         }
         let scene = String(id.dropFirst("investigate:".count))
         if !scene.hasPrefix("quest:") {
-            return try InvestigationEvidence(installation: installation, expected: expected, scene: scene)
+            return try InvestigationEvidence(installation: installation, expected: expected, scope: .scenes(scene))
                 .sceneDetail(scene, file: file, language: language)
         }
         let name = String(scene.dropFirst("quest:".count))

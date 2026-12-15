@@ -94,15 +94,15 @@ struct Hades2SaveSources {
         guard let filenames = try? fs.contentsOfDirectory(atPath: root.path) else {
             throw Self.invalid("Unreadable selected Hades II source root.")
         }
-        for name in filenames.sorted()
+        for name in filenames.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) })
             where name.hasSuffix(".lua") && !name.hasPrefix("._") {
             guard let data = fs.contents(atPath: root.appendingPathComponent(name).path) else { continue }
             if reset[name] != nil || declared?[name] != nil { digests[name] = saveHash(data) }
             guard let raw = String(data: data, encoding: .utf8) else { continue }
             let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
-            if name.hasPrefix("NPCData_") {
-                sceneScripts.append((name, data))
-            }
+            // Authored line sets are not confined to NPCData files. The
+            // scene reader, not the filename, identifies eligible assignments.
+            sceneScripts.append((name, data))
             if script.contains("QuestData") || script.contains("ResourceData") {
                 Self.scan(script) { owner, id, body, _ in
                     if owner == "QuestData" { quests.entries[id, default: []].append(body) }
