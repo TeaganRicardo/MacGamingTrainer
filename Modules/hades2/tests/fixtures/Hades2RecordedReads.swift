@@ -137,8 +137,9 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
         try record("bootstrap")
         let state: [String: Any] = ["pid": NSNull(), "pendingResumePid": NSNull(), "tainted": false,
                                     "cleanupPending": transcript.connect == "pending"]
-        if transcript.connect == "refusal" {
-            return ["id": request.id, "error": ["code": "incompatible"], "state": state]
+        if let mode = transcript.connect, mode.hasPrefix("refusal:") {
+            let error = ["code": String(mode.dropFirst("refusal:".count)), "diagnostic": "recorded reason"]
+            return ["id": request.id, "error": error, "state": state]
         }
         return ["id": request.id, "result": true, "state": state]
     }
