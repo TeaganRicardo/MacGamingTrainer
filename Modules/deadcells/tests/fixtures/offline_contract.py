@@ -1,4 +1,4 @@
-"""Replay Dead Cells Save and Workshop contracts with only prebuilt Swift artifacts."""
+"""Replay Dead Cells Save, settings, profile and Workshop contracts with only prebuilt Swift artifacts."""
 
 import hashlib
 import json
@@ -314,29 +314,241 @@ def check_data_descriptions(exchange, home):
     assert result(restored) == result(valid) and archive.read_bytes() == raw
 
 
+def check_backup_members(exchange, roots, app_id):
+    # Only live slots, presets and options of this app in numeric Steam
+    # accounts belong to a whole-save backup. Lookalikes stay out of it.
+    members = {
+        ("local", "user_0.dat"): scalar_slot(7),
+        ("local", "customGameData_0_customPreset_1.json"): b'{"preset":1}',
+        ("steam", f"1234/{app_id}/remote/user_0.dat"): scalar_slot(8),
+        ("steam", f"5678/{app_id}/remote/dc_options.json"): b'{"options":1}',
+    }
+    outside = {
+        ("local", "user_backup.dat"): b"not a live slot",
+        ("local", "user_0.dat.bak"): b"older backup",
+        ("steam", f"1234/{app_id}/remote/customGameData_0_extra.json"): b"not a game settings name",
+        ("steam", f"shared/{app_id}/remote/user_0.dat"): b"not a Steam account ID",
+        ("steam", "1234/123/remote/user_0.dat"): b"another Steam app",
+    }
+
+    def path(key):
+        return roots[key[0]] / key[1]
+
+    def write(files):
+        for key, data in files.items():
+            path(key).parent.mkdir(parents=True, exist_ok=True)
+            path(key).write_bytes(data)
+
+    def snapshot(state, snapshot_id):
+        row = next(row for row in state["snapshots"] if row["id"] == snapshot_id)
+        files = Path(row["path"]) / "files"
+        return {file.relative_to(files).as_posix(): file.read_bytes() for file in files.rglob("*") if file.is_file()}
+
+    everything = {**members, **outside}
+    write(everything)
+    backup, = exchange(request("members-backup", "core.save.backup", name="Members"))
+    saved = result(backup)["operation"]
+    assert saved["valid"] is True and saved["fileCount"] == len(members), backup
+    assert snapshot(result(backup), saved["id"]) == {f"{root}/{name}": data for (root, name), data in members.items()}
+
+    # Restore replaces exactly the members and checkpoints what it replaced.
+    write({key: b"changed-" + data for key, data in members.items()})
+    restored, = exchange(request("members-restore", "core.save.restore", snapshotId=saved["id"]))
+    receipt = result(restored)["operation"]
+    assert receipt["restored"] is True and receipt["snapshotId"] == saved["id"], restored
+    assert receipt["fileCount"] == len(members) and result(restored)["pendingRestore"] is None, restored
+    assert {key: path(key).read_bytes() for key in everything} == everything
+    assert snapshot(result(restored), receipt["previousSnapshotId"]) == {
+        f"{root}/{name}": b"changed-" + data for (root, name), data in members.items()
+    }
+
+
+# Setting names, kinds and defaults of a detached Dead Cells configuration.
+FLAGS = ("infiniteHealth", "stopGameTime", "noMalaise", "unlimitedJumps", "invincible", "noSkillCooldowns",
+         "noKnockback", "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire", "infiniteGold",
+         "infiniteCells", "infiniteAmmo", "freeMovement", "ignoreDoorConditions", "revealHidden")
+DEFAULTS = {**dict.fromkeys(FLAGS, False), "gameSpeed": 1.0, "movementSpeed": 1.0, "damageMultiplier": 1.0,
+            "cellsMultiplier": 1, "equipmentDropChance": -1, "extraFoodDropChance": -1,
+            "extraGemDropChance": -1, "blueprintDropChance": -1}
+
+
+def check_detached_settings(exchange, home):
+    # Each exchange starts a fresh worker. Nothing is observed, so status
+    # reports no connection and only the desired settings.
+    def setting(name, feature, value):
+        return request(name, "set_desired", feature=feature, value=value)
+
+    status, health, speed, after = exchange(
+        request("status", "status"), setting("health", "infiniteHealth", True),
+        setting("speed", "gameSpeed", 2.5), request("after", "status"),
+    )
+    edited = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}
+    assert status["targetScope"] == after["targetScope"] == {"kind": "observation"}, status
+    assert result(status) == {"connected": False, "desired": DEFAULTS}, status
+    assert result(health)["desired"] == {**DEFAULTS, "infiniteHealth": True}, health
+    assert result(speed)["desired"] == edited and result(after) == {"connected": False, "desired": edited}
+
+    # Only a complete snapshot seeds a new worker; a refused one leaves it intact.
+    seeded, partial, extra, invalid, again = exchange(
+        request("seed", "restore_desired", **edited),
+        request("partial", "restore_desired", infiniteHealth=False),
+        request("one-shot", "restore_desired", **DEFAULTS, money=250),
+        request("not-a-count", "restore_desired", **{**DEFAULTS, "cellsMultiplier": True}),
+        request("seeded", "status"),
+    )
+    assert result(seeded) == result(again) == result(after), (seeded, again)
+    refusal(partial, "invalid_value", "deadcells.error.invalidValue")
+    refusal(extra, "invalid_value", "deadcells.error.invalidValue")
+    refusal(invalid, "invalid_value", "deadcells.error.cellsMultiplierRange")
+
+    *refused, unchanged, slowest, fastest, connect = exchange(
+        setting("fast", "gameSpeed", 10.5), setting("negative", "gameSpeed", -0.1),
+        setting("bool-speed", "gameSpeed", True), setting("text-speed", "gameSpeed", "2"),
+        setting("int-flag", "infiniteHealth", 1), setting("control-id", "invincibility", True),
+        request("unchanged", "status"), setting("slowest", "gameSpeed", 0.25),
+        setting("fastest", "gameSpeed", 3), request("connect", "connect"),
+    )
+    for reply, presentation in zip(refused, ["gameSpeedRange"] * 2 + ["invalidValue"] * 4, strict=True):
+        refusal(reply, "invalid_value", "deadcells.error." + presentation)
+    assert result(unchanged)["desired"] == DEFAULTS, unchanged
+    assert [result(reply)["desired"]["gameSpeed"] for reply in (slowest, fastest)] == [0.25, 3.0]
+    # The module offers no connection, so connect is not a command.
+    refusal(connect, "invalid_command", "deadcells.error.invalidCommand")
+
+    # A profile stores the desired settings; Disable All resets them.
+    *_, saved, cleared, loaded, missing = exchange(
+        setting("p-health", "infiniteHealth", True), setting("p-speed", "gameSpeed", 3.0),
+        setting("p-gold", "infiniteGold", True), request("save", "save_profile", name="Speedrun"),
+        request("clear", "disable_all"), request("load", "load_profile", name="Speedrun"),
+        request("missing", "load_profile", name="Nope"),
+    )
+    profile = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True}
+    assert [row["name"] for row in result(saved)["profiles"]] == ["Speedrun"], saved
+    # A committed edit contains no connection or live observation.
+    for receipt in (health, speed, cleared, loaded):
+        assert receipt["targetScope"] == {"kind": "independent"}, receipt
+        assert set(result(receipt)) <= {"desired", "shortcuts", "profiles"}, receipt
+    assert result(cleared)["desired"] == DEFAULTS and result(loaded)["desired"] == profile, (cleared, loaded)
+    refusal(missing, "profile_not_found", "deadcells.error.profileNotFound")
+
+    # An unreadable profile is refused. The current settings stay desired and
+    # the file stays as found; the same profile loads again once repaired.
+    profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
+    stored, = profiles.glob("*.json")
+    original = stored.read_bytes()
+    stored.write_bytes(b"{")
+    current, corrupt, kept = exchange(setting("current", "rapidFire", True),
+                                      request("corrupt", "load_profile", name="Speedrun"), request("kept", "status"))
+    refusal(corrupt, "profile_read_failed", "deadcells.error.profileReadFailed")
+    assert result(current)["desired"] == result(kept)["desired"] == {**DEFAULTS, "rapidFire": True}, kept
+    assert stored.read_bytes() == b"{"
+    stored.write_bytes(original)
+    repaired, deleted, listed, diagnostics = exchange(
+        request("repaired", "load_profile", name="Speedrun"), request("delete", "delete_profile", name="Speedrun"),
+        request("list", "list_profiles"), request("diagnostics", "diagnostics"),
+    )
+    assert result(repaired)["desired"] == profile, repaired
+    assert result(deleted)["profiles"] == [] and result(listed)["profiles"] == [], (deleted, listed)
+    # Diagnostics pass the session and profile store and warn that the game is unreachable.
+    checks = {check["id"]: check for check in result(diagnostics)["diagnostics"]["checks"]}
+    assert list(checks) == ["backend_session", "game_connection", "profile_store"], checks
+    assert checks["backend_session"]["ok"] is True and checks["profile_store"]["ok"] is True, checks
+    assert checks["game_connection"]["status"] == "warning", checks
+    assert checks["game_connection"]["detail"] == "deadcells.status.connectionUnavailable", checks
+
+
+def check_workshop_rules(exchange, home):
+    data = {"sheets": [
+        {"name": "hero", "lines": [{
+            "id": "Beheaded", "props": {"heroLife": 100, "runSpd": 0.25},
+            "skills": [
+                {"skill": "DodgeRoll", "cooldown": 0.4, "props": {"power": 0.8}},
+                {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 0.6}},
+                {"skill": "JumpBeheaded", "props": {"power": 0.4}},
+            ],
+        }]},
+        {"name": "weapon", "lines": [{"item": "TestBlade", "strikeChain": [{"power": [25, 35], "coolDown": 0.25}]}]},
+        {"name": "item", "lines": [{"id": "TestFlame", "group": 3, "castCD": 12, "name": "Test Flame"},
+                                   {"id": "TestOther", "group": 8, "castCD": 12, "name": "Test Other"}]},
+        {"name": "difficulty", "lines": [{"goldRatio": 1, "cellDropMultiplier": 2, "fountainLockLevel": 3}]},
+        {"name": "blueprintDrop", "lines": [{"chance": 0.2}]},
+        {"name": "level", "lines": [{"tripleUps": 1, "doubleUps": 0}, {"tripleUps": 0, "doubleUps": 0}]},
+    ]}
+    source = home / "rules.pak"
+    raw = pak(json.dumps(data).encode(), 0)
+    source.write_bytes(raw)
+    destination = home / "rule-exports"
+    destination.mkdir()
+    changes = {"health": 2.0, "flaskHealing": 2, "rollCooldown": 0.5, "jumpStrength": 1.5, "weaponDamage": 3,
+               "skillCooldown": 0.5, "cells": 4, "openFountains": True, "blueprintDrops": 8, "normalScrolls": 2}
+
+    def export(name, edits):
+        return request(name, "export_workshop", source=str(source), destination=str(destination), changes=edits)
+
+    catalog, exported, *refused = exchange(
+        request("rules-catalog", "workshop_catalog", source=str(source)), export("rules-export", changes),
+        export("rules-unchanged", {"health": 1}), export("rules-unknown", {"not_a_rule": 3}),
+        export("rules-no-values", {"health": 2, "gravity": 1.5}),
+    )
+    assert {"health", "cells", "weaponDamage", "skillCooldown", "normalScrolls"} <= {
+        row["id"] for row in result(catalog)["rules"]
+    }, catalog
+    assert set(result(exported)["changed"]) == set(changes), exported
+    folder = Path(result(exported)["folder"])
+    archive = (folder / "res.pak").read_bytes()
+    _, _, start, size = struct.unpack_from("<3sBII", archive)
+    content = archive[start:start + size]
+    assert archive == pak(content, 0), archive[:start]
+    sheets = {sheet["name"]: sheet["lines"] for sheet in json.loads(content)["sheets"]}
+    assert sheets["hero"][0]["props"] == {"heroLife": 200, "runSpd": 0.25}
+    dodge, flask, jump = sheets["hero"][0]["skills"]
+    assert dodge == {"skill": "DodgeRoll", "cooldown": 0.2, "props": {"power": 0.8}}, dodge
+    assert flask == {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 1.0}}, flask
+    assert abs(jump["props"]["power"] - 0.6) < 1e-8, jump
+    assert sheets["weapon"][0]["strikeChain"][0]["power"] == [75, 105]
+    assert [row["castCD"] for row in sheets["item"]] == [6, 12]
+    assert sheets["difficulty"][0]["cellDropMultiplier"] == 8 and sheets["difficulty"][0]["fountainLockLevel"] == 0
+    assert sheets["blueprintDrop"][0]["chance"] == 1 and [row["tripleUps"] for row in sheets["level"]] == [3, 0]
+    # No effect, an unknown rule and a rule with nothing to change are refused.
+    for reply in refused:
+        refusal(reply, "workshop_export_failed", "deadcells.workshop.exportFailed")
+    assert set(destination.iterdir()) == {folder} and source.read_bytes() == raw
+
+
 def main(root, worker):
     manifest = json.loads((root / "module.json").read_bytes())
-    home = root / "home"
-    home.mkdir()
     scratch = root / "tmp"
     scratch.mkdir()
     claimed = 0
 
-    def exchange(*requests):
-        nonlocal claimed
-        (root / "requests.json").write_text(json.dumps(requests))
-        subprocess.run([root / "host", worker, root], cwd=root, check=True, timeout=30,
-                       env={"HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(scratch),
-                            "PATH": os.defpath})
-        replies = json.loads((root / "replies.json").read_bytes())
-        assert [row["id"] for row in replies] == [row["id"] for row in requests], replies
-        claimed += len(replies)
-        return replies
+    def session(name):
+        # A separate home keeps each group's saves, profiles and exports apart.
+        home = root / name
+        home.mkdir()
 
-    roots = {item["id"]: home / item["path"].removeprefix("~/") for item in manifest["saveManagement"]["roots"]}
+        def exchange(*requests):
+            nonlocal claimed
+            (root / "requests.json").write_text(json.dumps(requests))
+            subprocess.run([root / "host", worker, root], cwd=root, check=True, timeout=30,
+                           env={"HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(scratch),
+                                "PATH": os.defpath})
+            replies = json.loads((root / "replies.json").read_bytes())
+            assert [row["id"] for row in replies] == [row["id"] for row in requests], replies
+            claimed += len(replies)
+            return replies
+
+        roots = {item["id"]: home / item["path"].removeprefix("~/") for item in manifest["saveManagement"]["roots"]}
+        return exchange, roots, home
+
+    exchange, roots, home = session("home")
     check_saves(exchange, roots, manifest["steamAppId"], home)
     check_workshop(exchange, home)
     check_data_descriptions(exchange, home)
+    exchange, roots, home = session("members")
+    check_backup_members(exchange, roots, manifest["steamAppId"])
+    exchange, _, home = session("settings")
+    check_detached_settings(exchange, home)
+    check_workshop_rules(exchange, home)
     print(f"Dead Cells independent offline contract: {claimed} Swift Host replies")
 
 

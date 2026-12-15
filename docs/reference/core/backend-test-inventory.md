@@ -116,8 +116,8 @@ and range expectations instead of deleting comparisons when files move.
 Lua-only drivers can remain. Report gaps before #1509.
 
 **Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
-borrow a builder from `test_deadcells_head_selector`, which imports runtime
-fields. Keep independent test data builders. The extra embedded match is
+borrow a builder from `test_deadcells_head_selector`, which no longer imports
+runtime fields. Keep independent test data builders. The extra embedded match is
 `test_deadcells_live_lifecycle_macos`; keep #1518's late refresh and run
 ownership assertions, not obsolete transport details. Compare connected cases
 against post-#1359 behavior. #1522 covers corrupt members, not disappearing
@@ -137,6 +137,9 @@ the driver needs no legacy imports, game install or real saves.
 | Corrupt members, restore and checkpoint | Truncated members refuse. Denying write access to a later restore root leaves the damaged baseline intact; retry restores exact membership and bytes and preserves the damaged set in its checkpoint. |
 | Workshop ownership and precision (#1602) | Two input archive versions yield exact large integers and output bytes. A replay yields one folder, existing files stay unchanged, and a failed metadata write leaves neither an export nor staging. |
 | Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
+| `test_deadcells_save_backup` membership | Only live slots, presets and options of this app in numeric Steam accounts are backed up; five lookalikes stay out. Restore rewrites exactly those four members, leaves the lookalikes alone and checkpoints the replaced bytes. |
+| `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
+| `test_deadcells_workshop` export rules | Ten rules give hand-computed CastleDB values in one verified `data.cdb`. A no-op value, an unknown rule and a rule with nothing to change refuse with no output and an unchanged source. |
 
 The original differential, binary and profile checks remain in place. This does
 not make the build legacy-free or cover the post-#1359 connected lifecycle and
@@ -156,6 +159,31 @@ Only the synthetic worker is independent of legacy imports. The build still
 uses module metadata. Keep the existing receipt-loss tests: these Host
 assertions do not cover uncertain delivery or the post-#1359 connected
 Worker required for #1517.
+
+### Remaining Dead Cells legacy imports (#1530)
+
+`test_deadcells_head_selector` and `test_deadcells_equipment_quality` now
+state the wire inputs their patchers take (wardrobe operations 141 and 145, a
+20-byte request header and the slot order). They and the three tests that
+borrow the head-selector builder load no backend module.
+
+These tests still import `Modules/deadcells/backend`:
+
+- `test_deadcells_backend`, `test_deadcells_save_backup` and
+  `test_deadcells_workshop` test the Python adapter, which still ships. The
+  offline contract above covers their Swift-implemented parts. Not replayed: a
+  profile listing that fails after a successful decode (Python's listing skips
+  an unreadable profile folder, so there is no shared vector), the
+  staging-name collision, NaN values, and the ranged-weapon and Blueprint
+  discovery catalogs, which exist only in the Python runtime.
+- `test_deadcells_module_contracts` and `test_deadcells_standard_controls`
+  check what is generated from the command contract and cheat catalog. Both
+  are defined only in the backend, and the Worker build renders its command
+  enum from them. They need a module-owned source first.
+- `test_deadcells_outfit_discovery`: `tools/discover_blueprint.py` imports
+  runtime fields itself.
+- Connected tests (`live*`, `mailbox`, `transitions`, and the lazy cheat import
+  in `model_flow`) wait for the post-#1359 transport.
 
 ## Reproduce the file list
 
