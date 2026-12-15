@@ -1192,31 +1192,34 @@ final class Hades2TrainerModel: TrainerHostModel {
         }
 
         applyDesiredPatch(patch)
-        if let value = patch.occurrenceTargets {
-            occurrenceTargets = value
-            repairOccurrenceSelection()
-        }
-        if patch.worldActions.isPresent {
-            let previousExit = selectedWorldExit
-            worldActionExits = patch.worldActions.value?.exits ?? []
-            worldOccurrence = patch.worldActions.value?.occurrence
-            repairWorldActionSelection(retainDraft: previousExit?.doorToken == selectedWorldExit?.doorToken
-                && previousExit?.activeLease == selectedWorldExitLease)
-            repairOccurrenceSelection()
+        // A disconnected snapshot can still echo the last room's action leases.
+        if connected, patch.hasCurrentRuntimeObservations != false {
+            if let value = patch.occurrenceTargets {
+                occurrenceTargets = value
+                repairOccurrenceSelection()
+            }
+            if patch.worldActions.isPresent {
+                let previousExit = selectedWorldExit
+                worldActionExits = patch.worldActions.value?.exits ?? []
+                worldOccurrence = patch.worldActions.value?.occurrence
+                repairWorldActionSelection(retainDraft: previousExit?.doorToken == selectedWorldExit?.doorToken
+                    && previousExit?.activeLease == selectedWorldExitLease)
+                repairOccurrenceSelection()
+            }
+            if patch.gatheringTargets.isPresent { gatheringTargets = patch.gatheringTargets.value ?? [:] }
+            if patch.chaosGateTarget.isPresent { chaosGateTarget = patch.chaosGateTarget.value }
+            if patch.facilityOptions.isPresent {
+                facilityOptions = patch.facilityOptions.value ?? []
+                if !facilityOptions.contains(where: { $0.id == selectedFacilityID }) {
+                    selectedFacilityID = facilityOptions.first(where: { $0.scopeToken != nil })?.id ?? facilityOptions.first?.id ?? ""
+                }
+            }
+            if patch.facilityReason.isPresent {
+                facilityReason = patch.facilityReason.value
+            }
+            if patch.gardenScopeToken.isPresent { gardenScopeToken = patch.gardenScopeToken.value }
         }
         if patch.biomeTime.isPresent { biomeTime = patch.biomeTime.value }
-        if patch.gatheringTargets.isPresent { gatheringTargets = patch.gatheringTargets.value ?? [:] }
-        if patch.chaosGateTarget.isPresent { chaosGateTarget = patch.chaosGateTarget.value }
-        if patch.facilityOptions.isPresent {
-            facilityOptions = patch.facilityOptions.value ?? []
-            if !facilityOptions.contains(where: { $0.id == selectedFacilityID }) {
-                selectedFacilityID = facilityOptions.first(where: { $0.scopeToken != nil })?.id ?? facilityOptions.first?.id ?? ""
-            }
-        }
-        if patch.facilityReason.isPresent {
-            facilityReason = patch.facilityReason.value
-        }
-        if patch.gardenScopeToken.isPresent { gardenScopeToken = patch.gardenScopeToken.value }
         if patch.warningArguments.isPresent { warningArguments = patch.warningArguments.value ?? [:] }
         if patch.warningText.isPresent {
             let nextWarning = patch.warningText.value ?? ""
