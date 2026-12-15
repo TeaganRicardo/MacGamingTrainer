@@ -114,6 +114,23 @@ final class Hades2SaveCodec: SaveEditorCodec {
         }
     }
 
+    func validateRecoveryTarget(_ bytes: Data) throws {
+        // Even when its checksum is also stale, never replace a file declaring a newer format.
+        if let version = Hades2SaveHeader.declaredVersion(bytes), !Hades2SaveHeader.versions.contains(version) {
+            throw Self.unsupportedVersion
+        }
+        do { _ = try decode(bytes) }
+        catch let failure as SaveFailure
+            where failure.code == "save_checksum_mismatch" || failure.code == "save_invalid_format" { return }
+        throw SaveFailure("save_target_not_damaged", "hades2.saveEditor.error.recoveryTargetHealthy",
+                          "Slot recovery requires a damaged target.")
+    }
+
+    private static var unsupportedVersion: SaveFailure {
+        SaveFailure("save_unsupported_format", "hades2.saveEditor.error.unsupportedVersion",
+                    "Only Hades II save versions 17 and 18 are supported.")
+    }
+
     // Only a transient candidate holds pending writes. Normalization decodes
     // a fresh baseline, so a later Apply cannot apply the same deltas twice.
     struct Document {
@@ -136,8 +153,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             throw SaveFailure("save_checksum_mismatch", "hades2.saveEditor.error.checksumMismatch",
                               "Hades II save checksum does not match.")
         } catch Hades2SaveHeader.Failure.unsupportedVersion {
-            throw SaveFailure("save_unsupported_format", "hades2.saveEditor.error.unsupportedVersion",
-                              "Only Hades II save versions 17 and 18 are supported.")
+            throw Self.unsupportedVersion
         } catch {
             throw SaveFailure("save_invalid_format", "hades2.saveEditor.error.invalidFormat", String(describing: error))
         }

@@ -559,6 +559,7 @@
     "hades2.saveEditor.error.invalidFormat": "无法解析此存档。请选择其他可读存档，或打开已验证的备份。",
     "hades2.saveEditor.error.sourceMissing": "所选存档文件已不存在。请刷新文件列表，或打开已验证的备份。",
     "hades2.saveEditor.error.sourceUnreadable": "无法读取所选存档。请确认文件可访问，或打开已验证的备份。",
+    "hades2.saveEditor.error.recoveryTargetHealthy": "所选存档槽可以读取。恢复操作只替换已损坏的存档槽。",
     "hades2.saveEditor.error.unsupportedVersion": "不支持此存档版本。请选择受支持版本的存档或已验证的备份。",
     "hades2.saveEditor.error.invalidMutation": "请求的存档修改无效。",
     "hades2.saveEditor.error.invalidQuery": "存档编辑器查询参数无效。",

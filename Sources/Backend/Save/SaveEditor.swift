@@ -12,6 +12,7 @@ protocol SaveEditorCodec {
     func targets(_ files: [SaveFile]) throws -> [SaveObject]
     func defaultSource(_ files: [SaveFile]) throws -> SaveKey?
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure?
+    func validateRecoveryTarget(_ bytes: Data) throws
     func decode(_ bytes: Data) throws -> Document
     func encode(_ document: Document) throws -> Data
     func domains(_ document: Document, language: String) throws -> [SaveObject]
@@ -27,6 +28,7 @@ extension SaveEditorCodec {
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
+    func validateRecoveryTarget(_ bytes: Data) throws { throw SaveFailure.editor("Slot recovery is not supported.") }
     func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
     // Flat codecs already enumerate all rows. Hierarchical codecs can resolve
     // just the requested physical IDs against this document's generation.
@@ -63,6 +65,22 @@ private struct SaveTarget {
     let key: SaveKey
     let path: String
     var digest: String
+}
+
+private struct SaveSlotRecovery {
+    let id = saveNonce()
+    let source: SaveKey
+    let snapshotID: String?
+    let sourceHash: String
+    let target: SaveTarget
+
+    var receipt: SaveObject {
+        var sourceIdentity = source.identity
+        sourceIdentity["kind"] = snapshotID == nil ? "currentFile" : "managedBackup"
+        sourceIdentity["snapshotId"] = snapshotID
+        return ["source": sourceIdentity, "sourceSHA256": sourceHash,
+                "target": target.key.identity, "targetSHA256": target.digest]
+    }
 }
 
 // Module entry IDs address physical records. Canonically equivalent Unicode
@@ -138,22 +156,100 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     private let codec: Codec
     // MRU at the end; at most eight documents, never evict an unsaved draft.
     private var documents = [Document]()
+    private var pendingRecovery: SaveSlotRecovery?
 
     init(service: CoreSaveService, codec: Codec) {
         self.service = service
         self.codec = codec
     }
 
-    func close() { documents.removeAll() }
+    func close() {
+        documents.removeAll()
+        pendingRecovery = nil
+    }
 
-    private func target(_ key: SaveKey, codec: Codec) throws -> (SaveTarget, [String]) {
+    private func targetFile(_ key: SaveKey, codec: Codec) throws -> SaveFile {
         let files = try service.resolve()
-        guard codec.acceptsTarget(key), try codec.targets(files).contains(where: { SaveKey(row: $0) == key }),
-              let file = files.first(where: { $0.key == key }) else {
+        guard codec.acceptsTarget(key), let file = files.first(where: { $0.key == key }),
+              try codec.targets(files).contains(where: { SaveKey(row: $0) == key }) else {
             throw SaveFailure.editor("Missing or unsupported save target.")
         }
+        return file
+    }
+
+    private func target(_ key: SaveKey, codec: Codec) throws -> (SaveTarget, [String]) {
+        let file = try targetFile(key, codec: codec)
         let selection = try SaveTarget(key: key, path: file.physicalPath, digest: file.digest())
         return try (selection, service.unresolved(for: [key]).map(\.savePhysicalPath))
+    }
+
+    private func requireSource(_ key: SaveKey, snapshotID: String?, files: [SaveFile], explicit: Bool) throws {
+        guard try !codec.sources(files).contains(where: { SaveKey(row: $0) == key }) else { return }
+        // A codec may filter damaged files out of source inventory but
+        // still explain why a requested member cannot be opened.
+        let file = files.first { $0.key == key }
+        if file != nil || (snapshotID == nil && explicit),
+           let failure = codec.sourceSelectionFailure(key, file: file, in: service.spec) { throw failure }
+        throw SaveFailure.editor("Missing or unsupported source.")
+    }
+
+    private func previewRecovery(_ params: SaveObject, snapshotID: String?) throws -> SaveObject {
+        pendingRecovery = nil
+        guard Set(params.keys).isSubset(of: ["source", "snapshotId", "target", "language"]) else {
+            throw SaveFailure.editor("Unexpected recovery preview parameters.")
+        }
+        let source = try SaveKey(selection: params["source"])
+        let targetKey = try SaveKey(selection: params["target"])
+        guard snapshotID != nil || source != targetKey else {
+            throw SaveFailure.editor("Choose a different source and target.")
+        }
+        let files = try service.sourceFiles(snapshotID: snapshotID)
+        try requireSource(source, snapshotID: snapshotID, files: files.filter { $0.key == source }, explicit: true)
+        let selected = try codec.selected(for: source, snapshotID: snapshotID)
+        let sourceBytes = try service.read(source, snapshotID: snapshotID)
+        try selected.validate(selected.decode(sourceBytes))
+        let file = try targetFile(targetKey, codec: selected)
+        let targetBytes = try file.data()
+        try selected.validateRecoveryTarget(targetBytes)
+        let plan = SaveSlotRecovery(source: source, snapshotID: snapshotID, sourceHash: saveHash(sourceBytes),
+                                    target: SaveTarget(key: targetKey, path: file.physicalPath, digest: saveHash(targetBytes)))
+        pendingRecovery = plan
+        var receipt = plan.receipt
+        receipt["confirmationId"] = plan.id
+        return receipt
+    }
+
+    private func confirmRecovery(_ params: SaveObject) throws -> SaveObject {
+        guard Set(params.keys).isSubset(of: ["confirmationId", "language"]),
+              let id = params["confirmationId"] as? String, let plan = pendingRecovery, id == plan.id else {
+            throw SaveFailure("recovery_confirmation_required", "host.save.error.recoveryConfirmationRequired",
+                              "Preview this recovery before confirming it.")
+        }
+        // Consume before I/O. A lost response or failed transaction cannot be replayed.
+        pendingRecovery = nil
+        let bytes = try service.read(plan.source, snapshotID: plan.snapshotID)
+        guard saveHash(bytes) == plan.sourceHash else {
+            throw SaveFailure("save_source_changed", "host.save.error.recoverySourceChanged",
+                              "The recovery source changed. Preview the recovery again.")
+        }
+        let selected = try codec.selected(for: plan.source, snapshotID: plan.snapshotID)
+        let file = try service.live(plan.target.key)
+        var result: SaveObject
+        do {
+            result = try service.recoverSlot(plan.target.key, bytes: bytes, expectedPath: plan.target.path,
+                                             expectedSHA256: plan.target.digest) {
+                let installed = try file.data()
+                guard installed == bytes else { throw SaveFailure.restore("Recovery did not survive readback.") }
+                try selected.validate(selected.decode(installed))
+            }
+        } catch let failure as SaveFailure where failure.code == "save_target_changed" {
+            throw SaveFailure(failure.code, "host.save.error.recoveryTargetChanged", failure.description)
+        }
+        result.merge(plan.receipt) { _, current in current }
+        result["recovered"] = true
+        result["verified"] = true
+        result["installedSHA256"] = plan.sourceHash
+        return result
     }
 
     private func open(_ params: SaveObject, snapshotID: String?, language: String) throws -> SaveObject {
@@ -166,14 +262,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         if let raw = params["source"], !(raw is NSNull) { key = try SaveKey(selection: raw) }
         else if let preferred = try codec.defaultSource(files) { key = preferred }
         else { throw codec.sourceSelectionFailure(nil, file: nil, in: service.spec) ?? .editor("Choose a source file.") }
-        guard try codec.sources(files).contains(where: { SaveKey(row: $0) == key }) else {
-            // A codec may filter damaged files out of source inventory but
-            // still explain why a requested member cannot be opened.
-            let file = files.first { $0.key == key }
-            if file != nil || (snapshotID == nil && params["source"] is SaveObject),
-               let failure = codec.sourceSelectionFailure(key, file: file, in: service.spec) { throw failure }
-            throw SaveFailure.editor("Missing or unsupported source.")
-        }
+        try requireSource(key, snapshotID: snapshotID, files: files, explicit: params["source"] is SaveObject)
         let raw = try service.read(key, snapshotID: snapshotID)
         // Bind only after validating membership. One editor still owns every
         // workspace even if different members use different native formats.
@@ -444,6 +533,8 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             return ["sources": sources, "targets": try codec.targets(service.resolve()),
                     "defaultSource": available ? preferred?.identity as Any? ?? NSNull() : NSNull()]
         }
+        if command == "save_editor_preview_recovery" { return try previewRecovery(params, snapshotID: snapshotID) }
+        if command == "save_editor_confirm_recovery" { return try confirmRecovery(params) }
         if command == "save_editor_open" { return try open(params, snapshotID: snapshotID, language: language) }
         guard let id = params["workspaceId"] as? String, let index = documents.firstIndex(where: { $0.id == id }) else {
             throw SaveFailure("invalid_request", "host.save.error.workspaceExpired", "Workspace is closed.")

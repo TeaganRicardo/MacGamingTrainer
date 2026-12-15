@@ -34,6 +34,11 @@ struct Hades2SaveHeader {
 
     enum Failure: Error { case format, checksum, unsupportedVersion }
 
+    static func declaredVersion(_ bytes: Data) -> UInt16? {
+        guard bytes.count >= 10, bytes.starts(with: "SGB1".utf8) else { return nil }
+        return bytes.withUnsafeBytes { UInt16(littleEndian: $0.loadUnaligned(fromByteOffset: 8, as: UInt16.self)) }
+    }
+
     init(_ bytes: Data) throws {
         guard (12...64 * 1024 * 1024).contains(bytes.count), bytes.starts(with: "SGB1".utf8) else {
             throw Failure.format

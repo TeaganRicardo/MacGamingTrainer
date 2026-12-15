@@ -1,5 +1,6 @@
-"""Exercise Hades II source failures and explicit target selection, without a game or App."""
+"""Exercise Hades II source failures and single-slot recovery without a game or App."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,19 +22,19 @@ import Foundation
 
 enum WorkerConfiguration {
     static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("module.json")
+    static let identity = BackendProtocolExpectation(gameID: "hades2", hostProtocolVersion: 1, moduleProtocolVersion: 1)
 }
 
 let home = WorkerConfiguration.manifestURL.deletingLastPathComponent()
 let saves = home.appendingPathComponent("saves")
 let manifest = try BackendFiles.json(Data(contentsOf: home.appendingPathComponent("module.json")))
-let spec = try JSONDecoder().decode(SaveManagement.self,
-    from: JSONSerialization.data(withJSONObject: manifest["saveManagement"]!))
 let installation = Hades2Installation.missing
 let dataDirectory = home.appendingPathComponent("trainer")
-let service = try CoreSaveService(gameID: "hades2", spec: spec, dataDirectory: dataDirectory,
-    home: home, provider: installation.provider, running: { false })
+let repairURL = saves.appendingPathComponent("Profile2.sav")
+var status: () throws -> Bool = { false }
 let codec = Hades2SaveCodec(installation: installation, manifest: manifest)
-let editor = CoreSaveEditor(service: service, codec: codec)
+let worker = try WorkerSave(dataDirectory: dataDirectory, codec: codec, provider: installation.provider, running: { try status() })
+let service = worker.service
 
 func key(_ name: String) -> [String: String] { ["rootId": "main", "relativePath": name] }
 func names(_ inventory: SaveObject, _ side: String) -> Set<String> {
@@ -41,14 +42,16 @@ func names(_ inventory: SaveObject, _ side: String) -> Set<String> {
 }
 func run(_ operation: String, _ params: SaveObject = [:]) throws -> SaveObject {
     defer { codec.finishRequest() }
-    return try editor.dispatch("save_editor_" + operation, params: params)
+    let result = try worker.hades2("save_editor_" + operation, params: params)
+    precondition(JSONSerialization.isValidJSONObject(result))
+    return result
 }
 func expect(_ code: String, _ label: String, _ operation: () throws -> SaveObject) throws {
     do {
         _ = try operation()
         fatalError("Expected refusal \(code)")
-    } catch let error as SaveFailure {
-        precondition(error.code == code && error.presentation == label, "\(error.code) \(error.presentation): \(error)")
+    } catch let error as WorkerFailure {
+        precondition(error.code == code && error.presentation == label, "\(error.code) \(error.presentation): \(error.diagnostic ?? "")")
     }
 }
 let manager = FileManager.default
@@ -79,10 +82,12 @@ let workspace = opened.filter { ["workspaceId", "baselineGeneration"].contains($
 let target = key("Profile2.sav")
 let selected = try run("target", workspace.merging(["target": target]) { _, new in new })
 precondition(selected["target"] as? [String: String] == target)
-precondition((selected["review"] as! SaveObject)["count"] as? Int == 0)
+precondition(selected["pendingCount"] as? Int == 0)
 try expect("invalid_request", "host.backend.error.invalidRequest") { try run("apply", workspace) }
+let previewOnly = try run("preview_recovery", ["source": key("Profile1.sav"), "target": target])
+precondition(previewOnly["confirmationId"] is String)
 let after = try contents()
-precondition(after == baseline, "open, target selection or empty Apply changed disk contents")
+precondition(after == baseline, "open, target selection, empty Apply, or preview changed disk contents")
 precondition(!manager.fileExists(atPath: dataDirectory.path), "editor created data storage without a write")
 
 // A backup can be byte-verified while a member is still not a valid editor source.
@@ -99,7 +104,149 @@ precondition(fromBackup["target"] is NSNull)
 try Data("SGB1\u{8}\0\0\0Profile1".utf8).write(to: saves.appendingPathComponent("activeProfile"))
 let valid = try run("inventory")
 precondition(valid["defaultSource"] as? [String: String] == key("Profile1_Temp.sav"))
+// Restore has its own two-step contract; it is never an implicit or empty Apply.
+func require(_ result: @autoclosure () throws -> Bool, _ message: String) throws {
+    if try !result() { fatalError(message) }
+}
+func preview(source: String = "Profile1.sav", target: String = "Profile2.sav", snapshot: String? = nil) throws -> SaveObject {
+    var params: SaveObject = ["source": key(source), "target": key(target)]
+    params["snapshotId"] = snapshot
+    return try run("preview_recovery", params)
+}
+func confirmation(_ plan: SaveObject) -> SaveObject { ["confirmationId": plan["confirmationId"]!] }
+func commit(_ plan: SaveObject) throws -> SaveObject { try run("confirm_recovery", confirmation(plan)) }
+
+let confirmationError = "host.save.error.recoveryConfirmationRequired"
+try expect("recovery_confirmation_required", confirmationError) { try run("confirm_recovery") }
+for incomplete in [["source": key("Profile1.sav")], ["target": key("Profile2.sav")]] {
+    try expect("invalid_request", "host.backend.error.invalidRequest") { try run("preview_recovery", incomplete) }
+}
+try expect("save_not_found", prefix + "sourceMissing") { try preview(source: "Profile99.sav") }
+try expect("save_checksum_mismatch", prefix + "checksumMismatch") { try preview(source: "Profile2.sav", target: "Profile4.sav") }
+try expect("save_target_not_damaged", prefix + "recoveryTargetHealthy") { try preview(target: "Profile1_Temp.sav") }
+try expect("save_unsupported_format", prefix + "unsupportedVersion") { try preview(target: "Profile3.sav") }
+let future = saves.appendingPathComponent("Profile3.sav")
+var damagedFuture = baseline["Profile3.sav"]!
+damagedFuture[damagedFuture.index(before: damagedFuture.endIndex)] ^= 1
+try damagedFuture.write(to: future)
+try expect("save_unsupported_format", prefix + "unsupportedVersion") { try preview(target: "Profile3.sav") }
+try baseline["Profile3.sav"]!.write(to: future)
+
+let ready = try preview()
+precondition((ready["source"] as? [String: String])?["kind"] == "currentFile")
+precondition(ready["target"] as? [String: String] == key("Profile2.sav"))
+precondition(ready["sourceSHA256"] as? String == CommandLine.arguments[2])
+precondition(ready["targetSHA256"] as? String == CommandLine.arguments[3])
+let before = try contents()
+let initialIDs = try service.snapshotRows().map { $0["id"] as! String }
+try expect("recovery_confirmation_required", confirmationError) {
+    try run("confirm_recovery", confirmation(ready).merging(["target": key("Profile4.sav")]) { _, new in new })
+}
+try require(try contents() == before, "confirmation mismatch changed a live slot")
+try require(try service.snapshotRows().map { $0["id"] as! String } == initialIDs, "preview created a snapshot")
+
+let changedTarget = Data("Replacement outside recovery".utf8)
+try changedTarget.write(to: repairURL)
+try expect("save_target_changed", "host.save.error.recoveryTargetChanged") { try commit(ready) }
+try require(try Data(contentsOf: repairURL) == changedTarget, "stale confirmation replaced newer bytes")
+try require(try service.snapshotRows().map { $0["id"] as! String } == initialIDs, "stale target created a snapshot")
+try expect("recovery_confirmation_required", confirmationError) { try commit(ready) }
+try before["Profile2.sav"]!.write(to: repairURL)
+
+// A second writer arrives after the early target digest check but before capture.
+let race = try preview()
+status = {
+    try changedTarget.write(to: repairURL)
+    status = { false }
+    return false
+}
+try expect("save_target_changed", "host.save.error.recoveryTargetChanged") { try commit(race) }
+try require(try Data(contentsOf: repairURL) == changedTarget, "capture accepted a different baseline")
+try require(try service.snapshotRows().map { $0["id"] as! String } == initialIDs, "stale capture checkpointed the wrong bytes")
+try before["Profile2.sav"]!.write(to: repairURL)
+
+let staleSource = try preview()
+let live = saves.appendingPathComponent("Profile1.sav")
+try before["Profile1_Temp.sav"]!.write(to: live)
+try expect("save_source_changed", "host.save.error.recoverySourceChanged") { try commit(staleSource) }
+try require(try Data(contentsOf: repairURL) == before["Profile2.sav"], "changed source reached target")
+try before["Profile1.sav"]!.write(to: live)
+
+let disappeared = try preview()
+try manager.removeItem(at: repairURL)
+try expect("save_target_changed", "host.save.error.recoveryTargetChanged") { try commit(disappeared) }
+precondition(!manager.fileExists(atPath: repairURL.path))
+try before["Profile2.sav"]!.write(to: repairURL)
+
+let superseded = try preview()
+let running = try preview()
+try expect("recovery_confirmation_required", confirmationError) { try commit(superseded) }
+status = { true }
+try expect("save_target_running", "host.save.error.targetRunning") { try commit(running) }
+status = { false }
+try require(try contents() == before, "running game allowed recovery to write")
+try require(try service.snapshotRows().map { $0["id"] as! String } == initialIDs, "running game allowed a checkpoint")
+
+// This is the actual inverse exchange: simulate the game starting only after
+// replacement, at the stopped-only transaction's final running check.
+let rollback = try preview()
+var sawInstalled = false
+status = {
+    if try Data(contentsOf: repairURL) == before["Profile1.sav"] {
+        sawInstalled = true
+        return true
+    }
+    return false
+}
+try expect("restore_failed", "host.save.error.restoreFailed") { try commit(rollback) }
+status = { false }
+precondition(sawInstalled, "fault occurred before atomic installation")
+try require(try contents() == before, "inverse exchange did not restore exact bytes and all siblings")
+let afterFailure = try service.snapshotRows().filter { !initialIDs.contains($0["id"] as! String) }
+precondition(afterFailure.count == 1 && afterFailure[0]["origin"] as? String == "preRestore")
+let repairKey = SaveKey(rootID: "main", relativePath: "Profile2.sav")
+try require(try service.read(repairKey, snapshotID: afterFailure[0]["id"] as? String) == before["Profile2.sav"],
+            "failed recovery did not preserve the original bytes in its backup")
+try require(try service.recoveryFolders().isEmpty, "resolved rollback left a pending claim")
+
+// Use a known-good managed member after the live copy changed, verify exact
+// input bytes and that reopening sees a readable selected target.
+try before["Profile1_Temp.sav"]!.write(to: live)
+let tampered = try preview(snapshot: backup.id)
+let backupSource = backup.files.first { $0.key.relativePath == "Profile1.sav" }!.url
+try before["Profile1_Temp.sav"]!.write(to: backupSource)
+try expect("snapshot_invalid", "host.save.error.invalidSnapshot") { try commit(tampered) }
+try require(try Data(contentsOf: repairURL) == before["Profile2.sav"], "unverified snapshot reached target")
+try before["Profile1.sav"]!.write(to: backupSource)
+let planned = try preview(snapshot: backup.id)
+precondition((planned["source"] as? [String: String])?["snapshotId"] == backup.id)
+let immediatelyBefore = try contents()
+let repaired = try commit(planned)
+precondition(repaired["recovered"] as? Bool == true && repaired["verified"] as? Bool == true)
+precondition(repaired["fileCount"] as? Int == 1 && repaired["hot"] as? Bool == false)
+precondition(repaired["installedSHA256"] as? String == CommandLine.arguments[2])
+let originalID = repaired["previousSnapshotId"] as! String
+let originalSnapshot = try service.snapshot(originalID)
+precondition(originalSnapshot.manifest["protected"] as? Bool == true)
+precondition(originalSnapshot.manifest["origin"] as? String == "preRestore")
+try require(try service.read(repairKey, snapshotID: originalID) == before["Profile2.sav"], "backup did not preserve damaged bytes")
+try require(try service.read(SaveKey(rootID: "main", relativePath: "Profile1.sav"), snapshotID: backup.id) == before["Profile1.sav"],
+            "source backup changed")
+var expected = immediatelyBefore
+expected["Profile2.sav"] = before["Profile1.sav"]
+try require(try contents() == expected, "repair changed a sibling, marker, or source")
+let reopened = try run("open", ["source": key("Profile2.sav")])
+precondition(reopened["sourceSHA256"] as? String == CommandLine.arguments[2] && reopened["target"] is NSNull)
+try expect("recovery_confirmation_required", confirmationError) { try commit(planned) }
+
+// Ordinary current-file sources work too, including a different supported format.
+let final = try commit(preview(source: "Profile1_Temp.sav", target: "Profile4.sav"))
+precondition(final["recovered"] as? Bool == true)
+expected["Profile4.sav"] = before["Profile1_Temp.sav"]
+try require(try contents() == expected, "live-source repair reserialized data or changed an unrelated slot")
+
 print("hades2_save_source_classification_and_explicit_target_ok")
+print("hades2_confirmed_single_slot_recovery_and_rollback_ok")
 '''
 
 
@@ -111,7 +258,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-selection-") as temporary:
         base = Path(temporary)
         manifest = json.loads((MODULE / "module.json").read_bytes())
-        manifest["saveManagement"]["roots"][0]["path"] = "~/saves"
+        manifest["saveManagement"]["roots"][0]["path"] = str(base / "saves")
         (base / "module.json").write_text(json.dumps(manifest))
         saves = base / "saves"
         saves.mkdir()
@@ -137,13 +284,17 @@ if __name__ == "__main__":
         worker = MODULE / "worker"
         compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
             *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
-            backend / "WorkerAdapter.swift",
+            backend / "WorkerAdapter.swift", backend / "WorkerSave.swift",
             *(backend / "State" / f"{name}.swift" for name in (
                 "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall",
             )),
             *sorted((backend / "Save").glob("*.swift")),
             *(worker / f"{name}.swift" for name in ("Hades2Installation", "Hades2InstalledText", "Hades2TextIndex", "Hades2TextRendering")),
-            *sorted(file for file in worker.glob("Hades2Save*.swift") if file.stem != "Hades2SaveEditor"),
+            *sorted(worker.glob("Hades2Save*.swift")),
             main,
         ])
-        launch_fixture([binary, base], journey="hades2.save_source_classification", provisional=True, check=True)
+        launch_fixture(
+            [binary, base, hashlib.sha256(valid).hexdigest(), hashlib.sha256(files["Profile2.sav"]).hexdigest()],
+            journey="hades2.save_source_classification", provisional=True,
+            env=dict(os.environ, HOME=str(base)), check=True,
+        )
