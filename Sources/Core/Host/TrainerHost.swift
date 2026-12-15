@@ -2,20 +2,19 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// The page frame does not observe the Host context, which publishes several
+/// times per setting edit: each redraw would update every control on the page.
+/// A view that shows Host state observes it itself.
 struct TrainerHostView<Module: TrainerGameModule>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @ObservedObject private var context: TrainerGameContext<Module>
+    private let context: TrainerGameContext<Module>
+    // Only a legacy `ObservableObject` model publishes here.
     @ObservedObject private var model: Module.Model
-    @ObservedObject private var targetMonitor: TrainerTargetProcessMonitor
-    @ObservedObject private var saveManager: TrainerSaveManagerModel
-    private var toolWindows: TrainerToolWindowStore { context.toolWindows }
 
     init(context: TrainerGameContext<Module>) {
-        _context = ObservedObject(wrappedValue: context)
+        self.context = context
         _model = ObservedObject(wrappedValue: context.model)
-        _targetMonitor = ObservedObject(wrappedValue: context.targetMonitor)
-        _saveManager = ObservedObject(wrappedValue: context.saveManager)
     }
 
     var body: some View {
@@ -26,16 +25,18 @@ struct TrainerHostView<Module: TrainerGameModule>: View {
                 }
                 Module.makeContent(model: model)
                     .environment(\.trainerManagementGroups,
-                                 context.managementGroups(localization: localization, theme: theme))
+                                 TrainerManagementGroupSource(changes: context.objectWillChange) {
+                                     context.managementGroups(localization: localization, theme: theme)
+                                 })
             }
             .frame(minWidth: theme.contentMinWidth, maxWidth: .infinity, minHeight: theme.contentMinHeight, alignment: .topLeading)
         } feedback: {
             TrainerHostOperationFeedback(feedback: context.feedback)
         }
-        .environment(\.trainerToolWindows, toolWindows.actions(localization: localization, theme: theme))
+        .environment(\.trainerToolWindows, context.toolWindows.actions(localization: localization, theme: theme))
         .environment(\.trainerGamePageVisibility, context.pageVisibility)
         .onAppear {
-            targetMonitor.refresh()
+            context.targetMonitor.refresh()
         }
     }
 }

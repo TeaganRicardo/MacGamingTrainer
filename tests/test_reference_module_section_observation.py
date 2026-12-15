@@ -19,6 +19,10 @@ PAGE = "ReferenceFixtureContent"
 VALUES = "ReferenceFixtureValuesSection"
 COMMON = "ReferenceFixtureCommonControlsSection"
 MANAGEMENT = "ReferenceFixtureManagementSection"
+# Core's group list resolves the module's catalog each time it redraws.
+GROUPS = "management groups"
+CATALOG = "    static func makeManagementCatalog(\n"
+CATALOG_BODY = ") -> TrainerManagementCatalog? {\n"
 BODY = "    var body: some View {\n"
 # SwiftUI may build ForEach rows without running the section's own body, so
 # the Common Controls rows count as that section too.
@@ -38,6 +42,10 @@ def instrument(module: Path) -> None:
             assert source.count(COMMON_ROWS) == 1, "Common Controls rows moved"
             source = source.replace(COMMON_ROWS, COMMON_ROWS + f'                let _ = SectionProbe.record("{COMMON}")\n')
         path.write_text(source)
+    path = swift_source(module, CATALOG)
+    source = path.read_text()
+    body = source.index(CATALOG_BODY, source.index(CATALOG)) + len(CATALOG_BODY)
+    path.write_text(source[:body] + f'        let _ = SectionProbe.record("{GROUPS}")\n' + source[body:])
 
 
 PROBE = """
@@ -97,7 +105,7 @@ window.isReleasedWhenClosed = false
 window.contentView = NSHostingView(rootView: page.content.trainerTheme(.standard).environmentObject(localization))
 window.orderBack(nil)
 settle("first render")
-for name in ["{PAGE}", "{VALUES}", "{COMMON}", "{MANAGEMENT}"] where SectionProbe.counts[name, default: 0] == 0 {{
+for name in ["{PAGE}", "{VALUES}", "{COMMON}", "{MANAGEMENT}", "{GROUPS}"] where SectionProbe.counts[name, default: 0] == 0 {{
     fail("\\(name) never rendered: \\(SectionProbe.counts)")
 }}
 
@@ -120,13 +128,13 @@ func expect(_ label: String, _ counts: [String: Int], redrawn: String, unchanged
 
 // Section state reaches only the section that shows it, and never the Host.
 let toggled = redraws("feature enabled") {{ model.applyBackendPayload(["enabled": true]) }}
-expect("feature enabled", toggled, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{VALUES}", "{MANAGEMENT}"])
+expect("feature enabled", toggled, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{VALUES}", "{MANAGEMENT}", "{GROUPS}"])
 if hostPublishes != 0 {{ fail("the Host observed page-only state: \\(hostPublishes) publishes") }}
 
 let listed = redraws("profiles listed") {{
     model.applyBackendPayload(["profiles": [["id": "one", "name": "One", "updatedAt": "2026-12-04T00:00:00Z"]]])
 }}
-expect("profiles listed", listed, redrawn: "{VALUES}", unchanged: ["{PAGE}", "{COMMON}", "{MANAGEMENT}"])
+expect("profiles listed", listed, redrawn: "{VALUES}", unchanged: ["{PAGE}", "{COMMON}", "{MANAGEMENT}", "{GROUPS}"])
 if hostPublishes != 0 {{ fail("the Host observed page-only state: \\(hostPublishes) publishes") }}
 
 // Host state still reaches the Host, and still leaves sections that do not
@@ -136,14 +144,14 @@ if hostPublishes == 0 {{ fail("the Host missed a change to connected") }}
 expect("connected", connected, redrawn: "{COMMON}", unchanged: ["{PAGE}"])
 
 let gold = redraws("gold observed") {{ model.applyBackendPayload(["gold": 10]) }}
-expect("gold observed", gold, redrawn: "{VALUES}", unchanged: ["{PAGE}", "{MANAGEMENT}"])
-expect("gold observed", gold, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{MANAGEMENT}"])
+expect("gold observed", gold, redrawn: "{VALUES}", unchanged: ["{PAGE}", "{MANAGEMENT}", "{GROUPS}"])
+expect("gold observed", gold, redrawn: "{COMMON}", unchanged: ["{PAGE}", "{MANAGEMENT}", "{GROUPS}"])
 if hostPublishes != 0 {{ fail("the Host observed the gold balance") }}
 
 // A Host-only change redraws the Host's management groups and nothing the
-// module page owns.
+// module page owns, including the section around those groups.
 let hostOnly = redraws("host change") {{ context.objectWillChange.send() }}
-expect("host change", hostOnly, redrawn: "{MANAGEMENT}", unchanged: ["{PAGE}", "{VALUES}", "{COMMON}"])
+expect("host change", hostOnly, redrawn: "{GROUPS}", unchanged: ["{PAGE}", "{VALUES}", "{COMMON}", "{MANAGEMENT}"])
 
 window.contentView = nil
 window.close()

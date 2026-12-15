@@ -356,7 +356,8 @@ Use the shared component that matches the player's task. Its layout and tokens f
 3. **One View per Workbench Section (`#1112`)** `[Regression-tested]` `[Hard review rule]`
    - A module page is one view per workbench section, reading the module's `@Observable` model ([module standard §2.3](game-module-standard.md#2-architecture-module-boundaries--core-purity)). Each section's body reads only the state that section shows, so a change redraws that section and no other.
    - The page root stacks the sections, presents sheets and observes page visibility. It reads nothing else from the model. Pass the model to each section; never pass values read at the root, since that redraws every section whenever one of those values changes.
-   - Read `trainerManagementGroups` only in the Management section. The Host rebuilds those groups whenever its own state changes.
+   - Read `trainerManagementGroups` only in the Management section, and pass it to `TrainerManagementGroups`. The Host rebuilds those groups whenever its own state changes, and only that view follows it.
+   - The page frame (`TrainerHostView`) does not observe the Host context. The context publishes several times per setting edit, and a rebuilt page environment updates every control on the page, even when no section body runs.
    - The [reference template](../../ContractFixtures/reference_module/frontend/ReferenceFixtureView.swift) shows the shape.
 
 ---

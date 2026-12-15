@@ -1245,9 +1245,8 @@ private struct ManagementProbeView: View {
     let onCapture: ([TrainerManagementGroup]) -> Void
 
     var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .onAppear { onCapture(managementGroups) }
+        TrainerManagementGroups(groups: managementGroups)
+            .onAppear { onCapture(managementGroups?.groups ?? []) }
     }
 }
 
@@ -1690,7 +1689,17 @@ enum RetentionJourney {
         }
         supportedContext.toolWindows.closeAll()
         pump()
+        // The page frame does not redraw for Host state, so the mounted group
+        // list must follow it alone.
+        var mountedSaveEnabled: Bool? {
+            supportedHost.layoutSubtreeIfNeeded()
+            return nativeAccessibilityControls(supportedHost)
+                .first { $0.identifier == "trainer.management.saveManagement" }?.enabled
+        }
+        wait("mounted Save Management button did not become available") { mountedSaveEnabled == true }
         supportedContext.beginTermination()
+        supportedContext.objectWillChange.send()
+        wait("mounted Save Management button ignored a Host-only change") { mountedSaveEnabled == false }
         let listsBeforeTermination = requests("core.save.list", log: log).count
         check(reservedSaveAction?.isEnabled == false, "captured Host Save action ignored shutdown")
         reservedSaveAction?.perform()

@@ -1126,7 +1126,8 @@ struct Runner {
                 )
                 mgmtWindow.isReleasedWhenClosed = false
                 let mgmtHost = NSHostingView(
-                    rootView: TrainerManagementGroups(groups: catalog.groups)
+                    rootView: TrainerManagementGroups(
+                        groups: TrainerManagementGroupSource(changes: ObservableObjectPublisher()) { catalog.groups })
                         .trainerTheme(.standard)
                 )
                 mgmtWindow.contentView = mgmtHost
