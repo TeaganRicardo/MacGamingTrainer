@@ -886,6 +886,41 @@ struct Main {
               && (garden?["params"] as? [String: Any])?["scopeToken"] as? String == "fresh-garden",
               "room action carried the wrong owner's scope")
 
+        // A disconnected worker echoes the last snapshot with its observation
+        // flag withdrawn. The old occurrence lease is not a cancellable target.
+        func withdrawnRoom(connected: Bool, observations: Bool?) -> [String: Any] {
+            var report = roomReport(4141, scope: "old")
+            report["status"] = connected ? "waiting" : "disconnected"
+            report["scene"] = connected ? "loading" : "unknown"
+            report["connected"] = connected
+            report["hasCurrentRuntimeObservations"] = observations
+            report["capabilities"] = ["worldActions": false, "matureGarden": false]
+            report["gardenScopeToken"] = NSNull()
+            report["gatheringTargets"] = [String: Any]()
+            return report
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.applyBackendPayload(roomReport(4141, scope: "old"))
+            model.applyBackendPayload(withdrawnRoom(connected: false, observations: false))
+            model.applyBackendPayload(roomReport(4141))
+            _ = model.toggleNextOccurrence()
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            for withdrawn in [withdrawnRoom(connected: false, observations: nil),
+                              withdrawnRoom(connected: true, observations: false)] {
+                model.applyBackendPayload(roomReport(4141, scope: "old"))
+                model.applyBackendPayload(withdrawn)
+                model.applyBackendPayload(roomReport(4141))
+                check(!model.canApplyWorldExit && !model.occurrenceActionAvailable
+                      && !model.canGenerateFacility && !model.canGenerateChaosGate,
+                      "a sparse reconnect re-armed an echoed room target")
+                model.applyBackendPayload(roomReport(4141, scope: "fresh"))
+                check(model.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable
+                      && model.canGenerateFacility && model.canGenerateChaosGate,
+                      "verified room targets did not recover")
+            }
+        }
+
         // The shipped model owns decoding and completion on this path. No
         // native view, field editor, window or foreground activation is used.
         let observation = worker.deletingPathExtension().appendingPathExtension("observation.json")
