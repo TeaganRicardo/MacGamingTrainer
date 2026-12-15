@@ -50,6 +50,11 @@ enum Hades2MachAttacher {
 
     private struct LoadedImage { let address: UInt64, path: String }
 
+    /// macOS takes most of a second to load a library it has not seen before, and
+    /// longer on a busy Mac. With less time than this, the worker could give up
+    /// before the library answers and report a clean refusal as unknown.
+    private static let minimumMilliseconds = 3000
+
     static func install(_ request: Request, until end: ContinuousClock.Instant) throws {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let mailbox = module.appendingPathComponent("native/libMGTCommandMailbox.dylib").resolvingSymlinksInPath().path
@@ -96,10 +101,10 @@ enum Hades2MachAttacher {
             }
         }
 
-        // The library gives up first, so that its answer still arrives. Loading a new
-        // library can take most of a second; a deadline covers that, a duration would not.
+        // The library gives up first, so that its answer still arrives. It gets a
+        // deadline rather than a duration, because loading it takes part of the time.
         let remaining = Int(ContinuousClock.now.duration(to: end) / .milliseconds(1))
-        guard remaining >= 100 else { throw Refusal("runtime_not_ready", "No time left to connect") }
+        guard remaining >= minimumMilliseconds else { throw Refusal("runtime_not_ready", "No time left to connect") }
         let arguments = Arguments(imageBase: main.address, milliseconds: remaining - min(1000, remaining / 4),
                                   mailboxUUID: mailboxUUID, queryUUID: queryUUID,
                                   queryPath: query, socketPath: request.socketPath)

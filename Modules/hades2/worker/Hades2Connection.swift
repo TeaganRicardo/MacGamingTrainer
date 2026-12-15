@@ -35,6 +35,22 @@ struct Hades2Connection {
         let discard: () throws -> Void
     }
 
+    /// The only bootstrap answers that prove nothing changed in the game.
+    private static let refusals: Set<String> = [
+        "incompatible", "attach_denied", "runtime_not_ready", "not_connected", "debugger_lost",
+    ]
+
+    private static func refused(_ code: String, _ diagnostic: String?) -> WorkerFailure {
+        switch code {
+        case "attach_denied":
+            return WorkerFailure(code, "hades2.error.attachDenied", diagnostic: diagnostic, arguments: [diagnostic ?? code])
+        case "not_connected", "debugger_lost":
+            return WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: diagnostic)
+        default:
+            return WorkerFailure(code, "hades2.error.commandConnectionUnavailable", diagnostic: diagnostic)
+        }
+    }
+
     func prepare(_ target: BackendTarget) throws -> Candidate {
         try translated { try acquire(target) }
     }
@@ -72,11 +88,16 @@ struct Hades2Connection {
         }
         var acquired = false
         defer { if !acquired { session.detach() } }
+        var diagnostic: String?
         switch try session.bootstrapMailbox(owner, method: "transport.bootstrap_mailbox",
-            socketPath: peer.socketPath, deadline: deadline, definiteRefusals: ["incompatible"],
-            allowConfirmed: true, current: peer.current, dispatch: peer.bootstrap) {
+            socketPath: peer.socketPath, deadline: deadline, definiteRefusals: Self.refusals,
+            allowConfirmed: true, current: peer.current, dispatch: { request in
+                let reply = try peer.bootstrap(request)
+                diagnostic = (reply["error"] as? [String: Any])?["diagnostic"] as? String
+                return reply
+            }) {
         case .notSent: throw lost
-        case .refused: throw WorkerFailure("incompatible", "hades2.error.commandConnectionUnavailable")
+        case .refused(let code): throw Self.refused(code, diagnostic)
         case .unknown: throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         case .released: break
         }
