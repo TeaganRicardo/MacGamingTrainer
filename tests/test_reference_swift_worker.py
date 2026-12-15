@@ -379,48 +379,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert pending["requestId"] == "lost" and pending["outcome"] == "unknown" and pending["receipt"] is None
     assert (scratch / "closed").read_bytes() == b"closed"
 
-    # Controls a real Host won't send. A rejected line must leave the next request intact.
-    session = root / "session"
-    session.mkdir(mode=0o700)
-    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
-    env["MGT_JSONL_SESSION_V1"] = str(session)
-    raw = root / "controls"
-    def frame(identity, data):
-        data = data.ljust(4500)
-        name = "payload-" + identity.zfill(32) + ".json"
-        (session / name).write_bytes(data)
-        return json.dumps(dict(type="mgt.file", id=identity, file=name, bytes=len(data))).encode() + b"\n"
-
-    raw.write_bytes(b'garbage\n' + b'x' * 40000 + b'\n'
-                    b'{"id":"bad","type":"mgt.file","file":"other","bytes":4096}\n'
-                    b'{"id":"bad-params","command":"status","params":false}\n'
-                    b'{"id":"ok","command":"connect"}\n'
-                    b'{"id":"number","command":"set_gold","params":{"value":1.0}}\n'
-                    b'{"id":"number","command":"set_gold","params":{"value":1}}\n'
-                    b'{"id":"comma","command":"set_gold","params":{"value":456, }}\n'
-                    b'{"id":"outer","command":"set_enabled","params":{"value":true},}\n'
-                    b'{"id":"list","command":"set_enabled","params":{"value":[true,\t]}}\n'
-                    + frame("10", b'{"id":"10","command":"set_gold","params":{"value":123,\r }}')
-                    + b'{"id":"after","command":"status","params":{"note":"\\\", }"}}\n'
-                    b'{"id":"zero","command":"set_gold","params":{"value":-0}}\n'
-                    b'{"id":"later","command":"set_gold","params":{"value":17}}\n'
-                    + frame("14", b'{"id":"14","command":"set_gold","params":{"value":-0}}')
-                    + b'{"id":"last","command":"set_gold","params":{"value":42}}\n'
-                    b'{"id":"zero","command":"set_gold","params":{"value":0}}\n'
-                    b'{"id":"14","command":"set_gold","params":{"value":0}}\n'
-                    b'{"id":"end","command":"status"}\n')
-    with raw.open("rb") as stdin:
-        result = launch_worker_fixture([str(worker), str(manifest), "--game", MODULE_ID], env=env,
-                                stdin=stdin, capture_output=True, check=True,
-                                journey="native.reference_swift_worker_controls", budgets=JOURNEY_BUDGETS)
-    rows = [json.loads(line) for line in result.stdout.splitlines()]
-    assert [row["id"] for row in rows[:7]] == [None, None, "bad", "bad-params", "ok", "number", "number"]
-    assert all(row["error"]["code"] == "invalid_request" for row in rows[:4])
-    assert rows[5]["error"]["code"] == "invalid_value"
-    assert rows[6]["error"]["code"] == "duplicate_conflict"
-    assert all(row["error"]["code"] == "invalid_request" for row in rows[7:11])
-    assert [row["id"] for row in rows[7:11]] == [None, None, None, "10"]
-    assert rows[11]["result"] == {"connected": True, "enabled": False, "gold": 0}
-    assert [row["result"]["gold"] for row in rows[12:]] == [0, 17, 0, 42, 0, 0, 42]
-    assert rows[12] == rows[16] and rows[14] == rows[17]
-    assert not list(session.glob("payload-*.json"))
+    driver = ROOT / "tests/fixtures/reference_fixture/worker_framing.py"
+    launch_worker_fixture(
+        [sys.executable, "-I", "-S", str(driver), str(worker), str(manifest)],
+        cwd=root, check=True, journey="native.reference_swift_worker_controls", budgets=JOURNEY_BUDGETS,
+    )

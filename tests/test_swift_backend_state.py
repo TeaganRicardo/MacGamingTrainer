@@ -49,7 +49,27 @@ func require(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) th
 }
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 func path(_ file: String) -> URL { root.appendingPathComponent(file) }
+func verifyVersions() throws {
+    let settings = VersionedDocumentStore(path: path("settings.json"), versions: 1...2)
+    let old = try settings.load()!
+    try require(old.version == 1 && old.document["enabled"] as? Bool == true)
+    try settings.save(["enabled": false])
+    let before = try Data(contentsOf: settings.path)
+    do {
+        try BackendFiles.write(Data("oops".utf8), to: settings.path) { throw BackendStorageError.fileChanged }
+        fatalError("unexpected publication")
+    } catch BackendStorageError.fileChanged {}
+    try require(try Data(contentsOf: settings.path) == before)
+    let future = VersionedDocumentStore(path: path("future.json"), versions: 1...2)
+    do { try future.save([:]); fatalError("overwrote future preferences") }
+    catch BackendStorageError.unsupportedVersion(3) {}
+}
+
 if CommandLine.arguments.count == 3 {
+    if CommandLine.arguments[2] == "versions" {
+        try verifyVersions()
+        exit(0)
+    }
     if CommandLine.arguments[2].hasPrefix("pipe-") {
         try scriptedChild(root, mode: CommandLine.arguments[2])
         exit(0)
@@ -337,19 +357,7 @@ do { _ = try oversized.load(); fatalError("quarantined future preferences") }
 catch BackendStorageError.oversizedVersion {}
 do { try oversized.save([:]); fatalError("overwrote future preferences") }
 catch BackendStorageError.oversizedVersion {}
-let settings = VersionedDocumentStore(path: path("settings.json"), versions: 1...2)
-let old = try settings.load()!
-try require(old.version == 1 && old.document["enabled"] as? Bool == true)
-try settings.save(["enabled": false])
-let before = try Data(contentsOf: settings.path)
-do {
-    try BackendFiles.write(Data("oops".utf8), to: settings.path) { throw BackendStorageError.fileChanged }
-    fatalError("unexpected publication")
-} catch BackendStorageError.fileChanged {}
-try require(try Data(contentsOf: settings.path) == before)
-let future = VersionedDocumentStore(path: path("future.json"), versions: 1...2)
-do { try future.save([:]); fatalError("overwrote future preferences") }
-catch BackendStorageError.unsupportedVersion(3) {}
+try verifyVersions()
 let broken = VersionedDocumentStore(path: path("broken.json"), versions: 1...2, quarantineCorrupt: true)
 try require(try broken.load() == nil)
 for invalid in ["true", "1.0", "-1", "null", #""1""#] {
@@ -474,6 +482,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")),
         ROOT / "tests/fixtures/swift/BootstrapPipeProbe.swift", main, "-o", binary,
     ], check=True, timeout=90)
+    launch_worker_fixture(
+        [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
+         "versions", str(binary)], cwd=root, check=True, journey="native.swift_storage_versions",
+        budgets={"native.swift_storage_versions": 15.0},
+    )
     # A Python read pauses after observing the old bytes. The native handover
     # replaces the corrupt file before the old reader tries to quarantine it.
     race_preferences = VersionedDocumentStore(root / "race.json", schema_version=2, defaults=dict,

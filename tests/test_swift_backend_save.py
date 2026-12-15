@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
@@ -104,6 +105,11 @@ def main():
                                     budgets={"native.swift_save_transactions": 20.0})
             assert result.returncode == expected, (action, result.returncode)
 
+        launch_worker_fixture(
+            [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
+             "transactions", str(binary)], cwd=root, check=True, journey="native.swift_storage_transactions",
+            budgets={"native.swift_storage_transactions": 30.0},
+        )
         compare_paired_drafts(root, run)
         home = root / "main"
         run(home, "normal")
