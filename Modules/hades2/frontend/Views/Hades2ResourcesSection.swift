@@ -41,17 +41,18 @@ struct Hades2ResourcesSection: View {
             Hades2GatheringPanel(model: model)
             TrainerCheatOneShotRow(
                 definition: Hades2CheatCatalog.definition(id: "matureGarden")!,
-                tint: model.canMatureGarden ? theme.accent : theme.inactive,
-                emphasized: model.canMatureGarden
+                tint: model.canMatureGarden(for: .presentation) ? theme.accent : theme.inactive,
+                emphasized: model.canMatureGarden(for: .presentation)
             ) {
                 TrainerShortcutBadgeSlot(text: model.shortcutText(.matureGarden))
             } actionButton: {
                 TrainerSecondaryActionButton(title: text("hades2.garden.matureNow"),
-                    enabled: model.canMatureGarden) {
+                    enabled: model.canMatureGarden(for: .presentation)) {
                     _ = model.matureGarden()
                 }
-                .help(text(model.canMatureGarden ? "hades2.garden.help" : "hades2.garden.unavailable"))
+                .help(text(model.canMatureGarden(for: .presentation) ? "hades2.garden.help" : "hades2.garden.unavailable"))
             }
+            .environment(\.trainerActionPause, model.settingPause)
             .trainerGroupedRows()
         }
         .trainerSectionTarget(Hades2WorkbenchSection.resources.id)
@@ -182,7 +183,7 @@ struct Hades2ResourcesSection: View {
                 selection: $selectedMaterial,
                 amount: draft(.material),
                 sections: resourceGroups(filtered),
-                enabled: model.canUseMaterialEditor && material != nil,
+                enabled: model.presentsMaterialEditor && material != nil,
                 preserveDisabledDraft: model.preservesMaterialDraft,
                 lock: TrainerResourceLock(locked: material?.locked ?? false) {
                     guard let material else { return }
@@ -194,6 +195,7 @@ struct Hades2ResourcesSection: View {
                 onEditingChanged: tracking(.material),
                 onCommit: model.textCompletion(.resource(selectedMaterial), localization: localization)
             )
+            .environment(\.trainerActionPause, model.idlePause)
             .environment(\.trainerUnavailableFieldHelp, model.resourceEditUnavailableReason.map { localization.string($0) })
             .trainerPanel()
         }

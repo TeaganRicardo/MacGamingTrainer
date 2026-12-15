@@ -24,20 +24,22 @@ private struct Hades2PurgingPoolRow: View {
 
     var body: some View {
         let definition = Hades2CheatCatalog.definition(id: "openSellTraits")!
+        let reason = model.openSellTraitsUnavailable(for: .presentation)
         return TrainerCheatOneShotRow(
             definition: definition,
-            tint: model.canOpenSellTraits ? theme.accent : theme.inactive,
-            emphasized: model.canOpenSellTraits
+            tint: reason == nil ? theme.accent : theme.inactive,
+            emphasized: reason == nil
         ) {
             TrainerShortcutBadgeSlot(text: definition.shortcutID.flatMap(ShortcutAction.init(rawValue:)).flatMap(model.shortcutText))
         } actionButton: {
             TrainerSecondaryActionButton(
                 title: localization.string("hades2.spawn.open"),
-                enabled: model.canOpenSellTraits,
+                enabled: reason == nil,
                 widthRole: .compactRow,
-                helpText: model.openSellTraitsUnavailable.map { localization.string($0) }
+                helpText: reason.map { localization.string($0) }
             ) { _ = model.openSellTraits() }
         }
+        .environment(\.trainerActionPause, model.settingPause)
         .trainerGroupedRows()
     }
 }

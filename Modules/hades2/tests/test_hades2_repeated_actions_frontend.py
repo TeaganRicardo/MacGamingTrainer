@@ -1475,14 +1475,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-repeat-actions-") as td:
             encoding="utf-8",
         )
     gathering = ROOT / "Modules/hades2/frontend/Views/Hades2GatheringPanel.swift"
-    enabled = "canGenerate: model.canGenerateGathering(family),"
+    enabled = "canGenerate: model.canGenerateGathering(family, for: .presentation),"
     text = gathering.read_text(encoding="utf-8")
     assert text.count(enabled) == 1
     patched[gathering] = root / gathering.name
     patched[gathering].write_text(text.replace(
         enabled,
-        "canGenerate: family == .mining ? SectionObservationProbe.gathering(model.canGenerateGathering(family))"
-        " : model.canGenerateGathering(family),",
+        "canGenerate: family == .mining ? SectionObservationProbe.gathering(model.canGenerateGathering(family, for: .presentation))"
+        " : model.canGenerateGathering(family, for: .presentation),",
     ), encoding="utf-8")
     compile_swift_test(
         games=("hades2",),

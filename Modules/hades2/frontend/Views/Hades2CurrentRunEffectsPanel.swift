@@ -15,6 +15,7 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     var body: some View {
         currentRunTraitsPanel.trainerPanel()
+        .environment(\.trainerActionPause, model.settingPause)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .onChange(of: model.editGeneration) { _, _ in
             focusedField = nil
@@ -171,14 +172,14 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private func canApplyTraitRemainingUses(_ trait: CurrentRunTrait) -> Bool {
-        guard model.canMutateTraits, trait.canSetRemainingUses,
+        guard model.canMutateTraits(for: .presentation), trait.canSetRemainingUses,
               let target = Int(drafts[.traitRemainingUses].trimmingCharacters(in: .whitespacesAndNewlines)),
               (1...999_999).contains(target) else { return false }
         return trait.remainingUses != Double(target)
     }
 
     private func canApplyTraitLevel(_ trait: CurrentRunTrait) -> Bool {
-        guard model.canMutateTraits, trait.canIncreaseLevel,
+        guard model.canMutateTraits(for: .presentation), trait.canIncreaseLevel,
               let target = Int(traitLevelInput(trait).wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines))
         else { return false }
         return target > trait.level && target <= 999_999
@@ -186,7 +187,7 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     private func canApplyTraitRarity(_ trait: CurrentRunTrait) -> Bool {
         let target = traitRarityInput(trait).wrappedValue
-        return model.canMutateTraits
+        return model.canMutateTraits(for: .presentation)
             && trait.canSetRarity
             && trait.availableRarities.contains(target)
             && target != trait.rarity
@@ -198,8 +199,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerIconLabel(
                     title: text("hades2.traits.manager"),
                     icon: .controls,
-                    tint: model.canMutateTraits ? theme.accent : theme.inactive,
-                    emphasized: model.canMutateTraits
+                    tint: model.canMutateTraits(for: .presentation) ? theme.accent : theme.inactive,
+                    emphasized: model.canMutateTraits(for: .presentation)
                 )
                 .fixedSize()
 
@@ -293,7 +294,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                         placeholder: "—",
                         accessibilityLabel: text("hades2.traits.remainingUses"),
                         width: theme.inlineFieldWidth,
-                        enabled: model.canMutateTraits && trait.canSetRemainingUses,
+                        enabled: model.canMutateTraits(for: .presentation) && trait.canSetRemainingUses,
                         onEditingChanged: tracking(.traitRemainingUses),
                         onCommit: { completion in
                             guard completion.changed else { return completion.text }
@@ -320,7 +321,7 @@ struct Hades2CurrentRunEffectsPanel: View {
 
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.expireNow"),
-                    enabled: model.canMutateTraits && trait.canExpire,
+                    enabled: model.canMutateTraits(for: .presentation) && trait.canExpire,
                     widthRole: .compactRow
                 ) {
                     model.expireTrait(trait)
@@ -329,7 +330,7 @@ struct Hades2CurrentRunEffectsPanel: View {
         } else if trait.canAdvanceLifecycle {
             TrainerSecondaryActionButton(
                 title: text("hades2.traits.chaos.advance"),
-                enabled: model.canMutateTraits,
+                enabled: model.canMutateTraits(for: .presentation),
                 widthRole: .compactRow
             ) {
                 model.advanceTraitLifecycle(trait)
@@ -365,7 +366,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     placeholder: "—",
                     accessibilityLabel: text("hades2.traits.targetLevel"),
                     width: theme.inlineFieldWidth,
-                    enabled: model.canMutateTraits && trait?.canIncreaseLevel == true,
+                    enabled: model.canMutateTraits(for: .presentation) && trait?.canIncreaseLevel == true,
                     onEditingChanged: trait.map { tracking(.traitLevel($0.id)) } ?? { _ in },
                     onCommit: { completion in
                         guard completion.changed, let trait else { return completion.text }
@@ -408,7 +409,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                 }
                 .labelsHidden()
                 .lineLimit(1)
-                .trainerPicker(.compactValue, state: model.canMutateTraits && trait?.canSetRarity == true ? .interactive : .unavailable)
+                .trainerPicker(.compactValue, state: model.canMutateTraits(for: .presentation) && trait?.canSetRarity == true ? .interactive : .unavailable)
 
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.applyRarity"),
@@ -423,7 +424,7 @@ struct Hades2CurrentRunEffectsPanel: View {
 
             TrainerSecondaryActionButton(
                 title: currentRunTraitRemovalLabel(trait),
-                enabled: model.canMutateTraits && trait?.canRemove == true
+                enabled: model.canMutateTraits(for: .presentation) && trait?.canRemove == true
             ) {
                 guard let trait else { return }
                 model.removeTrait(trait)

@@ -367,7 +367,7 @@ struct Hades2RoomsSection: View {
 
     private var worldExitPanel: some View {
         let exit = model.selectedWorldExit
-        let actionReason = model.selectedWorldExitActionUnavailable
+        let actionReason = model.selectedWorldExitActionUnavailable(for: .presentation)
         return TrainerDualPickerActionRow(
             title: text("hades2.worldActions.modifyExit"),
             icon: ShortcutAction.applyWorldExit.icon,
@@ -408,6 +408,7 @@ struct Hades2RoomsSection: View {
             }
             .accessibilityIdentifier("hades2.worldActions.apply")
         }
+        .environment(\.trainerActionPause, model.settingPause)
         .trainerGroupedRows()
     }
 
@@ -415,7 +416,7 @@ struct Hades2RoomsSection: View {
         let characters = model.occurrenceTargets.filter { $0.kind == "character" }
         let shops = model.occurrenceTargets.filter { $0.kind == "shop" }
         let pending = model.activeWorldOccurrenceTarget != nil
-        let actionReason = model.occurrenceActionUnavailable
+        let actionReason = model.occurrenceActionUnavailable(for: .presentation)
         let statusKey: String
         switch model.worldOccurrence?.reason {
         case "incompatible": statusKey = "hades2.occurrence.status.incompatible"
@@ -476,6 +477,7 @@ struct Hades2RoomsSection: View {
                     .padding(.bottom, theme.inlineRowVerticalPadding)
             }
         }
+        .environment(\.trainerActionPause, model.settingPause)
         .trainerGroupedRows()
     }
 
@@ -511,20 +513,21 @@ struct Hades2RoomsSection: View {
         let rewards = choices.special
         let opensChoice = rewards.first { $0.id == model.selectedSpecialReward }?.kind == "native_choice"
         return VStack(spacing: 1) {
-            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: ShortcutAction.spawnOlympian.icon, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.selectedOlympianReward), onAction: model.spawnBoon)
-            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: ShortcutAction.spawnPickup.icon, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.selectedPickupReward), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: ShortcutAction.spawnOlympian.icon, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.selectedOlympianReward, for: .presentation), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: ShortcutAction.spawnPickup.icon, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.selectedPickupReward, for: .presentation), onAction: model.spawnBoon)
             spawnRow(
                 title: text("hades2.spawn.characterRewards"),
                 icon: ShortcutAction.spawnSpecial.icon,
                 options: rewards,
                 selection: $model.selectedSpecialReward,
                 shortcut: .spawnSpecial,
-                actionEnabled: model.canPerformSelectedSpecialReward,
+                actionEnabled: model.canPerformSelectedSpecialReward(for: .presentation),
                 actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
                 onAction: model.performSpecialReward
             )
         }
         .trainerShortcutBadgeLane([ShortcutAction.spawnOlympian, .spawnPickup, .spawnSpecial].map(model.shortcutText))
+        .environment(\.trainerActionPause, model.settingPause)
         .trainerGroupedRows()
     }
 
