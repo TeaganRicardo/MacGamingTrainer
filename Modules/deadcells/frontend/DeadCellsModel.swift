@@ -15,6 +15,10 @@ final class DeadCellsModel: TrainerHostModel {
     @ObservationIgnored private var descriptionReadLifecycle: UUID?
     private var launching = false
     private var detached = false
+    private var recheckingPID: Int32?
+    private var sessionPID: Int32? { live?.pid ?? recheckingPID }
+    private enum DisconnectCheck: Equatable { case pending, unknown, refused(TrainerTextToken) }
+    private var disconnectCheck: DisconnectCheck?
     private enum ConnectionChange { case detach(pid: Int32), reconnect(pid: Int32) }
     @ObservationIgnored private var connectionChange: ConnectionChange?
     private var terminationTarget: TrainerTargetObservation?
@@ -124,6 +128,12 @@ final class DeadCellsModel: TrainerHostModel {
         if liveReady {
             return .init(key: admission.requiresTargetRestart ? "deadcells.status.readOnly" : "host.connected")
         }
+        switch disconnectCheck {
+        case .pending: return .init(key: "deadcells.status.disconnectPending")
+        case .unknown: return .init(key: "host.diagnostics.unknown")
+        case .refused: return .init(key: "host.diagnostics.failed")
+        case nil: break
+        }
         if launching { return .init(key: "deadcells.status.launching") }
         if live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
         return .init(key: "host.disconnected")
@@ -133,7 +143,9 @@ final class DeadCellsModel: TrainerHostModel {
         if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
         if launching || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
         if liveReady { return .init(key: "host.connected") }
-        if detached { return .init(key: "host.disconnected") }
+        if disconnectCheck == .unknown { return .init(key: "deadcells.live.unknownOutcome") }
+        if case .refused(let reason) = disconnectCheck { return reason }
+        if detached || recheckingPID != nil { return statusTitle }
         if gameRunning { return .init(key: "deadcells.status.externalGame") }
         return .init(key: "deadcells.status.connectionUnavailable")
     }
@@ -164,6 +176,10 @@ final class DeadCellsModel: TrainerHostModel {
         if detached {
             return .action(title: .init(key: "host.connectGame"), enabled: unavailableReason(.liveState) == nil,
                            perform: { self.connectFromHost(reason: .manual) })
+        }
+        if recheckingPID != nil {
+            return .action(title: .init(key: "host.refreshStatus"), enabled: unavailableReason(.liveState) == nil,
+                           perform: refreshFromHost)
         }
         if launching || live?.pid != nil {
             return .action(title: statusTitle, enabled: false)
@@ -254,7 +270,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     func connectFromHost(reason: TrainerHostConnectReason) {
         guard reason == .manual, detached, hostActionsEnabled, !admission.requiresTargetRestart,
-              let pid = live?.pid, unavailableReason(.liveState) == nil else { return }
+              let pid = sessionPID, unavailableReason(.liveState) == nil else { return }
         connectionChange = .reconnect(pid: pid)
         send(.liveState, operation: "host.connectGame", announceSuccess: false,
              completion: { [weak self] _ in self?.connectionChange = nil })
@@ -264,7 +280,14 @@ final class DeadCellsModel: TrainerHostModel {
         guard liveReady, hostActionsEnabled, let pid = live?.pid, unavailableReason(.liveDisable) == nil else { return }
         connectionChange = .detach(pid: pid)
         clearWardrobeChoices()
+        let failed = { [weak self] (failure: BackendFailure) in
+            guard let self, self.recheckingPID == pid, self.disconnectCheck == .pending else { return }
+            self.disconnectCheck = failure.outcomeUnknown ? .unknown :
+                .refused(.init(key: failure.presentation, arguments: failure.presentationArguments))
+            self.runtimeIssue = self.connectionDetailText
+        }
         send(.liveDisable, operation: "host.disconnectGame", announceSuccess: false,
+             reply: { if let failure = $0.failure { failed(failure) } }, failed: failed,
              completion: { [weak self] _ in self?.connectionChange = nil })
     }
 
@@ -310,8 +333,8 @@ final class DeadCellsModel: TrainerHostModel {
 
     func refreshFromHost() {
         guard hostActionsEnabled else { return }
-        let request: DeadCellsRequest = if !detached && live?.pid != nil {
-            admission.requiresTargetRestart ? .liveReadOnlyState : .liveState
+        let request: DeadCellsRequest = if !detached && sessionPID != nil {
+            admission.requiresTargetRestart || recheckingPID != nil ? .liveReadOnlyState : .liveState
         } else {
             .status
         }
@@ -365,7 +388,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func hostDidBecomeActive() {
-        if !detached, live?.pid != nil { refreshFromHost() }
+        if !detached, sessionPID != nil { refreshFromHost() }
     }
 
     private func startStartupProbe() {
@@ -862,6 +885,7 @@ final class DeadCellsModel: TrainerHostModel {
         announceSuccess: Bool = true,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
+        failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
         switch request {
@@ -876,6 +900,7 @@ final class DeadCellsModel: TrainerHostModel {
             announceSuccess: announceSuccess,
             started: started,
             reply: reply,
+            failed: failed,
             completion: completion
         )
     }
@@ -962,11 +987,26 @@ final class DeadCellsModel: TrainerHostModel {
                 runtimeIssue = .init(key: "deadcells.live.observationDelayed")
                 return
             }
-            runtimeIssue = nil
             if observation.phase == .stopped {
                 clearLiveObservation()
                 return
             }
+            // The old disable receipt cannot confirm a new observation. Only
+            // fresh readback can settle the intent; never resend the reset.
+            switch disconnectCheck {
+            case .unknown: return
+            case .pending:
+                guard observation.pid == recheckingPID, observation.phase == .ready,
+                      observation.effectsCleared else { return }
+                detached = true
+                runtimeIssue = nil
+            case .refused(let reason):
+                runtimeIssue = reason
+            case nil:
+                runtimeIssue = nil
+            }
+            disconnectCheck = nil
+            recheckingPID = nil
             if observation.phase == .ready, target.isRunning {
                 switch connectionChange {
                 case .detach(let pid) where pid == observation.pid:
@@ -1038,32 +1078,43 @@ final class DeadCellsModel: TrainerHostModel {
         live = current
     }
 
-    private func clearLiveObservation() {
+    private func clearLiveObservation(rechecking pid: Int32? = nil, retiringWorker: Bool = false) {
         stopStartupProbe()
         if live != nil { runGeneration &+= 1 }
         live = nil
         selectedEquipmentSlot = nil
         selectedMutationToAdd = nil
         selectedMutationToRemove = nil
-        detached = false
+        recheckingPID = pid
+        if pid == nil { detached = false }
+        // A replacement worker inherits the warning, never the old owner.
+        if !retiringWorker || disconnectCheck != .unknown {
+            disconnectCheck = nil
+            if pid != nil, case .detach = connectionChange { disconnectCheck = .pending }
+            runtimeIssue = nil
+        }
         connectionChange = nil
         selectedLiveExitID = nil
-        runtimeIssue = nil
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        let previous = target
         target = observation
         diagnostics = []
-        if !observation.isRunning || (observation.processIdentifier != nil && live?.pid != observation.processIdentifier) {
+        if !observation.isRunning || (observation.processIdentifier != nil && sessionPID != observation.processIdentifier) {
             clearLiveObservation()
+        } else if previous.isRunning, previous != observation, live?.phase == .ready {
+            // A definitive launch may follow discovery of this PID. Retire the
+            // run immediately; Core's refresh can confirm the worker still owns it.
+            clearLiveObservation(rechecking: live?.pid)
         }
     }
 
-    func backendWillRestart() { clearLiveObservation() }
+    func backendWillRestart() { clearLiveObservation(retiringWorker: true) }
 
     func backendDidStop() {
         launching = false
-        clearLiveObservation()
+        clearLiveObservation(retiringWorker: true)
         diagnostics = []
         // Only accepted settings outlive the worker. Its queue and live
         // observation belong to the retired session.

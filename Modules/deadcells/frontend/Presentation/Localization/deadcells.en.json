@@ -347,6 +347,7 @@
     "deadcells.live.exitUnavailable": "This exit is unavailable from the current level.",
     "deadcells.live.enemyUnavailable": "This enemy is unavailable in the current encounter.",
     "deadcells.live.noObservation": "Available during a run",
+    "deadcells.status.disconnectPending": "Disconnect pending",
     "deadcells.status.launching": "Starting Dead Cells…",
     "deadcells.status.waiting": "Continue into a run to connect.",
     "deadcells.status.externalGame": "Dead Cells was opened outside the trainer.",

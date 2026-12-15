@@ -83,6 +83,8 @@ def ready(adapter):
 
 
 class LifecycleFixture(DeadCellsAdapter):
+    delayed_recheck = False
+
     def dispatch(self, command, params, request_id):
         if native_fixture():
             # Replace only launch and the game process. The real adapter,
@@ -113,7 +115,9 @@ class LifecycleFixture(DeadCellsAdapter):
                 {"kind": "independent"},
             )
         if command == "live_disable":
-            if mode == "unknown":
+            if mode == "disconnect-refused":
+                raise AdapterError("action_unavailable", "deadcells.live.actionUnavailable")
+            if mode in ("unknown", "disconnect-unknown"):
                 raise AdapterError("outcome_unknown", "deadcells.live.unknownOutcome")
             effects.update(cleared)
         elif command == "live_add_scroll":
@@ -147,7 +151,20 @@ class LifecycleFixture(DeadCellsAdapter):
             assert params == {"runId": 12, "action": "add", "slot": "weapon1", "token": 2, "id": expected}
             added.append(expected)
         elif command == "live_state" and params == {"readOnly": True}:
-            effects["gameSpeed"] = 0.5
+            if mode == "scroll-reused":
+                if not self.delayed_recheck:
+                    self.delayed_recheck = True
+                    return ScopedReply(
+                        {"live": {"phase": "stale", "pid": pid, "runId": 12, "rows": []}, "connected": True},
+                        {"kind": "process", "pid": pid},
+                    )
+                return ScopedReply(
+                    {"live": {"phase": "stopped", "rows": []}, "connected": False}, {"kind": "observation"}
+                )
+            if mode.startswith("disconnect-"):
+                effects["extraJumps"] = 9
+            else:
+                effects["gameSpeed"] = 0.5
         elif command == "live_state" and (home / "miss-one-status").exists():
             (home / "miss-one-status").unlink()
             return ScopedReply(
@@ -188,6 +205,8 @@ for line in sys.stdin:
         (home / "advance").unlink()
         adapter.live.process.advance(step)
     encoded = router.handle_encoded(request)
+    if mode.startswith("disconnect-") and request["command"] == "live_disable":
+        step = "disable"
     if step:
         # Hold an already encoded shipping reply, not a hand-authored model payload.
         (home / f"held-{step}").touch()
@@ -195,6 +214,8 @@ for line in sys.stdin:
         while not (home / f"release-{step}").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert (home / f"release-{step}").exists(), step
+        if mode == "disconnect-eof":
+            os._exit(17)
     if mode.startswith("held-") and request["command"] in ("disable_all", "load_profile"):
         desired = json.loads(encoded)["result"]["desired"]
         assert desired == adapter.desired and desired["infiniteHealth"] is False
@@ -321,13 +342,14 @@ func requests() -> [String] {
 }
 NSApplication.shared.setActivationPolicy(.accessory)
 var missingSnapshots = 0
+var launchGeneration: UInt = 0
 let monitor = TrainerTargetProcessMonitor(snapshot: {
     // An unbundled executable publishes no NSWorkspace launch notice. Only
     // a Host presence refresh can read this later process observation.
     let file = home.appendingPathComponent("native.pid")
     let identifier = (try? String(contentsOf: file, encoding: .ascii)).flatMap(Int32.init)
     if identifier == nil { missingSnapshots += 1 }
-    return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: 0, processIdentifier: identifier)
+    return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: launchGeneration, processIdentifier: identifier)
 })
 let client = BackendClient(
     process: BackendProcess(
@@ -668,7 +690,65 @@ if mode == "clean" {
     }
     model.completeCollectorBlueprint()
 }
-if mode != "unknown" {
+if mode.hasPrefix("disconnect-") {
+    let before = session.lifecycleID
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("hold the explicit disconnect receipt") {
+        model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("held-disable").path)
+    }
+    launchGeneration += 1
+    monitor.refresh()
+    precondition(model.live == nil && !model.connected && model.statusTitle.key == "deadcells.status.disconnectPending")
+    try Data().write(to: home.appendingPathComponent("release-disable"))
+    if mode == "disconnect-eof" {
+        wait("the worker must restart after losing the disconnect reply") {
+            session.lifecycleID != before && model.hostActionsEnabled
+        }
+        precondition(model.live == nil && !model.connected && model.connectionDetailText.key == "deadcells.live.unknownOutcome",
+                     "lost disconnect did not remain unknown across worker replacement")
+        let retired = requests()
+        model.refreshFromHost()
+        wait("the replacement may refresh without adopting the retired owner") { !model.busy }
+        precondition(requests() == retired && requests().last == "live_disable")
+        precondition(model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
+    } else {
+        wait("owner recheck after a delayed disconnect") {
+            !model.busy && requests().last == "live_state:readOnly"
+        }
+        precondition(requests().suffix(2) == ["live_disable", "live_state:readOnly"])
+        let checked = requests()
+        if mode == "disconnect-late" {
+            precondition(!model.connected && model.statusTitle.key == "host.disconnected")
+            precondition(model.live?.effectsCleared == true && model.live?.value("extraJumps") == 9)
+            model.refreshFromHost()
+            wait("explicit disconnect remains in effect") { !model.busy }
+            precondition(requests() == checked && !model.connected)
+            model.connectFromHost(reason: .manual)
+            wait("only a manual reconnect can resume") { model.liveReady && !model.busy }
+        } else if mode == "disconnect-refused" {
+            precondition(model.liveReady && model.live?.value("extraJumps") == 9 && model.live?.hasActiveEffects == true,
+                         "a known refusal left the confirmed active session pending")
+            precondition(model.hostCurrentIssues.first?.text.key == "deadcells.live.actionUnavailable")
+            precondition(context.connectionStatusCard(onLaunch: model.launchActionFromHost).primaryActionEnabled)
+            precondition(requests() == checked)
+            try FileManager.default.removeItem(at: home.appendingPathComponent("native.pid"))
+            monitor.refresh()
+            waitForLaunchAdmission()
+        } else {
+            precondition(!model.connected && !model.canPerformRunAction("addScroll"))
+            precondition(model.live == nil && model.connectionDetailText.key == "deadcells.live.unknownOutcome")
+            precondition(model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
+            model.connectFromHost(reason: .manual)
+            model.performRunShortcut("addScroll")
+            precondition(!model.busy && requests() == checked)
+            context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+            wait("unknown reset still permits read-only refresh") {
+                !model.busy && requests() == checked + ["live_state:readOnly"]
+            }
+            precondition(!model.connected && model.connectionDetailText.key == "deadcells.live.unknownOutcome")
+        }
+    }
+} else if mode != "unknown" {
     let scrollShortcut = DeadCellsShortcutStore.defaultLayout()[.addScroll]!
     precondition(model.runShortcutText("addScroll") == scrollShortcut.displayText)
     precondition(model.canPerformRunAction("addScroll"))
@@ -683,6 +763,16 @@ if mode != "unknown" {
         try "4321".write(to: home.appendingPathComponent("native.pid"), atomically: true, encoding: .ascii)
         monitor.refresh()
         precondition(!model.liveReady && monitor.targetObservation.processIdentifier == 4321)
+    } else if mode == "scroll-reused" || mode == "scroll-late-launch" {
+        // A definitive launch can follow discovery of the same PID or replace
+        // the process without an intervening "not running" observation.
+        let generation = model.runGeneration
+        launchGeneration += 1
+        monitor.refresh()
+        precondition(monitor.targetObservation.processIdentifier == 1234)
+        precondition(model.live == nil && !model.connected && model.runGeneration != generation,
+                     "a new launch retained the previous run for the same PID")
+        precondition(model.selectedEquipmentSlot == nil && model.liveValue("money") == nil)
     }
     try Data().write(to: home.appendingPathComponent("release-scroll"))
     wait("the scroll request lane should settle") { !model.busy }
@@ -742,6 +832,24 @@ if mode != "unknown" {
         precondition(monitor.targetObservation.processIdentifier == 4321 && model.live?.pid == 4321)
         precondition(!model.backendStatus.requiresTargetRestart && model.canPerformRunAction("addScroll"))
         precondition(!model.infiniteHealthEnabled && model.gameSpeed == 1)
+    } else if mode == "scroll-reused" || mode == "scroll-late-launch" {
+        wait("the previous scroll must settle before its owner can be checked") {
+            !model.busy && requests().last == "live_state:readOnly"
+        }
+        precondition(requests().suffix(2) == ["live_add_scroll", "live_state:readOnly"])
+        if mode == "scroll-reused" {
+            precondition(model.live == nil && !model.connected && !model.canPerformRunAction("addScroll"))
+            let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+            precondition(card.primaryActionEnabled)
+            card.performPrimaryAction()
+            wait("manual recheck must not reconnect to a reused PID") {
+                !model.busy && model.connectionDetailText.key == "deadcells.status.externalGame"
+            }
+            precondition(requests().suffix(2) == ["live_state:readOnly", "live_state:readOnly"])
+            precondition(model.live == nil && !model.connected)
+        } else {
+            precondition(model.liveReady && model.gameSpeed == 0.5)
+        }
     } else if mode == "scroll-replaced" {
         precondition(model.live == nil && !model.connected, "stale live receipt attached to the replacement")
     } else if mode == "clean" {
@@ -822,6 +930,9 @@ if mode == "clean" || mode == "unknown" {
         wait("disconnect must settle after a real clear receipt") { !model.liveReady && !model.busy }
         precondition(model.live?.effectsCleared == true)
         let reads = requests()
+        launchGeneration += 1
+        monitor.refresh()
+        precondition(model.live == nil && !model.connected)
         model.refreshFromHost()
         wait("detached refresh should finish without reconnecting") { !model.busy }
         precondition(requests() == reads && !model.liveReady)
@@ -869,7 +980,9 @@ let expected: [String]
 switch mode {
 case "scroll-unknown", "scroll-unknown-card":
     expected = ["live_launch", "live_add_scroll", "live_launch", "live_apply_preferences", "live_disable"]
-case "unknown":
+case "scroll-late-launch":
+    expected = ["live_launch", "live_add_scroll", "live_disable"]
+case "unknown", "disconnect-late", "disconnect-unknown", "disconnect-eof", "disconnect-refused":
     expected = ["live_launch", "live_disable"]
 case "clean":
     expected = ["live_launch", "live_complete_collector", "live_add_scroll", "live_affix", "live_affix",
@@ -899,7 +1012,9 @@ def main() -> None:
         )
         for mode in (
             "host-transitions",
-            "clean", "unknown", "scroll-unknown", "scroll-unknown-card", "scroll-replaced",
+            "disconnect-eof", "disconnect-refused", "disconnect-late", "disconnect-unknown",
+            "scroll-reused", "scroll-late-launch", "clean", "unknown", "scroll-unknown", "scroll-unknown-card",
+            "scroll-replaced",
             "held-reset", "held-profile", "held-newer", "occupied", "transitions",
             "restore-success", "restore-mismatch", "restore-lost", "restore-read-lost",
         ):
@@ -990,7 +1105,7 @@ def main() -> None:
                 assert sets == [
                     {"field": field, "value": True} for field in ("invincible", "unlimitedJumps", "noMalaise", "lifeLock")
                 ] + [{"field": "lifeLock", "value": False}, {"field": "extraJumps", "value": 5}], sets
-            if mode != "unknown":
+            if mode != "unknown" and not mode.startswith("disconnect-"):
                 records = [
                     json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()
                 ]

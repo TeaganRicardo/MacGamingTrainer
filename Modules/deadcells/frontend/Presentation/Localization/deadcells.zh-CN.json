@@ -347,6 +347,7 @@
     "deadcells.live.exitUnavailable": "当前关卡无法前往这个出口。",
     "deadcells.live.enemyUnavailable": "当前遭遇无法生成这个敌人。",
     "deadcells.live.noObservation": "进入一局后可用",
+    "deadcells.status.disconnectPending": "断开待确认",
     "deadcells.status.launching": "正在启动《死亡细胞》…",
     "deadcells.status.waiting": "进入一局游戏即可连接。",
     "deadcells.status.externalGame": "《死亡细胞》由修改器外部启动。",
