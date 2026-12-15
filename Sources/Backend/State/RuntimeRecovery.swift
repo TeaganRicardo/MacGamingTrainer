@@ -39,6 +39,18 @@ enum RecoveryOutcome: String {
     case unknown, confirmed
 }
 
+enum RuntimeLifecycle {
+    case detached, waiting, ready, fenced
+
+    /// Only unresolved evidence requires a restart. A confirmed receipt can
+    /// still block readiness without turning a disconnect into a warning.
+    static func project(bound: Bool, verifiedReady: Bool, busy: Bool, evidence: RecoveryOutcome?) -> Self {
+        if evidence == .unknown { return .fenced }
+        guard bound else { return .detached }
+        return verifiedReady && !busy && evidence == nil ? .ready : .waiting
+    }
+}
+
 struct RecoveryRequest {
     let dispatchID = UUID()
     let lifetime: ProcessLifetime
@@ -196,13 +208,40 @@ final class RuntimeRecoveryJournal {
         }
     }
 
-    func describe(observing: ProcessLifetime? = nil) throws -> [String: Any]? {
-        guard let document = try read(), observing?.replaces(document.lifetime) != true,
-              let row = document.requests.first(where: { $0.outcome == .unknown }) ?? document.requests.last else {
-            return nil
+    /// An active reservation is also encoded as unknown. Exclude only the
+    /// row owned by this dispatch, never another marker with the same method.
+    private func evidence(observing: ProcessLifetime?, excluding request: RecoveryRequest? = nil) throws
+        -> (lifetime: ProcessLifetime, row: RecoveryDocument.Entry)? {
+        let document: RecoveryDocument
+        let active: Int?
+        if let request, let owned = try ownedRow(request) {
+            (document, active) = owned
+        } else {
+            guard let stored = try read() else { return nil }
+            (document, active) = (stored, nil)
         }
-        var result = row.payload
-        result["pid"] = document.lifetime.pid
+        guard observing?.replaces(document.lifetime) != true else { return nil }
+        let rows = document.requests
+        let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
+        guard let index = unknown ?? rows.indices.last(where: { $0 != active }) else { return nil }
+        return (document.lifetime, rows[index])
+    }
+
+    func lifecycle(bound: ProcessLifetime?, verifiedReady: Bool, inFlight: RecoveryRequest?,
+                   observing: ProcessLifetime? = nil) throws -> RuntimeLifecycle {
+        // Only a detached observer may report a replacement. A bound session
+        // must still match the journal, exactly as for requireClear.
+        let active = inFlight.flatMap { bound?.same($0.lifetime) == true ? $0 : nil }
+        let record = try evidence(observing: bound == nil ? observing : nil, excluding: active)
+        if let bound, let record, !bound.same(record.lifetime) { throw RecoveryFailure.lifetime }
+        return .project(bound: bound != nil, verifiedReady: verifiedReady, busy: inFlight != nil,
+                        evidence: record?.row.outcome)
+    }
+
+    func describe(observing: ProcessLifetime? = nil) throws -> [String: Any]? {
+        guard let record = try evidence(observing: observing) else { return nil }
+        var result = record.row.payload
+        result["pid"] = record.lifetime.pid
         return result
     }
 }

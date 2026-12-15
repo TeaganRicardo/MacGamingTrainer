@@ -17,7 +17,12 @@ final class RuntimeTargetSession<Settings, Observation> {
     private var verifiedReady = false
     private var inFlight: RecoveryRequest?
     private var revision = UUID()
-    var ready: Bool { verifiedReady && inFlight == nil }
+
+    // Admission reads the last verified observation without re-reading the journal.
+    var ready: Bool {
+        RuntimeLifecycle.project(bound: binding != nil, verifiedReady: verifiedReady,
+                                 busy: inFlight != nil, evidence: nil) == .ready
+    }
 
     init(journal: RuntimeRecoveryJournal, desired: Settings) {
         self.journal = journal
@@ -61,11 +66,15 @@ final class RuntimeTargetSession<Settings, Observation> {
         self.verifiedReady = verifiedReady
         guard verifiedReady, inFlight == nil else { return }
         self.verifiedReady = false
-        do {
-            if retireConfirmed { try journal.retireConfirmed(owner.lifetime) }
-            else { try journal.requireClear(owner.lifetime) }
-        } catch RecoveryFailure.unknown, RecoveryFailure.confirmed { return }
-        self.verifiedReady = true
+        if retireConfirmed {
+            do { try journal.retireConfirmed(owner.lifetime) }
+            catch RecoveryFailure.unknown, RecoveryFailure.confirmed { return }
+            self.verifiedReady = true
+        } else {
+            // Do not publish readiness until the journal read has succeeded.
+            self.verifiedReady = try journal.lifecycle(bound: owner.lifetime, verifiedReady: true,
+                                                       inFlight: nil) == .ready
+        }
     }
 
     /// Persist the unknown record before dispatch and keep it on timeout or

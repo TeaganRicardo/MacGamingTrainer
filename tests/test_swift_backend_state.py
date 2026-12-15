@@ -49,6 +49,7 @@ func require(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) th
 }
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 func path(_ file: String) -> URL { root.appendingPathComponent(file) }
+try checkRuntimeLifecycle(root)
 func verifyVersions() throws {
     let settings = VersionedDocumentStore(path: path("settings.json"), versions: 1...2)
     let old = try settings.load()!
@@ -244,6 +245,8 @@ for journal in [single, multi] {
     do { _ = try session.begin(owner, method: "oneshot"); fatalError("replayed") }
     catch RecoveryFailure.unknown {}
     session.detach()
+    try require(try journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil,
+                                      observing: owner.lifetime) == .fenced)
     try require(try Data(contentsOf: journal.path) == original)
     try require(try journal.describe()?["method"] as? String == "old-mutation")
     let replacement = try probe.locate { _ in }!
@@ -480,6 +483,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")),
+        ROOT / "tests/fixtures/swift/RuntimeLifecycle.swift",
         ROOT / "tests/fixtures/swift/BootstrapPipeProbe.swift", main, "-o", binary,
     ], check=True, timeout=90)
     launch_worker_fixture(
