@@ -473,6 +473,7 @@
     "hades.error.recoveryFailed": "Unable to read or write the native-operation recovery record. Restart the game, then check the trainer data directory.",
     "hades.fullGodGaugeHelp": "Keeps the gauge full when an Aid is available and preserves its native duration.",
     "hades.error.staleTarget": "The hero changed. Refresh and enter the value again.",
+    "hades.error.legacySettingsBackupFailed": "Could not preserve Hades settings for the previous version. No settings or presets were written.",
     "hades.error.preferencesFailed": "Unable to save trainer settings. Check disk space and directory permissions, then retry.",
     "hades.error.preferencesReadFailed": "Unable to read saved trainer settings. Check the settings file, or load a custom profile to replace them.",
     "hades.error.preferencesNewerFormat": "Trainer settings use a newer data format and were left unchanged. Update the Trainer to use them.",

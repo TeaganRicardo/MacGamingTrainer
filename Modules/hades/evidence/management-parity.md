@@ -38,6 +38,13 @@ Writing both formats into that directory does not help; projecting everything on
 
 ### Between sessions
 
+Before its first incompatible write, the Swift worker keeps the v0.5.1 pair under
+`~/Library/Application Support/MacGamingTrainer/hades/legacy-settings/v0.5.1/`.
+Its manifest records SHA-256 and missing members. A failed backup blocks that write.
+It is retained unchanged; the Trainer never restores it or merges newer changes.
+For data already written in an incompatible format, no legacy pair can be reconstructed.
+This mechanism does not replace a separately verified pre-upgrade copy.
+
 1. Before upgrading, quit the Trainer. Copy `preferences.json` and the **whole** `profiles/` directory from
    `~/Library/Application Support/MacGamingTrainer/hades/` to a separate, version-labelled location. Verify the copies
    against the originals and record anything absent. Keep this copy outside the live directory.
