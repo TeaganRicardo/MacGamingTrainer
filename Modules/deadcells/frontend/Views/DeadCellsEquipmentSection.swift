@@ -25,10 +25,10 @@ struct DeadCellsEquipmentSection: View {
                 DeadCellsGearLevelRow(model: model, item: item).id(target)
                 DeadCellsGearQualityRow(model: model, item: item).id(target)
                 equippedActionRow(DeadCellsCheats.makeLegendary, command: .liveMakeLegendary,
-                                  item: item, action: model.makeLiveEquipmentLegendary)
+                                  item: item, action: model.makeLiveEquipmentLegendary).id(target)
                 DeadCellsEquipmentModifierRow(model: model, item: item).id(target)
                 equippedActionRow(DeadCellsCheats.reforge, command: .liveReforge,
-                                  item: item, action: model.reforgeLiveEquipment)
+                                  item: item, action: model.reforgeLiveEquipment).id(target)
             }
             .trainerGroupedRows()
             spawnPanel
