@@ -19,13 +19,13 @@ sys.path.insert(0, str(ROOT / "tests"))
 from build_swift_worker import build_worker  # noqa: E402
 from core.adapter import GameAdapterContext  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
+from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.workshop import RULES  # noqa: E402
 from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
-from test_deadcells_binary_editor import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
