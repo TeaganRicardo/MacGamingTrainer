@@ -263,15 +263,27 @@ end
 local function immuneToForce(unit)
   return GetThingDataValue({ Id = unit.ObjectId, Property = "ImmuneToForce" }) == true
 end
-local function mountForceImmunity(mounted, enabled)
-  if not enabled and mounted.nativeForceImmunity == nil then return end
-  local current = immuneToForce(mounted.unit)
-  if mounted.nativeForceImmunity == nil then mounted.nativeForceImmunity = current end
-  local desired = enabled or mounted.nativeForceImmunity
-  if current ~= desired then
-    runtime.nativeSetThingProperty({ DestinationId = mounted.objectId, Property = "ImmuneToForce", Value = desired })
+local function forceImmunityOwner(id)
+  -- SetupHeroObject can rebind the same Thing; Combat.lua creates a fresh
+  -- MapState on map load, even if the next _PlayerUnit reuses the numeric ID.
+  local owner = runtime.forceImmunity
+  if owner and owner.map == MapState and owner.id == id then return owner end
+end
+local function mountForceImmunity(unit, enabled)
+  local id = unit.ObjectId
+  local owner = forceImmunityOwner(id)
+  if enabled or owner then
+    local current = immuneToForce(unit)
+    if not owner then
+      owner = { map = MapState, id = id, native = current }
+      runtime.forceImmunity = owner
+    end
+    local desired = enabled or owner.native
+    if current ~= desired then
+      runtime.nativeSetThingProperty({ DestinationId = id, Property = "ImmuneToForce", Value = desired })
+    end
   end
-  if not enabled then mounted.nativeForceImmunity = nil end
+  if not enabled then runtime.forceImmunity = nil end
 end
 local function mount(unit, rebuilt)
   local mounted = runtime.mounted
@@ -289,7 +301,7 @@ local function mount(unit, rebuilt)
     assert(type(SetPlayerVulnerable) == "function", "hades.error.outcomeUnknown")
     SetPlayerVulnerable(trainerFlag)
   end
-  mountForceImmunity(mounted, desired.invincibility)
+  mountForceImmunity(unit, desired.invincibility)
   mountIncomingDamage(unit)
   refillAmmo(unit)
   if desired.fullHealth and playable(unit) then unit.Health = unit.MaxHealth; UpdateHealthUI() end
@@ -492,12 +504,12 @@ local function installHooks()
   hook("SetThingProperty", function(original)
     runtime.nativeSetThingProperty = original
     return function(args, ...)
-      local mounted = runtime.mounted
-      if args.Property == "ImmuneToForce" and runtime.features.invincibility
-          and mounted and mounted.nativeForceImmunity ~= nil
-          and args.DestinationId == mounted.objectId and mounted.unit == hero() then
-        mounted.nativeForceImmunity = args.Value
-        if not args.Value then return end
+      if args.Property == "ImmuneToForce" and runtime.features.invincibility then
+        local owner = forceImmunityOwner(args.DestinationId)
+        if owner then
+          owner.native = args.Value
+          if not args.Value then return end
+        end
       end
       return original(args, ...)
     end
@@ -505,7 +517,6 @@ local function installHooks()
   hook("SetupHeroObject", function(original)
     return function(...)
       local unit = hero()
-      if runtime.mounted then runtime.mounted.nativeForceImmunity = nil end
       if unit then runtime.movementOwners[unit] = nil end
       runtime.propertyDepth = runtime.propertyDepth + 1
       local result = table.pack(original(...))
@@ -1011,7 +1022,7 @@ function runtime.status()
     dormantFeatures[name] = requested and not owned
   end
   local invincible = ready and type(unit.InvulnerableFlags) == "table"
-    and unit.InvulnerableFlags[trainerFlag] == true and immuneToForce(unit)
+    and unit.InvulnerableFlags[trainerFlag] == true and forceImmunityOwner(unit.ObjectId) ~= nil and immuneToForce(unit)
   activeFeatures.invincibility = activeFeatures.invincibility and invincible
   activeFeatures.fullHealth = activeFeatures.fullHealth and unit.Health == unit.MaxHealth or false
   activeFeatures.infiniteAmmo = activeFeatures.infiniteAmmo and type(unit.Weapons) == "table"

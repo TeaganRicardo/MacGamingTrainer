@@ -104,6 +104,7 @@ local function newHero(id)
 end
 CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
 -- Thing properties belong to the engine object, independent of damage flags.
+MapState = {}
 local things = {}
 function GetThingDataValue(args)
   return things[args.Id] and things[args.Id][args.Property] or false
@@ -133,9 +134,12 @@ function ApplyUnitPropertyChanges(unit, changes)
   end
 end
 -- Native SetupHeroObject clears protection each room and rebinds the native object.
-function SetupHeroObject(run)
-  run.Hero.ObjectId = run.Hero.ObjectId + 1
-  things[run.Hero.ObjectId] = {}
+function SetupHeroObject(run, binding)
+  if binding ~= "rebind" then
+    MapState = {}
+    run.Hero.ObjectId = run.Hero.ObjectId + 1
+    things[run.Hero.ObjectId] = {}
+  end
   run.Hero.InvulnerableFlags = {}
   run.InvulnerableFlags = {}
   run.Hero.properties = {
@@ -717,6 +721,24 @@ do
   assert(runtime.set_feature("invincibility", true).invincible, "re-enable did not restore knockback protection")
   runtime.set_feature("invincibility", false)
   assert(not things[id].ImmuneToForce)
+
+  runtime.set_feature("invincibility", true)
+  SetupHeroObject(CurrentRun, "rebind")
+  assert(things[id].ImmuneToForce and runtime.status().invincible, "same-object setup lost protection")
+  runtime.set_feature("invincibility", false)
+  assert(not things[id].ImmuneToForce, "same-object setup recaptured Trainer immunity as native")
+
+  -- A new map can bind a new Thing under the same numeric ID.
+  -- Its native property, not the old Thing's baseline, must survive disabling.
+  for _, native in ipairs({ true, false }) do
+    runtime.set_feature("invincibility", true)
+    MapState = {}
+    things[id] = { ImmuneToForce = native }
+    SetupHeroObject(CurrentRun, "rebind")
+    assert(things[id].ImmuneToForce and runtime.status().invincible, "new Thing lost protection")
+    runtime.set_feature("invincibility", false)
+    assert(things[id].ImmuneToForce == native, "new Thing inherited old immunity")
+  end
 end
 runtime.set_feature("invincibility", true)
 runtime.set_feature("damageMultiplier", 3)
