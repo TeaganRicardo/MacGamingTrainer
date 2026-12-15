@@ -7,12 +7,16 @@ extension Hades2SaveAdvanced {
         private(set) var indices: [Int]
         enum Vector { case names, extras }
         let vector: Vector?
+        let appendAt: Int?
         let mainPath: [Key]?
         var main: Bool { mainPath != nil }
         let before: LuaValue
         let after: LuaValue?
 
-        var unchanged: Bool { after.map { before.sameEncoding(as: $0) } ?? false }
+        var unchanged: Bool {
+            if appendAt != nil { return after == nil }
+            return after.map { before.sameEncoding(as: $0) } ?? false
+        }
 
         var structural: Bool {
             if after == nil { return true }
@@ -22,7 +26,7 @@ extension Hades2SaveAdvanced {
         }
 
         func invalidatesDraft(at path: [Int]) -> Bool {
-            if let vector { return vector == .extras && path[0] != 0 }
+            if let vector { return appendAt == nil && vector == .extras && path[0] != 0 }
             if after == nil {
                 if indices.count == 1 { return path[0] >= indices[0] }
                 // Only the final index is serialized in the row ID. Sibling
@@ -35,6 +39,7 @@ extension Hades2SaveAdvanced {
 
         init(row: SaveObject, operation: String, input: Any?) throws {
             vector = row["vector"] as? Vector
+            appendAt = row["appendAt"] as? Int
             indices = vector == nil ? row["payloadIndices"] as! [Int] : []
             mainPath = row["mainPath"] as? [Key]
             before = row["payloadValue"] as! LuaValue
@@ -59,9 +64,17 @@ extension Hades2SaveAdvanced {
             return values.map { $0! }
         }
 
-        func nameBytes() throws -> Data {
-            let names = try sequence()
-            var data = withUnsafeBytes(of: UInt32(names.count).littleEndian) { Data($0) }
+        static func additions(_ edits: [Self], to vector: Vector, count: Int) throws -> [LuaValue] {
+            let members = edits.filter { $0.vector == vector && $0.appendAt != nil }.sorted { $0.appendAt! < $1.appendAt! }
+            guard count + members.count <= (vector == .names ? 1_000_000 : 254) else { throw invalidValue }
+            return try members.enumerated().map { offset, member in
+                guard member.appendAt == count + offset + 1, let value = member.after else { throw invalidValue }
+                return value
+            }
+        }
+
+        static func nameBytes(_ names: [LuaValue]) throws -> Data {
+            var data = Data()
             for name in names {
                 guard case .string(let bytes) = name, bytes.count <= Hades2SaveHeader.maxTextBytes,
                       String(data: bytes, encoding: .utf8) != nil else { throw Self.invalidValue }

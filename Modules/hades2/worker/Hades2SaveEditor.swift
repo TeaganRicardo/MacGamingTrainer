@@ -122,12 +122,19 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
                 if let vector = row["vector"] as? Hades2SaveAdvanced.PayloadEdit.Vector {
+                    if let position = row["appendAt"] as? Int {
+                        // Newly installed keys no longer resolve under their :new identity.
+                        if codec.payloadChanges.contains(where: { $0.appendAt == position && $0.vector == vector }) {
+                            continuous.removeAll { $0 == row["id"] as! String }
+                        }
+                        continue
+                    }
                     switch vector {
                     case .names:
                         guard codec.compactedNames != nil || codec.formatSource != nil else { continue }
                     case .extras:
                         guard codec.payloadChanges.contains(where: {
-                            $0.vector == .extras || ($0.after == nil && $0.indices.count == 1)
+                            ($0.vector == .extras && $0.appendAt == nil) || ($0.after == nil && $0.indices.count == 1)
                         }) else { continue }
                     }
                 } else if let path = row["payloadIndices"] as? [Int] {
@@ -163,24 +170,26 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             } else { input["value"] = edit }
             input["operation"] = "set"
         }
-        // Vector keys are one-based. Stage the original physical child so
-        // direct Unset and membership removal share one review/undo identity.
-        if command == "save_editor_stage", input["operation"] as? String == "removeMembership" {
+        // Map vector commands to the same physical child ID as Review,
+        // revision and Unstage. Only additions may refer to a missing slot.
+        if command == "save_editor_stage", let op = input["operation"] as? String,
+           op == "addMembership" || op == "removeMembership" {
+            let adding = op == "addMembership"
             let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
             guard let id = input["entryId"] as? String,
                   let owner = try? browser.resolve(id, original: document.file),
-                  (owner.row["mutationKinds"] as! [String]).contains("removeMembership"),
+                  (owner.row["mutationKinds"] as! [String]).contains(op),
                   let member = input["value"] as? SaveObject, let key = member["key"] as? SaveObject,
                   key["luaType"] as? String == "number",
                   case .number(let number)? = try? Hades2SaveAdvanced.Key(component: key).lookup,
-                  let position = Int(exactly: number), position > 0, position <= owner.value.entries.count
+                  let position = Int(exactly: number), position > 0,
+                  adding == (position > owner.value.entries.count), !adding || member["value"] != nil
             else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
-            let index = position - 1
-            let row = browser.physical(owner.path, index, .integer(NSNumber(value: position)),
-                                       owner.value.entries[index].value, false, container: true)
+            let row = browser.physical(owner.path, adding ? nil : position - 1, .integer(NSNumber(value: position)),
+                                       .null, false, container: true)
             input["entryId"] = row["id"]
-            input["operation"] = "unset"
-            input.removeValue(forKey: "value")
+            input["operation"] = adding ? "set" : "unset"
+            input["value"] = adding ? member["value"] : nil
         }
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            id.hasPrefix("save-container:") || id.hasPrefix("advanced:") {
@@ -283,7 +292,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 change["before"] = Hades2SaveAdvanced.PayloadEdit.display(before)
                 change["after"] = Hades2SaveAdvanced.PayloadEdit.display(after)
                 changes.append(change)
-                change["beforePresent"] = true
+                change["beforePresent"] = payload.appendAt == nil
                 change["afterPresent"] = payload.after != nil
                 change["typedBefore"] = before
                 change["typedAfter"] = after

@@ -41,6 +41,22 @@ extension Hades2SaveAdvanced {
         var row: SaveObject
         while true {
             guard path.count < 130, case .table = owner else { throw Self.invalid }
+            if suffix == "new", container,
+               path == [.text("payload")] || path == [.text("header"), .text("notable_lua_data")] {
+                guard let position = Int(remaining), position > owner.entries.count else { throw Self.invalid }
+                let key = Key.integer(NSNumber(value: position))
+                row = physical(path, nil, key, .null, false, container: true)
+                if path.first == .text("header") {
+                    row["englishName"] = Self.notable.en
+                    row["name"] = zh ? Self.notable.cn : Self.notable.en
+                }
+                row["editable"] = true
+                row["mutationKinds"] = ["set", "unset"]
+                row["readOnlyReason"] = nil
+                path.append(key)
+                owner = .null
+                break
+            }
             // A missing named field can be created by a supported semantic
             // edit (e.g. a reconstructed gift total), not by editing this ID.
             if suffix == "new", !container, remaining.first == "\"",
