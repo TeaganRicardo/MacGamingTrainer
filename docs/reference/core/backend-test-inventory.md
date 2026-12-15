@@ -94,6 +94,23 @@ against post-#1359 behavior. #1522 covers corrupt members, not disappearing
 sources, hot retarget or interrupted transactions. Carry those, account choice,
 Workshop output ownership and exact large integers into #1517's evidence.
 
+### Dead Cells independent offline contract (#1530)
+
+The existing macOS offline test builds the Swift Host and Worker once, then
+runs a copied stdlib-only driver with isolated Python. Its input is generated;
+the driver needs no legacy imports, game install or real saves.
+
+| Legacy-backed coverage kept | Independent Swift Host assertion |
+| --- | --- |
+| Same-basename slot selection and automatic checkpoint | Distinguish local and two accounts, edit only the selected slot, verify the physical slot and opaque chunks, and open the pre-edit snapshot. |
+| Settings retarget and disappeared account (#1605) | Keep the selected settings destination and draft after a cross-family refusal. Reject explicitly selected missing slot, options and preset, even with a local default. |
+| Corrupt members, restore and checkpoint | Truncated members refuse. Denying write access to a later restore root leaves the damaged baseline intact; retry restores exact membership and bytes and preserves the damaged set in its checkpoint. |
+| Workshop ownership and precision (#1602) | Two input archive versions yield exact large integers and output bytes. A replay yields one folder, existing files stay unchanged, and a failed metadata write leaves neither an export nor staging. |
+
+The original differential, binary and profile checks remain in place. This does
+not make the build legacy-free or cover the post-#1359 connected lifecycle and
+real-game acceptance needed for #1517.
+
 ## Reproduce the file list
 
 Run from the repository root with Python 3.11 or newer. Replace the revision
