@@ -38,9 +38,22 @@ All measurements below were collected on Apple Silicon (`macOS 27.0.1`, Build `2
 | Verification dimension | Status | Notes |
 | --- | --- | --- |
 | Standalone versus unified Host workflow | Unverified | The archive probes do not exercise Hades II through the Host with a sibling module active. |
-| Previous-release rollback between sessions | Unverified | No round trip with existing profiles, Save data, and unresolved receipts was recorded. |
+| Previous-release rollback between sessions | Unverified | The [offline source round trip](#offline-data-rollback) passed; this is not a previous-release archive check. |
 | Performance versus the optimized Python baseline | Unverified | The fixture timings are not a matched comparison of startup, cold and warm connection, first ready, action p50/p95, or peak memory. |
 | Independent runtime Mac without Xcode (`CLT only`) | Unverified | The build host had Xcode. Record CLT, Rosetta where applicable, and other prerequisites separately. |
 | Independent runtime Mac without Xcode or CLT | Unverified | No relocated signed archive was verified in this environment. |
 | Developer ID signed and notarized archive | Not produced by the current workflow | Local archives were signed ad hoc. The [release workflow](../../../.github/workflows/release.yml) verifies a fresh extraction of the ad-hoc signed build and publishes that ZIP unchanged; it does not add Developer ID signing or notarization. |
 | Real installed Hades II Steam game process | Unverified | Unattended smoke tests do not attach to or inject code into a real game process. Real-game first connect, reconnect, actions, Time Warp, and clean shutdown remain for interactive owner acceptance. |
+
+## Offline data rollback
+
+On macOS, run [the opt-in fixture](../tests/hades2_offline_rollback.py) with a separate checkout of the parent of #1648:
+
+```sh
+git worktree add --detach ../mgt-before-hades2-switch 896282642617025184940cc90fb443c4172999c6
+python3 Modules/hades2/tests/hades2_offline_rollback.py ../mgt-before-hades2-switch
+```
+
+At `b6788a0f`, the Host received 44 successful replies across six sequential worker sessions. Each case shared one disposable home across Swift → pre-switch Python → Swift. The workers loaded each other's profiles and shortcuts after changing the active preference to the opposite value. Both selected and opened `Profile2_Temp.sav` with the expected SHA-256 when its validation marker was one nanosecond newer than the main file.
+
+The two cases seeded unknown and confirmed recovery records. With synthetic process presence, both versions reported `restart_required` with the original outcome and request ID. Passive observation did not surface a stale action. Save files and journal stayed byte-identical after each session. This checks Host replies, not rendered UI, game actions, Save writes, live recovery or signed release artifacts.
