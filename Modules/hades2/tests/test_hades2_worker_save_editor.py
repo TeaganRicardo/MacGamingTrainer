@@ -717,9 +717,12 @@ request("scene-detail-readonly", "save_editor_stage", quests,
 
 let linkedScenes = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("story-scenes.json"))) as! [Object]
 for (i, item) in linkedScenes.enumerated() {
-    let file = (item["missing"] as? String).map { content.appendingPathComponent($0) }
+    let file = (item["file"] as? String).map { content.appendingPathComponent($0) }
     let bytes = try file.map { try Data(contentsOf: $0) }
-    if let file { try FileManager.default.removeItem(at: file) }
+    if let file {
+        if let data = item["data"] as? String { try Data(base64Encoded: data)!.write(to: file) }
+        else { try FileManager.default.removeItem(at: file) }
+    }
     let doc = item["history"] as! Bool ? saved : quests
     request("story-scenes-\(i)", "save_editor_query", doc, item["params"] as! Object)
     if let file, let bytes { try bytes.write(to: file) }
@@ -1317,6 +1320,12 @@ def reward_sources(root, game):
     return investigation
 
 
+CONDITIONAL_SCENES = b"""WandererTextLineSets = {
+    WandererB = { GameStateRequirements = { { PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" } } } },
+    OtherVisit = { GameStateRequirements = {} },
+}"""
+
+
 def investigation_cases(root, quests, history):
     scripts = root / "fixture-content/Scripts"
     quest, reset = scripts / "QuestData.lua", scripts / "StoryResetData.lua"
@@ -1402,12 +1411,8 @@ def investigation_cases(root, quests, history):
     }"""
     check("scene-detail-conditions", script, requirements, scene="GuestVisit")
     wanderer = scripts / "NPCData_Wanderer.lua"
-    conditional = b"""WandererTextLineSets = {
-        WandererB = { GameStateRequirements = { { PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" } } } },
-        OtherVisit = { GameStateRequirements = {} },
-    }"""
-    check("scene-detail-conditional", wanderer, conditional, scene="WandererB", language="zh-CN")
-    check("scene-detail-no-event", wanderer, conditional, scene="OtherVisit")
+    check("scene-detail-conditional", wanderer, CONDITIONAL_SCENES, scene="WandererB", language="zh-CN")
+    check("scene-detail-no-event", wanderer, CONDITIONAL_SCENES, scene="OtherVisit")
     check("scene-detail-event-only", wanderer, None, scene="WandererB", language="zh-CN")
     definition, = expected["scene-detail-conditional"]["definitions"]
     assert not definition["cueIDs"] and not definition["partner"] and definition["requirements"]
@@ -1427,23 +1432,29 @@ def investigation_cases(root, quests, history):
 def linked_scene_cases(root, quests, history):
     cases, expected = [], []
 
-    def check(term="Wanderer", language="en", scope="story", missing=None, workspace=quests):
-        params = dict(domain="entities", scope=scope, language=language, search=term)
-        if missing:
-            path = root / "fixture-content" / missing
-            data = path.read_bytes()
-            path.unlink()
+    def check(term="Wanderer", language="en", scope="story", file=None, data=None, workspace=quests):
+        params = dict(domain="entities", scope=scope, language=language, search=term,
+                      stateFilter="all", path=[], offset=0, limit=100)
+        if file:
+            path = root / "fixture-content" / file
+            original = path.read_bytes()
+            if data is None:
+                path.unlink()
+            else:
+                path.write_bytes(data)
         page = workspace.query(**params)
-        if missing:
-            path.write_bytes(data)
+        if file:
+            path.write_bytes(original)
         # Python allows these additional writes. Swift only presents evidence.
         for group in page["entities"]:
             for row in group["items"]:
                 absent = row["id"].startswith("dialogue:") and row["value"] is None
                 if row["editable"] and (row["domain"] == "speechHistory" or absent):
                     row.update(editable=False, mutationKinds=[], reasonCode="readOnly")
-        cases.append(dict(params=params, missing=missing, history=workspace is history))
+        cases.append(dict(params=params, file=file, data=base64.b64encode(data).decode() if data is not None else None,
+                          history=workspace is history))
         expected.append(("records-reopen" if workspace is history else "quests", page))
+        return page
 
     for language in ("en", "zh-CN"):
         check(language=language)
@@ -1451,7 +1462,22 @@ def linked_scene_cases(root, quests, history):
         check("Echo", language)
         check("WandererA", language)
     for path in ("Game/Text/en/Wanderer.sjson", "Scripts/NPCData_Wanderer.lua", "Scripts/StoryResetData.lua"):
-        check(missing=path)
+        check(file=path)
+    # The same cue-less scene used by Detail is discoverable through the
+    # workbench only while both its definition and its Event are present.
+    script = "Scripts/NPCData_Wanderer.lua"
+    for term, language, scope in [("旅人 Echo", "zh-CN", "story"), ("WandererB Echo", "en", "all")]:
+        entity, = check(term, language, scope, script, CONDITIONAL_SCENES)["entities"]
+        assert entity["id"] == "person:Wanderer"
+        assert [row["id"] for row in entity["items"]] == ["speech:/VO/Alternative", "dialogue:WandererB"]
+        assert all(not row["editable"] and not row["mutationKinds"] for row in entity["items"])
+    assert not check("WandererB Echo", file=script)["entities"]
+    comment = b"WandererTextLineSets = {\n WandererB = { -- GameStateRequirements = {}\n },\n}"
+    assert not check("WandererB Echo", file=script, data=comment)["entities"]
+    partner = b'WandererTextLineSets = {\n WandererB = { Partner = "AnotherScene" },\n}'
+    assert check("WandererB Echo", "en", "all", script, partner)["entities"] == [entity]
+    other, = check("OtherVisit", file=script, data=CONDITIONAL_SCENES)["entities"]
+    assert other["id"] == "scene:OtherVisit"
     # Same installed text, different save: only the scene definitions survive.
     check(workspace=history)
     check()

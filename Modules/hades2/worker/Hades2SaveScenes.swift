@@ -51,12 +51,14 @@ struct Hades2SaveScenes {
         guard inputs != hashes else { return }
         self = Hades2SaveScenes()
         hashes = inputs
+        // A Story lookup can match a scene through its localized Event
+        // even when the script has no local cue. Index aliases first.
+        for (language, data) in texts {
+            if let text = String(data: data, encoding: .utf8) { read(text, language: language) }
+        }
         for (name, data) in source.sceneScripts {
             let script = String(decoding: data.dropFirst(data.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0), as: UTF8.self)
             scan(script, file: name)
-        }
-        for (language, data) in texts {
-            if let text = String(data: data, encoding: .utf8) { read(text, language: language) }
         }
     }
 
@@ -85,18 +87,20 @@ struct Hades2SaveScenes {
                 stack.append("")
             } else if text.character(at: token.range.location) == 125, let name = stack.popLast(), stack.count == active {
                 active = nil
-                if target != nil {
+                let key = Data(name.utf8)
+                if target != nil || cues.isEmpty {
+                    guard target != nil || extras[key] != nil else { continue }
                     let body = text.substring(with: NSRange(location: start, length: NSMaxRange(token.range) - start))
                     let words = Hades2SaveSources.words(body)
                     let partner = words.contains { $0 == "Partner" || $0 == "CopyDataFromPartner" }
                     guard !cues.isEmpty || partner || words.contains(where: { $0.contains("GameStateRequirements") })
                     else { continue }
-                    candidates.append(Definition(file: file, line: line, person: person, body: body,
-                                                 cues: cues, partner: partner))
+                    if target != nil {
+                        candidates.append(Definition(file: file, line: line, person: person, body: body,
+                                                     cues: cues, partner: partner))
+                    }
                 }
-                if !cues.isEmpty {
-                    scenes[Data(name.utf8), default: Scene(person: person)].cues += cues
-                }
+                scenes[key, default: Scene(person: person)].cues += cues
             }
         }
     }
