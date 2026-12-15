@@ -122,17 +122,30 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
                 if let vector = row["vector"] as? Hades2SaveAdvanced.PayloadEdit.Vector {
+                    // A :new draft loses its key on installation, replacement or
+                    // compaction. A format shift changes only the vector's own ID.
+                    let position = row["appendAt"] as? Int
+                    let installed = position.map { key in
+                        codec.payloadChanges.contains { $0.vector == vector && $0.appendAt == key }
+                    } ?? false
                     switch vector {
                     case .names:
-                        guard codec.compactedNames != nil || codec.formatSource != nil else { continue }
+                        guard installed || codec.compactedNames != nil || (position == nil && codec.formatSource != nil)
+                            else { continue }
                     case .extras:
-                        guard codec.payloadChanges.contains(where: {
-                            $0.vector == .extras || ($0.after == nil && $0.indices.count == 1)
+                        guard installed || codec.payloadChanges.contains(where: {
+                            ($0.vector == .extras && $0.appendAt == nil) || ($0.after == nil && $0.indices.count == 1)
                         }) else { continue }
                     }
                 } else if let path = row["payloadIndices"] as? [Int] {
-                    let missing = path[0] == 0 && !codec.mainDrafts.contains(row["id"] as! String)
-                    guard missing || codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
+                    let id = row["id"] as! String
+                    let key = (row["newKey"] as? Hades2SaveAdvanced.Key)?.lookup
+                    let missing = path[0] == 0 ? !codec.mainDrafts.contains(id) : key.map { key in
+                        codec.payloadChanges.contains { $0.indices == path && $0.member?.key == key }
+                    } ?? false
+                    guard missing || codec.payloadChanges.contains(where: {
+                        $0.invalidatesDraft(at: path, absent: key != nil)
+                    }) else { continue }
                 } else if let key = Int(raw) {
                     guard let removed = codec.compactedNames?.key, key >= removed else { continue }
                 } else {
@@ -162,6 +175,41 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 verb = "save_editor_unstage"
             } else { input["value"] = edit }
             input["operation"] = "set"
+        }
+        // Map membership commands to the same physical child ID as Review,
+        // revision and Unstage. Only additions may refer to a missing slot.
+        if command == "save_editor_stage", let op = input["operation"] as? String,
+           op == "addMembership" || op == "removeMembership" {
+            let adding = op == "addMembership"
+            let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
+            let invalid = WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation")
+            guard let id = input["entryId"] as? String,
+                  let owner = try? browser.resolve(id, original: document.file),
+                  (owner.row["mutationKinds"] as! [String]).contains(op),
+                  let member = input["value"] as? SaveObject, let key = member["key"] as? SaveObject,
+                  let typed = try? Hades2SaveAdvanced.Key(component: key), !adding || member["value"] != nil
+            else { throw invalid }
+            let container = id.hasPrefix("save-container:")
+            let row: SaveObject
+            if container, owner.path == [.text("payload")] || owner.path == [.text("header"), .text("notable_lua_data")] {
+                guard case .number(let number) = typed.lookup, let position = Int(exactly: number), position > 0,
+                      adding == (position > owner.value.entries.count) else { throw invalid }
+                row = browser.physical(owner.path, adding ? nil : position - 1, .integer(NSNumber(value: position)),
+                                       .null, false, container: true)
+            } else if adding {
+                row = browser.physical(owner.path, nil, typed, .null, false, container: container)
+            } else {
+                // Resolve again through the ordinary physical child path below.
+                // A duplicate key or ambiguous parent never authorizes a write.
+                guard let index = owner.value.entries.firstIndex(where: {
+                    Hades2SaveAdvanced.Key($0.key) == typed.lookup
+                }) else { throw invalid }
+                row = browser.physical(owner.path, index, .init(owner.value.entries[index].key), .null, false,
+                                       container: container)
+            }
+            input["entryId"] = row["id"]
+            input["operation"] = adding ? "set" : "unset"
+            input["value"] = adding ? member["value"] : nil
         }
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            id.hasPrefix("save-container:") || id.hasPrefix("advanced:") {
@@ -264,7 +312,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 change["before"] = Hades2SaveAdvanced.PayloadEdit.display(before)
                 change["after"] = Hades2SaveAdvanced.PayloadEdit.display(after)
                 changes.append(change)
-                change["beforePresent"] = true
+                change["beforePresent"] = !payload.adding
                 change["afterPresent"] = payload.after != nil
                 change["typedBefore"] = before
                 change["typedAfter"] = after

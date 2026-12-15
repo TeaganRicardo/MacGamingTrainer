@@ -123,13 +123,14 @@ struct Hades2SaveAdvanced {
             var row = physical(prefix, index, key, value(), ambiguous, container: container || root)
             if container, prefix.first == .text("payload"), !ambiguous {
                 row["editable"] = true
-                row["mutationKinds"] = ["set", "unset"]
+                row["mutationKinds"] = Self.operations(value())
                 row["readOnlyReason"] = nil
             } else if (root && key == .text("payload")) ||
                       (container && prefix == [.text("header")] &&
                        (document.header.scalarRanges[key.display] != nil || key == .text("notable_lua_data"))) {
                 row["editable"] = true
-                row["mutationKinds"] = ["set"]
+                row["mutationKinds"] = key == .text("payload") || key == .text("notable_lua_data")
+                    ? ["set", "addMembership", "removeMembership"] : ["set"]
                 row["readOnlyReason"] = nil
             }
             if let labels {
@@ -242,7 +243,7 @@ struct Hades2SaveAdvanced {
         return found
     }
 
-    private static let notable: Names = ("Notable Lua data names", "关键 Lua 数据名称")
+    static let notable: (en: String, cn: String) = ("Notable Lua data names", "关键 Lua 数据名称")
 
     private static func headerFields(_ h: Hades2SaveHeader) -> [(key: String, names: Names, value: LuaValue)] {
         func number(_ n: some BinaryInteger) -> LuaValue { .number(bits: Double(n).bitPattern) }

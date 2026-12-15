@@ -57,6 +57,36 @@ Shared Hades consumers for #1528 (names under `tests/` and
   even though none imports a backend directly. Verify which call actually asks
   for layout; a compiler import alone is not evidence it did so.
 
+## Core and Reference exit checks (#1528)
+
+The original table is historical. Keep the old differential checks running.
+The following oracles do not import the old implementation, including in
+their children. Tooling can still build the executables before this boundary.
+
+| Behavior retained | Independent check |
+| --- | --- |
+| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_client_reliability.py`, `test_backend_reply_callbacks.py` and `test_backend_session_recovery.py` with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. These use `portable_runtime_core_module`, not the product layout subprocess. |
+| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and `test_backend_large_message_lifecycle.py` independently of Python's file session. |
+| Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | `test_development_worker_restart.py` → `worker_recovery.py` checks exact replies, journal bytes and synthetic effect counts across fresh workers. Keep `reference_replay.py` and the headless runner as differential tooling, not as the oracle. |
+| Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
+
+The three prebuilt Python drivers above live in `tests/fixtures/reference_fixture/`
+and run with `-I -S`. Only `worker_exchange` in `portable_worker_fixture`
+loads Python framing. Keep the Reference project builder and Python package,
+source-import, static-check and compiler-layout tests for their own toolchains.
+The embedded Core Save manager and generic editor workers remain useful UI
+comparisons; the native transaction tests do not replace their visual coverage.
+
+Remaining comparison-helper consumers (including non-entry helpers):
+`lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
+both Hades games; `persistence_test_helpers` also serves atomic persistence.
+`save_transaction_fixture` serves both games' editor recovery, Hades I's
+interrupted Apply, and Core generic editing, retention, restore, service and
+structured edits. `module_contract_helpers` serves all three module contracts,
+cross-game isolation, localization, fixture preference isolation, command,
+native tool path and standard-control checks. Recount these imports before
+removing a helper; none is a reason to delete its legacy assertion now.
+
 ## Remaining handoffs
 
 **Core/Reference (#1528).** Keep build-validation and Python harness tests.
