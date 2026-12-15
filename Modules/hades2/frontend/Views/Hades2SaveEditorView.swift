@@ -250,7 +250,7 @@ struct Hades2SaveEditorView: View {
 
     private func requestClose() {
         if let closeWindow { closeWindow() }
-        else if model.requestClose(afterDiscard: { dismiss() }) { dismiss() }
+        else if model.requestClose(.window, decide: { if $0 { dismiss() } }) { dismiss() }
     }
 
     private var selectedSection: Hades2SaveWorkbenchSection? {
@@ -960,13 +960,13 @@ private struct SaveEditorDiscardSheet: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
     func updateNSView(_ view: Anchor, context: Context) {
-        guard presented, !view.presenting else { return }
+        guard presented, !view.presenting, let window = view.window else { return }
         view.presenting = true
-        DispatchQueue.main.async { [weak view] in
-            guard let view, let window = view.window else { return }
-            let editor = window.firstResponder as? NSTextView
-            let field = editor?.isFieldEditor == true ? editor?.delegate as? NSTextField : nil
-            let selection = editor?.selectedRange()
+        let editor = window.firstResponder as? NSTextView
+        let field = editor?.isFieldEditor == true ? editor?.delegate as? NSTextField : nil
+        let selection = editor?.selectedRange()
+        DispatchQueue.main.async { [weak view, weak window, weak field] in
+            guard let view, let window, view.window === window else { return }
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = message
@@ -974,15 +974,21 @@ private struct SaveEditorDiscardSheet: NSViewRepresentable {
             alert.addButton(withTitle: discard).hasDestructiveAction = true
             alert.beginSheetModal(for: window) { [weak view, weak field, weak window] result in
                 if result == .alertSecondButtonReturn {
+                    view?.presenting = false
                     confirm()
                 } else {
-                    cancel()
-                    if let field, let window, field.window === window, window.makeFirstResponder(field),
-                       let selection, let restoredEditor = field.currentEditor() {
-                        restoredEditor.selectedRange = selection
+                    // AppKit restores its sheet responder after the callback.
+                    // Restore editing afterwards, while the pending decision
+                    // still prevents an intervening blur from staging the text.
+                    DispatchQueue.main.async {
+                        if let field, let window, field.window === window, window.makeFirstResponder(field),
+                           let selection, let restoredEditor = field.currentEditor() {
+                            restoredEditor.selectedRange = selection
+                        }
+                        view?.presenting = false
+                        cancel()
                     }
                 }
-                view?.presenting = false
             }
         }
     }

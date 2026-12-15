@@ -425,17 +425,40 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     @Published private(set) var pendingExit: DocumentExit?
-    private var closeAfterDiscard: (() -> Void)?
+    private var closeDecision: ((Bool) -> Void)?
+    private var quitAfterSave: AnyCancellable?
 
     private var hasUnsavedChanges: Bool {
         !pendingActions.isEmpty || !textDrafts.isEmpty || !typedDrafts.isEmpty
             || !membershipDrafts.isEmpty || !retiredDrafts.isEmpty
     }
 
-    func requestClose(afterDiscard: @escaping () -> Void) -> Bool {
-        guard !busy, pendingExit == nil else { return false }
+    func requestClose(_ reason: TrainerToolCloseReason, decide: @escaping (Bool) -> Void) -> Bool {
+        if reason == .application, pendingExit == .close {
+            // Adopt an already visible independent prompt without closing
+            // this document before the other tools have voted.
+            closeDecision = decide
+            return false
+        }
+        guard pendingExit == nil else {
+            if reason == .application { decide(false) }
+            return false
+        }
+        if busy {
+            if reason == .application {
+                // A stage in flight may add the first unsaved operation.
+                // Decide after its reply, without freezing edits or the backend.
+                quitAfterSave = client.$activeLocks.filter(\.isEmpty).first()
+                    .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                        guard let self else { decide(true); return }
+                        self.quitAfterSave = nil
+                        if self.requestClose(.application, decide: decide) { decide(true) }
+                    }
+            }
+            return false
+        }
         if !hasUnsavedChanges { return true }
-        closeAfterDiscard = afterDiscard
+        closeDecision = decide
         pendingExit = .close
         return false
     }
@@ -456,18 +479,25 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     func keepEditing() {
+        let decide = clearExitRequest()
+        decide?(false)
+    }
+
+    @discardableResult
+    private func clearExitRequest() -> ((Bool) -> Void)? {
+        let decide = closeDecision
         pendingExit = nil
-        closeAfterDiscard = nil
+        closeDecision = nil
+        return decide
     }
 
     /// Failed reads leave the old document and all edits intact until a
     /// replacement is actually decoded.
     func discardAndContinue() {
         guard let action = pendingExit, !busy else { return }
-        let close = closeAfterDiscard
-        keepEditing()
+        let decide = clearExitRequest()
         switch action {
-        case .close: close?()
+        case .close: decide?(true)
         case .read(let id): readSource(id)
         }
     }
@@ -691,7 +721,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         invalidateDetail()
         client.retireAndClose()
         lastRequestedSearch = nil
-        keepEditing()
+        clearExitRequest()
         pendingActions = []
         pendingEffectCount = 0
         pendingPhysicalChangeCount = 0

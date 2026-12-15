@@ -265,7 +265,7 @@ func navigationPump(_ seconds: TimeInterval) {
         precondition(secondSession.currentStatus.busy && secondDone == nil,
                      "quit fixture did not start with a pending write")
         var terminated = false
-        application.prepareForTermination { terminated = true }
+        application.prepareForTermination { terminated = $0 }
         precondition(!terminated && application.terminationRequested
                      && !firstContext.toolWindows.interactionEnabled
                      && !secondContext.toolWindows.interactionEnabled
@@ -392,7 +392,7 @@ func navigationPump(_ seconds: TimeInterval) {
             let dormantLifecycle = quitSecondSession.lifecycleID
             wait { !quitFirst.model.busy }
             var quit = false
-            quitApplication.prepareForTermination { quit = true }
+            quitApplication.prepareForTermination { quit = $0 }
             wait { quit && !quitFirstSession.isStarted && !quitSecondSession.isStarted }
             if hasSavedSettings {
                 precondition(try! String(contentsOf: settings, encoding: .utf8) == "disabled",

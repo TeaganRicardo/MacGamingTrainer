@@ -1,17 +1,21 @@
 import AppKit
 import SwiftUI
 
+package enum TrainerToolCloseReason {
+    case window, application
+}
+
 /// A tool supplies its own content and close policy. The Host owns the native
 /// window; modules keep document/session meaning inside their content owner.
 package struct TrainerToolWindowContent {
     let view: AnyView
     let canClose: () -> Bool
     /// Unlike the readiness probe, a native close request may ask the user.
-    let approveClose: (@escaping () -> Void) -> Bool
+    let approveClose: (TrainerToolCloseReason, @escaping (Bool) -> Void) -> Bool
     let onClose: () -> Void
 
     package init<Content: View>(canClose: @escaping () -> Bool = { true },
-                        approveClose: @escaping (@escaping () -> Void) -> Bool = { _ in true },
+                        approveClose: @escaping (TrainerToolCloseReason, @escaping (Bool) -> Void) -> Bool = { _, _ in true },
                         onClose: @escaping () -> Void = {},
                         @ViewBuilder content: () -> Content) {
         view = AnyView(content())
@@ -75,8 +79,29 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
 
     var canCloseAll: Bool { entries.values.allSatisfy { $0.content.canClose() } }
 
+    func approveApplicationClose(completion: @escaping (Bool) -> Void) {
+        let ids = entries.keys.sorted()
+        func next(_ index: Int) {
+            guard index < ids.count else { completion(true); return }
+            guard let entry = entries[ids[index]] else { next(index + 1); return }
+            var awaitingDecision = true
+            let immediate = entry.content.approveClose(.application) { accepted in
+                awaitingDecision = false
+                if accepted { next(index + 1) }
+                else { completion(false) }
+            }
+            if immediate { next(index + 1) }
+            else if awaitingDecision {
+                if entry.window.isMiniaturized { entry.window.deminiaturize(nil) }
+                entry.window.makeKeyAndOrderFront(nil)
+            }
+        }
+        next(0)
+    }
+
+    /// Application exit has already collected every close decision.
     func closeAll() {
-        for entry in Array(entries.values) { entry.window.performClose(nil) }
+        for entry in Array(entries.values) { entry.window.close() }
     }
 
     func actions(localization: TrainerLocalizationStore, theme: TrainerTheme) -> TrainerToolWindowActions {
@@ -125,7 +150,9 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let content = entries.values.first(where: { $0.window === sender })?.content else { return true }
-        return content.canClose() && content.approveClose { [weak sender] in sender?.close() }
+        return content.canClose() && content.approveClose(.window) { [weak sender] accepted in
+            if accepted { sender?.close() }
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

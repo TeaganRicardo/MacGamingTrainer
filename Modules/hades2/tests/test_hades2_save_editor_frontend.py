@@ -800,6 +800,21 @@ final class SaveUnstageAction: NSObject {
     }
 }
 
+@MainActor
+final class QuitProbeApp: NSApplication {
+    weak var quitDelegate: AppDelegate?
+    var replies: [Bool] = []
+
+    override func terminate(_ sender: Any?) {
+        if let quitDelegate { _ = quitDelegate.applicationShouldTerminate(self) }
+        else { super.terminate(sender) }
+    }
+    override func reply(toApplicationShouldTerminate shouldTerminate: Bool) {
+        if quitDelegate != nil { replies.append(shouldTerminate) }
+        else { super.reply(toApplicationShouldTerminate: shouldTerminate) }
+    }
+}
+
 @main
 struct Main {
     @MainActor
@@ -949,7 +964,7 @@ struct Main {
         localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
-        let app = NSApplication.shared
+        let app = QuitProbeApp.shared
         recordPhase("native window and initial document")
         app.setActivationPolicy(.regular)
         app.finishLaunching()
@@ -2817,6 +2832,24 @@ struct Main {
                 fail("Keep Editing lost native field focus or source/target")
             }
 
+            // A valid draft after a previous cancellation must also remain
+            // unsubmitted and keep its exact editor/selection on cancel.
+            guard let current = field.currentEditor() as? NSTextView else { fail("first Keep Editing lost focus") }
+            current.selectAll(nil)
+            current.insertText("1002", replacementRange: current.selectedRange())
+            let validSelection = NSRange(location: 1, length: 2)
+            current.setSelectedRange(validSelection)
+            press(localization.localized("host.done"))
+            pumpUntil { guardedModel.pendingExit == .close }
+            decision(keep)
+            pumpUntil { field.currentEditor()?.selectedRange == validSelection }
+            if guardedModel.pendingCount != 0 || guardedModel.textDrafts[entry.id] != "1002" {
+                fail("second Keep Editing staged or lost a valid draft")
+            }
+            guard let second = field.currentEditor() as? NSTextView else { fail("second Keep Editing lost focus") }
+            second.selectAll(nil)
+            second.insertText("not an integer", replacementRange: second.selectedRange())
+
             guardedWindow.performClose(nil)
             pumpUntil { guardedModel.pendingExit == .close }
             decision(keep)
@@ -2959,6 +2992,107 @@ struct Main {
         }
         session.stop()
         pump(0.10)
+        recordPhase("app quit draft preflight")
+        do {
+            let quitSession = TrainerBackendSession(client: BackendClient(
+                process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+            let context = TrainerGameContext<Hades2GameModule>(
+                session: quitSession, backendScriptURL: worker,
+                logSink: TrainerLogSink(url: workerStem.appendingPathExtension("quit.log")),
+                targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) }),
+                makeModel: { Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults()) }
+            )
+            let quitLocalization = TrainerLocalizationStore(defaults: defaults)
+            let coordinator = TrainerApplicationCoordinator(
+                contexts: [AnyTrainerGameContext(context)], localization: quitLocalization)
+
+            let delegate = AppDelegate()
+            delegate.application = coordinator
+            guard let quitApp = NSApp as? QuitProbeApp else { fail("application is not the quit probe") }
+            quitApp.quitDelegate = delegate
+            let main = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 350),
+                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            main.delegate = delegate
+            main.isReleasedWhenClosed = false
+            main.makeKeyAndOrderFront(nil)
+
+            func open(_ id: String) -> (Hades2SaveEditorModel, NSWindow) {
+                let editor = Hades2SaveEditorModel(session: quitSession)
+                let window = context.toolWindows.open(id: id, title: id, localization: quitLocalization, theme: .standard) {
+                    Hades2SaveEditorView.windowContent(editor)
+                }
+                pumpUntil { editor.documentCurrent && !editor.busy && !editor.querying && !editor.items.isEmpty }
+                editor.retainTextDraft("unfinished " + id, for: editor.items[0])
+                return (editor, window)
+            }
+            let (first, firstWindow) = open("quit-1")
+            let (second, secondWindow) = open("quit-2")
+            var ordinaryToolClosed = false
+            let ordinary = context.toolWindows.open(id: "quit-3", title: "Other tool", localization: quitLocalization, theme: .standard) {
+                TrainerToolWindowContent(onClose: { ordinaryToolClosed = true }) { Text("Other tool") }
+            }
+            let lifecycle = quitSession.lifecycleID
+            func stillRunning() {
+                if !quitSession.isStarted || quitSession.lifecycleID != lifecycle
+                    || coordinator.terminationRequested || !context.toolWindows.interactionEnabled
+                    || !firstWindow.isVisible || !secondWindow.isVisible || !ordinary.isVisible || ordinaryToolClosed
+                    || first.textDrafts.values.first != "unfinished quit-1"
+                    || second.textDrafts.values.first != "unfinished quit-2" {
+                    fail("quit affected a tool, draft or backend before every window accepted")
+                }
+            }
+            func choose(_ key: String, in window: NSWindow) {
+                func button(in view: NSView, title: String) -> NSButton? {
+                    if let button = view as? NSButton, button.title == title { return button }
+                    return view.subviews.lazy.compactMap { button(in: $0, title: title) }.first
+                }
+                let label = quitLocalization.string(key)
+                pumpUntil { window.attachedSheet?.contentView.flatMap { button(in: $0, title: label) } != nil }
+                guard let sheet = window.attachedSheet, let content = sheet.contentView,
+                      let choice = button(in: content, title: label) else { fail("quit decision not shown") }
+                choice.performClick(nil)
+                pumpUntil { sheet.sheetParent == nil }
+            }
+            let discard = "hades2.saveEditor.discardPrompt.discard"
+            let keep = "hades2.saveEditor.discardPrompt.keep"
+
+            // The red button enters AppKit's terminate delegate; approving one
+            // window is not permission to close it before its sibling decides.
+            main.performClose(nil)
+            stillRunning()
+            choose(discard, in: firstWindow)
+            stillRunning()
+            choose(keep, in: secondWindow)
+            pumpUntil { quitApp.replies == [false] }
+            stillRunning()
+            if !main.isVisible { fail("cancelled quit closed the main window") }
+
+            let inventoryBefore = commands(at: commandLog).count
+            first.refreshFiles()
+            pumpUntil { !first.busy && commands(at: commandLog).count > inventoryBefore }
+            stillRunning()
+
+            // A second Quit must re-ask the first window, while an already
+            // visible independent close prompt is reused without closing early.
+            firstWindow.performClose(nil)
+            pumpUntil { firstWindow.attachedSheet != nil }
+            let existingPrompt = firstWindow.attachedSheet
+            quitApp.terminate(nil)
+            quitApp.terminate(nil)
+            stillRunning()
+            if firstWindow.attachedSheet !== existingPrompt || secondWindow.attachedSheet != nil {
+                fail("repeated quit duplicated or skipped the current decision")
+            }
+            choose(discard, in: firstWindow)
+            stillRunning()
+            choose(discard, in: secondWindow)
+            pumpUntil { quitApp.replies == [false, true] && !quitSession.isStarted }
+            if first.workspaceID != nil || second.workspaceID != nil || !ordinaryToolClosed || ordinary.isVisible {
+                fail("unanimous quit did not close the tools after shutdown")
+            }
+            main.close()
+        }
+
         recordPhase("complete")
         print("hades2_save_editor_frontend_ok")
     }
@@ -2974,6 +3108,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     home.mkdir()
     worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
+    app_delegate = td / "AppDelegate.swift"
+    # Compile the production AppKit delegate without the separate @main scene.
+    app_source = (ROOT / "Sources/App.swift").read_text(encoding="utf-8")
+    app_delegate.write_text(app_source.split("private struct WindowCloseBridge", 1)[0], encoding="utf-8")
 
     for language in ("en", "zh-CN"):
         localized = binary.parent / f"{language}.lproj"
@@ -2984,6 +3122,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            app_delegate,
             main_path,
         ],
         output=binary,
