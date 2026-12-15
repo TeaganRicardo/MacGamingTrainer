@@ -1,10 +1,10 @@
-"""Independent v17/v18 SGB1 vectors, not serialized by either Save implementation."""
+"""Independent v17/v18 SGB1 vectors, not serialized by either Save implementation.
+
+Replay on macOS: python3 -I -S hades2_raw_corpus.py /path/to/prebuilt/codec
+"""
 
 import struct
 import zlib
-
-from core import lz4_block
-from save_conformance import check_bytes
 
 
 def header(version):
@@ -35,11 +35,44 @@ def original(version):
     return b"SGB1" + struct.pack("<I", zlib.adler32(body)) + body
 
 
-def check_edit(version, encoded):
+def check_edit(version, encoded, *, decompress=None):
+    from save_conformance import check_bytes
+
+    if decompress is None:  # Existing differential and portable Python tests.
+        from core import lz4_block
+        decompress = lz4_block.decompress
     fixed = header(version)
     check_bytes("signature", encoded[:4], b"SGB1")
     check_bytes("untouched header", encoded[8:8 + len(fixed)], fixed)
     assert struct.unpack_from("<I", encoded, 4)[0] == zlib.adler32(encoded[8:])
     block = encoded[12 + len(fixed):]
     assert struct.unpack_from("<I", encoded, 8 + len(fixed))[0] == len(block)
-    check_bytes("one-number edit", lz4_block.decompress(block, 1024), payload(1.25))
+    check_bytes("one-number edit", decompress(block, 1024), payload(1.25))
+
+
+if __name__ == "__main__":
+    import ctypes
+    from pathlib import Path
+    import subprocess
+    import sys
+    import tempfile
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+    decode = ctypes.CDLL("/usr/lib/libcompression.dylib").compression_decode_buffer
+    decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
+                       ctypes.c_void_p, ctypes.c_int]
+    decode.restype = ctypes.c_size_t
+
+    def unpack(block, limit):
+        buffer = ctypes.create_string_buffer(limit)
+        count = decode(buffer, limit, block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
+        return buffer.raw[:count]
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for version in (17, 18):
+            (root / f"physical-{version}").write_bytes(original(version))
+        subprocess.run([Path(sys.argv[1]).resolve(), root], cwd=root, check=True, timeout=15)
+        for version in (17, 18):
+            check_edit(version, (root / f"physical-{version}.edited").read_bytes(), decompress=unpack)
+        print("Hades II independent v17/v18 physical key order and unknown bytes passed")
