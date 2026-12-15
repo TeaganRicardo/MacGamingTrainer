@@ -87,7 +87,7 @@ extension Hades2SaveAdvanced {
                 }
                 // Only an independently editable table can own a new key.
                 // Linked fields remain visible when created by semantic edits.
-                if container || (!path.isEmpty && Self.independent(path)) {
+                if container || Self.independent(path.isEmpty ? [key] : path) {
                     row["editable"] = true
                     row["mutationKinds"] = ["set", "unset"]
                     row["readOnlyReason"] = nil

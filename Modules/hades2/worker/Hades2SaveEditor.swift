@@ -119,7 +119,13 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             var result = try dispatch(command, params: input)
             // Deletions shift only their own vector. A format switch
             // moves top-level header fields, not payload or name IDs.
+            let replacedHeader = codec.payloadChanges.contains { $0.vector == .header }
             for row in rows where row["domain"] as? String == "advanced" {
+                if row["id"] as? String == Hades2SaveAdvanced.rootID { continue }
+                if replacedHeader, let id = row["id"] as? String, id.hasPrefix(#"save-container:["header""#) {
+                    continuous.removeAll { $0 == id }
+                    continue
+                }
                 let raw = row["rawId"] as! String
                 if let vector = row["vector"] as? Hades2SaveAdvanced.PayloadEdit.Vector {
                     // A :new draft loses its key on installation, replacement or
@@ -129,6 +135,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                         codec.payloadChanges.contains { $0.vector == vector && $0.appendAt == key }
                     } ?? false
                     switch vector {
+                    case .header: continue
                     case .names:
                         guard installed || codec.compactedNames != nil || (position == nil && codec.formatSource != nil)
                             else { continue }
@@ -189,7 +196,10 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   let member = input["value"] as? SaveObject, let key = member["key"] as? SaveObject,
                   let typed = try? Hades2SaveAdvanced.Key(component: key), !adding || member["value"] != nil
             else { throw invalid }
-            let container = id.hasPrefix("save-container:")
+            let root = id == Hades2SaveAdvanced.rootID
+            guard !root || Hades2SaveAdvanced.independent([typed]) else { throw invalid }
+            let parent = root ? [] : owner.path
+            let container = !root && id.hasPrefix("save-container:")
             let row: SaveObject
             if container, owner.path == [.text("payload")] || owner.path == [.text("header"), .text("notable_lua_data")] {
                 guard case .number(let number) = typed.lookup, let position = Int(exactly: number), position > 0,
@@ -197,14 +207,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 row = browser.physical(owner.path, adding ? nil : position - 1, .integer(NSNumber(value: position)),
                                        .null, false, container: true)
             } else if adding {
-                row = browser.physical(owner.path, nil, typed, .null, false, container: container)
+                row = browser.physical(parent, nil, typed, .null, false, container: container)
             } else {
                 // Resolve again through the ordinary physical child path below.
                 // A duplicate key or ambiguous parent never authorizes a write.
                 guard let index = owner.value.entries.firstIndex(where: {
                     Hades2SaveAdvanced.Key($0.key) == typed.lookup
                 }) else { throw invalid }
-                row = browser.physical(owner.path, index, .init(owner.value.entries[index].key), .null, false,
+                row = browser.physical(parent, index, .init(owner.value.entries[index].key), .null, false,
                                        container: container)
             }
             input["entryId"] = row["id"]
@@ -217,6 +227,15 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first,
                   (row["operations"] as! [String]).contains(operation)
                 else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
+            if row["newKey"] != nil, (row["mainPath"] as? [Hades2SaveAdvanced.Key])?.count == 1,
+               params["entryId"] as? String == id {
+                // Only a root membership command creates this physical ID.
+                // A later direct request can revise an existing staged action.
+                let current = try dispatch("save_editor_review", params: input)
+                guard (current["actions"] as! [SaveObject]).contains(where: { $0["id"] as? String == id }) else {
+                    throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation")
+                }
+            }
             if row["payloadValue"] != nil {
                 let edit = try Hades2SaveAdvanced.PayloadEdit(row: row, operation: operation, input: input["value"])
                 if edit.unchanged { verb = "save_editor_unstage" }
