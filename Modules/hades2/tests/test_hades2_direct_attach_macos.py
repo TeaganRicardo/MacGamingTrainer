@@ -63,6 +63,26 @@ def _process_identity(pid: int) -> str:
     return "ps-utc-v1:" + " ".join(started.split())
 
 
+def _entitlements(binary: Path) -> dict[str, Any]:
+    result = subprocess.run(
+        ["/usr/bin/codesign", "-d", "--entitlements", ":-", str(binary)],
+        capture_output=True,
+        check=False,
+    )
+    combined = result.stdout + result.stderr
+    start = combined.find(b"<?xml")
+    end = combined.find(b"</plist>", start)
+    if start < 0 or end < 0:
+        return {}
+    loaded = plistlib.loads(combined[start : end + len(b"</plist>")])
+    return dict(loaded) if isinstance(loaded, dict) else {}
+
+
+def _developer_mode_enabled() -> bool:
+    result = subprocess.run(["/usr/sbin/DevToolsSecurity", "-status"], capture_output=True, text=True, check=False)
+    return "enabled" in (result.stdout + result.stderr).lower()
+
+
 def _compile_query_dylib(
     clang: str,
     sdk: str,
@@ -201,6 +221,16 @@ def _prepare(root: Path) -> dict[str, Any]:
     )
     subprocess.run(["codesign", "--verify", "--strict", str(target_bin)], check=True, capture_output=True)
 
+    unprepared_target = root / "Hades2DirectUnprepared"
+    shutil.copy2(target_bin, unprepared_target)
+    subprocess.run(
+        ["codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime", str(unprepared_target)],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["codesign", "--verify", "--strict", str(unprepared_target)], check=True, capture_output=True)
+    assert not _entitlements(unprepared_target).get("com.apple.security.get-task-allow")
+
     app_update_rva = _nm_rva(target_bin, "__ZN3sgg3App6UpdateEf")
     lua_rva = _nm_rva(target_bin, "_g_lua_interface")
     symbol_rva = _nm_rva(target_bin, "_mgt_fixture_symbol")
@@ -267,6 +297,7 @@ def _prepare(root: Path) -> dict[str, Any]:
         check=True,
         capture_output=True,
     )
+    assert _entitlements(signed_worker).get("com.apple.security.cs.debugger") is True
 
     # Confirm the production CommandMailbox.c still compiles cleanly with real build_libraries.
     prod_stage = root / "prod-stage"
@@ -303,6 +334,7 @@ def _prepare(root: Path) -> dict[str, Any]:
 
     return {
         "target": str(target_bin),
+        "unprepared_target": str(unprepared_target),
         "manifest": str(manifest_path),
         "signed_worker": str(signed_worker),
         "unsigned_worker": str(unsigned_worker),
@@ -408,6 +440,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
     target_bin = Path(str(cfg["target"]))
+    unprepared_target = Path(str(cfg["unprepared_target"]))
     manifest = Path(str(cfg["manifest"]))
     signed_worker = Path(str(cfg["signed_worker"]))
     unsigned_worker = Path(str(cfg["unsigned_worker"]))
@@ -416,13 +449,24 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     minimum_macos = str(cfg["minimum_macos"])
     game_uuid_bytes = parse_uuid_bytes(str(cfg["target_uuid"]))
     mailbox_uuid_bytes = slice_uuid_bytes(mailbox_dylib, architecture="arm64")
+    dev_mode = _developer_mode_enabled()
 
-    # 1. Unsigned worker (no com.apple.security.cs.debugger) -> attach_denied
-    with TargetRun(target_bin, root / "case-unsigned") as run:
-        row, _ = _bootstrap(unsigned_worker, manifest, target_bin, run.pid, root / "u.sock", req_id="unsigned")
+    # 1a. Hardened-runtime target without get-task-allow -> attach_denied everywhere (even when DevToolsSecurity is enabled)
+    with TargetRun(unprepared_target, root / "case-unprepared") as run:
+        row, _ = _bootstrap(signed_worker, manifest, unprepared_target, run.pid, root / "unp.sock", req_id="unprepared")
         assert row["error"]["code"] == "attach_denied", row
         assert row["state"] == {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}, row
         run.assert_running()
+
+    # 1b. Unsigned worker (no com.apple.security.cs.debugger) -> attach_denied when DevToolsSecurity is disabled
+    if not dev_mode:
+        with TargetRun(target_bin, root / "case-unsigned") as run:
+            row, _ = _bootstrap(unsigned_worker, manifest, target_bin, run.pid, root / "u.sock", req_id="unsigned")
+            assert row["error"]["code"] == "attach_denied", row
+            assert row["state"] == {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}, (
+                row
+            )
+            run.assert_running()
 
     # 2. Wrong target UUID, wrong symbol prefix, missing query export, and loaded-vs-packaged dylib UUID mismatches
     original_manifest = manifest.read_bytes()
@@ -661,6 +705,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         (hang_dir / "hang").unlink()
 
     return {
+        "developerModeEnabled": dev_mode,
         "trials": len(attach_ms),
         "attachMedianMs": round(statistics.median(attach_ms), 3),
         "attachMaxMs": round(max(attach_ms), 3),

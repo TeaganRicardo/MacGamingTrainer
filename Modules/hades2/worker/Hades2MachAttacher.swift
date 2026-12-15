@@ -256,7 +256,7 @@ enum Hades2MachAttacher {
         defer {
             if attached {
                 _ = darwinPtrace(ptDetach, pid, UnsafeMutableRawPointer(bitPattern: 1), 0)
-                if isProcessStopped(pid) { _ = kill(pid, SIGCONT) }
+                _ = kill(pid, SIGCONT)
             }
         }
 
@@ -313,19 +313,19 @@ enum Hades2MachAttacher {
         }
 
         // Always send SIGCONT after PT_DETACH (clearing any stop state left or
-        // racing with SSTOP) and confirm the process is no longer SSTOP.
+        // racing with SSTOP) and confirm both process status and task suspend count resume.
         _ = kill(pid, SIGCONT)
         usleep(1000)
         if isProcessStopped(pid) {
             _ = kill(pid, SIGCONT)
         }
-        let resumeDeadline = min(end, ContinuousClock.now.advanced(by: .milliseconds(300)))
-        while isProcessStopped(pid) {
+        let resumeDeadline = min(end, ContinuousClock.now.advanced(by: .milliseconds(500)))
+        while isProcessStopped(pid) || (readTaskSuspendCount(task) ?? 0) != 0 {
             guard ContinuousClock.now < resumeDeadline else {
                 throw Refusal(code: "debugger_lost", tainted: false,
-                              diagnostic: "Target remained stopped after SIGCONT")
+                              diagnostic: "Target remained stopped or suspended after SIGCONT")
             }
-            _ = kill(pid, SIGCONT)
+            if isProcessStopped(pid) { _ = kill(pid, SIGCONT) }
             usleep(500)
         }
     }
@@ -335,6 +335,17 @@ enum Hades2MachAttacher {
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return info
+    }
+
+    private static func readTaskSuspendCount(_ task: mach_port_t) -> Int32? {
+        var info = mach_task_basic_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(task, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? info.suspend_count : nil
     }
 
     private static func isProcessTraced(_ pid: pid_t) -> Bool {
@@ -581,13 +592,26 @@ enum Hades2MachAttacher {
                                  mach_port_name_t(MACH_PORT_NULL))
         guard msgResult == KERN_SUCCESS else {
             let tinfo = readThreadBasicInfo(machThread)
+            let taskSusp = readTaskSuspendCount(task)
+            _ = thread_suspend(machThread)
+            var failState = arm_thread_state64_t()
+            var failCount = arm64ThreadStateCount
+            let hasState = withUnsafeMutablePointer(to: &failState) {
+                $0.withMemoryRebound(to: natural_t.self, capacity: Int(arm64ThreadStateCount)) {
+                    thread_get_state(machThread, ARM_THREAD_STATE64, $0, &failCount)
+                }
+            } == KERN_SUCCESS
             var taskPid: pid_t = 0
             _ = pid_for_task(task, &taskPid)
             let pbsd = taskPid > 0 ? readProcBSDInfo(taskPid) : nil
+            let regDesc = hasState
+                ? String(format: "pc=0x%llx lr=0x%llx sp=0x%llx", failState.__pc, failState.__lr, failState.__sp)
+                : "pc=unavailable"
             throw Refusal(code: "outcome_unknown", tainted: true,
                           diagnostic: "Mach bootstrap thread did not return in time (\(msgResult); "
                             + "pbi_status=\(pbsd?.pbi_status ?? 999) pbi_flags=\(pbsd?.pbi_flags ?? 0) "
-                            + "th_state=\(tinfo?.run_state ?? -1) th_susp=\(tinfo?.suspend_count ?? -1))")
+                            + "task_susp=\(taskSusp ?? -1) th_state=\(tinfo?.run_state ?? -1) "
+                            + "th_susp=\(tinfo?.suspend_count ?? -1) \(regDesc))")
         }
 
         _ = thread_suspend(machThread)
