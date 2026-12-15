@@ -121,7 +121,16 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             // moves top-level header fields, not payload or name IDs.
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
-                if let path = row["payloadIndices"] as? [Int] {
+                if let vector = row["vector"] as? Hades2SaveAdvanced.PayloadEdit.Vector {
+                    switch vector {
+                    case .names:
+                        guard codec.compactedNames != nil || codec.formatSource != nil else { continue }
+                    case .extras:
+                        guard codec.payloadChanges.contains(where: {
+                            $0.vector == .extras || ($0.after == nil && $0.indices.count == 1)
+                        }) else { continue }
+                    }
+                } else if let path = row["payloadIndices"] as? [Int] {
                     let missing = path[0] == 0 && !codec.mainDrafts.contains(row["id"] as! String)
                     guard missing || codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
                 } else if let key = Int(raw) {
@@ -160,7 +169,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first,
                   (row["operations"] as! [String]).contains(operation)
                 else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
-            if row["payloadIndices"] != nil {
+            if row["payloadValue"] != nil {
                 let edit = try Hades2SaveAdvanced.PayloadEdit(row: row, operation: operation, input: input["value"])
                 if edit.unchanged { verb = "save_editor_unstage" }
                 else { input["value"] = edit }

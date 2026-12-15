@@ -9,7 +9,7 @@ struct Hades2SaveAdvanced {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
     }
 
-    // Only scalar fields with a range in the original header are writable.
+    // Fixed fields and individual names use ranges in the original header.
     // Format changes own the conditional cosmetics slot, not a Lua key.
     struct HeaderEdit {
         let range: Range<Int>
@@ -125,7 +125,9 @@ struct Hades2SaveAdvanced {
                 row["editable"] = true
                 row["mutationKinds"] = ["set", "unset"]
                 row["readOnlyReason"] = nil
-            } else if container, prefix == [.text("header")], document.header.scalarRanges[key.display] != nil {
+            } else if (root && key == .text("payload")) ||
+                      (container && prefix == [.text("header")] &&
+                       (document.header.scalarRanges[key.display] != nil || key == .text("notable_lua_data"))) {
                 row["editable"] = true
                 row["mutationKinds"] = ["set"]
                 row["readOnlyReason"] = nil
