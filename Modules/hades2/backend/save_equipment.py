@@ -998,12 +998,12 @@ def _semantic_values(root):
     return values
 
 
-def linked_changes(root, intents):
+def linked_changes(root, intents, *, game_path):
     own = [intent for intent in intents if intent["domain"] == "weapons"]
     if not own:
         return []
     before = _semantic_values(root)
-    english_labels = {row["id"]: row["name"] for row in rows(root, "en")}
+    english_labels = {row["id"]: row["name"] for row in rows(root, "en", game_path=game_path)}
     candidate = clone_lua_value(root)
     for intent in own:
         apply_intent(candidate, intent)

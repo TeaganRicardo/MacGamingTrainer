@@ -23,8 +23,7 @@ extension Hades2SaveAdvanced {
                 guard let token = raw as? String else { throw invalid }
                 switch (kind, encoding as? String) {
                 case ("string", "base64"):
-                    guard let bytes = Data(base64Encoded: token) else { throw invalid }
-                    self = .string(bytes)
+                    self = .string(try stringBytes(component, failure: invalid))
                 case ("number", "nonfinite") where token == "inf" || token == "-inf":
                     self = .number(token == "inf" ? .infinity : -.infinity)
                 case ("number", "ieee754"):

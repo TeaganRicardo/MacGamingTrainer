@@ -77,7 +77,7 @@ struct Hades2SaveAdvanced {
         return text
     }
 
-    static func stringBytes(_ input: Any?, failure: SaveFailure) throws -> Data {
+    static func stringBytes(_ input: Any?, failure: Error) throws -> Data {
         let tag = input as? SaveObject
         guard let text = (tag?["value"] ?? input) as? String,
               tag == nil || tag?["luaType"] as? String == "string" else { throw failure }
@@ -144,11 +144,11 @@ struct Hades2SaveAdvanced {
             }
             if let count { row["childCount"] = count }
             if root && key == .text("main") {
-                // Route membership to individual Advanced keys. A blanket
-                // root set could drop GameState or replace a linked owner.
+                // Main edits plan scalar leaves only; structural changes
+                // remain separate, explicitly addressed member actions.
                 row["childCount"] = nil
                 row["editable"] = true
-                row["mutationKinds"] = ["addMembership", "removeMembership"]
+                row["mutationKinds"] = ["set", "addMembership", "removeMembership"]
                 row["readOnlyReason"] = nil
             }
             items.append(row)

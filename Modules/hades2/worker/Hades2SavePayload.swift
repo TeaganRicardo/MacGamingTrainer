@@ -15,7 +15,12 @@ extension Hades2SaveAdvanced {
         let before: LuaValue
         let after: LuaValue?
 
+        // This envelope is one revisable Changes action. Only its verified
+        // leaf edits may reach installation, never the submitted main table.
+        private(set) var rootLeaves: [Self]?
+
         var unchanged: Bool {
+            if let rootLeaves { return rootLeaves.isEmpty }
             if adding { return after == nil }
             return after.map { before.sameEncoding(as: $0) } ?? false
         }
@@ -54,6 +59,52 @@ extension Hades2SaveAdvanced {
                 after = try Self.decode(node, depth: member == nil ? indices.count - 1 : indices.count)
             }
             else { after = try Self.decode(["luaType": scalar(before).type, "value": input ?? NSNull()]) }
+        }
+
+        private init(indices: [Int], path: [Key], before: LuaValue, after: LuaValue) {
+            self.indices = indices
+            mainPath = path
+            self.before = before
+            self.after = after
+            vector = nil
+            appendAt = nil
+            member = nil
+        }
+
+        // The sheet prefills the effective tree, which can already contain
+        // pending semantic edits. Only changed leaves belong to this action.
+        // Rebind them by typed key to the pinned source, never by display index.
+        mutating func planRoot(effective: LuaValue, previous: [Self]) throws {
+            var edits = Dictionary(uniqueKeysWithValues: previous.map { ($0.indices, $0) })
+            func visit(_ source: LuaValue, _ current: LuaValue, _ proposed: LuaValue,
+                       path: [Key], indices: [Int]) throws {
+                guard case .table(_, let original) = source, case .table(let array, let entries) = current,
+                      case .table(let size, let updated) = proposed, size == array, entries.count == updated.count
+                    else { throw Self.invalidValue }
+                let duplicates = duplicateKeys(entries)
+                let positions = Dictionary(grouping: original.indices, by: { Key(original[$0].key) })
+                for (entry, next) in zip(entries, updated) {
+                    guard entry.key.sameEncoding(as: next.key) else { throw Self.invalidValue }
+                    if entry.value.sameEncoding(as: next.value) { continue }
+                    let key = Key(entry.key)
+                    guard !duplicates.contains(key), !path.isEmpty || independent([key]),
+                          let matches = positions[key], matches.count == 1 else { throw Self.invalidValue }
+                    let i = matches[0], child = indices + [i], keys = path + [key]
+                    let old = original[i].value
+                    switch (entry.value, next.value) {
+                    case (.table, .table):
+                        try visit(old, entry.value, next.value, path: keys, indices: child)
+                    case (.table, _), (_, .table): throw Self.invalidValue
+                    default:
+                        guard edits[child] != nil || old.sameEncoding(as: entry.value) else { throw Self.conflict }
+                        edits[child] = old.sameEncoding(as: next.value) ? nil
+                            : Self(indices: child, path: keys, before: old, after: next.value)
+                    }
+                }
+            }
+            guard let after else { throw Self.invalidValue }
+            try visit(before, effective, after, path: [], indices: [0])
+            rootLeaves = Array(edits.values)
         }
 
         // Review keeps the submitted order and allocation. On disk both

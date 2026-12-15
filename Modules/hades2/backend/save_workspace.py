@@ -1618,7 +1618,7 @@ class Hades2SaveWorkspace(CoreSaveWorkspace):
         rows.extend(save_narrative.linked_changes(self.document.lua_state, intents))
         rows.extend(save_quest_rewards.linked_changes(self.document.lua_state, intents))
         rows.extend(save_long_term.linked_changes(self.document.lua_state, intents))
-        rows.extend(save_equipment.linked_changes(self.document.lua_state, intents))
+        rows.extend(save_equipment.linked_changes(self.document.lua_state, intents, game_path=self._game_path))
         rows.extend(save_container.linked_changes(self.document, intents))
         unique = {}
         order = []
