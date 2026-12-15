@@ -44,8 +44,8 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     router = JsonlRequestRouter(adapter, target_running_probe=lambda: True)
     files = {
         "activeProfile": b"SGB1" + sized("Profile1"),
-        "Profile1.sav": build_save(1),
-        "Profile1_Temp.sav": build_save(11),
+        "Profile1.sav": build_save(70),
+        "Profile1_Temp.sav": build_save(113),
         "Profile1.v.sav": b"validator",
         "Profile1.ctrls": b"bindings",
         "Profile1.sjson": b"settings",
@@ -76,6 +76,14 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
             assert actual == expected, (req, actual, expected)
         return replies
 
+    # The validator, not the timestamp of the recovery copy, selects the active document.
+    stamp = 1_700_000_000_000_000_000
+    os.utime(saves / "Profile1.sav", ns=(stamp, stamp))
+    for delta, expected in ((-1, "Profile1.sav"), (0, "Profile1.sav"), (1, "Profile1_Temp.sav")):
+        os.utime(saves / "Profile1.v.sav", ns=(stamp, stamp + delta))
+        live, = compare(request(f"source-{delta}"))
+        assert live["result"]["defaultSource"]["relativePath"] == expected, (delta, live)
+
     backup = request("backup", "core.save.backup")
     receipt, replay = run(backup, backup)
     assert receipt == replay and receipt["ok"], receipt
@@ -83,14 +91,15 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     assert snapshot["hot"] and snapshot["localizedPresentation"]["en"]["details"] == ["Save Slot 1"]
     sid = snapshot["id"]
     inventory, listing = compare(request("live"), request("list", "core.save.list"))
-    assert inventory["result"]["defaultSource"]["relativePath"] == "Profile1.sav"
+    selected = inventory["result"]["defaultSource"]
+    assert selected == {"rootId": "main", "relativePath": "Profile1_Temp.sav"}
     assert len(listing["result"]["snapshots"]) == 1
     (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
     (saves / "Profile2.sav").write_bytes(build_save(22))
     (saves / "Profile3.sav").write_bytes(build_save(3))
     current, archived = compare(request("current"), request("from_backup", snapshotId=sid))
     assert current["result"]["defaultSource"]["relativePath"] == "Profile2.sav"
-    assert archived["result"]["defaultSource"]["relativePath"] == "Profile1.sav"
+    assert archived["result"]["defaultSource"] == selected
     assert archived["result"]["targets"] == current["result"]["sources"] != archived["result"]["sources"]
     old = router.handle(request("python", "core.save.backup"))["result"]["operation"]
     compare(request("from_python", snapshotId=old["id"]))
@@ -115,6 +124,25 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile99"))
     missing, = compare(request("absent_slot"))
     assert missing["result"]["defaultSource"] is None
+    # Open the active checkpoint by default, just as the picker does. Apply
+    # must change its Darkness only and retain both original files in backup.
+    (saves / "activeProfile").write_bytes(files["activeProfile"])
+    opened, staged, applied = run(
+        request("resume", "save_editor_open", target=selected),
+        request("edit", "save_editor_stage", workspaceId="$resume", baselineGeneration="$resume",
+                entryId="resource:MetaPoints", operation="set", value={"luaType": "number", "value": 120}),
+        request("apply", "save_editor_apply", workspaceId="$resume", baselineGeneration="$resume"),
+    )
+    assert opened["result"]["source"] == dict(selected, kind="currentFile")
+    assert staged["result"]["actions"][0]["before"] == "113"
+    receipt = applied["result"]
+    assert receipt["verified"] and receipt["target"] == selected
+    document = HadesSaveDocument.load(saves / "Profile1_Temp.sav")
+    assert document.lua_state["GameState"]["Resources"]["MetaPoints"] == 120
+    assert (saves / "Profile1.sav").read_bytes() == files["Profile1.sav"]
+    checkpoint = router.save_service.store.load_verified_snapshot(receipt["previousSnapshotId"])
+    for name in ("Profile1.sav", "Profile1_Temp.sav"):
+        assert (checkpoint["root"] / "files/main" / name).read_bytes() == files[name]
     check_resource_editor(home, saves, router.save_service, request, run)
     check_browse(home, saves, request, run)
     check_scalar(home, saves, router.save_service, request, run)

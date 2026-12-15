@@ -78,11 +78,10 @@ extension WorkerSave where Codec == HadesSaveResources {
             let marker: Data
             do { marker = try service.read(file.key, snapshotID: snapshotID) }
             catch is SaveFailure where snapshotID == nil { continue }
-            guard let slot = HadesSaveProvider.activeSlot(marker) else { continue }
-            let key = SaveKey(rootID: file.key.rootID, relativePath: "Profile\(slot).sav")
-            if sources.contains(where: { $0["rootId"] == key.rootID && $0["relativePath"] == key.relativePath }) {
-                defaults.append(key)
-            }
+            guard let slot = HadesSaveProvider.activeSlot(marker),
+                  let key = HadesSaveProvider.resumeSource(slot: slot, rootID: file.key.rootID, files: files)
+            else { continue }
+            defaults.append(key)
         }
         let selected = defaults.count == 1 ? defaults.first?.identity : nil
         return ["sources": sources, "targets": try HadesSaveProvider.editorFiles(service.resolve()),

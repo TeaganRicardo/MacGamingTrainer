@@ -12,7 +12,7 @@ from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveE
 from .catalog import resource_catalog, trait_description, trait_names
 from .save_document import HadesSaveDocument, HadesSaveValueError, LuaTable, AmbiguousKeyError
 from .save_owners import NATIVE_OWNERS, ENTITY_DEPTHS, ordinary_purpose
-from .save_provider import editor_files, active_profile_bytes, profile_file_identity
+from .save_provider import editor_files, active_profile_bytes, profile_file_identity, resume_source
 from . import save_values as values
 
 
@@ -304,9 +304,11 @@ class HadesSaveWorkspace(CoreSaveWorkspace):
                         raise
                     continue
                 profile = active_profile_bytes(raw)
-                identity = {'rootId': item.root_id, 'relativePath': str(profile) + '.sav'}
-                if identity in [{key: row[key] for key in ('rootId', 'relativePath')} for row in choices]:
-                    defaults.append(identity)
+                if profile is None:
+                    continue
+                name = resume_source(sources, item.root_id, profile)
+                if name is not None:
+                    defaults.append({'rootId': item.root_id, 'relativePath': name})
         return {
             'sources': choices,
             'targets': editor_files(service.resolved_files()),
