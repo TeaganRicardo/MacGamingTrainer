@@ -241,6 +241,9 @@ lua = require_lua52('Hades module feature ownership')
 harness = r'''
 local calls = {}
 CurrentRun = {Money=25,InvulnerableFlags={NativeMenu=true},Hero={ObjectId=10,Health=50,MaxHealth=100,InvulnerableFlags={NativeMenu=true}}}
+local thingProperties = {}
+function GetThingDataValue(args) return thingProperties[args.Property] or false end
+function SetThingProperty(args) thingProperties[args.Property] = args.Value end
 SetPlayerInvulnerable = function(flag)
   calls[#calls+1] = {'enable',flag}
   CurrentRun.Hero.InvulnerableFlags[flag]=true
