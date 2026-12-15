@@ -4,6 +4,7 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
 import build_swift_worker
@@ -14,6 +15,8 @@ from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
 from hades_save import Entries, RawNumber, build_save, compare_stored_rows, lua, sized
 from save_transaction_fixture import intercept_save_mutations
+from hades_journey_budgets import JOURNEY_BUDGETS
+from macos_fixture_policy import FixtureWorker, launch_fixture
 
 
 def build_interrupted_worker(binary):
@@ -25,7 +28,7 @@ def build_interrupted_worker(binary):
         build_swift_worker.build_worker("hades", binary, optimize=False)
 
 
-def check_interrupted_apply(root, host, manifest, fixture, invoke):
+def check_interrupted_apply(root, host, manifest, fixture, invoke, binary):
     home = root / "interrupted"
     oracle = root / "oracle-interrupted"
     worker = root / "interrupted-worker"
@@ -34,6 +37,12 @@ def check_interrupted_apply(root, host, manifest, fixture, invoke):
     metadata = json.loads(fixture.read_bytes())
     metadata["saveManagement"]["roots"][0]["path"] = "~/saves"
     module.write_text(json.dumps(metadata))
+    driver = Path(__file__).with_name("hades_storage_contract.py")
+    launch_fixture(
+        [sys.executable, "-I", "-S", str(driver), str(host), FixtureWorker(str(binary)), str(fixture),
+         FixtureWorker(str(worker)), str(module)], cwd=root, check=True,
+        journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
+    )
 
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}

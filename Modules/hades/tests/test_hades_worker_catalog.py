@@ -301,7 +301,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     check_recovery_worker(root, manifest, host, invoke, suffix)
     check_profile_worker(root, manifest, host, invoke, records)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
-    check_interrupted_apply(root, host, manifest, fixture, invoke)
+    check_interrupted_apply(root, host, manifest, fixture, invoke, binary)
 
     # On Apple Silicon exercise a universal file without launching Rosetta.
     # The native Host still runs; the inert Intel slice supplies the expected UUID.

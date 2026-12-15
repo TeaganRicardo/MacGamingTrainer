@@ -48,3 +48,24 @@ Native source hashes and official bilingual identity extraction are owned by `Mo
 ## Verification boundary
 
 `Modules/hades/tests/test_hades_management.py` covers profile isolation/validation, disconnected desired state, connected configure/speed reconciliation, durable-write failure, outcome-unknown non-replay and offline diagnostic truth. The existing `test_hades_frontend.py` native harness covers management decoding without erasing runtime authority, profile dispatch and bilingual discovery. Executed automation evidence belongs to each exact-source PR; native and rendered acceptance belong to the owner (see `AGENTS.md`). Native Save-load and later game-authored persistence require their own evidence.
+
+## Independent acceptance for #1527
+
+Keep the comparisons while the old worker exists. The [dependency inventory](../../../docs/reference/core/backend-test-inventory.md)
+tracks the older runners and helper imports. These are the durable checks, not a claim that all build tooling is independent:
+
+| Existing evidence in `tests/` | Replacement assertion or retained owner |
+| --- | --- |
+| `test_hades_scene_replay`, `test_hades_resident_scene` (Lua inputs, router and recovery decoder) | `hades_scene_contract.py` checks ordered bilingual catalogs, House → Courtyard → run → unnamed House → next slot, owner, warnings and stale replies. `hades_reward_contract.py` checks rejection, success and uncertain receipts with dispatch counts, not live pickup creation. |
+| `test_hades_cold_connect`, `hades_worker_recovery`, embedded child in `test_hades_recovery` | `ColdConnect --contract` checks unsupported refusal, first verified readiness, lost replies and no automatic retry. `fixtures/hades_storage_contract.py` observes an incompatible, uniquely named Host copy without connecting. A 2.5× preference must remain unobserved (null actual and active) even on duplicate status; #1627 covers clock reset with a cooperative peer. `fixtures/hades_worker_session.py` retains the cooperative peer, reconnect and replacement checks. Keep clock differential and embedded UI drivers for speed/reset and presentation until separately covered. |
+| `hades_worker_profiles`, `test_hades_persistence_and_profiles` | The storage contract loads schemas 1–5, checks current profile and shortcut persistence after restart, and rejects edits to future data without rewriting it. |
+| `hades_worker_saves`, `test_hades_save_editor_recovery`, `fixtures/hades_interrupted_apply.py` | Reuse only literal input writers from `fixtures/hades_save.py`. Independently check pinned source, hot structural and resource edits, physical Lua and checksum, rollback after a newer autosave, replay counts, snapshot restore and unchanged companions. Keep the semantic-domain differential fixtures. |
+| `test_hades_save_error_presentation` | Corrupt a disposable checksum; check the returned typed error and its actual English and Chinese strings, not just the absence of old source literals. |
+
+`test_hades_worker_catalog.py` builds the macOS fixtures and runs the storage contract under its watchdog.
+For separate replay, use `python3 -I -S fixtures/hades_storage_contract.py HOST WORKER MODULE INTERRUPTED_WORKER INTERRUPTED_MODULE`
+from this module's tests directory with absolute paths to those prebuilt fixtures, their generated manifests and sibling JSON catalogs.
+This needs no Python backend, only the literal writer and the two localization files. The outer differential runner still imports the backend.
+The profile-shortcut, shortcut-semantics, run-log and Save Editor UI runners all pass `games=("hades",)` to
+`swift_test_compiler`; their layout child loads `product_support` → `module_support`. Retain that development tooling and
+the dynamic command checks in `test_hades_module_contracts` separately from the prebuilt replays.
