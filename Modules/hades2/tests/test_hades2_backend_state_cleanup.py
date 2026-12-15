@@ -441,6 +441,8 @@ struct Main {
                 ["id": "shop:Charon", "kind": "shop", "sourceId": "Charon"],
             ],
         ])
+        check(model.worldActionExits.count == 1,
+              "partial resident observation was rejected before the Profile update")
         model.applyBackendPayload(["profiles": []])
         check(
             model.spellChargeCost == 20

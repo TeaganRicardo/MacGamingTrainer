@@ -115,7 +115,9 @@ for raw in sys.stdin:
             time.sleep(0.005)
         result = {'health': 999, 'lastAction': {
             'requestId': req['id'], 'command': 'remove_trait', 'outcome': 'completed',
-        }}
+        }, 'currentRunTraits': [{'generationId': 'retired-generation', 'runId': 'retired-run',
+                                 'instanceId': '4242', 'name': 'OmegaExplodeBoon'}],
+            'worldActions': {'exits': [], 'occurrence': {'target': 'npc:Nemesis', 'leaseToken': 'retired-occurrence'}}}
     if req['command'] == 'stale-pid':
         result = {'connected': True, 'pid': 4141, 'health': 999}
     if req['command'] == 'queued-observation':
@@ -1163,7 +1165,12 @@ struct Main {
         let notices = observedModel.feedbackCenter.$notice.compactMap { $0?.text.key }.sink { receiptKeys.append($0) }
         var lateDone: Bool?
         observedSession.send("late-observation", operation: "late", announceSuccess: false,
-            completion: { lateDone = $0 })
+            completion: { success in
+                // Check before the next status can retire these rows again.
+                check(observedModel.currentRunTraits.isEmpty && observedModel.worldOccurrence == nil,
+                      "an old target's partial reply re-established retired action owners")
+                lateDone = success
+            })
         waitFor("late request did not start") { commands(at: commandLog).last?["command"] as? String == "late-observation" }
         var queuedObservationDone: Bool?
         observedSession.send("queued-observation", operation: "queued", announceSuccess: false,

@@ -1107,6 +1107,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         let isCatalog = generation != nil && payload["boons"] != nil
         if isCatalog, generation != observedCatalogGeneration { return }
         let patch = Hades2StatePatch(payload)
+        // A partial resident update need not repeat connection state. Explicit
+        // withdrawal, not the model's previous connection state, rejects echoes.
+        let observesRuntime = patch.connected != false && patch.hasCurrentRuntimeObservations != false
         if patch.hasCurrentRuntimeObservations == false { resetTargetObservation() }
         let runtimeDiagnostics = payload["runtimeDiagnostics"] as? [String: Any]
         logSink.updateCurrentSessionRuntimeIdentity(
@@ -1165,7 +1168,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             version = value
         }
         // Disconnect replies may echo decoded rows; those are not current observations.
-        if connected, patch.hasCurrentRuntimeObservations != false {
+        if observesRuntime {
             if let value = patch.currentRunTraits { currentRunTraits = value }
             if let value = patch.currentRunTraitIdentityScope {
                 // Keep the identity scope reported by the current runtime.
@@ -1201,7 +1204,7 @@ final class Hades2TrainerModel: TrainerHostModel {
 
         applyDesiredPatch(patch)
         // A disconnected snapshot can still echo the last room's action leases.
-        if connected, patch.hasCurrentRuntimeObservations != false {
+        if observesRuntime {
             if let value = patch.occurrenceTargets {
                 occurrenceTargets = value
                 repairOccurrenceSelection()
