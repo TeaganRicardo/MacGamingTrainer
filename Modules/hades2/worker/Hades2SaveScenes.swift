@@ -22,7 +22,10 @@ struct Hades2SaveScenes {
     private var extras = [Data: [String]]()
     private var speakers = [Data: String]()
     // Only an explicit Detail retains the requested definition bodies.
-    private(set) var definitions = [(file: String, line: Int, body: String, cues: [String], partner: Bool)]()
+    struct Definition {
+        let file: String, line: Int, person: String, body: String, cues: [String], partner: Bool
+    }
+    private var candidates = [Definition]()
 
     // Cache only parsed source evidence on this installation's codec. Every
     // lookup checks all selected file bytes, including newly added/removed files.
@@ -84,11 +87,14 @@ struct Hades2SaveScenes {
                 active = nil
                 if target != nil {
                     let body = text.substring(with: NSRange(location: start, length: NSMaxRange(token.range) - start))
-                    let partner = Hades2SaveSources.words(body).contains { $0 == "Partner" || $0 == "CopyDataFromPartner" }
-                    guard !cues.isEmpty || partner else { continue }
-                    definitions.append((file, line, body, cues, partner))
+                    let words = Hades2SaveSources.words(body)
+                    let partner = words.contains { $0 == "Partner" || $0 == "CopyDataFromPartner" }
+                    guard !cues.isEmpty || partner || words.contains(where: { $0.contains("GameStateRequirements") })
+                    else { continue }
+                    candidates.append(Definition(file: file, line: line, person: person, body: body,
+                                                 cues: cues, partner: partner))
                 }
-                if target != nil || !cues.isEmpty {
+                if !cues.isEmpty {
                     scenes[Data(name.utf8), default: Scene(person: person)].cues += cues
                 }
             }
@@ -146,8 +152,11 @@ struct Hades2SaveScenes {
         return ((scenes[key]?.cues ?? []) + (extras[key] ?? [])).filter { seen.insert(Data($0.utf8)).inserted }
     }
 
-    func character(_ name: String) -> String {
-        scenes[Data(name.utf8)]?.person ?? ["About", "Post", "With"].reduce(name) { $0.components(separatedBy: $1)[0] }
+    func definitions(for name: String) -> [Definition] {
+        // Scripts precede localization in the identity manifest. A condition-only
+        // scene needs a matching Event from either language in this same capture.
+        if extras[Data(name.utf8)] != nil { return candidates }
+        return candidates.filter { $0.partner || !$0.cues.isEmpty }
     }
 
     func textRecords(_ name: String) -> [SaveObject] {

@@ -261,8 +261,9 @@ private struct InvestigationEvidence {
     func sceneDetail(_ name: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
         let lines = scenes.textRecords(name)
         let state = try? file.gameState()
-        var known = !scenes.definitions.isEmpty || !lines.isEmpty
-        var status = scenes.definitions.isEmpty ? "unknown" : "notRecorded"
+        let sources = scenes.definitions(for: name)
+        var known = !sources.isEmpty || !lines.isEmpty
+        var status = sources.isEmpty ? "unknown" : "notRecorded"
         if let records = try? state?.child("TextLinesRecord"), case .table = records {
             do {
                 if let value = try records.child(name) {
@@ -297,12 +298,12 @@ private struct InvestigationEvidence {
         default:
             block = ("unverified", "No verified script scene identity: localization Event tags alone can name voice-line entrypoints.")
         }
-        let definitions: [SaveObject] = try scenes.definitions.map { item in
+        let definitions: [SaveObject] = try sources.map { item in
             let source = Definition(file: item.file, line: item.line, body: item.body)
             return ["file": item.file, "line": item.line, "partner": item.partner, "cueIDs": item.cues,
                     "requirements": try source.sceneRequirements(root: file.values[0])]
         }
-        let person = scenes.character(name)
+        let person = sources.first?.person ?? ["About", "Post", "With"].reduce(name) { $0.components(separatedBy: $1)[0] }
         return context.merging([
             "scene": name, "status": status, "reason": block.1, "blockReasonCode": block.0,
             "character": person.isEmpty ? (language == "zh-CN" ? "其他对话" : "Other dialogue") : person,

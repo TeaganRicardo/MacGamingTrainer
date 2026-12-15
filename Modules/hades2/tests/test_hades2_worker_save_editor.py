@@ -673,9 +673,12 @@ request("context-repeat", "save_editor_detail", quests, questContext)
 let sceneContext: Object = ["entryId": "investigate:GuestVisit", "language": "en"]
 let visitor = content.appendingPathComponent("Scripts/NPCData_Visitor.lua")
 let visitorScript = try String(contentsOf: visitor, encoding: .utf8)
-for (i, unsupported) in ["Requirements = { { ChanceToPlay = 0.5 } }", #"['LineRequirements'] = {}"#].enumerated() {
-    try visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { " + unsupported + ",")
-        .write(to: visitor, atomically: true, encoding: .utf8)
+for (i, unsupported) in [
+    visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { Requirements = { { ChanceToPlay = 0.5 } },"),
+    visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { ['LineRequirements'] = {},"),
+    "GuestTextLineSets = {\n GuestVisit = { GameStateRequirements = { { ChanceToPlay = 0.5 } } },\n}",
+].enumerated() {
+    try unsupported.write(to: visitor, atomically: true, encoding: .utf8)
     let error = request("scene-detail-condition-\(i)", "save_editor_detail", quests, sceneContext, failure: true)
     precondition(error["presentation"] as? String == "hades2.saveEditor.error.invalidQuery")
 }
@@ -1370,6 +1373,20 @@ def investigation_cases(root, quests, history):
         GuestVisit = { Partner = "Wanderer" },
     }"""
     check("scene-detail-conditions", script, requirements, scene="GuestVisit")
+    wanderer = scripts / "NPCData_Wanderer.lua"
+    conditional = b"""WandererTextLineSets = {
+        WandererB = { GameStateRequirements = { { PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" } } } },
+        OtherVisit = { GameStateRequirements = {} },
+    }"""
+    check("scene-detail-conditional", wanderer, conditional, scene="WandererB", language="zh-CN")
+    check("scene-detail-no-event", wanderer, conditional, scene="OtherVisit")
+    check("scene-detail-event-only", wanderer, None, scene="WandererB", language="zh-CN")
+    definition, = expected["scene-detail-conditional"]["definitions"]
+    assert not definition["cueIDs"] and not definition["partner"] and definition["requirements"]
+    assert expected["scene-detail-conditional"]["status"] == "notRecorded"
+    assert expected["scene-detail-event-only"]["status"] == "unknown"
+    assert expected["scene-detail-event-only"]["lines"] == expected["scene-detail-conditional"]["lines"]
+    assert not expected["scene-detail-no-event"]["definitions"]
     assert expected["scene-detail-owner"]["status"] == "ambiguous"
     assert expected["scene-detail-event"]["status"] == "unknown"
     assert expected["scene-detail-absent"]["status"] == "notRecorded"
