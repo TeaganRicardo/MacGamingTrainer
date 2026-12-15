@@ -2022,6 +2022,47 @@ func pump(_ seconds: TimeInterval = 0.05) {
             model.refreshFromHost()
             wait("restored hero status") { !model.busy && model.canMutate && model.isActive(.invincibility) }
 
+            // Exercise the actual Hades page's native editors and SwiftUI bindings
+            // without presenting a window or waiting for a real game.
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            enableNativeAccessibility()
+            model.numericControlsExpanded = true
+            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+            draftWindow.isReleasedWhenClosed = false
+            draftWindow.appearance = NSAppearance(named: .darkAqua)
+            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            draftWindow.contentView = draftHost
+            // The native switch is dimmed in a background window. Check its
+            // phase help and the painted row icon, not just the model's tint.
+            func verifyIndicator(_ step: String, waiting: Bool) {
+                let name = localization.string("hades.invincibility")
+                let help = waiting ? localization.string("host.feature.phase.waiting") : ""
+                wait("render Invincibility after \(step)") {
+                    draftHost.layoutSubtreeIfNeeded()
+                    guard let toggle = namedNativeControl(draftHost, role: "AXCheckBox", name: name),
+                          (toggle.help ?? "") == help,
+                          let label = namedNativeControl(draftHost, role: "AXStaticText", name: name) else { return false }
+                    let rect = draftHost.convert(draftWindow.convertFromScreen(label.frame), from: nil).integral
+                    guard !rect.isEmpty, draftHost.bounds.contains(rect),
+                          let image = draftHost.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+                    draftHost.cacheDisplay(in: rect, to: image)
+                    var orange = 0, purple = 0
+                    for y in 0..<image.pixelsHigh {
+                        for x in 0..<image.pixelsWide {
+                            let pixel = image.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                            // Ignore the neutral background and title at either display scale.
+                            let r = pixel.redComponent, g = pixel.greenComponent, b = pixel.blueComponent
+                            if r - g > 0.15 && g - b > 0.15 { orange += 1 }
+                            if b - max(r, g) > 0.15 { purple += 1 }
+                        }
+                    }
+                    return waiting ? orange > purple : purple > orange
+                }
+            }
+            verifyIndicator("a ready run", waiting: false)
+
             // 1b. A native reset, room load or return to the main menu retires the
             // observed Hero, room and loaded save until a status reply verifies them.
             for (logLine, scene) in [("World.cpp:1526 INFO| World::Begin() -> RoomOpening", "loading"),
@@ -2064,6 +2105,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                 func checkRetired(_ step: String, speed: Double) {
                     let toggle = model.featurePresentation(.invincibility)
                         .trainerControlState(using: .standard, localization: localization)
+                    if scene == "main_menu" { verifyIndicator(step, waiting: true) }
                     check(toggle.isOn && toggle.isWarning && toggle.indicatorColor == TrainerTheme.standard.warning,
                           "a waiting preference did not show the warning tint")
                     check(model.connected && model.status == "waiting" && model.scene == scene
@@ -2116,6 +2158,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
                         && model.target == heroTarget && model.featurePresentation(.invincibility).phase == .active
                 }
             }
+            verifyIndicator("same-Hero recovery", waiting: false)
             // Load while Connect is in flight. Hold the follow-up read too
             // so a transient stale publication cannot hide behind recovery.
             let postLoadCaptured = folder.appendingPathComponent("post-load-receipt-captured")
@@ -2216,16 +2259,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
             let retiredTarget = model.target
             let retiredGeneration = model.runtimeOwnerGeneration
 
-            // Exercise the actual Hades page's native editors and SwiftUI bindings
-            // without presenting a window or waiting for a real game.
-            _ = NSApplication.shared.setActivationPolicy(.prohibited)
-            model.numericControlsExpanded = true
-            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
-                                       styleMask: [.titled], backing: .buffered, defer: false)
-            draftWindow.isReleasedWhenClosed = false
-            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
-                .environmentObject(localization).trainerTheme(.standard))
-            draftWindow.contentView = draftHost
             func textFields(in view: NSView) -> [NSTextField] {
                 let current = (view as? NSTextField).map { [$0] } ?? []
                 return current + view.subviews.flatMap { textFields(in: $0) }
