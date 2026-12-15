@@ -141,6 +141,7 @@ private struct InvestigationEvidence {
     private let expected: String
     private let target: String?
     private var scenes = Hades2SaveScenes()
+    private var sceneScripts = [(String, String)]()
 
     // Use the same compact ASCII JSON tokens as Python's source manifest.
     private func quote(_ text: String) -> String { Hades2SaveAdvanced.Key.text(text).identity }
@@ -173,6 +174,10 @@ private struct InvestigationEvidence {
         if reset != expected {
             quests.removeAll()
             scenes = Hades2SaveScenes()
+        } else if let target {
+            // Preserve script-first manifest order, but resolve Event IDs
+            // against the localized text from this same capture.
+            for (name, script) in sceneScripts { scenes.scan(script, file: name, target: target) }
         }
     }
 
@@ -187,8 +192,8 @@ private struct InvestigationEvidence {
         }
         let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
         if let target {
-            if owner == "Scripts" { scenes.scan(script, file: name, target: target) }
-            else { scenes.read(script, language: owner) }
+            if owner != "Scripts" { scenes.read(script, language: owner) }
+            else if name.hasPrefix("NPCData_"), script.contains(target) { sceneScripts.append((name, script)) }
             return
         }
         guard owner == "Scripts", raw.contains("QuestData") else { return }
@@ -261,7 +266,7 @@ private struct InvestigationEvidence {
     func sceneDetail(_ name: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
         let lines = scenes.textRecords(name)
         let state = try? file.gameState()
-        let sources = scenes.definitions(for: name)
+        let sources = scenes.definitions
         var known = !sources.isEmpty || !lines.isEmpty
         var status = sources.isEmpty ? "unknown" : "notRecorded"
         if let records = try? state?.child("TextLinesRecord"), case .table = records {

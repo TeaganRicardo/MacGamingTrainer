@@ -25,7 +25,7 @@ struct Hades2SaveScenes {
     struct Definition {
         let file: String, line: Int, person: String, body: String, cues: [String], partner: Bool
     }
-    private var candidates = [Definition]()
+    private(set) var definitions = [Definition]()
 
     // Cache only parsed source evidence on this installation's codec. Every
     // lookup checks all selected file bytes, including newly added/removed files.
@@ -63,45 +63,50 @@ struct Hades2SaveScenes {
     }
 
     mutating func scan(_ script: String, file: String, target: String? = nil) {
-        guard file.hasPrefix("NPCData_"), script.contains("TextLineSets") else { return }
         let person = String(file.dropFirst("NPCData_".count).prefix { $0 != "." })
         guard !person.isEmpty else { return }
         let text = script as NSString
-        var stack = [String](), cues = [String]()
-        var active: Int?, start = 0, line = 0
+        var stack = [(name: String, source: NSRange?, firstCue: Int)](), cues = [String]()
+        var hits = [(offset: Int, key: Data, cues: Range<Int>, definition: Definition?)]()
         for token in Self.lua.matches(in: script, range: NSRange(location: 0, length: text.length)) {
             if token.range(withName: "table").location != NSNotFound {
                 let name = text.substring(with: token.range(withName: "table"))
-                if stack.last?.hasSuffix("TextLineSets") == true, target?.utf8.elementsEqual(name.utf8) != false {
-                    active = stack.count
-                    start = NSMaxRange(token.range) - 1
-                    if target != nil {
-                        line = 1 + script.utf16.prefix(token.range.location).count { $0 == 10 }
-                    }
-                    cues = []
-                }
-                stack.append(name)
-            } else if active != nil, token.range(withName: "cue").location != NSNotFound {
+                // Outside TextLineSets, only an explicit Event can link this
+                // assignment. A voice-list owner is not itself a scene.
+                let direct = stack.last?.name.hasSuffix("TextLineSets") == true
+                let linked = !name.hasSuffix("VoiceLines") && !name.hasSuffix("TextLineSets")
+                    && extras[Data(name.utf8)] != nil
+                let selected = (direct || linked) && target?.utf8.elementsEqual(name.utf8) != false
+                stack.append((name, selected ? token.range : nil, cues.count))
+            } else if token.range(withName: "cue").location != NSNotFound {
                 cues.append(text.substring(with: token.range(withName: "cue")))
             } else if text.character(at: token.range.location) == 123 {
-                stack.append("")
-            } else if text.character(at: token.range.location) == 125, let name = stack.popLast(), stack.count == active {
-                active = nil
-                let key = Data(name.utf8)
-                if target != nil || cues.isEmpty {
-                    guard target != nil || extras[key] != nil else { continue }
+                stack.append(("", nil, cues.count))
+            } else if text.character(at: token.range.location) == 125, let frame = stack.popLast(),
+                      let assignment = frame.source {
+                let key = Data(frame.name.utf8), spoken = cues[frame.firstCue...]
+                var definition: Definition?
+                if target != nil || spoken.isEmpty {
+                    let start = NSMaxRange(assignment) - 1
                     let body = text.substring(with: NSRange(location: start, length: NSMaxRange(token.range) - start))
                     let words = Hades2SaveSources.words(body)
                     let partner = words.contains { $0 == "Partner" || $0 == "CopyDataFromPartner" }
-                    guard !cues.isEmpty || partner || words.contains(where: { $0.contains("GameStateRequirements") })
+                    guard !spoken.isEmpty || partner || (extras[key] != nil && words.contains("GameStateRequirements"))
                     else { continue }
                     if target != nil {
-                        candidates.append(Definition(file: file, line: line, person: person, body: body,
-                                                     cues: cues, partner: partner))
+                        let line = 1 + script.utf16.prefix(assignment.location).count { $0 == 10 }
+                        definition = Definition(file: file, line: line, person: person, body: body,
+                                                cues: Array(spoken), partner: partner)
                     }
                 }
-                scenes[key, default: Scene(person: person)].cues += cues
+                hits.append((assignment.location, key, frame.firstCue..<cues.count, definition))
             }
+        }
+        // Nested assignments close inside-out. Their definitions and cues
+        // follow opening order, even if both use the same Event identity.
+        for hit in hits.sorted(by: { $0.offset < $1.offset }) {
+            scenes[hit.key, default: Scene(person: person)].cues += cues[hit.cues]
+            if let definition = hit.definition { definitions.append(definition) }
         }
     }
 
@@ -154,13 +159,6 @@ struct Hades2SaveScenes {
     private func orderedCues(_ key: Data) -> [String] {
         var seen = Set<Data>()
         return ((scenes[key]?.cues ?? []) + (extras[key] ?? [])).filter { seen.insert(Data($0.utf8)).inserted }
-    }
-
-    func definitions(for name: String) -> [Definition] {
-        // Scripts precede localization in the identity manifest. A condition-only
-        // scene needs a matching Event from either language in this same capture.
-        if extras[Data(name.utf8)] != nil { return candidates }
-        return candidates.filter { $0.partner || !$0.cues.isEmpty }
     }
 
     func textRecords(_ name: String) -> [SaveObject] {
