@@ -17,7 +17,7 @@ def check_connect(root, run, directory):
     attempt = [*ping, "lease", "status:0"]
     acknowledged = [*attempt, "ack"]
 
-    def check(mode, expected, failure=None, prior=None, method="set_resource"):
+    def check(mode, expected, failure=None, prior=None, method="set_resource", presentation=None):
         trace.unlink(missing_ok=True)
         closed.unlink(missing_ok=True)
         journal.unlink(missing_ok=True)
@@ -60,6 +60,11 @@ def check_connect(root, run, directory):
             assert not closed.exists()
         if failure:
             assert reply["error"]["code"] == failure, (mode, reply)
+            if presentation:
+                assert reply["error"]["presentation"] == "hades2.error." + presentation, (mode, reply)
+                assert reply["error"].get("diagnostic") == "recorded reason", (mode, reply)
+            if presentation == "attachDenied":  # The text names the reason.
+                assert reply["error"].get("arguments") == ["recorded reason"], reply
             assert refresh["error"]["code"] == "disconnected"
         else:
             assert reply["targetScope"] == {"kind": "process", "pid": 4242}
@@ -76,7 +81,18 @@ def check_connect(root, run, directory):
     expired = check("latePage", [*acknowledged, "close"], "outcome_unknown")
     assert len(expired) == 1 and expired[0]["outcome"] == "unknown"
     assert not check("beforeSend", [], "disconnected")
-    assert not check("refusal", bootstrap, "incompatible")
+    # A clean refusal keeps no receipt, so the player may connect again without a restart.
+    for code, failure, presentation in (
+        ("incompatible", "incompatible", "commandConnectionUnavailable"),
+        ("runtime_not_ready", "runtime_not_ready", "commandConnectionUnavailable"),
+        ("attach_denied", "attach_denied", "attachDenied"),
+        ("not_connected", "disconnected", "notAttached"),
+        ("debugger_lost", "disconnected", "notAttached"),
+    ):
+        assert not check("refusal:" + code, bootstrap, failure, presentation=presentation)
+    for code in ("outcome_unknown", "unlisted"):
+        kept, = check("refusal:" + code, bootstrap, "outcome_unknown")
+        assert (kept["method"], kept["outcome"]) == ("transport.bootstrap_mailbox", "unknown")
     assert not check("notStarted", [*attempt, "close"], "waiting")
     assert not check("wrongPeer", ping, "disconnected")
     assert not check("notReady", ping, "disconnected")

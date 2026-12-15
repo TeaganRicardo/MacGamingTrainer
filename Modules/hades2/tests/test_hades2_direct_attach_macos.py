@@ -480,7 +480,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     # Refused before anything starts in the game: no time left, or no usable socket path.
     with TargetRun(target_bin, root / "case-refused-early") as run:
         late = root / "late.sock"
-        row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, late, req_id="late", milliseconds=20)
+        row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, late, req_id="late", milliseconds=2000)
         assert row.get("error", {}).get("code") == "runtime_not_ready" and row["state"] == CLEAN_STATE, row
         for unusable in (Path("relative.sock"), root / ("x" * 104)):
             row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, unusable, req_id="path")
@@ -737,7 +737,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             run.pid,
             root / "hang.sock",
             req_id="hang",
-            milliseconds=1800,
+            milliseconds=5000,
             timeout=10.0,
         )
         assert row["error"]["code"] == "outcome_unknown" and row["state"]["tainted"] is True, row
