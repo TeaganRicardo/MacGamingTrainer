@@ -13,7 +13,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 DATA = "Library/Application Support/MacGamingTrainer/hades2"
 SAVES = "Library/Application Support/Supergiant Games/Hades II"
-CHORD = {"invincibility": {"keyCode": 2, "modifiers": 256, "keyLabel": "D"}}
+LEGACY_RUNTIME_CALL = "legacy-runtime-call"
+NEW_CHORD = {"invincibility": {"keyCode": 2, "modifiers": 256, "keyLabel": "D"}}
+OLD_CHORD = {"invincibility": {"keyCode": 1, "modifiers": 256, "keyLabel": "S"}}
 
 
 def previous_worker():
@@ -29,9 +31,20 @@ def previous_worker():
     from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
     from hades2_resident_session_fakes import FakeResidentSession
 
-    session = FakeResidentSession()
+    def unexpected_runtime_call(*_args, **_kwargs):
+        # Record the call even if the server catches the error or the Host terminates it.
+        (home / LEGACY_RUNTIME_CALL).touch()
+        raise AssertionError("Legacy worker attempted a runtime call during offline rollback")
+
+    class OfflineSession(FakeResidentSession):
+        attach = catalog = _reply = unexpected_runtime_call
+
+    class OfflineClock(FakeTimeWarpController):
+        current_speed = set_speed = reset = unexpected_runtime_call
+
+    session = OfflineSession()
     session.detach()
-    clock = FakeTimeWarpController()
+    clock = OfflineClock()
     adapter = Hades2Adapter(context=hades2_adapter_context(home), resident_session=session,
                             time_warp_controller=clock, game_path=home / "Absent.app", identity=lambda _: None)
     target = LocatedTarget(4242, home / "Fixture.app/Contents/MacOS/Hades II", home / "Fixture.app")
@@ -40,7 +53,6 @@ def previous_worker():
           patch.object(server, "JsonlRequestRouter", lambda a: router(a, target_running_probe=lambda: False)),
           patch("games.hades2.adapter.locate_target", return_value=target)):
         server.main()
-    assert not session.calls and not clock.calls
 
 
 def save(amount):
@@ -104,7 +116,7 @@ def journey(staged, previous, outcome):
 
         if phase == "new":
             add("set_desired", feature="infiniteMoney", value=True)
-            add("save_profile", name="新版", shortcuts=CHORD)
+            add("save_profile", name="新版", shortcuts=NEW_CHORD)
         else:
             add("reload_preferences")
             # Flip the current value before loading, so a no-op load cannot pass.
@@ -112,7 +124,7 @@ def journey(staged, previous, outcome):
             add("load_profile", name="新版" if phase == "old" else "旧版")
             if phase == "old":
                 add("set_desired", feature="infiniteMoney", value=False)
-                add("save_profile", name="旧版", shortcuts=CHORD)
+                add("save_profile", name="旧版", shortcuts=OLD_CHORD)
         add("list_profiles")
         add("save_editor_inventory")
         add("save_editor_open", source=slot, target=slot)
@@ -123,6 +135,7 @@ def journey(staged, previous, outcome):
                             str(home), "python"], env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                                                           MGT_PREVIOUS_SOURCE=str(previous)),
                            journey="hades2.rollback.old", provisional=True, check=True, capture_output=True)
+            assert not (home / LEGACY_RUNTIME_CALL).exists(), "Legacy worker attempted an offline runtime call"
             replies = json.loads((home / "python.json").read_bytes())
         else:
             (home / "scans.json").write_text(json.dumps([{"4242": str(home / "Fixture.app")}]))
@@ -141,10 +154,12 @@ def journey(staged, previous, outcome):
             assert results[0]["infiniteMoney"] is desired
             assert results[1]["infiniteMoney"] is not desired
             assert results[2]["infiniteMoney"] is desired
-            assert results[2]["shortcuts"] == CHORD
-        names = ["新版"] if phase == "new" else ["新版", "旧版"]
-        assert len(profiles["profiles"]) == len(names)
-        assert {p["name"]: p["shortcuts"] for p in profiles["profiles"]} == dict.fromkeys(names, CHORD)
+            assert results[2]["shortcuts"] == (NEW_CHORD if phase == "old" else OLD_CHORD)
+        expected_profiles = {"新版": NEW_CHORD}
+        if phase != "new":
+            expected_profiles["旧版"] = OLD_CHORD
+        assert len(profiles["profiles"]) == len(expected_profiles)
+        assert {p["name"]: p["shortcuts"] for p in profiles["profiles"]} == expected_profiles
         assert inventory["defaultSource"] == slot
         assert {s["relativePath"] for s in inventory["sources"]} == {
             "Profile1.sav", "Profile2.sav", "Profile2_Temp.sav"
