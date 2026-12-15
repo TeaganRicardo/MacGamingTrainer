@@ -1,6 +1,7 @@
 """Fixture the exact op sequence that edits a selected ordinary gear instance."""
 
 import ast
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -12,8 +13,11 @@ from equipment_quality import (  # noqa: E402
 
 
 PROJECT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(PROJECT / "Backend"))
-from games.deadcells.runtime.fields import EQUIPMENT_SLOTS, REQUEST_HEADER  # noqa: E402
+# Wire inputs for the wrapper, stated here rather than imported from the legacy
+# runtime: five little-endian int32 header words, then the requested tier.
+# The amulet (slot 4) has no quality tiers.
+REQUEST_HEADER = struct.Struct("<iiiii")
+EQUIPMENT_SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
 
 
 class Gear:
