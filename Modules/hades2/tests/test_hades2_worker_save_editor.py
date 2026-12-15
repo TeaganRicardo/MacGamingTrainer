@@ -765,6 +765,8 @@ for (i, item) in linkedScenes.enumerated() {
     request("story-scenes-\(i)", "save_editor_query", doc, item["params"] as! Object)
     if let file, let bytes { try bytes.write(to: file) }
 }
+request("investigate-invalid", "save_editor_query", quests,
+    ["domain": "investigate", "stateFilter": "editable"], failure: true)
 request("story-speech-denied", "save_editor_stage", quests,
     ["entryId": "speech:/VO/Shared", "operation": "set", "value": 7], failure: true)
 for (id, path) in [("text", "Game/Text/zh-CN/Scenes.sjson"), ("script", "Scripts/NPCData_Visitor.lua")] {
@@ -1510,6 +1512,8 @@ def investigation_cases(root, quests, history):
     assert leaf["evidence"] == "recorded" and leaf["text"].endswith("Comparison: >=, Value: 3")
     assert leaf["observation"] is not None
     wanderer = scripts / "NPCData_Wanderer.lua"
+    check("scene-detail-index-only", wanderer, NESTED_SCENES, scene="AchillesTrueEnding01")
+    assert expected["scene-detail-index-only"]["status"] == "notRecorded"
     check("scene-detail-nested", wanderer, NESTED_SCENES, scene="WandererB")
     nested = expected["scene-detail-nested"]
     assert [d["cueIDs"] for d in nested["definitions"]] == [["Shared", "Zero"], ["Zero"]]
@@ -1540,9 +1544,10 @@ def investigation_cases(root, quests, history):
 def linked_scene_cases(root, quests, history):
     cases, expected = [], []
 
-    def check(term="Wanderer", language="en", scope="story", file=None, data=None, workspace=quests):
-        params = dict(domain="entities", scope=scope, language=language, search=term,
-                      stateFilter="all", path=[], offset=0, limit=100)
+    def check(term="Wanderer", language="en", scope="story", file=None, data=None, workspace=quests,
+              *, domain="entities", state="all", offset=0, limit=100):
+        params = dict(domain=domain, scope=scope, language=language, search=term,
+                      stateFilter=state, path=[], offset=offset, limit=limit)
         if file:
             path = root / "fixture-content" / file
             original = path.read_bytes()
@@ -1554,7 +1559,7 @@ def linked_scene_cases(root, quests, history):
         if file:
             path.write_bytes(original)
         # Python allows these additional writes. Swift only presents evidence.
-        for group in page["entities"]:
+        for group in page.get("entities", []):
             for row in group["items"]:
                 absent = row["id"].startswith("dialogue:") and row["value"] is None
                 if row["editable"] and (row["domain"] == "speechHistory" or absent):
@@ -1601,6 +1606,30 @@ def linked_scene_cases(root, quests, history):
     assert check("WandererB Echo", "en", "all", script, partner)["entities"] == [entity]
     other, = check("OtherVisit", file=script, data=CONDITIONAL_SCENES)["entities"]
     assert other["id"] == "scene:OtherVisit"
+    # Deliberate investigation searches authored and saved identities, including
+    # unplayed and Event-only names. An empty search defaults to recorded rows.
+    for language in ("en", "zh-CN"):
+        def investigate(term, **kwargs):
+            return check(term, language, domain="investigate", **kwargs)
+
+        default = investigate("")
+        assert len(default["items"]) == 4 and all(row["status"] == "recorded" for row in default["items"])
+        assert investigate("", offset=1, limit=2)["items"] == default["items"][1:3]
+        assert not investigate("", offset=20)["items"]
+        recorded, = investigate("访客 first", state="recorded")["items"]
+        assert recorded["id"] == "investigate:GuestVisit" and not recorded["canStage"]
+        assert not investigate("访客 first", state="notRecorded")["items"]
+        authored, = investigate("旅人 dusk", state="notRecorded")["items"]
+        assert authored["id"] == "investigate:WandererA" and not authored["editable"]
+        assert investigate("Echo", state="unknown", file=script)["items"][0]["status"] == "unknown"
+        assert investigate("Echo", state="ambiguous", workspace=history)["items"]
+        assert not investigate("黄昏", file=chinese)["items"]
+        assert investigate("明天", file=chinese, data=modified)["items"]
+        assert investigate("黄昏")["items"]
+        assert investigate("GuestVisit", file="Scripts/StoryResetData.lua")["sourceStatus"] == "missing"
+        assert investigate("GuestVisit", file="Scripts/StoryResetData.lua", data=b"-- changed")["sourceStatus"] == "mismatch"
+        assert investigate("AchillesTrueEnding01", state="notRecorded")["items"][0]["playbackKnown"]
+        assert investigate("") == default
     # Same installed text, different save: only the scene definitions survive.
     check(workspace=history)
     check()
@@ -1629,6 +1658,8 @@ def check_rewards(root, answers, workspace):
     assert answers["scene-name-script"]["entities"][0]["id"] == "scene:GuestVisit"
     assert answers["scene-event-only"] == answers["scene-name-script"]
     assert answers["scene-restored"] == answers["scene-en-1"]
+    assert "investigate" in answers["quests"]["domains"]
+    assert answers["investigate-invalid"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
     assert answers["scene-before"] == answers["scene-after"]
     compare_page("progress", "quests", page)
     for key, term, state, language in [
