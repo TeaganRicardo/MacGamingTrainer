@@ -32,12 +32,17 @@ for line in sys.stdin:
     params = request.get("params", {})
     with (root / "commands").open("a") as log:
         print(command, file=log)
-    if (root / "hold").exists():
-        (root / "hold").unlink()
-        deadline = time.monotonic() + 10
-        while not (root / "release").exists() and time.monotonic() < deadline:
+    hold = root / "hold"
+    if hold.exists() and hold.read_text() == command:
+        held = root / "held"
+        hold.rename(held)
+        release = root / "release"
+        deadline = time.monotonic() + 25
+        while not release.exists():
+            assert time.monotonic() < deadline, f"fixture did not release {command}"
             time.sleep(.01)
-        (root / "release").unlink()
+        release.unlink()
+        held.unlink()
     ok = not (root / "reject").exists()
     if ok and command == "set_desired":
         key, value = params["feature"], params["value"]
@@ -103,6 +108,10 @@ struct SettingEditJourney {
             makeModel: { Hades2TrainerModel(services: $0, runLogDirectoryURL: folder,
                                            shortcutDefaults: InMemoryDefaults()) })
         let model = context.model
+        func commands() -> [String] {
+            let text = (try? String(contentsOf: file("commands"), encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").map(String.init)
+        }
         wait("startup") { model.backendAvailable && !model.busy && model.connected == connected }
         let app = TrainerApplicationCoordinator(contexts: [AnyTrainerGameContext(context)], localization: localization)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 3300),
@@ -132,26 +141,48 @@ struct SettingEditJourney {
             let controls = buttons()
             return keys.allSatisfy { controls[$0]?.enabled == true }
         }
+        if connected {
+            let catalog = ["FixtureA", "FixtureB"].map {
+                ["id": $0, "name": $0, "kind": "trait", "group": "exact", "acquisitionMode": "direct"]
+            }
+            model.applyBackendPayload(["boons": [], "rewards": catalog])
+        }
         wait("initial sidebar/workbench state: \(keys)", ready)
         pump(0.45)
         let header = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades2" }!
         let baseline = buttons()
         let samples = ([header] + keys.map { baseline[$0]! }).map { SettingEditPaint(host, $0) }
-        func hold(_ edit: () -> Void) throws {
-            try Data().write(to: file("hold"))
+        var expectedCommands = commands()
+        let refresh = connected ? "status" : "scan"
+        func checkCommands(_ phase: String) {
+            let actual = commands()
+            check(actual == expectedCommands, "\(phase) sent unexpected commands: \(actual), expected \(expectedCommands)")
+        }
+        func hold(_ command: String, _ edit: () -> Void) throws {
+            expectedCommands.append(command)
+            try Data(command.utf8).write(to: file("hold"), options: .atomic)
             edit()
-            wait("request was not held") { model.busy && !FileManager.default.fileExists(atPath: file("hold").path) }
+            wait("worker did not hold \(command)") {
+                model.busy && FileManager.default.fileExists(atPath: file("held").path)
+            }
+            checkCommands("holding \(command)")
         }
-        func release() throws {
+        func release(_ phase: String, settled: () -> Bool = { true }) throws {
+            check(model.busy && FileManager.default.fileExists(atPath: file("held").path),
+                  "\(phase) stopped being held before release")
             try Data().write(to: file("release"))
-            wait("idle and enabled", ready)
+            wait("\(phase) did not settle and restore control admission") {
+                !FileManager.default.fileExists(atPath: file("held").path) && settled() && ready()
+            }
             pump(0.35)
+            check(ready(), "\(phase) returned to busy or lost control admission after settling")
+            checkCommands(phase)
         }
-        try hold { model.refreshFromHost() }
+        try hold(refresh) { model.refreshFromHost() }
         pump(0.38)
         let busy = samples.map { $0.delta() }
         check(busy.allSatisfy { $0 > 0 }, "Refresh did not visibly change header/buttons: \(busy)")
-        try release()
+        try release("Refresh contrast")
         func checkPaint(_ label: String) {
             let deltas = samples.map { $0.delta() }
             check(zip(deltas, busy).allSatisfy { $0 * 3 < $1 }, "visible flash during \(label): \(deltas) vs \(busy)")
@@ -161,7 +192,14 @@ struct SettingEditJourney {
             let reject = edit == "rejected feature"
             if reject { try Data().write(to: file("reject")) }
             var receipt: Bool?
-            try hold {
+            let command: String
+            switch edit {
+            case "rarity": command = "set_boon_rarity_desired"
+            case "gathering": command = "set_gathering_desired"
+            case "chaos": command = "set_chaos_gate_desired"
+            default: command = "set_desired"
+            }
+            try hold(command) {
                 switch edit {
                 case "speed": model.setGameSpeed("1.7")
                 case "multiplier": model.setMultiplier("damageMultiplier", text: "1.5")
@@ -183,13 +221,15 @@ struct SettingEditJourney {
                 check(model.isFeatureActivationPending(.invincibility) && !model.hostActionsEnabled &&
                       !model.canAcceptRuntimeAction && !model.openSellTraits(), "conflicting action admitted")
                 for control in buttons().values { _ = control.press() }
+                // AX actions may be delivered on a later main-loop turn.
+                // Process them while this exact request is still held.
+                pump(0.12)
+                check(model.isFeatureActivationPending(.invincibility) && !model.hostActionsEnabled,
+                      "AX probe outlived the reservation")
+                checkCommands("AX probe")
                 if connected && !reject {
                     // The same panel holds local controls and worker actions.
                     // A reservation must not disable browsing/filtering.
-                    let catalog = ["FixtureA", "FixtureB"].map {
-                        ["id": $0, "name": $0, "kind": "trait", "group": "exact", "acquisitionMode": "direct"]
-                    }
-                    model.applyBackendPayload(["boons": [], "rewards": catalog])
                     model.exactBoonSearch = "FixtureB"
                     wait("local catalog did not filter") {
                         model.filteredExactBoonOptions.map(\.id) == ["FixtureB"]
@@ -215,7 +255,7 @@ struct SettingEditJourney {
                     check(buttons()[sell]?.enabled == false, "recovery bypassed reservation")
                 }
             }
-            try release()
+            try release(edit) { !blocking || receipt != nil }
             if reject { try FileManager.default.removeItem(at: file("reject")) }
             checkPaint(edit + " settled")
             if blocking {
@@ -223,24 +263,20 @@ struct SettingEditJourney {
                       "wrong ACK/rejection or retained pending state")
             }
         }
-        let commands = try String(contentsOf: file("commands"), encoding: .utf8).split(separator: "\n")
-        check(commands.suffix(7) == ["set_desired", "set_desired", "set_boon_rarity_desired", "set_desired",
-            "set_desired", "set_gathering_desired", "set_chaos_gate_desired"],
-            "unexpected competing action: \(commands)")
-
         // A queue of settings stays stable. The latest intent owns the
         // optimistic value and a following real action must still dim.
-        try hold { model.feature(.invincibility, value: false) }
+        try hold("set_desired") { model.feature(.invincibility, value: false) }
         model.feature(.invincibility, value: true)
         model.setGameSpeed("1.3")
         model.setGameSpeed("1.4")
         pump(0.38)
         checkPaint("queued settings")
         check(model.invincibility && !model.hostActionsEnabled, "queued intent/admission")
-        try release()
+        expectedCommands += ["set_desired", "set_desired", "set_desired"]
+        try release("queued settings") { model.invincibility && model.gameSpeed == 1.4 }
         checkPaint("queue drained")
         check(model.invincibility && model.gameSpeed == 1.4, "latest setting lost")
-        try hold { model.setGameSpeed("1.6") }
+        try hold("set_desired") { model.setGameSpeed("1.6") }
         check(model.hostActionsEnabled, "FIFO action should be admitted")
         model.refreshFromHost()
         check(!model.hostActionsEnabled, "queued Refresh did not close admission")
@@ -248,7 +284,8 @@ struct SettingEditJourney {
             let mixed = samples.map { $0.delta() }
             return model.busy && zip(mixed, busy).allSatisfy { $0 * 2 >= $1 }
         }
-        try release()
+        expectedCommands.append(refresh)
+        try release("mixed queue")
         checkPaint("mixed queue drained")
         print("hades2_setting_presentation_ok \(folder.lastPathComponent) busy contrast: \(busy)")
     }
@@ -276,6 +313,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-edit-paint-") as td:
             setting, setting.replace("var reduceMotion", "var systemReduceMotion")
             + '\n    private var reduceMotion: Bool { CommandLine.arguments.last == "reduced" || systemReduceMotion }'
         ))
+    # Deliberately parking the fake worker while rendering the native page must
+    # not trip transport recovery. This changes only the fixture compiler input;
+    # the shipped settings timeout and its recovery checks are unchanged.
+    commands = ROOT / "Modules/hades2/frontend/Generated/Hades2Command.generated.swift"
+    timeout = "    var timeout: TimeInterval {\n        switch self {\n"
+    content = commands.read_text()
+    assert content.count(timeout) == 1
+    patched[commands] = root / commands.name
+    patched[commands].write_text(content.replace(
+        timeout, timeout + "        case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired: return 30.0\n"
+    ))
     compile_swift_test(games=("hades2",), patched=patched, harness_sources=[
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
@@ -299,4 +347,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-edit-paint-") as td:
         print(case, result.stdout, result.stderr, sep="\n")
         if result.returncode:
             failures.append(case)
+            for name in ("commands", "host.log"):
+                if (folder / name).exists():
+                    print(f"{case} {name}:\n{(folder / name).read_text()}", file=sys.stderr)
     assert not failures, failures
