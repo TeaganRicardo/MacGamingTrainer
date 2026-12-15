@@ -86,6 +86,7 @@ if CommandLine.arguments.count == 3 {
     }
     exit(0)
 }
+try checkRuntimeLifecycle(root)
 let inputs = try BackendFiles.json(Data(contentsOf: path("inputs.json")))
 #if canImport(Darwin)
 let parent = ProcessLifetime.identify(getppid())
@@ -244,6 +245,9 @@ for journal in [single, multi] {
     do { _ = try session.begin(owner, method: "oneshot"); fatalError("replayed") }
     catch RecoveryFailure.unknown {}
     session.detach()
+    try require(try journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil,
+                                      observing: owner.lifetime) ==
+                .init(phase: .detached, recovery: .receipt(.unknown, .verifiedSame)))
     try require(try Data(contentsOf: journal.path) == original)
     try require(try journal.describe()?["method"] as? String == "old-mutation")
     let replacement = try probe.locate { _ in }!
@@ -480,6 +484,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-state-") as directory:
         "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift",
         *sorted((ROOT / "Sources/Backend/State").glob("*.swift")),
+        ROOT / "tests/fixtures/swift/RuntimeLifecycle.swift",
         ROOT / "tests/fixtures/swift/BootstrapPipeProbe.swift", main, "-o", binary,
     ], check=True, timeout=90)
     launch_worker_fixture(

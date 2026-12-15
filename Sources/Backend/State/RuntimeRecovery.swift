@@ -39,6 +39,43 @@ enum RecoveryOutcome: String {
     case unknown, confirmed
 }
 
+/// Session progress and recovery evidence answer different questions. A
+/// detached observation can describe a prior record without claiming a live fence.
+struct RuntimeLifecycle: Equatable {
+    enum Phase { case detached, waitingForObservation, inFlight, blocked, ready }
+
+    enum ObservedTarget {
+        case notObserved, verifiedSame, unverified, verifiedReplacement
+
+        init(_ observing: ProcessLifetime?, relativeTo recorded: ProcessLifetime) {
+            guard let observing else { self = .notObserved; return }
+            if observing.same(recorded) { self = .verifiedSame }
+            else if observing.replaces(recorded) { self = .verifiedReplacement }
+            else { self = .unverified }
+        }
+    }
+
+    enum Recovery: Equatable {
+        case none, journalWithoutReceipt, superseded
+        case receipt(RecoveryOutcome, ObservedTarget)
+    }
+
+    let phase: Phase
+    let recovery: Recovery
+
+    static func project(bound: Bool, verifiedReady: Bool, busy: Bool, recovery: Recovery = .none) -> Self {
+        let phase: Phase
+        switch (bound, busy, recovery) {
+        case (false, _, _): phase = .detached
+        case (_, _, .receipt(.unknown, _)): phase = .blocked
+        case (_, true, _): phase = .inFlight
+        case (_, _, .receipt(.confirmed, _)), (_, _, .journalWithoutReceipt): phase = .blocked
+        default: phase = verifiedReady ? .ready : .waitingForObservation
+        }
+        return .init(phase: phase, recovery: recovery)
+    }
+}
+
 struct RecoveryRequest {
     let dispatchID = UUID()
     let lifetime: ProcessLifetime
@@ -196,13 +233,47 @@ final class RuntimeRecoveryJournal {
         }
     }
 
-    func describe(observing: ProcessLifetime? = nil) throws -> [String: Any]? {
-        guard let document = try read(), observing?.replaces(document.lifetime) != true,
-              let row = document.requests.first(where: { $0.outcome == .unknown }) ?? document.requests.last else {
-            return nil
+    /// An active reservation is also encoded as unknown. Exclude only the
+    /// row owned by this dispatch, never another marker with the same method.
+    private func evidence(observing: ProcessLifetime?, excluding request: RecoveryRequest? = nil) throws
+        -> (lifetime: ProcessLifetime, target: RuntimeLifecycle.ObservedTarget,
+            row: RecoveryDocument.Entry?, emptyDocument: Bool)? {
+        let document: RecoveryDocument
+        let active: Int?
+        if let request, let owned = try ownedRow(request) {
+            (document, active) = owned
+        } else {
+            guard let stored = try read() else { return nil }
+            (document, active) = (stored, nil)
         }
+        let target = RuntimeLifecycle.ObservedTarget(observing, relativeTo: document.lifetime)
+        let rows = document.requests
+        if target == .verifiedReplacement { return (document.lifetime, target, nil, rows.isEmpty) }
+        let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
+        let index = unknown ?? rows.indices.last(where: { $0 != active })
+        return (document.lifetime, target, index.map { rows[$0] }, rows.isEmpty)
+    }
+
+    func lifecycle(bound: ProcessLifetime?, verifiedReady: Bool, inFlight: RecoveryRequest?,
+                   observing: ProcessLifetime? = nil) throws -> RuntimeLifecycle {
+        // Only a detached observer may report a replacement. A bound session
+        // must still match the journal, exactly as for requireClear.
+        let active = inFlight.flatMap { bound?.same($0.lifetime) == true ? $0 : nil }
+        let record = try evidence(observing: bound ?? observing, excluding: active)
+        if bound != nil, let record, record.target != .verifiedSame { throw RecoveryFailure.lifetime }
+        let recovery: RuntimeLifecycle.Recovery
+        if let record, record.target == .verifiedReplacement { recovery = .superseded }
+        else if let record, let row = record.row { recovery = .receipt(row.outcome, record.target) }
+        else if record?.emptyDocument == true { recovery = .journalWithoutReceipt }
+        else { recovery = .none }
+        return .project(bound: bound != nil, verifiedReady: verifiedReady, busy: inFlight != nil,
+                        recovery: recovery)
+    }
+
+    func describe(observing: ProcessLifetime? = nil) throws -> [String: Any]? {
+        guard let record = try evidence(observing: observing), let row = record.row else { return nil }
         var result = row.payload
-        result["pid"] = document.lifetime.pid
+        result["pid"] = record.lifetime.pid
         return result
     }
 }
