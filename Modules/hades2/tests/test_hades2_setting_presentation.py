@@ -68,6 +68,71 @@ HARNESS = r'''
 import AppKit
 import SwiftUI
 
+// Draw the actual workbench once per sampled frame. Compare the same AX
+// rectangles as individual controls, but crop them from that one bitmap.
+@MainActor
+private struct WorkbenchPaint {
+    let host: NSView
+    let regions: [NSRect]
+    let ready: [[UInt8]]
+
+    init(_ host: NSView, controls: [NativeAccessibilityControl]) {
+        self.host = host
+        regions = controls.map { host.convert(host.window!.convertFromScreen($0.frame), from: nil).integral }
+        ready = Self.capture(host, regions)
+    }
+
+    private static func capture(_ host: NSView, _ regions: [NSRect]) -> [[UInt8]] {
+        autoreleasepool {
+            let area = regions.reduce(NSRect.null) { $0.union($1) }
+            host.layoutSubtreeIfNeeded()
+            guard host.bounds.contains(area),
+                  let bitmap = host.bitmapImageRepForCachingDisplay(in: area) else {
+                fatalError("Controls outside the rendered workbench: \(area)")
+            }
+            let graphics = NSGraphicsContext(bitmapImageRep: bitmap)!
+            let context = graphics.cgContext
+            context.translateBy(x: -area.minX, y: -area.minY)
+            // The destination is bottom-up; AppKit flips a flipped view about
+            // the dirty rect while drawing. Match that transform in the clip.
+            let clips = host.isFlipped ? regions.map {
+                CGRect(x: $0.minX, y: area.minY + area.maxY - $0.maxY, width: $0.width, height: $0.height)
+            } : regions
+            context.clip(to: clips)
+            host.displayIgnoringOpacity(area, in: graphics)
+            guard !bitmap.isPlanar, let bytes = bitmap.bitmapData else { fatalError("No workbench pixels") }
+
+            let scaleX = CGFloat(bitmap.pixelsWide) / area.width
+            let scaleY = CGFloat(bitmap.pixelsHigh) / area.height
+            let bytesPerPixel = bitmap.bitsPerPixel / 8
+            return regions.map { rect in
+                let left = Int(((rect.minX - area.minX) * scaleX).rounded())
+                let top = host.isFlipped ? rect.minY - area.minY : area.maxY - rect.maxY
+                let row = Int((top * scaleY).rounded())
+                let width = Int((rect.width * scaleX).rounded())
+                let height = Int((rect.height * scaleY).rounded())
+                return (0..<height).flatMap { y in
+                    let start = bytes + (row + y) * bitmap.bytesPerRow + left * bytesPerPixel
+                    return Array(UnsafeBufferPointer(start: start, count: width * bytesPerPixel))
+                }
+            }
+        }
+    }
+
+    private static func difference(_ a: [UInt8], _ b: [UInt8]) -> Int {
+        precondition(a.count == b.count)
+        return zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+    }
+
+    func deltas() -> [Int] {
+        zip(Self.capture(host, regions), ready).map { Self.difference($0.0, $0.1) }
+    }
+
+    func delta(at index: Int) -> Int {
+        Self.difference(Self.capture(host, [regions[index]])[0], ready[index])
+    }
+}
+
 @main @MainActor
 struct SettingEditJourney {
     enum Episode: String {
@@ -170,7 +235,7 @@ struct SettingEditJourney {
         pump(0.45)
         let header = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades2" }!
         let baseline = buttons()
-        let samples = ([header] + keys.map { baseline[$0]! }).map { SettingEditPaint(host, $0) }
+        let paint = WorkbenchPaint(host, controls: [header] + keys.map { baseline[$0]! })
         var expectedCommands = commands()
         let refresh = connected ? "status" : "scan"
         func checkCommands(_ phase: String) {
@@ -201,12 +266,12 @@ struct SettingEditJourney {
         phase("calibrate true Refresh")
         try hold(refresh) { model.refreshFromHost() }
         pump(0.38)
-        let busy = samples.map { $0.delta() }
+        let busy = paint.deltas()
         check(busy.allSatisfy { $0 > 0 }, "Refresh did not visibly change header/buttons: \(busy)")
         try release("Refresh contrast")
         func checkPaint(_ label: String) {
             phase("\(label): sample pixels")
-            let deltas = samples.map { $0.delta() }
+            let deltas = paint.deltas()
             check(zip(deltas, busy).allSatisfy { $0 * 3 < $1 }, "visible flash during \(label): \(deltas) vs \(busy)")
         }
         checkPaint("baseline")
@@ -272,7 +337,7 @@ struct SettingEditJourney {
                     let idx = 1 + keys.firstIndex(of: sell)!
                     model.capabilities["sellTraits"] = false
                     pump(0.35)
-                    check(samples[idx].delta() * 2 >= busy[idx], "suppressed genuine capability loss")
+                    check(paint.delta(at: idx) * 2 >= busy[idx], "suppressed genuine capability loss")
                     model.capabilities["sellTraits"] = true
                     pump(0.35)
                     checkPaint("eligibility recovered while reserved")
@@ -313,11 +378,11 @@ struct SettingEditJourney {
             // that animation before rendering every other control once.
             pump(0.38)
             wait("settings concealed the status dot for queued Refresh") {
-                model.busy && samples[0].delta() * 2 >= busy[0]
+                model.busy && paint.delta(at: 0) * 2 >= busy[0]
             }
-            let mixed = samples.dropFirst().map { $0.delta() }
-            check(model.busy && zip(mixed, busy.dropFirst()).allSatisfy { $0 * 2 >= $1 },
-                  "queued Refresh did not visibly disable its buttons: \(mixed) vs \(busy.dropFirst())")
+            let mixed = paint.deltas()
+            check(model.busy && zip(mixed, busy).allSatisfy { $0 * 2 >= $1 },
+                  "queued Refresh did not visibly change the dot and buttons: \(mixed) vs \(busy)")
             expectedCommands.append(refresh)
             try release("mixed queue")
             checkPaint("mixed queue drained")
@@ -363,7 +428,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-edit-paint-") as td:
     compile_swift_test(games=("hades2",), patched=patched, harness_sources=[
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-        ROOT / "tests/fixtures/swift/SettingEditPaint.swift",
         main,
     ], output=binary, cwd=ROOT)
     proto = json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]
