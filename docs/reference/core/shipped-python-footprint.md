@@ -87,9 +87,12 @@ respectively, in the Hades II Save root under a disposable home. The `activeProf
 named `Profile2`; its version marker `Profile2.v.sav` was newer than `Profile2.sav`.
 A third slot was generated with `document(91, "checksum")` and the first checksum byte
 at offset 4 flipped. [The local JSONL harness](../../../Tools/headless_worker.py) ran
-only the packaged worker and passed it the packaged module manifest. The worker could
-not access the checkout, use the network or start a second executable. Python generated
-the input and drove the test **outside** the App.
+only the packaged worker and passed it the packaged module manifest. The sandbox explicitly
+denied reads from the build checkout and original output directory, denied network access,
+and allowed only that worker executable. With the same rules and only the executable
+exception changed, a separate read probe was denied access to the checkout's `AGENTS.md`
+but could read the relocated manifest. The full Save sequence then passed in the worker
+sandbox. Python generated the input and drove the test **outside** the App.
 
 | Offline receipt | Verified result |
 | --- | --- |
