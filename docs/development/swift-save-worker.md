@@ -1,6 +1,6 @@
 # Swift Save worker boundary
 
-The Reference fixture uses `WorkerSave` over the existing Host commands. The product modules keep their Python workers until each adapter can run its own complete journey. A worker switch ends the old workspace session; it does not convert the snapshot store.
+The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I and II ship Swift Save workers; Dead Cells still uses the [packaged Python backend](../reference/core/shipped-python-footprint.md). A worker switch ends the old workspace session; it does not convert the snapshot store.
 
 ## Porting a provider
 
