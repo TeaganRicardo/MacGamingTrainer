@@ -13,7 +13,7 @@ enum Hades2ManagementCatalog {
         let canUseBackend = { model.canUseLocalManagement }
         let canStartBackendAction = { canUseBackend() && !model.busy }
         let canChangeSignature = { canStartBackendAction() && !model.connected && model.pid == nil }
-        return TrainerManagementCatalog(
+        var catalog = TrainerManagementCatalog(
             titles: .init(daily: text("hades2.manage.daily"), settings: text("hades2.manage.settings"),
                           maintenance: text("hades2.manage.maintenance")),
             refresh: .init(.refreshStatus, localization: localization,
@@ -44,5 +44,15 @@ enum Hades2ManagementCatalog {
                       icon: .undo, enabled: canChangeSignature, action: model.restoreOriginalSignature),
             ]
         )
+        catalog.refresh?.actionPause = model.idlePause
+        catalog.profiles?.actionPause = model.idlePause
+        catalog.diagnostics?.actionPause = model.idlePause
+        catalog.disableAll?.actionPause = model.settingPause
+        if !model.connected && model.pid == nil {
+            for index in catalog.additionalMaintenance.indices {
+                catalog.additionalMaintenance[index].actionPause = model.idlePause
+            }
+        }
+        return catalog
     }
 }

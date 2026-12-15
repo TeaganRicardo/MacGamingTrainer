@@ -101,6 +101,11 @@ private struct KeyboardActionProbe: View {
         let occupied = caseName == "nonowner"
         let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
         let hostLog = worker.deletingPathExtension().appendingPathExtension("log")
+        let phaseFile = worker.deletingLastPathComponent().appendingPathComponent("native-phase.txt")
+        func phase(_ name: String) {
+            try! "\(caseName): \(name)".write(to: phaseFile, atomically: true, encoding: .utf8)
+        }
+        phase("startup")
         var feedback: [TrainerHotkeyFeedback] = []
         let session = TrainerBackendSession(
             client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
@@ -182,6 +187,7 @@ private struct KeyboardActionProbe: View {
             "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect",
         ]
         func checkObservationScope() {
+            phase("mount observation workbench")
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
             enableNativeAccessibility()
             let observationWorker = worker.deletingLastPathComponent().appendingPathComponent("observation.py")
@@ -270,6 +276,7 @@ private struct KeyboardActionProbe: View {
 
             let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
             if caseName.hasPrefix("timing-") {
+                phase("compare edit presentation timing")
                 // Each process tests one setting, keeping its window, model and
                 // worker mounted. Compare matched triples, not separate launches.
                 let key = String(caseName.dropFirst("timing-".count))
@@ -357,31 +364,80 @@ private struct KeyboardActionProbe: View {
                              "resourceMultiplier": 2],
                 "activeFeatures": [String: Bool](), "dormantFeatures": [String: Bool](),
             ]
-            try! JSONSerialization.data(withJSONObject: detached).write(to: snapshot)
-            settle()
-            // The first request also settles the just-mounted Host layout.
-            // Measure that first pass separately from steady Refresh.
-            HadesSectionProbe.counts = [:]
-            hostPublishes = 0
-            startRefresh("first detached Refresh")
-            finishRefresh()
-            check(observed.number(.damageMultiplier) == 1.5, "Refresh did not decode the detached snapshot")
-            print("hades_observation first_detached_refresh counts=\(HadesSectionProbe.counts.values.sorted()) host_publishes=\(hostPublishes)")
-            HadesSectionProbe.counts = [:]
-            HadesSectionProbe.sellStates = []
-            hostPublishes = 0
-            startRefresh("detached Refresh")
-            finishRefresh()
-            let refresh = HadesSectionProbe.counts
-            print("hades_observation detached_refresh \(refresh.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
-            check(hostPublishes > 0, "the Host did not receive actual request activity")
-            check(refresh.filter { $0.key != "HadesManagementSection" }.isEmpty && HadesSectionProbe.sellStates.isEmpty,
-                  "an unchanged detached Refresh re-evaluated gameplay sections: \(refresh)")
-            try! FileManager.default.removeItem(at: snapshot)
+            func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
+                namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
+            }
+            if caseName.hasSuffix("-offline") {
+                try! JSONSerialization.data(withJSONObject: detached).write(to: snapshot)
+                settle()
+                // The first request also settles the just-mounted Host layout.
+                // Measure that first pass separately from steady Refresh.
+                HadesSectionProbe.counts = [:]
+                hostPublishes = 0
+                startRefresh("first detached Refresh")
+                finishRefresh()
+                check(observed.number(.damageMultiplier) == 1.5, "Refresh did not decode the detached snapshot")
+                print("hades_observation first_detached_refresh counts=\(HadesSectionProbe.counts.values.sorted()) host_publishes=\(hostPublishes)")
+                // Observe the same unchanged Refresh and use its real dimming
+                // as the pixel contrast; do not repeat the request just for paint.
+                let startKey = sidebarButton("host.launchGame") != nil ? "host.launchGame" : "host.connectGame"
+                let offlineKeys = [startKey, "host.refreshStatus"]
+                check(offlineKeys.allSatisfy { sidebarButton($0)?.enabled == true }, "offline sidebar was not ready")
+                let header = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades" }!
+                let samples = ([header] + offlineKeys.map { sidebarButton($0)! }).map { SettingEditPaint(host, $0) }
+                HadesSectionProbe.counts = [:]
+                HadesSectionProbe.sellStates = []
+                hostPublishes = 0
+                startRefresh("detached Refresh")
+                RunLoop.current.run(until: Date().addingTimeInterval(0.38))
+                let busyPaint = samples.map { $0.delta() }
+                check(busyPaint.allSatisfy { $0 > 0 }, "Refresh must change sidebar paint: \(busyPaint)")
+                finishRefresh()
+                let refresh = HadesSectionProbe.counts
+                print("hades_observation detached_refresh \(refresh.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
+                check(hostPublishes > 0, "the Host did not receive actual request activity")
+                check(refresh.filter { $0.key != "HadesManagementSection" }.isEmpty && HadesSectionProbe.sellStates.isEmpty,
+                      "an unchanged detached Refresh re-evaluated gameplay sections: \(refresh)")
+                RunLoop.current.run(until: Date().addingTimeInterval(0.30))
+                phase("offline settings paint and input")
+                // Offline edits reserve the worker just like connected ones. The
+                // header's only changing pixels during Refresh are the status dot.
+                let offlineHold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
+                let offlineRelease = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+                try! Data().write(to: offlineHold)
+                observed.setFeature(.invincibility, value: true)
+                condition("offline toggle reached the worker") {
+                    observed.busy && !FileManager.default.fileExists(atPath: offlineHold.path)
+                }
+                for delay in [0.09, 0.30] {
+                    RunLoop.current.run(until: Date().addingTimeInterval(delay))
+                    let edits = samples.map { $0.delta() }
+                    check(zip(edits, busyPaint).allSatisfy { $0 * 3 < $1 },
+                          "offline toggle changed sidebar pixels: \(edits) vs Refresh \(busyPaint)")
+                    check(offlineKeys.allSatisfy { sidebarButton($0)?.enabled == false },
+                          "offline toggle admitted a conflicting sidebar action")
+                }
+                try! Data().write(to: offlineRelease)
+                condition("offline sidebar did not recover") {
+                    !observed.busy && offlineKeys.allSatisfy { sidebarButton($0)?.enabled == true }
+                }
+                return
+            }
 
+            phase("connected Refresh and observation scope")
             healthPayload(80)
             condition("the rendered Sell Boons action enabled") { HadesSectionProbe.sellStates.last == true }
             settle()
+            let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
+            condition("connected sidebar actions rendered") {
+                sidebarButton(disconnect)?.enabled == true && sidebarButton(refreshKey)?.enabled == true
+            }
+            // Ready admission precedes the sidebar's connection transition.
+            // Sample the steady painted frame, not the transitioning label/dot.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.38))
+            let connectedHeader = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades" }!
+            let connectedSamples = [connectedHeader, sidebarButton(disconnect)!, sidebarButton(refreshKey)!]
+                .map { SettingEditPaint(host, $0) }
             HadesSectionProbe.counts = [:]
             HadesSectionProbe.sellStates = []
             hostPublishes = 0
@@ -390,6 +446,9 @@ private struct KeyboardActionProbe: View {
                 HadesSectionProbe.sellStates.last == false
             }
             check(!observed.settingPause.active, "ordinary refresh was mistaken for a setting")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.38))
+            let connectedBusyPaint = connectedSamples.map { $0.delta() }
+            check(connectedBusyPaint.allSatisfy { $0 > 0 }, "connected Refresh must change sidebar paint: \(connectedBusyPaint)")
             finishRefresh()
             condition("the rendered Sell Boons action restored after reply") { HadesSectionProbe.sellStates.last == true }
             let connectedRefresh = HadesSectionProbe.counts
@@ -460,28 +519,8 @@ private struct KeyboardActionProbe: View {
             // Read the actual bordered button from the hosted page, not a
             // proxy view or a body evaluation. Calibrate against a genuine
             // eligibility loss on the same machine, scale and appearance.
-            let sellRect = host.convert(window.convertFromScreen(sellButton()!.frame), from: nil).integral
-            func sellPixels() -> [UInt8] {
-                host.layoutSubtreeIfNeeded()
-                guard !sellRect.isEmpty, host.bounds.contains(sellRect),
-                      let rep = host.bitmapImageRepForCachingDisplay(in: sellRect) else {
-                    fatalError("Sell button outside the rendered workbench: \(sellRect)")
-                }
-                host.cacheDisplay(in: sellRect, to: rep)
-                guard !rep.isPlanar, let bytes = rep.bitmapData else { fatalError("No Sell pixels") }
-                let size = rep.pixelsWide * rep.bitsPerPixel / 8
-                var pixels = [UInt8]()
-                for y in 0..<rep.pixelsHigh {
-                    pixels.append(contentsOf: UnsafeBufferPointer(start: bytes + y * rep.bytesPerRow, count: size))
-                }
-                return pixels
-            }
-            let ready = sellPixels()
-            func delta() -> Int {
-                let sample = sellPixels()
-                check(sample.count == ready.count, "Sell render dimensions changed")
-                return zip(sample, ready).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
-            }
+            phase("connected settings paint and input")
+            let sell = SettingEditPaint(host, sellButton()!)
             var unavailable = ack
             unavailable["features"] = ["invincibility": false]
             unavailable["activeFeatures"] = [String: Bool]()
@@ -489,10 +528,13 @@ private struct KeyboardActionProbe: View {
             observed.applyBackendPayload(unavailable)
             condition("Sell disabled when a room loses eligibility") { sellButton()?.enabled == false }
             settle()
-            let disabledDelta = delta()
+            let disabledDelta = sell.delta()
             check(disabledDelta > 0, "Sell capture did not distinguish a genuinely disabled button")
             func checkPaint(_ label: String) {
-                let difference = delta()
+                let edits = connectedSamples.map { $0.delta() }
+                check(zip(edits, connectedBusyPaint).allSatisfy { $0 * 3 < $1 },
+                      "connected \(label) changed sidebar pixels: \(edits) vs Refresh \(connectedBusyPaint)")
+                let difference = sell.delta()
                 print("sell_render \(label) delta=\(difference) disabled=\(disabledDelta)")
                 check(difference * 3 < disabledDelta, "Sell visibly changed during \(label)")
             }
@@ -500,6 +542,111 @@ private struct KeyboardActionProbe: View {
             condition("Sell enabled after eligibility restored") { sellButton()?.enabled == true }
             settle()
             checkPaint("baseline")
+            func checkHeld(_ label: String, since start: TimeInterval) {
+                for duration in [0.09, 0.38] {
+                    let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
+                    if remaining > 0 { RunLoop.current.run(until: Date().addingTimeInterval(remaining)) }
+                    checkPaint("\(label) \(duration)s")
+                    check(observed.busy && !observed.canAcceptRuntimeAction && sellButton()?.enabled == false,
+                          "Sell must block immediately and throughout \(label)")
+                }
+            }
+            let untouched = ["HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel"]
+
+            // Keep each edit and its reply together, independently of the
+            // native keyboard, pointer and queued-toggle journey.
+            let edits: [String]
+            if caseName.hasSuffix("-rarity") {
+                edits = ["legendary", "duo", "reject"]
+            } else if caseName.hasSuffix("-values") {
+                edits = ["speed", "damage"]
+            } else {
+                edits = []
+            }
+            if !edits.isEmpty {
+                let sectionPasses = HadesSidebarProbe.sectionPasses
+                // Rarity has its own queue, while numeric values have no
+                // Boolean pending intent. Exercise both kinds of settlement.
+                var settings: [String: Any] = ["invincibility": true, "boonRarityEnabled": true,
+                                               "gameSpeed": 1.0, "damageMultiplier": 1.0]
+                var current = ack
+                current["features"] = settings
+                current["boonRarityTarget"] = "Heroic"
+                current["boonForceLegendary"] = false
+                current["boonForceDuo"] = false
+                observed.applyBackendPayload(current)
+                settle()
+                for edit in edits {
+                    phase("connected edit: \(edit)")
+                    let rarity = edit != "speed" && edit != "damage"
+                    let command = rarity ? "set_boon_rarity" : "set_feature"
+                    let holdEdit = observationLog.deletingPathExtension().appendingPathExtension("hold_" + command)
+                    let releaseEdit = observationLog.deletingPathExtension().appendingPathExtension("release_" + command)
+                    let reject = edit == "reject"
+                    if !reject {
+                        if rarity {
+                            current["boonForceLegendary"] = edit == "legendary"
+                            current["boonForceDuo"] = edit == "duo"
+                        } else {
+                            settings[edit == "speed" ? "gameSpeed" : "damageMultiplier"] = 1.5
+                            current["features"] = settings
+                        }
+                        try! JSONSerialization.data(withJSONObject: current).write(to: snapshot)
+                    }
+                    try! Data().write(to: holdEdit)
+                    var success: Bool?
+                    HadesSectionProbe.counts = [:]
+                    let start = ProcessInfo.processInfo.systemUptime
+                    if rarity {
+                        observed.setBoonRarity(target: "Heroic", forceLegendary: edit != "duo",
+                                               forceDuo: edit == "duo") { success = $0 }
+                        check(observed.effectiveBoonForceLegendary == (edit != "duo")
+                              && observed.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
+                    } else {
+                        observed.setFeature(edit == "speed" ? .gameSpeed : .damageMultiplier, value: 1.5) { success = $0 }
+                    }
+                    condition(edit + " held by worker") {
+                        observed.busy && !FileManager.default.fileExists(atPath: holdEdit.path)
+                    }
+                    checkHeld(edit, since: start)
+                    let unrelated = untouched.filter { !rarity || $0 != "HadesBoonsSection" }
+                    check(unrelated.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 },
+                          "an unrelated section observed \(edit): \(HadesSectionProbe.counts)")
+                    if reject {
+                        var lost = current
+                        lost["canOpenSellTraits"] = false
+                        observed.applyBackendPayload(lost)
+                        settle()
+                        check(sell.delta() * 2 > disabledDelta && sellButton()?.enabled == false,
+                              "temporary input barrier masked a real eligibility change")
+                        observed.applyBackendPayload(current)
+                        settle()
+                        checkPaint("eligibility recovered during pending edit")
+                        check(sellButton()?.enabled == false, "restoring eligibility bypassed the pending edit")
+                    }
+                    try! Data().write(to: releaseEdit)
+                    condition(edit + " settled") { success == !reject && !observed.busy && sellButton()?.enabled == true }
+                    settle()
+                    if !reject { try! FileManager.default.removeItem(at: snapshot) }
+                    checkPaint(edit + " settled")
+                    if !reject {
+                        check(unrelated.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 },
+                              "an unrelated section observed the \(edit) ACK: \(HadesSectionProbe.counts)")
+                    }
+                    check(!observed.settingPause.active && observed.canOpenSellTraitsAction
+                          && HadesSidebarProbe.sectionPasses == sectionPasses, "bad recovery or sidebar redraw for \(edit)")
+                    if rarity {
+                        check(observed.effectiveBoonForceLegendary == (edit == "legendary")
+                              && observed.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
+                    } else {
+                        check(observed.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
+                              "missing numeric ACK: \(edit)")
+                    }
+                }
+                return
+            }
+
+            phase("connected toggle input and acknowledgement")
             var keyPresses = 0
             let keyWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 250, height: 80),
                                      styleMask: [.titled], backing: .buffered, defer: false)
@@ -523,24 +670,11 @@ private struct KeyboardActionProbe: View {
             sendReturn()
             condition("Return reached the enabled action") { keyPresses == 1 }
 
-            func checkHeld(_ label: String, since start: TimeInterval) {
-                for duration in [0.09, 0.38] {
-                    let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
-                    if remaining > 0 { RunLoop.current.run(until: Date().addingTimeInterval(remaining)) }
-                    checkPaint("\(label) \(duration)s")
-                    check(observed.busy && !observed.canAcceptRuntimeAction && sellButton()?.enabled == false,
-                          "Sell must block immediately and throughout \(label)")
-                }
-            }
             try! JSONSerialization.data(withJSONObject: ack).write(to: snapshot)
             try! Data().write(to: hold)
             HadesSectionProbe.counts = [:]
             HadesSectionProbe.sellStates = []
             HadesSectionProbe.switchStates = []
-            func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
-                namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
-            }
-            let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
             let sectionPasses = HadesSidebarProbe.sectionPasses
             let pagePasses = HadesSidebarProbe.pagePasses
             hostPublishes = 0
@@ -578,7 +712,7 @@ private struct KeyboardActionProbe: View {
             _ = sidebarButton(disconnect)?.press()
             _ = sidebarButton(refreshKey)?.press()
             _ = sellButton()?.press()
-            let click = NSPoint(x: sellRect.midX, y: sellRect.midY)
+            let click = NSPoint(x: sell.rect.midX, y: sell.rect.midY)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = NSEvent.mouseEvent(with: type, location: host.convert(click, to: nil),
                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -603,7 +737,6 @@ private struct KeyboardActionProbe: View {
             check(hostPublishes > 0 && pagePasses > 0 && HadesSidebarProbe.pagePasses == pagePasses,
                   "a Host publication redrew the page frame: \(pagePasses) -> \(HadesSidebarProbe.pagePasses), \(hostPublishes) publications")
             check(sellButton()?.enabled == true && !observed.settingPause.active, "Sell must recover after ACK")
-            let untouched = ["HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel"]
             check(untouched.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 }
                   && HadesSectionProbe.sellStates.isEmpty,
                   "an unrelated section observed an edit or its ACK: \(HadesSectionProbe.counts)")
@@ -620,83 +753,6 @@ private struct KeyboardActionProbe: View {
                   && sidebarButton(disconnect)?.enabled == true && sidebarButton(refreshKey)?.enabled == true,
                   "a toggle rebuilt sidebar navigation or left connection controls disabled")
 
-            // Rarity has its own queue, while numeric values have no
-            // Boolean pending intent. Exercise both kinds of settlement.
-            var settings: [String: Any] = ["invincibility": true, "boonRarityEnabled": true,
-                                           "gameSpeed": 1.0, "damageMultiplier": 1.0]
-            var current = ack
-            current["features"] = settings
-            current["boonRarityTarget"] = "Heroic"
-            current["boonForceLegendary"] = false
-            current["boonForceDuo"] = false
-            observed.applyBackendPayload(current)
-            settle()
-            for edit in ["legendary", "duo", "speed", "damage", "reject"] {
-                let rarity = edit != "speed" && edit != "damage"
-                let command = rarity ? "set_boon_rarity" : "set_feature"
-                let holdEdit = observationLog.deletingPathExtension().appendingPathExtension("hold_" + command)
-                let releaseEdit = observationLog.deletingPathExtension().appendingPathExtension("release_" + command)
-                let reject = edit == "reject"
-                if !reject {
-                    if rarity {
-                        current["boonForceLegendary"] = edit == "legendary"
-                        current["boonForceDuo"] = edit == "duo"
-                    } else {
-                        settings[edit == "speed" ? "gameSpeed" : "damageMultiplier"] = 1.5
-                        current["features"] = settings
-                    }
-                    try! JSONSerialization.data(withJSONObject: current).write(to: snapshot)
-                }
-                try! Data().write(to: holdEdit)
-                var success: Bool?
-                HadesSectionProbe.counts = [:]
-                let start = ProcessInfo.processInfo.systemUptime
-                if rarity {
-                    observed.setBoonRarity(target: "Heroic", forceLegendary: edit != "duo",
-                                           forceDuo: edit == "duo") { success = $0 }
-                    check(observed.effectiveBoonForceLegendary == (edit != "duo")
-                          && observed.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
-                } else {
-                    observed.setFeature(edit == "speed" ? .gameSpeed : .damageMultiplier, value: 1.5) { success = $0 }
-                }
-                condition(edit + " held by worker") {
-                    observed.busy && !FileManager.default.fileExists(atPath: holdEdit.path)
-                }
-                checkHeld(edit, since: start)
-                let unrelated = untouched.filter { !rarity || $0 != "HadesBoonsSection" }
-                check(unrelated.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 },
-                      "an unrelated section observed \(edit): \(HadesSectionProbe.counts)")
-                if reject {
-                    var lost = current
-                    lost["canOpenSellTraits"] = false
-                    observed.applyBackendPayload(lost)
-                    settle()
-                    check(delta() * 2 > disabledDelta && sellButton()?.enabled == false,
-                          "temporary input barrier masked a real eligibility change")
-                    observed.applyBackendPayload(current)
-                    settle()
-                    checkPaint("eligibility recovered during pending edit")
-                    check(sellButton()?.enabled == false, "restoring eligibility bypassed the pending edit")
-                }
-                try! Data().write(to: releaseEdit)
-                condition(edit + " settled") { success == !reject && !observed.busy && sellButton()?.enabled == true }
-                settle()
-                if !reject { try! FileManager.default.removeItem(at: snapshot) }
-                checkPaint(edit + " settled")
-                if !reject {
-                    check(unrelated.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 },
-                          "an unrelated section observed the \(edit) ACK: \(HadesSectionProbe.counts)")
-                }
-                check(!observed.settingPause.active && observed.canOpenSellTraitsAction
-                      && HadesSidebarProbe.sectionPasses == sectionPasses, "bad recovery or sidebar redraw for \(edit)")
-                if rarity {
-                    check(observed.effectiveBoonForceLegendary == (edit == "legendary")
-                          && observed.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
-                } else {
-                    check(observed.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
-                          "missing numeric ACK: \(edit)")
-                }
-            }
             observed.applyBackendPayload(detached)
             settle()
             try! Data().write(to: hold)
@@ -724,6 +780,7 @@ private struct KeyboardActionProbe: View {
             check(Set(rollback.keys) == ["HadesCommonInvincibilityRow"],
                   "a refused toggle redrew unrelated sections: \(rollback)")
 
+            phase("queued settings and sidebar navigation")
             // The real queue holds one request during status. A refused newer
             // rarity edit must leave the older queued edit visible.
             observed.applyBackendPayload([
@@ -958,9 +1015,10 @@ private struct KeyboardActionProbe: View {
             localization.language = .en
         }
 
-        if caseName == "reduced" || caseName.hasPrefix("timing-") {
+        if caseName.hasPrefix("observation-") || caseName.hasPrefix("reduced-") || caseName.hasPrefix("timing-") {
             checkObservationScope()
         } else if occupied {
+            phase("nonowner affordances")
             observe(roomAllowsActions: true)
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
                   "non-owner is offered live and durable control despite the missing lease")
@@ -1012,7 +1070,7 @@ private struct KeyboardActionProbe: View {
             check(!model.canEditIntent && !result("hades.gameSpeed").isAvailable,
                   "non-owner gained durable controls by clearing its connected observation")
         } else {
-            checkObservationScope()
+            phase("owner discovery and shortcuts")
             check(!model.connected && model.canEditIntent, "owner did not start with legitimate detached configuration")
             for language in TrainerPresentationLanguage.allCases {
                 localization.language = language
@@ -1116,6 +1174,7 @@ private struct KeyboardActionProbe: View {
                       "wrong-room action claimed success or had a different explanation")
             }
             observe(roomAllowsActions: true)
+            phase("owner native reasons and shortcut lanes")
             checkNativeReasons(occupied: false)
             checkNativeShortcutLanes()
             check(result("shortcut.\(sell.rawValue)").isAvailable && result("shortcut.\(fish.rawValue)").isAvailable
@@ -1127,6 +1186,7 @@ private struct KeyboardActionProbe: View {
             ])
             check(!result("hades.health").isAvailable && result("hades.resources").isAvailable,
                   "save-owned balances became unavailable when only the Hero retired")
+            phase("owner native catalog and labels")
             checkNativeCatalogNames()
 
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
@@ -1211,6 +1271,7 @@ private struct KeyboardActionProbe: View {
             }
             check(commands() == beforeLabels, "rendering door labels and Remove dispatched a runtime action")
         }
+        phase("worker shutdown")
         session.stop()
         wait("fixture worker stopped") { !model.backendAvailable && !model.busy }
         let unavailable = TrainerTextToken(key: "host.backend.error.unavailable")
@@ -1315,7 +1376,7 @@ def instrument_observation(root):
         assert setting in content
         patched[path].write_text(content.replace(
             setting, setting.replace("var reduceMotion", "var systemReduceMotion")
-            + '\n    private var reduceMotion: Bool { CommandLine.arguments.last == "reduced" || systemReduceMotion }'
+            + '\n    private var reduceMotion: Bool { CommandLine.arguments.last?.hasPrefix("reduced-") == true || systemReduceMotion }'
         ), encoding="utf-8")
     sidebar_probe = root / "HadesSidebarProbe.swift"
     sidebar_probe.write_text("""import Observation
@@ -1360,10 +1421,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+        ROOT / "tests/fixtures/swift/SettingEditPaint.swift",
         source,
     ], output=binary, cwd=ROOT)
     failures = []
-    for case in ("owner", "nonowner", "reduced", "timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed"):
+    # Native paints in either connection state can take substantially longer
+    # on CI. Keep each held edit through its reply in the same window, but
+    # give each connection state its own watchdog, even with Reduce Motion.
+    cases = ("owner", "nonowner", "observation-offline", "observation-toggle",
+             "observation-rarity", "observation-values", "reduced-offline", "reduced-toggle",
+             "reduced-rarity", "reduced-values", "timing-invincibility",
+             "timing-damageMultiplier", "timing-gameSpeed")
+    for case in cases:
         folder = root / case
         folder.mkdir()
         worker = folder / "worker.py"
@@ -1376,7 +1445,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         result = launch_fixture(
             [str(binary), str(worker), FixtureWorker(sys.executable), case],
             journey="hades.workbench_availability", budgets=JOURNEY_BUDGETS,
-            diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log"),
+            phase_file=folder / "native-phase.txt",
+            diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log",
+                         folder / "observation.commands.jsonl", folder / "observation.log"),
             capture_output=True, text=True,
             env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(tmp)},
         )

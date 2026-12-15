@@ -47,7 +47,7 @@ struct Hades2GatheringPanel: View {
                         ?? (model.gatheringTargets[family] == nil
                             ? text("hades2.gathering.unavailable.scene")
                             : text("hades2.gathering.generateHelp")),
-                    canGenerate: model.canGenerateGathering(family),
+                    canGenerate: model.canGenerateGathering(family, for: .presentation),
                     onGenerate: { _ = model.generateGathering(family) },
                     currentActionOwner: {
                         model.gatheringTargets[family]?.scopeToken.map {
@@ -58,6 +58,7 @@ struct Hades2GatheringPanel: View {
             }
         }
         .trainerShortcutBadgeLane(Hades2GatheringFamily.allCases.map { model.shortcutText($0.shortcutAction) })
+        .environment(\.trainerActionPause, model.settingPause)
         .trainerGroupedRows()
         .environment(\.trainerDraftGeneration, generation)
         .onAppear { synchronize() }

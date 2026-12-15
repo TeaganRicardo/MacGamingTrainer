@@ -33,7 +33,7 @@ struct Hades2ChamberFacilityPanel: View {
         TrainerLabeledControlRow(
             title: text("hades2.facility.title"),
             icon: ShortcutAction.generateChamberFacility.icon,
-            tint: model.canGenerateFacility ? theme.accent : theme.inactive,
+            tint: model.canGenerateFacility(for: .presentation) ? theme.accent : theme.inactive,
             emphasized: false,
             helpText: help,
             layout: .pickerAction
@@ -58,11 +58,12 @@ struct Hades2ChamberFacilityPanel: View {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberFacility))
             TrainerSecondaryActionButton(
                 title: text("hades2.facility.generate"),
-                enabled: model.canGenerateFacility,
+                enabled: model.canGenerateFacility(for: .presentation),
                 helpText: help,
                 accessibilityLabel: text("hades2.facility.title")
             ) { _ = model.generateChamberFacility() }
         }
+        .environment(\.trainerActionPause, model.settingPause)
         .trainerGroupedRows()
     }
 }

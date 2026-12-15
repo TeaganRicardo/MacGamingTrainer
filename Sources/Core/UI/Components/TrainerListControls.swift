@@ -97,8 +97,20 @@ package enum TrainerActionWidthRole {
 /// Only the controls which compete for the same operation observe it.
 @MainActor @Observable
 package final class TrainerActionPause {
-    package var active = false
+    package private(set) var active = false
+    package private(set) var visiblyBlocked = false
+    package private(set) var preservesStatusColor = false
     package init() {}
+
+    // A reservation during a settings-only queue blocks input, not paint.
+    // FIFO edits can admit the next action while keeping the status dot steady.
+    package func update(settingsOnly: Bool, blocked: Bool) {
+        let reserved = settingsOnly && blocked
+        let dimmed = !settingsOnly && blocked
+        if active != reserved { active = reserved }
+        if visiblyBlocked != dimmed { visiblyBlocked = dimmed }
+        if preservesStatusColor != settingsOnly { preservesStatusColor = settingsOnly }
+    }
 }
 
 private enum TrainerActionPauseKey: EnvironmentKey {

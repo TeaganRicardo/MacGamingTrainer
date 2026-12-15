@@ -51,7 +51,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     TrainerSecondaryActionButton(
                         title: text(review == .chaos
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                        enabled: model.canAcquireSelectedChaosPair,
+                        enabled: model.canAcquireSelectedChaosPair(for: .presentation),
                         widthRole: .compactRow
                     ) {
                         _ = model.acquireChaosPair(
@@ -95,7 +95,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     TrainerSecondaryActionButton(
                         title: text(review == .exact
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                        enabled: model.canAcquireSelectedExactBoon,
+                        enabled: model.canAcquireSelectedExactBoon(for: .presentation),
                         widthRole: .compactRow
                     ) {
                         guard let exactOption else { return }
@@ -108,7 +108,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         Spacer()
                         TrainerSecondaryActionButton(
                             title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
-                            enabled: model.canAcquireSelectedExactBoon,
+                            enabled: model.canAcquireSelectedExactBoon(for: .presentation),
                             widthRole: .automatic
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
@@ -118,6 +118,7 @@ struct Hades2BoonAcquisitionPanel: View {
                 }
             }
         }
+        .environment(\.trainerActionPause, model.settingPause)
         .onChange(of: model.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }
         .onChange(of: model.selectedChaosCurse) { _, _ in model.activateAcquisition(.chaos) }
         .onChange(of: model.selectedExactBoon) { _, _ in model.activateAcquisition(.exact) }

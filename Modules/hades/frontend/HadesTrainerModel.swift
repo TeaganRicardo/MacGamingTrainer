@@ -55,7 +55,6 @@ final class HadesTrainerModel: TrainerHostModel {
     var pairedOccurrence: HadesShortcutAction? { pendingOccurrenceEdit?.action }
     @ObservationIgnored private var pendingSettings = 0
     let settingPause = TrainerActionPause()
-    private var visibleBusy = false
     private var pendingBlockingRequests = 0
     @ObservationIgnored private var activeResourceStatusRequestID: UUID?
     private var resourceBalanceRevisions: [String: UInt64] = [:]
@@ -188,17 +187,15 @@ final class HadesTrainerModel: TrainerHostModel {
 
     private func projectRequests() {
         let settingsOnly = pendingSettings > 0 && pendingSettings == pendingBlockingRequests
-            && connected && canEditIntent && !backendAccess.requiresTargetRestart && !exiting && !terminationRequestedFromHost
-        let blocksPresentation = !settingsOnly && (busy || pendingBlockingRequests > 0)
-        if visibleBusy != blocksPresentation { visibleBusy = blocksPresentation }
-        if settingPause.active != settingsOnly { settingPause.active = settingsOnly }
+            && canEditIntent && !backendAccess.requiresTargetRestart && !exiting && !terminationRequestedFromHost
+        settingPause.update(settingsOnly: settingsOnly, blocked: busy || pendingBlockingRequests > 0)
     }
 
     enum Availability { case admission, presentation }
     private func permitsAction(_ use: Availability, repeatable: Bool = false) -> Bool {
         guard use == .presentation else { return repeatable ? canQueueAnotherSpawn : canAcceptRuntimeAction }
         guard !backendAccess.requiresTargetRestart else { return false }
-        return !visibleBusy || (repeatable && canQueueAnotherSpawn)
+        return !settingPause.visiblyBlocked || (repeatable && canQueueAnotherSpawn)
     }
 
     private var canQueueAnotherSpawn: Bool {
@@ -241,7 +238,7 @@ final class HadesTrainerModel: TrainerHostModel {
     }
     var canMutateResources: Bool { resourceMutationUnavailableReason == nil }
     var resourceEditorPresentationReason: TrainerTextToken? {
-        resourceMutationUnavailableReason ?? (visibleBusy || resources.isEmpty ? Self.workbenchUnavailable : nil)
+        resourceMutationUnavailableReason ?? (settingPause.visiblyBlocked || resources.isEmpty ? Self.workbenchUnavailable : nil)
     }
     var resourceEditorUnavailableReason: TrainerTextToken? {
         resourceMutationUnavailableReason ?? (busy || pendingBlockingRequests != 0 || resources.isEmpty
@@ -369,11 +366,11 @@ final class HadesTrainerModel: TrainerHostModel {
         self.backendStatus = status
         self.busy = status.busy
         self.backendAccess = BackendAccess(status)
-        self.visibleBusy = status.busy
         self.runLogDirectoryURL = runLogDirectoryURL
         self.runLogSettleInterval = runLogSettleInterval
         self.playHotkeyFeedback = hotkeyFeedback
         self.shortcuts = HadesShortcutStore(defaults: defaults)
+        projectRequests()
         switch HadesResourceDefinition.shipped {
         case .success(let definitions):
             resourceCatalog = definitions
@@ -1626,8 +1623,8 @@ final class HadesTrainerModel: TrainerHostModel {
         let observationID = observesResources ? UUID() : nil
         let connecting = request.command == .connect
         let ownerReadID = request.command == .status || connecting ? UUID() : nil
-        let setting = connected && (request.command == .setFeature || request.command == .setBoonRarity
-            || request.command == .setFishingChance || request.command == .setChaosGateChance)
+        let setting = request.command == .setFeature || request.command == .setBoonRarity
+            || request.command == .setFishingChance || request.command == .setChaosGateChance
         pendingBlockingRequests += 1
         if setting { pendingSettings += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
