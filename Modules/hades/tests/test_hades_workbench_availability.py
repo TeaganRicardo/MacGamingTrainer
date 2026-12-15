@@ -101,6 +101,11 @@ private struct KeyboardActionProbe: View {
         let occupied = caseName == "nonowner"
         let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
         let hostLog = worker.deletingPathExtension().appendingPathExtension("log")
+        let phaseFile = worker.deletingLastPathComponent().appendingPathComponent("native-phase.txt")
+        func phase(_ name: String) {
+            try! "\(caseName): \(name)".write(to: phaseFile, atomically: true, encoding: .utf8)
+        }
+        phase("startup")
         var feedback: [TrainerHotkeyFeedback] = []
         let session = TrainerBackendSession(
             client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
@@ -182,6 +187,7 @@ private struct KeyboardActionProbe: View {
             "hades.activateBlessing", "hades.expireEffect", "hades.refreshEffect",
         ]
         func checkObservationScope() {
+            phase("mount observation workbench")
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
             enableNativeAccessibility()
             let observationWorker = worker.deletingLastPathComponent().appendingPathComponent("observation.py")
@@ -270,6 +276,7 @@ private struct KeyboardActionProbe: View {
 
             let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
             if caseName.hasPrefix("timing-") {
+                phase("compare edit presentation timing")
                 // Each process tests one setting, keeping its window, model and
                 // worker mounted. Compare matched triples, not separate launches.
                 let key = String(caseName.dropFirst("timing-".count))
@@ -377,6 +384,7 @@ private struct KeyboardActionProbe: View {
             check(hostPublishes > 0, "the Host did not receive actual request activity")
             check(refresh.filter { $0.key != "HadesManagementSection" }.isEmpty && HadesSectionProbe.sellStates.isEmpty,
                   "an unchanged detached Refresh re-evaluated gameplay sections: \(refresh)")
+            phase("offline settings paint and input")
             // Offline edits reserve the worker just like connected ones. The
             // header's only changing pixels during Refresh are the status dot.
             func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
@@ -495,6 +503,7 @@ private struct KeyboardActionProbe: View {
             // Read the actual bordered button from the hosted page, not a
             // proxy view or a body evaluation. Calibrate against a genuine
             // eligibility loss on the same machine, scale and appearance.
+            phase("connected settings paint and input")
             let sell = SettingEditPaint(host, sellButton()!)
             let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
             let connectedHeader = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades" }!
@@ -735,6 +744,7 @@ private struct KeyboardActionProbe: View {
             check(Set(rollback.keys) == ["HadesCommonInvincibilityRow"],
                   "a refused toggle redrew unrelated sections: \(rollback)")
 
+            phase("queued settings and sidebar navigation")
             // The real queue holds one request during status. A refused newer
             // rarity edit must leave the older queued edit visible.
             observed.applyBackendPayload([
@@ -969,9 +979,10 @@ private struct KeyboardActionProbe: View {
             localization.language = .en
         }
 
-        if caseName == "reduced" || caseName.hasPrefix("timing-") {
+        if caseName == "observation" || caseName == "reduced" || caseName.hasPrefix("timing-") {
             checkObservationScope()
         } else if occupied {
+            phase("nonowner affordances")
             observe(roomAllowsActions: true)
             check(!model.canEditIntent && !model.canMutate && !model.canMutateResources,
                   "non-owner is offered live and durable control despite the missing lease")
@@ -1023,7 +1034,7 @@ private struct KeyboardActionProbe: View {
             check(!model.canEditIntent && !result("hades.gameSpeed").isAvailable,
                   "non-owner gained durable controls by clearing its connected observation")
         } else {
-            checkObservationScope()
+            phase("owner discovery and shortcuts")
             check(!model.connected && model.canEditIntent, "owner did not start with legitimate detached configuration")
             for language in TrainerPresentationLanguage.allCases {
                 localization.language = language
@@ -1127,6 +1138,7 @@ private struct KeyboardActionProbe: View {
                       "wrong-room action claimed success or had a different explanation")
             }
             observe(roomAllowsActions: true)
+            phase("owner native reasons and shortcut lanes")
             checkNativeReasons(occupied: false)
             checkNativeShortcutLanes()
             check(result("shortcut.\(sell.rawValue)").isAvailable && result("shortcut.\(fish.rawValue)").isAvailable
@@ -1138,6 +1150,7 @@ private struct KeyboardActionProbe: View {
             ])
             check(!result("hades.health").isAvailable && result("hades.resources").isAvailable,
                   "save-owned balances became unavailable when only the Hero retired")
+            phase("owner native catalog and labels")
             checkNativeCatalogNames()
 
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
@@ -1222,6 +1235,7 @@ private struct KeyboardActionProbe: View {
             }
             check(commands() == beforeLabels, "rendering door labels and Remove dispatched a runtime action")
         }
+        phase("worker shutdown")
         session.stop()
         wait("fixture worker stopped") { !model.backendAvailable && !model.busy }
         let unavailable = TrainerTextToken(key: "host.backend.error.unavailable")
@@ -1371,7 +1385,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         source,
     ], output=binary, cwd=ROOT)
     failures = []
-    for case in ("owner", "nonowner", "reduced", "timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed"):
+    # Give the independent presentation and owner discovery journeys separate
+    # watchdogs. Each still runs the full assertions for its mounted workbench.
+    for case in ("owner", "nonowner", "observation", "reduced", "timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed"):
         folder = root / case
         folder.mkdir()
         worker = folder / "worker.py"
@@ -1384,7 +1400,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         result = launch_fixture(
             [str(binary), str(worker), FixtureWorker(sys.executable), case],
             journey="hades.workbench_availability", budgets=JOURNEY_BUDGETS,
-            diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log"),
+            phase_file=folder / "native-phase.txt",
+            diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log",
+                         folder / "observation.commands.jsonl", folder / "observation.log"),
             capture_output=True, text=True,
             env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(tmp)},
         )
