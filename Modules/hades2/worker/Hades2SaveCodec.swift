@@ -95,6 +95,25 @@ final class Hades2SaveCodec: SaveEditorCodec {
     func targets(_ files: [SaveFile]) -> [SaveObject] { inventory(files, sources: false) }
     func defaultSource(_ files: [SaveFile]) -> SaveKey? { Hades2SaveProvider.defaultSource(files) }
 
+    func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? {
+        guard let key, Self.identity(key.relativePath) != nil,
+              let root = spec.roots.first(where: { $0.id == key.rootID }),
+              root.include.contains(where: { fnmatch($0, key.relativePath, FNM_PATHNAME) == 0 }) else { return nil }
+        let missing = SaveFailure("save_not_found", "hades2.saveEditor.error.sourceMissing",
+                                  "The selected Hades II save file was not found.")
+        guard let file else { return missing }
+        do {
+            _ = try decode(file.data())
+            return nil
+        } catch let failure as SaveFailure {
+            return failure
+        } catch POSIXError.ENOENT {
+            return missing
+        } catch {
+            return SaveFailure("save_unreadable", "hades2.saveEditor.error.sourceUnreadable", String(describing: error))
+        }
+    }
+
     // Only a transient candidate holds pending writes. Normalization decodes
     // a fresh baseline, so a later Apply cannot apply the same deltas twice.
     struct Document {
@@ -111,7 +130,18 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var cards = [Hades2SaveArcana.Edit]()
     }
 
-    func decode(_ bytes: Data) throws -> Document { try Document(file: Hades2SaveDocument(bytes)) }
+    func decode(_ bytes: Data) throws -> Document {
+        do { return try Document(file: Hades2SaveDocument(bytes)) }
+        catch Hades2SaveHeader.Failure.checksum {
+            throw SaveFailure("save_checksum_mismatch", "hades2.saveEditor.error.checksumMismatch",
+                              "Hades II save checksum does not match.")
+        } catch Hades2SaveHeader.Failure.unsupportedVersion {
+            throw SaveFailure("save_unsupported_format", "hades2.saveEditor.error.unsupportedVersion",
+                              "Only Hades II save versions 17 and 18 are supported.")
+        } catch {
+            throw SaveFailure("save_invalid_format", "hades2.saveEditor.error.invalidFormat", String(describing: error))
+        }
+    }
 
     func encode(_ document: Document) throws -> Data {
         var file = document.file

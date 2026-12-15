@@ -11,7 +11,7 @@ protocol SaveEditorCodec {
     func sources(_ files: [SaveFile]) throws -> [SaveObject]
     func targets(_ files: [SaveFile]) throws -> [SaveObject]
     func defaultSource(_ files: [SaveFile]) throws -> SaveKey?
-    func sourceSelectionFailure(_ key: SaveKey?, in spec: SaveManagement) -> SaveFailure?
+    func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure?
     func decode(_ bytes: Data) throws -> Document
     func encode(_ document: Document) throws -> Data
     func domains(_ document: Document, language: String) throws -> [SaveObject]
@@ -24,7 +24,7 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
-    func sourceSelectionFailure(_ key: SaveKey?, in spec: SaveManagement) -> SaveFailure? { nil }
+    func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
     func targets(_ files: [SaveFile]) throws -> [SaveObject] { try sources(files) }
@@ -165,10 +165,13 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         let key: SaveKey
         if let raw = params["source"], !(raw is NSNull) { key = try SaveKey(selection: raw) }
         else if let preferred = try codec.defaultSource(files) { key = preferred }
-        else { throw codec.sourceSelectionFailure(nil, in: service.spec) ?? .editor("Choose a source file.") }
+        else { throw codec.sourceSelectionFailure(nil, file: nil, in: service.spec) ?? .editor("Choose a source file.") }
         guard try codec.sources(files).contains(where: { SaveKey(row: $0) == key }) else {
-            if snapshotID == nil, params["source"] is SaveObject,
-               let failure = codec.sourceSelectionFailure(key, in: service.spec) { throw failure }
+            // A codec may filter damaged files out of source inventory but
+            // still explain why a requested member cannot be opened.
+            let file = files.first { $0.key == key }
+            if file != nil || (snapshotID == nil && params["source"] is SaveObject),
+               let failure = codec.sourceSelectionFailure(key, file: file, in: service.spec) { throw failure }
             throw SaveFailure.editor("Missing or unsupported source.")
         }
         let raw = try service.read(key, snapshotID: snapshotID)

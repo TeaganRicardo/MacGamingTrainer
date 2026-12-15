@@ -42,7 +42,7 @@ struct DeadCellsEditor: SaveEditorCodec {
         SaveFailure("invalid_value", "deadcells.error.invalidValue", reason)
     }
 
-    func sourceSelectionFailure(_ key: SaveKey?, in spec: SaveManagement) -> SaveFailure? {
+    func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? {
         guard let key else { return Self.invalidSource("Select one Dead Cells save or settings document.") }
         guard Provider.kind(key) != nil,
               let root = spec.roots.first(where: { $0.id == key.rootID }),
