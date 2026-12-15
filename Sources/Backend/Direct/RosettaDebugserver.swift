@@ -1,15 +1,19 @@
+#if canImport(Darwin)
 import Darwin
 import Foundation
 
 /// One attachment to an Intel game through the debugserver that ships with
-/// Rosetta, over a private socket.
+/// Rosetta, over a private socket. Nothing here belongs to one game.
 ///
 /// Never kill debugserver while it is attached: the game dies with it. Closing
 /// the socket instead makes it remove its breakpoints and detach.
-final class HadesDebugserver {
+final class RosettaDebugserver {
     typealias Instant = ContinuousClock.Instant
     enum Failure: Error { case denied, exited, lost, timedOut, rejected(String), stopped(String) }
     struct Image { let address: UInt64, path: String, uuid: UUID? }
+    /// The thread that `run` waits for: one named by the game, or the first
+    /// thread of the process, which is its main thread.
+    enum ThreadChoice: Equatable { case named(String), first }
 
     static let executable = URL(fileURLWithPath: "/Library/Apple/usr/libexec/oah/debugserver")
     private static let registerNames: Set = ["rip", "rsp", "rax", "rdi", "rsi", "rdx", "rcx"]
@@ -59,8 +63,8 @@ final class HadesDebugserver {
         do {
             guard try text("vAttach;" + hex(UInt64(pid)), deadline).hasPrefix("T") else { throw Failure.denied }
         } catch Failure.timedOut {
-            // macOS asks for approval unless the game allows debugging, as Hades
-            // does. Nobody gave it in time.
+            // macOS asks for approval unless the game allows debugging. Nobody
+            // gave it in time.
             throw Failure.denied
         }
         attached = true
@@ -219,9 +223,14 @@ final class HadesDebugserver {
 
     // MARK: Execution
 
-    /// Let the game run until the named thread reaches an instruction, then
+    /// Let the game run until the chosen thread reaches an instruction, then
     /// remove the breakpoint while that thread is stopped on it.
-    func run(to address: UInt64, thread name: String, _ deadline: Instant) throws {
+    func run(to address: UInt64, thread wanted: ThreadChoice, _ deadline: Instant) throws {
+        let first: UInt64?
+        switch wanted {
+        case .named: first = nil
+        case .first: first = try firstThread(deadline)
+        }
         try expectOK("Z0,\(hex(address)),1", deadline)
         do {
             repeat {
@@ -229,13 +238,26 @@ final class HadesDebugserver {
                 guard stop.breakpoint, try register("rip", of: stop.thread, deadline) == address else {
                     throw Failure.stopped(stop.description)
                 }
-                thread = stop.name == name ? stop.thread : ""
+                let chosen: Bool
+                switch wanted {
+                case let .named(name): chosen = stop.name == name
+                case .first: chosen = UInt64(stop.thread, radix: 16) == first
+                }
+                thread = chosen ? stop.thread : ""
             } while thread.isEmpty
         } catch {
             try? expectOK("z0,\(hex(address)),1", cleanup)
             throw error
         }
         try expectOK("z0,\(hex(address)),1", deadline)
+    }
+
+    /// The process's threads in creation order start with its main thread.
+    private func firstThread(_ deadline: Instant) throws -> UInt64 {
+        let reply = try text("qfThreadInfo", deadline)
+        guard reply.hasPrefix("m"), let first = reply.dropFirst().split(separator: ",").first,
+              let id = UInt64(first, radix: 16) else { throw Failure.rejected("threads") }
+        return id
     }
 
     /// Call a function with integer arguments on the thread `run` stopped, then
@@ -412,3 +434,4 @@ final class HadesDebugserver {
         bytes.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt64.self)) }
     }
 }
+#endif
