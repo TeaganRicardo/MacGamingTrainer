@@ -262,6 +262,8 @@ final class HadesWorker: WorkerAdapter {
             case .saveProfile:
                 // Snapshot the durable settings, not the last observation or its neutral fallback.
                 let features = try HadesPreferences.load(from: preferenceStore)
+                try HadesPreferences.preserveLegacySettings(in: preferenceStore.path.deletingLastPathComponent(),
+                                                            code: "profile_write_failed")
                 return WorkerReply(["profiles": try profiles.save(name, payload: features, shortcuts: params["shortcuts"])])
             case .loadProfile:
                 let record = try readProfile(name)

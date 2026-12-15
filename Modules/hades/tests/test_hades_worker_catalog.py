@@ -32,6 +32,7 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
 from hades_interrupted_apply import check_interrupted_apply
 from hades_worker_profiles import check_profile_worker
+from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_recovery import check_recovery_worker
 from hades_worker_session import check_worker_session
 from unittest.mock import patch
@@ -300,6 +301,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     run(9, [*read, *detached], records["Current"], installed=True, selected=True)
     check_recovery_worker(root, manifest, host, invoke, suffix)
     check_profile_worker(root, manifest, host, invoke, records)
+    check_legacy_settings_backup(root, host, invoke)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
     check_interrupted_apply(root, host, manifest, fixture, invoke, binary)
 
