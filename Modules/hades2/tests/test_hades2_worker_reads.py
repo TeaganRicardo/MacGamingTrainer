@@ -289,6 +289,8 @@ if __name__ == "__main__":
         from hades2_worker_scan import check_scan
         check_scan(root, run)
         check_legacy(root, run)
+        from hades2_worker_legacy_settings_backup import check_legacy_settings_backup
+        check_legacy_settings_backup(root, run)
         check_profiles(root, run)
         fixture(root)
         expected, actual = run(root, "python"), run(root, "swift")

@@ -97,15 +97,18 @@ final class Hades2Profiles {
 
     func observation(_ extra: Fields = [:]) -> WorkerReply {
         var state = Hades2Preferences.detached(values, version: scan.version, recovery: scan.recovery)
-        if legacy.warning { state["warnings"] = ["hades2.warning.dataMigrationFailed"] }
+        if legacy.warning && !legacy.backupBlocked { state["warnings"] = ["hades2.warning.dataMigrationFailed"] }
         for (key, value) in scan.fields { state[key] = value }
+        if legacy.backupBlocked {
+            state["warnings"] = (state["warnings"] as? [String] ?? []) + ["hades2.warning.legacySettingsBackupFailed"]
+        }
         for (key, value) in extra { state[key] = value }
         let target: Fields = scan.pid.map { ["kind": "process", "pid": $0] } ?? ["kind": "observation"]
         return WorkerReply(state, target: target)
     }
 
     func refresh(_ presence: Hades2Presence) throws -> WorkerReply {
-        try scan.refresh(presence, migrationWarning: legacy.warning)
+        try scan.refresh(presence, migrationWarning: legacy.warning && !legacy.backupBlocked)
         return observation()
     }
 
@@ -122,7 +125,14 @@ final class Hades2Profiles {
         return observation()
     }
 
+    private func requireRollbackBackup() throws {
+        if legacy.backupBlocked {
+            throw WorkerFailure("persistence_failed", "hades2.error.legacySettingsBackupFailed")
+        }
+    }
+
     func commit(_ next: Fields) throws {
+        try requireRollbackBackup()
         if legacy.desiredBlocked {
             throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
                                 diagnostic: "Legacy desired-state migration is incomplete.")
@@ -137,6 +147,7 @@ final class Hades2Profiles {
     }
 
     func saveCurrent() throws {
+        try requireRollbackBackup()
         if legacy.desiredBlocked {
             throw WorkerFailure("persistence_failed", "hades2.error.localWriteFailed",
                                 diagnostic: "Legacy desired-state migration is incomplete.")
@@ -206,6 +217,7 @@ final class Hades2Profiles {
             case .listProfiles:
                 return WorkerReply(["profiles": try profiles.list()])
             case .saveProfile:
+                try requireRollbackBackup()
                 let clean = try ProfileStore.name(name)
                 let list = try profiles.save(clean, payload: values, shortcuts: params["shortcuts"])
                 return WorkerReply(["saved": true, "name": clean, "profiles": list])
@@ -215,9 +227,11 @@ final class Hades2Profiles {
                 return observation(["loadedProfile": row["name"]!, "shortcuts": row["shortcuts"]!,
                                     "profiles": try profiles.list()])
             case .deleteProfile:
+                try requireRollbackBackup()
                 let clean = try ProfileStore.name(name)
                 return WorkerReply(["deleted": true, "name": clean, "profiles": try profiles.delete(clean)])
             case .manageNewerProfile:
+                if params["action"] as? String != "export" { try requireRollbackBackup() }
                 return WorkerReply(try profiles.manageNewer(action: params["action"] as? String ?? "",
                     identifier: params["profileId"] as? String ?? "", name: name))
             default: preconditionFailure("Not a profile command")

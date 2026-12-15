@@ -8,6 +8,7 @@ import Foundation
 struct Hades2LegacyData {
     private(set) var warning = false
     private(set) var desiredBlocked = false
+    private(set) var backupBlocked = false
     private static let desired = "desired-state.json"
     private static let destination = "hades2/" + desired
 
@@ -19,6 +20,11 @@ struct Hades2LegacyData {
                 if let type = try Self.kind(path), type != .typeDirectory { return }
             }
             try Self.migrateDesired(root, directory)
+        } catch let failure as Hades2LegacySettingsBackup.Failure {
+            backupBlocked = true
+            desiredBlocked = true
+            report(failure.cause)
+            return
         } catch {
             desiredBlocked = true
             report(error)
@@ -31,7 +37,7 @@ struct Hades2LegacyData {
                 }
             } catch { report(error) }
         }
-        for name in ["profiles", "backups", "diagnostics"] {
+        for name in ["profiles", "backups", "diagnostics"] where name != "profiles" || !desiredBlocked {
             let source = root.appendingPathComponent(name), target = directory.appendingPathComponent(name)
             do {
                 guard try Self.kind(source) == .typeDirectory else { continue }
@@ -83,7 +89,11 @@ struct Hades2LegacyData {
         // A completed handover needs no new lock files, including in a read-only root.
         if try regular(old), let data = try BackendFiles.read(old), let expected = marker(data) {
             let staged = try regular(pending)
-            if try regular(new) || (!expected && !staged) { return }
+            if try regular(new) || (!expected && !staged) {
+                // A previous fresh startup can have marked an absent preference
+                // before moving any profiles; those can still be preserved.
+                if try expected || kind(root.appendingPathComponent("profiles")) == nil { return }
+            }
         }
 
         // Both stores use stable sibling lock files. Acquire old before new and
@@ -105,17 +115,20 @@ struct Hades2LegacyData {
     }
 
     private static func relocate(old: URL, new: URL, pending: URL) throws {
+        let root = old.deletingLastPathComponent()
         let directory = new.deletingLastPathComponent()
         let original = try regular(old) ? BackendFiles.read(old) : nil
         let installed = try regular(new)
         let staged = try regular(pending)
         if let original, let expected = marker(original) {
+            if !expected { try Hades2LegacySettingsBackup.preserve(in: root, original: nil) }
             if installed { return }
             if !staged {
                 if expected { throw BackendStorageError.fileChanged }
                 return
             }
         } else {
+            try Hades2LegacySettingsBackup.preserve(in: root, original: original)
             if let original {
                 guard String(data: original, encoding: .utf8) != nil else { throw BackendStorageError.malformed }
                 // Existing namespaced settings win. Retain the other history byte for byte.
