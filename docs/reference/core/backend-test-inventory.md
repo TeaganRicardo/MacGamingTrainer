@@ -141,6 +141,21 @@ The original differential, binary and profile checks remain in place. This does
 not make the build legacy-free or cover the post-#1359 connected lifecycle and
 real-game acceptance needed for #1517.
 
+### Dead Cells Host ownership (#1518, #1530)
+
+`test_deadcells_live_lifecycle_macos.py` runs the same Swift Host assertions
+twice: `transitions` keeps the adapter comparison; `host-transitions` uses
+handwritten, delayed replies from an isolated stdlib-only Python worker.
+The Host sees discovery choices change, retires the replaced slot's action
+and keeps the backpack selected. Only the same-owner Gold edit (73) is sent.
+Changes of profile, run and process exit discard drafts 74, 75 and 76; the
+new run selects the remaining item and exit clears the observation.
+
+Only the synthetic worker is independent of legacy imports. The build still
+uses module metadata. Keep the existing receipt-loss tests: these Host
+assertions do not cover uncertain delivery or the post-#1359 connected
+Worker required for #1517.
+
 ## Reproduce the file list
 
 Run from the repository root with Python 3.11 or newer. Replace the revision
