@@ -123,7 +123,7 @@ struct Hades2SaveAdvanced {
             var row = physical(prefix, index, key, value(), ambiguous, container: container || root)
             if container, prefix.first == .text("payload"), !ambiguous {
                 row["editable"] = true
-                row["mutationKinds"] = ["set", "unset"]
+                row["mutationKinds"] = Self.operations(value())
                 row["readOnlyReason"] = nil
             } else if (root && key == .text("payload")) ||
                       (container && prefix == [.text("header")] &&

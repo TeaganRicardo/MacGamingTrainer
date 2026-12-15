@@ -1173,11 +1173,13 @@ def writable_advanced(row):
     if row["id"].startswith("advanced:") and not row["id"].endswith(":new"):
         if row["path"] in (["GameState"], ["CurrentRun"]):
             return False
-        row["mutationKinds"] = ["set", "unset"]
+        if row["valueType"] == "table":
+            row["mutationKinds"].remove("addMembership")
         return row["path"][:2] not in (["GameState", "GiftRecord"], ["GameState", "GiftResourceRecord"],
                                        ["GameState", "LifetimeResourcesGained"], ["CurrentRun", "ResourcesGained"])
     if len(row["path"]) >= 2 and row["path"][0] == {"saveContainer": "payload"}:
-        row["mutationKinds"] = ["set", "unset"]  # No table membership commands yet.
+        if row["valueType"] == "table":
+            row["mutationKinds"].remove("addMembership")
         return True
     return row["id"] in WRITABLE_HEADER_IDS or row["id"].startswith('save-container:["header","notable_lua_data",')
 
@@ -1809,7 +1811,7 @@ def check_extras(root, service, game, answers):
     def review(key, expected):
         for action in expected["actions"]:
             if action["typedBefore"]["luaType"] == "table":
-                action["mutationKinds"] = ["set", "unset"]
+                action["mutationKinds"].remove("addMembership")
         assert answers[key] == dict(expected, baselineGeneration=generation), key
 
     for position in ("key", "value"):
@@ -2038,6 +2040,15 @@ def child_edits():
         edit(',true]:1', 4, rejected=True), edit(child, verb="unstage"),
         edit(parent, typed_value(False)), edit(child, 13, rejected=True), edit(parent, verb="unstage"),
         edit(child, 14),
+        edit(']:0', {"key": typed_value("dup")}, operation="removeMembership", rejected=True),
+        edit(']:0', {"key": typed_value("missing")}, operation="removeMembership", rejected=True),
+        edit(']:0', {"key": typed_value("1")}, operation="removeMembership"),
+        edit(']:0', {"key": typed_value(True)}, operation="removeMembership"),
+        edit(',true]:2', 22),
+        edit(r',"\udcff"]:3', {"key": typed_value("bytes")}, operation="removeMembership"),
+        edit(r',"\udcff","bytes"]:0', typed_value("\udcfb")),
+        dict(verb="stage", entryId='advanced:["GameState","AdvancedFixture","Members"]:10', language="en",
+             operation="removeMembership", value={"key": typed_value("1")}),
     ]
 
 
@@ -2105,7 +2116,7 @@ def check_children(root, service, game, answers):
             else:
                 for action in expected["actions"]:
                     if action.get("typedBefore", {}).get("luaType") == "table":
-                        action["mutationKinds"] = ["set", "unset"]
+                        action["mutationKinds"].remove("addMembership")
                 assert actual == dict(expected, baselineGeneration=generation), i
 
     edits = child_edits()

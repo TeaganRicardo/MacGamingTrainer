@@ -170,23 +170,35 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             } else { input["value"] = edit }
             input["operation"] = "set"
         }
-        // Map vector commands to the same physical child ID as Review,
+        // Map membership commands to the same physical child ID as Review,
         // revision and Unstage. Only additions may refer to a missing slot.
         if command == "save_editor_stage", let op = input["operation"] as? String,
            op == "addMembership" || op == "removeMembership" {
             let adding = op == "addMembership"
             let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
+            let invalid = WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation")
             guard let id = input["entryId"] as? String,
                   let owner = try? browser.resolve(id, original: document.file),
                   (owner.row["mutationKinds"] as! [String]).contains(op),
                   let member = input["value"] as? SaveObject, let key = member["key"] as? SaveObject,
-                  key["luaType"] as? String == "number",
-                  case .number(let number)? = try? Hades2SaveAdvanced.Key(component: key).lookup,
-                  let position = Int(exactly: number), position > 0,
-                  adding == (position > owner.value.entries.count), !adding || member["value"] != nil
-            else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
-            let row = browser.physical(owner.path, adding ? nil : position - 1, .integer(NSNumber(value: position)),
+                  let typed = try? Hades2SaveAdvanced.Key(component: key), !adding || member["value"] != nil
+            else { throw invalid }
+            let container = id.hasPrefix("save-container:")
+            let row: SaveObject
+            if container, owner.path == [.text("payload")] || owner.path == [.text("header"), .text("notable_lua_data")] {
+                guard case .number(let number) = typed.lookup, let position = Int(exactly: number), position > 0,
+                      adding == (position > owner.value.entries.count) else { throw invalid }
+                row = browser.physical(owner.path, adding ? nil : position - 1, .integer(NSNumber(value: position)),
                                        .null, false, container: true)
+            } else {
+                // Resolve again through the ordinary physical child path below.
+                // A duplicate key or ambiguous parent never authorizes a write.
+                guard !adding, let index = owner.value.entries.firstIndex(where: {
+                    Hades2SaveAdvanced.Key($0.key) == typed.lookup
+                }) else { throw invalid }
+                row = browser.physical(owner.path, index, .init(owner.value.entries[index].key), .null, false,
+                                       container: container)
+            }
             input["entryId"] = row["id"]
             input["operation"] = adding ? "set" : "unset"
             input["value"] = adding ? member["value"] : nil

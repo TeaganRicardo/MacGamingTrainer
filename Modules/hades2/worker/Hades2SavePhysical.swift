@@ -221,6 +221,11 @@ extension Hades2SaveAdvanced {
         return rows
     }
 
+    static func operations(_ value: LuaValue) -> [String] {
+        if case .table = value { return ["set", "unset", "removeMembership"] }
+        return ["set", "unset"]
+    }
+
     func physical(_ prefix: [Key], _ index: Int?, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
                   container: Bool = false, discoveryTrail: [Int]? = nil) -> SaveObject {
         let name = key.display
@@ -257,7 +262,7 @@ extension Hades2SaveAdvanced {
         } else {
             if !container, index != nil, Self.independent(path) {
                 row["editable"] = true
-                row["mutationKinds"] = ["set", "unset"]
+                row["mutationKinds"] = Self.operations(value)
             } else {
                 row["readOnlyReason"] = zh ? "原生存档编辑器暂时只支持查看这条记录。"
                     : "Native Save Editor can currently only display this record."
