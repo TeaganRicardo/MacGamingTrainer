@@ -148,6 +148,25 @@ extension Hades2SaveAdvanced {
         }
     }
 
+    // Keep linked owners on their semantic controls until the raw editor
+    // can also prove ownership of derived writes (including unchanged ones).
+    private static let linkedOwners = Set([
+        "GiftRecord", "GiftResourceRecord", "Resources", "LifetimeResourcesGained",
+        "QuestStatus", "QuestsCompleted", "UnviewedLastResourceGained",
+        "MetaUpgradeState", "MetaUpgradeCardLayout", "MetaUpgradeLimitLevel", "MaxMetaUpgradeCostCache",
+        "MetaUpgradeCostCache", "MetaUpgradeUnlockedCountCache", "MetaUpgradeMaxLevelCountCache",
+        "WeaponsUnlocked", "LastWeaponUpgradeName", "FamiliarsUnlocked", "FamiliarUpgrades",
+        "EquippedFamiliar", "WorldUpgrades", "WorldUpgradesAdded",
+    ].map(Key.text))
+
+    private static func independent(_ path: [Key]) -> Bool {
+        if path.first == .text("GameState") { return path.count > 1 && !linkedOwners.contains(path[1]) }
+        if path.first == .text("CurrentRun") {
+            return path.count > 1 && path[1] != .text("ResourcesGained") && path[1] != .text("Hero")
+        }
+        return true
+    }
+
     /// Discovery walks the original main Lua tree, not the container namespaces.
     /// Keep the full occurrence trail for descendants of duplicate tables: the
     /// same final index can occur under both parents, but neither can be edited.
@@ -186,13 +205,14 @@ extension Hades2SaveAdvanced {
                 trail.append(index)
                 defer { path.removeLast(); trail.removeLast() }
                 let state = ambiguous ? "ambiguous" : "unknown"
-                if (filter == "all" || filter == "readOnly" || filter == state),
+                if (filter == "all" || filter == "readOnly" || filter == "editable" || filter == state),
                    (matchesValue(entry.key) || matchesValue(entry.value)), !semantic.contains(path) {
                     var row = physical(Array(path.dropLast()), index, key, entry.value, ambiguous,
                                        discoveryTrail: ancestorAmbiguous ? trail : [index])
                     row["state"] = state
                     row["reasonCode"] = ambiguous ? "ambiguousRaw" : "unknownRaw"
-                    rows.append(row)
+                    let editable = row["editable"] as! Bool
+                    if filter == "editable" ? editable : (filter != "readOnly" || !editable) { rows.append(row) }
                 }
                 if case .table(_, let children) = entry.value { visit(children, ancestorAmbiguous: ambiguous) }
             }
@@ -235,8 +255,13 @@ extension Hades2SaveAdvanced {
             row["readOnlyReasonDiagnostic"] = "Save Editor Advanced path has duplicate physical keys."
             if item.type != "number" { row["value"] = item.wire }
         } else {
-            row["readOnlyReason"] = zh ? "原生存档编辑器暂时只支持查看这条记录。"
-                : "Native Save Editor can currently only display this record."
+            if !container, index != nil, item.type != "table", Self.independent(path) {
+                row["editable"] = true
+                row["mutationKinds"] = ["set", "unset"]
+            } else {
+                row["readOnlyReason"] = zh ? "原生存档编辑器暂时只支持查看这条记录。"
+                    : "Native Save Editor can currently only display this record."
+            }
             if item.tagged == nil { row["value"] = item.wire }
             else if item.type == "string" { row["valueType"] = "binary" }
             else { row["typedValue"] = item.tagged }

@@ -25,6 +25,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
     private(set) var compactedNames: (source: Hades2SaveHeader, key: Int)?
     private var payloadSource: Hades2SaveDocument?
     private(set) var payloadChanges = [Hades2SaveAdvanced.PayloadEdit]()
+    private var semanticProjection: Hades2SaveDocument?
+    var mainDrafts = [String]()
+    var semanticDrafts = [SaveObject]()
+    private(set) var discardedDrafts = Set<Data>()
     var equipmentDrafts = [String]()
     var removedInteractions = [String: LuaValue]()
     func finishRequest() {
@@ -34,6 +38,10 @@ final class Hades2SaveCodec: SaveEditorCodec {
         compactedNames = nil
         payloadSource = nil
         payloadChanges = []
+        semanticProjection = nil
+        mainDrafts = []
+        semanticDrafts = []
+        discardedDrafts = []
         equipmentDrafts = []
         removedInteractions = [:]
     }
@@ -223,9 +231,29 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var edits = document.headerEdits
         let header = document.file.header
         if !document.payloadEdits.isEmpty {
-            try Hades2SaveAdvanced.PayloadEdit.install(document.payloadEdits, in: &file)
+            if document.payloadEdits.contains(where: { $0.main }) {
+                semanticProjection = file
+            }
+            try Hades2SaveAdvanced.PayloadEdit.install(document.payloadEdits, source: document.file.values[0], in: &file)
             payloadSource = document.file
             payloadChanges = document.payloadEdits
+            // Recheck a local semantic draft when its raw scalar was
+            // removed or changed type. A default for a missing field is
+            // not continuity of the previous physical entry.
+            for row in semanticDrafts {
+                guard let raw = row["path"] as? [Any],
+                      let path = try? raw.map({ try Hades2SaveAdvanced.Key(component: $0).lookup }),
+                      let edit = payloadChanges.first(where: { $0.mainPath == path }) else { continue }
+                let id = row["id"] as! String
+                guard edit.after != nil,
+                      let fields = try? stagedRows(Document(file: file), entryIDs: [id], generation: "", language: "en"),
+                      fields.contains(where: { ($0["id"] as! String).utf8.elementsEqual(id.utf8) && $0["editable"] as? Bool == true })
+                else { discardedDrafts.insert(Data(id.utf8)); continue }
+            }
+        }
+        if !mainDrafts.isEmpty {
+            let browser = Hades2SaveAdvanced(zh: false)
+            mainDrafts.removeAll { (try? browser.resolve($0, original: file)) == nil }
         }
         if let key = document.removedName {
             // Removing one entry claims the entire vector; no sibling can
@@ -247,7 +275,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Python orders header fields by name, then payloads. During
             // upgrade the new cosmetics field remains nil until finalize_batch,
             // so another container edit after game_version cannot commit.
-            if slot.isEmpty, !document.payloadEdits.isEmpty || document.nameEdits > 0 || header.scalarRanges.contains(where: { name, range in
+            if slot.isEmpty, document.payloadEdits.contains(where: { !$0.main }) || document.nameEdits > 0 || header.scalarRanges.contains(where: { name, range in
                 name > "game_version" && edits[range] != nil
             }) {
                 throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation",
@@ -270,9 +298,17 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     func stagedRows(_ document: Document, entryIDs: [String], generation: String,
                     language: String) throws -> [SaveObject] {
+        // Core compares semantic selectors before/after to withdraw a
+        // no-op. A pending raw set/unset on that same key must not become
+        // the semantic readback (or make the selector disappear).
+        var document = document
+        if entryIDs.contains(where: { $0.hasPrefix("advanced:") }), let original = payloadSource,
+           let semanticProjection, !document.file.sameSource(as: original) {
+            document.file = semanticProjection
+        }
         var entries = try entryIDs.contains { $0.hasPrefix("playerStat:") || $0.hasPrefix("resource:") }
             ? rows(document, language: language) : []
-        if entryIDs.contains(where: { $0.hasPrefix("save-container:") }) {
+        if entryIDs.contains(where: { $0.hasPrefix("save-container:") || $0.hasPrefix("advanced:") }) {
             let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
             let page = try browser.browse(formatSource ?? document.file, path: [["saveContainer": "header"]],
                                           search: "", offset: 0, limit: .max)
@@ -286,16 +322,21 @@ final class Hades2SaveCodec: SaveEditorCodec {
             }
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
-            for id in entryIDs where id.hasPrefix(#"save-container:["payload","#) {
+            for id in entryIDs where id.hasPrefix(#"save-container:["payload","#) || id.hasPrefix("advanced:") {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
-                row["payloadIndices"] = Array(source.indices.dropFirst())
+                if id.hasPrefix("advanced:") {
+                    row["payloadIndices"] = [0] + source.indices
+                    row["mainPath"] = source.path.map(\.lookup)
+                } else {
+                    row["payloadIndices"] = [source.indices[1] + 1] + source.indices.dropFirst(2)
+                }
                 row["payloadValue"] = source.value
                 selected.append(row)
             }
             for var row in selected {
-                // Container edits compare original typed values themselves. The decoded
+                // Advanced edits compare original typed values themselves. The decoded
                 // scalar alone cannot distinguish -0 or byte-distinct Unicode.
                 row["operations"] = row["mutationKinds"]
                 row["displayValue"] = row.removeValue(forKey: "value")
@@ -469,7 +510,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
     }
 }
 
-private extension LuaValue {
+extension LuaValue {
     // A duplicate key makes structural changes own the entire table. All
     // semantic owner insertions and removals here use string keys.
     func ambiguousChange(to other: LuaValue) -> Bool {
