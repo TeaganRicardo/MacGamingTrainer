@@ -61,8 +61,16 @@ enum HadesPreferences {
     }
 
     static func save(_ features: Fields, to store: VersionedDocumentStore) throws {
+        try preserveLegacySettings(in: store.path.deletingLastPathComponent(), code: "preferences_failed")
         do { try store.save(["features": features], requireSupportedVersion: true) }
         catch { throw failure(error, writing: true) }
+    }
+
+    static func preserveLegacySettings(in home: URL, code: String) throws {
+        do { try HadesLegacySettingsBackup.preserve(in: home) }
+        catch {
+            throw WorkerFailure(code, "hades.error.legacySettingsBackupFailed", diagnostic: String(describing: error))
+        }
     }
 
     static func newerSchema(_ error: Error) -> Bool {

@@ -473,6 +473,7 @@
     "hades.error.recoveryFailed": "无法读写原生操作恢复记录，请先重启游戏，再检查修改器数据目录。",
     "hades.fullGodGaugeHelp": "援助可用时维持满槽，保留援助原有持续时间。",
     "hades.error.staleTarget": "角色已变化，请刷新后重新输入。",
+    "hades.error.legacySettingsBackupFailed": "无法为旧版保留《黑帝斯》的设置与预设。本次未写入设置或预设。",
     "hades.error.preferencesFailed": "无法保存修改器设置，请检查磁盘和目录权限后重试。",
     "hades.error.preferencesReadFailed": "无法读取已保存的修改器设置；请检查设置文件，或载入自定义配置以替换。",
     "hades.error.preferencesNewerFormat": "修改器设置使用了更新的数据格式，原文件保持不变；请更新修改器后使用。",
