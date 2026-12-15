@@ -43,19 +43,22 @@ var exited = false
 try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
     onMessage: { replies[$0["id"] as! String] = $0 }, onProtocolError: { fatalError($0) },
     onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
-let deadline = Date().addingTimeInterval(30)
+// The outer journey watchdog bounds the full batch. A reply (including
+// the final restore) must not inherit time consumed by earlier requests.
 @MainActor @discardableResult func request(_ id: String, _ command: String, _ doc: Object = [:],
         _ params: Object = [:], failure: Bool = false) -> Object {
     var input = params
     for key in ["workspaceId", "baselineGeneration"] { input[key] = doc[key] }
     replies[id] = nil
     process.send(["id": id, "command": command, "params": input]) { error in precondition(error == nil) }
-    while replies[id] == nil && !exited && Date() < deadline {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while replies[id] == nil && !exited && ContinuousClock.now < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.005))
     }
-    guard let answer = replies[id], answer["ok"] as? Bool == !failure else {
-        fatalError("Invalid response for \(id): \(String(describing: replies[id]))")
+    guard let answer = replies[id] else {
+        fatalError("\(exited ? "Worker exited" : "Timed out") waiting for \(command) [\(id)]")
     }
+    guard answer["ok"] as? Bool == !failure else { fatalError("Invalid response for \(id): \(answer)") }
     if !failure { precondition((answer["targetScope"] as? [String: String]) == ["kind": "independent"]) }
     return answer[failure ? "error" : "result"] as! Object
 }
@@ -216,6 +219,9 @@ precondition(afterRollback == newer)
 request("preserved", "save_editor_review", a, ["language": "en"])
 let result = request("apply", "save_editor_apply", a, ["allowRunning": true,
     "draftEntryIds": ["playerStat:TotalTime", "playerStat:TotalTime", "unknown", "gift:Hecate:GiftPoints", stampID, locationID]])
+// Keep this specific pre-edit image for the Python verification after
+// the later synthetic installs cross the default retention count.
+request("protect-first", "core.save.protect", [:], ["snapshotId": result["previousSnapshotId"]!, "protected": true])
 try Data(contentsOf: target).write(to: root.appendingPathComponent("installed.sav"))
 request("stale", "save_editor_query", a, ["domain": "playerStats"], failure: true)
 request("stale-apply", "save_editor_apply", a, [:], failure: true)
@@ -315,6 +321,11 @@ request("layout-close", "save_editor_close", layout)
 let names = request("names-open", "save_editor_open", [:], ["source": key(17), "target": key(17)])
 func notable(_ key: Int) -> String { #"save-container:["header","notable_lua_data",\#(key)]:\#(key - 1)"# }
 let namePath = root.appendingPathComponent("saves/Profile17.sav")
+let namesID = #"save-container:["header","notable_lua_data"]:11"#
+let payloadID = #"save-container:["payload"]:1"#
+func removeMember(_ id: String, _ key: Any) -> Object {
+    ["entryId": id, "operation": "removeMembership", "language": "en", "value": ["key": key]]
+}
 let deletion: Object = ["entryId": notable(3), "operation": "unset", "language": "en"]
 request("names-third", "save_editor_stage", names, field(notable(3), "Cafe\u{301}"))
 request("names-empty", "save_editor_stage", names, field(notable(2), ""))
@@ -331,16 +342,61 @@ try Data(contentsOf: namePath).write(to: root.appendingPathComponent("renamed.sa
 request("names-remove", "save_editor_stage", renamed, deletion)
 request("names-reverse", "save_editor_stage", renamed, field(notable(2), "bad"), failure: true)
 request("names-undo", "save_editor_unstage", renamed, ["entryId": notable(3), "language": "en"])
-request("names-again", "save_editor_stage", renamed, deletion)
+request("names-again", "save_editor_stage", renamed, removeMember(namesID, ["luaType": "number", "value": 3] as Object))
+for (i, bad) in ([["luaType": "number", "value": 0], ["luaType": "number", "value": 6],
+                  ["luaType": "number", "value": 1.5], ["luaType": "boolean", "value": true],
+                  ["luaType": "number", "value": true], ["luaType": "string", "value": "3"], 3] as [Any]).enumerated() {
+    request("names-member-bad-\(i)", "save_editor_stage", renamed, removeMember(namesID, bad), failure: true)
+}
+request("names-member-kept", "save_editor_review", renamed, ["language": "en"])
 request("names-stat", "save_editor_stage", renamed, set("GameplayTime", 17))
 request("names-format", "save_editor_stage", renamed, field(formatID, 17))
 for key in [3, 5] {
     request("names-shifted-\(key)", "save_editor_detail", renamed, ["entryId": notable(key), "language": "en"])
 }
 request("names-compact", "save_editor_apply", renamed, ["allowRunning": true,
-    "draftEntryIds": [notable(2), notable(3), notable(4), notable(5), flagsID, #"save-container:["header","notable_lua_data"]:11"#]])
+    "draftEntryIds": [notable(2), notable(3), notable(4), notable(5), flagsID, namesID,
+                      #"save-container:["header","notable_lua_data",6]:new"#]])
 try Data(contentsOf: namePath).write(to: root.appendingPathComponent("compact.sav"))
 request("names-close", "save_editor_close", renamed)
+do {
+    let appending = request("append-open", "save_editor_open", [:], ["source": key(21), "target": key(21)])
+    let edits = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("append.json"))) as! [Object]
+    for (i, var edit) in edits.enumerated() {
+        let verb = edit.removeValue(forKey: "verb") as! String
+        let rejected = edit.removeValue(forKey: "rejected") != nil
+        request("append-\(i)", "save_editor_" + verb, appending, edit, failure: rejected)
+    }
+    // Neither the parent command nor a guessed :new ID can grant a
+    // write under a namespace root, linked owner or stale physical slot.
+    for (i, id) in [#"save-container:["main"]:2"#, #"advanced:["GameState"]:0"#,
+                    #"advanced:["GameState","Resources"]:0"#, #"save-container:["payload",8]:6"#].enumerated() {
+        let member: Object = ["key": ["luaType": "string", "value": "Future"], "value": ["luaType": "nil"]]
+        request("append-owner-\(i)", "save_editor_stage", appending,
+                ["entryId": id, "operation": "addMembership", "value": member], failure: true)
+    }
+    for (i, id) in [#"advanced:["Future"]:new"#, #"advanced:["GameState","Future"]:new"#,
+                    #"advanced:["GameState","Resources","Future"]:new"#, #"save-container:["header","Future"]:new"#,
+                    #"save-container:["payload",8,"1"]:new"#, #"save-container:["payload",8,"\udc7f"]:new"#,
+                    #"save-container:["payload",8,"\udcFE"]:new"#, #"save-container:["payload",8,"\ud800"]:new"#,
+                    #"save-container:["payload",8,"\udcc3\udca9"]:new"#,
+                    #"advanced:["GameState","Resources","\udcfe"]:new"#].enumerated() {
+        request("append-direct-\(i)", "save_editor_stage", appending,
+                field(id, ["luaType": "nil"] as Object), failure: true)
+    }
+    request("append-kept", "save_editor_review", appending, ["language": "zh-CN"])
+    let aliases = ["8,2.0", "8.0,2", "8.0,2.0", "8,-0.0", "8,0.0", "8,3", "8,false"].map {
+        #"save-container:["payload",\#($0)]:new"#
+    }
+    let published = request("append-apply", "save_editor_apply", appending,
+            ["draftEntryIds": [namesID, payloadID, notable(1), extra(1),
+                               #"save-container:["header","notable_lua_data",9]:new"#, #"save-container:["payload",10]:new"#] + aliases])
+    for (i, path) in [["GameState", "AdvancedFixture", "Members"] as [Any], [["saveContainer": "payload"], 8]].enumerated() {
+        request("append-reopen-\(i)", "save_editor_query", published, ["domain": "advanced", "language": "en", "path": path])
+    }
+    try Data(contentsOf: root.appendingPathComponent("saves/Profile21.sav")).write(to: root.appendingPathComponent("append.sav"))
+    request("append-close", "save_editor_close", appending)
+}
 let extras = request("extra-open", "save_editor_open", [:], ["source": key(18)])
 // NSDecimalNumber sends a bare integer beyond UInt64 without rounding it in the Host.
 let wide = NSDecimalNumber(string: "18446744073709551616")
@@ -387,7 +443,8 @@ request("extra-review", "save_editor_review", extras, ["language": "zh-CN"])
 // slot disables that semantic owner, not run 1's physical key.
 let sibling = #"advanced:["GameState","RunHistory",8.0]:1"#
 let draftKeys = (1...7).map(extra) + [#"save-container:["payload"]:1"#, notable(2), "history:run:1:GameplayTime",
-    #"advanced:["GameState","RunHistory",1,"GameplayTime"]:0"#, "playerStat:TotalTime"]
+    #"advanced:["GameState","RunHistory",1,"GameplayTime"]:0"#, "playerStat:TotalTime",
+    #"save-container:["payload",8]:new"#]
 request("sibling-table", "save_editor_stage", extras, field(sibling, ["luaType": "table", "entries": [Object]()] as Object))
 let edited = request("extra-apply", "save_editor_apply", extras, ["allowRunning": true, "draftEntryIds": draftKeys])
 try Data(contentsOf: extraPath).write(to: root.appendingPathComponent("extras.sav"))
@@ -397,7 +454,7 @@ request("extra-cancel", "save_editor_cancel", edited)
 request("extra-delete", "save_editor_stage", edited, removeExtra)
 request("extra-reverse", "save_editor_stage", edited, field(extra(3), "bad"), failure: true)
 request("extra-undo", "save_editor_unstage", edited, ["entryId": extra(4), "language": "en"])
-request("extra-redo", "save_editor_stage", edited, removeExtra)
+request("extra-redo", "save_editor_stage", edited, removeMember(payloadID, ["luaType": "number", "value": 4] as Object))
 for i in [4, 7] {
     request("extra-shift-\(i)", "save_editor_detail", edited, ["entryId": extra(i), "language": "en"])
 }
@@ -510,7 +567,8 @@ do {
     request("replace-pinned", "save_editor_query", nested,
             ["domain": "advanced", "language": "en", "path": ["GameState", "RunHistory"]])
     let drafts = children.prefix(5).map { $0["entryId"] as! String } + mainEdits.map { $0["entryId"] as! String }
-        + ["playerStat:TotalTime", "playerStat:GameplayTime", table, member, counter]
+        + ["playerStat:TotalTime", "playerStat:GameplayTime", table, member, counter,
+           #"save-container:["payload",1,"\udcff","Future"]:new"#]
     let published = request("child-apply", "save_editor_apply", nested, ["allowRunning": true, "draftEntryIds": drafts])
     try Data(contentsOf: root.appendingPathComponent("saves/Profile20.sav")).write(to: root.appendingPathComponent("child.sav"))
     request("replace-reopen", "save_editor_detail", published, ["entryId": table, "language": "en"])
@@ -1029,8 +1087,9 @@ request("social-apply", "save_editor_apply", social, ["draftEntryIds": [talk, ex
 try Data(contentsOf: root.appendingPathComponent("saves/Profile12.sav")).write(to: root.appendingPathComponent("social.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
-while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-precondition(exited)
+let exitDeadline = ContinuousClock.now + .seconds(5)
+while !exited && ContinuousClock.now < exitDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+precondition(exited, "Worker did not exit after restore")
 try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("answers.json"))
 """
 
@@ -1140,16 +1199,13 @@ EXTRA_VECTOR = 'save-container:["payload"]:1'
 
 def writable_advanced(row):
     if row["id"] in (NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data"]:10'):
-        row["mutationKinds"] = ["set"]
         return True
-    if row["id"].startswith("advanced:") and not row["id"].endswith(":new"):
+    if row["id"].startswith("advanced:"):
         if row["path"] in (["GameState"], ["CurrentRun"]):
             return False
-        row["mutationKinds"] = ["set", "unset"]
         return row["path"][:2] not in (["GameState", "GiftRecord"], ["GameState", "GiftResourceRecord"],
                                        ["GameState", "LifetimeResourcesGained"], ["CurrentRun", "ResourcesGained"])
     if len(row["path"]) >= 2 and row["path"][0] == {"saveContainer": "payload"}:
-        row["mutationKinds"] = ["set", "unset"]  # No table membership commands yet.
         return True
     return row["id"] in WRITABLE_HEADER_IDS or row["id"].startswith('save-container:["header","notable_lua_data",')
 
@@ -1825,9 +1881,6 @@ def check_extras(root, service, game, answers):
     draft_ids = [*ids, EXTRA_VECTOR, 'save-container:["header","notable_lua_data",2]:1']
 
     def review(key, expected):
-        for action in expected["actions"]:
-            if action["typedBefore"]["luaType"] == "table":
-                action["mutationKinds"] = ["set", "unset"]
         assert answers[key] == dict(expected, baselineGeneration=generation), key
 
     for position in ("key", "value"):
@@ -1871,12 +1924,12 @@ def check_extras(root, service, game, answers):
             editor.cancel()
             review("extra-delete", editor.stage(ids[3], "unset"))
             review("extra-undo", editor.unstage(ids[3]))
-            review("extra-redo", editor.stage(ids[3], "unset"))
+            review("extra-redo", editor.stage(EXTRA_VECTOR, "removeMembership", {"key": typed_value(4)}))
             for i in (4, 7):
                 check_detail(answers[f"extra-shift-{i}"], editor, generation)
             editor.stage(draft_ids[-1], "set", "Second")
         editor.stage(sibling, "set", typed_value("leaf" if suffix else table({})))
-        result = editor.apply(draft_entry_ids=draft_ids + local)
+        result = editor.apply(draft_entry_ids=draft_ids + local + ['save-container:["payload",8]:new'])
         assert answers[answer]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"]
         assert [entry for entry in result["continuousDraftEntryIds"] if entry in local] == (local[1:] if suffix else local)
         actual = Hades2SaveDocument.load(root / f"extras{suffix}.sav")
@@ -1961,7 +2014,8 @@ def vector_cases():
     put(NAME_VECTOR, table({1: "\udcff"}), reject=True)
     put(EXTRA_VECTOR, table({i: i for i in range(1, 256)}), reject=True)
     put('advanced:["GameState","AdvancedFixture","Text"]:2', "retained")
-    return dict(edits=edits, drafts=[NAME_VECTOR, name, EXTRA_VECTOR, child, "playerStat:TotalTime"])
+    return dict(edits=edits, drafts=[NAME_VECTOR, name, EXTRA_VECTOR, child,
+        'save-container:["header","notable_lua_data",9]:new', 'save-container:["payload",9]:new', "playerStat:TotalTime"])
 
 
 def check_vectors(root, service, game, answers):
@@ -1972,9 +2026,6 @@ def check_vectors(root, service, game, answers):
     cases = vector_cases()
 
     def review(key, expected):
-        for action in expected["actions"]:
-            if action["id"] in (NAME_VECTOR, EXTRA_VECTOR):
-                action["mutationKinds"] = ["set"]
         assert answers[key] == dict(expected, baselineGeneration=generation), key
 
     for i, item in enumerate(cases["edits"]):
@@ -1997,7 +2048,7 @@ def check_vectors(root, service, game, answers):
     for row in query["items"]:
         assert writable_advanced(row)
     assert answers["vector-query"]["items"] == query["items"]
-    for i in range(4):
+    for i in range(len(cases["drafts"]) - 1):
         check_detail(answers[f"vector-detail-{i}"], editor, generation)
     result = editor.apply(draft_entry_ids=cases["drafts"])
     assert answers["sibling-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == ["playerStat:TotalTime"]
@@ -2059,6 +2110,15 @@ def child_edits():
         edit(',true]:1', 4, rejected=True), edit(child, verb="unstage"),
         edit(parent, typed_value(False)), edit(child, 13, rejected=True), edit(parent, verb="unstage"),
         edit(child, 14),
+        edit(']:0', {"key": typed_value("dup")}, operation="removeMembership", rejected=True),
+        edit(']:0', {"key": typed_value("missing")}, operation="removeMembership", rejected=True),
+        edit(']:0', {"key": typed_value("1")}, operation="removeMembership"),
+        edit(']:0', {"key": typed_value(True)}, operation="removeMembership"),
+        edit(',true]:2', 22),
+        edit(r',"\udcff"]:3', {"key": typed_value("bytes")}, operation="removeMembership"),
+        edit(r',"\udcff","bytes"]:0', typed_value("\udcfb")),
+        dict(verb="stage", entryId='advanced:["GameState","AdvancedFixture","Members"]:10', language="en",
+             operation="removeMembership", value={"key": typed_value("1")}),
     ]
 
 
@@ -2124,9 +2184,6 @@ def check_children(root, service, game, answers):
                 if isinstance(error, AdvancedMutationError):
                     assert actual["presentation"] == error.presentation
             else:
-                for action in expected["actions"]:
-                    if action.get("typedBefore", {}).get("luaType") == "table":
-                        action["mutationKinds"] = ["set", "unset"]
                 assert actual == dict(expected, baselineGeneration=generation), i
 
     edits = child_edits()
@@ -2151,9 +2208,10 @@ def check_children(root, service, game, answers):
     # Replacement retains the exact raw child ID and semantic path on
     # disk, but neither can inherit a text draft from the previous table.
     drafts.extend(item["entryId"] for item in replacements[:3])
+    drafts.append(r'save-container:["payload",1,"\udcff","Future"]:new')
     result = editor.apply(draft_entry_ids=drafts)
     check_detail(answers["replace-reopen"], editor, answers["child-apply"]["baselineGeneration"])
-    assert answers["child-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [drafts[0], drafts[3], *drafts[5:7], *drafts[9:13], "playerStat:TotalTime"]
+    assert answers["child-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [drafts[0], drafts[3], *drafts[5:7], *drafts[9:13], "playerStat:TotalTime", drafts[-1]]
     actual = Hades2SaveDocument.load(root / "child.sav")
     assert actual.header == editor.document.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
@@ -2178,15 +2236,102 @@ def check_notable(root, service, game, answers):
     generation = answers["names-apply"]["baselineGeneration"]
     assert answers["names-remove"] == dict(editor.stage(third, "unset"), baselineGeneration=generation)
     assert answers["names-undo"] == dict(editor.unstage(third), baselineGeneration=generation)
-    editor.stage(third, "unset")
+    removed = editor.stage(NAME_VECTOR, "removeMembership", {"key": typed_value(3)})
+    assert answers["names-member-kept"] == answers["names-again"] == dict(removed, baselineGeneration=generation)
     editor.stage("playerStat:GameplayTime", "set", 17)
     assert answers["names-format"] == dict(editor.stage(VERSION_ID, "set", 17), baselineGeneration=generation)
     for key in (3, 5):
         check_detail(answers[f"names-shifted-{key}"], editor, generation)
     flags = 'save-container:["header","save_flags"]:1'
-    result = editor.apply(draft_entry_ids=[*ids[1:], flags, NAME_VECTOR])
+    result = editor.apply(draft_entry_ids=[*ids[1:], flags, NAME_VECTOR, 'save-container:["header","notable_lua_data",6]:new'])
     assert answers["names-compact"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [ids[1], flags]
     actual = Hades2SaveDocument.load(root / "compact.sav")
+    assert actual.header == editor.document.header
+    assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
+
+
+def append_cases():
+    def add(parent, i, value, *, reject=False):
+        case = dict(verb="stage", entryId=parent, operation="addMembership",
+                    value=dict(key=typed_value(i), value=typed_value(value)), language="en")
+        if reject:
+            case["rejected"] = True
+        return case
+
+    for parent, prefix in ((NAME_VECTOR, 'save-container:["header","notable_lua_data",'),
+                           (EXTRA_VECTOR, 'save-container:["payload",')):
+        child = prefix + "9]:new"
+        yield add(parent, 8, "existing", reject=True)
+        yield add(parent, 10, "gap", reject=True)
+        yield add(parent, 9, "九" if parent == NAME_VECTOR else None)
+        yield dict(verb="detail", entryId=child, language="en")
+        yield dict(verb="stage", entryId=child, operation="set", language="en",
+                   value=typed_value("revised" if parent == NAME_VECTOR else "\udcff"))
+        yield dict(verb="unstage", entryId=child, language="en")
+        yield add(parent, 9, "九" if parent == NAME_VECTOR else None)
+        yield add(parent, 10, "ten" if parent == NAME_VECTOR else table({"value": True}))
+        yield dict(verb="detail", entryId=parent, language="en")
+        yield dict(verb="stage", entryId=parent, operation="set", language="en", value=typed_value(table({})), rejected=True)
+        yield dict(verb="stage", entryId=parent, operation="removeMembership", value={"key": typed_value(1)},
+                   language="en", rejected=True)
+    yield add(NAME_VECTOR, 11, False, reject=True)
+    yield add(EXTRA_VECTOR, 255, True, reject=True)
+    main = 'advanced:["GameState","AdvancedFixture","Members"]:10'
+    extra = 'save-container:["payload",8]:7'
+    for parent, prefix in ((main, 'advanced:["GameState","AdvancedFixture","Members",'),
+                           (extra, 'save-container:["payload",8,')):
+        yield add(parent, "1", "exists", reject=True)
+        yield add(parent, False, None)
+        yield dict(verb="stage", entryId=parent, operation="removeMembership", value={"key": typed_value(False)},
+                   language="en", rejected=True)
+        yield add(parent, 10, "ten")
+        yield add(parent, 2, table({"nested": True}))
+        for key in ("\udcfe", "x\udcfe", "\U000100fe\udc80", "\\udcfe"):
+            yield add(parent, key, 42)
+        yield dict(verb="detail", entryId=prefix + r'"\udcfe"]:new', language="en")
+        yield add(parent, "Café", "\udcff")
+        yield add(parent, "Cafe\u0301", "distinct")
+        yield add(parent, float("inf"), -0.0)
+        child = prefix + "false]:new"
+        yield dict(verb="detail", entryId=child, language="en")
+        yield dict(verb="stage", entryId=child, operation="set", value=typed_value("edited"), language="en")
+        yield dict(verb="unstage", entryId=child, language="en")
+        if parent == extra:
+            yield add(parent, 0, 43)
+        else:
+            yield add(parent, False, None)
+        yield dict(verb="stage", entryId=parent, operation="unset", value=None, language="en", rejected=True)
+        yield dict(verb="detail", entryId=parent, language="en")
+
+
+def check_appends(root, service, game, answers):
+    key = {"rootId": "main", "relativePath": "Profile21.sav"}
+    editor = Hades2SaveWorkspace.open(service, source=key, target=key, game_path=game)
+    generation = answers["append-open"]["baselineGeneration"]
+    for i, case in enumerate(append_cases()):
+        actual = answers[f"append-{i}"]
+        if case["verb"] == "detail":
+            check_detail(actual, editor, generation)
+            continue
+        try:
+            expected = (editor.unstage(case["entryId"]) if case["verb"] == "unstage"
+                        else editor.stage(case["entryId"], case["operation"], case["value"]))
+        except AdvancedMutationError as error:
+            assert case.get("rejected") and actual["presentation"] == error.presentation, i
+        else:
+            assert actual == dict(expected, baselineGeneration=generation), i
+    assert answers["append-kept"] == dict(editor.review(language="zh-CN"), baselineGeneration=generation)
+    drafts = [NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data",1]:0',
+              'save-container:["payload",1]:0', 'save-container:["header","notable_lua_data",9]:new',
+              'save-container:["payload",10]:new']
+    aliases = [f'save-container:["payload",{pair}]:new' for pair in ("8,2.0", "8.0,2", "8.0,2.0", "8,-0.0", "8,0.0", "8,3", "8,false")]
+    result = editor.apply(draft_entry_ids=drafts + aliases)
+    assert answers["append-apply"]["verified"] and answers["append-apply"]["baselineGeneration"] != generation
+    assert answers["append-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == drafts[:4] + aliases[-2:]
+    for i, path in enumerate((["GameState", "AdvancedFixture", "Members"], [{"saveContainer": "payload"}, 8])):
+        expected = editor.query(domain="advanced", path=path, language="en")
+        assert answers[f"append-reopen-{i}"]["items"] == expected["items"], i
+    actual = Hades2SaveDocument.load(root / "append.sav")
     assert actual.header == editor.document.header
     assert _encode_luabins(actual.lua_values) == _encode_luabins(editor.document.lua_values)
 
@@ -2429,6 +2574,12 @@ def exercise(root):
         table({0.0: table({"N": 4})}),
     ])
     (saves / "Profile20.sav").write_bytes(nested.to_bytes())
+    appending = Hades2SaveDocument.from_bytes(document(21, "append"))
+    appending.header.notable_lua_data = tuple(str(i) for i in range(1, 9))
+    appending.lua_values.extend(range(1, 8))
+    appending.lua_values.append(table({"1": "text", True: "boolean"}))
+    (saves / "Profile21.sav").write_bytes(appending.to_bytes())
+    (root / "append.json").write_text(json.dumps(list(append_cases())))
     (root / "tables.json").write_text(json.dumps(table_edits()))
     (root / "main-edits.json").write_text(json.dumps(main_edits()))
     (root / "children.json").write_text(json.dumps(child_edits()))
@@ -2679,6 +2830,7 @@ def exercise(root):
     check_children(root, service, game, answers)
     check_extras(root, service, game, answers)
     check_notable(root, service, game, answers)
+    check_appends(root, service, game, answers)
     check_layout(root, service, game, answers)
     print(f"Hades II Save: {len(replies)} Host receipts; Python↔Swift snapshots, independent drafts, hot rollback/apply/restore")
 
