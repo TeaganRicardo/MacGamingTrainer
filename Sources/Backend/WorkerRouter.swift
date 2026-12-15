@@ -115,11 +115,18 @@ final class WorkerRouter {
 private struct WideSaveIntegers {
     let witness: String
     let exact: Bool
+    let query: Bool
 
     // Walk typed entries in physical order, key before value. JSON object
     // member order is not significant and unrelated request fields are ignored.
-    private static func numbers(_ object: Any) -> [NSNumber] {
+    private static func numbers(_ object: Any, query: Bool) -> [NSNumber] {
         let params = (object as? [String: Any])?["params"] as? [String: Any]
+        if query {
+            // A path key may be a bare number or a typed Lua scalar.
+            return (params?["path"] as? [Any] ?? []).compactMap {
+                ($0 as? NSNumber) ?? (($0 as? [String: Any])?["value"] as? NSNumber)
+            }
+        }
         var result = [NSNumber]()
         func visit(_ item: Any?) {
             if let node = item as? [String: Any] {
@@ -137,8 +144,10 @@ private struct WideSaveIntegers {
     }
 
     init?(_ request: [String: Any], payload: Data) throws {
-        guard request["command"] as? String == "save_editor_stage" else { return nil }
-        let inputs = Self.numbers(request)
+        let command = request["command"] as? String
+        query = command == "save_editor_query" && (request["params"] as? [String: Any])?["domain"] as? String == "advanced"
+        guard query || command == "save_editor_stage" else { return nil }
+        let inputs = Self.numbers(request, query: query)
         let wide = inputs.indices.filter {
             abs(inputs[$0].doubleValue) >= 0x1p63 && String(cString: inputs[$0].objCType) == "d"
         }
@@ -148,7 +157,7 @@ private struct WideSaveIntegers {
             tokens.append(token)
             return NSNumber(value: tokens.count - 1)
         }
-        let indices = Self.numbers(indexed)
+        let indices = Self.numbers(indexed, query: query)
         var integers = [String](), valid = true
         for position in wide {
             let raw = tokens[indices[position].intValue]
@@ -165,6 +174,11 @@ private struct WideSaveIntegers {
 
     func restoreIfInexact(in params: inout [String: Any]) {
         guard !exact else { return }
+        if query {
+            // Never let an inexact parent select a neighboring writable row.
+            params["path"] = self
+            return
+        }
         // A complete table is one atomic edit. Reject the entire value
         // rather than pass a rounded member to the selected module.
         if var typed = params["value"] as? [String: Any], typed["entries"] == nil {

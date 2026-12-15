@@ -120,8 +120,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
                 if (row["id"] as! String).hasPrefix(#"save-container:["payload","#) {
-                    let key = Int(raw)!
-                    guard codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: key) }) else { continue }
+                    let path = row["payloadIndices"] as! [Int]
+                    guard codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
                 } else if let key = Int(raw) {
                     guard let removed = codec.compactedNames?.key, key >= removed else { continue }
                 } else {
@@ -152,9 +152,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                   (row["operations"] as! [String]).contains(operation)
                 else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
             if id.hasPrefix(#"save-container:["payload","#) {
-                let key = Int(row["rawId"] as! String)!
-                let edit = try Hades2SaveAdvanced.PayloadEdit(key: key, before: document.file.values[key],
-                                                              operation: operation, input: input["value"])
+                let edit = try Hades2SaveAdvanced.PayloadEdit(row: row, operation: operation, input: input["value"])
                 if edit.unchanged { verb = "save_editor_unstage" }
                 else { input["value"] = edit }
             } else {

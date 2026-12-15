@@ -121,7 +121,11 @@ struct Hades2SaveAdvanced {
             defer { total += 1 }
             guard total >= offset, items.count < limit else { return }
             var row = physical(prefix, index, key, value(), ambiguous, container: container || root)
-            if container, prefix == [.text("header")], document.header.scalarRanges[key.display] != nil {
+            if container, prefix.first == .text("payload"), !ambiguous {
+                row["editable"] = true
+                row["mutationKinds"] = ["set", "unset"]
+                row["readOnlyReason"] = nil
+            } else if container, prefix == [.text("header")], document.header.scalarRanges[key.display] != nil {
                 row["editable"] = true
                 row["mutationKinds"] = ["set"]
                 row["readOnlyReason"] = nil
@@ -162,9 +166,7 @@ struct Hades2SaveAdvanced {
             case "payload":
                 guard let component = components.first else {
                     for i in document.values.indices.dropFirst() {
-                        guard needle.isEmpty || matches(String(i)) else { continue }
-                        if total >= offset, items.count < limit { items.append(payloadRow(i, document.values[i])) }
-                        total += 1
+                        include(i - 1, .integer(NSNumber(value: i)), document.values[i])
                     }
                     return (items, total)
                 }
