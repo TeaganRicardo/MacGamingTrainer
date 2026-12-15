@@ -528,6 +528,10 @@ do {
     if resumedManifest["schemaVersion"] as? Int != 2 || resumedManifest["runtimeRevision"] as? String != "109" {
         fail("legacy integer resident revision was not migrated without losing the session")
     }
+    if resumedManifest["appIdentity"] != nil ||
+        !streamText(bundle, "host.log").contains("appRevision=unknown") {
+        fail("resume must log the new build without assigning it to the original manifest")
+    }
     if !(resumedManifest["endedAt"] is NSNull) && resumedManifest["endedAt"] != nil {
         fail("same-PID finalization recovery retained a terminal end time")
     }

@@ -2,10 +2,14 @@
 
 MGT_PLATFORM = "macos"
 
+import json
+import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import tempfile
+import sys
 from swift_test_compiler import compile_swift_test
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,6 +192,10 @@ struct HostFeedbackDiagnosticsTest {
         logSink.flush()
 
         let report: [String: Any] = [
+            "appIdentity": ["sourceRevision": "not the Host identity"],
+            "backendVersion": "9.8-worker",
+            "protocolVersion": 6,
+            "moduleProtocolVersion": 34,
             "checks": [
                 ["name": "stub.diagnostics.check", "nameArguments": ["arg1"], "ok": true, "detail": "ok"],
             ],
@@ -203,7 +211,22 @@ struct HostFeedbackDiagnosticsTest {
         }
         precondition(exportedFilename == "Stub-Diagnostics.json", "unexpected export filename")
         let exportedJSON = try JSONSerialization.jsonObject(with: exportedData!) as! [String: Any]
+        let appIdentity = exportedJSON["appIdentity"] as! [String: Any]
+        let workerIdentity = exportedJSON["workerIdentity"] as! [String: Any]
+        precondition(workerIdentity["backendVersion"] as? String == "9.8-worker")
+        precondition(workerIdentity["moduleProtocolVersion"] as? Int == 34)
+        precondition(workerIdentity["sourceRevision"] == nil)
         let logs = exportedJSON["logs"] as! [String: String]
+        let manifest = try JSONSerialization.jsonObject(with: Data(logs["manifest.json"]!.utf8)) as! [String: Any]
+        precondition(NSDictionary(dictionary: appIdentity) == NSDictionary(dictionary: manifest["appIdentity"] as! [String: Any]))
+        precondition(manifest["appVersion"] as? String == appIdentity["version"] as? String)
+        precondition(manifest["appBuild"] as? String == appIdentity["build"] as? String)
+        for (label, key) in [("appCDHash", "codeDirectoryHash"), ("appOrigin", "origin"), ("appRevision", "sourceRevision"),
+                             ("appSourceState", "sourceState"), ("appSelection", "productSelection")] {
+            precondition(logs["host.log"]!.contains("\(label)=\(appIdentity[key] as! String)"))
+        }
+        let identityData = try JSONSerialization.data(withJSONObject: appIdentity, options: [.sortedKeys])
+        print("appIdentity: " + String(decoding: identityData, as: UTF8.self))
         precondition(logs["host.log"]?.isEmpty == false && logs["runtime.log"]?.contains("session runtime line") == true,
                      "Host export must bundle active TrainerLogSink session streams")
         let unmatched = try diagnostics.buildExportData(report: report, expectedTarget: (true, 4243))
@@ -309,6 +332,75 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-feedback-diag-") as temporary:
         swiftc=SWIFT,
         cwd=ROOT,
     )
-    result = subprocess.run([str(executable)], text=True, capture_output=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "host_feedback_diagnostics_ok" in result.stdout
+    def check_export(binary):
+        result = subprocess.run([str(binary)], cwd=temp, text=True, capture_output=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "host_feedback_diagnostics_ok" in result.stdout
+        return json.loads(next(line.removeprefix("appIdentity: ") for line in result.stdout.splitlines()
+                               if line.startswith("appIdentity: ")))
+
+    unstamped = check_export(executable)
+    assert unstamped["sourceRevision"] == unstamped["sourceState"] == "unknown"
+    assert unstamped["productSelection"] == "unknown" and unstamped["moduleIDs"] == []
+
+    # Use the actual packaging CLI to stamp two same-version bundles, then
+    # move and run the Core diagnostics harness from each, outside the checkout.
+    source = temp / "private-build-source"
+    source.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
+
+    git("init", "-q")
+    (source / "fixture").write_text("tracked content")
+    git("add", "fixture")
+    git("-c", "user.name=private-build-user", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    sha = git("rev-parse", "HEAD")
+    manifest = temp / "selection.json"
+    manifest.write_text(json.dumps({"id": "all", "moduleIDs": ["hades2", "hades"]}))
+    asset = temp / "assets.plist"
+    asset.write_bytes(plistlib.dumps({"NSAccentColorName": "AccentColor"}))
+
+    def build_export(origin, state):
+        staging = temp / f"stage-{state}.app"
+        contents = staging / "Contents"
+        resources = contents / "Resources"
+        resources.mkdir(parents=True)
+        macos = contents / "MacOS"
+        macos.mkdir()
+        app_binary = macos / "MacGamingTrainer"
+        shutil.copy2(executable, app_binary)
+        for language in ("zh-CN", "en"):
+            shutil.copytree(temp / f"{language}.lproj", resources / f"{language}.lproj")
+        info = contents / "Info.plist"
+        shutil.copy2(ROOT / "Info.plist", info)
+        env = dict(os.environ, GITHUB_ACTIONS="true" if origin == "ci" else "false",
+                   GITHUB_SHA="f" * 40)
+        subprocess.run([sys.executable, str(ROOT / "Tools/package_app.py"), "patch-info-plist", str(info),
+                        "com.example.trainer.fixture", "Trainer Fixture", "26.0", "0", str(asset), "arm64",
+                        "--source-root", str(source), "--selection-manifest", str(manifest)],
+                       env=env, check=True)
+        fields = plistlib.loads(info.read_bytes())
+        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(staging)],
+                       check=True, capture_output=True)
+        signing = subprocess.check_output(["codesign", "--display", "--verbose=4", str(staging)],
+                                          text=True, stderr=subprocess.STDOUT)
+        cdhash = next(line.removeprefix("CDHash=") for line in signing.splitlines() if line.startswith("CDHash="))
+        moved = temp / f"relocated 外部 {state}.app"
+        staging.rename(moved)
+        identity = check_export(moved / app_binary.relative_to(staging))
+        assert identity == fields["MGTBuildIdentity"] | {
+            "version": fields["CFBundleShortVersionString"], "build": fields["CFBundleVersion"],
+            "codeDirectoryHash": cdhash,
+        }
+        assert (identity["sourceRevision"], identity["origin"], identity["sourceState"]) == (sha, origin, state)
+        assert identity["productSelection"] == "all" and identity["moduleIDs"] == ["hades2", "hades"]
+        assert "private-build" not in json.dumps(identity)
+        return identity
+
+    clean = build_export("ci", "clean")
+    (source / "fixture").write_text("dirty content")
+    dirty = build_export("local", "dirty")
+    for key in ("version", "build", "sourceRevision"):
+        assert clean[key] == dirty[key]
+    assert clean["codeDirectoryHash"] != dirty["codeDirectoryHash"]
