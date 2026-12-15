@@ -77,7 +77,7 @@ struct Hades2SaveAdvanced {
         return text
     }
 
-    static func stringBytes(_ input: Any?, failure: SaveFailure) throws -> Data {
+    static func stringBytes(_ input: Any?, failure: Error) throws -> Data {
         let tag = input as? SaveObject
         guard let text = (tag?["value"] ?? input) as? String,
               tag == nil || tag?["luaType"] as? String == "string" else { throw failure }

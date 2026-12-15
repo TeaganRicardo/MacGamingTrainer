@@ -2527,6 +2527,16 @@ def append_cases():
     for parent, prefix in ((main, 'advanced:["GameState","AdvancedFixture","Members",'),
                            (extra, 'save-container:["payload",8,')):
         yield add(parent, "1", "exists", reject=True)
+        # Foundation accepts extra padding, aliasing the existing "1"
+        # or the valid binary key added below. Reject both before staging.
+        yield dict(verb="stage", entryId=parent, operation="removeMembership", language="en", rejected=True,
+                   value={"key": {"luaType": "string", "encoding": "base64", "value": "MQ==="}})
+        malformed = add(parent, "\udcfe", 42, reject=True)
+        malformed["value"]["key"]["value"] += "="
+        yield malformed
+        yield dict(verb="stage", entryId=parent, operation="removeMembership", language="en",
+                   value={"key": {"luaType": "string", "encoding": "base64", "value": "MQ=="}})
+        yield dict(verb="unstage", entryId=prefix + ('"1"]:2' if parent == main else '"1"]:0'), language="en")
         yield add(parent, False, None)
         yield dict(verb="stage", entryId=parent, operation="removeMembership", value={"key": typed_value(False)},
                    language="en", rejected=True)
