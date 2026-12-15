@@ -255,7 +255,7 @@ extension Hades2SaveAdvanced {
             row["readOnlyReasonDiagnostic"] = "Save Editor Advanced path has duplicate physical keys."
             if item.type != "number" { row["value"] = item.wire }
         } else {
-            if !container, index != nil, item.type != "table", Self.independent(path) {
+            if !container, index != nil, Self.independent(path) {
                 row["editable"] = true
                 row["mutationKinds"] = ["set", "unset"]
             } else {

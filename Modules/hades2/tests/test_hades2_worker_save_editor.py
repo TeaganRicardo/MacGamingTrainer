@@ -208,6 +208,8 @@ func extra(_ key: Int) -> String { #"save-container:["payload",\#(key)]:\#(key -
 request("extra-hot", "save_editor_stage", a, field(extra(1), ["luaType": "boolean", "value": false] as Object))
 request("child-hot", "save_editor_stage", a, field(#"save-container:["payload",3,"Child"]:0"#, "after"))
 request("main-hot", "save_editor_stage", a, field(#"advanced:["GameState","AdvancedFixture","Text"]:2"#, "main"))
+request("table-hot", "save_editor_stage", a, field(#"advanced:["GameState","AdvancedFixture","Empty"]:3"#,
+    ["luaType": "table", "entries": [Object]()] as Object))
 request("interrupted", "save_editor_apply", a, ["allowRunning": true], failure: true)
 let afterRollback = try Data(contentsOf: target)
 precondition(afterRollback == newer)
@@ -454,17 +456,22 @@ do {
     let first = mainEdits[0]["entryId"] as! String
     request("main-undo", "save_editor_unstage", nested, ["entryId": first, "language": "en"])
     request("main-redo", "save_editor_stage", nested, mainEdits[0])
-    request("main-table", "save_editor_stage", nested,
-            field(first, ["luaType": "table", "entries": [Object]()] as Object), failure: true)
+    request("main-table-invalid", "save_editor_stage", nested,
+            field(first, ["luaType": "table", "arraySize": 1, "entries": [Object]()] as Object), failure: true)
     request("main-stale", "save_editor_stage", nested, field(String(first.dropLast()) + "1", "x"), failure: true)
     request("main-pinned", "save_editor_query", nested,
             ["domain": "advanced", "path": ["GameState", "AdvancedFixture", "Members"], "language": "en"])
-    let children = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("children.json"))) as! [Object]
-    for (i, var edit) in children.enumerated() {
-        let rejected = edit.removeValue(forKey: "rejected") != nil
-        let verb = edit.removeValue(forKey: "verb") as! String
-        request("child-\(i)", "save_editor_" + verb, nested, edit, failure: rejected)
+    @MainActor func replay(_ file: String, _ prefix: String) throws -> [Object] {
+        let data = try Data(contentsOf: root.appendingPathComponent(file))
+        let edits = try JSONSerialization.jsonObject(with: data) as! [Object]
+        for (i, var edit) in edits.enumerated() {
+            let rejected = edit.removeValue(forKey: "rejected") != nil
+            let verb = edit.removeValue(forKey: "verb") as! String
+            request("\(prefix)-\(i)", "save_editor_" + verb, nested, edit, failure: rejected)
+        }
+        return edits
     }
+    let children = try replay("children.json", "child")
     request("child-query", "save_editor_query", nested,
             ["domain": "advanced", "language": "en", "path": [["saveContainer": "payload"], 1] as [Any]])
     request("child-target", "save_editor_target", nested, ["target": key(20)])
@@ -472,10 +479,22 @@ do {
     for i in [0, 1, 2, 3] {
         request("child-detail-\(i)", "save_editor_detail", nested, ["entryId": children[i]["entryId"]!, "language": "en"])
     }
+    let replacements = try replay("tables.json", "replace")
+    let table = replacements[0]["entryId"] as! String
+    let member = replacements[1]["entryId"] as! String
+    let counter = replacements[2]["entryId"] as! String
+    for (i, id) in [table, member].enumerated() {
+        request("replace-detail-\(i)", "save_editor_detail", nested, ["entryId": id, "language": "en"])
+    }
+    request("replace-pinned", "save_editor_query", nested,
+            ["domain": "advanced", "language": "en", "path": ["GameState", "RunHistory"]])
     let drafts = children.prefix(5).map { $0["entryId"] as! String } + mainEdits.map { $0["entryId"] as! String }
-        + ["playerStat:TotalTime", "playerStat:GameplayTime"]
+        + ["playerStat:TotalTime", "playerStat:GameplayTime", table, member, counter]
     let published = request("child-apply", "save_editor_apply", nested, ["allowRunning": true, "draftEntryIds": drafts])
     try Data(contentsOf: root.appendingPathComponent("saves/Profile20.sav")).write(to: root.appendingPathComponent("child.sav"))
+    request("replace-reopen", "save_editor_detail", published, ["entryId": table, "language": "en"])
+    request("replace-duplicate", "save_editor_stage", published,
+            field(#"advanced:["GameState","RunHistory",1,"dup"]:5"#, "bad"), failure: true)
     request("child-stale", "save_editor_stage", published, field(drafts[2], 99), failure: true)
     request("child-close", "save_editor_close", published)
 }
@@ -1048,7 +1067,10 @@ WRITABLE_HEADER_IDS = {STAMP_ID, VERSION_ID, 'save-container:["header","easy_mod
 
 
 def writable_advanced(row):
-    if row["id"].startswith("advanced:") and row["valueType"] != "table" and not row["id"].endswith(":new"):
+    if row["id"].startswith("advanced:") and not row["id"].endswith(":new"):
+        if row["path"] in (["GameState"], ["CurrentRun"]):
+            return False
+        row["mutationKinds"] = ["set", "unset"]
         return row["path"][:2] not in (["GameState", "GiftRecord"], ["GameState", "GiftResourceRecord"],
                                        ["GameState", "LifetimeResourcesGained"], ["CurrentRun", "ResourcesGained"])
     if len(row["path"]) >= 2 and row["path"][0] == {"saveContainer": "payload"}:
@@ -1711,6 +1733,35 @@ def main_edits():
     ]
 
 
+def table_edits():
+    parent = 'advanced:["GameState","RunHistory",1.0]:0'
+    member = 'advanced:["GameState","RunHistory",1,"GameplayTime"]:0'
+    counter = "history:run:1:GameplayTime"
+    replacement = typed_value(LuaTable(2, 5, [
+        ("GameplayTime", 7.5), (True, "flag"), (1, "number"), ("1", "text"),
+        ("\udcff", None), ("dup", -0.0), ("dup", "\udcfe"),
+    ]))
+
+    def stage(identifier, value, *, reject=False, operation="set"):
+        item = dict(verb="stage", entryId=identifier, operation=operation, value=value, language="en")
+        if reject:
+            item["rejected"] = True
+        return item
+
+    def undo(identifier):
+        return dict(verb="unstage", entryId=identifier, language="en")
+
+    return [
+        stage(parent, replacement), stage(member, 11, reject=True), stage(counter, 11, reject=True),
+        stage(parent, None, operation="unset"), stage(parent, typed_value("leaf")), undo(parent),
+        stage(member, 8), stage(parent, replacement, reject=True), undo(member),
+        stage(counter, 9), stage(parent, replacement, reject=True), undo(counter),
+        stage(parent, typed_value(table({"GameplayTime": -0.0}))),
+        stage('advanced:["GameState","AdvancedFixture","Empty"]:3', typed_value(table({}))),
+        stage(parent, replacement),
+    ]
+
+
 def child_edits():
     def edit(path, value=None, *, operation="set", rejected=False, verb="stage"):
         result = dict(verb=verb, entryId='save-container:["payload",1' + path, language="en")
@@ -1782,23 +1833,27 @@ def check_children(root, service, game, answers):
     assert answers["main-redo"] == dict(editor.stage(first["entryId"], "set", first["value"]), baselineGeneration=generation)
     query = editor.query(domain="advanced", path=["GameState", "AdvancedFixture", "Members"], language="en")
     assert answers["main-pinned"]["items"] == query["items"]
-    edits = child_edits()
-    for i, edit in enumerate(edits):
-        actual = answers[f"child-{i}"]
-        try:
-            if edit["verb"] == "unstage":
-                expected = editor.unstage(edit["entryId"])
+
+    def replay(prefix, edits):
+        for i, edit in enumerate(edits):
+            actual = answers[f"{prefix}-{i}"]
+            try:
+                if edit["verb"] == "unstage":
+                    expected = editor.unstage(edit["entryId"])
+                else:
+                    expected = editor.stage(edit["entryId"], edit["operation"], edit["value"])
+            except (AdvancedMutationError, AmbiguousLuaKeyError) as error:
+                assert edit.get("rejected") and actual["code"] == "invalid_request"
+                if isinstance(error, AdvancedMutationError):
+                    assert actual["presentation"] == error.presentation
             else:
-                expected = editor.stage(edit["entryId"], edit["operation"], edit["value"])
-        except (AdvancedMutationError, AmbiguousLuaKeyError) as error:
-            assert edit.get("rejected") and actual["code"] == "invalid_request"
-            if isinstance(error, AdvancedMutationError):
-                assert actual["presentation"] == error.presentation
-        else:
-            for action in expected["actions"]:
-                if action["typedBefore"]["luaType"] == "table":
-                    action["mutationKinds"] = ["set", "unset"]
-            assert actual == dict(expected, baselineGeneration=generation), i
+                for action in expected["actions"]:
+                    if action.get("typedBefore", {}).get("luaType") == "table":
+                        action["mutationKinds"] = ["set", "unset"]
+                assert actual == dict(expected, baselineGeneration=generation), i
+
+    edits = child_edits()
+    replay("child", edits)
     query = editor.query(domain="advanced", path=[{"saveContainer": "payload"}, 1], language="en")
     for row in query["items"]:
         if row["editable"]:
@@ -1808,7 +1863,19 @@ def check_children(root, service, game, answers):
     for i in range(4):
         check_detail(answers[f"child-detail-{i}"], editor, generation)
     drafts = [edit["entryId"] for edit in edits[:5] + main] + ["playerStat:TotalTime", "playerStat:GameplayTime"]
+    replacements = table_edits()
+    replay("replace", replacements)
+    for i in (0, 1):
+        check_detail(answers[f"replace-detail-{i}"], editor, generation)
+    page = editor.query(domain="advanced", path=["GameState", "RunHistory"], language="en")
+    for row in page["items"]:
+        assert writable_advanced(row)
+    assert answers["replace-pinned"]["items"] == page["items"]
+    # Replacement retains the exact raw child ID and semantic path on
+    # disk, but neither can inherit a text draft from the previous table.
+    drafts.extend(item["entryId"] for item in replacements[:3])
     result = editor.apply(draft_entry_ids=drafts)
+    check_detail(answers["replace-reopen"], editor, answers["child-apply"]["baselineGeneration"])
     assert answers["child-apply"]["continuousDraftEntryIds"] == result["continuousDraftEntryIds"] == [drafts[0], drafts[3], *drafts[5:7], *drafts[9:13], "playerStat:TotalTime"]
     actual = Hades2SaveDocument.load(root / "child.sav")
     assert actual.header == editor.document.header
@@ -2072,6 +2139,7 @@ def exercise(root):
         table({0.0: table({"N": 4})}),
     ])
     (saves / "Profile20.sav").write_bytes(nested.to_bytes())
+    (root / "tables.json").write_text(json.dumps(table_edits()))
     (root / "main-edits.json").write_text(json.dumps(main_edits()))
     (root / "children.json").write_text(json.dumps(child_edits()))
     (root / "extras.json").write_text(json.dumps(extra_edits(), allow_nan=False))
@@ -2201,11 +2269,12 @@ def exercise(root):
     compare_gifts("extra-hot", expected.stage('save-container:["payload",1]:0', "set", typed_value(False)))
     compare_gifts("child-hot", expected.stage('save-container:["payload",3,"Child"]:0', "set", "after"))
     compare_gifts("main-hot", expected.stage('advanced:["GameState","AdvancedFixture","Text"]:2', "set", "main"))
+    compare_gifts("table-hot", expected.stage('advanced:["GameState","AdvancedFixture","Empty"]:3', "set", typed_value(table({}))))
     assert answers["preserved"]["actions"] == expected.review()["actions"]
     assert answers["interrupted"]["code"] == "restore_failed"
     assert answers["clean"]["count"] == 0 and answers["peer"]["actions"] == answers["second"]["actions"]
     result = answers["apply"]
-    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 20
+    assert result["hot"] and not result["runtimeReloaded"] and result["verified"] and result["changeCount"] == 21
     assert result["baselineGeneration"] != answers["a"]["baselineGeneration"]
     assert result["continuousDraftEntryIds"] == ["playerStat:TotalTime", "gift:Hecate:GiftPoints", STAMP_ID, location["entryId"]]
     previous = service.store.load_verified_snapshot(result["previousSnapshotId"])
@@ -2226,6 +2295,7 @@ def exercise(root):
     original.lua_state["GameState"]["TotalRequiredEnemyKills"] = 12
     state = original.lua_state["GameState"]
     state["AdvancedFixture"]["Text"] = "main"
+    state["AdvancedFixture"]["Empty"] = table({})
     state["GiftRecord"]["Hecate"]["GiftPoints"] = 0
     state["GiftRecord"]["Odysseus"]["GiftPoints"] = 12
     state["GiftRecord"]["Hecate"]["FutureGift"] = 5

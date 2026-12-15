@@ -237,15 +237,17 @@ final class Hades2SaveCodec: SaveEditorCodec {
             try Hades2SaveAdvanced.PayloadEdit.install(document.payloadEdits, source: document.file.values[0], in: &file)
             payloadSource = document.file
             payloadChanges = document.payloadEdits
-            // Recheck a local semantic draft when its raw scalar was
-            // removed or changed type. A default for a missing field is
-            // not continuity of the previous physical entry.
+            // Replacing a whole table severs every descendant draft,
+            // even if its old keys and suffixes reappear. A scalar
+            // change still needs a valid semantic selector on readback.
             for row in semanticDrafts {
                 guard let raw = row["path"] as? [Any],
                       let path = try? raw.map({ try Hades2SaveAdvanced.Key(component: $0).lookup }),
-                      let edit = payloadChanges.first(where: { $0.mainPath == path }) else { continue }
+                      let edit = payloadChanges.first(where: { change in
+                          change.mainPath.map { path.starts(with: $0) } == true
+                      }) else { continue }
                 let id = row["id"] as! String
-                guard edit.after != nil,
+                guard !edit.structural,
                       let fields = try? stagedRows(Document(file: file), entryIDs: [id], generation: "", language: "en"),
                       fields.contains(where: { ($0["id"] as! String).utf8.elementsEqual(id.utf8) && $0["editable"] as? Bool == true })
                 else { discardedDrafts.insert(Data(id.utf8)); continue }
