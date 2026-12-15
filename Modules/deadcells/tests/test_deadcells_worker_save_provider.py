@@ -1,7 +1,8 @@
-"""Compare Swift and Python Core Save selections on a synthetic multi-account installation."""
+"""Replay Dead Cells Save against independent expectations and the Python editor."""
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -13,12 +14,12 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 from core.module_manifest import GameModuleManifest, SaveManagementSpec, SaveRootSpec  # noqa: E402
 from core.save_resolution import SaveProviderContext, resolve_save_files  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
+from deadcells_editor_vectors import prepare  # noqa: E402
 from games.deadcells.editor.binary import SlotCodec  # noqa: E402
 from games.deadcells.editor.workspace import make_settings_editor  # noqa: E402
 from games.deadcells.save_provider import DeadCellsSaveProvider  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
-from test_deadcells_binary_editor import slot  # noqa: E402
 
 HARNESS = r'''
 import Foundation
@@ -64,7 +65,11 @@ for (doc, expected) in [(slotDoc,slot), (optionsDoc,options), (customDoc,custom)
     let bound = try codec.selected(for: key, snapshotID: nil)
     let source = try bound.decode(store.read(key, snapshotID: nil))
     for language in ["en","zh-CN"] {
-        localized.append(try run("query", doc, ["language": language, "limit": 200]))
+        let page = try run("query", doc, ["language": language, "limit": 200])
+        for key in ["workspaceId", "baselineGeneration"] {
+            precondition(page[key] as! String == doc[key] as! String)
+        }
+        localized.append(page)
         let rows = bound.rows(source, language: language)
         let selected = [rows.last!["id"] as! String, "unknown"]
         let staged = bound.stagedRows(source, entryIDs: selected, generation: doc["baselineGeneration"] as! String,
@@ -74,6 +79,17 @@ for (doc, expected) in [(slotDoc,slot), (optionsDoc,options), (customDoc,custom)
     for other in [slot,options,custom] where other != expected {
         try expect("invalid_request") { try run("target", doc, ["target": other]) }
     }
+}
+// A one-row page that starts inside a blueprint must return both of its fields.
+let page = try run("query", slotDoc, ["language": "zh-CN", "query": "fixturesword", "offset": 1, "limit": 1])
+let ids = (page["rows"] as! [SaveObject]).map { $0["id"] as! String }
+precondition(ids == ["progression.blueprint.0.unlocked", "progression.blueprint.0.investedCells"])
+precondition(page["offset"] as! Int == 0 && page["nextOffset"] as! Int == 2 && page["total"] as! Int == 2)
+// Both the translated name and its English alias should find the same checkpoint row.
+for term in ["金币", "GOLD"] {
+    let answer = try run("query", slotDoc, ["language": "zh-CN", "query": term, "domain": "checkpoint"])
+    let hits = (answer["rows"] as! [SaveObject]).map { $0["id"] as! String }
+    precondition(hits == ["checkpoint.money"])
 }
 let other = try run("target", customDoc, ["target": second])
 precondition(other["target"] as? [String:String] == second)
@@ -139,30 +155,11 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: [memb
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-member-") as temporary:
     home = Path(temporary)
     manifest = GameModuleManifest.load(ROOT / "Modules/deadcells/module.json", layout="source")
-    (home / "module.json").write_bytes(manifest.source_path.read_bytes())
-    provider = DeadCellsSaveProvider(SaveProviderContext(manifest.source_path.parent))
-    app = manifest.steam_app_id
-    filenames = ["user_0.dat", "user_012.dat", "user_0.dat.bak", "user_.dat", "user_３.dat", "user_bak.dat",
-                 "dc_options.json", "customGameData_3.json", "customGameData_0_customPreset_09.json",
-                 "customGameData_8_extra.json", "customGameData_0_customPreset_.json"]
+    module = manifest.source_path.parent
+    fixture = prepare(home, module)
+    provider = DeadCellsSaveProvider(SaveProviderContext(module))
     with patch.dict(os.environ, {"HOME": temporary}):
-        for root in manifest.save_management.roots:
-            paths = [""] if root.id == "local" else [f"{key}/{app}/remote" for key in ("12", "003", "shared", "１")]
-            for relative in paths:
-                folder = Path(root.path).expanduser() / relative
-                folder.mkdir(parents=True)
-                for name in filenames:
-                    (folder / name).write_bytes(b"fixture")
         expected = resolve_save_files(manifest.save_management, lambda _: provider)
-    fixture = home / "fixture"
-    fixture.mkdir()
-    original = slot(active_scene=True, forge=((1, 2), (2, 3)))
-    (fixture / "user_0.dat").write_bytes(original)
-    (fixture / "dc_options.json").write_text(
-        '{"savedAssistMode":{"revealMap":false},"assistMode":{"enemyHealth":0.25},"showModsUI":true}'
-    )
-    (fixture / "customGameData_0.json").write_text('{"startingMoney":1,"legendary":true,"unknown":99}')
-    (fixture / "customGameData_1_customPreset_3.json").write_text('{"startingMoney":2}')
     spec = SaveManagementSpec((SaveRootSpec("local", str(fixture), ("*.dat", "*.json")),), provider=None,
                               hot_backup=True, restore_policy="hotPreferred", staged_restore=True)
     service = CoreSaveService("deadcells", spec, home / "python", lambda: True)
@@ -183,7 +180,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-member-") as temporary:
         ROOT / "Modules/deadcells/worker/DeadCellsJSON.swift",
         ROOT / "Modules/deadcells/worker/DeadCellsSaveProvider.swift", harness,
     ])
-    result = launch_fixture([binary, home, ROOT / "Modules/deadcells/backend/editor"],
+    isolated = home / "isolated"
+    for resource in ("module.json", "backend/editor/labels.json", "backend/editor/settings_fields.json",
+                     "backend/editor/binary/enum_layouts.json"):
+        (isolated / resource).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(module / resource, isolated / resource)
+    driver = shutil.copy2(Path(__file__).with_name("deadcells_editor_vectors.py"), isolated)
+    shutil.copy2(Path(__file__).with_name("deadcells_save_vectors.py"), isolated)
+    launch_fixture([sys.executable, "-I", "-S", driver, binary, isolated],
+                   journey="deadcells_worker_save_provider", provisional=True, check=True)
+    result = launch_fixture([binary, home, module / "backend/editor"],
                             journey="deadcells_worker_save_provider",
                             provisional=True, capture_output=True, check=True)
     assert len(expected) == 15
