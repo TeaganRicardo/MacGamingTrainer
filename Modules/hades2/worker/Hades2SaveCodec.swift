@@ -254,15 +254,21 @@ final class Hades2SaveCodec: SaveEditorCodec {
             }
             for edit in document.payloadEdits where edit.appendAt == nil {
                 switch edit.vector {
+                case .header:
+                    guard edits.isEmpty, !document.payloadEdits.contains(where: { $0.vector == .names }) else {
+                        throw Payload.conflict
+                    }
+                    let start = header.scalarRanges["game_version"]!.lowerBound
+                    edits[start..<header.payloadOffset] = try edit.headerBytes(header)
                 case .names:
                     guard document.nameEdits == 0, addedNames.isEmpty else { throw Payload.conflict }
-                    let names = try edit.sequence()
+                    let names = try Payload.sequence(edit.after, in: .names)
                     let count = withUnsafeBytes(of: UInt32(names.count).littleEndian) { Data($0) }
                     edits[field..<end] = try count + Payload.nameBytes(names)
                     compactedNames = (header, 1)
                 case .extras:
                     guard addedExtras.isEmpty, !slots.contains(where: { !$0.main }) else { throw Payload.conflict }
-                    file.replaceExtras(try edit.sequence())
+                    file.replaceExtras(try Payload.sequence(edit.after, in: .extras))
                 case nil: break
                 }
             }
@@ -361,16 +367,21 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
             for id in entryIDs where id.hasPrefix(#"save-container:["payload""#) || id.hasPrefix("advanced:")
-                || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#)
+                || id == Hades2SaveAdvanced.rootID || id == #"save-container:["header"]:0"# || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#)
                 || (id.hasSuffix(":new") && id.hasPrefix(#"save-container:["header","notable_lua_data","#)) {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
+                if id == Hades2SaveAdvanced.rootID {
+                    selected.append(row)
+                    continue
+                }
                 if id.hasPrefix("advanced:") {
                     row["payloadIndices"] = [0] + source.indices
                     row["mainPath"] = source.path.map(\.lookup)
                 } else if source.path.first == .text("header") {
-                    row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.names
+                    row["vector"] = source.path.count == 1 ? Hades2SaveAdvanced.PayloadEdit.Vector.header
+                        : Hades2SaveAdvanced.PayloadEdit.Vector.names
                 } else if source.path.count == 1 || (source.path.count == 2 && id.hasSuffix(":new")) {
                     row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.extras
                 } else {

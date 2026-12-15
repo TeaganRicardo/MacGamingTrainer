@@ -5,7 +5,7 @@ extension Hades2SaveAdvanced {
         // The first index selects a serialized value (zero is the main
         // Lua root). Remaining indices are physical table positions.
         private(set) var indices: [Int]
-        enum Vector { case names, extras }
+        enum Vector { case header, names, extras }
         let vector: Vector?
         let appendAt: Int?
         let member: (id: String, key: Key)?
@@ -58,8 +58,8 @@ extension Hades2SaveAdvanced {
 
         // Review keeps the submitted order and allocation. On disk both
         // sequences are dense vectors in numeric key order, not Lua tables.
-        func sequence() throws -> [LuaValue] {
-            guard case .table(_, let entries)? = after,
+        static func sequence(_ value: LuaValue?, in vector: Vector) throws -> [LuaValue] {
+            guard case .table(_, let entries)? = value,
                   entries.count <= (vector == .names ? 1_000_000 : 254) else { throw Self.invalidValue }
             var values = [LuaValue?](repeating: nil, count: entries.count)
             for (key, item) in entries {
@@ -68,6 +68,37 @@ extension Hades2SaveAdvanced {
                 values[i - 1] = item
             }
             return values.map { $0! }
+        }
+
+        // Input table order is a review detail; SGB1 has one exact field
+        // order per layout. Never default or silently discard cosmetics.
+        func headerBytes(_ header: Hades2SaveHeader) throws -> Data {
+            guard case .table(_, let entries)? = after else { throw Self.invalidValue }
+            var fields = [Key: LuaValue]()
+            for entry in entries {
+                guard fields.updateValue(entry.value, forKey: Key(entry.key)) == nil else { throw Self.invalidValue }
+            }
+            guard case .number(let bits)? = fields[.text("game_version")],
+                  let version = UInt16(exactly: Double(bitPattern: bits)), Hades2SaveHeader.versions.contains(version)
+                else { throw Self.invalidValue }
+            if version == 0x11, fields[.text("cosmetics_points")] != nil { throw Self.conflict }
+            let layout = headerFields(header, cosmetics: version == 0x12)
+            guard fields.count == layout.count else { throw Self.invalidValue }
+            var data = Data()
+            for field in layout {
+                guard let value = fields[.text(field.key)] else { throw Self.invalidValue }
+                if field.key == "notable_lua_data" {
+                    let names = try Self.sequence(value, in: .names)
+                    withUnsafeBytes(of: UInt32(names.count).littleEndian) { data.append(contentsOf: $0) }
+                    data.append(try Self.nameBytes(names))
+                } else {
+                    let width = field.key == "cosmetics_points" ? 4 : header.scalarRanges[field.key]!.count
+                    let encoded = try HeaderEdit.encode(field.key, before: scalar(field.value).wire,
+                                                        width: width, input: typed(value))
+                    data.append(encoded.0)
+                }
+            }
+            return data
         }
 
         static func additions(_ edits: [Self], to vector: Vector, count: Int) throws -> [LuaValue] {
