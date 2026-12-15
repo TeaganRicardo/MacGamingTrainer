@@ -16,7 +16,12 @@ protocol Hades2ResidentSource: AnyObject {
     func page(offset: Int, catalogGeneration: String?) throws -> Data
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data
     func acknowledge(_ receipt: [String: Any]?) throws
+    func invalidateGeneration()
     func close(allowSpeedReset: Bool) throws
+}
+
+extension Hades2ResidentSource {
+    func invalidateGeneration() {}
 }
 
 /// A value change belongs to the generation from which it was chosen.
@@ -97,13 +102,22 @@ final class Hades2ResourceRecovery {
 
 /// A verified, already-bound resident. Discovery and installation are not reader responsibilities.
 /// Core owns the lease and sequence; this layer holds exactly the ticket awaiting decoded acceptance.
-final class Hades2Mailbox: Hades2ResidentSource {
+final class Hades2Mailbox: Hades2ConnectingSource {
+    private static let bootstrapWaitingMarkers = [
+        "Unsupported game runtime: missing table SessionState",
+        "Unsupported game runtime: missing table GameState",
+        "Unsupported game runtime: missing UpdateTimers",
+    ]
+
     private let endpoint: MailboxEndpoint
     let lifetime: ProcessLifetime
     private let journal: RuntimeRecoveryJournal
     private let mailbox: CommandMailbox
     private let timeout: TimeInterval
     private let speedHelper: UUID?
+    private let resident: Hades2ResidentProgram?
+    private var connectDeadline: ContinuousClock.Instant?
+    private var generationBootstrapped = false
     private var needsSpeedReset = false
     private var ticket: MailboxTicket?
     private let resourceRecovery: Hades2ResourceRecovery
@@ -115,7 +129,8 @@ final class Hades2Mailbox: Hades2ResidentSource {
     var pageTimeout: Duration { .seconds(timeout) }
 
     init(endpoint: MailboxEndpoint, lifetime: ProcessLifetime, journal: RuntimeRecoveryJournal,
-         timeout: TimeInterval = 2, speedHelper: UUID? = nil) throws {
+         timeout: TimeInterval = 2, speedHelper: UUID? = nil,
+         resident: Hades2ResidentProgram? = nil, connectDeadline: ContinuousClock.Instant? = nil) throws {
         guard endpoint.pid == lifetime.pid, endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
         self.endpoint = endpoint
         self.lifetime = lifetime
@@ -123,7 +138,27 @@ final class Hades2Mailbox: Hades2ResidentSource {
         resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: lifetime)
         self.timeout = timeout
         self.speedHelper = speedHelper
+        self.resident = resident
+        self.connectDeadline = connectDeadline
         mailbox = try CommandMailbox(endpoint)
+    }
+
+    func didConnect() {
+        connectDeadline = nil
+    }
+
+    func invalidateGeneration() {
+        generationBootstrapped = false
+    }
+
+    private func effectiveTimeout() throws -> TimeInterval {
+        guard let connectDeadline else { return timeout }
+        let remaining = ContinuousClock.now.duration(to: connectDeadline)
+        let seconds = Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
+        guard seconds > 0.01 else {
+            throw WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: "Connect deadline expired")
+        }
+        return min(timeout, seconds)
     }
 
     // An opaque string in a Lua 5.2 literal must preserve the exact UTF-8 bytes, including controls.
@@ -139,14 +174,23 @@ final class Hades2Mailbox: Hades2ResidentSource {
     }
 
     private func execute(_ source: String) throws -> Data {
+        let budget = try effectiveTimeout()
         let reply: MailboxCommandReply
         do {
-            reply = try mailbox.execute(source, timeout: timeout) { status, detail in
+            reply = try mailbox.execute(source, timeout: budget) { status, detail in
                 if detail.contains("MGT_OUTCOME_UNKNOWN:") { return .unknown(detail) }
-                if status == -1000 || detail == "Hades II generation changed" {
-                    return .refusal(WorkerFailure("resident_generation_missing", "Lua runtime generation changed before command execution"))
+                if detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
+                    return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))
                 }
-                return .refusal(WorkerFailure("lua_error", detail.isEmpty ? "hades2.error.luaFailed" : detail))
+                if status == -1000 || detail == "Hades II generation changed"
+                    || (detail.contains("__MacGamingTrainerV1") && detail.contains("nil value"))
+                {
+                    return .refusal(WorkerFailure("resident_generation_missing",
+                                                  "Lua runtime generation changed before command execution",
+                                                  diagnostic: detail))
+                }
+                return .refusal(WorkerFailure("lua_error", detail.isEmpty ? "hades2.error.luaFailed" : detail,
+                                              diagnostic: detail.isEmpty ? nil : detail))
             }
         } catch MailboxFailure.notStarted(let lost) {
             throw WorkerFailure(lost ? "disconnected" : "waiting", "hades2.error.commandNotExecuted")
@@ -174,9 +218,31 @@ final class Hades2Mailbox: Hades2ResidentSource {
     func requireUsable() throws { try resourceRecovery.requireUsable(tainted: tainted) }
 
     func status(acknowledgedRevision revision: Int?) throws -> Data {
-        let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let observe = "__MacGamingTrainerV1.observe(\"status\",{includeCatalogs=false},\"\(nonce)\",\(revision.map(String.init) ?? "nil"))"
-        return try execute("return __MacGamingTrainerV1.encodeStatus(\(observe),\(resultLimit))")
+        func runStatus(revision: Int?, includeBootstrap: Bool) throws -> Data {
+            let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            let observe = "__MacGamingTrainerV1.observe(\"status\",{includeCatalogs=false},\"\(nonce)\",\(revision.map(String.init) ?? "nil"))"
+            let dispatch = "return __MacGamingTrainerV1.encodeStatus(\(observe),\(resultLimit))"
+            let source = (includeBootstrap && resident != nil) ? (resident!.bootstrap + "\n" + dispatch) : dispatch
+            do {
+                let data = try execute(source)
+                if resident != nil { generationBootstrapped = true }
+                return data
+            } catch let failure as WorkerFailure where failure.code == "lua_error" {
+                let detail = failure.diagnostic ?? failure.presentation
+                if Self.bootstrapWaitingMarkers.contains(where: { detail.contains($0) }) {
+                    throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: detail)
+                }
+                throw failure
+            }
+        }
+
+        let includeBootstrap = resident != nil && !generationBootstrapped
+        do {
+            return try runStatus(revision: revision, includeBootstrap: includeBootstrap)
+        } catch let failure as WorkerFailure where failure.code == "resident_generation_missing" && resident != nil && !includeBootstrap {
+            generationBootstrapped = false
+            return try runStatus(revision: nil, includeBootstrap: true)
+        }
     }
 
     func catalog(generation: String) throws -> Data {

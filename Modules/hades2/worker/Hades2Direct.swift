@@ -1,10 +1,32 @@
 import Darwin
 import Foundation
 
-/// The first connection to a running Hades II (#1488), in a short-lived copy of
-/// the worker. Nothing starts it yet: the adapter switch adds the parent side.
+/// The first connection to a running Hades II (#1488 / #1500), in a short-lived
+/// copy of the worker so parent termination cannot cut off an in-flight attach.
 enum Hades2Direct {
     static let mode = "--bootstrap-mailbox"
+    private static let child = MailboxBootstrapChild()
+
+    static func handoff(_ request: MailboxBootstrapRequest, target: BackendTarget) throws -> [String: Any] {
+        let remaining = max(1, Int(ContinuousClock.now.duration(to: request.deadline) / .milliseconds(1)))
+        var frame = try JSONSerialization.data(withJSONObject: [
+            "id": request.id,
+            "pid": Int(request.lifetime.pid),
+            "identity": request.lifetime.identity ?? "",
+            "executable": target.executable.url.path,
+            "socketPath": request.socketPath,
+            "milliseconds": remaining,
+        ])
+        frame.append(10)
+        return try child.exchange(request, frame: frame) { task in
+            guard let worker = TrainerTargetExecutable.path(for: getpid()) else { throw POSIXError(.ENOENT) }
+            task.executableURL = URL(fileURLWithPath: worker)
+            task.arguments = [WorkerConfiguration.manifestURL.path, mode]
+            try task.run()
+        } stillCurrent: {
+            ProcessLifetime.identify(request.lifetime.pid)?.same(request.lifetime) == true
+        }
+    }
 
     static func serve() -> Int32 {
         // A parent that gives up must not cut off the answer.
