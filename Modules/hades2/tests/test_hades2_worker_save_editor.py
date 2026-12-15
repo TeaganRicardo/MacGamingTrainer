@@ -43,19 +43,22 @@ var exited = false
 try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
     onMessage: { replies[$0["id"] as! String] = $0 }, onProtocolError: { fatalError($0) },
     onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
-let deadline = Date().addingTimeInterval(30)
+// The outer journey watchdog bounds the full batch. A reply (including
+// the final restore) must not inherit time consumed by earlier requests.
 @MainActor @discardableResult func request(_ id: String, _ command: String, _ doc: Object = [:],
         _ params: Object = [:], failure: Bool = false) -> Object {
     var input = params
     for key in ["workspaceId", "baselineGeneration"] { input[key] = doc[key] }
     replies[id] = nil
     process.send(["id": id, "command": command, "params": input]) { error in precondition(error == nil) }
-    while replies[id] == nil && !exited && Date() < deadline {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while replies[id] == nil && !exited && ContinuousClock.now < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.005))
     }
-    guard let answer = replies[id], answer["ok"] as? Bool == !failure else {
-        fatalError("Invalid response for \(id): \(String(describing: replies[id]))")
+    guard let answer = replies[id] else {
+        fatalError("\(exited ? "Worker exited" : "Timed out") waiting for \(command) [\(id)]")
     }
+    guard answer["ok"] as? Bool == !failure else { fatalError("Invalid response for \(id): \(answer)") }
     if !failure { precondition((answer["targetScope"] as? [String: String]) == ["kind": "independent"]) }
     return answer[failure ? "error" : "result"] as! Object
 }
@@ -1084,8 +1087,9 @@ request("social-apply", "save_editor_apply", social, ["draftEntryIds": [talk, ex
 try Data(contentsOf: root.appendingPathComponent("saves/Profile12.sav")).write(to: root.appendingPathComponent("social.sav"))
 request("restore", "core.save.restore", [:], snapshot)
 process.stop()
-while !exited && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-precondition(exited)
+let exitDeadline = ContinuousClock.now + .seconds(5)
+while !exited && ContinuousClock.now < exitDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+precondition(exited, "Worker did not exit after restore")
 try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("answers.json"))
 """
 
