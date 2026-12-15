@@ -18,7 +18,7 @@
     "deadcells.status.updatingGameSpeed": "更新游戏速度",
     "deadcells.manage.profiles": "自定义配置",
     "deadcells.manage.diagnostics": "运行自检",
-    "deadcells.profile.explanation": "配置会保存「保持满血」开关、游戏速度和快捷键。",
+    "deadcells.profile.explanation": "配置保存功能开关、速度和其他倍率、掉落概率及快捷键，不保存本局进度。",
     "deadcells.profile.namePlaceholder": "新配置名称",
     "deadcells.profile.picker": "配置",
     "deadcells.profile.saveCurrent": "保存当前状态",
