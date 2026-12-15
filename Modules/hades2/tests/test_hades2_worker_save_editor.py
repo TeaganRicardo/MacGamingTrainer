@@ -652,9 +652,9 @@ let saveBefore = try Data(contentsOf: root.appendingPathComponent("saves/Profile
 request("scene-before", "save_editor_review", quests, ["language": "en"])
 // Authored quest evidence describes the pinned record, even while the claim
 // is pending or a changed script would block validating the draft.
-let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("quest-detail.json"))) as! [Object]
+let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("investigation.json"))) as! [Object]
 for item in cases {
-    let file = content.appendingPathComponent("Scripts/" + (item["file"] as! String))
+    let file = content.appendingPathComponent(item["file"] as! String)
     let original = try Data(contentsOf: file)
     if let data = item["data"] as? String { try Data(base64Encoded: data)!.write(to: file) }
     else { try FileManager.default.removeItem(at: file) }
@@ -670,6 +670,23 @@ request("context-stale", "save_editor_detail", quests.merging(["baselineGenerati
 request("context-readonly", "save_editor_stage", quests,
     ["entryId": questContext["entryId"]!, "operation": "set", "value": true], failure: true)
 request("context-repeat", "save_editor_detail", quests, questContext)
+let sceneContext: Object = ["entryId": "investigate:GuestVisit", "language": "en"]
+let visitor = content.appendingPathComponent("Scripts/NPCData_Visitor.lua")
+let visitorScript = try String(contentsOf: visitor, encoding: .utf8)
+for (i, unsupported) in ["Requirements = { { ChanceToPlay = 0.5 } }", #"['LineRequirements'] = {}"#].enumerated() {
+    try visitorScript.replacingOccurrences(of: "GuestVisit = {", with: "GuestVisit = { " + unsupported + ",")
+        .write(to: visitor, atomically: true, encoding: .utf8)
+    let error = request("scene-detail-condition-\(i)", "save_editor_detail", quests, sceneContext, failure: true)
+    precondition(error["presentation"] as? String == "hades2.saveEditor.error.invalidQuery")
+}
+try visitorScript.write(to: visitor, atomically: true, encoding: .utf8)
+request("scene-detail-repeat", "save_editor_detail", quests, sceneContext)
+request("scene-detail-unknown", "save_editor_detail", quests, ["entryId": "investigate:UnknownScene"], failure: true)
+request("scene-detail-stale", "save_editor_detail", quests.merging(["baselineGeneration": "old"]) { _, new in new },
+    sceneContext, failure: true)
+request("scene-detail-readonly", "save_editor_stage", quests,
+    ["entryId": sceneContext["entryId"]!, "operation": "set", "value": true], failure: true)
+
 let linkedScenes = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("story-scenes.json"))) as! [Object]
 for (i, item) in linkedScenes.enumerated() {
     let file = (item["missing"] as? String).map { content.appendingPathComponent($0) }
@@ -906,6 +923,7 @@ for (i, edits) in [[give, equipCard], [equipCard, give], [claim, equipCard], [eq
 }
 try Data(contentsOf: root.appendingPathComponent("saves/Profile13.sav")).write(to: root.appendingPathComponent("duplicate.sav"))
 let social = request("social-open", "save_editor_open", [:], ["source": key(12), "target": key(12)])
+request("scene-detail-duplicate", "save_editor_detail", social, ["entryId": "investigate:NPC's\tline", "language": "en"])
 request("flags", "save_editor_query", social, ["domain": "flags", "language": "zh-CN"])
 request("dialogue", "save_editor_query", social, ["domain": "dialogue", "language": "en"])
 request("scene", "save_editor_query", social, ["domain": "entities", "scope": "story", "language": "zh-CN", "search": "Café"])
@@ -1268,21 +1286,22 @@ def reward_sources(root, game):
     return investigation
 
 
-def quest_detail_cases(root, quests, history):
+def investigation_cases(root, quests, history):
     scripts = root / "fixture-content/Scripts"
     quest, reset = scripts / "QuestData.lua", scripts / "StoryResetData.lua"
     original = quest.read_bytes()
     cases, expected = [], {}
 
-    def check(key, file, data, name="QuestHelpDora", language="en", workspace=quests):
+    def check(key, file, data, name="QuestHelpDora", language="en", workspace=quests, *, scene=None):
         before = file.read_bytes()
         if data is None:
             file.unlink()
         else:
             file.write_bytes(data)
-        entry = "investigate:quest:" + name
+        entry = "investigate:" + (scene or "quest:" + name)
         expected[key] = workspace.investigate(entry, language)
-        cases.append(dict(key=key, file=file.name, data=base64.b64encode(data).decode() if data is not None else None,
+        cases.append(dict(key=key, file=file.relative_to(scripts.parent).as_posix(),
+                          data=base64.b64encode(data).decode() if data is not None else None,
                           history=workspace is history, params=dict(entryId=entry, language=language)))
         file.write_bytes(before)
 
@@ -1324,7 +1343,39 @@ def quest_detail_cases(root, quests, history):
     check("context-missing", reset, None)
     check("context-mismatch", reset, b"-- changed reset")
     expected["context-duplicate-status"] = history.investigate("investigate:quest:QuestHelpDora", "en")
-    (root / "quest-detail.json").write_text(json.dumps(cases))
+
+    script = scripts / "NPCData_Visitor.lua"
+    text = scripts.parent / "Game/Text/en/Scenes.sjson"
+    lua = script.read_bytes()
+    check("scene-detail-base", script, lua, scene="GuestVisit")
+    check("scene-detail-absent", script, lua, scene="WandererB", language="zh-CN")
+    check("scene-detail-owner", script, lua, scene="GuestVisit", workspace=history)
+    check("scene-detail-record", script, lua, scene="OtherVisit")
+    check("scene-detail-script", script, None, scene="GuestVisit")
+    check("scene-detail-text", text, None, scene="GuestVisit")
+    check("scene-detail-invalid", text, b"\xff", scene="GuestVisit")
+    check("scene-detail-event", text, text.read_bytes() + b'\n{ Id="First" DisplayName="Call" Event="CallOnly" }',
+          scene="CallOnly")
+    check("scene-detail-changed", text, text.read_bytes().replace(b"Welcome back!", b"Welcome home!")
+          + b'\n{ Id="First" DisplayName="Again" Speaker="Visitor" Event="CallOnly" }', scene="GuestVisit")
+    check("scene-detail-missing", reset, None, scene="GuestVisit")
+    check("scene-detail-mismatch", reset, b"-- changed reset", scene="GuestVisit")
+    requirements = b"""
+    GuestTextLineSets = {
+        GuestVisit = {
+            GameStateRequirements = { { PathTrue = { "GameState", "QuestStatus", "QuestHelpDora" } } },
+            { Cue = "/VO/Second",
+              LineRequirements = { { PathFalse = { "GameState", "TextLinesRecord", "Missing" } } } },
+        },
+        GuestVisit = { Partner = "Wanderer" },
+    }"""
+    check("scene-detail-conditions", script, requirements, scene="GuestVisit")
+    assert expected["scene-detail-owner"]["status"] == "ambiguous"
+    assert expected["scene-detail-event"]["status"] == "unknown"
+    assert expected["scene-detail-absent"]["status"] == "notRecorded"
+    assert expected["scene-detail-base"]["status"] == "recorded"
+    assert expected["scene-detail-conditions"]["definitions"][1]["partner"]
+    (root / "investigation.json").write_text(json.dumps(cases))
     return expected
 
 
@@ -2100,7 +2151,7 @@ def exercise(root):
     quest_key = {"rootId": "main", "relativePath": "Profile10.sav"}
     quests = Hades2SaveWorkspace.open(service, source=quest_key, target=quest_key, game_path=game)
     history._investigation = quests._investigation = investigation
-    quest_details = quest_detail_cases(root, quests, history)
+    evidence = investigation_cases(root, quests, history)
     linked_scenes = linked_scene_cases(root, quests, history)
     live_inventory = Hades2SaveWorkspace.inventory(service)
     managed_inventory = Hades2SaveWorkspace.inventory(service, snapshot_id=snapshot)
@@ -2126,10 +2177,13 @@ def exercise(root):
         "dialogue:WandererA", "dialogue:WandererB"]
     assert all(row["editable"] for row in linked[:2])
     assert all(not row["editable"] and not row["mutationKinds"] for row in linked[2:])
-    for key, row in quest_details.items():
-        doc = "records-reopen" if key in ("context-duplicate-status", "context-paths-history") else "quests"
+    for key, row in evidence.items():
+        doc = "records-reopen" if key in ("context-duplicate-status", "context-paths-history", "scene-detail-owner") else "quests"
         assert not row["canStage"] and not row["stageID"]
         assert answers[key] == dict(row, baselineGeneration=answers[doc]["baselineGeneration"]), key
+    assert answers["scene-detail-repeat"] == answers["scene-detail-base"]
+    assert answers["scene-detail-unknown"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
+    assert answers["scene-detail-stale"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
     assert answers["context-repeat"] == answers["context-base"]
     assert answers["context-undeclared"]["presentation"] == "hades2.saveEditor.error.evidenceUnavailable"
     assert answers["context-removed"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
@@ -2278,6 +2332,10 @@ def exercise(root):
     check_equipment(root, answers, quests)
     key = {"rootId": "main", "relativePath": "Profile12.sav"}
     social = Hades2SaveWorkspace.open(service, source=key, target=key, game_path=game)
+    social._investigation = investigation
+    duplicate = social.investigate("investigate:NPC's\tline", "en")
+    assert duplicate["status"] == "ambiguous" and not duplicate["canStage"]
+    assert answers["scene-detail-duplicate"] == dict(duplicate, baselineGeneration=answers["social-open"]["baselineGeneration"])
     assert answers["flags"]["items"] == social.query(domain="flags", language="zh-CN")["items"]
     dialogue = social.query(domain="dialogue", language="en")["items"]
     assert answers["dialogue"]["items"] == dialogue
