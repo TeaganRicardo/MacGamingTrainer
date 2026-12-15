@@ -42,6 +42,21 @@ def active_profile_bytes(raw):
     return match[0].decode('ascii') if match is not None else None
 
 
+def resume_source(files, root_id, profile):
+    """A stale recovery copy is inactive unless its validator postdates the main save."""
+    members = {file.relative_path: file.source_path for file in files if file.root_id == root_id}
+    main, temp, marker = profile + '.sav', profile + '_Temp.sav', profile + '.v.sav'
+    if main not in members:
+        return None
+    if temp in members and marker in members:
+        try:
+            if members[marker].stat().st_mtime_ns > members[main].stat().st_mtime_ns:
+                return temp
+        except OSError:
+            return None
+    return main
+
+
 class HadesSaveProvider(DefaultSaveProvider):
     def describe_snapshot(self, files: tuple[ResolvedSaveFile, ...], created_at: str) -> SnapshotDescription:
         active = next((row.source_path for row in files if row.relative_path == 'activeProfile'), None)
