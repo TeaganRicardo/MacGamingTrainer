@@ -38,6 +38,8 @@ The header before the compressed field is below `0x4000`. Uncompressed Lua is be
 
 The separate `activeProfile` naming file also begins `SGB1`, followed immediately by a uint32 string length. Its naming parser provides inventory defaults and backup labels; it establishes no `.sav` codec validity. Validation marker `.v.sav` files are excluded from editable documents. Other declared profile variants remain explicit physical choices.
 
+The editor follows the same default-selection rule as Hades II. Within the active profile’s root, choose `ProfileN_Temp.sav` only when it exists and `ProfileN.v.sav` is strictly newer than `ProfileN.sav` (integer nanoseconds). The checkpoint’s own timestamp is not the signal. Otherwise prefer the main save; if the main save is absent or the comparison fails, require manual selection. This is an opening default, not a rule for redirecting an existing draft or writing both files.
+
 ## Lossless luabins and reuse boundary
 
 `luabins_load` is at `0x10000220c`, recursive `load_value` at `0x10000236f`; `luabins_save` is at `0x100014430`, recursive `save_value` at `0x1000145bc`. The first byte counts 1..250 top-level values. Native `Main.lua` writes one root table; additional encoded values are retained.

@@ -14,6 +14,20 @@ struct HadesSaveProvider: SaveProvider {
         }
     }
 
+    /// A recovery copy can outlive a run. Only the active slot's validation
+    /// marker, strictly newer than its main save, selects that checkpoint.
+    static func resumeSource(slot: String, rootID: String, files: [SaveFile]) -> SaveKey? {
+        func member(_ suffix: String) -> SaveFile? {
+            let key = SaveKey(rootID: rootID, relativePath: "Profile\(slot)" + suffix)
+            return files.first { $0.key == key }
+        }
+        guard let main = member(".sav") else { return nil }
+        guard let temp = member("_Temp.sav"), let marker = member(".v.sav") else { return main.key }
+        guard let validation = try? saveStat(marker.url)?.st_mtimespec,
+              let saved = try? saveStat(main.url)?.st_mtimespec else { return nil }
+        return (validation.tv_sec, validation.tv_nsec) > (saved.tv_sec, saved.tv_nsec) ? temp.key : main.key
+    }
+
     private func activeSlot(_ file: SaveFile) throws -> String? {
         let directory = try file.directory()
         let source = try directory.openFile(file.url.lastPathComponent)

@@ -1,6 +1,7 @@
 """Complete synthetic Hades I journeys over temporary Core Save transactions."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -63,8 +64,22 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-editor-journeys-') as tempora
     target_original = (saves / 'Profile2.sav').read_bytes()
     source = {'rootId': 'main', 'relativePath': 'Profile1.sav'}
     target = {'rootId': 'main', 'relativePath': 'Profile2.sav'}
+    # A checkpoint only wins with its own strictly newer validation marker.
+    # Even a more recently touched _Temp is otherwise just a recovery copy.
+    stamp = 1_700_000_000_000_000_000
+    temporary_source = dict(source, relativePath='Profile1_Temp.sav')
+    os.utime(saves / 'Profile1.sav', ns=(stamp, stamp))
+    for delta, expected in ((1, temporary_source), (0, source), (-1, source)):
+        os.utime(saves / 'Profile1.v.sav', ns=(stamp, stamp + delta))
+        inventory = HadesSaveWorkspace.inventory(service)
+        assert inventory['defaultSource'] == expected, (delta, inventory['defaultSource'])
+        assert HadesSaveWorkspace.open(service).summary()['source']['relativePath'] == expected['relativePath']
+    (saves / 'Profile1.v.sav').unlink()
+    assert HadesSaveWorkspace.inventory(service)['defaultSource'] == source
+    (saves / 'Profile1.v.sav').write_bytes(b'native-validation-marker')
+    os.utime(saves / 'Profile1.v.sav', ns=(stamp, stamp + 1))
+    assert HadesSaveWorkspace.open(service, source=source).summary()['source']['relativePath'] == 'Profile1.sav'
     inventory = HadesSaveWorkspace.inventory(service)
-    assert inventory['defaultSource'] == source
     assert not any(row['relativePath'].endswith('.v.sav') for row in inventory['sources'])
     assert any(row['relativePath'] == 'Profile1_Temp.sav' for row in inventory['sources'])
     # activeProfile is only advisory. An explicitly selected slot remains

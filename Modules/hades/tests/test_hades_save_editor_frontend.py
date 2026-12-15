@@ -144,6 +144,11 @@ for raw in sys.stdin:
             "targets": [file1, dict(file1, relativePath="Profile2.sav", profile="Profile 2")],
             "defaultSource": {"rootId": "main", "relativePath": "Profile1.sav"},
         }
+        if pathlib.Path(__file__).with_suffix(".checkpoint").exists():
+            checkpoint = dict(file1, relativePath="Profile1_Temp.sav", variant="_Temp")
+            result["sources"].append(checkpoint)
+            result["targets"].append(checkpoint)
+            result["defaultSource"] = {"rootId": "main", "relativePath": "Profile1_Temp.sav"}
         if pathlib.Path(__file__).with_suffix(".manual-sources").exists():
             result["sources"].append(dict(file1, relativePath="Profile2_Archive.sav", profile="Profile 2"))
             result["defaultSource"] = None
@@ -157,7 +162,7 @@ for raw in sys.stdin:
             "baselineGeneration": state["baseline"],
             "source": {"kind": "currentFile", "snapshotId": None, **source},
             "sourceSHA256": "abc123",
-            "target": {"rootId": "main", "relativePath": "Profile1.sav"},
+            "target": params.get("target"),
             "domains": ["resources", "advanced"],
             "review": review_payload(),
         }
@@ -779,6 +784,24 @@ func commands(at url: URL) -> [[String: Any]] {
         }.count == beforeRejectedPaging, "failed search allowed a stale page request")
 
         window.performClose(nil); pump()
+
+        // Follow the inventory on initial open, not the first file. A later
+        // inventory change cannot silently switch a loaded document or target.
+        let checkpoint = worker.deletingPathExtension().appendingPathExtension("checkpoint")
+        FileManager.default.createFile(atPath: checkpoint.path, contents: Data())
+        let resumed = HadesSaveEditorModel(session: session)
+        resumed.open(language: localization.language)
+        wait("checkpoint opened") { resumed.workspaceID != nil && !resumed.busy && !resumed.queryLoading }
+        check(resumed.source?.relativePath == "Profile1_Temp.sav" && resumed.selectedTargetID == "main/Profile1_Temp.sav",
+              "the active checkpoint was not opened as both source and destination")
+        resumed.selectTarget("main/Profile2.sav", baseline: resumed.baselineGeneration)
+        wait("explicit target selected") { !resumed.busy && resumed.selectedTargetID == "main/Profile2.sav" }
+        try FileManager.default.removeItem(at: checkpoint)
+        resumed.refreshInventory()
+        wait("main is now the default") { !resumed.busy && resumed.sources.count == 1 }
+        check(resumed.source?.relativePath == "Profile1_Temp.sav" && resumed.selectedTargetID == "main/Profile2.sav",
+              "refresh changed the loaded checkpoint or the explicit write target")
+        resumed.close(); pump()
 
         // Populated inventory is not a trustworthy default. Preserve the
         // loaded source on refusal so reselecting the failed slot retries it.
