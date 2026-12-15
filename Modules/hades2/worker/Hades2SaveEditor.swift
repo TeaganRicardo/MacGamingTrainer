@@ -119,7 +119,12 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             var result = try dispatch(command, params: input)
             // Deletions shift only their own vector. A format switch
             // moves top-level header fields, not payload or name IDs.
+            let replacedHeader = codec.payloadChanges.contains { $0.vector == .header }
             for row in rows where row["domain"] as? String == "advanced" {
+                if replacedHeader, let id = row["id"] as? String, id.hasPrefix(#"save-container:["header""#) {
+                    continuous.removeAll { $0 == id }
+                    continue
+                }
                 let raw = row["rawId"] as! String
                 if let vector = row["vector"] as? Hades2SaveAdvanced.PayloadEdit.Vector {
                     // A :new draft loses its key on installation, replacement or
@@ -129,6 +134,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                         codec.payloadChanges.contains { $0.vector == vector && $0.appendAt == key }
                     } ?? false
                     switch vector {
+                    case .header: continue
                     case .names:
                         guard installed || codec.compactedNames != nil || (position == nil && codec.formatSource != nil)
                             else { continue }
