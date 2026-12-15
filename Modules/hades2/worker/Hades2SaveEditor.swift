@@ -122,18 +122,18 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
                 if let vector = row["vector"] as? Hades2SaveAdvanced.PayloadEdit.Vector {
-                    if let position = row["appendAt"] as? Int {
-                        // Newly installed keys no longer resolve under their :new identity.
-                        if codec.payloadChanges.contains(where: { $0.appendAt == position && $0.vector == vector }) {
-                            continuous.removeAll { $0 == row["id"] as! String }
-                        }
-                        continue
-                    }
+                    // A :new draft loses its key on installation, replacement or
+                    // compaction. A format shift changes only the vector's own ID.
+                    let position = row["appendAt"] as? Int
+                    let installed = position.map { key in
+                        codec.payloadChanges.contains { $0.vector == vector && $0.appendAt == key }
+                    } ?? false
                     switch vector {
                     case .names:
-                        guard codec.compactedNames != nil || codec.formatSource != nil else { continue }
+                        guard installed || codec.compactedNames != nil || (position == nil && codec.formatSource != nil)
+                            else { continue }
                     case .extras:
-                        guard codec.payloadChanges.contains(where: {
+                        guard installed || codec.payloadChanges.contains(where: {
                             ($0.vector == .extras && $0.appendAt == nil) || ($0.after == nil && $0.indices.count == 1)
                         }) else { continue }
                     }
