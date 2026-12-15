@@ -318,7 +318,7 @@ extension Hades2SaveCodec {
         }
         // Exclude every semantic path before search/filtering. A hidden semantic
         // owner must not reappear under an independent raw identity.
-        if !search.isEmpty && ["all", "unknown", "ambiguous", "readOnly"].contains(filter) {
+        if !search.isEmpty && ["all", "unknown", "ambiguous", "readOnly", "editable"].contains(filter) {
             let paths = Set(rows.map { ($0["path"] as! [String]).map(Hades2SaveAdvanced.Key.text) })
             matches += Hades2SaveAdvanced(zh: zh).discover(document.values[0], excluding: paths, search: search, filter: filter)
         }

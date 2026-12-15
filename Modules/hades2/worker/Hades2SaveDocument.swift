@@ -215,6 +215,8 @@ struct Hades2SaveDocument {
         }
     }
 
+    func sameSource(as other: Self) -> Bool { original == other.original }
+
     func gameState() throws -> LuaValue {
         guard let state = try values[0].child("GameState"), case .table = state else { throw Lookup.unsupported }
         return state
@@ -268,7 +270,7 @@ struct Hades2SaveDocument {
         try values[0].setScalar(value, path: path[...], createParent: createParent)
     }
 
-    mutating func replaceExtra(_ index: Int, with value: LuaValue?) {
+    mutating func replacePayload(_ index: Int, with value: LuaValue?) {
         if let value { values[index] = value }
         else { values.remove(at: index) }
     }
