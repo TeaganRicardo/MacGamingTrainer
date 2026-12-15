@@ -48,7 +48,13 @@ to a game. A codec passing a case is not a product switch.
   These are not parity evidence for every semantic editor or a complete adapter.
 - **Hades II (#1371).** Both Save document tests use `hades2_raw_corpus.py` to
   refuse duplicate string and numeric keys without changing the document, then
-  edit only GameplayTime in two layouts. Preserve all other header and Lua bytes. `test_hades2_public_mutation_patches.py` checks the Python distinction
+  edit only GameplayTime in two layouts. Preserve all other header and Lua bytes.
+  The macOS Save Editor worker test separately replays `hades2_save_transaction.py`
+  with `python -I -S` and only a prebuilt Swift Host and fixture Worker. It checks
+  mixed header, scalar and membership edits, hot rollback and retry, checkpoint
+  bytes, generation rotation, and exact untouched data without the Python backend.
+  The broader differential journey still runs alongside it.
+  `test_hades2_public_mutation_patches.py` checks the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.
 - **Dead Cells (#1372).** `test_deadcells_binary_editor.py` and

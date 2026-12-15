@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -66,6 +67,43 @@ try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
 func key(_ number: Int) -> [String: String] { ["rootId": "main", "relativePath": "Profile\(number).sav"] }
 func set(_ name: String, _ value: Any) -> Object {
     ["entryId": "playerStat:" + name, "operation": "set", "value": value, "language": "en"]
+}
+func finish() throws {
+    process.stop()
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !exited && ContinuousClock.now < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+    precondition(exited, "Worker did not exit")
+    try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("answers.json"))
+}
+if args[3] == "--transaction" {
+    let slot = root.appendingPathComponent("saves/Profile16.sav")
+    let doc = request("open", "save_editor_open", [:], ["source": key(16), "target": key(16)])
+    let version = #"save-container:["header","game_version"]:0"#
+    let owner = #"save-container:["main"]:2"#
+    let added = #"advanced:["Added"]:new"#
+    let gameplay: Object = ["entryId": #"advanced:["GameState","GameplayTime"]:0"#]
+    request("header", "save_editor_stage", doc, ["entryId": version, "operation": "set", "value": 18])
+    request("time", "save_editor_stage", doc, set("GameplayTime", 1.25))
+    request("membership", "save_editor_stage", doc, ["entryId": owner, "operation": "addMembership",
+        "value": ["key": ["luaType": "string", "value": "Added"], "value": ["luaType": "nil"]]])
+    request("review", "save_editor_review", doc)
+    request("after-stage", "save_editor_detail", doc, gameplay)
+    try Data(contentsOf: slot).write(to: root.appendingPathComponent("before-apply.sav"))
+    try Data().write(to: root.appendingPathComponent("interrupt-layout-18"))
+    let apply: Object = ["allowRunning": true, "draftEntryIds": ["playerStat:TotalTime", owner, added, "playerStat:TotalTime"]]
+    request("interrupted", "save_editor_apply", doc, apply, failure: true)
+    try Data(contentsOf: slot).write(to: root.appendingPathComponent("rolled-back.sav"))
+    request("retained", "save_editor_review", doc)
+    request("after-rollback", "save_editor_detail", doc, gameplay)
+    let committed = request("retry", "save_editor_apply", doc, apply)
+    request("stale", "save_editor_apply", doc, apply, failure: true)
+    request("clean", "save_editor_review", committed)
+    request("close", "save_editor_close", committed)
+    let reopened = request("reopen", "save_editor_open", [:], ["source": key(16)])
+    request("reopened", "save_editor_detail", reopened, gameplay)
+    request("done", "save_editor_close", reopened)
+    try finish()
+    return
 }
 let snapshot: Object = ["snapshotId": args[3]]
 request("inventory", "save_editor_inventory")
@@ -1173,11 +1211,7 @@ request("social-apply", "save_editor_apply", social, ["draftEntryIds": [talk, ex
     "dialogueChoice:Café", "dialogueChoice:Cafe\u{301}", "dialogueChoice:Hidden", "flag:New"]])
 try Data(contentsOf: root.appendingPathComponent("saves/Profile12.sav")).write(to: root.appendingPathComponent("social.sav"))
 request("restore", "core.save.restore", [:], snapshot)
-process.stop()
-let exitDeadline = ContinuousClock.now + .seconds(5)
-while !exited && ContinuousClock.now < exitDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-precondition(exited, "Worker did not exit after restore")
-try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("answers.json"))
+try finish()
 """
 
 
@@ -3193,4 +3227,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-h2-editor-") as directory:
         base = Path(directory).resolve()
         build(base)
+        # Stage only stdlib fixture code beside the prebuilt Swift pair.
+        for script in ("hades2_raw_corpus.py", "hades2_save_transaction.py"):
+            shutil.copy2(MODULE / "tests" / script, base / script)
+        launch_fixture([sys.executable, "-I", "-S", base / "hades2_save_transaction.py",
+                        base / "host", FixtureWorker(str(base / "worker")), base / "module.json"],
+                       journey="hades2.save_transaction", provisional=True, check=True)
         exercise(base)
