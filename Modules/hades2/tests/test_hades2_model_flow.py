@@ -763,8 +763,8 @@ struct Main {
         check(chaosParams["encounters"] == nil, "Chaos pair overrode native duration: \(chaosParams)")
 
         func traitStatus(_ pid: Int, generation: String? = nil, connected: Bool = true) -> [String: Any] {
-            var status: [String: Any] = ["pid": pid, "connected": connected, "status": "ready", "scene": "run",
-                                         "capabilities": ["traitMutation": true]]
+            var status: [String: Any] = ["pid": pid, "connected": connected, "status": connected ? "ready" : "disconnected",
+                                         "scene": "run", "capabilities": ["traitMutation": true]]
             if let generation {
                 status["currentRunTraits"] = [["generationId": generation, "runId": "run-table-1",
                                                "instanceId": "4242", "name": "OmegaExplodeBoon",
@@ -790,9 +790,13 @@ struct Main {
             model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
             guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
             model.selectedManagedTraitID = old.id
-            model.applyBackendPayload(traitStatus(4141, connected: false))
+            // The worker may echo decoded counters and traits when it retires
+            // the connection, but explicitly marks those observations stale.
+            var disconnected = traitStatus(4141, generation: "generation-55", connected: false)
+            disconnected["hasCurrentRuntimeObservations"] = false
+            model.applyBackendPayload(disconnected)
             check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
-                  && model.selectedManagedTraitID.isEmpty, "disconnect kept the earlier trait observation")
+                  && model.selectedManagedTraitID.isEmpty, "disconnected reply restored its echoed trait observation")
             model.applyBackendPayload(traitStatus(4141))
             model.setTraitLevel(old, targetLevel: "5")
         }

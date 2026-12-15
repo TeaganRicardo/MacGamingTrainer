@@ -1157,15 +1157,16 @@ final class Hades2TrainerModel: TrainerHostModel {
             }
             version = value
         }
-        if let value = patch.currentRunTraits { currentRunTraits = value }
-        if let value = patch.currentRunTraitIdentityScope {
-            // The runtime states its own identity scope. Carry it verbatim so a
-            // future build that proves a stronger scope is not downgraded, and
-            // so the UI can only claim what the runtime claimed.
-            currentRunTraitScope = CurrentRunTraitScope(
-                identityScope: value,
-                isPersistent: patch.currentRunTraitIdentityPersistent ?? false
-            )
+        // Disconnect replies may echo decoded rows; those are not current observations.
+        if connected, patch.hasCurrentRuntimeObservations != false {
+            if let value = patch.currentRunTraits { currentRunTraits = value }
+            if let value = patch.currentRunTraitIdentityScope {
+                // Keep the identity scope reported by the current runtime.
+                currentRunTraitScope = CurrentRunTraitScope(
+                    identityScope: value,
+                    isPersistent: patch.currentRunTraitIdentityPersistent ?? false
+                )
+            }
         }
         if let value = patch.status { status = value }
         if let value = patch.runtimeImageRequired { runtimeImageRequired = value }
