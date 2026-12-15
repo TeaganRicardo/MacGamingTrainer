@@ -1347,6 +1347,16 @@ CONDITIONAL_SCENES = b"""WandererTextLineSets = {
 }"""
 
 
+EVENT_SCENES = b"""WandererData = {
+    WandererB = {
+        { Cue = "/VO/Shared" },
+    },
+    WandererA = {
+        { Cue = "/VO/Zero" },
+    },
+}"""
+
+
 def investigation_cases(root, quests, history):
     scripts = root / "fixture-content/Scripts"
     quest, reset = scripts / "QuestData.lua", scripts / "StoryResetData.lua"
@@ -1432,6 +1442,8 @@ def investigation_cases(root, quests, history):
     }"""
     check("scene-detail-conditions", script, requirements, scene="GuestVisit")
     wanderer = scripts / "NPCData_Wanderer.lua"
+    check("scene-detail-linked", wanderer, EVENT_SCENES, scene="WandererB", language="zh-CN")
+    assert [row["cueId"] for row in expected["scene-detail-linked"]["lines"]] == ["Shared", "Alternative"]
     check("scene-detail-conditional", wanderer, CONDITIONAL_SCENES, scene="WandererB", language="zh-CN")
     check("scene-detail-no-event", wanderer, CONDITIONAL_SCENES, scene="OtherVisit")
     check("scene-detail-event-only", wanderer, None, scene="WandererB", language="zh-CN")
@@ -1484,6 +1496,14 @@ def linked_scene_cases(root, quests, history):
         check("WandererA", language)
     for path in ("Game/Text/en/Wanderer.sjson", "Scripts/NPCData_Wanderer.lua", "Scripts/StoryResetData.lua"):
         check(file=path)
+    chinese = "Game/Text/zh-CN/Wanderer.sjson"
+    modified = (root / "fixture-content" / chinese).read_bytes().replace("黄昏再见".encode(), "明天再见".encode())
+    for language in ("en", "zh-CN"):
+        for scope in ("story", "all"):
+            assert not check("黄昏", language, scope, chinese)["entities"]
+            assert check("dusk", language, scope, chinese)["entities"]
+            assert check("明天", language, scope, chinese, modified)["entities"]
+            assert check("黄昏", language, scope)["entities"]
     # The same cue-less scene used by Detail is discoverable through the
     # workbench only while both its definition and its Event are present.
     script = "Scripts/NPCData_Wanderer.lua"
@@ -1492,6 +1512,10 @@ def linked_scene_cases(root, quests, history):
         assert entity["id"] == "person:Wanderer"
         assert [row["id"] for row in entity["items"]] == ["speech:/VO/Alternative", "dialogue:WandererB"]
         assert all(not row["editable"] and not row["mutationKinds"] for row in entity["items"])
+    for language in ("en", "zh-CN"):
+        linked, = check("WandererB dusk", language, "story", script, EVENT_SCENES)["entities"]
+        assert linked["id"] == "person:Wanderer"
+        assert not check("WandererA Zero", language, "all", script, EVENT_SCENES)["entities"]
     assert not check("WandererB Echo", file=script)["entities"]
     comment = b"WandererTextLineSets = {\n WandererB = { -- GameStateRequirements = {}\n },\n}"
     assert not check("WandererB Echo", file=script, data=comment)["entities"]
