@@ -82,6 +82,10 @@ for line in sys.stdin:
         with (folder / "run-requests.jsonl").open("a") as sink:
             sink.write(json.dumps(dict(request["params"], command=request["command"])) + "\n")
         state = json.loads((folder / "run-scene.json").read_text())
+    if request["command"] in ("live_reforge", "live_make_legendary"):
+        with (folder / "gear-requests.jsonl").open("a") as sink:
+            sink.write(json.dumps(dict(request["params"], command=request["command"])) + "\n")
+        state = json.loads((folder / "gear-state.json").read_text())
     if request["command"] == "live_spawn_equipment":
         (folder / "spawn-request.json").write_text(json.dumps(request["params"]))
         deadline = time.monotonic() + 6
@@ -955,6 +959,57 @@ wait("the selected copy must stay distinguishable after closing the popup") {
 }
 model.applyBackendPayload(["live": spawnState])
 model.selectedEquipmentSlot = .primary
+// Retain an actual AppKit button while selecting another slot with the same
+// token, or replacing the item in the same slot. Only fresh presses may dispatch.
+func equipmentAction(_ id: String) -> NativeAccessibilityControl? {
+    wardrobeHost.layoutSubtreeIfNeeded()
+    return nativeAccessibilityControls(wardrobeHost).first { $0.identifier == "deadcells.\(id).action" }
+}
+let secondaryShield = shield.merging(["slot": "weapon2", "token": 17]) { _, new in new }
+let bothItems = spawnState.merging(["equipment": [initialGear, secondaryShield]]) { _, new in new }
+let replacement = spawnState.merging(["equipment": [shield]]) { _, new in new }
+var staleGearPresses: [String] = []
+for (id, command) in [("reforge", "live_reforge"), ("makeLegendary", "live_make_legendary")] {
+    for switchSlots in [true, false] {
+        model.applyBackendPayload(["live": bothItems])
+        model.selectedEquipmentSlot = .primary
+        wait("missing original \(id)") {
+            equipmentPopup(slotID)?.accessibilityValue() as? String == "Balanced Blade"
+                && equipmentAction(id)?.enabled == true
+        }
+        let retired = equipmentAction(id)!
+        let next = switchSlots ? bothItems : replacement
+        let slot = switchSlots ? "weapon2" : "weapon1"
+        try JSONSerialization.data(withJSONObject: next).write(to: folder.appendingPathComponent("gear-state.json"))
+        if switchSlots { selectPopup(slotID, value: slot) }
+        else { model.applyBackendPayload(["live": next]) }
+        func pressRetired(_ phase: String) {
+            let before = runRequests("gear-requests.jsonl").count
+            _ = retired.press()
+            wait("gear action did not settle") { !model.busy }
+            if runRequests("gear-requests.jsonl").count != before {
+                staleGearPresses.append("\(id) \(slot) \(phase)")
+            }
+        }
+        pressRetired("before render")
+        wait("missing replacement \(id)") {
+            equipmentPopup(slotID)?.accessibilityValue() as? String == "Rampart"
+                && equipmentAction(id)?.enabled == true
+        }
+        pressRetired("after render")
+        let before = runRequests("gear-requests.jsonl").count
+        let current = equipmentAction(id)!
+        model.applyBackendPayload(["live": next.merging(["spawnChoices": []]) { _, new in new }])
+        check(current.press(), "compatible refresh blocked \(id)")
+        wait("missing fresh \(id)") { !model.busy && runRequests("gear-requests.jsonl").count == before + 1 }
+        let request = runRequests("gear-requests.jsonl").last!
+        check(request["command"] as? String == command && request["runId"] as? Int == 13
+              && request["slot"] as? String == slot && request["token"] as? Int == (switchSlots ? 17 : 18),
+              "fresh \(id) did not use the selected item")
+    }
+}
+check(staleGearPresses.isEmpty, "retired gear buttons issued commands: \(staleGearPresses)")
+
 // A destination can occur in both scenes. Its ID alone does not identify the owner.
 let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
     .environmentObject(localization).trainerTheme(.standard))
@@ -973,8 +1028,8 @@ func runButton(_ id: String) -> NativeAccessibilityControl? {
     actionsHost.layoutSubtreeIfNeeded()
     return nativeAccessibilityControls(actionsHost).first { $0.identifier == "deadcells.\(id).action" }
 }
-func runRequests() -> [[String: Any]] {
-    let url = folder.appendingPathComponent("run-requests.jsonl")
+func runRequests(_ file: String = "run-requests.jsonl") -> [[String: Any]] {
+    let url = folder.appendingPathComponent(file)
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return text.split(separator: "\n").map {
         try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
