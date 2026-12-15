@@ -5,6 +5,8 @@ extension Hades2SaveAdvanced {
         // The first index selects a serialized value (zero is the main
         // Lua root). Remaining indices are physical table positions.
         private(set) var indices: [Int]
+        enum Vector { case names, extras }
+        let vector: Vector?
         let mainPath: [Key]?
         var main: Bool { mainPath != nil }
         let before: LuaValue
@@ -20,6 +22,7 @@ extension Hades2SaveAdvanced {
         }
 
         func invalidatesDraft(at path: [Int]) -> Bool {
+            if let vector { return vector == .extras && path[0] != 0 }
             if after == nil {
                 if indices.count == 1 { return path[0] >= indices[0] }
                 // Only the final index is serialized in the row ID. Sibling
@@ -31,7 +34,8 @@ extension Hades2SaveAdvanced {
         }
 
         init(row: SaveObject, operation: String, input: Any?) throws {
-            indices = row["payloadIndices"] as! [Int]
+            vector = row["vector"] as? Vector
+            indices = vector == nil ? row["payloadIndices"] as! [Int] : []
             mainPath = row["mainPath"] as? [Key]
             before = row["payloadValue"] as! LuaValue
             // A present nil is a value, not removal. Only an explicit typed
@@ -39,6 +43,32 @@ extension Hades2SaveAdvanced {
             if operation == "unset" { after = nil }
             else if let node = input as? SaveObject { after = try Self.decode(node, depth: indices.count - 1) }
             else { after = try Self.decode(["luaType": scalar(before).type, "value": input ?? NSNull()]) }
+        }
+
+        // Review keeps the submitted order and allocation. On disk both
+        // sequences are dense vectors in numeric key order, not Lua tables.
+        func sequence() throws -> [LuaValue] {
+            guard case .table(_, let entries)? = after,
+                  entries.count <= (vector == .names ? 1_000_000 : 254) else { throw Self.invalidValue }
+            var values = [LuaValue?](repeating: nil, count: entries.count)
+            for (key, item) in entries {
+                guard case .number(let bits) = key, let i = Int(exactly: Double(bitPattern: bits)),
+                      i > 0, i <= values.count, values[i - 1] == nil else { throw Self.invalidValue }
+                values[i - 1] = item
+            }
+            return values.map { $0! }
+        }
+
+        func nameBytes() throws -> Data {
+            let names = try sequence()
+            var data = withUnsafeBytes(of: UInt32(names.count).littleEndian) { Data($0) }
+            for name in names {
+                guard case .string(let bytes) = name, bytes.count <= Hades2SaveHeader.maxTextBytes,
+                      String(data: bytes, encoding: .utf8) != nil else { throw Self.invalidValue }
+                withUnsafeBytes(of: UInt32(bytes.count).littleEndian) { data.append(contentsOf: $0) }
+                data.append(bytes)
+            }
+            return data
         }
 
         // The semantic projection may have inserted or removed siblings.
@@ -59,7 +89,7 @@ extension Hades2SaveAdvanced {
             return result
         }
 
-        private static var conflict: SaveFailure {
+        static var conflict: SaveFailure {
             SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
                         "Save Editor Advanced actions overlap; revise or remove the existing action first.")
         }
