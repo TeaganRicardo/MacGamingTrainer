@@ -2350,8 +2350,28 @@ final class Hades2TrainerModel: TrainerHostModel {
         return true
     }
 
-    func setTraitLevel(_ trait: CurrentRunTrait, targetLevel: String) {
-        guard canMutateTraits, trait.canIncreaseLevel else { return }
+    private func currentTrait(matching selection: CurrentRunTrait) -> CurrentRunTrait? {
+        guard canMutateTraits else { return nil }
+        // A rendered row can outlive its run or its observed value. Match the
+        // opaque owner and the expected mutation fields, not its display text.
+        return currentRunTraits.first { trait in
+            trait.generationID.utf8.elementsEqual(selection.generationID.utf8)
+                && trait.runID.utf8.elementsEqual(selection.runID.utf8)
+                && trait.instanceID.utf8.elementsEqual(selection.instanceID.utf8)
+                && trait.name.utf8.elementsEqual(selection.name.utf8)
+                && trait.family == selection.family
+                && trait.level == selection.level
+                && trait.rarity == selection.rarity
+                && trait.sameNameCount == selection.sameNameCount
+                && trait.remainingUses == selection.remainingUses
+                && trait.lifecycleState == selection.lifecycleState
+                && trait.linkedTrait == selection.linkedTrait
+                && trait.removalScopeAllMatching == selection.removalScopeAllMatching
+        }
+    }
+
+    func setTraitLevel(_ selection: CurrentRunTrait, targetLevel: String) {
+        guard let trait = currentTrait(matching: selection), trait.canIncreaseLevel else { return }
         let trimmed = targetLevel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let level = Int(trimmed), level > trait.level, level <= 999_999 else { return }
         send(
@@ -2362,8 +2382,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         )
     }
 
-    func setTraitRarity(_ trait: CurrentRunTrait, rarity: String) {
-        guard canMutateTraits, trait.canSetRarity,
+    func setTraitRarity(_ selection: CurrentRunTrait, rarity: String) {
+        guard let trait = currentTrait(matching: selection), trait.canSetRarity,
               trait.availableRarities.contains(rarity), rarity != trait.rarity else { return }
         send(
             .setTraitRarity(trait, rarity: rarity),
@@ -2373,8 +2393,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         )
     }
 
-    func setTraitRemainingUses(_ trait: CurrentRunTrait, targetRemainingUses: String) {
-        guard canMutateTraits, trait.canSetRemainingUses else { return }
+    func setTraitRemainingUses(_ selection: CurrentRunTrait, targetRemainingUses: String) {
+        guard let trait = currentTrait(matching: selection), trait.canSetRemainingUses else { return }
         let trimmed = targetRemainingUses.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let uses = Int(trimmed), (1...999_999).contains(uses),
               trait.remainingUses != Double(uses) else { return }
@@ -2386,8 +2406,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         )
     }
 
-    func expireTrait(_ trait: CurrentRunTrait) {
-        guard canMutateTraits, trait.canExpire else { return }
+    func expireTrait(_ selection: CurrentRunTrait) {
+        guard let trait = currentTrait(matching: selection), trait.canExpire else { return }
         send(
             .expireTrait(trait),
             title: "hades2.receipt.traitExpiryAction",
@@ -2399,8 +2419,8 @@ final class Hades2TrainerModel: TrainerHostModel {
     /// Remove the observed live target through the capability selected by the
     /// Hades runtime. Ordinary boons use exact instance teardown; special
     /// lifecycle actions retain their game-owned cancellation/owner semantics.
-    func removeTrait(_ trait: CurrentRunTrait) {
-        guard canMutateTraits, trait.canRemove else { return }
+    func removeTrait(_ selection: CurrentRunTrait) {
+        guard let trait = currentTrait(matching: selection), trait.canRemove else { return }
         send(
             .removeTrait(trait),
             title: "hades2.receipt.traitRemoveAction",
@@ -2408,8 +2428,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         )
     }
 
-    func advanceTraitLifecycle(_ trait: CurrentRunTrait) {
-        guard canMutateTraits, trait.canAdvanceLifecycle else { return }
+    func advanceTraitLifecycle(_ selection: CurrentRunTrait) {
+        guard let trait = currentTrait(matching: selection), trait.canAdvanceLifecycle else { return }
         send(
             .advanceTraitLifecycle(trait),
             title: "hades2.receipt.traitLifecycleAction",

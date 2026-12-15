@@ -357,6 +357,10 @@ func makeBoon(
 }
 
 func makeTrait(
+    generationID: String = "generation-55",
+    runID: String = "run-table-1",
+    level: Int = 2,
+    displayName: String = "爆裂欧米伽",
     family: String = "directSpecial",
     lifecycleState: String = "",
     linkedTrait: String = "",
@@ -370,17 +374,17 @@ func makeTrait(
     removalCapability: TraitRemovalCapability = .singleInstanceForce
 ) -> CurrentRunTrait {
     CurrentRunTrait(
-        generationID: "generation-55",
-        runID: "run-table-1",
+        generationID: generationID,
+        runID: runID,
         instanceID: "4242",
         name: "OmegaExplodeBoon",
-        displayName: "爆裂欧米伽",
+        displayName: displayName,
         englishName: "Omega Explosion",
         family: family,
         sourceID: "Icarus",
         sourceName: "伊卡洛斯",
         sourceEnglishName: "Icarus",
-        level: 2,
+        level: level,
         rarity: "Rare",
         availableRarities: ["Common", "Rare", "Epic", "Heroic"],
         sameNameCount: 1,
@@ -594,10 +598,36 @@ struct Main {
             linkedEnglishName: "Affluence",
             canAdvanceLifecycle: true
         )
-        try withModel(expectedNewCommands: 1) { $0.setTraitLevel(trait, targetLevel: "5") }
-        try withModel(expectedNewCommands: 1) { $0.setTraitRarity(trait, rarity: "Epic") }
-        try withModel(expectedNewCommands: 1) { $0.removeTrait(trait) }
-        try withModel(expectedNewCommands: 1) { $0.advanceTraitLifecycle(chaosTrait) }
+        // An old row must not be submitted after the same instance ID is
+        // replaced in a new generation/run, or after its observed value changes.
+        for current in [makeTrait(generationID: "generation-56"), makeTrait(runID: "run-table-2"),
+                        makeTrait(level: 3)] {
+            try withModel(expectedNewCommands: 0) { model in
+                model.currentRunTraits = [current]
+                model.setTraitLevel(trait, targetLevel: "5")
+            }
+        }
+        try withModel(expectedNewCommands: 0) { model in
+            model.currentRunTraits = [makeTrait(generationID: "generation-e\u{0301}")]
+            model.removeTrait(makeTrait(generationID: "generation-\u{00e9}"))
+        }
+        try withModel(expectedNewCommands: 0) { $0.removeTrait(trait) }  // Already absent.
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [trait]
+            model.setTraitLevel(trait, targetLevel: "5")
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [makeTrait(displayName: "Omega Explosion")]
+            model.setTraitRarity(trait, rarity: "Epic")
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [trait]
+            model.removeTrait(trait)
+        }
+        try withModel(expectedNewCommands: 1) { model in
+            model.currentRunTraits = [chaosTrait]
+            model.advanceTraitLifecycle(chaosTrait)
+        }
 
         let sent = commands(at: commandLog)
         check(sent.count == 4, "expected exactly four live-trait commands, got \(sent)")
@@ -619,10 +649,12 @@ struct Main {
                 rarityCapability: .none,
                 removalCapability: .none
             )
+            model.currentRunTraits = [blocked]
             model.setTraitLevel(blocked, targetLevel: "5")
             model.setTraitRarity(blocked, rarity: "Epic")
             model.removeTrait(blocked)
             model.advanceTraitLifecycle(blocked)
+            model.currentRunTraits = [trait, chaosTrait]
             model.capabilities["traitMutation"] = false
             model.scene = "loading"
             model.setTraitLevel(trait, targetLevel: "5")
