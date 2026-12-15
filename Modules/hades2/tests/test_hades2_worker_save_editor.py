@@ -1629,6 +1629,21 @@ def linked_scene_cases(root, quests, history):
         for missing in (None, b"\xff"):
             assert not check("WandererAboutDawn", language, file=generic, data=missing)["entities"]
             assert check("Wanderer dusk", language, file=generic, data=missing)["entities"]
+    # An Event can supply content for an already known playback identity;
+    # text alone must not invent one. The original cue owner remains visible.
+    en = "Game/Text/en/Wanderer.sjson"
+    source = (root / "fixture-content" / en).read_bytes()
+    for language in ("en", "zh-CN"):
+        for scope in ("story", "all"):
+            for event in ("AchillesTrueEnding01", "UnverifiedTextOnly"):
+                data = source.replace(b'Id = "Shared"', f'Id = "Shared" Event = "{event}"'.encode())
+                groups = {g["id"]: g for g in check(event, language, scope, en, data)["entities"]}
+                assert "person:Wanderer" in groups
+                if event == "UnverifiedTextOnly":
+                    assert set(groups) == {"person:Wanderer"}
+                else:
+                    row, = groups["scene:" + event]["items"]
+                    assert row["id"] == "dialogue:" + event and not row["editable"] and not row["mutationKinds"]
     # The same cue-less scene used by Detail is discoverable through the
     # workbench only while both its definition and its Event are present.
     script = "Scripts/NPCData_Wanderer.lua"

@@ -66,6 +66,10 @@ struct Hades2SaveScenes {
         extras[key] != nil || Hades2SaveNarrative.storyIDs.contains(key)
     }
 
+    private func playbackKnown(_ key: Data) -> Bool {
+        scenes[key] != nil || Hades2SaveNarrative.storyIDs.contains(key)
+    }
+
     mutating func scan(_ script: String, file: String, target: String? = nil) {
         let person = file.hasPrefix("NPCData_") ? String(file.dropFirst("NPCData_".count).prefix { $0 != "." }) : ""
         let text = script as NSString
@@ -223,7 +227,7 @@ struct Hades2SaveScenes {
             let status: String
             if invalidOwner || ambiguous.contains(key) { status = "ambiguous" }
             else if recorded[key] == true { status = "recorded" }
-            else if scenes[key] != nil || Hades2SaveNarrative.storyIDs.contains(key) { status = "notRecorded" }
+            else if playbackKnown(key) { status = "notRecorded" }
             else { status = "unknown" }
             guard filter == "all" || filter == status else { continue }
             let scene = String(decoding: key, as: UTF8.self)
@@ -256,7 +260,7 @@ struct Hades2SaveScenes {
                 "group": match.group, "entityId": speaker != nil ? "person:" + person as Any : NSNull(),
                 "entityName": speaker as Any? ?? NSNull(), "status": status, "snippet": content.first ?? "",
                 "sourceStatus": source["sourceStatus"]!, "content": content.map(Hades2TextRendering.clean),
-                "playbackKnown": scenes[key] != nil || Hades2SaveNarrative.storyIDs.contains(key),
+                "playbackKnown": playbackKnown(key),
                 "sourceIdentity": source["sourceIdentity"]!, "reason": block.1, "blockReasonCode": block.0,
                 "canStage": false, "stageID": "",
             ]
@@ -334,16 +338,17 @@ struct Hades2SaveScenes {
             }
         }
 
-        // Authored scenes can be found before their first playback. An
-        // Event annotation alone only contributes terms to a stored row.
+        // Without a script, an Event can still describe a known playback
+        // or add search terms to a saved record. It cannot create a scene.
+        let linked = saved.union(Hades2SaveNarrative.storyIDs).intersection(extras.keys)
         var matches = [Data: (person: String, cues: [String], content: [String])]()
-        for key in Set(scenes.keys).union(saved.intersection(extras.keys)) {
+        for key in Set(scenes.keys).union(linked) {
             let id = String(decoding: key, as: UTF8.self)
             let person = personFor(id, key), cues = orderedCues(key)
             guard matchesSearch(words, scene: id, person: person, cues: cues) else { continue }
             let content = cues.flatMap { lines[language]?[Data($0.utf8)] ?? [] }
             for index in indices[key] ?? [] { result[index]["_search"] = [search] }
-            if scenes[key] != nil { matches[key] = (person, cues, content) }
+            if playbackKnown(key) { matches[key] = (person, cues, content) }
         }
 
         // Within each NPC, recorded scenes precede the other scene IDs. Keep
