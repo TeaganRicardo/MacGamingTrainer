@@ -55,12 +55,16 @@ enum Hades2MachAttacher {
         let mailbox = module.appendingPathComponent("native/libMGTCommandMailbox.dylib").resolvingSymlinksInPath().path
         let query = module.appendingPathComponent("native/libMGTNativeEffectQuery.dylib").resolvingSymlinksInPath().path
         guard mailbox.utf8.count < Block.pathCapacity, query.utf8.count < Arguments.queryPathCapacity,
-              request.socketPath.utf8.count < Arguments.socketPathCapacity,
               let mailboxUUID = packagedUUID(mailbox), let queryUUID = packagedUUID(query),
               let build = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: WorkerConfiguration.manifestURL)),
               let table = try? JSONDecoder().decode(
                 Symbols.self, from: Data(contentsOf: module.appendingPathComponent("backend/symbols.json")))
         else { throw Refusal("incompatible", "Missing or unreadable Hades II package metadata or native helper") }
+
+        // The library opens the socket last, when the hook is already in place.
+        guard request.socketPath.hasPrefix("/"),
+              request.socketPath.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        else { throw Refusal("incompatible", "The mailbox socket path is not usable") }
 
         guard request.isCurrent else { throw Refusal("not_connected", "Target process is no longer current") }
         try requireModifiableCode(request.pid)
@@ -92,8 +96,11 @@ enum Hades2MachAttacher {
             }
         }
 
-        let remaining = max(0, Int(ContinuousClock.now.duration(to: end) / .milliseconds(1)))
-        let arguments = Arguments(imageBase: main.address, safePointMilliseconds: min(3000, remaining / 2),
+        // The library gives up first, so that its answer still arrives. Loading a new
+        // library can take most of a second; a deadline covers that, a duration would not.
+        let remaining = Int(ContinuousClock.now.duration(to: end) / .milliseconds(1))
+        guard remaining >= 100 else { throw Refusal("runtime_not_ready", "No time left to connect") }
+        let arguments = Arguments(imageBase: main.address, milliseconds: remaining - min(1000, remaining / 4),
                                   mailboxUUID: mailboxUUID, queryUUID: queryUUID,
                                   queryPath: query, socketPath: request.socketPath)
         try run(arguments, mailbox: mailbox, in: task, images: images, until: end)
@@ -127,9 +134,9 @@ enum Hades2MachAttacher {
 
     /// `MGTDirectBootstrapArgs` in CommandMailbox.c.
     private struct Arguments {
-        static let queryPathCapacity = 1024, socketPathCapacity = 256, outputCapacity = 4096
+        static let queryPathCapacity = 1024, outputCapacity = 4096
         static let done: UInt64 = 4, status: UInt64 = 8, output: UInt64 = 1344, size = 5440
-        let imageBase: UInt64, safePointMilliseconds: Int
+        let imageBase: UInt64, milliseconds: Int
         let mailboxUUID: UUID, queryUUID: UUID
         let queryPath: String, socketPath: String
 
@@ -137,7 +144,7 @@ enum Hades2MachAttacher {
             var data = Data(count: Self.size)
             data.put(UInt32(1), at: 0)
             data.put(imageBase, at: 16)
-            data.put(UInt64(safePointMilliseconds) * 1_000_000, at: 24)
+            data.put(mgt_mailbox_monotonic_ns() + UInt64(milliseconds) * 1_000_000, at: 24)
             data.put(mailboxUUID.uuid, at: 32)
             data.put(queryUUID.uuid, at: 48)
             data.put(queryPath, at: 64)
@@ -288,7 +295,7 @@ enum Hades2MachAttacher {
         switch status {
         case 0: return
         case MGT_MAILBOX_INSTALL_FAILURE.rawValue: throw Refusal("incompatible", diagnostic)
-        case -4: throw Refusal("runtime_not_ready", diagnostic) // INSTALL_SAFE_POINT_TIMEOUT
+        case -4: throw Refusal("runtime_not_ready", diagnostic) // INSTALL_NOT_READY
         default: throw unknown(diagnostic)
         }
     }

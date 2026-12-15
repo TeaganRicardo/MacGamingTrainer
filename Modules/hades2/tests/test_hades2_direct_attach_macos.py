@@ -47,7 +47,6 @@ PREPARED_ENTITLEMENTS = frozenset(
     }
 )
 KILL_TRIALS = 24
-KILL_SWEEP_SECONDS = 0.048
 CLEAN_STATE = {"pid": None, "pendingResumePid": None, "cleanupPending": False, "tainted": False}
 
 
@@ -383,6 +382,13 @@ class TargetRun:
         assert self.proc is not None
         return self.proc.pid
 
+    def wait_hooked(self) -> float:
+        """The main thread ran App::Update through the hook; returns its longest frame gap in ms."""
+        assert self.proc is not None and self.proc.stdout is not None
+        line = read_fixture_line(self.proc.stdout, deadline=time.monotonic() + 5.0, description="hooked line")
+        assert line.startswith("hooked "), f"Unexpected hooked line: {line!r}"
+        return float(line.split()[1])
+
     def assert_running(self) -> None:
         assert self.proc is not None and self.proc.poll() is None, "target exited unexpectedly"
         beat = self.workdir / "beat"
@@ -449,14 +455,43 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     mailbox_uuid_bytes = slice_uuid_bytes(mailbox_dylib, architecture="arm64")
     dev_mode = _developer_mode_enabled()
 
-    # 1a. Refused from the signing flags alone. Asking for the task port of an unprepared
-    # game opens a macOS approval window, and hooking an enforced one kills it.
-    for key, code in (("unprepared_target", "attach_denied"), ("enforced_target", "incompatible")):
-        refused = Path(str(cfg[key]))
-        with TargetRun(refused, root / f"case-{key}") as run:
-            row, _ = _bootstrap(signed_worker, manifest, refused, run.pid, root / "r.sock", req_id=key, timeout=5.0)
-            assert row["error"]["code"] == code and row["state"] == CLEAN_STATE, row
-            run.assert_running()
+    # 1a. Refused from the signing flags alone: asking for the task port of an
+    # unprepared game opens a macOS approval window.
+    unprepared_target = Path(str(cfg["unprepared_target"]))
+    with TargetRun(unprepared_target, root / "case-unprepared") as run:
+        row, _ = _bootstrap(signed_worker, manifest, unprepared_target, run.pid, root / "r.sock", req_id="unprepared")
+        assert row.get("error", {}).get("code") == "attach_denied" and row["state"] == CLEAN_STATE, row
+        run.assert_running()
+
+    # Without allow-unsigned-executable-memory macOS may enforce code pages, and then
+    # kills a hooked process. Whether it does depends on the system (a hosted runner
+    # reported no enforcement), so hold the worker to the outcome: refuse, or survive.
+    enforced_target = Path(str(cfg["enforced_target"]))
+    with TargetRun(enforced_target, root / "case-enforced") as run:
+        row, _ = _bootstrap(signed_worker, manifest, enforced_target, run.pid, root / "e.sock", req_id="enforced")
+        assert row["state"] == CLEAN_STATE, row
+        enforced = "error" in row
+        if enforced:
+            assert row["error"]["code"] == "incompatible", row
+        else:
+            run.wait_hooked()
+        run.assert_running()
+
+    # Refused before anything starts in the game: no time left, or no usable socket path.
+    with TargetRun(target_bin, root / "case-refused-early") as run:
+        late = root / "late.sock"
+        row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, late, req_id="late", milliseconds=20)
+        assert row.get("error", {}).get("code") == "runtime_not_ready" and row["state"] == CLEAN_STATE, row
+        for unusable in (Path("relative.sock"), root / ("x" * 104)):
+            row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, unusable, req_id="path")
+            assert row.get("error", {}).get("code") == "incompatible" and row["state"] == CLEAN_STATE, row
+        time.sleep(0.2)
+        assert not late.exists()
+        run.assert_running()
+        # Nothing above left a trace: the same process still connects.
+        row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, late, req_id="after-refusals")
+        assert row.get("result") is True, row
+        run.wait_hooked()
 
     # 1b. Unsigned worker (no com.apple.security.cs.debugger) -> attach_denied when DevToolsSecurity is disabled
     if not dev_mode:
@@ -559,7 +594,6 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             run.pid,
             root / "nosp.sock",
             req_id="no-safe-point",
-            milliseconds=1500,
         )
         assert row["error"]["code"] == "runtime_not_ready" and row["state"]["tainted"] is False, row
         assert not (root / "nosp.sock").exists()
@@ -575,7 +609,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         assert not (root / "refuse.sock").exists()
         run.assert_running()
 
-    # 5. 10 consecutive cold happy-path runs under active lock_hammer load + idempotent repeat on #10
+    # 5. 10 consecutive happy-path runs under lock and thread churn + idempotent repeat on #10
     attach_ms: list[float] = []
     frame_gap_ms: list[float] = []
     for trial in range(10):
@@ -584,12 +618,8 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, elapsed = _bootstrap(signed_worker, manifest, target_bin, run.pid, sock, req_id=f"ok-{trial}")
             assert row.get("result") is True and "error" not in row, row
             assert row["state"] == CLEAN_STATE, row
-            assert run.proc is not None and run.proc.stdout is not None
-            hooked_line = read_fixture_line(run.proc.stdout, deadline=time.monotonic() + 5.0, description="hooked line")
-            assert hooked_line.startswith("hooked "), f"Unexpected hooked line: {hooked_line!r}"
-            gap = float(hooked_line.split()[1])
             attach_ms.append(round(elapsed, 3))
-            frame_gap_ms.append(round(gap, 3))
+            frame_gap_ms.append(round(run.wait_hooked(), 3))
 
             client = MailboxRendezvousClient(
                 sock,
@@ -608,11 +638,36 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                 assert pong2 is not None and pong2.pid == run.pid and pong2.ready and not pong2.tainted, pong2
                 run.assert_running()
 
-    # 6. Worker SIGKILL at swept moments, from before it attaches until after it answers:
-    # the game always keeps running, with or without the hook.
+    # Two workers at once: one connects, and the other may be told to try again.
+    with TargetRun(target_bin, root / "case-concurrent") as run:
+        sock = root / "both.sock"
+        workers = [
+            subprocess.Popen(
+                [str(signed_worker), str(manifest), "--bootstrap-mailbox"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+            for _ in range(2)
+        ]
+        for index, worker in enumerate(workers):
+            assert worker.stdin is not None
+            worker.stdin.write(_request(target_bin, run.pid, sock, req_id=f"both-{index}"))
+            worker.stdin.flush()
+        rows = [json.loads(worker.communicate(timeout=15.0)[0]) for worker in workers]
+        assert all(row["state"] == CLEAN_STATE for row in rows), rows
+        assert any(row.get("result") is True for row in rows), rows
+        assert all(row["error"]["code"] == "runtime_not_ready" for row in rows if "error" in row), rows
+        run.wait_hooked()
+        run.assert_running()
+
+    # 6. Worker SIGKILL at swept moments: the game always keeps running, with or
+    # without the hook. The sweep follows this machine's own connect time.
+    sweep = 2 * statistics.median(attach_ms) / 1000.0
+    connected = 0
     for trial in range(KILL_TRIALS):
+        sock = root / f"kill-{trial}.sock"
         with TargetRun(target_bin, root / f"case-kill-{trial}") as run:
-            request = _request(target_bin, run.pid, root / f"kill-{trial}.sock", req_id="kill")
+            request = _request(target_bin, run.pid, sock, req_id="kill")
             with subprocess.Popen(
                 [str(signed_worker), str(manifest), "--bootstrap-mailbox"],
                 stdin=subprocess.PIPE,
@@ -621,10 +676,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                 assert worker.stdin is not None
                 worker.stdin.write(request)
                 worker.stdin.flush()
-                time.sleep(KILL_SWEEP_SECONDS * trial / KILL_TRIALS)
+                time.sleep(sweep * trial / KILL_TRIALS)
                 worker.kill()
             time.sleep(0.05)
             run.assert_running()
+            connected += sock.exists()
+    assert 0 < connected < KILL_TRIALS, f"the sweep missed the connect: {connected} of {KILL_TRIALS} finished"
 
     # Killed while its call runs: the library finishes the connection alone.
     kill_dir = root / "case-kill-entered"
@@ -689,6 +746,8 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "developerModeEnabled": dev_mode,
+        "codePagesEnforced": enforced,
+        "killsAfterConnect": f"{connected}/{KILL_TRIALS}",
         "trials": len(attach_ms),
         "attachMedianMs": round(statistics.median(attach_ms), 3),
         "attachMaxMs": round(max(attach_ms), 3),

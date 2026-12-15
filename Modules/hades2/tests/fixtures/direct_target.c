@@ -1,6 +1,6 @@
 /* Owned arm64 process shaped like Hades II for Direct attach verification (#1488):
  * the prepared game's signature, the exact shipping App::Update prologue,
- * continuous lock contention (malloc/dyld/pthread), and same-page busy-spinner
+ * continuous lock contention (malloc/dyld/pthread) and thread churn, and same-page busy-spinner
  * support for safe-point timeout verification. */
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -19,6 +19,7 @@ static uint64_t g_last_ns;
 static uint64_t g_max_gap_ns;
 static int g_hook_reported;
 static _Atomic int g_stop_threads;
+static _Atomic uint32_t g_frames;
 static volatile uint32_t g_spinner_active;
 static _Atomic int g_spinner_entered;
 static pthread_mutex_t g_lock_hammer_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -30,6 +31,7 @@ extern int mgt_call_update_checked(float dt);
 
 void mgt_fixture_frame(float dt) {
     (void)dt;
+    atomic_fetch_add_explicit(&g_frames, 1, memory_order_relaxed);
     uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
     if (g_last_ns != 0) {
         uint64_t gap = now - g_last_ns;
@@ -136,9 +138,17 @@ __asm__(
     "ret\n"
 );
 
+/* Beats only while the main thread also gets through App::Update. */
 static void *beat_thread(void *unused) {
     (void)unused;
+    uint32_t seen = 0;
     while (!atomic_load_explicit(&g_stop_threads, memory_order_relaxed)) {
+        uint32_t frames = atomic_load_explicit(&g_frames, memory_order_relaxed);
+        if (frames == seen) {
+            usleep(1000);
+            continue;
+        }
+        seen = frames;
         int fd = open("beat", O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (fd >= 0) close(fd);
         usleep(5000);
@@ -162,6 +172,19 @@ static void *lock_hammer_thread(void *unused) {
     return NULL;
 }
 
+static void *short_thread(void *unused) {
+    return unused;
+}
+
+static void *churn_thread(void *unused) {
+    (void)unused;
+    while (!atomic_load_explicit(&g_stop_threads, memory_order_relaxed)) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, short_thread, NULL) == 0) pthread_join(thread, NULL);
+    }
+    return NULL;
+}
+
 static void *spinner_thread(void *unused) {
     (void)unused;
     atomic_store_explicit(&g_spinner_entered, 1, memory_order_release);
@@ -177,10 +200,11 @@ int main(void) {
         return 2;
     }
 
-    pthread_t beat, hammer, spinner;
+    pthread_t beat, hammer, churn, spinner;
     int has_spinner = 0;
     pthread_create(&beat, NULL, beat_thread, NULL);
     pthread_create(&hammer, NULL, lock_hammer_thread, NULL);
+    pthread_create(&churn, NULL, churn_thread, NULL);
     if (access("no-safe-point", F_OK) == 0) {
         g_spinner_active = 1;
         has_spinner = 1;
@@ -204,6 +228,7 @@ int main(void) {
     g_spinner_active = 0;
     atomic_store_explicit(&g_stop_threads, 1, memory_order_release);
     if (has_spinner) pthread_join(spinner, NULL);
+    pthread_join(churn, NULL);
     pthread_join(hammer, NULL);
     pthread_join(beat, NULL);
     return 0;
