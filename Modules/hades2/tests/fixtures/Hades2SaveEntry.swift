@@ -1,12 +1,14 @@
 import Foundation
 
-/// Fail the first post-install verification in the disposable target tree.
+/// Interrupt verification only after the selected bytes have reached the disposable target.
 private final class VerifyOnce: SaveProvider {
+    let base: URL
     let names: Hades2SaveProvider
     let baseline: Data
     var failed = false
 
     init(base: URL, installation: Hades2Installation) throws {
+        self.base = base
         baseline = try Data(contentsOf: base.appendingPathComponent("newer.sav"))
         names = installation.provider
     }
@@ -19,6 +21,16 @@ private final class VerifyOnce: SaveProvider {
         } else if armed, !failed {
             failed = true
             throw SaveFailure.restore("Fixture interrupted the first install.")
+        }
+        if let layout = declared.first(where: { $0.key.relativePath == "Profile16.sav" }) {
+            let bytes = try layout.data()
+            let version = try Hades2SaveHeader(bytes).version
+            let trigger = base.appendingPathComponent("interrupt-layout-\(version)")
+            if FileManager.default.fileExists(atPath: trigger.path) {
+                try FileManager.default.removeItem(at: trigger)
+                try bytes.write(to: base.appendingPathComponent("interrupted-layout-\(version).sav"))
+                throw SaveFailure.restore("Fixture interrupted layout verification.")
+            }
         }
         return declared.map(\.key)
     }
