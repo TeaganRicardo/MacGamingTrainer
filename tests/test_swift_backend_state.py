@@ -49,7 +49,6 @@ func require(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) th
 }
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 func path(_ file: String) -> URL { root.appendingPathComponent(file) }
-try checkRuntimeLifecycle(root)
 func verifyVersions() throws {
     let settings = VersionedDocumentStore(path: path("settings.json"), versions: 1...2)
     let old = try settings.load()!
@@ -87,6 +86,7 @@ if CommandLine.arguments.count == 3 {
     }
     exit(0)
 }
+try checkRuntimeLifecycle(root)
 let inputs = try BackendFiles.json(Data(contentsOf: path("inputs.json")))
 #if canImport(Darwin)
 let parent = ProcessLifetime.identify(getppid())

@@ -211,7 +211,7 @@ final class RuntimeRecoveryJournal {
     /// An active reservation is also encoded as unknown. Exclude only the
     /// row owned by this dispatch, never another marker with the same method.
     private func evidence(observing: ProcessLifetime?, excluding request: RecoveryRequest? = nil) throws
-        -> (lifetime: ProcessLifetime, row: RecoveryDocument.Entry)? {
+        -> (lifetime: ProcessLifetime, row: RecoveryDocument.Entry?)? {
         let document: RecoveryDocument
         let active: Int?
         if let request, let owned = try ownedRow(request) {
@@ -223,8 +223,8 @@ final class RuntimeRecoveryJournal {
         guard observing?.replaces(document.lifetime) != true else { return nil }
         let rows = document.requests
         let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
-        guard let index = unknown ?? rows.indices.last(where: { $0 != active }) else { return nil }
-        return (document.lifetime, rows[index])
+        let index = unknown ?? rows.indices.last(where: { $0 != active })
+        return (document.lifetime, index.map { rows[$0] })
     }
 
     func lifecycle(bound: ProcessLifetime?, verifiedReady: Bool, inFlight: RecoveryRequest?,
@@ -234,13 +234,16 @@ final class RuntimeRecoveryJournal {
         let active = inFlight.flatMap { bound?.same($0.lifetime) == true ? $0 : nil }
         let record = try evidence(observing: bound == nil ? observing : nil, excluding: active)
         if let bound, let record, !bound.same(record.lifetime) { throw RecoveryFailure.lifetime }
+        // A present document still blocks readiness if its codec returned no rows.
+        // Match requireClear's classification without inventing a receipt in describe.
+        let outcome = record.map { $0.row?.outcome ?? .confirmed }
         return .project(bound: bound != nil, verifiedReady: verifiedReady, busy: inFlight != nil,
-                        evidence: record?.row.outcome)
+                        evidence: outcome)
     }
 
     func describe(observing: ProcessLifetime? = nil) throws -> [String: Any]? {
-        guard let record = try evidence(observing: observing) else { return nil }
-        var result = record.row.payload
+        guard let record = try evidence(observing: observing), let row = record.row else { return nil }
+        var result = row.payload
         result["pid"] = record.lifetime.pid
         return result
     }
