@@ -9,19 +9,45 @@ protocol Hades2ResidentSource: AnyObject {
     var tainted: Bool { get set }
     var resultLimit: Int { get }
     var pageTimeout: Duration { get }
+    var supportsTimeWarp: Bool { get }
 
     func requireUsable() throws
     func status(acknowledgedRevision: Int?) throws -> Data
     func catalog(generation: String) throws -> Data
     func page(offset: Int, catalogGeneration: String?) throws -> Data
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
+    func currentSpeed() throws -> Double
+    func setSpeed(_ speed: Double, requestID: String?) throws -> Double
     func acknowledge(_ receipt: [String: Any]?) throws
+    func recordUnknown(_ receipt: [String: Any]?) throws
     func invalidateGeneration()
     func close(allowSpeedReset: Bool) throws
 }
 
 extension Hades2ResidentSource {
+    var supportsTimeWarp: Bool { false }
+    func recordUnknown(_ receipt: [String: Any]?) throws {}
     func invalidateGeneration() {}
+    func currentSpeed() throws -> Double {
+        throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                            arguments: ["libMGTTimeWarp.dylib"])
+    }
+    func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
+        throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                            arguments: ["libMGTTimeWarp.dylib"])
+    }
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+    }
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+    }
 }
 
 /// A value change belongs to the generation from which it was chosen.
@@ -67,9 +93,9 @@ final class Hades2ResourceRecovery {
         throw WorkerFailure("restart_required", "hades2.error.restartRequired")
     }
 
-    func send(_ change: Hades2ResourceChange, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
+    func send(method: String, requestID: String?, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
         let request: RecoveryRequest
-        do { request = try journal.begin(lifetime, method: "set_resource", requestID: change.requestID) }
+        do { request = try journal.begin(lifetime, method: method, requestID: requestID) }
         catch RecoveryFailure.unknown {
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         } catch RecoveryFailure.confirmed {
@@ -84,6 +110,16 @@ final class Hades2ResourceRecovery {
             if !tainted(), try !journal.finish(request) { throw RecoveryFailure.lifetime }
             throw error
         }
+    }
+
+    func send(_ change: Hades2ResourceChange, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
+        try send(method: "set_resource", requestID: change.requestID, tainted: tainted, execute: execute)
+    }
+
+    func recordUnknown(_ receipt: [String: Any]?) throws {
+        guard let mutation else { return }
+        _ = try journal.finish(mutation, outcome: .unknown, receipt: receipt)
+        self.mutation = nil
     }
 
     func acknowledge(_ receipt: [String: Any]?, release: () throws -> Void) throws {
@@ -180,30 +216,24 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         generationBootstrapped = false
     }
 
-    private func effectiveTimeout() throws -> TimeInterval {
-        guard let connectDeadline else { return timeout }
+    private func effectiveTimeout(override: TimeInterval? = nil) throws -> TimeInterval {
+        let base = override ?? timeout
+        guard let connectDeadline else { return base }
         let remaining = ContinuousClock.now.duration(to: connectDeadline)
         let seconds = Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
         guard seconds > 0.01 else {
             throw WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: "Connect deadline expired")
         }
-        return min(timeout, seconds)
+        return min(base, seconds)
     }
 
     // An opaque string in a Lua 5.2 literal must preserve the exact UTF-8 bytes, including controls.
     private func literal(_ value: String) -> String {
-        let digits = Array("0123456789abcdef".utf8)
-        var bytes: [UInt8] = [34]
-        for byte in value.utf8 {
-            if byte >= 32 && byte != 34 && byte != 92 { bytes.append(byte) }
-            else { bytes += [92, 120, digits[Int(byte >> 4)], digits[Int(byte & 15)]] }
-        }
-        bytes.append(34)
-        return String(decoding: bytes, as: UTF8.self)
+        Hades2LuaCodec.literal(value)
     }
 
-    private func execute(_ source: String) throws -> Data {
-        let budget = try effectiveTimeout()
+    private func execute(_ source: String, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
+        let budget = try effectiveTimeout(override: overrideTimeout)
         let activeMailbox = try ensureMailbox()
         var slotClosed = false
         let reply: MailboxCommandReply
@@ -300,23 +330,45 @@ final class Hades2Mailbox: Hades2ConnectingSource {
     }
 
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
+        try mutate(
+            command: "set_resource",
+            params: ["resource": change.resource, "amount": change.amount, "requestId": change.requestID],
+            generation: change.generation,
+            requestID: change.requestID,
+            acknowledgedRevision: acknowledgedRevision,
+            timeout: nil
+        )
+    }
+
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
-        let command = """
-        local m=__MacGamingTrainerV1
-        if not m or m.traitInventoryGeneration~=\(literal(change.generation)) then error("Hades II generation changed",0) end
-        local tray=type(ActiveScreens)=="table" and ActiveScreens.TraitTrayScreen or nil
-        if tray then
-          if type(thread)~="function" or type(TraitTrayScreenClose)~="function" then
-            return m.encodeObservation({__trainerTraitTrayHandoff="unsupported"})
-          end
-          if not tray.Closing then thread(TraitTrayScreenClose,tray) end
-          return m.encodeObservation({__trainerTraitTrayHandoff="closing"})
-        end
-        return m.encodeObservation(m.observe("set_resource",
-          {resource=\(literal(change.resource)),amount=\(change.amount),requestId=\(literal(change.requestID)),includeCatalogs=false},
-          \(literal(change.generation)),\(acknowledgedRevision)))
-        """
-        return try resourceRecovery.send(change, tainted: { self.tainted }) { try self.execute(command) }
+        let source = try Hades2LuaCodec.mutationSource(
+            command: command,
+            params: params,
+            generation: generation,
+            acknowledgedRevision: acknowledgedRevision
+        )
+        return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
+            try self.execute(source, timeout: overrideTimeout)
+        }
+    }
+
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        let source = try Hades2LuaCodec.batchSource(
+            calls: calls,
+            generation: generation,
+            acknowledgedRevision: acknowledgedRevision
+        )
+        return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
+            try self.execute(source, timeout: overrideTimeout ?? 5.0)
+        }
+    }
+
+    func recordUnknown(_ receipt: [String: Any]?) throws {
+        try resourceRecovery.recordUnknown(receipt)
     }
 
     func acknowledge(_ receipt: [String: Any]?) throws {
@@ -328,6 +380,8 @@ final class Hades2Mailbox: Hades2ConnectingSource {
 }
 
 extension Hades2Mailbox {
+    var supportsTimeWarp: Bool { speedHelper != nil }
+
     /// Controls share the resident lease. Unlike a Lua command or a Hades I
     /// speed change, the Hades II response already includes the final readback.
     func currentSpeed() throws -> Double {
@@ -336,20 +390,27 @@ extension Hades2Mailbox {
 
     func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
         guard (0...10).contains(speed) else { throw WorkerFailure.invalid("Expected a speed between 0 and 10") }
-        return try controlSpeed(speed == 1 ? .reset : .set, speed: speed, requestID: requestID)
+        return try controlSpeed(abs(speed - 1.0) <= 1e-9 ? .reset : .set, speed: speed, requestID: requestID)
     }
 
     private func controlSpeed(_ operation: Hades2SpeedControl, speed: Double, requestID: String? = nil) throws -> Double {
-        guard let speedHelper else { throw WorkerFailure("incompatible", "hades2.error.commandConnectionUnavailable") }
+        guard let speedHelper else {
+            throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                                arguments: ["libMGTTimeWarp.dylib"])
+        }
         guard !tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
-        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
         let activeMailbox = try ensureMailbox()
         let pending: RecoveryRequest?
         do {
             pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
                                                                         requestID: requestID)
-        } catch RecoveryFailure.unknown, RecoveryFailure.confirmed {
+        } catch RecoveryFailure.unknown {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        } catch RecoveryFailure.lifetime {
+            throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
         }
 
         let reply: MailboxReply
@@ -372,13 +433,13 @@ extension Hades2Mailbox {
             }
         }
         guard endpoint.isCurrent() else {
-            if pending == nil { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+            if pending == nil { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
             stickyTainted = true
             activeMailbox.poison()
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         }
+        needsSpeedReset = abs(reply.number - 1.0) > 1e-6
         if let pending {
-            needsSpeedReset = operation == .set
             let receipt: [String: Any] = ["actionOutcome": "completed", "gameSpeed": reply.number]
             guard try journal.finish(pending, outcome: .confirmed, receipt: receipt),
                   try journal.finish(pending) else { throw RecoveryFailure.lifetime }

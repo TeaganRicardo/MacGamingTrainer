@@ -2,6 +2,12 @@
 
 MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App includes **Hades II**, **Hades**, and **Dead Cells**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
 
+## Hades II
+
+Build the standalone App with `./build.sh hades2`. The Hades II module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. Other modules in the unified App have their own runtime dependencies.
+
+On Apple silicon, run Prepare once on the supported Hades II build so the game executable permits local Direct attachment, then launch from Steam or the trainer and connect. A new game process needs a first connection; a healthy session reconnects to the existing mailbox. Restart Hades II after an unknown outcome. See the [runtime checks and limitations](Modules/hades2/evidence/direct-runtime.md) for what has been verified on disposable targets.
+
 ## Hades I
 
 Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. Other modules in the unified App have their own runtime dependencies.
@@ -17,7 +23,7 @@ Launch Dead Cells from the trainer and enter a run for live controls. A game sta
 Requirements:
 
 - the macOS version declared by `minimumMacOS` in `app.json`;
-- the full Xcode toolchain for the game-owned LLDB Python paths;
+- Xcode (or Command Line Tools for Swift/native builds; full Xcode is only needed for legacy LLDB diagnostic tests);
 - Lua 5.2 for checking the bundled runtime scripts;
 - Rosetta for the Intel macOS editions of Hades and Dead Cells on Apple Silicon.
 
@@ -49,7 +55,8 @@ xcrun lldb -P
 - `Backend/core/` — shared backend infrastructure.
 - `Modules/hades/backend/` — Hades Lua runtime, catalogs, and Python reference code for development.
 - `Modules/hades/worker/` — Hades Swift session, live controls and Save Editor.
-- `Modules/hades2/backend/` — Hades II backend, transport, persistence, catalog, and resident runtime.
+- `Modules/hades2/backend/` — Hades II Lua runtime, symbols, catalogs, and Python reference code for development.
+- `Modules/hades2/worker/` — Hades II Swift session, Direct attach, live controls, Time Warp, and Save Editor.
 - `ContractFixtures/reference_module/` — executable cross-game module contract fixture.
 - `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.
 - `Modules/hades2/tools/` — Hades II catalog and code generators.

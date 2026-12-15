@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define EXPORT __attribute__((visibility("default")))
@@ -29,6 +30,8 @@ static int g_hook_reported;
 
 void mgt_session_frame(float dt) {
     (void)dt;
+    struct timespec ts;
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     if (!g_hook_reported && *(const volatile uint32_t *)(uintptr_t)app_update != UINT32_C(0x6db82beb)) {
         g_hook_reported = 1;
         atomic_fetch_add_explicit(&g_hook_count, 1, memory_order_release);
@@ -337,6 +340,7 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
             reply,
             sizeof(reply),
             "{\"status\":\"ready\",\"scene\":\"run\",\"health\":88,"
+            "\"runtimeDiagnostics\":{\"revision\":\"fixture\"},"
             "\"capabilities\":{\"setFeature\":true,\"setResource\":true},"
             "\"__trainerObservation\":{\"generation\":\"%s\",\"revision\":%d,\"retained\":[]}}",
             g_generation,
