@@ -4,6 +4,7 @@ import Foundation
 /// occurrence on that owner's ordered table, never the filtered page index.
 struct Hades2SaveAdvanced {
     let zh: Bool
+    static let rootID = #"save-container:["main"]:2"#
 
     static var invalid: WorkerFailure {
         WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
@@ -142,7 +143,14 @@ struct Hades2SaveAdvanced {
                 row["name"] = zh ? labels.cn : labels.en
             }
             if let count { row["childCount"] = count }
-            if root && key == .text("main") { row["childCount"] = nil }
+            if root && key == .text("main") {
+                // Route membership to individual Advanced keys. A blanket
+                // root set could drop GameState or replace a linked owner.
+                row["childCount"] = nil
+                row["editable"] = true
+                row["mutationKinds"] = ["addMembership", "removeMembership"]
+                row["readOnlyReason"] = nil
+            }
             items.append(row)
         }
 

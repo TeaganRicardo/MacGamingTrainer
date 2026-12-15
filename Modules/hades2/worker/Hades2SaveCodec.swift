@@ -367,11 +367,15 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
             for id in entryIDs where id.hasPrefix(#"save-container:["payload""#) || id.hasPrefix("advanced:")
-                || id == #"save-container:["header"]:0"# || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#)
+                || id == Hades2SaveAdvanced.rootID || id == #"save-container:["header"]:0"# || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#)
                 || (id.hasSuffix(":new") && id.hasPrefix(#"save-container:["header","notable_lua_data","#)) {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
+                if id == Hades2SaveAdvanced.rootID {
+                    selected.append(row)
+                    continue
+                }
                 if id.hasPrefix("advanced:") {
                     row["payloadIndices"] = [0] + source.indices
                     row["mainPath"] = source.path.map(\.lookup)
