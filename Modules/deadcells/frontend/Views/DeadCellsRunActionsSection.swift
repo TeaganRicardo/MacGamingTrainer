@@ -28,13 +28,13 @@ struct DeadCellsRunActionsSection: View {
         .trainerSectionTarget(section.id)
     }
 
-    private struct ExitOwner: Hashable {
+    private struct ActionOwner: Hashable {
         let run: UInt64
         let scene: Int?
     }
 
-    private var exitOwner: ExitOwner {
-        ExitOwner(run: model.runGeneration, scene: model.live?.encounter?.sceneId)
+    private var actionOwner: ActionOwner {
+        ActionOwner(run: model.runGeneration, scene: model.live?.encounter?.sceneId)
     }
 
     @ViewBuilder
@@ -45,12 +45,12 @@ struct DeadCellsRunActionsSection: View {
         let tint = issue == nil ? theme.accent : theme.inactive
         let badge = TrainerShortcutBadgeSlot(text: model.runShortcutText(cheat.id))
         let isExit = cheat.id == DeadCellsCheats.teleportToExit.id
-        let owner = exitOwner
+        let owner = actionOwner
         let button = TrainerSecondaryActionButton(
             title: localization.string(cheat.label.rawKey + ".action"),
             enabled: issue == nil, helpText: help, accessibilityLabel: title
         ) {
-            guard !isExit || owner == exitOwner else { return }
+            guard owner == actionOwner else { return }
             model.performRunShortcut(cheat.id)
         }
         .accessibilityIdentifier("deadcells.\(cheat.id).action")
@@ -69,10 +69,11 @@ struct DeadCellsRunActionsSection: View {
             } actionButton: {
                 button
             }
+            .id(owner)
         }
     }
 
-    private func exitPicker(owner: ExitOwner) -> some View {
+    private func exitPicker(owner: ActionOwner) -> some View {
         let exits = model.liveExits
         let selected = model.effectiveLiveExit
         let selection = selected?.id
@@ -85,7 +86,7 @@ struct DeadCellsRunActionsSection: View {
             accessibilityLabel: localization.string("deadcells.feature.teleportToExit.exit"),
             accessibilityIdentifier: "deadcells.teleportToExit.exit"
         ) { id in
-            guard owner == exitOwner, model.liveExits.contains(where: { $0.id == id }) else { return }
+            guard owner == actionOwner, model.liveExits.contains(where: { $0.id == id }) else { return }
             model.selectedLiveExitID = id
         }
         .trainerPicker(.rowAction, state: exits.isEmpty ? .unavailable : .interactive)
