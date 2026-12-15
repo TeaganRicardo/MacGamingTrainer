@@ -63,6 +63,45 @@ Outside `Resources/Python/`, count 35 source and 24 bytecode files in `Backend/`
 and 14 bytecode files in the Dead Cells module. Neither Hades module contains either kind.
 Do not classify all of `Backend/` as Python: it also contains a shared native library and its license.
 
+### Relocated Hades II diagnostic archive
+
+On 2026-12-15, a clean local build of [`993fa2a3`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/993fa2a3ab1d89c9a8ddc9b8798c13871a8060ee)
+on arm64 macOS 27.0.1 (26A434), Swift 6.4.2 and SDK 27.2 produced this **ad-hoc signed
+diagnostic build, not a release or notarized build**. Its `hades2-signed.zip` was
+5,846,286 bytes with SHA-256 `6e3dc3ff9980720e82590282eee2e107fede4ff0d5c70fd1a56d2a011adb9dce`.
+No hosted runner was used. This identifies the measured archive; a new build need not produce
+the same ZIP bytes.
+
+Build with `MGT_BUILD_OUTPUT_DIR="$scratch/dist" ./build.sh hades2` in a clean checkout, then run
+`python3 Tools/verify_module_build.py hades2 --dist-dir "$scratch/dist" --archive "$scratch/hades2-signed.zip" --probe-local-workers`.
+Extract the ZIP again with `ditto -x -k`, move the extracted directory to a path with spaces and
+non-ASCII characters outside the checkout, and run `codesign --verify --deep --strict` on the moved App.
+The archive had 22 payload files matching the extracted tree and bytes, and 37 separate
+AppleDouble metadata members. The packaged selection and active game were both `hades2`;
+its manifest matched the source, and its only worker was `Contents/Helpers/hades2-worker`.
+There was no `Resources/Python/`, `Backend/core/server.py`, `libpython`, `.py` or `.pyc` in that App.
+
+The [Save fixture generator](../../../Modules/hades2/tests/fixtures/hades2_save.py) supplied
+`document(20, "main")` and `document(30, "checkpoint")` as `Profile2.sav` and `Profile2_Temp.sav`,
+respectively, in the Hades II Save root under a disposable home. The `activeProfile` marker
+named `Profile2`; its version marker `Profile2.v.sav` was newer than `Profile2.sav`.
+A third slot was generated with `document(91, "checksum")` and the first checksum byte
+at offset 4 flipped. [The local JSONL harness](../../../Tools/headless_worker.py) ran
+only the packaged worker and passed it the packaged module manifest. The worker could
+not access the checkout, use the network or start a second executable. Python generated
+the input and drove the test **outside** the App.
+
+| Offline receipt | Verified result |
+| --- | --- |
+| `hello` | Hades II, Host protocol 6 and module protocol 25. |
+| Inventory, default open, resources query | `Profile2_Temp.sav` selected, source hash matched that file; `resource:MetaCurrency` was 30. |
+| Explicit main open and resources query | `Profile2.sav` selected, source hash matched that file; the same field was 20. |
+| Explicit missing slot or bad checksum | Both refused with `invalid_request`, presentation key `host.backend.error.invalidRequest`, diagnostic “Missing or unsupported source.” These two causes are not distinguished. |
+| Reopen the valid checkpoint and close | Same source hash and value 30; clean close and worker exit. All five input files were byte-identical. |
+
+This proves a signed, relocated standalone **worker** can read Save data without bundled Python.
+It does not cover the Host UI, Apply/restore, Dead Cells Workshop, or a separate Mac without Xcode.
+
 ### Repeat on the next signed build
 
 1. Compare the ZIP hashes below with `shasum -a 256`. For Actions, extract the outer artifact first;
