@@ -2,9 +2,11 @@ import Foundation
 
 extension Hades2SaveAdvanced {
     struct PayloadEdit {
-        // Physical indices relative to the extra-value sequence, not names.
-        // The first is zero-based here, excluding the document's main root.
-        let indices: [Int]
+        // The first index selects a serialized value (zero is the main
+        // Lua root). Remaining indices are physical table positions.
+        private(set) var indices: [Int]
+        let mainPath: [Key]?
+        var main: Bool { mainPath != nil }
         let before: LuaValue
         let after: LuaValue?
 
@@ -27,27 +29,54 @@ extension Hades2SaveAdvanced {
 
         init(row: SaveObject, operation: String, input: Any?) throws {
             indices = row["payloadIndices"] as! [Int]
+            mainPath = row["mainPath"] as? [Key]
             before = row["payloadValue"] as! LuaValue
             // A present nil is a value, not removal. Only an explicit typed
             // node can change the type of the source slot.
             if operation == "unset" { after = nil }
             else if let node = input as? SaveObject { after = try Self.decode(node, depth: indices.count - 1) }
             else { after = try Self.decode(["luaType": scalar(before).type, "value": input ?? NSNull()]) }
+            if main, case .table? = after { throw Self.invalidValue }
+        }
+
+        // The semantic projection may have inserted or removed siblings.
+        // Follow the original typed keys, never a shifted physical offset.
+        // A changed key sequence with duplicates owns that entire table.
+        private func projected(from source: LuaValue, to candidate: LuaValue) throws -> Self {
+            var old = source, new = candidate, result = self
+            for depth in indices.indices.dropFirst() {
+                let entry = old.entries[indices[depth]]
+                let key = Key(entry.key)
+                guard !old.ambiguousChange(to: new),
+                      let index = new.entries.firstIndex(where: { Key($0.key) == key }) else { throw Self.conflict }
+                result.indices[depth] = index
+                old = entry.value
+                new = new.entries[index].value
+            }
+            guard before.sameEncoding(as: new) else { throw Self.conflict }
+            return result
+        }
+
+        private static var conflict: SaveFailure {
+            SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
+                        "Save Editor Advanced actions overlap; revise or remove the existing action first.")
         }
 
         // Install from the end of each table so deleting an earlier entry
         // never retargets another edit. Equal/ancestor paths sort together.
-        static func install(_ edits: [Self], in file: inout Hades2SaveDocument) throws {
-            let ordered = edits.sorted { $1.indices.lexicographicallyPrecedes($0.indices) }
+        static func install(_ edits: [Self], source: LuaValue, in file: inout Hades2SaveDocument) throws {
+            let extraCount = edits.count { !$0.main }
+            let ordered = try edits.map { edit in
+                try edit.main ? edit.projected(from: source, to: file.values[0]) : edit
+            }.sorted { $1.indices.lexicographicallyPrecedes($0.indices) }
             for (i, edit) in ordered.enumerated() {
-                if (edit.indices.count == 1 && edit.after == nil && edits.count > 1)
+                if (edit.indices.count == 1 && edit.after == nil && extraCount > 1)
                     || (i > 0 && ordered[i - 1].indices.starts(with: edit.indices)) {
-                    throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",
-                                      "Save Editor Advanced actions overlap; revise or remove the existing action first.")
+                    throw conflict
                 }
-                let slot = edit.indices[0] + 1
+                let slot = edit.indices[0]
                 let value = try edit.replacing(file.values[slot], at: edit.indices.dropFirst())
-                file.replaceExtra(slot, with: value)
+                file.replacePayload(slot, with: value)
             }
         }
 
@@ -64,7 +93,7 @@ extension Hades2SaveAdvanced {
         }
 
         private static var invalidValue: SaveFailure {
-            SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation", "Invalid extra Lua value.")
+            SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation", "Invalid Lua payload value.")
         }
 
         private static func decode(_ node: SaveObject, depth: Int = 0) throws -> LuaValue {

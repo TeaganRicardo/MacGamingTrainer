@@ -113,13 +113,17 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 }
             }
             var continuous = drafts.filter { editable.remove(Data($0.utf8)) != nil }
+            codec.semanticDrafts = rows.filter { $0["domain"] as? String != "advanced" }
+            codec.mainDrafts = continuous.filter { $0.hasPrefix("advanced:") }
             codec.equipmentDrafts = continuous.filter(Hades2SaveEquipment.owns)
             var result = try dispatch(command, params: input)
             // Deletions shift only their own vector. A format switch
             // moves top-level header fields, not payload or name IDs.
             for row in rows where row["domain"] as? String == "advanced" {
                 let raw = row["rawId"] as! String
-                if (row["id"] as! String).hasPrefix(#"save-container:["payload","#) {
+                if (row["id"] as! String).hasPrefix("advanced:") {
+                    guard !codec.mainDrafts.contains(row["id"] as! String) else { continue }
+                } else if (row["id"] as! String).hasPrefix(#"save-container:["payload","#) {
                     let path = row["payloadIndices"] as! [Int]
                     guard codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
                 } else if let key = Int(raw) {
@@ -131,27 +135,34 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 continuous.removeAll { $0 == row["id"] as! String }
             }
             result["continuousDraftEntryIds"] = continuous.filter {
-                codec.removedInteractions[$0] == nil && (!Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0))
+                !codec.discardedDrafts.contains(Data($0.utf8)) && codec.removedInteractions[$0] == nil && (!Hades2SaveEquipment.owns($0) || codec.equipmentDrafts.contains($0))
             }
             return result
         }
+        var verb = command
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            Hades2SaveHistory.owns(id) || Hades2SaveNarrative.Entry(id) != nil {
             let rows = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language)
             guard let row = rows.first else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
-            input["value"] = try Hades2SaveHistory.Edit(row: row, operation: input["operation"] as? String,
-                                                       input: input["value"])
+            let edit = try Hades2SaveHistory.Edit(row: row, operation: input["operation"] as? String,
+                                                  input: input["value"])
+            // Compare validated numbers before a zero counter becomes a
+            // physical deletion. An absent history zero still creates a key.
+            if saveBool(row["beforePresent"]) != false, let before = row["value"] as? NSNumber,
+               let after = input["value"] as? NSNumber, saveBool(before) == nil, before.isEqual(after) {
+                verb = "save_editor_unstage"
+            } else { input["value"] = edit }
             input["operation"] = "set"
         }
-        var verb = command
-        if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("save-container:") {
+        if command == "save_editor_stage", let id = input["entryId"] as? String,
+           id.hasPrefix("save-container:") || id.hasPrefix("advanced:") {
             guard let operation = input["operation"] as? String,
                   let row = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language).first,
                   (row["operations"] as! [String]).contains(operation)
                 else { throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation") }
-            if id.hasPrefix(#"save-container:["payload","#) {
+            if row["payloadIndices"] != nil {
                 let edit = try Hades2SaveAdvanced.PayloadEdit(row: row, operation: operation, input: input["value"])
                 if edit.unchanged { verb = "save_editor_unstage" }
                 else { input["value"] = edit }

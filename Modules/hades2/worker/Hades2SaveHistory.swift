@@ -70,7 +70,9 @@ struct Hades2SaveHistory {
         switch duplicate ? nil : value {
         case .number(let bits):
             let number = Double(bitPattern: bits)
-            if number.isFinite { row["value"] = number }
+            // History descriptors use the tagged wire value for stored -0;
+            // setting ordinary zero there is a real physical change.
+            if number.isFinite { row["value"] = Hades2SaveAdvanced.scalar(.number(bits: bits)).wire }
         case .boolean(let flag):
             row["value"] = flag
             row["valueType"] = "boolean"
