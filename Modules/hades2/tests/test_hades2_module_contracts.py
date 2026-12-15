@@ -13,8 +13,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
+from core.reply_target import reply_target  # noqa: E402
 from games.hades2 import error_presentation, localization, operation_budgets as budgets, preparation  # noqa: E402
 from games.hades2.command_contract import Hades2CommandContract, command_metadata  # noqa: E402
+from games.hades2.reply_projection import Hades2ReplyProjection  # noqa: E402
 from games.hades2.transport_client import Hades2LuaTransport  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_budget_audit,
@@ -24,12 +26,13 @@ from module_contract_helpers import (  # noqa: E402
     check_module_localization,
     check_module_test_isolation,
     check_native_tool_paths,
-    check_packaged_worker_imports,
     check_single_module_production_isolation,
     check_supported_build_contract,
     verify_command_swift_flags,
 )
 import module_support  # noqa: E402
+from package_app import stage_runtime  # noqa: E402
+from product_support import load_selection  # noqa: E402
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
 # 1. Single-folder module layout, adapter resolution, and declared resources.
@@ -311,14 +314,32 @@ check_module_fixture_preference_isolation(
     model_ctor="Hades2TrainerModel",
     defaults_label="shortcutDefaults",
 )
-check_packaged_worker_imports("hades2", ("games.hades2.lldb_worker",))
 assert not check_module_test_isolation(ROOT, "hades2"), check_module_test_isolation(ROOT, "hades2")
 assert not check_single_module_production_isolation(ROOT, "hades2"), (
     check_single_module_production_isolation(ROOT, "hades2")
 )
 
-from core.reply_target import reply_target
-from games.hades2.reply_projection import Hades2ReplyProjection
+# 6. The default App uses the Swift worker and Direct for Hades II in both standalone and unified builds.
+for selection in ("hades2", "all"):
+    default = load_selection(selection)
+    candidate = load_selection(selection, swift_worker="hades2")
+    assert default == candidate and "hades2" in default.swift_ids
+    assert "hades2" not in default.python_ids
+    assert "hades2" in default.normalized()["swiftWorkerIDs"]
+    with tempfile.TemporaryDirectory() as directory:
+        resources = Path(directory) / "Contents/Resources"
+        plan = candidate.normalized()
+        stage_runtime(plan, ROOT, resources)
+        assert (resources / "Backend/core/server.py").exists() == bool(candidate.python_ids)
+        assert not (resources / "Backend/debugger").exists()
+        assert (resources / "Modules/hades2/backend/runtime/hades.lua").is_file()
+        assert (resources / "Modules/hades2/backend/symbols.json").is_file()
+        assert (resources / "Modules/hades2/ui_terminology.json").is_file()
+        assert plan["buildRequirements"]["processTimeWarp"] is True
+        assert plan["buildRequirements"]["lldbPython"] == any(
+            item.requirements.lldb_python for item in default.modules if item.id != "hades2"
+        )
+        assert not any((resources / "Modules/hades2/backend").rglob("*.py"))
 
 projection = Hades2ReplyProjection()
 projection.publish({"connected": True, "pid": 42, "health": 80}, "snapshot")

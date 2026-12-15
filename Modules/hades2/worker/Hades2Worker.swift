@@ -37,6 +37,9 @@ final class Hades2Worker: WorkerAdapter {
     private var errorState: WorkerReply?
     private var committedShortcuts: Any?
     private var preferenceApplyError: String?
+    private var timeWarpSpeed: Double?
+    private var timeWarpPID: Int32?
+    private var timeWarpError: Object?
     private var previous: Object?
 
     // Keep the published snapshot by value. Untouched collections share the resident's
@@ -86,12 +89,62 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    private var desiredGameSpeed: Double {
+        Hades2DesiredReconciler.number(profiles?.values["gameSpeed"]) ?? 1.0
+    }
+
+    private func invalidateTimeWarpObservation(markDirty: Bool) {
+        timeWarpSpeed = nil
+        timeWarpPID = nil
+        timeWarpError = nil
+        if markDirty { profiles?.runtimeDirty = true }
+    }
+
+    private func timeWarpErrorPayload(_ failure: WorkerFailure) -> Object {
+        ["presentation": failure.presentation, "arguments": failure.presentationArguments]
+    }
+
+    private func observeGameSpeed(reader: Hades2SnapshotReader) throws {
+        guard reader.supportsTimeWarp && reader.allowsTimeWarp else { return }
+        let pid = reader.latest.owner.pid
+        if timeWarpPID == pid && timeWarpSpeed != nil { return }
+        do {
+            let actual = try reader.currentSpeed()
+            timeWarpSpeed = actual
+            timeWarpPID = pid
+            timeWarpError = nil
+            if abs(actual - desiredGameSpeed) > 1e-6 {
+                profiles?.runtimeDirty = true
+            }
+        } catch let failure as WorkerFailure {
+            profiles?.runtimeDirty = true
+            timeWarpError = timeWarpErrorPayload(failure)
+            throw failure
+        }
+    }
+
+    @discardableResult
+    private func applyGameSpeed(reader: Hades2SnapshotReader, value: Double, requestID: String? = nil) throws -> Double {
+        do {
+            let actual = try reader.setSpeed(value, requestID: requestID)
+            timeWarpSpeed = actual
+            timeWarpPID = reader.latest.owner.pid
+            timeWarpError = nil
+            return actual
+        } catch let failure as WorkerFailure {
+            timeWarpError = timeWarpErrorPayload(failure)
+            throw failure
+        }
+    }
+
     private func projectConnected(_ reply: WorkerReply, owner: ProcessLifetime? = nil, includeApplyError: Bool = true) -> WorkerReply {
         guard let profiles else { return reply }
         let overlaid = profiles.overlay(
             onto: reply.payload,
             presence: presence,
             observing: owner ?? latest?.owner,
+            timeWarpSpeed: timeWarpSpeed,
+            timeWarpError: timeWarpError,
             preferenceApplyError: includeApplyError ? preferenceApplyError : nil
         )
         return WorkerReply(overlaid, target: reply.target)
@@ -111,6 +164,7 @@ final class Hades2Worker: WorkerAdapter {
         guard let profiles else { return reply }
         return WorkerReply(
             profiles.overlay(onto: reply.payload, presence: presence, observing: latest?.owner,
+                             timeWarpSpeed: timeWarpSpeed, timeWarpError: timeWarpError,
                              preferenceApplyError: preferenceApplyError),
             target: reply.target
         )
@@ -124,8 +178,24 @@ final class Hades2Worker: WorkerAdapter {
         if profiles.persistenceDirty {
             try profiles.saveCurrent()
         }
+        let speedTarget = desiredGameSpeed
+        try observeGameSpeed(reader: reader)
+        var speedConfirmed = !reader.supportsTimeWarp || (timeWarpSpeed.map { abs($0 - speedTarget) <= 1e-6 } ?? false)
+        if reader.supportsTimeWarp && reader.allowsTimeWarp && (forceFull || !speedConfirmed) {
+            do {
+                let actual = try applyGameSpeed(reader: reader, value: speedTarget)
+                speedConfirmed = abs(actual - speedTarget) <= 1e-6
+            } catch let failure as WorkerFailure {
+                if failure.code != "time_warp_unsupported" || reader.isTainted {
+                    throw failure
+                }
+                try reader.requireUsable()
+                speedConfirmed = false
+            }
+        }
         let capabilities = observed["capabilities"] as? Object
         guard (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else {
+            profiles.runtimeDirty = true
             return projectConnected(WorkerReply(observed, target: ["kind": "process", "pid": reader.latest.owner.pid]))
         }
         let calls = Hades2DesiredReconciler.executableCalls(desired: profiles.values, observed: observed, forceFull: forceFull)
@@ -139,7 +209,7 @@ final class Hades2Worker: WorkerAdapter {
         if !outcome.normalizedVitalLocks.isEmpty {
             try profiles.updateNormalizedVitalLocks(outcome.normalizedVitalLocks)
         }
-        if outcome.confirmed {
+        if outcome.confirmed && speedConfirmed {
             profiles.runtimeDirty = false
             preferenceApplyError = nil
         } else {
@@ -151,11 +221,12 @@ final class Hades2Worker: WorkerAdapter {
     private func finishStatusObservation(reader: Hades2SnapshotReader, reply: WorkerReply) throws -> WorkerReply {
         guard let profiles else { return reply }
         if reader.lastGenerationReset {
-            profiles.runtimeDirty = true
+            invalidateTimeWarpObservation(markDirty: true)
         }
         if !profiles.initialized && !profiles.isWriteBlocked {
             try profiles.adoptFromRuntime(reply.payload)
         }
+        try observeGameSpeed(reader: reader)
         if profiles.isPreferenceDirty {
             return try reconcilePreferences(reader: reader, observed: reply.payload, forceFull: false)
         }
@@ -200,6 +271,7 @@ final class Hades2Worker: WorkerAdapter {
 
     private func retire() throws {
         previous = nil
+        invalidateTimeWarpObservation(markDirty: false)
         let owner: ProcessLifetime
         do {
             switch session {
@@ -336,6 +408,9 @@ final class Hades2Worker: WorkerAdapter {
                 errorState = profiles.observation()
                 throw error
             }
+        case .connect:
+            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                diagnostic: "Connect provider is unavailable in this diagnostic fixture.")
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
             try retire()
@@ -348,7 +423,9 @@ final class Hades2Worker: WorkerAdapter {
             state["status"] = last.connectionLost || last.tainted ? "restart_required" : "disconnected"
             let reply = WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid])
             return publish(projectConnected(reply, owner: last.owner, includeApplyError: false), full: true)
-        case .disconnect where session == nil, .runtimeReset where session == nil:
+        case .disconnect:
+            return try publish(configuration(action, params), full: true)
+        case .runtimeReset where session == nil:
             return try publish(configuration(action, params), full: true)
         case .scan:
             let refreshed = try configuration(.scan, params)
@@ -449,6 +526,21 @@ final class Hades2Worker: WorkerAdapter {
             profiles.runtimeDirty = true
             let pid = reader.latest.owner.pid
             if action == .setDesired, params["feature"] as? String == "gameSpeed" {
+                let targetSpeed = desiredGameSpeed
+                if reader.supportsTimeWarp && reader.allowsTimeWarp {
+                    do {
+                        _ = try applyGameSpeed(reader: reader, value: targetSpeed, requestID: requestID)
+                        profiles.runtimeDirty = wasDirty
+                        preferenceApplyError = nil
+                    } catch let failure as WorkerFailure {
+                        if reader.hasConnectionError || ["outcome_unknown", "restart_required"].contains(failure.code) {
+                            previous = nil
+                            errorState = connectedErrorState(reader: reader, failure: failure) ?? profiles.observation()
+                            throw failure
+                        }
+                        preferenceApplyError = failure.diagnostic ?? failure.presentation
+                    }
+                }
                 let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
                 return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]), owner: reader.latest.owner), full: false)
             }
@@ -481,10 +573,12 @@ final class Hades2Worker: WorkerAdapter {
                 preferenceApplyError = nil
                 return publish(projectConnected(rawReply, owner: reader.latest.owner), full: false)
             } catch let failure as WorkerFailure {
+                if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
                 if action == .setDesired && !reader.hasConnectionError {
                     preferenceApplyError = failure.diagnostic ?? failure.presentation
                     let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
                     var overlaid = profiles.overlay(onto: base, presence: presence, observing: reader.latest.owner,
+                                                    timeWarpSpeed: timeWarpSpeed, timeWarpError: timeWarpError,
                                                     preferenceApplyError: preferenceApplyError)
                     if failure.code == "waiting" { overlaid["status"] = "waiting" }
                     else if failure.code == "disconnected" { overlaid["status"] = "disconnected"; overlaid["connected"] = false }
@@ -545,7 +639,7 @@ final class Hades2Worker: WorkerAdapter {
             previous = nil
             if action == .runtimeReset {
                 reader?.invalidateGeneration()
-                profiles?.runtimeDirty = true
+                invalidateTimeWarpObservation(markDirty: true)
             }
             return try presence.observe(latest)
         case .status:
@@ -555,8 +649,10 @@ final class Hades2Worker: WorkerAdapter {
                 errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
             }
+            var observedRaw: WorkerReply?
             do {
                 let raw = try reader.status()
+                observedRaw = raw
                 let projected = try finishStatusObservation(reader: reader, reply: raw)
                 return publish(projected, full: true)
             } catch let failure as WorkerFailure {
@@ -571,6 +667,7 @@ final class Hades2Worker: WorkerAdapter {
                     errorState = projectError(disconnected)
                 } else {
                     errorState = projectError(reader.statusError(failure, presence: presence))
+                        ?? (observedRaw != nil ? connectedErrorState(reader: reader, failure: failure) : nil)
                 }
                 throw failure
             }
@@ -581,11 +678,18 @@ final class Hades2Worker: WorkerAdapter {
             }
             return reply
         case .setResource, .lockResource, .setVital, .lockVital, .setCounter,
-             .lockBiomeTime, .setStat, .setElement, .lockElement, .setRerolls, .lockRerolls:
+             .lockBiomeTime, .setStat, .setElement, .lockElement, .setRerolls, .lockRerolls,
+             .spawnReward, .acquireChaosPair, .openSellTraits,
+             .setTraitLevel, .setTraitRarity, .setTraitRemainingUses,
+             .expireTrait, .removeTrait, .advanceTraitLifecycle, .openSpecialChoice,
+             .generateGathering, .generateChaosGate, .generateChamberFacility, .matureGarden,
+             .applyWorldOccurrence, .cancelWorldOccurrence, .applyWorldExit, .cancelWorldExit:
             return try dispatchConnectedValueCommand(action, params: params, requestID: requestID)
-        default:
+        case .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery,
+             .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview,
+             .saveEditorCancel, .saveEditorApply, .saveEditorClose:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                diagnostic: "Unsupported Hades II diagnostic operation.")
+                                diagnostic: "Save Editor service is unavailable in this diagnostic fixture.")
         }
     }
 
@@ -638,6 +742,7 @@ final class Hades2Worker: WorkerAdapter {
                 }
                 let (conn, target) = try provider.prepare(presence: presence, profiles: profiles)
                 let candidate = try conn.prepare(target)
+                profiles.refreshRecovery(from: presence)
                 session = .waiting(candidate)
                 let accepted = try candidate.firstStatus()
                 session = .observed(accepted.reader)
@@ -651,9 +756,22 @@ final class Hades2Worker: WorkerAdapter {
         guard let activeReader else {
             throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
         }
+        var teardownSpeedError: WorkerFailure?
+        if activeReader.supportsTimeWarp && activeReader.allowsTimeWarp {
+            do {
+                _ = try applyGameSpeed(reader: activeReader, value: 1.0)
+            } catch let failure as WorkerFailure {
+                teardownSpeedError = failure
+            }
+        }
         do {
             let reply = try activeReader.mutate(command: "disable_all", params: [:], requestID: nil, strictReceipt: false)
             let projected = projectConnected(reply, owner: activeReader.latest.owner, includeApplyError: false)
+            if let teardownSpeedError {
+                previous = nil
+                errorState = projected
+                throw teardownSpeedError
+            }
             if let teardownPersistenceError {
                 previous = nil
                 errorState = projected
@@ -663,6 +781,7 @@ final class Hades2Worker: WorkerAdapter {
             preferenceApplyError = nil
             return publish(projected, full: true)
         } catch let failure as WorkerFailure {
+            if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
             previous = nil
             errorState = projectError(activeReader.resourceError(failure, presence: presence))
                 ?? profiles?.observation()
@@ -713,6 +832,46 @@ final class Hades2Worker: WorkerAdapter {
             case .lockElement:
                 validated = try Hades2CommandValidation.validateLockElement(params)
                 requiresRequestID = false
+            case .spawnReward:
+                validated = try Hades2CommandValidation.validateSpawnReward(params)
+                requiresRequestID = true
+            case .acquireChaosPair:
+                validated = try Hades2CommandValidation.validateChaosPair(params)
+                requiresRequestID = true
+            case .openSellTraits:
+                validated = params
+                requiresRequestID = true
+            case .setTraitLevel, .setTraitRarity, .setTraitRemainingUses,
+                 .expireTrait, .removeTrait, .advanceTraitLifecycle:
+                validated = try Hades2CommandValidation.validateTraitMutation(command: action.rawValue, params)
+                requiresRequestID = true
+            case .openSpecialChoice:
+                validated = try Hades2CommandValidation.validateSpecialChoice(params)
+                requiresRequestID = true
+            case .generateGathering:
+                validated = try Hades2CommandValidation.validateGenerateGathering(params)
+                requiresRequestID = true
+            case .generateChaosGate:
+                validated = try Hades2CommandValidation.validateGenerateChaosGate(params)
+                requiresRequestID = true
+            case .generateChamberFacility:
+                validated = try Hades2CommandValidation.validateGenerateChamberFacility(params)
+                requiresRequestID = true
+            case .matureGarden:
+                validated = try Hades2CommandValidation.validateMatureGarden(params)
+                requiresRequestID = true
+            case .applyWorldOccurrence:
+                validated = try Hades2CommandValidation.validateWorldOccurrenceApply(params)
+                requiresRequestID = true
+            case .cancelWorldOccurrence:
+                validated = try Hades2CommandValidation.validateWorldOccurrenceCancel(params)
+                requiresRequestID = true
+            case .applyWorldExit:
+                validated = try Hades2CommandValidation.validateWorldExitApply(params)
+                requiresRequestID = true
+            case .cancelWorldExit:
+                validated = try Hades2CommandValidation.validateWorldExitCancel(params)
+                requiresRequestID = true
             default:
                 preconditionFailure("Unexpected value command: \(action.rawValue)")
             }
@@ -743,6 +902,7 @@ final class Hades2Worker: WorkerAdapter {
             }
             return publish(projectConnected(rawReply, owner: reader.latest.owner), full: false)
         } catch let failure as WorkerFailure {
+            if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
             previous = nil
             if let reader {
                 if let profiles, failure.code == "action_observation_failed",
@@ -804,6 +964,9 @@ final class Hades2SnapshotReader {
     var lastRawState: Object? { lastObservation }
     var latestCapabilities: Object { (lastObservation?["capabilities"] as? Object) ?? [:] }
     var hasConnectionError: Bool { connectionError != nil }
+    var isTainted: Bool { source.tainted }
+    var supportsTimeWarp: Bool { source.supportsTimeWarp }
+    var allowsTimeWarp: Bool { observation.generation != nil }
     var peekFailedAction: Object? { failedAction }
     var latest: Hades2Presence.Snapshot {
         .init(owner: source.lifetime, state: lastObservation, connectionLost: connectionError != nil, tainted: source.tainted)
@@ -812,6 +975,18 @@ final class Hades2SnapshotReader {
     func requireUsable() throws {
         if let connectionError { throw connectionError }
         try source.requireUsable()
+    }
+
+    func currentSpeed() throws -> Double {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+        return try source.currentSpeed()
+    }
+
+    func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+        return try source.setSpeed(speed, requestID: requestID)
     }
 
     func close() throws {
@@ -930,7 +1105,9 @@ final class Hades2SnapshotReader {
             !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code) {
             // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
-            throw failure
+            throw failure.code == "lua_error"
+                ? Hades2RuntimeErrorPresentation.present(command: "status", failure: failure)
+                : failure
         }
     }
 

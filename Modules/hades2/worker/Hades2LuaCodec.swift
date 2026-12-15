@@ -22,7 +22,6 @@ enum Hades2LuaCodec {
 
     static func encode(_ raw: Any) throws -> String {
         if raw is NSNull { return "nil" }
-        if let value = raw as? Bool { return value ? "true" : "false" }
         if let number = raw as? NSNumber {
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 return number.boolValue ? "true" : "false"
@@ -37,6 +36,7 @@ enum Hades2LuaCodec {
             }
             return String(number.int64Value)
         }
+        if let value = raw as? Bool { return value ? "true" : "false" }
         if let string = raw as? String { return literal(string) }
         if let dict = raw as? Object {
             var pairs: [String] = []

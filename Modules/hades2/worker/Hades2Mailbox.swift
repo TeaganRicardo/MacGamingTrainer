@@ -9,6 +9,7 @@ protocol Hades2ResidentSource: AnyObject {
     var tainted: Bool { get set }
     var resultLimit: Int { get }
     var pageTimeout: Duration { get }
+    var supportsTimeWarp: Bool { get }
 
     func requireUsable() throws
     func status(acknowledgedRevision: Int?) throws -> Data
@@ -19,6 +20,8 @@ protocol Hades2ResidentSource: AnyObject {
                 acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
     func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
                    acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
+    func currentSpeed() throws -> Double
+    func setSpeed(_ speed: Double, requestID: String?) throws -> Double
     func acknowledge(_ receipt: [String: Any]?) throws
     func recordUnknown(_ receipt: [String: Any]?) throws
     func invalidateGeneration()
@@ -26,8 +29,17 @@ protocol Hades2ResidentSource: AnyObject {
 }
 
 extension Hades2ResidentSource {
+    var supportsTimeWarp: Bool { false }
     func recordUnknown(_ receipt: [String: Any]?) throws {}
     func invalidateGeneration() {}
+    func currentSpeed() throws -> Double {
+        throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                            arguments: ["libMGTTimeWarp.dylib"])
+    }
+    func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
+        throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                            arguments: ["libMGTTimeWarp.dylib"])
+    }
     func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
                 acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
         throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
@@ -368,6 +380,8 @@ final class Hades2Mailbox: Hades2ConnectingSource {
 }
 
 extension Hades2Mailbox {
+    var supportsTimeWarp: Bool { speedHelper != nil }
+
     /// Controls share the resident lease. Unlike a Lua command or a Hades I
     /// speed change, the Hades II response already includes the final readback.
     func currentSpeed() throws -> Double {
@@ -376,20 +390,27 @@ extension Hades2Mailbox {
 
     func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
         guard (0...10).contains(speed) else { throw WorkerFailure.invalid("Expected a speed between 0 and 10") }
-        return try controlSpeed(speed == 1 ? .reset : .set, speed: speed, requestID: requestID)
+        return try controlSpeed(abs(speed - 1.0) <= 1e-9 ? .reset : .set, speed: speed, requestID: requestID)
     }
 
     private func controlSpeed(_ operation: Hades2SpeedControl, speed: Double, requestID: String? = nil) throws -> Double {
-        guard let speedHelper else { throw WorkerFailure("incompatible", "hades2.error.commandConnectionUnavailable") }
+        guard let speedHelper else {
+            throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                                arguments: ["libMGTTimeWarp.dylib"])
+        }
         guard !tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
-        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+        guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
         let activeMailbox = try ensureMailbox()
         let pending: RecoveryRequest?
         do {
             pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
                                                                         requestID: requestID)
-        } catch RecoveryFailure.unknown, RecoveryFailure.confirmed {
+        } catch RecoveryFailure.unknown {
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+        } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        } catch RecoveryFailure.lifetime {
+            throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
         }
 
         let reply: MailboxReply
@@ -412,13 +433,13 @@ extension Hades2Mailbox {
             }
         }
         guard endpoint.isCurrent() else {
-            if pending == nil { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
+            if pending == nil { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
             stickyTainted = true
             activeMailbox.poison()
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         }
+        needsSpeedReset = abs(reply.number - 1.0) > 1e-6
         if let pending {
-            needsSpeedReset = operation == .set
             let receipt: [String: Any] = ["actionOutcome": "completed", "gameSpeed": reply.number]
             guard try journal.finish(pending, outcome: .confirmed, receipt: receipt),
                   try journal.finish(pending) else { throw RecoveryFailure.lifetime }

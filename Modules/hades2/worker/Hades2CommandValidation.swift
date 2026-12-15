@@ -197,4 +197,197 @@ enum Hades2CommandValidation {
         }
         return params
     }
+
+    // MARK: - #1504 Rewards, traits, and special choices
+
+    private static func validateAcquisition(_ params: Object) throws -> Object {
+        if let rarity = params["rarity"] {
+            guard let text = rarity as? String, !text.isEmpty else {
+                throw WorkerFailure("invalid_request", "hades2.error.exactRarityUnsupported", diagnostic: "获取稀有度无效。")
+            }
+        }
+        if let levelRaw = params["level"] {
+            guard let level = intValue(levelRaw), (1...maxTraitLevel).contains(level) else {
+                throw WorkerFailure("invalid_request", "hades2.error.exactLevelUnsupported", diagnostic: "获取等级无效。")
+            }
+        }
+        return params
+    }
+
+    static func validateSpawnReward(_ params: Object) throws -> Object {
+        guard let reward = params["reward"] as? String, !reward.isEmpty else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectReward", diagnostic: "请选择掉落物或祝福。")
+        }
+        if params["force"] != nil && boolValue(params["force"]) == nil {
+            throw WorkerFailure("invalid_request", "hades2.error.forceEquipmentUnavailable",
+                                diagnostic: "Invalid force equipment option.")
+        }
+        return try validateAcquisition(params)
+    }
+
+    static func validateChaosPair(_ params: Object) throws -> Object {
+        guard let blessing = params["blessing"] as? String, !blessing.isEmpty,
+              let curse = params["curse"] as? String, !curse.isEmpty else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectReward", diagnostic: "请选择掉落物或祝福。")
+        }
+        if let encountersRaw = params["encounters"] {
+            guard let encounters = intValue(encountersRaw), (1...100).contains(encounters) else {
+                throw WorkerFailure("invalid_request", "hades2.error.chaosEncountersRange",
+                                    diagnostic: "遭遇战次数必须是 1–100 的整数。")
+            }
+        }
+        return try validateAcquisition(params)
+    }
+
+    static func validateSpecialChoice(_ params: Object) throws -> Object {
+        guard let source = params["source"] as? String, !source.isEmpty else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectChoiceSource",
+                                diagnostic: "请选择支持原生奖励选择界面的角色。")
+        }
+        return params
+    }
+
+    static func validateTraitMutation(command: String, _ params: Object) throws -> Object {
+        let requiredStrings = ["generationId", "runId", "instanceId", "trait", "family"]
+        for key in requiredStrings {
+            guard let text = params[key] as? String, !text.isEmpty else {
+                throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+            }
+        }
+        guard let expectedLevel = intValue(params["expectedLevel"]), expectedLevel >= 1 else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+        }
+        guard let sameCount = intValue(params["expectedSameNameCount"]), sameCount >= 1 else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+        }
+        guard params["expectedRarity"] is String else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+        }
+        let remainingRaw = params["expectedRemainingUses"]
+        let hasRemaining = remainingRaw != nil && !(remainingRaw is NSNull)
+        if hasRemaining {
+            guard let remaining = finiteNumber(remainingRaw), remaining >= 0 else {
+                throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局效果。")
+            }
+        } else if command == "set_trait_remaining_uses" || command == "expire_trait" {
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局效果。")
+        }
+        if command == "set_trait_level" {
+            guard let targetLevel = intValue(params["targetLevel"]),
+                  targetLevel > expectedLevel, targetLevel <= maxTraitLevel else {
+                throw WorkerFailure("invalid_request", "hades2.error.traitLevelTargetInvalid",
+                                    diagnostic: "目标等级必须高于当前等级。")
+            }
+        }
+        if command == "set_trait_rarity" {
+            guard let rarity = params["rarity"] as? String, boonRarityTargets.contains(rarity) else {
+                throw WorkerFailure("invalid_request", "hades2.error.invalidRarityTarget", diagnostic: "最低稀有度无效。")
+            }
+        }
+        if command == "set_trait_remaining_uses" {
+            guard let targetUses = intValue(params["targetRemainingUses"]), (1...maxAmount).contains(targetUses) else {
+                throw WorkerFailure("invalid_request", "hades2.error.remainingUsesRange",
+                                    diagnostic: "剩余次数必须为 1–999999 的整数。")
+            }
+        }
+        return params
+    }
+
+    // MARK: - #1505 Room activities, garden, and world choices
+
+    private static func isASCIIIdentifier(_ text: String) -> Bool {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.first else { return false }
+        let isStart = (first >= "A" && first <= "Z") || (first >= "a" && first <= "z") || first == "_"
+        guard isStart else { return false }
+        return scalars.dropFirst().allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z") || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9") || scalar == "_"
+        }
+    }
+
+    static func validateGenerateGathering(_ params: Object) throws -> Object {
+        guard let family = params["family"] as? String, gatheringFamilies.contains(family) else {
+            throw WorkerFailure("invalid_request", "hades2.error.selectGatheringFamily", diagnostic: "请选择采集类型。")
+        }
+        guard let token = params["scopeToken"] as? String, (1...128).contains(token.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.gathering.unavailable.stale",
+                                diagnostic: "请刷新当前房间后再生成采集点。")
+        }
+        return ["family": family, "scopeToken": token]
+    }
+
+    static func validateGenerateChaosGate(_ params: Object) throws -> Object {
+        guard let token = params["scopeToken"] as? String, (1...128).contains(token.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.chaosGate.unavailable.stale",
+                                diagnostic: "请刷新当前房间后再生成混沌之门。")
+        }
+        return ["scopeToken": token]
+    }
+
+    static func validateGenerateChamberFacility(_ params: Object) throws -> Object {
+        guard let facility = params["facility"] as? String,
+              (1...48).contains(facility.unicodeScalars.count),
+              isASCIIIdentifier(facility),
+              let token = params["scopeToken"] as? String,
+              (1...128).contains(token.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.facility.unavailable.stale",
+                                diagnostic: "请刷新当前房间后再生成房间设施。")
+        }
+        return ["facility": facility, "scopeToken": token]
+    }
+
+    static func validateMatureGarden(_ params: Object) throws -> Object {
+        guard let token = params["scopeToken"] as? String, (1...128).contains(token.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.garden.unavailable", diagnostic: "hades2.garden.unavailable")
+        }
+        return ["scopeToken": token]
+    }
+
+    static func validateWorldOccurrenceApply(_ params: Object) throws -> Object {
+        guard let target = params["target"] as? String, (1...128).contains(target.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.invalidNextOccurrence", diagnostic: "下一次遭遇目标无效。")
+        }
+        return ["target": target]
+    }
+
+    static func validateWorldOccurrenceCancel(_ params: Object) throws -> Object {
+        guard let token = params["leaseToken"] as? String, (1...768).contains(token.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.invalidNextOccurrence",
+                                diagnostic: "World occurrence lease is invalid or stale.")
+        }
+        return ["leaseToken": token]
+    }
+
+    static func validateWorldExitApply(_ params: Object) throws -> Object {
+        guard let doorToken = params["doorToken"] as? String, (1...512).contains(doorToken.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.worldExitChanged",
+                                diagnostic: "World exit token is invalid or stale.")
+        }
+        guard let room = params["room"] as? String, (1...256).contains(room.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.worldExitRoomUnavailable",
+                                diagnostic: "World exit room is invalid.")
+        }
+        let rewardRaw = params["reward"]
+        if rewardRaw == nil || rewardRaw is NSNull {
+            return ["doorToken": doorToken, "room": room]
+        }
+        guard let reward = rewardRaw as? String, (1...256).contains(reward.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.worldExitRewardUnavailable",
+                                diagnostic: "World exit reward is invalid.")
+        }
+        return ["doorToken": doorToken, "room": room, "reward": reward]
+    }
+
+    static func validateWorldExitCancel(_ params: Object) throws -> Object {
+        guard let doorToken = params["doorToken"] as? String, (1...512).contains(doorToken.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.worldExitChanged",
+                                diagnostic: "World exit token is invalid or stale.")
+        }
+        guard let leaseToken = params["leaseToken"] as? String, (1...768).contains(leaseToken.unicodeScalars.count) else {
+            throw WorkerFailure("invalid_request", "hades2.error.worldExitChanged",
+                                diagnostic: "World exit lease is invalid or stale.")
+        }
+        return ["doorToken": doorToken, "leaseToken": leaseToken]
+    }
 }

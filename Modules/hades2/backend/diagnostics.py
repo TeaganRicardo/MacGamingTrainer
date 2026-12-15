@@ -1,16 +1,24 @@
 import json
 import sys
 from pathlib import Path
+from typing import Any, Callable, Optional
 
 from core.diagnostics import DiagnosticReportBuilder
 from core.reply_target import ScopedReply, reply_target
 from core.target_probe import bounded_run
-from debugger.lldb_python import probe_worker_lldb
 
 from . import localization, preparation, schema
 from .config import DISPLAY_NAME
 from .operation_budgets import LLDB_DISCOVERY_TIMEOUT_SECONDS, LLDB_PYTHON_TIMEOUT_SECONDS
 from .schema import STAT_RULES
+
+probe_worker_lldb: Optional[Callable[..., Any]]
+try:
+    from debugger.lldb_python import probe_worker_lldb as _probe_worker_lldb
+
+    probe_worker_lldb = _probe_worker_lldb
+except ModuleNotFoundError:
+    probe_worker_lldb = None
 
 _FEATURE_LABEL_KEYS = {
     'invincibility': 'hades2.feature.invincibility',
@@ -164,13 +172,16 @@ def build_diagnostics(adapter):
     except Exception as error:
         add('lldb', 'hades2.diagnostics.check.lldb', False, error)
     interpreter, backend, environment = debugger_worker_configuration()
-    worker_ok, worker_detail = probe_worker_lldb(
-        interpreter,
-        backend,
-        environment,
-        ('debugger.lldb_python', 'import_sidecar_lldb'),
-        LLDB_PYTHON_TIMEOUT_SECONDS,
-    )
+    if probe_worker_lldb is None:
+        worker_ok, worker_detail = False, 'hades2.diagnostics.detail.unavailable'
+    else:
+        worker_ok, worker_detail = probe_worker_lldb(
+            interpreter,
+            backend,
+            environment,
+            ('debugger.lldb_python', 'import_sidecar_lldb'),
+            LLDB_PYTHON_TIMEOUT_SECONDS,
+        )
     add('lldbPython', 'hades2.diagnostics.check.lldbPython', worker_ok, worker_detail)
 
     unavailable = 'hades2.diagnostics.detail.unavailable'

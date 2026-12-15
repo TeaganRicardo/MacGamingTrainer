@@ -16,9 +16,12 @@ private final class LiveLuaSource: Hades2ResidentSource {
     private var stdoutBuffer = Data()
     private let resourceRecovery: Hades2ResourceRecovery
     private let resident: Hades2ResidentProgram
+    private let timeWarpStateURL: URL?
     private var generationBootstrapped = false
     private var pendingAck = false
     private var serial = 0
+
+    var supportsTimeWarp: Bool { timeWarpStateURL != nil }
 
     init(
         luaBinary: URL,
@@ -26,9 +29,11 @@ private final class LiveLuaSource: Hades2ResidentSource {
         runtimeScript: URL,
         moduleDirectory: URL,
         lifetime: ProcessLifetime,
-        journal: RuntimeRecoveryJournal
+        journal: RuntimeRecoveryJournal,
+        timeWarpStateURL: URL? = nil
     ) throws {
         self.lifetime = lifetime
+        self.timeWarpStateURL = timeWarpStateURL
         resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: lifetime)
         resident = try Hades2ResidentProgram(moduleDirectory: moduleDirectory)
 
@@ -197,7 +202,75 @@ private final class LiveLuaSource: Hades2ResidentSource {
         try resourceRecovery.acknowledge(receipt) {}
     }
 
+    private func readTimeWarpState() -> [String: Any] {
+        guard let url = timeWarpStateURL,
+              let data = try? Data(contentsOf: url),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return ["speed": 1.0, "calls": [String]()] }
+        return dict
+    }
+
+    private func writeTimeWarpState(_ dict: [String: Any]) {
+        guard let url = timeWarpStateURL,
+              let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func maybeThrowTimeWarpError(_ state: inout [String: Any], key: String) throws {
+        guard let spec = state.removeValue(forKey: key) as? [String: Any],
+              let code = spec["code"] as? String,
+              let presentation = spec["presentation"] as? String else { return }
+        let args = (spec["arguments"] as? [Any])?.map { String(describing: $0) } ?? []
+        let diagnostic = spec["diagnostic"] as? String
+        writeTimeWarpState(state)
+        if code == "outcome_unknown" { tainted = true }
+        throw WorkerFailure(code, presentation, diagnostic: diagnostic, arguments: args)
+    }
+
+    func currentSpeed() throws -> Double {
+        guard timeWarpStateURL != nil else {
+            throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                                arguments: ["libMGTTimeWarp.dylib"])
+        }
+        var state = readTimeWarpState()
+        var calls = state["calls"] as? [String] ?? []
+        calls.append("current")
+        state["calls"] = calls
+        try maybeThrowTimeWarpError(&state, key: "nextCurrentError")
+        writeTimeWarpState(state)
+        return (state["speed"] as? NSNumber)?.doubleValue ?? 1.0
+    }
+
+    func setSpeed(_ speed: Double, requestID: String?) throws -> Double {
+        guard timeWarpStateURL != nil else {
+            throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
+                                arguments: ["libMGTTimeWarp.dylib"])
+        }
+        var state = readTimeWarpState()
+        var calls = state["calls"] as? [String] ?? []
+        calls.append("set:\(speed)")
+        state["calls"] = calls
+        try maybeThrowTimeWarpError(&state, key: "nextSetError")
+        state["speed"] = speed
+        writeTimeWarpState(state)
+        return speed
+    }
+
     func close(allowSpeedReset: Bool) throws {
+        if let _ = timeWarpStateURL {
+            var state = readTimeWarpState()
+            var calls = state["calls"] as? [String] ?? []
+            calls.append("close:\(allowSpeedReset ? "reset" : "no-reset")")
+            if allowSpeedReset && !tainted {
+                let current = (state["speed"] as? NSNumber)?.doubleValue ?? 1.0
+                if abs(current - 1.0) > 1e-6 {
+                    calls.append("reset-on-close:1.0")
+                    state["speed"] = 1.0
+                }
+            }
+            state["calls"] = calls
+            writeTimeWarpState(state)
+        }
         try? stdinHandle.close()
         if process.isRunning {
             process.terminate()
@@ -228,13 +301,15 @@ extension Hades2Worker {
         )
         let presence = Hades2Presence(directory: dataDirectory, probe: probe)
         let profiles = try Hades2Profiles(directory: dataDirectory, home: home, manifest: manifest, recovery: presence.recovery())
+        let timeWarpStateURL = env["MGT_LIVE_TIME_WARP_STATE"].map { URL(fileURLWithPath: $0) }
         let source = try LiveLuaSource(
             luaBinary: luaBinary,
             fixtureScript: fixtureScript,
             runtimeScript: runtimeScript,
             moduleDirectory: moduleDirectory,
             lifetime: lifetime,
-            journal: presence.journal
+            journal: presence.journal,
+            timeWarpStateURL: timeWarpStateURL
         )
         let text = Hades2InstalledText(game: gameBundle)
         let reader = Hades2SnapshotReader(source: source, text: text, journal: presence.journal)

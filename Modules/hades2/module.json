@@ -23,7 +23,7 @@
   },
   "steamAppId": "1145350",
   "buildRequirements": {
-    "lldbPython": true,
+    "swiftWorker": true,
     "processTimeWarp": true,
     "debuggerEntitlement": true,
     "entitlements": "backend/trainer-entitlements.plist",
