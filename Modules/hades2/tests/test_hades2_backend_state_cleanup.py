@@ -221,6 +221,58 @@ struct Main {
               !metricModel.canEditVital("health", field: "current"),
               "native zero disappeared or display evidence granted edit authority")
 
+        // A lost reply may echo the pre-action snapshot (including counts and
+        // lock flags). Keep the connection, receipt and saved intent, not the echo.
+        let baseline: [String: Any] = [
+            "connected": true, "pid": 4242, "status": "ready", "health": 75, "healthLocked": true,
+            "desiredFeatures": ["invincibility": true], "activeFeatures": ["invincibility": true],
+            "desiredLocks": ["rerolls": 13], "rerolls": 13, "rerollsLocked": true,
+            "resources": [["id": "MetaCurrency", "name": "骨骸", "englishName": "Bones", "count": 17]],
+            "biomeTime": 22, "spellCharge": 3, "stats": ["dodge": ["value": 19, "locked": true]],
+        ]
+        metricModel.applyBackendPayload(baseline)
+        check(metricModel.resources.first?.count == 17 && metricModel.healthLocked && metricModel.dodgeLocked,
+              "fixture did not publish live values")
+        var lost = baseline
+        lost["status"] = "restart_required"
+        lost["recovery"] = ["outcome": "unknown", "method": "set_resource", "pid": 4242] as [String: Any]
+        for reply in [lost, ["resources": baseline["resources"]!, "health": 75]] {
+            metricModel.applyBackendPayload(reply)
+            check(metricModel.connected && metricModel.pid == 4242 && metricModel.status == "restart_required"
+                  && metricModel.recoveryText?.key == "hades2.error.restartRequired"
+                  && metricModel.invincibility && metricModel.desiredLocks.rerolls == 13,
+                  "unknown reply disconnected the owner or discarded recovery or intent")
+            check(metricModel.health == nil && !metricModel.healthLocked && metricModel.resources.isEmpty
+                  && metricModel.rerolls == nil && !metricModel.rerollsLocked && metricModel.biomeTime == nil
+                  && metricModel.spellCharge == nil && !metricModel.dodgeLocked && metricModel.dodgeValue == nil
+                  && metricModel.activeFeatures.isEmpty,
+                  "unknown reply presented pre-action observations as current")
+        }
+
+        // A confirmed result with a lost acknowledgement is not an unknown action.
+        var confirmed = baseline
+        confirmed["connected"] = false
+        confirmed["status"] = "restart_required"
+        confirmed["recovery"] = ["outcome": "confirmed", "method": "lock_vital", "pid": 4242] as [String: Any]
+        metricModel.applyBackendPayload(confirmed)
+        check(metricModel.health == 75 && metricModel.healthLocked
+              && metricModel.recoveryText?.key == "hades2.recovery.confirmed",
+              "confirmed result lost the decoded lock or receipt")
+        var waiting = baseline
+        waiting["status"] = "waiting"
+        waiting["hasCurrentRuntimeObservations"] = false
+        waiting["recovery"] = NSNull()
+        for enabled in [true, false] {
+            waiting["desiredFeatures"] = ["invincibility": enabled]
+            metricModel.applyBackendPayload(waiting)
+            check(metricModel.connected && metricModel.status == "waiting" && metricModel.invincibility == enabled
+                  && metricModel.health == nil && metricModel.activeFeatures.isEmpty && metricModel.resources.isEmpty,
+                  "waiting profile or reset revived withdrawn observations")
+        }
+        metricModel.applyBackendPayload(baseline)
+        check(metricModel.health == 75 && metricModel.resources.first?.count == 17,
+              "new observations did not resume after recovery")
+
         // Pending resources resolve the catalog name in the current language.
         // An unloaded catalog retains the resource's identity.
         model.applyBackendPayload([

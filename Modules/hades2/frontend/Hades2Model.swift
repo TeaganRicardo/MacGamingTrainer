@@ -178,7 +178,16 @@ final class Hades2TrainerModel: TrainerHostModel {
     @ObservationIgnored private var receiptPresentedDuringReply = false
     @ObservationIgnored private var presentedDataMigrationWarning = false
     private(set) var receivedActionResultText: TrainerTextToken?
-    private(set) var recoveryText: TrainerTextToken?
+    private enum RecoveryOutcome: String { case unknown, confirmed, unavailable }
+    private var recoveryOutcome: RecoveryOutcome?
+    var recoveryText: TrainerTextToken? {
+        switch recoveryOutcome {
+        case .unknown: TrainerTextToken(key: "hades2.error.restartRequired")
+        case .confirmed: TrainerTextToken(key: "hades2.recovery.confirmed")
+        case .unavailable: TrainerTextToken(key: "hades2.error.recoveryFailed")
+        case nil: nil
+        }
+    }
     @ObservationIgnored private var recoveryTargetPID: Int?
     private(set) var runtimeIssuePresentations: [Hades2RuntimeIssuePresentation] = []
     @ObservationIgnored private var runtimeFeatureErrors: [String: String] = [:]
@@ -775,7 +784,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             resetTargetObservation()
             status = observation.isRunning ? "disconnected" : "not_running"
         }
-        recoveryText = nil
+        recoveryOutcome = nil
         recoveryTargetPID = nil
         launchAttachGate.targetLifetimeChanged()
         pendingRunReadySignal = false
@@ -978,8 +987,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         connected = false
         scene = "unknown"
         capabilities = [:]
-        activeFeatures = [:]
-        dormantFeatures = [:]
         featureSupport = [:]
         statSupport = [:]
         statAvailable = [:]
@@ -1000,8 +1007,16 @@ final class Hades2TrainerModel: TrainerHostModel {
         runtimeIssuePresentations = []
         runtimeFeatureErrors = [:]
         runtimeFeaturePresentationTokens = [:]
-        // Durable targets stay in desiredLocks; every live value and lock
-        // needs a new resident observation after this lifetime ends.
+        materialObservationVersion = nil
+        retireLiveBoonCatalog()
+        retireObservedValues()
+    }
+
+    // A lost reply invalidates the pre-action values, not the connection
+    // or the saved targets. A confirmed result with a lost ACK stays valid.
+    private func retireObservedValues() {
+        activeFeatures = [:]
+        dormantFeatures = [:]
         health = nil
         maxHealth = nil
         mana = nil
@@ -1045,8 +1060,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         runCount = nil
         elements = ElementCount.inDisplayOrder([])
         resources = []
-        materialObservationVersion = nil
-        retireLiveBoonCatalog()
     }
 
     private func retireRoomActionTargets() {
@@ -1081,21 +1094,16 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     private func applyRecoveryPatch(_ value: Any?) {
         guard let recovery = value as? [String: Any] else {
-            recoveryText = nil
+            recoveryOutcome = nil
             recoveryTargetPID = nil
             return
         }
         let recoveryPID = recovery["pid"] as? Int
         let observedPID = services.targetObservation.processIdentifier.map(Int.init) ?? pid
         if let observedPID, let recoveryPID, observedPID != recoveryPID { return }
-        let key: String
-        switch recovery["outcome"] as? String {
-        case "unknown": key = "hades2.error.restartRequired"
-        case "confirmed": key = "hades2.recovery.confirmed"
-        default: key = "hades2.error.recoveryFailed"
-        }
         recoveryTargetPID = recoveryPID ?? observedPID
-        recoveryText = TrainerTextToken(key: key)
+        recoveryOutcome = (recovery["outcome"] as? String).flatMap(RecoveryOutcome.init) ?? .unavailable
+        if recoveryOutcome == .unknown { retireObservedValues() }
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
@@ -1154,7 +1162,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         // Recovery belongs to the game lifetime and survives backend stops.
         // Sparse replies preserve it; an explicit null or new PID retires it.
         if let pid, let recoveryTargetPID, pid != recoveryTargetPID {
-            recoveryText = nil
+            recoveryOutcome = nil
             self.recoveryTargetPID = nil
         }
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
@@ -1182,8 +1190,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         if let value = patch.runtimeImageRequired { runtimeImageRequired = value }
         if let value = patch.scene { scene = value }
         if let value = patch.capabilities { capabilities = value }
-        if let value = patch.activeFeatures { activeFeatures = value }
-        if let value = patch.dormantFeatures { dormantFeatures = value }
         if let value = patch.featureSupport { featureSupport = value }
         if patch.featureErrors.isPresent {
             runtimeFeatureErrors = patch.featureErrors.value ?? [:]
@@ -1230,7 +1236,6 @@ final class Hades2TrainerModel: TrainerHostModel {
             }
             if patch.gardenScopeToken.isPresent { gardenScopeToken = patch.gardenScopeToken.value }
         }
-        if patch.biomeTime.isPresent { biomeTime = patch.biomeTime.value }
         if patch.warningArguments.isPresent { warningArguments = patch.warningArguments.value ?? [:] }
         if patch.warningText.isPresent {
             let nextWarning = patch.warningText.value ?? ""
@@ -1265,7 +1270,11 @@ final class Hades2TrainerModel: TrainerHostModel {
 
         applyManagementPatch(patch)
 
+        guard patch.hasCurrentRuntimeObservations != false, recoveryOutcome != .unknown else { return }
+        if let value = patch.activeFeatures { activeFeatures = value }
+        if let value = patch.dormantFeatures { dormantFeatures = value }
         applyLockProjection(patch)
+        if patch.biomeTime.isPresent { biomeTime = patch.biomeTime.value }
         if patch.spellCharge.isPresent { spellCharge = patch.spellCharge.value }
         if patch.spellChargeCost.isPresent { spellChargeCost = patch.spellChargeCost.value }
         if patch.runCount.isPresent { runCount = patch.runCount.value }
