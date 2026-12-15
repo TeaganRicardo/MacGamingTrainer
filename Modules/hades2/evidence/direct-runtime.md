@@ -1,6 +1,6 @@
 # Hades II Direct runtime & packaging evidence (#1503–#1509)
 
-2026-12-15 · Apple Silicon (`macOS 27.0.1`, Build `26A434`, `arm64`, `Apple Swift 6.4.2`) · **Build-host verification on disposable owned fixtures and locally built ad-hoc archives.** Neither a separate clean runtime Mac without Xcode/CLT nor a real installed Hades II game process was attached in this verification pass.
+2026-12-15 · Apple Silicon (`macOS 27.0.1`, Build `26A434`, `arm64`, `Apple Swift 6.4.2`) · **Build-host verification on disposable owned fixtures and locally built ad-hoc archives.** This pass did not verify a real Hades II game session or an independent runtime Mac without full Xcode.
 
 ## Packaged App verification (#1509)
 
@@ -10,6 +10,8 @@ Switching `Modules/hades2/module.json` to `"swiftWorker": true` and removing `"l
 | --- | --- | --- | --- | --- | --- |
 | `hades2` (standalone) | `hades2.zip` | 5.6 MB | `888e8d22fba6d73a3389b6783393aa78f38d2e1e63f379f36d8c6cf49915e4db` | `hades2 (Swift, local slice): extracted worker hello and shutdown verified` | Absent |
 | `all` (unified: `hades2`, `hades`, `deadcells`) | `all.zip` | 38 MB | `67b896c8eb1bdd89664faa5eed06c4a333dcb1a175523d5864953d27dba2ed14` | `hades2 (Swift)`, `hades (Swift)`, `deadcells (arm64)` hello and shutdown verified | Absent |
+
+The local archive probes establish that each selected worker answers `hello` and shuts down after extraction. They do not establish that the unified Host workflow works with another module active. In [#1648’s hosted PR run](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/49531480169), the Hades II diagnostic build passed and the unified App job was skipped.
 
 Checked properties on extracted archives:
 
@@ -31,9 +33,14 @@ All measurements below were collected on Apple Silicon (`macOS 27.0.1`, Build `2
 
 ## Evidence still missing / not verified here
 
+[#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509) calls for more than package and worker startup checks.
+
 | Verification dimension | Status | Notes |
 | --- | --- | --- |
-| Clean runtime Mac without Xcode (`CLT only`) | Unverified | Build host has Xcode / developer toolchain installed. |
-| Clean runtime Mac without Xcode or CLT | Unverified | Needs relocation of a signed archive onto an independent clean runtime Mac. |
-| Developer ID signed & notarized archive | Unverified | Local packaging verification used ad-hoc signing; CI/release signs with configured credentials. |
+| Standalone versus unified Host workflow | Unverified | The archive probes do not exercise Hades II through the Host with a sibling module active. |
+| Previous-release rollback between sessions | Unverified | No round trip with existing profiles, Save data, and unresolved receipts was recorded. |
+| Performance versus the optimized Python baseline | Unverified | The fixture timings are not a matched comparison of startup, cold and warm connection, first ready, action p50/p95, or peak memory. |
+| Independent runtime Mac without Xcode (`CLT only`) | Unverified | The build host had Xcode. Record CLT, Rosetta where applicable, and other prerequisites separately. |
+| Independent runtime Mac without Xcode or CLT | Unverified | No relocated signed archive was verified in this environment. |
+| Developer ID signed and notarized archive | Not produced by the current workflow | Local archives were signed ad hoc. The [release workflow](../../../.github/workflows/release.yml) verifies a fresh extraction of the ad-hoc signed build and publishes that ZIP unchanged; it does not add Developer ID signing or notarization. |
 | Real installed Hades II Steam game process | Unverified | Unattended smoke tests do not attach to or inject code into a real game process. Real-game first connect, reconnect, actions, Time Warp, and clean shutdown remain for interactive owner acceptance. |
