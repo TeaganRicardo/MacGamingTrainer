@@ -22,8 +22,12 @@ damaged slot readable as a source. It never writes through on Open.
 On confirmation, the worker rereads the source and verifies both previewed
 digests, including a second target check against the bytes Core actually
 captured. The game must be stopped. Core creates a verified, protected
-`preRestore` snapshot before replacing only the chosen slot. The original
-damaged bytes are included in that snapshot. Installation is atomic and
+`preRestore` snapshot before replacing only the chosen slot. This is a
+regular whole-set backup that contains the original damaged bytes, sibling
+slots, and active marker. The recovery itself replaces only the confirmed
+slot. A later explicit Restore of the backup uses the normal whole-set
+rules: it restores sibling progress and the marker to their saved state
+and removes files not in the backup. Do not present it as a one-slot Undo. Installation is atomic and
 the replacement has to read back byte-for-byte and decode. Failure follows
 the existing Core rollback path, preserving later independent saves and
 reporting an unresolved claim if rollback cannot complete.
@@ -38,3 +42,5 @@ The offline fixture `test_hades2_worker_save_selection.py` exercises the
 Hades II save-facing Swift adapter with independent v17 and v18 bytes,
 managed snapshot tampering, stale/removed target, source change, simulated
 game start after the atomic replacement, and live/snapshot source success.
+It also checks complete backup membership and explicitly restores the
+protected backups produced by both successful and rolled-back recoveries.

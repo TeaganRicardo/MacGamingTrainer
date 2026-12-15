@@ -245,8 +245,32 @@ precondition(final["recovered"] as? Bool == true)
 expected["Profile4.sav"] = before["Profile1_Temp.sav"]
 try require(try contents() == expected, "live-source repair reserialized data or changed an unrelated slot")
 
+// Repair changed one slot, but both protected preRestore snapshots are
+// ordinary full-set backups, not a single-slot undo format. Inspect bytes
+// independently, then explicitly restore each through the public save route.
+func restoreFullBackup(_ id: String, expected: [String: Data]) throws {
+    let snapshot = try service.snapshot(id)
+    precondition(snapshot.manifest["schemaVersion"] as? Int == 1)
+    precondition(snapshot.manifest["origin"] as? String == "preRestore" && snapshot.manifest["protected"] as? Bool == true)
+    let saved = try Dictionary(uniqueKeysWithValues: snapshot.files.map { ($0.key.relativePath, try $0.data()) })
+    try require(saved == expected, "repair snapshot omitted a sibling or marker")
+    let newcomer = saves.appendingPathComponent("Profile98.sav")
+    try expected["Profile1_Temp.sav"]!.write(to: newcomer)
+    try Data("changed after backup".utf8).write(to: saves.appendingPathComponent("activeProfile"))
+    try expected["Profile1_Temp.sav"]!.write(to: saves.appendingPathComponent("Profile3.sav"))
+
+    let reply = try worker.hades2("core.save.restore", params: ["snapshotId": id, "preserveCurrent": false])
+    let operation = reply["operation"] as! SaveObject
+    precondition(operation["restored"] as? Bool == true && operation["fileCount"] as? Int == expected.count)
+    try require(try contents() == expected, "explicit whole-set restore did not reproduce the complete snapshot")
+}
+
+try restoreFullBackup(originalID, expected: immediatelyBefore)
+try restoreFullBackup(afterFailure[0]["id"] as! String, expected: before)
+
 print("hades2_save_source_classification_and_explicit_target_ok")
 print("hades2_confirmed_single_slot_recovery_and_rollback_ok")
+print("hades2_repair_checkpoints_are_full_set_restore_snapshots_ok")
 '''
 
 
