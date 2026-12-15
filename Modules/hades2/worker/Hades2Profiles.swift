@@ -100,6 +100,10 @@ final class Hades2Profiles {
         return observation()
     }
 
+    func markRuntimeImageRequired() {
+        scan.markRuntimeImageRequired()
+    }
+
     func disconnected(refreshRecoveryFrom presence: Hades2Presence? = nil) -> WorkerReply {
         scan.disconnect(refreshRecoveryFrom: presence)
         return observation()

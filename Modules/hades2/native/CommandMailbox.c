@@ -162,6 +162,10 @@ static int verifyImage(uintptr_t base, char *output, size_t capacity) {
 #undef RESOLVE_API
 #else
     memset(&candidate, 0, sizeof(candidate));
+#define RESOLVE_FIXTURE_API(result, name, arguments, rva, prefix) \
+    candidate.name = (result (*) arguments)dlsym(RTLD_DEFAULT, "mgt_fixture_lua_" #name);
+    LUA_APIS(RESOLVE_FIXTURE_API)
+#undef RESOLVE_FIXTURE_API
 #endif
     if (atomic_load_explicit(&hook_installed, memory_order_acquire)) {
         uint8_t expected[16], observed[16];

@@ -2,7 +2,7 @@ import Foundation
 
 /// observe_status reads only the current process identity and the recovery file.
 /// It cannot bind a runtime, perform a resident read or acknowledge a receipt.
-struct Hades2Presence {
+final class Hades2Presence {
     static func waiting(_ owner: ProcessLifetime) -> [String: Any] {
         [
             "pid": owner.pid, "connected": true, "status": "waiting", "scene": "loading",
@@ -47,14 +47,27 @@ struct Hades2Presence {
     }
 
     private let probe: BackendTargetProbe
-    private let journal: RuntimeRecoveryJournal
-    private let refusedImage: ProcessLifetime?
+    let journal: RuntimeRecoveryJournal
+    private var refusedImage: ProcessLifetime?
 
     init(directory: URL, probe: BackendTargetProbe, refusedImage: ProcessLifetime? = nil) {
         self.probe = probe
         self.refusedImage = refusedImage
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
                                          codec: JournalFormat.receipts(version: 1))
+    }
+
+    func recordRefusedImage(_ owner: ProcessLifetime) {
+        refusedImage = owner
+    }
+
+    func clearRefusedImage(ifReplacedBy owner: ProcessLifetime?) {
+        guard let refusedImage else { return }
+        if let owner {
+            if owner.pid != refusedImage.pid || owner.replaces(refusedImage) {
+                self.refusedImage = nil
+            }
+        }
     }
 
     func recovery(observing owner: ProcessLifetime? = nil) -> [String: Any]? {

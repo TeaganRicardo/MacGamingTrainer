@@ -131,6 +131,17 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
         return lifetime
     }
 
+    func warmPing(until deadline: ContinuousClock.Instant) throws -> MailboxReply? {
+        guard let mode = transcript.connect, mode.hasPrefix("warm:") else { return nil }
+        self.deadline = deadline
+        try record("warmPing")
+        let kind = String(mode.dropFirst("warm:".count))
+        if kind == "wrongPeer" { throw MailboxFailure.wrongPeer }
+        if kind == "absent" { return nil }
+        return MailboxReply(status: kind == "rejected" ? 1 : 0, value: UInt32(lifetime.pid), number: 0,
+                            ready: kind != "notReady", tainted: kind == "tainted", diagnostic: "")
+    }
+
     func bootstrap(_ request: MailboxBootstrapRequest) throws -> [String: Any] {
         precondition(request.lifetime.same(lifetime) && request.socketPath == socketPath)
         deadline = request.deadline
