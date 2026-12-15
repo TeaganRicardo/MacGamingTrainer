@@ -1,5 +1,81 @@
 import Darwin
 import Foundation
+import Security
+
+/// Host identity stamped into the signed App, independent of game and worker versions.
+struct TrainerAppBuildIdentity: Codable, Equatable, Sendable {
+    static let current = TrainerAppBuildIdentity()
+
+    let version: String
+    let build: String
+    let codeDirectoryHash: String
+    let origin: String
+    let sourceRevision: String
+    let sourceState: String
+    let productSelection: String
+    let moduleIDs: [String]
+
+    private init() {
+        let signing = Self.runningSigningInformation()
+        let info = signing[kSecCodeInfoPList as String] as? [String: Any] ?? [:]
+        let stamp = info["MGTBuildIdentity"] as? [String: Any] ?? [:]
+        version = Self.token(info["CFBundleShortVersionString"]) ?? "unknown"
+        build = Self.token(info["CFBundleVersion"]) ?? "unknown"
+        let hash = signing[kSecCodeInfoUnique as String] as? Data
+        codeDirectoryHash = hash?.map { String(format: "%02x", $0) }.joined() ?? "unknown"
+        let origin = stamp["origin"] as? String
+        self.origin = origin.flatMap { ["ci", "local"].contains($0) ? $0 : nil } ?? "unknown"
+        let revision = Self.hex(stamp["sourceRevision"], lengths: [40, 64])
+        sourceRevision = revision ?? "unknown"
+        let state = stamp["sourceState"] as? String
+        sourceState = revision == nil ? "unknown" : state.flatMap { ["clean", "dirty"].contains($0) ? $0 : nil } ?? "unknown"
+        productSelection = Self.token(stamp["productSelection"]) ?? "unknown"
+        moduleIDs = (stamp["moduleIDs"] as? [String] ?? []).compactMap(Self.token)
+    }
+
+    /// Bind the on-disk signature to the running process before reading the
+    /// hash and sealed Info.plist from that same signing object. Bundle.main's
+    /// Info.plist alone can belong to a replacement App at the old path.
+    private static func runningSigningInformation() -> [String: Any] {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCheckValidity(code, .noNetworkAccess, nil) == errSecSuccess else { return [:] }
+        var signed: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &signed) == errSecSuccess, let signed else { return [:] }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(signed, [], &info) == errSecSuccess else { return [:] }
+        return info as? [String: Any] ?? [:]
+    }
+
+    private static func hex(_ raw: Any?, lengths: Set<Int>) -> String? {
+        guard let value = raw as? String, lengths.contains(value.utf8.count),
+              value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return value
+    }
+
+    static func token(_ raw: Any?) -> String? {
+        guard let value = raw as? String, (1...80).contains(value.utf8.count),
+              value.utf8.allSatisfy({
+                  (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
+                      [43, 45, 46, 95].contains($0)
+              }) else { return nil }
+        return value
+    }
+
+    var jsonObject: [String: Any] {
+        [
+            "version": version, "build": build, "codeDirectoryHash": codeDirectoryHash, "origin": origin,
+            "sourceRevision": sourceRevision, "sourceState": sourceState,
+            "productSelection": productSelection, "moduleIDs": moduleIDs,
+        ]
+    }
+
+    var logFields: String {
+        "app=\(version) build=\(build) appCDHash=\(codeDirectoryHash) appOrigin=\(origin) " +
+            "appRevision=\(sourceRevision) appSourceState=\(sourceState) " +
+            "appSelection=\(productSelection) appModules=\(moduleIDs.joined(separator: ","))"
+    }
+}
 
 /// Sole persistent Trainer log owner for one game module.
 ///
@@ -76,6 +152,7 @@ package final class TrainerLogSink {
         let targetPID: Int32?
         let appVersion: String
         let appBuild: String
+        let appIdentity: TrainerAppBuildIdentity?
         var gameVersion: String?
         var runtimeRevision: String?
         var state: SessionState
@@ -85,7 +162,7 @@ package final class TrainerLogSink {
 
         private enum CodingKeys: String, CodingKey {
             case schemaVersion, id, startedAt, endedAt, targetProcessName, targetBundleIdentifier
-            case targetPID, appVersion, appBuild, gameVersion, runtimeRevision, state, endReason, streams, legacy
+            case targetPID, appVersion, appBuild, appIdentity, gameVersion, runtimeRevision, state, endReason, streams, legacy
         }
 
         init(from decoder: Decoder) throws {
@@ -111,6 +188,7 @@ package final class TrainerLogSink {
                 targetPID: try fields.decodeIfPresent(Int32.self, forKey: .targetPID),
                 appVersion: try fields.decode(String.self, forKey: .appVersion),
                 appBuild: try fields.decode(String.self, forKey: .appBuild),
+                appIdentity: try fields.decodeIfPresent(TrainerAppBuildIdentity.self, forKey: .appIdentity),
                 gameVersion: try fields.decodeIfPresent(String.self, forKey: .gameVersion),
                 runtimeRevision: revision,
                 state: try fields.decode(SessionState.self, forKey: .state),
@@ -129,6 +207,7 @@ package final class TrainerLogSink {
             targetPID: Int32?,
             appVersion: String,
             appBuild: String,
+            appIdentity: TrainerAppBuildIdentity? = nil,
             gameVersion: String?,
             runtimeRevision: String?,
             state: SessionState,
@@ -145,6 +224,7 @@ package final class TrainerLogSink {
             self.targetPID = targetPID
             self.appVersion = appVersion
             self.appBuild = appBuild
+            self.appIdentity = appIdentity
             self.gameVersion = gameVersion
             self.runtimeRevision = runtimeRevision
             self.state = state
@@ -154,6 +234,7 @@ package final class TrainerLogSink {
         }
     }
 
+    let appIdentity = TrainerAppBuildIdentity.current
     let url: URL
     let hostURL: URL
     package let historyURL: URL
@@ -539,7 +620,7 @@ package final class TrainerLogSink {
                 }
                 activeSession = resumed
                 try appendLocked(
-                    "session resume id=\(resumed.id) targetPID=\(pid)",
+                    "session resume id=\(resumed.id) targetPID=\(pid) \(appIdentity.logFields)",
                     source: Stream.host.rawValue
                 )
                 return
@@ -567,8 +648,9 @@ package final class TrainerLogSink {
             targetProcessName: identity.processName,
             targetBundleIdentifier: identity.bundleIdentifier,
             targetPID: identity.processIdentifier,
-            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
-            appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+            appVersion: appIdentity.version,
+            appBuild: appIdentity.build,
+            appIdentity: appIdentity,
             gameVersion: nil,
             runtimeRevision: nil,
             state: .active,
@@ -591,7 +673,7 @@ package final class TrainerLogSink {
         try writeSessionRecord(record)
         try writeCurrentSessionPointerLocked(id: record.id)
         try appendLocked(
-            "session start id=\(record.id) target=\(record.targetProcessName) bundle=\(record.targetBundleIdentifier) targetPID=\(record.targetPID.map { String($0) } ?? "unknown") app=\(record.appVersion) build=\(record.appBuild)",
+            "session start id=\(record.id) target=\(record.targetProcessName) bundle=\(record.targetBundleIdentifier) targetPID=\(record.targetPID.map { String($0) } ?? "unknown") \(appIdentity.logFields)",
             source: Stream.host.rawValue
         )
     }

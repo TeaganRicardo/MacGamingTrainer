@@ -7,6 +7,19 @@ Use this checklist for release work, not for every fix.
 - Update the product version and build number in [Info.plist](../../Info.plist). New games are a MINOR bump; fixes are PATCH.
 - The manual Release workflow builds `main`, publishes the ZIP and its SHA-256, and tags it as `vX.Y.Z` or `vX.Y.Z+bN` for a later build of the same version. Never move or reuse a tag.
 
+The Host session manifest and diagnostics export record `appIdentity`: version/build, the
+source revision and clean/dirty state captured when packaging started, the product selection
+and module IDs, and the running slice's signed CodeDirectory hash. Match that hash against the
+extracted App with `codesign --display --verbose=4` (specify the running architecture for a
+universal App). It identifies signed code, not the downloaded ZIP; use the released
+SHA-256 for download verification. A dirty build's revision is its base commit, not the
+uncommitted changes. Older packages without a stamp report unknown source information.
+The Host matches the signed metadata to the running process without network access. If it
+cannot verify that the signature still belongs to the process (for example, the App on
+disk was replaced while it was running), it reports unknown rather than reading the new App's stamp.
+An exported log's session manifest keeps its original App identity even if a newer App
+resumes the session; the export's top-level identity identifies the exporter.
+
 ## Product checks
 
 1. Build the release head with `./build.sh` and launch it. At minimum width (about 760 pt), check Chinese and English layouts: picker lanes, trailing badges, sliders, labels, clipping, and raw localization keys. Switch games with a draft or inactive page open and verify that switching leaves the hidden page untouched. Check that Search, Shortcuts, Save Manager and Diagnostics render and that the App quits cleanly.

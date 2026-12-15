@@ -2,10 +2,47 @@
 
 import json
 from pathlib import Path
+import sys
 import subprocess
 from tempfile import TemporaryDirectory
 
 from reference_module_project import MODULE_ID, create_project, stage_project, tool
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+from package_app import app_build_identity
+
+
+def test_build_identity_checkout_states():
+    selection = {"id": MODULE_ID, "moduleIDs": [MODULE_ID]}
+    with TemporaryDirectory(prefix="mgt-build-identity-") as temporary:
+        base = Path(temporary).resolve()
+        unknown = app_build_identity(base, selection)
+        assert unknown["sourceRevision"] == unknown["sourceState"] == unknown["origin"] == "unknown"
+        source = base / "source"
+        source.mkdir()
+        index_project(source)
+        nested = source / "not-the-checkout-root"
+        nested.mkdir()
+        assert app_build_identity(nested, selection)["sourceRevision"] == "unknown"
+        tracked = source / "tracked"
+        tracked.write_text("one")
+        subprocess.run(["git", "-C", str(source), "add", "tracked"], check=True)
+        subprocess.run(["git", "-C", str(source), "-c", "user.name=fixture",
+                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+                        "commit", "-qm", "fixture"], check=True)
+        clean = app_build_identity(source, selection)
+        assert clean["sourceState"] == "clean" and len(clean["sourceRevision"]) in [40, 64]
+        assert app_build_identity(source, selection) == clean
+        tracked.write_text("two")
+        dirty = app_build_identity(source, selection)
+        assert dirty["sourceState"] == "dirty" and dirty["sourceRevision"] == clean["sourceRevision"]
+        assert set(dirty) == {"sourceRevision", "sourceState", "origin", "productSelection", "moduleIDs"}
+        subprocess.run(["git", "-C", str(source), "add", "tracked"], check=True)
+        assert app_build_identity(source, selection)["sourceState"] == "dirty"
+        subprocess.run(["git", "-C", str(source), "restore", "--source=HEAD", "--staged", "--worktree", "tracked"],
+                       check=True)
+        (source / "new-source").write_text("untracked")
+        assert app_build_identity(source, selection)["sourceState"] == "dirty"
 
 
 def index_project(checkout):
@@ -87,6 +124,7 @@ def test_declared_lua_is_in_packaging_inventory():
 
 
 if __name__ == "__main__":
+    test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()
     print("build_input_contract_ok")

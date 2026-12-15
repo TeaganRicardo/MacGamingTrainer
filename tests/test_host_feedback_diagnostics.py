@@ -2,10 +2,15 @@
 
 MGT_PLATFORM = "macos"
 
+import json
+import os
 from pathlib import Path
+import plistlib
+import selectors
 import shutil
 import subprocess
 import tempfile
+import sys
 from swift_test_compiler import compile_swift_test
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +65,12 @@ struct StubModule: TrainerGameModule {
 @main
 struct HostFeedbackDiagnosticsTest {
     static func main() throws {
+        if CommandLine.arguments.dropFirst() == ["--wait-before-build-identity"] {
+            // The owner replaces the bundle at this path before the first read.
+            // Use raw stdout so the handshake cannot be stuck in a stdio buffer.
+            FileHandle.standardOutput.write(Data("ready\n".utf8))
+            precondition(readLine() == "continue")
+        }
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("mgt-host-feedback-diag-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
@@ -188,6 +199,10 @@ struct HostFeedbackDiagnosticsTest {
         logSink.flush()
 
         let report: [String: Any] = [
+            "appIdentity": ["sourceRevision": "not the Host identity"],
+            "backendVersion": "9.8-worker",
+            "protocolVersion": 6,
+            "moduleProtocolVersion": 34,
             "checks": [
                 ["name": "stub.diagnostics.check", "nameArguments": ["arg1"], "ok": true, "detail": "ok"],
             ],
@@ -203,7 +218,22 @@ struct HostFeedbackDiagnosticsTest {
         }
         precondition(exportedFilename == "Stub-Diagnostics.json", "unexpected export filename")
         let exportedJSON = try JSONSerialization.jsonObject(with: exportedData!) as! [String: Any]
+        let appIdentity = exportedJSON["appIdentity"] as! [String: Any]
+        let workerIdentity = exportedJSON["workerIdentity"] as! [String: Any]
+        precondition(workerIdentity["backendVersion"] as? String == "9.8-worker")
+        precondition(workerIdentity["moduleProtocolVersion"] as? Int == 34)
+        precondition(workerIdentity["sourceRevision"] == nil)
         let logs = exportedJSON["logs"] as! [String: String]
+        let manifest = try JSONSerialization.jsonObject(with: Data(logs["manifest.json"]!.utf8)) as! [String: Any]
+        precondition(NSDictionary(dictionary: appIdentity) == NSDictionary(dictionary: manifest["appIdentity"] as! [String: Any]))
+        precondition(manifest["appVersion"] as? String == appIdentity["version"] as? String)
+        precondition(manifest["appBuild"] as? String == appIdentity["build"] as? String)
+        for (label, key) in [("appCDHash", "codeDirectoryHash"), ("appOrigin", "origin"), ("appRevision", "sourceRevision"),
+                             ("appSourceState", "sourceState"), ("appSelection", "productSelection")] {
+            precondition(logs["host.log"]!.contains("\(label)=\(appIdentity[key] as! String)"))
+        }
+        let identityData = try JSONSerialization.data(withJSONObject: appIdentity, options: [.sortedKeys])
+        print("appIdentity: " + String(decoding: identityData, as: UTF8.self))
         precondition(logs["host.log"]?.isEmpty == false && logs["runtime.log"]?.contains("session runtime line") == true,
                      "Host export must bundle active TrainerLogSink session streams")
         let unmatched = try diagnostics.buildExportData(report: report, expectedTarget: (true, 4243))
@@ -309,6 +339,105 @@ with tempfile.TemporaryDirectory(prefix="mgt-host-feedback-diag-") as temporary:
         swiftc=SWIFT,
         cwd=ROOT,
     )
-    result = subprocess.run([str(executable)], text=True, capture_output=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "host_feedback_diagnostics_ok" in result.stdout
+    def export_identity(stdout):
+        assert "host_feedback_diagnostics_ok" in stdout
+        return json.loads(next(line.removeprefix("appIdentity: ") for line in stdout.splitlines()
+                               if line.startswith("appIdentity: ")))
+
+    def check_export(binary):
+        result = subprocess.run([str(binary)], cwd=temp, text=True, capture_output=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return export_identity(result.stdout)
+
+    unstamped = check_export(executable)
+    assert unstamped["sourceRevision"] == unstamped["sourceState"] == "unknown"
+    assert unstamped["productSelection"] == "unknown" and unstamped["moduleIDs"] == []
+
+    # Use the actual packaging CLI to stamp two same-version bundles, then
+    # move and run the Core diagnostics harness from each, outside the checkout.
+    source = temp / "private-build-source"
+    source.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
+
+    git("init", "-q")
+    (source / "fixture").write_text("tracked content")
+    git("add", "fixture")
+    git("-c", "user.name=private-build-user", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    sha = git("rev-parse", "HEAD")
+    manifest = temp / "selection.json"
+    module_ids = ["fixture_alpha", "fixture_beta"]
+    manifest.write_text(json.dumps({"id": "all", "moduleIDs": module_ids}))
+    asset = temp / "assets.plist"
+    asset.write_bytes(plistlib.dumps({"NSAccentColorName": "AccentColor"}))
+
+    def build_export(origin, state):
+        staging = temp / f"stage-{state}.app"
+        contents = staging / "Contents"
+        resources = contents / "Resources"
+        resources.mkdir(parents=True)
+        macos = contents / "MacOS"
+        macos.mkdir()
+        app_binary = macos / "MacGamingTrainer"
+        shutil.copy2(executable, app_binary)
+        for language in ("zh-CN", "en"):
+            shutil.copytree(temp / f"{language}.lproj", resources / f"{language}.lproj")
+        info = contents / "Info.plist"
+        shutil.copy2(ROOT / "Info.plist", info)
+        env = dict(os.environ, GITHUB_ACTIONS="true" if origin == "ci" else "false",
+                   GITHUB_SHA="f" * 40)
+        subprocess.run([sys.executable, str(ROOT / "Tools/package_app.py"), "patch-info-plist", str(info),
+                        "com.example.trainer.fixture", "Trainer Fixture", "26.0", "0", str(asset), "arm64",
+                        "--source-root", str(source), "--selection-manifest", str(manifest)],
+                       env=env, check=True)
+        fields = plistlib.loads(info.read_bytes())
+        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(staging)],
+                       check=True, capture_output=True)
+        signing = subprocess.check_output(["codesign", "--display", "--verbose=4", str(staging)],
+                                          text=True, stderr=subprocess.STDOUT)
+        cdhash = next(line.removeprefix("CDHash=") for line in signing.splitlines() if line.startswith("CDHash="))
+        moved = temp / f"relocated 外部 {state}.app"
+        staging.rename(moved)
+        identity = check_export(moved / app_binary.relative_to(staging))
+        assert identity == fields["MGTBuildIdentity"] | {
+            "version": fields["CFBundleShortVersionString"], "build": fields["CFBundleVersion"],
+            "codeDirectoryHash": cdhash,
+        }
+        assert (identity["sourceRevision"], identity["origin"], identity["sourceState"]) == (sha, origin, state)
+        assert identity["productSelection"] == "all" and identity["moduleIDs"] == module_ids
+        assert "private-build" not in json.dumps(identity)
+        return identity, moved
+
+    clean, clean_app = build_export("ci", "clean")
+    (source / "fixture").write_text("dirty content")
+    dirty, dirty_app = build_export("local", "dirty")
+    for key in ("version", "build", "sourceRevision"):
+        assert clean[key] == dirty[key]
+    assert clean["codeDirectoryHash"] != dirty["codeDirectoryHash"]
+
+    # Changing a sealed bundle while the old process is idle must not give
+    # its first manifest or diagnostic export the replacement's identity.
+    installed = temp / "Installed.app"
+    clean_app.rename(installed)
+    retired = temp / "Retired.app"
+    binary = installed / "Contents/MacOS/MacGamingTrainer"
+    with subprocess.Popen([str(binary), "--wait-before-build-identity"], cwd=temp, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as old:
+        try:
+            with selectors.DefaultSelector() as ready:
+                ready.register(old.stdout, selectors.EVENT_READ)
+                assert ready.select(timeout=10) and old.stdout.readline() == "ready\n"
+            installed.rename(retired)
+            dirty_app.rename(installed)
+            shutil.rmtree(retired)
+            stdout, stderr = old.communicate("continue\n", timeout=25)
+            assert old.returncode == 0, stdout + stderr
+            expired = export_identity(stdout)
+            unknown = {key: "unknown" for key in clean if key != "moduleIDs"} | {"moduleIDs": []}
+            assert expired in (clean, unknown), (expired, clean, dirty)
+            print("replaced-host-first-query:", expired["sourceState"])
+        finally:
+            if old.poll() is None:
+                old.kill()
+    assert check_export(binary) == dirty

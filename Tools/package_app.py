@@ -354,6 +354,34 @@ def write_game_modules_marker(manifest_path: Path, output_path: Path) -> None:
     Path(output_path).write_text(json.dumps(selection["moduleIDs"]) + "\n", encoding="utf-8")
 
 
+def app_build_identity(root: Path, selection: dict) -> dict:
+    """Record what this build read, not GitHub's triggering ref or a later checkout."""
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.DEVNULL,
+                                       encoding="utf-8", errors="replace").rstrip("\n")
+
+    revision = "unknown"
+    source_state = "unknown"
+    try:
+        if Path(git("rev-parse", "--show-toplevel")).resolve() == root.resolve():
+            head = git("rev-parse", "--verify", "HEAD")
+            if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head):
+                revision = head
+                source_state = "dirty" if git("status", "--porcelain=v1", "--untracked-files=normal") else "clean"
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    origin = "unknown"
+    if revision != "unknown":
+        origin = "ci" if os.environ.get("GITHUB_ACTIONS") == "true" else "local"
+    return {
+        "origin": origin,
+        "sourceRevision": revision,
+        "sourceState": source_state,
+        "productSelection": selection["id"],
+        "moduleIDs": selection["moduleIDs"],
+    }
+
+
 def patch_info_plist(
     plist_path: Path,
     bundle_id: str,
@@ -362,8 +390,9 @@ def patch_info_plist(
     has_icon: bool,
     asset_info_path: Path,
     architectures: Sequence[str],
+    build_identity: dict,
 ) -> None:
-    """Patch `Contents/Info.plist` with selected identity, deployment target, architectures, and accent color."""
+    """Patch the selected and built App's identity before signing it."""
     path = Path(plist_path)
     asset_info = plistlib.loads(Path(asset_info_path).read_bytes())
     with path.open("rb") as stream:
@@ -378,6 +407,7 @@ def patch_info_plist(
     else:
         data.pop("CFBundleIconFile", None)
     data["NSAccentColorName"] = asset_info["NSAccentColorName"]
+    data["MGTBuildIdentity"] = build_identity
     with path.open("wb") as stream:
         plistlib.dump(data, stream, sort_keys=False)
 
@@ -462,6 +492,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_plist.add_argument("has_icon")
     p_plist.add_argument("asset_info", type=Path)
     p_plist.add_argument("architectures", nargs="+")
+    p_plist.add_argument("--source-root", type=Path, required=True)
+    p_plist.add_argument("--selection-manifest", type=Path, required=True)
 
     p_ent = subparsers.add_parser("merge-entitlements")
     p_ent.add_argument("manifest", type=Path)
@@ -504,6 +536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.has_icon == "1",
                 args.asset_info,
                 args.architectures,
+                app_build_identity(args.source_root, json.loads(args.selection_manifest.read_text(encoding="utf-8"))),
             )
         elif args.command == "merge-entitlements":
             merge_entitlements(args.manifest, args.root, args.destination)

@@ -379,6 +379,16 @@ ASSET_INFO_PLIST="$GENERATED_DIR/asset-catalog-info.plist"
     echo "Asset catalog compilation did not declare the application accent color." >&2; exit 1;
 }
 
+HAS_ICON=0
+if [[ -f "$ROOT/AppIcon.icns" ]]; then
+    cp "$ROOT/AppIcon.icns" "${CONTENTS}/Resources/AppIcon.icns"
+    HAS_ICON=1
+fi
+# Capture the checkout used for this package before the optimized build. The
+# resulting Info.plist is signed with the App and is never resolved at runtime.
+"$PYTHON" "$PACKAGE_APP" patch-info-plist "${CONTENTS}/Info.plist" "$APP_BUNDLE_ID" "$APP_NAME" "$MIN_MACOS" "$HAS_ICON" "$ASSET_INFO_PLIST" "${ARCHITECTURES[@]}" \
+    --source-root "$ROOT" --selection-manifest "$NORMALIZED_MANIFEST"
+
 record_build_timing "package-runtime"
 
 ARCH_BINARIES=()
@@ -444,14 +454,6 @@ done
 
 printf '%s\n' "$ACTIVE_GAME_ID" > "${CONTENTS}/Resources/ACTIVE_GAME_ID"
 record_build_timing "backend-and-native"
-
-HAS_ICON=0
-if [[ -f "$ROOT/AppIcon.icns" ]]; then
-    cp "$ROOT/AppIcon.icns" "${CONTENTS}/Resources/AppIcon.icns"
-    HAS_ICON=1
-fi
-
-"$PYTHON" "$PACKAGE_APP" patch-info-plist "${CONTENTS}/Info.plist" "$APP_BUNDLE_ID" "$APP_NAME" "$MIN_MACOS" "$HAS_ICON" "$ASSET_INFO_PLIST" "${ARCHITECTURES[@]}"
 
 if [[ -d "$BACKEND" ]]; then
     find "$BACKEND" -type f -exec chmod 644 {} +
