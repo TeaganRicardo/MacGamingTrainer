@@ -19,10 +19,17 @@ struct Hades2SaveRecoveryView: View {
                 message: localization.localized("host.saveEditor.recovery"),
                 recoveryPath: model.recoveryPath, unresolved: model.recoveryUnresolved
             )
-            if let error = model.repairFailure {
+            if let error = model.repairFailure, !model.repairUnconfirmed {
                 TrainerSaveEditorFailureBanner(failures: [error], topPadding: 0, bottomPadding: 0)
             }
-            if let receipt = model.repairReceipt {
+            if let plan = model.unconfirmedRepair {
+                TrainerSaveEditorFailureBanner(
+                    failures: [TrainerTextToken(key: "hades2.saveEditor.recovery.unconfirmed")],
+                    topPadding: 0, bottomPadding: 0
+                )
+                files(plan)
+                Text(text("expectedDigest", [plan.sourceSHA256])).font(.caption.monospaced()).textSelection(.enabled)
+            } else if let receipt = model.repairReceipt {
                 TrainerSaveEditorReceiptPanel(
                     title: text("verified"),
                     maintenanceWarning: receipt.maintenanceWarning,
@@ -55,7 +62,11 @@ struct Hades2SaveRecoveryView: View {
                     enabled: !model.busy, widthRole: .sheet, action: { dismiss() }
                 )
                 Spacer()
-                if model.repairPlan != nil {
+                if model.repairUnconfirmed {
+                    TrainerSecondaryActionButton(title: text("acknowledgeReview"),
+                                                 enabled: !model.busy && !model.recoveryUnresolved,
+                                                 widthRole: .sheet, action: model.acknowledgeRepairReview)
+                } else if model.repairPlan != nil {
                     TrainerSecondaryActionButton(title: text("changeSelection"), enabled: !model.busy,
                                                  widthRole: .sheet, action: model.resetRepairPlan)
                     TrainerPrimaryActionButton(title: text("confirm"), enabled: !model.busy && !model.recoveryUnresolved,
@@ -70,7 +81,7 @@ struct Hades2SaveRecoveryView: View {
     }
 
     private func picker(_ role: String, options: [Hades2SaveEditorFile], selection: Binding<String>) -> some View {
-        let enabled = !model.busy && !options.isEmpty && !model.repairUnconfirmed
+        let enabled = model.canChooseRepair && !options.isEmpty
         return HStack(spacing: theme.compactControlSpacing) {
             Text(text(role))
             Spacer()

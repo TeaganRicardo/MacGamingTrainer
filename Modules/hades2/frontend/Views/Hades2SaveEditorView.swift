@@ -241,7 +241,7 @@ struct Hades2SaveEditorView: View {
 
     @ViewBuilder
     private var recoveryAvailability: some View {
-        if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty {
+        if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty || model.repairUnconfirmed {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
                 if !model.sourceIssues.isEmpty {
                     ScrollView {
@@ -260,7 +260,7 @@ struct Hades2SaveEditorView: View {
                     }
                     .frame(maxHeight: model.sourceIssues.count == 1 ? 60 : 120)
                 }
-                if !model.repairTargets.isEmpty {
+                if !model.repairTargets.isEmpty || model.repairUnconfirmed {
                     TrainerSecondaryActionButton(
                         title: text("hades2.saveEditor.recovery.title"), enabled: !model.busy,
                         widthRole: .sheet

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import TrainerCore
 
@@ -73,5 +74,41 @@ struct Hades2SaveRecoveryReceipt {
         previousSnapshotID = snapshot
         maintenanceWarning = result["maintenanceWarning"] as? String
         namingWarning = result["namingWarning"] as? String
+    }
+}
+
+/// One live save set is shared by the live editor and every backup editor.
+@MainActor
+final class Hades2SaveRecoveryState: ObservableObject {
+    private enum Outstanding {
+        case confirming(Hades2SaveRecoveryPlan)
+        case unconfirmed(Hades2SaveRecoveryPlan)
+    }
+
+    @Published private var outstanding: Outstanding?
+    private(set) var revision = UUID()
+
+    var available: Bool { outstanding == nil }
+    var unconfirmed: Hades2SaveRecoveryPlan? {
+        guard case .unconfirmed(let plan) = outstanding else { return nil }
+        return plan
+    }
+
+    func begin(_ plan: Hades2SaveRecoveryPlan, from previewRevision: UUID) -> UUID? {
+        guard available, previewRevision == revision else { return nil }
+        // Starting a write retires all previews from before it, in every window.
+        revision = UUID()
+        outstanding = .confirming(plan)
+        return revision
+    }
+
+    func settle(_ confirmation: UUID, outcomeUnknown: Bool) {
+        guard confirmation == revision, case .confirming(let plan) = outstanding else { return }
+        outstanding = outcomeUnknown ? .unconfirmed(plan) : nil
+    }
+
+    func acknowledgeReview() {
+        guard unconfirmed != nil else { return }
+        outstanding = nil
     }
 }
