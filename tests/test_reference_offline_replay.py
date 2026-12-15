@@ -92,4 +92,4 @@ except AssertionError as error:
 else:
     raise AssertionError("replay ignored divergence")
 
-print("reference_offline_replay_ok", report["warmSeconds"])
+print("reference_offline_replay_ok", f"warm_ms={report['warmMs']:.3f}")

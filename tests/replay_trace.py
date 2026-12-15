@@ -29,7 +29,7 @@ class Replay:
         self.steps.append(dict(id=request_id, tickMs=tick, observed=observed))
 
     def report(self):
-        return dict(ok=True, scenario=self.name, initial=self.initial, steps=self.steps, warmSeconds=self.elapsed)
+        return dict(ok=True, scenario=self.name, initial=self.initial, steps=self.steps, warmMs=self.elapsed * 1000)
 
 
 def run_isolated(scenario):

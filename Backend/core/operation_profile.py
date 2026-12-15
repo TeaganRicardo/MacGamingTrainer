@@ -1,7 +1,8 @@
 """Opt-in, body-free phase records through the existing logging channel.
 
 No files, retention, sessions or export policy are owned here. Durations are
-local monotonic intervals; nested intervals must not be added together.
+local monotonic intervals, serialized in milliseconds. Nested intervals must
+not be added together.
 """
 
 from contextlib import contextmanager
@@ -47,9 +48,21 @@ def record(phase, seconds, **fields):
     identity = _current.get()
     if identity is None:
         return
-    value = {"schema": 1, "component": "backend", **identity, "phase": phase, "seconds": seconds}
+    value = {"schema": 2, "component": "backend", **identity, "phase": phase, "elapsed_ms": seconds * 1000}
     value.update({key: value for key, value in fields.items() if key in _FIELDS})
     logging.info("OperationProfile %s", json.dumps(value, ensure_ascii=True, allow_nan=False))
+
+
+def normalize_record(record):
+    """Read an archived or current profile with the current millisecond schema."""
+    if record["schema"] == 2:
+        return record
+    if record["schema"] != 1:
+        raise ValueError(f"Unsupported OperationProfile schema: {record['schema']}")
+    record = dict(record)
+    record["schema"] = 2
+    record["elapsed_ms"] = record.pop("seconds") * 1000
+    return record
 
 
 @contextmanager

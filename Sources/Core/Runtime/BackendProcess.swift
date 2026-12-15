@@ -6,15 +6,15 @@ import Glibc
 #endif
 
 /// Body-free opt-in records carried by the existing diagnostic callback.
-/// Local intervals can overlap; they do not measure view rendering or FPS.
+/// Local intervals are logged in milliseconds and can overlap; they do not measure view rendering or FPS.
 struct BackendOperationProfile {
     static let enabled = ProcessInfo.processInfo.environment["MGT_PROFILE_OPERATIONS"] == "1"
     static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
     static func emit(_ phase: String, id: String, command: String = "", seconds: @autoclosure () -> TimeInterval,
                      bytes: (reply: Int, payload: Int)? = nil, log: ((String) -> Void)?) {
         guard enabled, let log else { return }
-        var record: [String: Any] = ["schema": 1, "component": "host", "phase": phase,
-            "request_id": id, "command": command, "seconds": seconds()]
+        var record: [String: Any] = ["schema": 2, "component": "host", "phase": phase,
+            "request_id": id, "command": command, "elapsed_ms": seconds() * 1_000]
         if let bytes {
             record["reply_bytes"] = bytes.reply     // Stdout line including LF, possibly just a control frame.
             record["payload_bytes"] = bytes.payload // JSON body without framing.
