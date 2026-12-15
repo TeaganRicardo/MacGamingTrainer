@@ -100,7 +100,7 @@ struct Hades2SaveSources {
             if reset[name] != nil || declared?[name] != nil { digests[name] = saveHash(data) }
             guard let raw = String(data: data, encoding: .utf8) else { continue }
             let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
-            if name.hasPrefix("NPCData_"), script.contains("TextLineSets") {
+            if name.hasPrefix("NPCData_") {
                 sceneScripts.append((name, data))
             }
             if script.contains("QuestData") || script.contains("ResourceData") {
