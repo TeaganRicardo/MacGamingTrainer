@@ -52,15 +52,12 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         compiler = shutil.which("cc")
         assert compiler, "A C compiler is required to build the Dead Cells consumer fixture"
         cls.library = Path(scratch.name) / "consumer.so"
-        # The shipped header's identities for the SDL images, which are not recorded yet.
-        cls.shipped_library = Path(scratch.name) / "consumer-shipped.so"
-        for library, defines in ((cls.library, []), (cls.shipped_library, ["-DDC_FIXTURE_SHIPPED_IMAGES"])):
-            subprocess.run([
-                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", *defines,
-                "-dynamiclib" if sys.platform == "darwin" else "-shared",
-                "-I", str(ROOT / "Modules/deadcells/native"), "-I", str(ROOT / "Native/CommandMailbox"),
-                str(Path(__file__).parent / "fixtures/direct_consumer.c"), "-o", str(library),
-            ], check=True)
+        subprocess.run([
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC",
+            "-dynamiclib" if sys.platform == "darwin" else "-shared",
+            "-I", str(ROOT / "Modules/deadcells/native"), "-I", str(ROOT / "Native/CommandMailbox"),
+            str(Path(__file__).parent / "fixtures/direct_consumer.c"), "-o", str(cls.library),
+        ], check=True)
 
     def setUp(self, library=None):
         # Each call starts a fresh process: consumer statics, images and runtime.
@@ -171,17 +168,6 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
                 self.assertEqual(self.connect(), INSTALL_FAILURE)
                 self.api.fixtureFrame(1, 0)
                 self.assertEqual(self.api.fixtureSwaps(), 1)
-
-    def test_unrecorded_sdl_identities_refuse_before_any_change(self):
-        self.setUp(self.shipped_library)
-        self.assertEqual(self.bootstrap(), INSTALL_FAILURE)
-        self.assertIn("not recorded yet", self.diagnostic.value.decode())
-        self.assertEqual(self.api.fixtureSlotState(), 0)
-        self.assertFalse(self.api.fixtureHookInstalled())
-        self.assertEqual(self.api.fixtureRoots(), 0)
-        self.assertEqual(self.connect(), INSTALL_FAILURE)
-        self.api.fixtureFrame(1, 0)
-        self.assertEqual(self.api.fixtureSwaps(), 1)
 
     def test_frame_hook_rebinds_only_the_swap_import_and_calls_libsdl(self):
         self.assertEqual(self.bootstrap(), INSTALL_SUCCESS, self.diagnostic.value)

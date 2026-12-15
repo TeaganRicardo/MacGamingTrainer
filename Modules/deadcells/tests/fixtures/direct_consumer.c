@@ -12,12 +12,9 @@ static int fixture_main_thread = 1;
 static int fixtureMainThread(void) { return fixture_main_thread; }
 #define pthread_main_np fixtureMainThread
 #define MGT_MAILBOX_RUNTIME_TEST 1
-#ifndef DC_FIXTURE_SHIPPED_IMAGES
-/* Stand-in identities for the SDL images; the shipped header leaves them unrecorded. */
-#define DC_SDL_IMAGES_RECORDED 1
+/* Stand-in identities for the fixture's SDL images. */
 #define DC_SDL_HDLL_UUID_BYTES 0x5d, 0x11, 0xfa, 0xce, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x01
 #define DC_LIBSDL2_UUID_BYTES 0x5d, 0x12, 0xfa, 0xce, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x02
-#endif
 #include "CommandMailbox.c"
 
 #define EXPORTED __attribute__((visibility("default")))

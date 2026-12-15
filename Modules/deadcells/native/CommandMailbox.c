@@ -467,9 +467,6 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     static const uint8_t sdl_hdll_uuid[16] = { DC_SDL_HDLL_UUID_BYTES };
     static const uint8_t libsdl2_uuid[16] = { DC_LIBSDL2_UUID_BYTES };
     memset(candidate, 0, sizeof(*candidate));
-    if (!DC_SDL_IMAGES_RECORDED)
-        return failure(output, capacity, INSTALL_FAILURE,
-                       "sdl.hdll and libSDL2 UUIDs for this Dead Cells build are not recorded yet");
     DCMachO executable, libhl, sdl_hdll, libsdl2;
     int result = dcVerifyImage("deadcells", base, executable_uuid, 1, &executable, output, capacity);
     if (result != 0) return result;

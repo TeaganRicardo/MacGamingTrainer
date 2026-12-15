@@ -12,13 +12,11 @@
 /* HashLink's SDL binding: the only caller of SDL_GL_SwapWindow. */
 #define DC_SDL_HDLL_NAME "sdl.hdll"
 #define DC_LIBSDL2_NAME "libSDL2-2.0.0.dylib"
-/* sdl.hdll's and libSDL2's UUIDs have not been read from the owner's install
- * yet. Until both are recorded here, with DC_SDL_IMAGES_RECORDED set to 1,
- * the consumer refuses before it changes anything. A test supplies its own. */
-#ifndef DC_SDL_IMAGES_RECORDED
-#define DC_SDL_IMAGES_RECORDED 0
-#define DC_SDL_HDLL_UUID_BYTES 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-#define DC_LIBSDL2_UUID_BYTES 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+/* Read with dwarfdump --uuid from the owner's install on 2026-12-15. A test
+ * may supply stand-in identities for its own images. */
+#ifndef DC_SDL_HDLL_UUID_BYTES
+#define DC_SDL_HDLL_UUID_BYTES 0x18, 0x40, 0x51, 0xc1, 0x2d, 0x37, 0x3c, 0x34, 0x95, 0xaa, 0xf9, 0x8e, 0xb2, 0xa2, 0xa4, 0xca
+#define DC_LIBSDL2_UUID_BYTES 0x0a, 0xb4, 0x74, 0x1c, 0xdd, 0x8a, 0x36, 0x7e, 0x90, 0x18, 0xfa, 0xed, 0x75, 0x3d, 0x67, 0x8a
 #endif
 
 /* The loaded hlboot.dat: bytecode version 4 and its table sizes. */
