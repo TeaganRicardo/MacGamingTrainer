@@ -542,6 +542,8 @@ private struct KeyboardActionProbe: View {
             }
             let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
             let sectionPasses = HadesSidebarProbe.sectionPasses
+            let pagePasses = HadesSidebarProbe.pagePasses
+            hostPublishes = 0
             check(sectionPasses > 0 && sidebarButton(disconnect)?.enabled == true
                   && sidebarButton(refreshKey)?.enabled == true, "connected sidebar not mounted")
             let sentBefore = try! String(contentsOf: observationLog, encoding: .utf8).split(separator: "\n").count
@@ -596,6 +598,10 @@ private struct KeyboardActionProbe: View {
                   && !HadesSectionProbe.switchStates.isEmpty && HadesSectionProbe.switchStates.allSatisfy { $0 }
                   && HadesSectionProbe.counts["HadesTrainerView"] == nil,
                   "connected switch regressed or page re-evaluated during a confirmed toggle")
+            // The page frame owns the page environment. Rebuilding it updates
+            // every control, even when no section body runs.
+            check(hostPublishes > 0 && pagePasses > 0 && HadesSidebarProbe.pagePasses == pagePasses,
+                  "a Host publication redrew the page frame: \(pagePasses) -> \(HadesSidebarProbe.pagePasses), \(hostPublishes) publications")
             check(sellButton()?.enabled == true && !observed.settingPause.active, "Sell must recover after ACK")
             let untouched = ["HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel"]
             check(untouched.allSatisfy { HadesSectionProbe.counts[$0, default: 0] == 0 }
@@ -1271,6 +1277,8 @@ def instrument_observation(root):
     start = text.index("struct TrainerHostSidebarSections")
     body = text.index(marker, start) + len(marker)
     text = text[:body] + "        let _ = HadesSidebarProbe.recordSections()\n" + text[body:]
+    body = text.index(marker, text.index("struct TrainerHostView<")) + len(marker)
+    text = text[:body] + "        let _ = HadesSidebarProbe.recordPage()\n" + text[body:]
     call = "        TrainerSidebarCard(\n"
     assert text.count(call) == 1
     patched[sidebar] = root / sidebar.name
@@ -1328,8 +1336,10 @@ def instrument_observation(root):
         return mode
     }
     package static var sectionPasses = 0
+    package static var pagePasses = 0
     package static var deferred = false
     package static func recordSections() { sectionPasses += 1 }
+    package static func recordPage() { pagePasses += 1 }
     package static func recordBusy(_ value: Bool) { deferred = value }
 }
 """, encoding="utf-8")

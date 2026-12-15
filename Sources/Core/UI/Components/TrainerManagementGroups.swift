@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// A live permission check belongs to the action itself, so a menu/button
@@ -185,12 +186,32 @@ package struct TrainerManagementCatalog {
     }
 }
 
+/// The Host's groups behind one stable environment value. The Host rebuilds
+/// them several times per setting edit, and a new environment value makes every
+/// control on the page update. Only the view that lists them follows the Host.
+@MainActor @Observable
+package final class TrainerManagementGroupSource {
+    private var revision = 0
+    @ObservationIgnored private let resolve: () -> [TrainerManagementGroup]
+    @ObservationIgnored private var hostChanges: AnyCancellable?
+
+    package var groups: [TrainerManagementGroup] {
+        _ = revision
+        return resolve()
+    }
+
+    package init(changes: ObservableObjectPublisher, resolve: @escaping () -> [TrainerManagementGroup]) {
+        self.resolve = resolve
+        hostChanges = changes.sink { [weak self] in self?.revision += 1 }
+    }
+}
+
 private struct TrainerManagementGroupsKey: EnvironmentKey {
-    static let defaultValue: [TrainerManagementGroup] = []
+    static let defaultValue: TrainerManagementGroupSource? = nil
 }
 
 extension EnvironmentValues {
-    package var trainerManagementGroups: [TrainerManagementGroup] {
+    package var trainerManagementGroups: TrainerManagementGroupSource? {
         get { self[TrainerManagementGroupsKey.self] }
         set { self[TrainerManagementGroupsKey.self] = newValue }
     }
@@ -198,10 +219,10 @@ extension EnvironmentValues {
 
 package struct TrainerManagementGroups: View {
     @Environment(\.trainerTheme) private var theme
-    let groups: [TrainerManagementGroup]
+    let source: TrainerManagementGroupSource?
 
-    package init(groups: [TrainerManagementGroup]) {
-        self.groups = groups
+    package init(groups source: TrainerManagementGroupSource?) {
+        self.source = source
     }
 
     private func buttons(_ actions: [TrainerManagementAction]) -> some View {
@@ -215,7 +236,8 @@ package struct TrainerManagementGroups: View {
     }
 
     package var body: some View {
-        VStack(alignment: .leading, spacing: theme.sheetSpacing) {
+        let groups = source?.groups ?? []
+        return VStack(alignment: .leading, spacing: theme.sheetSpacing) {
             ForEach(groups.indices, id: \.self) { index in
                 if index > 0 { Divider() }
                 let group = groups[index]
