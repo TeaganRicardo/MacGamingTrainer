@@ -35,6 +35,11 @@ final class Hades2Worker: WorkerAdapter {
     private let saves: Saves?
     private let profiles: Hades2Profiles?
     private var errorState: WorkerReply?
+    private var committedShortcuts: Any?
+    private var preferenceApplyError: String?
+    private var timeWarpSpeed: Double?
+    private var timeWarpPID: Int32?
+    private var timeWarpError: Object?
     private var previous: Object?
 
     // Keep the published snapshot by value. Untouched collections share the resident's
@@ -84,6 +89,150 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    private var desiredGameSpeed: Double {
+        Hades2DesiredReconciler.number(profiles?.values["gameSpeed"]) ?? 1.0
+    }
+
+    private func invalidateTimeWarpObservation(markDirty: Bool) {
+        timeWarpSpeed = nil
+        timeWarpPID = nil
+        timeWarpError = nil
+        if markDirty { profiles?.runtimeDirty = true }
+    }
+
+    private func timeWarpErrorPayload(_ failure: WorkerFailure) -> Object {
+        ["presentation": failure.presentation, "arguments": failure.presentationArguments]
+    }
+
+    private func observeGameSpeed(reader: Hades2SnapshotReader) throws {
+        guard reader.supportsTimeWarp && reader.allowsTimeWarp else { return }
+        let pid = reader.latest.owner.pid
+        if timeWarpPID == pid && timeWarpSpeed != nil { return }
+        do {
+            let actual = try reader.currentSpeed()
+            timeWarpSpeed = actual
+            timeWarpPID = pid
+            timeWarpError = nil
+            if abs(actual - desiredGameSpeed) > 1e-6 {
+                profiles?.runtimeDirty = true
+            }
+        } catch let failure as WorkerFailure {
+            profiles?.runtimeDirty = true
+            timeWarpError = timeWarpErrorPayload(failure)
+            throw failure
+        }
+    }
+
+    @discardableResult
+    private func applyGameSpeed(reader: Hades2SnapshotReader, value: Double, requestID: String? = nil) throws -> Double {
+        do {
+            let actual = try reader.setSpeed(value, requestID: requestID)
+            timeWarpSpeed = actual
+            timeWarpPID = reader.latest.owner.pid
+            timeWarpError = nil
+            return actual
+        } catch let failure as WorkerFailure {
+            timeWarpError = timeWarpErrorPayload(failure)
+            throw failure
+        }
+    }
+
+    private func projectConnected(_ reply: WorkerReply, owner: ProcessLifetime? = nil, includeApplyError: Bool = true) -> WorkerReply {
+        guard let profiles else { return reply }
+        let overlaid = profiles.overlay(
+            onto: reply.payload,
+            presence: presence,
+            observing: owner ?? latest?.owner,
+            timeWarpSpeed: timeWarpSpeed,
+            timeWarpError: timeWarpError,
+            preferenceApplyError: includeApplyError ? preferenceApplyError : nil
+        )
+        return WorkerReply(overlaid, target: reply.target)
+    }
+
+    private func connectedErrorState(reader: Hades2SnapshotReader, failure: WorkerFailure) -> WorkerReply? {
+        if let state = projectError(reader.resourceError(failure, presence: presence)) {
+            return state
+        }
+        guard profiles != nil, let raw = reader.lastRawState else { return nil }
+        return projectConnected(WorkerReply(raw, target: ["kind": "process", "pid": reader.latest.owner.pid]),
+                                owner: reader.latest.owner)
+    }
+
+    private func projectError(_ reply: WorkerReply?) -> WorkerReply? {
+        guard let reply else { return nil }
+        guard let profiles else { return reply }
+        return WorkerReply(
+            profiles.overlay(onto: reply.payload, presence: presence, observing: latest?.owner,
+                             timeWarpSpeed: timeWarpSpeed, timeWarpError: timeWarpError,
+                             preferenceApplyError: preferenceApplyError),
+            target: reply.target
+        )
+    }
+
+    private func reconcilePreferences(reader: Hades2SnapshotReader, observed: Object, forceFull: Bool) throws -> WorkerReply {
+        guard let profiles else {
+            return WorkerReply(observed, target: ["kind": "process", "pid": reader.latest.owner.pid])
+        }
+        try reader.requireUsable()
+        if profiles.persistenceDirty {
+            try profiles.saveCurrent()
+        }
+        let speedTarget = desiredGameSpeed
+        try observeGameSpeed(reader: reader)
+        var speedConfirmed = !reader.supportsTimeWarp || (timeWarpSpeed.map { abs($0 - speedTarget) <= 1e-6 } ?? false)
+        if reader.supportsTimeWarp && reader.allowsTimeWarp && (forceFull || !speedConfirmed) {
+            do {
+                let actual = try applyGameSpeed(reader: reader, value: speedTarget)
+                speedConfirmed = abs(actual - speedTarget) <= 1e-6
+            } catch let failure as WorkerFailure {
+                if failure.code != "time_warp_unsupported" || reader.isTainted {
+                    throw failure
+                }
+                try reader.requireUsable()
+                speedConfirmed = false
+            }
+        }
+        let capabilities = observed["capabilities"] as? Object
+        guard (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else {
+            profiles.runtimeDirty = true
+            return projectConnected(WorkerReply(observed, target: ["kind": "process", "pid": reader.latest.owner.pid]))
+        }
+        let calls = Hades2DesiredReconciler.executableCalls(desired: profiles.values, observed: observed, forceFull: forceFull)
+        var after = observed
+        let executedBatch = !calls.isEmpty
+        if executedBatch {
+            let reply = try reader.reconcile(calls: calls)
+            after = reply.payload
+        }
+        let outcome = Hades2DesiredReconciler.evaluate(desired: profiles.values, after: after, executedBatch: executedBatch)
+        if !outcome.normalizedVitalLocks.isEmpty {
+            try profiles.updateNormalizedVitalLocks(outcome.normalizedVitalLocks)
+        }
+        if outcome.confirmed && speedConfirmed {
+            profiles.runtimeDirty = false
+            preferenceApplyError = nil
+        } else {
+            profiles.runtimeDirty = true
+        }
+        return projectConnected(WorkerReply(after, target: ["kind": "process", "pid": reader.latest.owner.pid]))
+    }
+
+    private func finishStatusObservation(reader: Hades2SnapshotReader, reply: WorkerReply) throws -> WorkerReply {
+        guard let profiles else { return reply }
+        if reader.lastGenerationReset {
+            invalidateTimeWarpObservation(markDirty: true)
+        }
+        if !profiles.initialized && !profiles.isWriteBlocked {
+            try profiles.adoptFromRuntime(reply.payload)
+        }
+        try observeGameSpeed(reader: reader)
+        if profiles.isPreferenceDirty {
+            return try reconcilePreferences(reader: reader, observed: reply.payload, forceFull: false)
+        }
+        return projectConnected(reply, owner: reader.latest.owner)
+    }
+
     private func admit(_ candidate: Hades2Connection.Candidate, deferred: Bool = false) throws -> WorkerReply {
         do {
             if deferred {
@@ -91,11 +240,12 @@ final class Hades2Worker: WorkerAdapter {
                 if provider != nil { candidate.clearConnectDeadline() }
                 let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
                                           target: ["kind": "process", "pid": candidate.owner.pid])
-                return publish(waiting, full: true)
+                return publish(projectConnected(waiting, owner: candidate.owner), full: true)
             }
             let accepted = try candidate.firstStatus()
             session = .observed(accepted.reader)
-            return publish(accepted.reply, full: true)
+            let projected = try finishStatusObservation(reader: accepted.reader, reply: accepted.reply)
+            return publish(projected, full: true)
         } catch let failure as WorkerFailure where provider != nil && failure.code == "waiting" {
             // A live game still loading its Lua tables keeps its verified lease
             // in waiting/loading state instead of dropping the connection.
@@ -104,21 +254,24 @@ final class Hades2Worker: WorkerAdapter {
                 candidate.clearConnectDeadline()
                 let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
                                           target: ["kind": "process", "pid": candidate.owner.pid])
-                return publish(waiting, full: true)
+                return publish(projectConnected(waiting, owner: candidate.owner), full: true)
             } catch {
                 try retire()
                 if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired(candidate.owner) }
+                errorState = profiles?.observation()
                 throw error
             }
         } catch {
             try retire()
             if (error as? WorkerFailure)?.code == "restart_required" { session = .restartRequired(candidate.owner) }
+            errorState = profiles?.observation()
             throw error
         }
     }
 
     private func retire() throws {
         previous = nil
+        invalidateTimeWarpObservation(markDirty: false)
         let owner: ProcessLifetime
         do {
             switch session {
@@ -255,17 +408,24 @@ final class Hades2Worker: WorkerAdapter {
                 errorState = profiles.observation()
                 throw error
             }
+        case .connect:
+            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                diagnostic: "Connect provider is unavailable in this diagnostic fixture.")
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
             try retire()
+            profiles?.runtimeDirty = true
             if last.connectionLost || last.tainted { session = .restartRequired(last.owner) }
             var state = last.projected(disconnected: true) ?? [:]
             state["pid"] = last.owner.pid
             state["connected"] = false
             state["hasCurrentRuntimeObservations"] = false
             state["status"] = last.connectionLost || last.tainted ? "restart_required" : "disconnected"
-            return publish(WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid]), full: true)
-        case .disconnect where session == nil, .runtimeReset where session == nil:
+            let reply = WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid])
+            return publish(projectConnected(reply, owner: last.owner, includeApplyError: false), full: true)
+        case .disconnect:
+            return try publish(configuration(action, params), full: true)
+        case .runtimeReset where session == nil:
             return try publish(configuration(action, params), full: true)
         case .scan:
             let refreshed = try configuration(.scan, params)
@@ -278,6 +438,7 @@ final class Hades2Worker: WorkerAdapter {
             if let boundOwner {
                 if try presence.observedApplication()?.lifetime.same(boundOwner) != true {
                     try retire()
+                    profiles?.runtimeDirty = true
                     return publish(refreshed, full: true)
                 }
                 if let snapshot = latest, var live = snapshot.projected() {
@@ -287,7 +448,8 @@ final class Hades2Worker: WorkerAdapter {
                     if snapshot.connectionLost || snapshot.tainted || presence.recovery(observing: boundOwner) != nil {
                         live["status"] = "restart_required"
                     }
-                    return publish(WorkerReply(live, target: ["kind": "process", "pid": boundOwner.pid]), full: true)
+                    let reply = WorkerReply(live, target: ["kind": "process", "pid": boundOwner.pid])
+                    return publish(projectConnected(reply, owner: boundOwner), full: true)
                 }
             }
             if case .restartRequired(let owner) = session,
@@ -297,40 +459,188 @@ final class Hades2Worker: WorkerAdapter {
                 return publish(WorkerReply(payload, target: ["kind": "process", "pid": owner.pid]), full: true)
             }
             return publish(refreshed, full: true)
-        case .reloadPreferences, .resetDesired:
-            let updated = try configuration(action, params)
-            if let snapshot = latest, var live = snapshot.projected(), session != nil {
-                for key in ["desiredFeatures", "desiredLocks", "boonRarity", "gatheringProbabilities", "chaosGateProbability"]
-                    + Hades2Preferences.toggles + Array(Hades2Preferences.multipliers.keys) {
-                    if let value = updated.payload[key] { live[key] = value }
-                }
-                return publish(WorkerReply(live, target: ["kind": "process", "pid": snapshot.owner.pid]), full: true)
+        case .reloadPreferences:
+            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+            profiles.reload()
+            if let reader, let raw = reader.lastRawState {
+                let reply = WorkerReply(raw, target: ["kind": "process", "pid": reader.latest.owner.pid])
+                return publish(projectConnected(reply, owner: reader.latest.owner), full: true)
             }
-            return publish(updated, full: true)
+            if case .waiting(let candidate) = session {
+                let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
+                                          target: ["kind": "process", "pid": candidate.owner.pid])
+                return publish(projectConnected(waiting, owner: candidate.owner), full: true)
+            }
+            return publish(profiles.observation(), full: true)
+        case .resetDesired:
+            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+            do {
+                try profiles.commit(Hades2Preferences.applying(.resetDesired, [:], to: profiles.values))
+                profiles.runtimeDirty = true
+            } catch {
+                previous = nil
+                errorState = profiles.observation()
+                throw error
+            }
+            if let reader {
+                if try presence.observedApplication()?.lifetime.same(reader.latest.owner) != true {
+                    try retire()
+                    return publish(profiles.disconnected(refreshRecoveryFrom: presence), full: true)
+                }
+                if let raw = reader.lastRawState {
+                    let reply = WorkerReply(raw, target: ["kind": "process", "pid": reader.latest.owner.pid])
+                    return publish(projectConnected(reply, owner: reader.latest.owner), full: true)
+                }
+            }
+            if case .waiting(let candidate) = session {
+                let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
+                                          target: ["kind": "process", "pid": candidate.owner.pid])
+                return publish(projectConnected(waiting, owner: candidate.owner), full: true)
+            }
+            return publish(profiles.observation(), full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
-            let updated = try configuration(action, params)
-            if let snapshot = latest, var live = snapshot.projected(), session != nil {
-                for key in ["desiredFeatures", "desiredLocks", "boonRarity", "gatheringProbabilities", "chaosGateProbability"]
-                    + Hades2Preferences.toggles + Array(Hades2Preferences.multipliers.keys) {
-                    if let value = updated.payload[key] { live[key] = value }
+            guard let reader else {
+                if case .waiting(let candidate) = session, let profiles {
+                    let next = try Hades2Preferences.applying(action, params, to: profiles.values)
+                    try profiles.commit(next)
+                    profiles.runtimeDirty = true
+                    let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
+                                              target: ["kind": "process", "pid": candidate.owner.pid])
+                    return publish(projectConnected(waiting, owner: candidate.owner), full: false)
                 }
-                return publish(WorkerReply(live, target: ["kind": "process", "pid": snapshot.owner.pid]), full: false)
+                return try publish(configuration(action, params), full: false)
             }
-            return publish(updated, full: false)
+            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+            let next: Object
+            do {
+                next = try Hades2Preferences.applying(action, params, to: profiles.values)
+                try profiles.commit(next)
+            } catch {
+                previous = nil
+                errorState = reader.lastRawState.map {
+                    projectConnected(WorkerReply($0, target: ["kind": "process", "pid": reader.latest.owner.pid]), owner: reader.latest.owner)
+                } ?? profiles.observation()
+                throw error
+            }
+            let wasDirty = profiles.runtimeDirty
+            profiles.runtimeDirty = true
+            let pid = reader.latest.owner.pid
+            if action == .setDesired, params["feature"] as? String == "gameSpeed" {
+                let targetSpeed = desiredGameSpeed
+                if reader.supportsTimeWarp && reader.allowsTimeWarp {
+                    do {
+                        _ = try applyGameSpeed(reader: reader, value: targetSpeed, requestID: requestID)
+                        profiles.runtimeDirty = wasDirty
+                        preferenceApplyError = nil
+                    } catch let failure as WorkerFailure {
+                        if reader.hasConnectionError || ["outcome_unknown", "restart_required"].contains(failure.code) {
+                            previous = nil
+                            errorState = connectedErrorState(reader: reader, failure: failure) ?? profiles.observation()
+                            throw failure
+                        }
+                        preferenceApplyError = failure.diagnostic ?? failure.presentation
+                    }
+                }
+                let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
+                return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]), owner: reader.latest.owner), full: false)
+            }
+            guard (reader.latestCapabilities["setFeature"] as? NSNumber) === kCFBooleanTrue else {
+                let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
+                return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]), owner: reader.latest.owner), full: false)
+            }
+            let residentCommand: String
+            let residentParams: Object
+            switch action {
+            case .setDesired:
+                let feature = params["feature"] as! String
+                residentCommand = "set_feature"
+                residentParams = ["feature": feature, "value": next[feature]!]
+            case .setBoonRarityDesired:
+                residentCommand = "set_boon_rarity"
+                residentParams = next["boonRarity"] as! Object
+            case .setGatheringDesired:
+                residentCommand = "set_gathering_probabilities"
+                residentParams = ["probabilities": next["gatheringProbabilities"] as! Object]
+            case .setChaosGateDesired:
+                residentCommand = "set_chaos_gate_probability"
+                residentParams = ["probability": next["chaosGateProbability"]!]
+            default:
+                preconditionFailure("Unexpected desired action")
+            }
+            do {
+                let rawReply = try reader.mutate(command: residentCommand, params: residentParams, requestID: nil, strictReceipt: false)
+                profiles.runtimeDirty = wasDirty
+                preferenceApplyError = nil
+                return publish(projectConnected(rawReply, owner: reader.latest.owner), full: false)
+            } catch let failure as WorkerFailure {
+                if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
+                if action == .setDesired && !reader.hasConnectionError {
+                    preferenceApplyError = failure.diagnostic ?? failure.presentation
+                    let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
+                    var overlaid = profiles.overlay(onto: base, presence: presence, observing: reader.latest.owner,
+                                                    timeWarpSpeed: timeWarpSpeed, timeWarpError: timeWarpError,
+                                                    preferenceApplyError: preferenceApplyError)
+                    if failure.code == "waiting" { overlaid["status"] = "waiting" }
+                    else if failure.code == "disconnected" { overlaid["status"] = "disconnected"; overlaid["connected"] = false }
+                    else if ["restart_required", "outcome_unknown"].contains(failure.code) { overlaid["status"] = "restart_required" }
+                    return publish(WorkerReply(overlaid, target: ["kind": "process", "pid": pid]), full: false)
+                }
+                previous = nil
+                errorState = connectedErrorState(reader: reader, failure: failure) ?? profiles.observation()
+                throw failure
+            }
+        case .loadProfile where reader != nil:
+            guard let reader, let profiles else {
+                throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+            }
+            previous = nil
+            let loaded: (name: Any, shortcuts: Any, profiles: [Object])
+            do {
+                loaded = try profiles.loadProfileForConnected(params["name"])
+            } catch {
+                errorState = reader.lastRawState.map {
+                    projectConnected(WorkerReply($0, target: ["kind": "process", "pid": reader.latest.owner.pid]), owner: reader.latest.owner)
+                } ?? profiles.observation()
+                throw error
+            }
+            committedShortcuts = loaded.shortcuts
+            do {
+                let observed = try reader.status()
+                let reconciled = try reconcilePreferences(reader: reader, observed: observed.payload, forceFull: true)
+                committedShortcuts = nil
+                var payload = reconciled.payload
+                payload["loadedProfile"] = loaded.name
+                payload["shortcuts"] = loaded.shortcuts
+                payload["profiles"] = loaded.profiles
+                return WorkerReply(payload, target: reconciled.target)
+            } catch let failure as WorkerFailure {
+                errorState = connectedErrorState(reader: reader, failure: failure) ?? profiles.observation()
+                throw failure
+            }
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             previous = nil
             return try configuration(action, params)
+        case .disableAll:
+            return try dispatchDisableAll(params)
         case .diagnostics:
             previous = nil
             guard let profiles, let saves else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             return profiles.scan.diagnostics(
                 installation: saves.codec.installation,
                 service: saves.worker.service,
-                liveRefresh: reader.map { activeReader in { try activeReader.status().payload } }
+                liveRefresh: reader.map { activeReader in
+                    {
+                        let raw = try activeReader.status()
+                        return self.projectConnected(raw, owner: activeReader.latest.owner).payload
+                    }
+                }
             )
         case .observeStatus, .runtimeReset:
             previous = nil
-            if action == .runtimeReset { reader?.invalidateGeneration() }
+            if action == .runtimeReset {
+                reader?.invalidateGeneration()
+                invalidateTimeWarpObservation(markDirty: true)
+            }
             return try presence.observe(latest)
         case .status:
             if case .waiting(let candidate) = session { return try admit(candidate) }
@@ -339,19 +649,25 @@ final class Hades2Worker: WorkerAdapter {
                 errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
             }
+            var observedRaw: WorkerReply?
             do {
-                return try publish(reader.status(), full: true)
+                let raw = try reader.status()
+                observedRaw = raw
+                let projected = try finishStatusObservation(reader: reader, reply: raw)
+                return publish(projected, full: true)
             } catch let failure as WorkerFailure {
                 previous = nil
                 if let disconnected = reader.disconnectedStatus(failure) {
                     do { try retire() }
                     catch let release as WorkerFailure {
-                        errorState = reader.statusError(release, presence: presence)
+                        errorState = projectError(reader.statusError(release, presence: presence))
                         throw release
                     }
-                    errorState = disconnected
+                    profiles?.runtimeDirty = true
+                    errorState = projectError(disconnected)
                 } else {
-                    errorState = reader.statusError(failure, presence: presence)
+                    errorState = projectError(reader.statusError(failure, presence: presence))
+                        ?? (observedRaw != nil ? connectedErrorState(reader: reader, failure: failure) : nil)
                 }
                 throw failure
             }
@@ -361,42 +677,263 @@ final class Hades2Worker: WorkerAdapter {
                 return WorkerReply([:], target: ["kind": "observation"])
             }
             return reply
-        case .setResource:
-            do {
-                // An invalid request does not probe or retire the current observation.
-                guard let amount = BackendFiles.integer(params["amount"]), (0...999999).contains(amount) else {
-                    throw WorkerFailure("invalid_request", "hades2.error.amountRange",
-                                        diagnostic: "数量必须是 0–999999 的整数。", arguments: ["999999"])
-                }
-                guard let resource = params["resource"] as? String, !resource.isEmpty else {
-                    throw WorkerFailure("invalid_request", "hades2.error.selectResource", diagnostic: "请选择资源。")
-                }
-                guard let reader else {
-                    throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
-                }
-                return try publish(reader.setResource(resource, amount: amount, requestID: requestID), full: false)
-            } catch let failure as WorkerFailure {
-                previous = nil
-                if let reader {
-                    errorState = reader.resourceError(failure, presence: presence)
-                } else {
-                    errorState = failure.code == "disconnected"
-                        ? profiles?.disconnected(refreshRecoveryFrom: presence)
-                        : profiles?.observation()
-                }
-                throw failure
-            }
-        default:
+        case .setResource, .lockResource, .setVital, .lockVital, .setCounter,
+             .lockBiomeTime, .setStat, .setElement, .lockElement, .setRerolls, .lockRerolls,
+             .spawnReward, .acquireChaosPair, .openSellTraits,
+             .setTraitLevel, .setTraitRarity, .setTraitRemainingUses,
+             .expireTrait, .removeTrait, .advanceTraitLifecycle, .openSpecialChoice,
+             .generateGathering, .generateChaosGate, .generateChamberFacility, .matureGarden,
+             .applyWorldOccurrence, .cancelWorldOccurrence, .applyWorldExit, .cancelWorldExit:
+            return try dispatchConnectedValueCommand(action, params: params, requestID: requestID)
+        case .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery,
+             .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview,
+             .saveEditorCancel, .saveEditorApply, .saveEditorClose:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                diagnostic: "Unsupported Hades II diagnostic operation.")
+                                diagnostic: "Save Editor service is unavailable in this diagnostic fixture.")
+        }
+    }
+
+    private func dispatchDisableAll(_ params: Object) throws -> WorkerReply {
+        var teardownPersistenceError: Error?
+        if let profiles {
+            do {
+                try profiles.commit(Hades2Preferences.applying(.resetDesired, [:], to: profiles.values))
+                profiles.runtimeDirty = true
+            } catch {
+                teardownPersistenceError = error
+            }
+        }
+        if let attachedRaw = params["attachedPid"] {
+            guard let attachedPID = BackendFiles.integer(attachedRaw),
+                  let currentReader = reader,
+                  Int(currentReader.latest.owner.pid) == attachedPID,
+                  !currentReader.hasConnectionError,
+                  try presence.observedApplication()?.lifetime.same(currentReader.latest.owner) == true
+            else {
+                previous = nil
+                if let currentReader = reader, let raw = currentReader.lastRawState {
+                    errorState = projectConnected(
+                        WorkerReply(raw, target: ["kind": "process", "pid": currentReader.latest.owner.pid]),
+                        owner: currentReader.latest.owner
+                    )
+                } else {
+                    errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
+                }
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+            }
+        }
+        var activeReader = reader
+        if activeReader == nil {
+            guard let profiles else {
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+            }
+            if let provider {
+                let refreshed = try profiles.refresh(presence)
+                if profiles.scan.pid == nil {
+                    var state = refreshed.payload
+                    state["connected"] = false
+                    state["status"] = "not_running"
+                    if let teardownPersistenceError {
+                        previous = nil
+                        errorState = WorkerReply(state, target: refreshed.target)
+                        throw teardownPersistenceError
+                    }
+                    return publish(WorkerReply(state, target: refreshed.target), full: true)
+                }
+                let (conn, target) = try provider.prepare(presence: presence, profiles: profiles)
+                let candidate = try conn.prepare(target)
+                profiles.refreshRecovery(from: presence)
+                session = .waiting(candidate)
+                let accepted = try candidate.firstStatus()
+                session = .observed(accepted.reader)
+                activeReader = accepted.reader
+            } else {
+                previous = nil
+                errorState = profiles.disconnected(refreshRecoveryFrom: presence)
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+            }
+        }
+        guard let activeReader else {
+            throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+        }
+        var teardownSpeedError: WorkerFailure?
+        if activeReader.supportsTimeWarp && activeReader.allowsTimeWarp {
+            do {
+                _ = try applyGameSpeed(reader: activeReader, value: 1.0)
+            } catch let failure as WorkerFailure {
+                teardownSpeedError = failure
+            }
+        }
+        do {
+            let reply = try activeReader.mutate(command: "disable_all", params: [:], requestID: nil, strictReceipt: false)
+            let projected = projectConnected(reply, owner: activeReader.latest.owner, includeApplyError: false)
+            if let teardownSpeedError {
+                previous = nil
+                errorState = projected
+                throw teardownSpeedError
+            }
+            if let teardownPersistenceError {
+                previous = nil
+                errorState = projected
+                throw teardownPersistenceError
+            }
+            profiles?.runtimeDirty = false
+            preferenceApplyError = nil
+            return publish(projected, full: true)
+        } catch let failure as WorkerFailure {
+            if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
+            previous = nil
+            errorState = projectError(activeReader.resourceError(failure, presence: presence))
+                ?? profiles?.observation()
+            throw failure
+        }
+    }
+
+    private func dispatchConnectedValueCommand(
+        _ action: SelectedWorkerCommand,
+        params: Object,
+        requestID: String
+    ) throws -> WorkerReply {
+        do {
+            // An invalid request does not probe or retire the current observation.
+            let validated: Object
+            let requiresRequestID: Bool
+            switch action {
+            case .setResource:
+                validated = try Hades2CommandValidation.validateSetResource(params)
+                requiresRequestID = true
+            case .lockResource:
+                validated = try Hades2CommandValidation.validateLockResource(params)
+                requiresRequestID = true
+            case .setRerolls:
+                validated = try Hades2CommandValidation.validateSetRerolls(params)
+                requiresRequestID = true
+            case .lockRerolls:
+                validated = try Hades2CommandValidation.validateLockRerolls(params)
+                requiresRequestID = true
+            case .setVital:
+                validated = try Hades2CommandValidation.validateSetVital(params)
+                requiresRequestID = false
+            case .lockVital:
+                validated = try Hades2CommandValidation.validateLockVital(params)
+                requiresRequestID = false
+            case .setCounter:
+                validated = try Hades2CommandValidation.validateSetCounter(params)
+                requiresRequestID = false
+            case .lockBiomeTime:
+                validated = try Hades2CommandValidation.validateLockBiomeTime(params)
+                requiresRequestID = false
+            case .setStat:
+                validated = try Hades2CommandValidation.validateSetStat(params)
+                requiresRequestID = false
+            case .setElement:
+                validated = try Hades2CommandValidation.validateSetElement(params)
+                requiresRequestID = false
+            case .lockElement:
+                validated = try Hades2CommandValidation.validateLockElement(params)
+                requiresRequestID = false
+            case .spawnReward:
+                validated = try Hades2CommandValidation.validateSpawnReward(params)
+                requiresRequestID = true
+            case .acquireChaosPair:
+                validated = try Hades2CommandValidation.validateChaosPair(params)
+                requiresRequestID = true
+            case .openSellTraits:
+                validated = params
+                requiresRequestID = true
+            case .setTraitLevel, .setTraitRarity, .setTraitRemainingUses,
+                 .expireTrait, .removeTrait, .advanceTraitLifecycle:
+                validated = try Hades2CommandValidation.validateTraitMutation(command: action.rawValue, params)
+                requiresRequestID = true
+            case .openSpecialChoice:
+                validated = try Hades2CommandValidation.validateSpecialChoice(params)
+                requiresRequestID = true
+            case .generateGathering:
+                validated = try Hades2CommandValidation.validateGenerateGathering(params)
+                requiresRequestID = true
+            case .generateChaosGate:
+                validated = try Hades2CommandValidation.validateGenerateChaosGate(params)
+                requiresRequestID = true
+            case .generateChamberFacility:
+                validated = try Hades2CommandValidation.validateGenerateChamberFacility(params)
+                requiresRequestID = true
+            case .matureGarden:
+                validated = try Hades2CommandValidation.validateMatureGarden(params)
+                requiresRequestID = true
+            case .applyWorldOccurrence:
+                validated = try Hades2CommandValidation.validateWorldOccurrenceApply(params)
+                requiresRequestID = true
+            case .cancelWorldOccurrence:
+                validated = try Hades2CommandValidation.validateWorldOccurrenceCancel(params)
+                requiresRequestID = true
+            case .applyWorldExit:
+                validated = try Hades2CommandValidation.validateWorldExitApply(params)
+                requiresRequestID = true
+            case .cancelWorldExit:
+                validated = try Hades2CommandValidation.validateWorldExitCancel(params)
+                requiresRequestID = true
+            default:
+                preconditionFailure("Unexpected value command: \(action.rawValue)")
+            }
+            guard let reader else {
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+            }
+            let rawReply: WorkerReply
+            if action == .setResource && profiles == nil {
+                rawReply = try reader.setResource(
+                    validated["resource"] as! String,
+                    amount: BackendFiles.integer(validated["amount"])!,
+                    requestID: requestID
+                )
+            } else {
+                var wireParams = validated
+                if requiresRequestID { wireParams["requestId"] = requestID }
+                rawReply = try reader.mutate(
+                    command: action.rawValue,
+                    params: wireParams,
+                    requestID: requiresRequestID ? requestID : nil,
+                    strictReceipt: action == .setResource,
+                    allowedOutcomes: action == .setResource ? ["completed", "failed"] : ["completed", "opened", "accepted", "failed", "outcome_unknown"]
+                )
+            }
+            if let profiles,
+               profiles.captureCommandPreferences(command: action.rawValue, params: validated, decoded: rawReply.payload) {
+                try profiles.saveCurrent()
+            }
+            return publish(projectConnected(rawReply, owner: reader.latest.owner), full: false)
+        } catch let failure as WorkerFailure {
+            if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
+            previous = nil
+            if let reader {
+                if let profiles, failure.code == "action_observation_failed",
+                   let confirmed = reader.peekFailedAction,
+                   Hades2DesiredReconciler.bool(confirmed["applied"]) == true,
+                   Hades2DesiredReconciler.bool(confirmed["duplicate"]) == false,
+                   profiles.captureCommandPreferences(command: action.rawValue, params: params, decoded: confirmed) {
+                    try? profiles.saveCurrent()
+                }
+                errorState = connectedErrorState(reader: reader, failure: failure)
+            } else {
+                errorState = failure.code == "disconnected"
+                    ? profiles?.disconnected(refreshRecoveryFrom: presence)
+                    : profiles?.observation()
+            }
+            throw failure
         }
     }
 
     static func helper(_ mode: String) -> Int32 { mode == Hades2Direct.mode ? Hades2Direct.serve() : 64 }
 
     func stateForError() -> WorkerReply? {
-        defer { errorState = nil }
-        return errorState
+        defer {
+            errorState = nil
+            committedShortcuts = nil
+        }
+        guard let reply = errorState else { return nil }
+        guard let shortcuts = committedShortcuts else { return reply }
+        var state = reply.payload
+        state["shortcuts"] = shortcuts
+        return WorkerReply(state, target: reply.target)
     }
 
     func close() {
@@ -411,7 +948,7 @@ final class Hades2Worker: WorkerAdapter {
 /// This is the resident projection before durable settings, recovery and Time Warp overlays.
 /// A new attachment gets an empty observation; the selected install keeps its text index.
 final class Hades2SnapshotReader {
-    private typealias Object = [String: Any]
+    typealias Object = [String: Any]
     private let source: any Hades2ResidentSource
     private let journal: RuntimeRecoveryJournal?
     private let releaseOwner: (() -> Void)?
@@ -420,11 +957,36 @@ final class Hades2SnapshotReader {
     private var observation = Hades2ResidentObservation()
     private var connectionError: WorkerFailure?
     private var failedAction: Object?
+    private(set) var lastGenerationReset = false
 
     // Replaying a response invalidates the delta baseline, never this resident's observation.
     private var lastObservation: Object?
+    var lastRawState: Object? { lastObservation }
+    var latestCapabilities: Object { (lastObservation?["capabilities"] as? Object) ?? [:] }
+    var hasConnectionError: Bool { connectionError != nil }
+    var isTainted: Bool { source.tainted }
+    var supportsTimeWarp: Bool { source.supportsTimeWarp }
+    var allowsTimeWarp: Bool { observation.generation != nil }
+    var peekFailedAction: Object? { failedAction }
     var latest: Hades2Presence.Snapshot {
         .init(owner: source.lifetime, state: lastObservation, connectionLost: connectionError != nil, tainted: source.tainted)
+    }
+
+    func requireUsable() throws {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+    }
+
+    func currentSpeed() throws -> Double {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+        return try source.currentSpeed()
+    }
+
+    func setSpeed(_ speed: Double, requestID: String? = nil) throws -> Double {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+        return try source.setSpeed(speed, requestID: requestID)
     }
 
     func close() throws {
@@ -543,7 +1105,9 @@ final class Hades2SnapshotReader {
             !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code) {
             // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
-            throw failure
+            throw failure.code == "lua_error"
+                ? Hades2RuntimeErrorPresentation.present(command: "status", failure: failure)
+                : failure
         }
     }
 
@@ -605,6 +1169,42 @@ final class Hades2SnapshotReader {
         return scoped(state)
     }
 
+    private struct ReceiptSpec {
+        let command: String
+        let requestID: String?
+        let generation: String
+        let strict: Bool
+        let allowedOutcomes: Set<String>
+
+        func extract(from state: Object) throws -> Object {
+            let observationError = state["__trainerActionObservationError"] is String
+            if !strict && !observationError {
+                var result: Object = [:]
+                for key in ["requestId", "actionOutcome", "applied", "lastAction"] {
+                    if let value = state[key] { result[key] = value }
+                }
+                if result.isEmpty { result["actionOutcome"] = "completed" }
+                return result
+            }
+            guard let requestID,
+                  let action = state["lastAction"] as? Object,
+                  (state["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+                  (action["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+                  action["command"] as? String == command,
+                  let outcome = state["actionOutcome"] as? String,
+                  action["outcome"] as? String == outcome,
+                  allowedOutcomes.contains(outcome),
+                  (state["applied"] as? NSNumber) === (["completed", "opened"].contains(outcome) ? kCFBooleanTrue : kCFBooleanFalse)
+            else { throw Hades2ResidentObservation.Failure("Unverified \(command) receipt") }
+            return [
+                "lastAction": action,
+                "requestId": requestID,
+                "actionOutcome": outcome,
+                "applied": ["completed", "opened"].contains(outcome),
+            ]
+        }
+    }
+
     func setResource(_ resource: String, amount: Int, requestID: String) throws -> WorkerReply {
         if let connectionError { throw connectionError }
         // A generation reset cannot downgrade an unknown outcome to a stale edit.
@@ -613,17 +1213,62 @@ final class Hades2SnapshotReader {
             throw WorkerFailure("disconnected", "hades2.error.notConnected")
         }
         let change = Hades2ResourceChange(resource: resource, amount: amount, requestID: requestID, generation: generation)
+        let spec = ReceiptSpec(command: "set_resource", requestID: requestID, generation: generation,
+                               strict: true, allowedOutcomes: ["completed", "failed"])
+        return try runMutation(command: "set_resource", spec: spec) {
+            try source.setResource(change, acknowledgedRevision: revision)
+        }
+    }
+
+    func mutate(
+        command: String,
+        params: Object,
+        requestID: String?,
+        strictReceipt: Bool = false,
+        allowedOutcomes: Set<String> = ["completed", "opened", "accepted", "failed", "outcome_unknown"],
+        timeout: TimeInterval? = nil
+    ) throws -> WorkerReply {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+        guard let generation = observation.generation else {
+            throw WorkerFailure("disconnected", "hades2.error.notConnected")
+        }
+        let spec = ReceiptSpec(command: command, requestID: requestID, generation: generation,
+                               strict: strictReceipt, allowedOutcomes: allowedOutcomes)
+        return try runMutation(command: command, spec: spec) {
+            try source.mutate(command: command, params: params, generation: generation,
+                              requestID: requestID, acknowledgedRevision: observation.revision, timeout: timeout)
+        }
+    }
+
+    func reconcile(calls: [(command: String, params: Object)]) throws -> WorkerReply {
+        if let connectionError { throw connectionError }
+        try source.requireUsable()
+        guard let generation = observation.generation else {
+            throw WorkerFailure("disconnected", "hades2.error.notConnected")
+        }
+        let spec = ReceiptSpec(command: "replay_preferences", requestID: nil, generation: generation,
+                               strict: false, allowedOutcomes: ["completed", "failed"])
+        return try runMutation(command: "replay_preferences", spec: spec) {
+            try source.reconcile(calls: calls, generation: generation,
+                                 acknowledgedRevision: observation.revision, timeout: 5.0)
+        }
+    }
+
+    private func runMutation(command: String, spec: ReceiptSpec, send: () throws -> Data) throws -> WorkerReply {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(750))
         while true {
             let raw: Data
-            do { raw = try source.setResource(change, acknowledgedRevision: revision) }
+            do { raw = try send() }
             catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
                 invalidateGeneration()
                 throw failure
+            } catch let failure as WorkerFailure where failure.code == "lua_error" {
+                throw Hades2RuntimeErrorPresentation.present(command: command, failure: failure)
             }
             let wire = try decodeSnapshot(raw)
             guard wire.count == 1, let handoff = wire["__trainerTraitTrayHandoff"] as? String else {
-                return try accept(wire, change: change)
+                return try accept(wire, receiptSpec: spec)
             }
             // A closing tray acknowledges *no action*. Only that explicit marker allows
             // the original action to cross the next boundary.
@@ -651,12 +1296,13 @@ final class Hades2SnapshotReader {
                              diagnostic: "游戏调用结果不明，未自动重试；请检查游戏并重启。")
     }
 
-    private func accept(_ wire: Object, change: Hades2ResourceChange? = nil,
+    private func accept(_ wire: Object, receiptSpec: ReceiptSpec? = nil,
                         initial: InitialStatus? = nil, statusReceipt: RecoveryRequest? = nil) throws -> WorkerReply {
         var state: Object
         let receipt: Object?
+        var generationReset = false
         do {
-            receipt = try change?.receipt(from: wire)
+            receipt = try receiptSpec?.extract(from: wire)
             if let receipt, wire["__trainerActionObservationError"] is String {
                 // The action is terminal even when its subsequent observation failed. The
                 // next explicit status must request a complete baseline, not repeat the action.
@@ -667,14 +1313,17 @@ final class Hades2SnapshotReader {
                 guard wire["__trainerActionObservationError"] == nil, wire["__trainerTraitTrayHandoff"] == nil else {
                     throw Hades2ResidentObservation.Failure("Expected status, received an action marker")
                 }
-                state = try observation.consume(wire, revalidateText: text.revalidate, localize: localization.localize).payload
-                if let change, !observation.matches(change.generation) {
+                let consumed = try observation.consume(wire, revalidateText: text.revalidate, localize: localization.localize)
+                state = consumed.payload
+                generationReset = consumed.generationReset
+                if let receiptSpec, !observation.matches(receiptSpec.generation) {
                     throw Hades2ResidentObservation.Failure("Resource response generation changed")
                 }
             }
         } catch {
             throw unresolved()
         }
+        lastGenerationReset = generationReset
         if wire["__trainerActionObservationError"] == nil {
             // Decoding is complete even if the action remains unknown or release fails.
             state = residentState(state)
@@ -684,7 +1333,11 @@ final class Hades2SnapshotReader {
         let unknown = wire["runtimeOutcomeUnknown"] as? NSNumber
         if unknown === kCFBooleanTrue || action?["outcome"] as? String == "outcome_unknown" {
             let failure = unresolved()
-            if let action { try finishStatus(statusReceipt, outcome: .unknown, receipt: action) }
+            if statusReceipt != nil, let action {
+                try finishStatus(statusReceipt, outcome: .unknown, receipt: action)
+            } else if receiptSpec != nil {
+                try? source.recordUnknown(action)
+            }
             throw failure
         }
         if initial != nil {

@@ -24,10 +24,12 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 import build_swift_worker  # noqa: E402
+from build_module_native import build_process_time_warp  # noqa: E402
 from core.macho import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 MH_EXECUTE = 2
+MH_DYLIB = 6
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
 
 
@@ -183,10 +185,27 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
 
     temp_inc = root / "inc"
     temp_inc.mkdir()
+    tw_stage = root / "tw-stage"
+    tw_stage.mkdir()
+    tw_out = root / "Backend/core/native"
+    tw_out.mkdir(parents=True)
+    prod_manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+    assert build_process_time_warp(
+        {"buildRequirements": {"processTimeWarp": True}, "modules": [prod_manifest]},
+        ROOT / "Native/ProcessTimeWarp",
+        tw_stage,
+        output_dir=tw_out,
+        clang=clang,
+        sdk=sdk,
+        minimum_macos=minimum_macos,
+        defer_signing=False,
+    )
+    tw_uuid = macho_slice_uuid(
+        tw_out / "libMGTTimeWarp.dylib", architecture="arm64", require_filetype=MH_DYLIB, dashed=True
+    )
+    tw_uuid_bytes_c = ", ".join(f"0x{b:02x}" for b in UUID(tw_uuid).bytes)
     (temp_inc / "ProcessTimeWarpIdentity.h").write_text(
-        "#define MGT_PROCESS_TIME_WARP_UUID_BYTES "
-        "0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, "
-        "0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10\n",
+        f"#define MGT_PROCESS_TIME_WARP_UUID_BYTES {tw_uuid_bytes_c}\n",
         encoding="ascii",
     )
 
@@ -599,9 +618,19 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready", row
 
+            # Real native Process Time Warp via CommandMailbox.c -> libMGTTimeWarp.dylib:
+            # observe 1.0x, apply 2.0x, disconnect automatically resets native speed to 1.0x,
+            # and after reset_desired warm reconnect observes 1.0x.
+            row, _ = client.call("set_desired", {"feature": "gameSpeed", "value": 2.0})
+            assert row["ok"] is True and row["result"]["activeFeatures"]["gameSpeed"] is True, row
+            assert row["result"]["runtimeDiagnostics"]["gameSpeedMethod"] == "processTimeWarp", row
+            assert row["result"]["runtimeDiagnostics"]["gameSpeedAppliedValue"] == 2.0, row
+
             # Deferred Connect (probeRuntime=false) -> waiting -> observe_status -> status admission
             row, _ = client.call("disconnect")
             assert row["ok"] is True and row["result"]["connected"] is False, row
+            row, _ = client.call("reset_desired")
+            assert row["ok"] is True, row
 
             row, _ = client.call("connect", {"probeRuntime": False})
             assert row["ok"] is True and row["result"]["connected"] is True and row["result"]["status"] == "waiting", (
@@ -613,6 +642,8 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             )
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready" and row["result"]["health"] == 88, row
+            assert row["result"]["activeFeatures"]["gameSpeed"] is False, row
+            assert row["result"]["runtimeDiagnostics"]["gameSpeedAppliedValue"] == 1.0, row
 
             # True unknown outcome persists durable unknown recovery, reports restart_required
             # on connected scan, reports outcome_unknown (not generic operation_failed) on
