@@ -234,16 +234,34 @@ final class Hades2SaveCodec: SaveEditorCodec {
             if document.payloadEdits.contains(where: { $0.main }) {
                 semanticProjection = file
             }
+            typealias Payload = Hades2SaveAdvanced.PayloadEdit
             let slots = document.payloadEdits.filter { $0.vector == nil }
-            for edit in document.payloadEdits {
+            let addedNames = try Payload.additions(document.payloadEdits, to: .names, count: header.notable.count)
+            let addedExtras = try Payload.additions(document.payloadEdits, to: .extras, count: file.values.count - 1)
+            let field = header.notableCountOffset
+            let end = header.scalarRanges["map_name"]!.lowerBound
+            if !addedNames.isEmpty {
+                guard document.removedName == nil else { throw Payload.conflict }
+                let count = UInt32(header.notable.count + addedNames.count).littleEndian
+                edits[field..<(field + 4)] = withUnsafeBytes(of: count) { Data($0) }
+                edits[end..<end] = try Payload.nameBytes(addedNames)
+            }
+            if !addedExtras.isEmpty {
+                guard !slots.contains(where: { !$0.main && $0.indices.count == 1 && $0.after == nil }) else {
+                    throw Payload.conflict
+                }
+                file.replaceExtras(Array(file.values.dropFirst()) + addedExtras)
+            }
+            for edit in document.payloadEdits where edit.appendAt == nil {
                 switch edit.vector {
                 case .names:
-                    guard document.nameEdits == 0 else { throw Hades2SaveAdvanced.PayloadEdit.conflict }
-                    let end = header.scalarRanges["map_name"]!.lowerBound
-                    edits[header.notableCountOffset..<end] = try edit.nameBytes()
+                    guard document.nameEdits == 0, addedNames.isEmpty else { throw Payload.conflict }
+                    let names = try edit.sequence()
+                    let count = withUnsafeBytes(of: UInt32(names.count).littleEndian) { Data($0) }
+                    edits[field..<end] = try count + Payload.nameBytes(names)
                     compactedNames = (header, 1)
                 case .extras:
-                    guard !slots.contains(where: { !$0.main }) else { throw Hades2SaveAdvanced.PayloadEdit.conflict }
+                    guard addedExtras.isEmpty, !slots.contains(where: { !$0.main }) else { throw Payload.conflict }
                     file.replaceExtras(try edit.sequence())
                 case nil: break
                 }
@@ -343,7 +361,8 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Normalization may have compacted away even the last slot.
             // Resolve pending IDs against their original physical value.
             for id in entryIDs where id.hasPrefix(#"save-container:["payload""#) || id.hasPrefix("advanced:")
-                || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#) {
+                || id.hasPrefix(#"save-container:["header","notable_lua_data"]:"#)
+                || (id.hasSuffix(":new") && id.hasPrefix(#"save-container:["header","notable_lua_data","#)) {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
@@ -352,10 +371,14 @@ final class Hades2SaveCodec: SaveEditorCodec {
                     row["mainPath"] = source.path.map(\.lookup)
                 } else if source.path.first == .text("header") {
                     row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.names
-                } else if source.path.count == 1 {
+                } else if source.path.count == 1 || (source.path.count == 2 && id.hasSuffix(":new")) {
                     row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.extras
                 } else {
                     row["payloadIndices"] = [source.indices[1] + 1] + source.indices.dropFirst(2)
+                }
+                if id.hasSuffix(":new") {
+                    if row["vector"] != nil, case .integer(let key) = source.path.last { row["appendAt"] = key.intValue }
+                    else { row["newKey"] = source.path.last }
                 }
                 row["payloadValue"] = source.value
                 selected.append(row)

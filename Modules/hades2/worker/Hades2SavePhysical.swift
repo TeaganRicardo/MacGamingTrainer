@@ -70,6 +70,25 @@ extension Hades2SaveAdvanced {
             }
         }
 
+        // Python compares payload keys as Unicode scalars after surrogateescape.
+        // Use the same lossless byte walk for ordering and opaque identities.
+        static func scalars(_ bytes: Data) -> AnyIterator<UInt32> {
+            var index = bytes.startIndex
+            return AnyIterator {
+                guard index < bytes.endIndex else { return nil }
+                var decoder = UTF8(), tail = bytes[index...].makeIterator()
+                switch decoder.decode(&tail) {
+                case .scalarValue(let scalar):
+                    index += scalar.utf8.count
+                    return scalar.value
+                case .error:
+                    defer { index += 1 }
+                    return 0xdc00 + UInt32(bytes[index])
+                case .emptyInput: preconditionFailure("Missing path byte")
+                }
+            }
+        }
+
         var identity: String {
             switch self {
             case .integer(let n): return n.stringValue
@@ -80,12 +99,8 @@ extension Hades2SaveAdvanced {
                 // Match the escaped path token, including Python's surrogate
                 // escapes for individual non-UTF8 Lua bytes.
                 var result = "\""
-                var index = bytes.startIndex
-                while index < bytes.endIndex {
-                    var decoder = UTF8(), tail = bytes[index...].makeIterator()
-                    switch decoder.decode(&tail) {
-                    case .scalarValue(let scalar):
-                        index += scalar.utf8.count
+                for code in Self.scalars(bytes) {
+                    if let scalar = Unicode.Scalar(code) {
                         switch scalar {
                         case "\"": result += "\\\""
                         case "\\": result += "\\\\"
@@ -98,10 +113,8 @@ extension Hades2SaveAdvanced {
                         default:
                             for unit in scalar.utf16 { result += String(format: "\\u%04x", unit) }
                         }
-                    case .error:
-                        result += String(format: "\\udc%02x", bytes[index])
-                        index += 1
-                    case .emptyInput: preconditionFailure("Missing path byte")
+                    } else {
+                        result += String(format: "\\u%04x", code)
                     }
                 }
                 return result + "\""
@@ -159,7 +172,7 @@ extension Hades2SaveAdvanced {
         "EquippedFamiliar", "WorldUpgrades", "WorldUpgradesAdded",
     ].map(Key.text))
 
-    private static func independent(_ path: [Key]) -> Bool {
+    static func independent(_ path: [Key]) -> Bool {
         if path.first == .text("GameState") { return path.count > 1 && !linkedOwners.contains(path[1]) }
         if path.first == .text("CurrentRun") {
             return path.count > 1 && path[1] != .text("ResourcesGained") && path[1] != .text("Hero")
@@ -221,6 +234,11 @@ extension Hades2SaveAdvanced {
         return rows
     }
 
+    static func operations(_ value: LuaValue) -> [String] {
+        if case .table = value { return ["set", "unset", "addMembership", "removeMembership"] }
+        return ["set", "unset"]
+    }
+
     func physical(_ prefix: [Key], _ index: Int?, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
                   container: Bool = false, discoveryTrail: [Int]? = nil) -> SaveObject {
         let name = key.display
@@ -257,7 +275,7 @@ extension Hades2SaveAdvanced {
         } else {
             if !container, index != nil, Self.independent(path) {
                 row["editable"] = true
-                row["mutationKinds"] = ["set", "unset"]
+                row["mutationKinds"] = Self.operations(value)
             } else {
                 row["readOnlyReason"] = zh ? "原生存档编辑器暂时只支持查看这条记录。"
                     : "Native Save Editor can currently only display this record."
