@@ -115,6 +115,17 @@ package final class TrainerDiagnosticsService {
     ) throws -> Data {
         session.flushDiagnostics()
         var payload = report
+        // The exporter identity belongs to this App, even if a log session
+        // started under another build. Keep that original manifest intact.
+        payload["appIdentity"] = logSink.appIdentity.jsonObject
+        payload["workerIdentity"] = nil
+        if let version = TrainerAppBuildIdentity.token(report["backendVersion"]) {
+            var worker: [String: Any] = ["backendVersion": version]
+            for key in ["protocolVersion", "moduleProtocolVersion"] {
+                worker[key] = report[key] as? Int
+            }
+            payload["workerIdentity"] = worker
+        }
         let snapshot = logSink.exportSnapshot(expectedTarget: expectedTarget)
         payload["logs"] = snapshot.logs
         if !snapshot.warnings.isEmpty { payload["logWarnings"] = snapshot.warnings }
