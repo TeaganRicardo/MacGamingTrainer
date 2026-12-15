@@ -1170,16 +1170,12 @@ EXTRA_VECTOR = 'save-container:["payload"]:1'
 def writable_advanced(row):
     if row["id"] in (NAME_VECTOR, EXTRA_VECTOR, 'save-container:["header","notable_lua_data"]:10'):
         return True
-    if row["id"].startswith("advanced:") and not row["id"].endswith(":new"):
+    if row["id"].startswith("advanced:"):
         if row["path"] in (["GameState"], ["CurrentRun"]):
             return False
-        if row["valueType"] == "table":
-            row["mutationKinds"].remove("addMembership")
         return row["path"][:2] not in (["GameState", "GiftRecord"], ["GameState", "GiftResourceRecord"],
                                        ["GameState", "LifetimeResourcesGained"], ["CurrentRun", "ResourcesGained"])
     if len(row["path"]) >= 2 and row["path"][0] == {"saveContainer": "payload"}:
-        if row["valueType"] == "table":
-            row["mutationKinds"].remove("addMembership")
         return True
     return row["id"] in WRITABLE_HEADER_IDS or row["id"].startswith('save-container:["header","notable_lua_data",')
 
@@ -1809,9 +1805,6 @@ def check_extras(root, service, game, answers):
     draft_ids = [*ids, EXTRA_VECTOR, 'save-container:["header","notable_lua_data",2]:1']
 
     def review(key, expected):
-        for action in expected["actions"]:
-            if action["typedBefore"]["luaType"] == "table":
-                action["mutationKinds"].remove("addMembership")
         assert answers[key] == dict(expected, baselineGeneration=generation), key
 
     for position in ("key", "value"):
@@ -2114,9 +2107,6 @@ def check_children(root, service, game, answers):
                 if isinstance(error, AdvancedMutationError):
                     assert actual["presentation"] == error.presentation
             else:
-                for action in expected["actions"]:
-                    if action.get("typedBefore", {}).get("luaType") == "table":
-                        action["mutationKinds"].remove("addMembership")
                 assert actual == dict(expected, baselineGeneration=generation), i
 
     edits = child_edits()
@@ -2208,6 +2198,24 @@ def append_cases():
                    language="en", rejected=True)
     yield add(NAME_VECTOR, 11, False, reject=True)
     yield add(EXTRA_VECTOR, 255, True, reject=True)
+    main = 'advanced:["GameState","AdvancedFixture","Members"]:10'
+    extra = 'save-container:["payload",8]:7'
+    for parent, prefix in ((main, 'advanced:["GameState","AdvancedFixture","Members",'),
+                           (extra, 'save-container:["payload",8,')):
+        yield add(parent, "1", "exists", reject=True)
+        yield add(parent, False, None)
+        yield add(parent, 10, "ten")
+        yield add(parent, 2, table({"nested": True}))
+        yield add(parent, "Café", "\udcff")
+        yield add(parent, "Cafe\u0301", "distinct")
+        yield add(parent, float("inf"), -0.0)
+        child = prefix + "false]:new"
+        yield dict(verb="detail", entryId=child, language="en")
+        yield dict(verb="stage", entryId=child, operation="set", value=typed_value("edited"), language="en")
+        yield dict(verb="unstage", entryId=child, language="en")
+        yield add(parent, False, None)
+        yield dict(verb="stage", entryId=parent, operation="unset", value=None, language="en", rejected=True)
+        yield dict(verb="detail", entryId=parent, language="en")
 
 
 def check_appends(root, service, game, answers):
@@ -2477,7 +2485,8 @@ def exercise(root):
     (saves / "Profile20.sav").write_bytes(nested.to_bytes())
     appending = Hades2SaveDocument.from_bytes(document(21, "append"))
     appending.header.notable_lua_data = tuple(str(i) for i in range(1, 9))
-    appending.lua_values.extend(range(1, 9))
+    appending.lua_values.extend(range(1, 8))
+    appending.lua_values.append(table({"1": "text", True: "boolean"}))
     (saves / "Profile21.sav").write_bytes(appending.to_bytes())
     (root / "append.json").write_text(json.dumps(list(append_cases())))
     (root / "tables.json").write_text(json.dumps(table_edits()))

@@ -366,16 +366,19 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 guard let source = try? browser.resolve(id, original: payloadSource ?? document.file),
                       source.row["editable"] as? Bool == true else { continue }
                 var row = source.row
-                if id.hasSuffix(":new"), case .integer(let key) = source.path.last { row["appendAt"] = key.intValue }
                 if id.hasPrefix("advanced:") {
                     row["payloadIndices"] = [0] + source.indices
                     row["mainPath"] = source.path.map(\.lookup)
                 } else if source.path.first == .text("header") {
                     row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.names
-                } else if source.path.count == 1 || id.hasSuffix(":new") {
+                } else if source.path.count == 1 || (source.path.count == 2 && id.hasSuffix(":new")) {
                     row["vector"] = Hades2SaveAdvanced.PayloadEdit.Vector.extras
                 } else {
                     row["payloadIndices"] = [source.indices[1] + 1] + source.indices.dropFirst(2)
+                }
+                if id.hasSuffix(":new") {
+                    if row["vector"] != nil, case .integer(let key) = source.path.last { row["appendAt"] = key.intValue }
+                    else { row["newKey"] = source.path.last }
                 }
                 row["payloadValue"] = source.value
                 selected.append(row)

@@ -138,7 +138,9 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                         }) else { continue }
                     }
                 } else if let path = row["payloadIndices"] as? [Int] {
-                    let missing = path[0] == 0 && !codec.mainDrafts.contains(row["id"] as! String)
+                    let id = row["id"] as! String
+                    let missing = path[0] == 0 ? !codec.mainDrafts.contains(id)
+                        : codec.payloadChanges.contains(where: { $0.member?.id == id })
                     guard missing || codec.payloadChanges.contains(where: { $0.invalidatesDraft(at: path) }) else { continue }
                 } else if let key = Int(raw) {
                     guard let removed = codec.compactedNames?.key, key >= removed else { continue }
@@ -190,10 +192,12 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                       adding == (position > owner.value.entries.count) else { throw invalid }
                 row = browser.physical(owner.path, adding ? nil : position - 1, .integer(NSNumber(value: position)),
                                        .null, false, container: true)
+            } else if adding {
+                row = browser.physical(owner.path, nil, typed, .null, false, container: container)
             } else {
                 // Resolve again through the ordinary physical child path below.
                 // A duplicate key or ambiguous parent never authorizes a write.
-                guard !adding, let index = owner.value.entries.firstIndex(where: {
+                guard let index = owner.value.entries.firstIndex(where: {
                     Hades2SaveAdvanced.Key($0.key) == typed.lookup
                 }) else { throw invalid }
                 row = browser.physical(owner.path, index, .init(owner.value.entries[index].key), .null, false,
@@ -304,7 +308,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 change["before"] = Hades2SaveAdvanced.PayloadEdit.display(before)
                 change["after"] = Hades2SaveAdvanced.PayloadEdit.display(after)
                 changes.append(change)
-                change["beforePresent"] = payload.appendAt == nil
+                change["beforePresent"] = !payload.adding
                 change["afterPresent"] = payload.after != nil
                 change["typedBefore"] = before
                 change["typedAfter"] = after

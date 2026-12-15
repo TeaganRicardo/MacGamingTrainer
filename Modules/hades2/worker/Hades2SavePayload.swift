@@ -8,24 +8,27 @@ extension Hades2SaveAdvanced {
         enum Vector { case names, extras }
         let vector: Vector?
         let appendAt: Int?
+        let member: (id: String, key: Key)?
+        var adding: Bool { appendAt != nil || member != nil }
         let mainPath: [Key]?
         var main: Bool { mainPath != nil }
         let before: LuaValue
         let after: LuaValue?
 
         var unchanged: Bool {
-            if appendAt != nil { return after == nil }
+            if adding { return after == nil }
             return after.map { before.sameEncoding(as: $0) } ?? false
         }
 
         var structural: Bool {
-            if after == nil { return true }
+            if adding || after == nil { return true }
             if case .table = before { return true }
             if case .table? = after { return true }
             return false
         }
 
         func invalidatesDraft(at path: [Int]) -> Bool {
+            if member != nil { return false }
             if let vector { return appendAt == nil && vector == .extras && path[0] != 0 }
             if after == nil {
                 if indices.count == 1 { return path[0] >= indices[0] }
@@ -40,13 +43,16 @@ extension Hades2SaveAdvanced {
         init(row: SaveObject, operation: String, input: Any?) throws {
             vector = row["vector"] as? Vector
             appendAt = row["appendAt"] as? Int
+            member = (row["newKey"] as? Key).map { (row["id"] as! String, $0.lookup) }
             indices = vector == nil ? row["payloadIndices"] as! [Int] : []
             mainPath = row["mainPath"] as? [Key]
             before = row["payloadValue"] as! LuaValue
             // A present nil is a value, not removal. Only an explicit typed
             // node can change the type of the source slot.
             if operation == "unset" { after = nil }
-            else if let node = input as? SaveObject { after = try Self.decode(node, depth: indices.count - 1) }
+            else if let node = input as? SaveObject {
+                after = try Self.decode(node, depth: member == nil ? indices.count - 1 : indices.count)
+            }
             else { after = try Self.decode(["luaType": scalar(before).type, "value": input ?? NSNull()]) }
         }
 
@@ -98,7 +104,10 @@ extension Hades2SaveAdvanced {
                 old = entry.value
                 new = new.entries[index].value
             }
-            guard before.sameEncoding(as: new) else { throw Self.conflict }
+            if let member {
+                guard case .table = new, !old.ambiguousChange(to: new),
+                      !new.entries.contains(where: { Key($0.key) == member.key }) else { throw Self.conflict }
+            } else if !before.sameEncoding(as: new) { throw Self.conflict }
             return result
         }
 
@@ -113,10 +122,23 @@ extension Hades2SaveAdvanced {
             let extraCount = edits.count { !$0.main }
             let ordered = try edits.map { edit in
                 try edit.main ? edit.projected(from: source, to: file.values[0]) : edit
-            }.sorted { $1.indices.lexicographicallyPrecedes($0.indices) }
+            }.sorted {
+                if $0.indices != $1.indices { return $1.indices.lexicographicallyPrecedes($0.indices) }
+                // Appends address the parent, after all existing children.
+                // Match Python's Advanced ID order vs native container key order.
+                guard let left = $0.member, let right = $1.member else { return $0.member != nil }
+                if $0.main { return left.id.utf8.lexicographicallyPrecedes(right.id.utf8) }
+                switch (left.key, right.key) {
+                case let (.boolean(a), .boolean(b)): return !a && b
+                case let (.number(a), .number(b)): return a < b
+                case let (.string(a), .string(b)): return a.lexicographicallyPrecedes(b)
+                case (.boolean, _), (.number, .string): return true
+                default: return false
+                }
+            }
             for (i, edit) in ordered.enumerated() {
                 if (edit.indices.count == 1 && edit.after == nil && extraCount > 1)
-                    || (i > 0 && ordered[i - 1].indices.starts(with: edit.indices)) {
+                    || (edit.member == nil && i > 0 && ordered[i - 1].indices.starts(with: edit.indices)) {
                     throw conflict
                 }
                 let slot = edit.indices[0]
@@ -126,7 +148,20 @@ extension Hades2SaveAdvanced {
         }
 
         private func replacing(_ value: LuaValue, at path: ArraySlice<Int>) throws -> LuaValue? {
-            guard let index = path.first else { return after }
+            guard let index = path.first else {
+                guard let member else { return after }
+                guard case .table(let array, var entries) = value, let after,
+                      !entries.contains(where: { Key($0.key) == member.key }) else { throw Self.conflict }
+                let key: LuaValue
+                switch member.key {
+                case .string(let bytes): key = .string(bytes)
+                case .number(let n): key = .number(bits: n.bitPattern)
+                case .boolean(let flag): key = .boolean(flag)
+                case .integer: preconditionFailure("Expected a canonical Lua key")
+                }
+                entries.append((key, after))
+                return .table(array: array, entries: entries)
+            }
             guard case .table(var array, var entries) = value else { throw Self.invalidValue }
             if let updated = try replacing(entries[index].value, at: path.dropFirst()) {
                 entries[index].value = updated

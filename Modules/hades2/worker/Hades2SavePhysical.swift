@@ -159,7 +159,7 @@ extension Hades2SaveAdvanced {
         "EquippedFamiliar", "WorldUpgrades", "WorldUpgradesAdded",
     ].map(Key.text))
 
-    private static func independent(_ path: [Key]) -> Bool {
+    static func independent(_ path: [Key]) -> Bool {
         if path.first == .text("GameState") { return path.count > 1 && !linkedOwners.contains(path[1]) }
         if path.first == .text("CurrentRun") {
             return path.count > 1 && path[1] != .text("ResourcesGained") && path[1] != .text("Hero")
@@ -222,7 +222,7 @@ extension Hades2SaveAdvanced {
     }
 
     static func operations(_ value: LuaValue) -> [String] {
-        if case .table = value { return ["set", "unset", "removeMembership"] }
+        if case .table = value { return ["set", "unset", "addMembership", "removeMembership"] }
         return ["set", "unset"]
     }
 
