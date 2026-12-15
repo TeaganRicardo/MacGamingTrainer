@@ -987,10 +987,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         // "not observed yet" rather than the previous run's traits.
         currentRunTraits = []
         currentRunTraitScope = .currentRun
-        worldActionExits = []
-        worldOccurrence = nil
-        selectedWorldExitToken = ""
-        selectedWorldExitTarget = ""
+        retireRoomActionTargets()
         invalidateTextEdits()
         pid = nil
         // Empty means "not detected yet"; the connection detail resolves that as
@@ -1019,12 +1016,6 @@ final class Hades2TrainerModel: TrainerHostModel {
         biomeTimeLocked = false
         observedStatTargets = [:]
         biomeTime = nil
-        gatheringTargets = [:]
-        chaosGateTarget = nil
-        facilityOptions = []
-        facilityReason = nil
-        selectedFacilityID = ""
-        gardenScopeToken = nil
         graspValue = nil
         graspLocked = false
         dodgeValue = nil
@@ -1055,6 +1046,21 @@ final class Hades2TrainerModel: TrainerHostModel {
         resources = []
         materialObservationVersion = nil
         retireLiveBoonCatalog()
+    }
+
+    private func retireRoomActionTargets() {
+        gatheringTargets = [:]
+        chaosGateTarget = nil
+        facilityOptions = []
+        facilityReason = nil
+        selectedFacilityID = ""
+        gardenScopeToken = nil
+        worldActionExits = []
+        worldOccurrence = nil
+        selectedWorldExitToken = ""
+        selectedWorldExitTarget = ""
+        occurrenceTargets = []
+        selectedNextOccurrenceTarget = ""
     }
 
     private func retireLiveBoonCatalog() {
@@ -1118,6 +1124,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.connected == false || targetChanged {
             resources = []
             materialObservationVersion = nil
+            retireRoomActionTargets()
             retireLiveBoonCatalog()
         } else if !connected {
             observedCatalogGeneration = nil
