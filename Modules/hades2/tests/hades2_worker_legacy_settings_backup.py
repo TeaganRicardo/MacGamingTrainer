@@ -131,4 +131,45 @@ def check_legacy_settings_backup(root, run):
             verify(home, data, originals, empty=empty)
         else:
             assert not (data / BACKUP).exists()
-    print("Hades II legacy rollback: verified preservation, retry, incomplete publication and missing inputs")
+    for newer_member in (PREFS, PROFILE):
+        home, data, originals = setup("mixed-" + newer_member.rsplit("/", 1)[-1])
+        archive = data / BACKUP
+        mixed = archive.parent / "unverified-mixed-source"
+        newer = dict(originals)
+        if newer_member == PREFS:
+            newer[PREFS] = newer[PREFS].replace(b"11", b"14")
+        else:
+            profile = json.loads(newer[PROFILE])
+            profile.update(schemaVersion=7, desiredSchemaVersion=14)
+            newer[PROFILE] = json.dumps(profile).encode()
+
+        def seed(items):
+            (data / "profiles/empty").mkdir(parents=True, exist_ok=True)
+            for name, content in items.items():
+                target = data / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+
+        def files(folder):
+            return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+        seed(newer)
+        assert send(home, ("reload_preferences", {}))[0]["ok"]
+        assert not archive.exists(), "mixed data must not be represented as a verified v0.5.1 restore"
+        first = files(mixed)
+        partial = json.loads(first["manifest.json"])
+        assert partial["release"] is None and partial["preferencesSHA256"] == sha256(newer[PREFS]).hexdigest()
+        assert {k: v for k, v in first.items() if k != "manifest.json"} == newer
+
+        # A later legitimate old root can still produce the first verified pair.
+        seed(originals)
+        assert send(home, ("reload_preferences", {}))[0]["ok"]
+        manifest = verify(home, data, originals)
+        assert files(mixed) == first
+
+        # A later mixed retry cannot replace either previously published copy.
+        seed(newer)
+        assert send(home, ("reload_preferences", {}))[0]["ok"]
+        assert verify(home, data, originals) == manifest and files(mixed) == first
+
+    print("Hades II legacy rollback: preservation, retry, missing inputs and mixed formats verified")

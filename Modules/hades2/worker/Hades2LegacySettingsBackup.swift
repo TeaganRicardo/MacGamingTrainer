@@ -2,11 +2,16 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Preserve the last published format while the legacy root still owns it.
+/// Preserve the legacy root before relocation, without labelling a mixed
+/// input set as restorable by the published release.
 enum Hades2LegacySettingsBackup {
     struct Failure: Error { let cause: Error }
 
-    private static let release = "v0.5.1"
+    private enum Format: String {
+        case published = "v0.5.1"
+        case mixed = "unverified-mixed-source"
+        var release: String? { self == .published ? rawValue : nil }
+    }
     private static let preference = "desired-state.json"
     private static let profiles = "profiles"
     private static let manifestName = "manifest.json"
@@ -17,7 +22,7 @@ enum Hades2LegacySettingsBackup {
     }
 
     private struct Manifest: Codable, Equatable {
-        let release: String
+        let release: String?
         let preferencesSHA256: String?
         let profileEntries: [Entry]?
 
@@ -37,26 +42,26 @@ enum Hades2LegacySettingsBackup {
     }
 
     private static func publish(in root: URL, original: Data?) throws {
-        guard try isLegacy(root, original: original) else { return }
+        guard let format = try sourceFormat(root, original: original) else { return }
         let directory = root.appendingPathComponent("legacy-hades2-settings", isDirectory: true)
         if let existing = try kind(directory), existing != .typeDirectory {
             throw BackendStorageError.malformed
         }
-        let backup = directory.appendingPathComponent(release, isDirectory: true)
+        let backup = directory.appendingPathComponent(format.rawValue, isDirectory: true)
         if let existing = try kind(backup) {
             guard existing == .typeDirectory else { throw BackendStorageError.malformed }
             let record = try JSONDecoder().decode(Manifest.self, from: bytes(backup.appendingPathComponent(manifestName)))
-            guard try record == inspect(backup),
-                  try isLegacy(backup, original: record.preferencesSHA256 == nil
-                    ? nil : bytes(backup.appendingPathComponent(preference)))
-            else { throw BackendStorageError.malformed }
+            let current = try inspect(backup, format: format)
+            let saved = try current.preferencesSHA256 == nil ? nil : bytes(backup.appendingPathComponent(preference))
+            guard record == current, try sourceFormat(backup, original: saved) == format else {
+                throw BackendStorageError.malformed
+            }
             return
         }
 
-        let originalHash = original.map(digest)
-        let expected = try Manifest(release: release, preferencesSHA256: originalHash,
+        let expected = try Manifest(release: format.release, preferencesSHA256: original.map(digest),
                                     profileEntries: entries(in: root))
-        let staging = directory.appendingPathComponent(".\(release)-\(UUID().uuidString)", isDirectory: true)
+        let staging = directory.appendingPathComponent(".\(format.rawValue)-\(UUID().uuidString)", isDirectory: true)
         let fs = FileManager.default
         try fs.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { _ = try? fs.removeItem(at: staging) }
@@ -80,7 +85,9 @@ enum Hades2LegacySettingsBackup {
             }
             BackendFiles.syncDirectory(staging.appendingPathComponent(profiles))
         }
-        guard try inspect(staging) == expected, try entries(in: root) == expected.profileEntries else {
+        guard try inspect(staging, format: format) == expected,
+              try sourceFormat(staging, original: original) == format,
+              try entries(in: root) == expected.profileEntries else {
             throw BackendStorageError.fileChanged
         }
         let encoder = JSONEncoder()
@@ -93,23 +100,46 @@ enum Hades2LegacySettingsBackup {
         BackendFiles.syncDirectory(root)
     }
 
-    private static func isLegacy(_ root: URL, original: Data?) throws -> Bool {
-        // These are the ranges actually read by the published v0.5.1 worker.
-        if let original, let version = try? BackendFiles.schemaVersion(BackendFiles.json(original)),
-           (0...11).contains(version) { return true }
-        let directory = root.appendingPathComponent(profiles, isDirectory: true)
-        guard let folder = try kind(directory) else { return false }
-        guard folder == .typeDirectory else { throw BackendStorageError.malformed }
-        for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        where url.pathExtension == "json" {
-            let data = try bytes(url)
-            guard let record = try? BackendFiles.json(data), let version = try? BackendFiles.schemaVersion(record),
-                  (3...6).contains(version), record["desired"] is [String: Any] else { continue }
-            if version <= 4 || ((0...11).contains(BackendFiles.integer(record["desiredSchemaVersion"]) ?? -1)) {
-                return true
+    private static func sourceFormat(_ root: URL, original: Data?) throws -> Format? {
+        // The published worker can upgrade older schemas in memory, but cannot
+        // edit a newer desired document or load a newer profile.
+        var compatible = false
+        var incompatible = false
+        if let original {
+            if let version = try? BackendFiles.schemaVersion(BackendFiles.json(original)), (0...11).contains(version) {
+                compatible = true
+            } else {
+                incompatible = true
             }
         }
-        return false
+        let directory = root.appendingPathComponent(profiles, isDirectory: true)
+        if let folder = try kind(directory) {
+            guard folder == .typeDirectory else { throw BackendStorageError.malformed }
+            for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            where url.pathExtension == "json" {
+                if publishedProfile(try bytes(url), file: url.lastPathComponent) {
+                    compatible = true
+                } else {
+                    incompatible = true
+                }
+            }
+        }
+        return compatible ? (incompatible ? .mixed : .published) : nil
+    }
+
+    private static func publishedProfile(_ data: Data, file: String) -> Bool {
+        guard let record = try? BackendFiles.json(data), let version = try? BackendFiles.schemaVersion(record),
+              (3...6).contains(version), record["desired"] is [String: Any],
+              Set(record.keys).isSubset(of: ["schemaVersion", "desiredSchemaVersion", "name", "updatedAt", "desired", "shortcuts"]),
+              let name = record["name"] as? String, let clean = try? ProfileStore.name(name),
+              clean.utf8.elementsEqual(name.utf8), String(digest(Data(name.utf8)).prefix(24)) + ".json" == file,
+              let updated = record["updatedAt"] as? String, (1...128).contains(updated.unicodeScalars.count),
+              updated.unicodeScalars.allSatisfy({ $0.value >= 32 })
+        else { return false }
+        // Profiles 3 and 4 infer the nested version; version 3 also migrates
+        // integer shortcut bindings. Later documents carry their own version.
+        if version != 3, let shortcuts = record["shortcuts"], !(shortcuts is [String: Any]) { return false }
+        return version <= 4 || (0...11).contains(BackendFiles.integer(record["desiredSchemaVersion"]) ?? -1)
     }
 
     private static func kind(_ url: URL) throws -> FileAttributeType? {
@@ -128,10 +158,10 @@ enum Hades2LegacySettingsBackup {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func inspect(_ root: URL) throws -> Manifest {
+    private static func inspect(_ root: URL, format: Format) throws -> Manifest {
         let pref = root.appendingPathComponent(preference)
         let hash = try kind(pref) == nil ? nil : digest(bytes(pref))
-        return try Manifest(release: release, preferencesSHA256: hash, profileEntries: entries(in: root))
+        return try Manifest(release: format.release, preferencesSHA256: hash, profileEntries: entries(in: root))
     }
 
     private static func entries(in root: URL) throws -> [Entry]? {
