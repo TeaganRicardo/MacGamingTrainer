@@ -107,6 +107,61 @@ def check_runtime_reset(root):
     assert actual[tainted]["result"]["status"] == actual[locked]["result"]["status"] == "restart_required"
 
 
+def check_resource_readback(root, journal):
+    def snapshot(revision, count, other, **action):
+        return dict(scene="run", status="ready", capabilities=dict(setFeature=True, setResource=True),
+                    resources=[dict(id="Leaf", count=count), dict(id="Root", count=other)],
+                    __trainerObservation=dict(generation="A", revision=revision, retained=[]), **action)
+
+    def counts(state):
+        return {row["id"]: row["count"] for row in state["resources"]}
+
+    write = dict(requestId="zero", applied=True, actionOutcome="completed",
+                 lastAction=dict(command="set_resource", requestId="zero", outcome="completed"))
+    frames = [
+        ["status:0", json.dumps(snapshot(1, 17, 9))], ["ack", ""],
+        ["set:A:1:zero:Leaf:0", json.dumps(snapshot(2, 0, 9, **write))], ["ack", ""],
+        ["status:2", json.dumps(snapshot(3, 0, 13))], ["ack", ""],
+        ["set:A:3:refused:Leaf:60", "refusal"], ["observe", '{"4242":"birth-A"}'],
+    ]
+    requests = [
+        dict(id="connect", command="connect"),
+        dict(id="zero", command="set_resource", params=dict(resource="Leaf", amount=0)),
+        dict(id="read", command="status"),
+        dict(id="invalid", command="set_resource", params=dict(resource="Leaf", amount=True)),
+        dict(id="refused", command="set_resource", params=dict(resource="Leaf", amount=60)),
+        dict(id="cached", command="observe_status"),
+    ]
+    transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, connect="ready", frames=frames)
+    (root / "transcript.json").write_text(json.dumps(transcript))
+    (root / "requests.json").write_text(json.dumps(requests))
+    replies = run(root, "swift")
+    assert [row["id"] for row in replies] == [row["id"] for row in requests]
+    connected, edit, current, invalid, refused, cached = replies
+    assert all(row["ok"] is True for row in (connected, edit, current, cached))
+    assert counts(connected["result"]) == {"Leaf": 17, "Root": 9}
+    patch = edit["result"]
+    assert counts(patch) == {"Leaf": 0, "Root": 9}
+    assert "connected" not in patch and "catalogGeneration" not in patch  # A real delta.
+    assert all(patch[field] == value for field, value in write.items())
+    full = current["result"]
+    assert full["connected"] and full["catalogGeneration"] == "A" and full["capabilities"]["setResource"]
+    assert counts(full) == {"Leaf": 0, "Root": 13}
+    assert invalid["ok"] is False and invalid["error"]["code"] == "invalid_request"
+    assert invalid["error"]["presentation"] == "hades2.error.amountRange"
+    assert refused["ok"] is False and refused["error"] == {
+        "code": "waiting", "presentation": "hades2.error.commandNotExecuted",
+    }
+    for state in (full, refused["state"], cached["result"]):
+        assert counts(state) == {"Leaf": 0, "Root": 13}
+        assert not {"lastAction", "requestId", "applied", "actionOutcome"} & state.keys()
+    for reply in (connected, edit, current, refused, cached):
+        assert reply["targetScope"] == {"kind": "process", "pid": 4242}
+    trace = json.loads((root / "transcript.json.closed.events").read_bytes())
+    assert trace == ["bootstrap", "ping", "lease", *(name for name, _ in frames), "close"]
+    assert not journal.exists()
+
+
 def check(staged, limit):
     with tempfile.TemporaryDirectory(prefix="mgt-h2-session-", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
@@ -120,6 +175,7 @@ def check(staged, limit):
         check_runtime_reset(root)
         check_connect(root, run, directory)
         recovery = check_recovery(root, run, directory)
+        check_resource_readback(root, directory / "runtime-recovery.json")
         return dict(scenes=replies, recovery=recovery)
 
 

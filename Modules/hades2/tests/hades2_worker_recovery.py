@@ -64,16 +64,18 @@ def check_recovery(root, run, directory):
     status = dict(id="refresh", command="status")
     observe = dict(id="owner", command="observe_status")
     reset = dict(id="reset", command="runtime_reset")
+    detach = dict(id="detach", command="disconnect")
     owner = ["observe", json.dumps({4242: "birth-A"})]
     ack = ["ack", ""]
     start = [["status:0", json.dumps(snapshot(1))], ack]
 
-    def worker(requests, frames, *, identity="birth-A", admitted=True, mode="ready"):
+    def worker(requests, frames, *, identity="birth-A", admitted=True, mode="ready", deferred=False):
         # BackendProcess.stop waits for exit before the next writer starts.
         trace.unlink(missing_ok=True)
         script = dict(pid=4242, identity=identity, resultLimit=8192, seconds=2, connect=mode, frames=frames)
         (root / "transcript.json").write_text(json.dumps(script))
-        (root / "requests.json").write_text(json.dumps([connect, *requests]))
+        opening = dict(connect, params={**connect["params"], "probeRuntime": False}) if deferred else connect
+        (root / "requests.json").write_text(json.dumps([opening, *requests]))
         connected, *replies = run(root, "swift")
         assert connected["id"] == connect["id"] and connected["ok"] is admitted
         assert [reply["id"] for reply in replies] == [request["id"] for request in requests]
@@ -149,9 +151,37 @@ def check_recovery(root, run, directory):
         records[key] = check_record(journal, key, "confirmed", receipt(key))
         failed_connect, _ = worker([], [], admitted=False, mode="wrongPeer")
         assert failed_connect["error"]["code"] == "disconnected"
-        assert json.loads(journal.read_bytes()) == json.loads(records[key])
-        worker([], start)
-        assert not journal.exists()  # Verified baseline, no replay.
+        before = records[key].encode()
+        assert journal.read_bytes() == before
+
+        # A replacement worker can acquire a deferred lease for this owner,
+        # but that is not evidence to retire the prior confirmed receipt.
+        for end, status_frames in ((detach, []), (status, [["status:0", "refusal"]])):
+            waiting, (passive, denied, stopped) = worker(
+                [observe, change("too-early"), end], [owner, *status_frames], deferred=True)
+            lease = waiting["result"]
+            assert lease["status"] == "waiting" and lease["connected"]
+            assert not lease["hasCurrentRuntimeObservations"] and lease["catalogGeneration"] is None
+            state = passive["result"]
+            assert state["status"] == "restart_required"
+            assert state["recovery"] == {field: value for field, value in pending.items() if field != "receipt"}
+            assert not {"health", "requestId", "lastAction", "actionOutcome", "applied"} & state.keys()
+            assert denied["error"]["code"] == "disconnected"
+            if end == detach:
+                assert stopped["result"]["status"] == "disconnected" and not stopped["result"]["connected"]
+            else:
+                assert stopped["error"] == dict(code="waiting", presentation="hades2.error.commandNotExecuted")
+            assert journal.read_bytes() == before
+
+        # An acknowledged first status permits a fresh equal-effect request,
+        # never an automatic replay of the original ID.
+        fresh = f"fresh-{key}"
+        _, (done, repeated) = worker([change(fresh), change(fresh)], [
+            *start, [f"set:A:1:{fresh}:MetaCurrency:123", json.dumps(snapshot(2, **receipt(fresh)))], ack,
+        ])
+        assert done == repeated and done["ok"] is True
+        assert all(done["result"][field] == value for field, value in receipt(fresh).items())
+        assert not journal.exists()
 
     _, (unknown, duplicate, blocked, read, reset_state, stale, cached) = worker([
         change("once"), change("once"), change("blocked"), status, reset, change("stale"), observe,
