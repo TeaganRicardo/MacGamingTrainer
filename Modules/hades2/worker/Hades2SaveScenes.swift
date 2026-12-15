@@ -67,6 +67,7 @@ struct Hades2SaveScenes {
         guard !person.isEmpty else { return }
         let text = script as NSString
         var stack = [(name: String, source: NSRange?, firstCue: Int)](), cues = [String]()
+        var hits = [(offset: Int, key: Data, cues: Range<Int>, definition: Definition?)]()
         for token in Self.lua.matches(in: script, range: NSRange(location: 0, length: text.length)) {
             if token.range(withName: "table").location != NSNotFound {
                 let name = text.substring(with: token.range(withName: "table"))
@@ -84,6 +85,7 @@ struct Hades2SaveScenes {
             } else if text.character(at: token.range.location) == 125, let frame = stack.popLast(),
                       let assignment = frame.source {
                 let key = Data(frame.name.utf8), spoken = cues[frame.firstCue...]
+                var definition: Definition?
                 if target != nil || spoken.isEmpty {
                     let start = NSMaxRange(assignment) - 1
                     let body = text.substring(with: NSRange(location: start, length: NSMaxRange(token.range) - start))
@@ -93,12 +95,18 @@ struct Hades2SaveScenes {
                     else { continue }
                     if target != nil {
                         let line = 1 + script.utf16.prefix(assignment.location).count { $0 == 10 }
-                        definitions.append(Definition(file: file, line: line, person: person, body: body,
-                                                      cues: Array(spoken), partner: partner))
+                        definition = Definition(file: file, line: line, person: person, body: body,
+                                                cues: Array(spoken), partner: partner)
                     }
                 }
-                scenes[key, default: Scene(person: person)].cues += spoken
+                hits.append((assignment.location, key, frame.firstCue..<cues.count, definition))
             }
+        }
+        // Nested assignments close inside-out. Their definitions and cues
+        // follow opening order, even if both use the same Event identity.
+        for hit in hits.sorted(by: { $0.offset < $1.offset }) {
+            scenes[hit.key, default: Scene(person: person)].cues += cues[hit.cues]
+            if let definition = hit.definition { definitions.append(definition) }
         }
     }
 
