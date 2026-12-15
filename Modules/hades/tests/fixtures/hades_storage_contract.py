@@ -36,7 +36,7 @@ def exchange(home, host, worker, manifest, *batch):
     return rows
 
 
-def incompatible(home, host, worker, manifest):
+def incompatible(home, host, worker, manifest, prefs):
     # Only observe a uniquely named, inert copy of this fixture's own Host.
     selector = json.loads(Path(manifest).read_bytes())["targetApplication"]
     name = selector["processName"]
@@ -44,11 +44,15 @@ def incompatible(home, host, worker, manifest):
     launcher = home / "Hades/Game.macOS.app/Contents/MacOS" / name
     launcher.parent.mkdir(parents=True)
     shutil.copy2(host, launcher)
-    passive, active = exchange(home, launcher, worker, manifest,
-                               request("observe", "observe_status"), request("read", "status"))
+    before = prefs.read_bytes()
+    read = request("read", "status")
+    passive, active, replay = exchange(home, launcher, worker, manifest, request("observe", "observe_status"), read, read)
+    assert replay == active and prefs.read_bytes() == before
     for row in (passive, active):
         assert row["ok"] and row["result"]["status"] == "incompatible"
         assert not row["result"]["connected"]
+        speed = row["result"]["features"]["gameSpeed"]
+        assert speed["desired"] == 2.5 and speed["actual"] is None and speed["active"] is None
     assert passive["result"]["pid"] == active["result"]["pid"] > 0
 
 
@@ -109,6 +113,9 @@ def profiles(home, host, worker, manifest):
     assert current["schemaVersion"] == 6
     assert current["features"]["infiniteMoney"] is True and "moneyNoDecrease" not in current["features"]
     assert current["features"]["dashBonus"] == 5 and current["features"]["resourceLocks"] == {}
+    current["features"]["gameSpeed"] = 2.5
+    prefs.write_text(json.dumps(current))
+    incompatible(home, host, worker, manifest, prefs)
     future = b'{"schemaVersion":99,"unrelated":18446744073709551617}'
     prefs.write_bytes(future)
     result, = exchange(home, host, worker, manifest, request("load", "load_profile", name="旧版"))
@@ -207,7 +214,6 @@ def saves(home, host, worker, manifest):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory).resolve()
-        incompatible(base / "incompatible", *sys.argv[1:4])
         profiles(base / "profiles", *sys.argv[1:4])
         saves(base / "saves", sys.argv[1], *sys.argv[4:6])
         print("Hades independent incompatible status, profiles, structural Save, rollback, retry, restore and errors passed")
