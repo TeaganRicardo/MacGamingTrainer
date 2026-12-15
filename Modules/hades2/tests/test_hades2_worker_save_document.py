@@ -124,6 +124,9 @@ if __name__ == "__main__":
             ROOT / "Sources/Backend/Save/SaveFiles.swift", MODULE / "worker/Hades2SaveHeader.swift",
             MODULE / "worker/Hades2SaveDocument.swift", main,
         ])
+        # #1525: replay raw vectors separately from the Python-authored cases.
+        launch_fixture([sys.executable, "-I", "-S", corpus.__file__, binary],
+                       journey="hades2.save_document_worker", provisional=True, check=True)
         launch_fixture([binary, cases], journey="hades2.save_document_worker", provisional=True, check=True)
         for version in (17, 18):
             corpus.check_edit(version, (cases / f"physical-{version}.edited").read_bytes())

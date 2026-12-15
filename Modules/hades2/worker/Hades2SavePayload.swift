@@ -5,29 +5,36 @@ extension Hades2SaveAdvanced {
         // The first index selects a serialized value (zero is the main
         // Lua root). Remaining indices are physical table positions.
         private(set) var indices: [Int]
-        enum Vector { case names, extras }
+        enum Vector { case header, names, extras }
         let vector: Vector?
+        let appendAt: Int?
+        let member: (id: String, key: Key)?
+        var adding: Bool { appendAt != nil || member != nil }
         let mainPath: [Key]?
         var main: Bool { mainPath != nil }
         let before: LuaValue
         let after: LuaValue?
 
-        var unchanged: Bool { after.map { before.sameEncoding(as: $0) } ?? false }
+        var unchanged: Bool {
+            if adding { return after == nil }
+            return after.map { before.sameEncoding(as: $0) } ?? false
+        }
 
         var structural: Bool {
-            if after == nil { return true }
+            if adding || after == nil { return true }
             if case .table = before { return true }
             if case .table? = after { return true }
             return false
         }
 
-        func invalidatesDraft(at path: [Int]) -> Bool {
-            if let vector { return vector == .extras && path[0] != 0 }
+        func invalidatesDraft(at path: [Int], absent: Bool) -> Bool {
+            if member != nil { return false }
+            if let vector { return appendAt == nil && vector == .extras && path[0] != 0 }
             if after == nil {
                 if indices.count == 1 { return path[0] >= indices[0] }
                 // Only the final index is serialized in the row ID. Sibling
                 // suffixes move, but their descendants retain their own IDs.
-                if path.count == indices.count, path.dropLast() == indices.dropLast(),
+                if !absent, path.count == indices.count, path.dropLast() == indices.dropLast(),
                    path.last! > indices.last! { return true }
             }
             return structural && path.starts(with: indices)
@@ -35,20 +42,24 @@ extension Hades2SaveAdvanced {
 
         init(row: SaveObject, operation: String, input: Any?) throws {
             vector = row["vector"] as? Vector
+            appendAt = row["appendAt"] as? Int
+            member = (row["newKey"] as? Key).map { (row["id"] as! String, $0.lookup) }
             indices = vector == nil ? row["payloadIndices"] as! [Int] : []
             mainPath = row["mainPath"] as? [Key]
             before = row["payloadValue"] as! LuaValue
             // A present nil is a value, not removal. Only an explicit typed
             // node can change the type of the source slot.
             if operation == "unset" { after = nil }
-            else if let node = input as? SaveObject { after = try Self.decode(node, depth: indices.count - 1) }
+            else if let node = input as? SaveObject {
+                after = try Self.decode(node, depth: member == nil ? indices.count - 1 : indices.count)
+            }
             else { after = try Self.decode(["luaType": scalar(before).type, "value": input ?? NSNull()]) }
         }
 
         // Review keeps the submitted order and allocation. On disk both
         // sequences are dense vectors in numeric key order, not Lua tables.
-        func sequence() throws -> [LuaValue] {
-            guard case .table(_, let entries)? = after,
+        static func sequence(_ value: LuaValue?, in vector: Vector) throws -> [LuaValue] {
+            guard case .table(_, let entries)? = value,
                   entries.count <= (vector == .names ? 1_000_000 : 254) else { throw Self.invalidValue }
             var values = [LuaValue?](repeating: nil, count: entries.count)
             for (key, item) in entries {
@@ -59,9 +70,48 @@ extension Hades2SaveAdvanced {
             return values.map { $0! }
         }
 
-        func nameBytes() throws -> Data {
-            let names = try sequence()
-            var data = withUnsafeBytes(of: UInt32(names.count).littleEndian) { Data($0) }
+        // Input table order is a review detail; SGB1 has one exact field
+        // order per layout. Never default or silently discard cosmetics.
+        func headerBytes(_ header: Hades2SaveHeader) throws -> Data {
+            guard case .table(_, let entries)? = after else { throw Self.invalidValue }
+            var fields = [Key: LuaValue]()
+            for entry in entries {
+                guard fields.updateValue(entry.value, forKey: Key(entry.key)) == nil else { throw Self.invalidValue }
+            }
+            guard case .number(let bits)? = fields[.text("game_version")],
+                  let version = UInt16(exactly: Double(bitPattern: bits)), Hades2SaveHeader.versions.contains(version)
+                else { throw Self.invalidValue }
+            if version == 0x11, fields[.text("cosmetics_points")] != nil { throw Self.conflict }
+            let layout = headerFields(header, cosmetics: version == 0x12)
+            guard fields.count == layout.count else { throw Self.invalidValue }
+            var data = Data()
+            for field in layout {
+                guard let value = fields[.text(field.key)] else { throw Self.invalidValue }
+                if field.key == "notable_lua_data" {
+                    let names = try Self.sequence(value, in: .names)
+                    withUnsafeBytes(of: UInt32(names.count).littleEndian) { data.append(contentsOf: $0) }
+                    data.append(try Self.nameBytes(names))
+                } else {
+                    let width = field.key == "cosmetics_points" ? 4 : header.scalarRanges[field.key]!.count
+                    let encoded = try HeaderEdit.encode(field.key, before: scalar(field.value).wire,
+                                                        width: width, input: typed(value))
+                    data.append(encoded.0)
+                }
+            }
+            return data
+        }
+
+        static func additions(_ edits: [Self], to vector: Vector, count: Int) throws -> [LuaValue] {
+            let members = edits.filter { $0.vector == vector && $0.appendAt != nil }.sorted { $0.appendAt! < $1.appendAt! }
+            guard count + members.count <= (vector == .names ? 1_000_000 : 254) else { throw invalidValue }
+            return try members.enumerated().map { offset, member in
+                guard member.appendAt == count + offset + 1, let value = member.after else { throw invalidValue }
+                return value
+            }
+        }
+
+        static func nameBytes(_ names: [LuaValue]) throws -> Data {
+            var data = Data()
             for name in names {
                 guard case .string(let bytes) = name, bytes.count <= Hades2SaveHeader.maxTextBytes,
                       String(data: bytes, encoding: .utf8) != nil else { throw Self.invalidValue }
@@ -85,7 +135,10 @@ extension Hades2SaveAdvanced {
                 old = entry.value
                 new = new.entries[index].value
             }
-            guard before.sameEncoding(as: new) else { throw Self.conflict }
+            if let member {
+                guard case .table = new, !old.ambiguousChange(to: new),
+                      !new.entries.contains(where: { Key($0.key) == member.key }) else { throw Self.conflict }
+            } else if !before.sameEncoding(as: new) { throw Self.conflict }
             return result
         }
 
@@ -100,10 +153,23 @@ extension Hades2SaveAdvanced {
             let extraCount = edits.count { !$0.main }
             let ordered = try edits.map { edit in
                 try edit.main ? edit.projected(from: source, to: file.values[0]) : edit
-            }.sorted { $1.indices.lexicographicallyPrecedes($0.indices) }
+            }.sorted {
+                if $0.indices != $1.indices { return $1.indices.lexicographicallyPrecedes($0.indices) }
+                // Appends address the parent, after all existing children.
+                // Match Python's Advanced ID order vs native container key order.
+                guard let left = $0.member, let right = $1.member else { return $0.member != nil }
+                if $0.main { return left.id.utf8.lexicographicallyPrecedes(right.id.utf8) }
+                switch (left.key, right.key) {
+                case let (.boolean(a), .boolean(b)): return !a && b
+                case let (.number(a), .number(b)): return a < b
+                case let (.string(a), .string(b)): return Key.scalars(a).lexicographicallyPrecedes(Key.scalars(b))
+                case (.boolean, _), (.number, .string): return true
+                default: return false
+                }
+            }
             for (i, edit) in ordered.enumerated() {
                 if (edit.indices.count == 1 && edit.after == nil && extraCount > 1)
-                    || (i > 0 && ordered[i - 1].indices.starts(with: edit.indices)) {
+                    || (edit.member == nil && i > 0 && ordered[i - 1].indices.starts(with: edit.indices)) {
                     throw conflict
                 }
                 let slot = edit.indices[0]
@@ -113,7 +179,20 @@ extension Hades2SaveAdvanced {
         }
 
         private func replacing(_ value: LuaValue, at path: ArraySlice<Int>) throws -> LuaValue? {
-            guard let index = path.first else { return after }
+            guard let index = path.first else {
+                guard let member else { return after }
+                guard case .table(let array, var entries) = value, let after,
+                      !entries.contains(where: { Key($0.key) == member.key }) else { throw Self.conflict }
+                let key: LuaValue
+                switch member.key {
+                case .string(let bytes): key = .string(bytes)
+                case .number(let n): key = .number(bits: n.bitPattern)
+                case .boolean(let flag): key = .boolean(flag)
+                case .integer: preconditionFailure("Expected a canonical Lua key")
+                }
+                entries.append((key, after))
+                return .table(array: array, entries: entries)
+            }
             guard case .table(var array, var entries) = value else { throw Self.invalidValue }
             if let updated = try replacing(entries[index].value, at: path.dropFirst()) {
                 entries[index].value = updated

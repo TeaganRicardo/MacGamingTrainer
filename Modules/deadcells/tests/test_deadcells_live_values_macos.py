@@ -78,10 +78,14 @@ for line in sys.stdin:
         elif params["field"] not in ("blueprintDropChance", "movementSpeed"):  # Exercise the unchanged native readback.
             row = next(row for row in state["rows"] if row["id"] == params["field"])
             row["value"] = params["value"]
-    if request["command"] == "live_encounter":
-        with (folder / "exit-requests.jsonl").open("a") as sink:
-            sink.write(json.dumps(request["params"]) + "\n")
-        state = json.loads((folder / "exit-scene.json").read_text())
+    if request["command"] in ("live_encounter", "live_refresh_shop", "live_restock_shop", "live_add_scroll", "live_refill_flasks"):
+        with (folder / "run-requests.jsonl").open("a") as sink:
+            sink.write(json.dumps(dict(request["params"], command=request["command"])) + "\n")
+        state = json.loads((folder / "run-scene.json").read_text())
+    if request["command"] in ("live_reforge", "live_make_legendary"):
+        with (folder / "gear-requests.jsonl").open("a") as sink:
+            sink.write(json.dumps(dict(request["params"], command=request["command"])) + "\n")
+        state = json.loads((folder / "gear-state.json").read_text())
     if request["command"] == "live_spawn_equipment":
         (folder / "spawn-request.json").write_text(json.dumps(request["params"]))
         deadline = time.monotonic() + 6
@@ -303,6 +307,46 @@ wait("Extra Jumps failed to commit the configured cap") {
 let writeCountAfterJumps = writes().count
 check(writeCountAfterJumps == 6, "Expected one Extra Jumps write")
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
+
+// The Health shortcut and the Common Controls switch operate one effect, not an exact HP lock.
+let common = NSHostingView(rootView: DeadCellsCommonControlsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+let healthEffect = "Keep Health Full"
+func healthSwitch(_ view: NSView) -> NativeAccessibilityControl? {
+    view.layoutSubtreeIfNeeded()
+    return namedNativeControl(view, role: "AXCheckBox", name: healthEffect)
+}
+func checkHealthAction(_ view: NSView, enabled: Bool) throws {
+    window.contentView = view
+    wait("missing Keep Health Full control") { healthSwitch(view)?.enabled == true }
+    let before = writes().count
+    let receipt = folder.appendingPathComponent("reply")
+    try FileManager.default.removeItem(at: receipt)
+    check(healthSwitch(view)?.press() == true, "Keep Health Full was not actionable")
+    wait("missing lifeLock request") { writes().count == before + 1 }
+    check(writes().last?["field"] as? String == "lifeLock" && writes().last?["value"] as? Bool == enabled,
+          "Keep Health Full dispatched the wrong change")
+    check(model.infiniteHealthEnabled != enabled && model.featurePresentation(DeadCellsCheats.infiniteHealth).active != enabled,
+          "Keep Health Full appeared active before acknowledgement")
+    try Data().write(to: receipt)
+    wait("Keep Health Full acknowledgement did not reach both entrances") {
+        !model.busy && model.infiniteHealthEnabled == enabled
+            && model.featurePresentation(DeadCellsCheats.infiniteHealth).active == enabled
+    }
+    check(writes().count == before + 1, "Keep Health Full dispatched twice")
+}
+try checkHealthAction(host, enabled: true)
+let beforeHealthEdit = writes().count
+type("51", into: field(currentLabel)!)
+finish()
+wait("current HP edit did not settle independently") {
+    !model.busy && model.liveValue("life") == 51 && writes().count == beforeHealthEdit + 1
+}
+check(writes().last?["field"] as? String == "life" && model.infiniteHealthEnabled,
+      "editing HP toggled Keep Health Full")
+try checkHealthAction(common, enabled: false)
+try checkHealthAction(common, enabled: true)
+try checkHealthAction(host, enabled: false)
 
 for (label, requested) in [(localization.string("deadcells.stat.brutality"), "12"),
                            (localization.string("deadcells.stat.tactics"), "3"),
@@ -915,25 +959,77 @@ wait("the selected copy must stay distinguishable after closing the popup") {
 }
 model.applyBackendPayload(["live": spawnState])
 model.selectedEquipmentSlot = .primary
+// Retain an actual AppKit button while selecting another slot with the same
+// token, or replacing the item in the same slot. Only fresh presses may dispatch.
+func equipmentAction(_ id: String) -> NativeAccessibilityControl? {
+    wardrobeHost.layoutSubtreeIfNeeded()
+    return nativeAccessibilityControls(wardrobeHost).first { $0.identifier == "deadcells.\(id).action" }
+}
+let secondaryShield = shield.merging(["slot": "weapon2", "token": 17]) { _, new in new }
+let bothItems = spawnState.merging(["equipment": [initialGear, secondaryShield]]) { _, new in new }
+let replacement = spawnState.merging(["equipment": [shield]]) { _, new in new }
+var staleGearPresses: [String] = []
+for (id, command) in [("reforge", "live_reforge"), ("makeLegendary", "live_make_legendary")] {
+    for switchSlots in [true, false] {
+        model.applyBackendPayload(["live": bothItems])
+        model.selectedEquipmentSlot = .primary
+        wait("missing original \(id)") {
+            equipmentPopup(slotID)?.accessibilityValue() as? String == "Balanced Blade"
+                && equipmentAction(id)?.enabled == true
+        }
+        let retired = equipmentAction(id)!
+        let next = switchSlots ? bothItems : replacement
+        let slot = switchSlots ? "weapon2" : "weapon1"
+        try JSONSerialization.data(withJSONObject: next).write(to: folder.appendingPathComponent("gear-state.json"))
+        if switchSlots { selectPopup(slotID, value: slot) }
+        else { model.applyBackendPayload(["live": next]) }
+        func pressRetired(_ phase: String) {
+            let before = runRequests("gear-requests.jsonl").count
+            _ = retired.press()
+            wait("gear action did not settle") { !model.busy }
+            if runRequests("gear-requests.jsonl").count != before {
+                staleGearPresses.append("\(id) \(slot) \(phase)")
+            }
+        }
+        pressRetired("before render")
+        wait("missing replacement \(id)") {
+            equipmentPopup(slotID)?.accessibilityValue() as? String == "Rampart"
+                && equipmentAction(id)?.enabled == true
+        }
+        pressRetired("after render")
+        let before = runRequests("gear-requests.jsonl").count
+        let current = equipmentAction(id)!
+        model.applyBackendPayload(["live": next.merging(["spawnChoices": []]) { _, new in new }])
+        check(current.press(), "compatible refresh blocked \(id)")
+        wait("missing fresh \(id)") { !model.busy && runRequests("gear-requests.jsonl").count == before + 1 }
+        let request = runRequests("gear-requests.jsonl").last!
+        check(request["command"] as? String == command && request["runId"] as? Int == 13
+              && request["slot"] as? String == slot && request["token"] as? Int == (switchSlots ? 17 : 18),
+              "fresh \(id) did not use the selected item")
+    }
+}
+check(staleGearPresses.isEmpty, "retired gear buttons issued commands: \(staleGearPresses)")
+
 // A destination can occur in both scenes. Its ID alone does not identify the owner.
 let actionsHost = NSHostingView(rootView: DeadCellsRunActionsSection(model: model)
     .environmentObject(localization).trainerTheme(.standard))
 window.contentView = actionsHost
-func showScene(_ scene: Int, first: String) throws {
+func showScene(_ scene: Int, first: String, run: Int = 13) throws {
     let state = wardrobeBase.merging([
+        "runId": run,
         "encounter": ["sceneId": scene],
         "exitChoices": [["id": first, "title": first], ["id": "Shared", "title": "Shared"]],
     ]) { _, new in new }
-    try JSONSerialization.data(withJSONObject: state).write(to: folder.appendingPathComponent("exit-scene.json"))
+    try JSONSerialization.data(withJSONObject: state).write(to: folder.appendingPathComponent("run-scene.json"))
     model.applyBackendPayload(["live": state])
 }
 func exitMenu() -> NSPopUpButton? { popup(in: actionsHost, "deadcells.teleportToExit.exit") }
-func exitButton() -> NativeAccessibilityControl? {
+func runButton(_ id: String) -> NativeAccessibilityControl? {
     actionsHost.layoutSubtreeIfNeeded()
-    return nativeAccessibilityControls(actionsHost).first { $0.identifier == "deadcells.teleportToExit.action" }
+    return nativeAccessibilityControls(actionsHost).first { $0.identifier == "deadcells.\(id).action" }
 }
-func exitRequests() -> [[String: Any]] {
-    let url = folder.appendingPathComponent("exit-requests.jsonl")
+func runRequests(_ file: String = "run-requests.jsonl") -> [[String: Any]] {
+    let url = folder.appendingPathComponent(file)
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return text.split(separator: "\n").map {
         try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
@@ -941,12 +1037,12 @@ func exitRequests() -> [[String: Any]] {
 }
 try showScene(10, first: "Old First")
 wait("missing live exit picker or default-enabled action") {
-    exitMenu()?.isEnabled == true && exitButton()?.enabled == true
+    exitMenu()?.isEnabled == true && runButton("teleportToExit")?.enabled == true
 }
 check(model.selectedLiveExitID == nil && model.effectiveLiveExit?.id == "Old First",
       "the first choice did not become the default")
 let originalMenu = exitMenu()!
-let originalButton = exitButton()!
+let originalButton = runButton("teleportToExit")!
 let selectOldExit = retainedChoice(originalMenu, "Shared")
 selectOldExit()
 try showScene(10, first: "Old First")
@@ -959,18 +1055,49 @@ wait("the exit picker kept its previous scene") { exitMenu().map { $0 !== origin
 check(model.selectedLiveExitID == nil && model.effectiveLiveExit?.id == "New First"
         && model.canPerformRunAction("teleportToExit"),
       "the retired menu overrode the new scene's first exit")
-check(!model.busy && exitRequests().isEmpty, "a retired button sent an exit request in another scene")
+check(!model.busy && runRequests().isEmpty, "a retired button sent an exit request in another scene")
 model.performRunShortcut("teleportToExit")
-wait("the fresh shortcut never reached the new scene") { exitRequests().count == 1 && !model.busy }
-check(exitRequests()[0]["id"] as? String == "New First" && exitRequests()[0]["sceneId"] as? Int == 11
-        && exitRequests()[0]["runId"] as? Int == 13,
+wait("the fresh shortcut never reached the new scene") { runRequests().count == 1 && !model.busy }
+check(runRequests()[0]["id"] as? String == "New First" && runRequests()[0]["sceneId"] as? Int == 11
+        && runRequests()[0]["runId"] as? Int == 13,
       "the fresh shortcut ignored the new scene's default exit or owner")
 retainedChoice(exitMenu()!, "Shared")()
 check(model.effectiveLiveExit?.id == "Shared", "explicit selection did not override the default")
-check(exitButton()?.press() == true, "the fresh exit button did not dispatch")
-wait("the fresh button did not send the explicit exit") { exitRequests().count == 2 && !model.busy }
-check(exitRequests()[1]["id"] as? String == "Shared" && exitRequests()[1]["sceneId"] as? Int == 11,
+check(runButton("teleportToExit")?.press() == true, "the fresh exit button did not dispatch")
+wait("the fresh button did not send the explicit exit") { runRequests().count == 2 && !model.busy }
+check(runRequests()[1]["id"] as? String == "Shared" && runRequests()[1]["sceneId"] as? Int == 11,
       "the fresh button did not use the explicit selection")
+
+// A delayed button press must not retarget a replacement scene or a new run
+// reusing that scene ID. Fresh actions must still reach the current owner once.
+for (id, command, scene, run) in [
+    ("refreshShop", "live_refresh_shop", 12, 13),
+    ("restockShop", "live_restock_shop", 13, 13),
+    ("revealMap", "live_encounter", 14, 13),
+    ("activateTeleporters", "live_encounter", 15, 13),
+    ("addScroll", "live_add_scroll", 15, 14),
+    ("refillFlasks", "live_refill_flasks", 15, 15),
+] {
+    wait("missing \(id) action") { runButton(id)?.enabled == true }
+    let retired = runButton(id)!
+    let before = runRequests().count
+    try showScene(scene, first: "New First", run: run)
+    _ = retired.press()
+    check(!model.busy && runRequests().count == before, "\(id) crossed owners before the next render")
+    wait("stale \(id) button was reused") {
+        guard let fresh = runButton(id) else { return false }
+        return fresh.enabled && fresh.object !== retired.object
+    }
+    _ = retired.press()
+    check(!model.busy && runRequests().count == before, "\(id) crossed owners after the next render")
+    let current = runButton(id)!
+    try showScene(scene, first: "Compatible Refresh", run: run)
+    check(current.press(), "\(id) could not dispatch after a same-owner refresh")
+    wait("\(id) did not reach the new owner once") { !model.busy && runRequests().count == before + 1 }
+    let request = runRequests().last!
+    check(request["command"] as? String == command && request["runId"] as? Int == run
+          && (request["sceneId"] as? Int) == (["addScroll", "refillFlasks"].contains(id) ? nil : scene), "\(id) used the wrong owner")
+}
 
 model.applyBackendPayload(["live": wardrobeStatus(63)])
 model.wearWardrobeChoice("BobbyFlame", kind: .head)
@@ -992,7 +1119,7 @@ def main() -> None:
         module = json.loads((ROOT / "Modules/deadcells/module.json").read_text())
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
-        rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5,
+        rows = {"life": 42, "maxLife": 100, "lifeLock": False, "money": 7, "gameTimeS": 128.5, "healings": 1,
                 "brutalityTier": 11, "tacticTier": 2, "survivalTier": 3,
                 "damageMultiplier": 2.0, "movementSpeed": 1.0, "cellsMultiplier": 1,
                 "blueprintDropChance": 20, "equipmentDropChance": -1, "extraFoodDropChance": 0, "extraGemDropChance": 95}
