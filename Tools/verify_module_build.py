@@ -260,6 +260,22 @@ def _verify_swift_workers(contents, manifest, linked_sdk):
             _verify_executable_build_version(worker, manifest, linked_sdk, worker.name)
 
 
+def _verify_swift_only_host_layout(app, executable):
+    # Python is staged only in Resources/Python. A Swift-only selection has
+    # no dependency directory or second executable beside the Host.
+    contents = app / 'Contents'
+    for directory, allowed in (
+        (app, {'Contents'}),
+        (contents, {'Info.plist', 'MacOS', 'Resources', 'Helpers', '_CodeSignature'}),
+        (executable.parent, {executable.name}),
+    ):
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError(f'Unexpected Swift-only App directory: {directory}')
+        extra = sorted(path.name for path in directory.iterdir() if path.name not in allowed)
+        if extra:
+            raise ValueError(f'Unexpected Swift-only App paths in {directory}: {extra}')
+
+
 def _verify_python_backend(resources, manifest):
     if not manifest.python_ids:
         python = resources / 'Python'
@@ -336,6 +352,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     executable = contents / 'MacOS' / manifest.app.executable
     if not executable.is_file() or executable.is_symlink():
         raise ValueError(f'Expected packaged executable is missing or unsafe: {executable}')
+    if not manifest.python_ids:
+        _verify_swift_only_host_layout(app, executable)
     if linked_sdk is not None:
         _verify_executable_build_version(executable, manifest, linked_sdk)
     if game_marker.read_text(encoding='utf-8').strip() != manifest.selection_id:

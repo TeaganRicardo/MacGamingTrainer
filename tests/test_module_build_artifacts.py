@@ -121,6 +121,50 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
             assert session.call_args.kwargs["manifest"] == manifest
 
 
+def test_swift_only_layout_rejects_python_outside_resources():
+    identity = SimpleNamespace(display_name="Fixture", bundle_identifier="org.example.fixture", executable="Fixture")
+    selection = SimpleNamespace(app=identity, selection_id="fixture", product=None, modules=(),
+                                swift_ids=(), python_ids=())
+    with tempfile.TemporaryDirectory(prefix="mgt-swift-bundle-") as temporary:
+        dist = Path(temporary)
+        app = dist / "Fixture.app"
+        contents = app / "Contents"
+        executable = contents / "MacOS/Fixture"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        (contents / "_CodeSignature").mkdir()
+        (contents / "_CodeSignature/CodeResources").touch()
+        (contents / "Resources/Modules").mkdir(parents=True)
+        (contents / "Resources/ACTIVE_GAME_ID").write_text("fixture\n")
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": identity.bundle_identifier,
+            "CFBundleName": identity.display_name,
+            "CFBundleDisplayName": identity.display_name,
+            "CFBundleExecutable": identity.executable,
+        }))
+
+        with patch.object(verify_module_build, "expected_app_path", return_value=(app, selection)):
+            assert verify_module_build.verify_module_build("fixture", dist) == app
+            for relative, extra in (
+                ("Contents/Frameworks/Python.framework", "Frameworks"),
+                ("Contents/MacOS/libpython3.13.dylib", "libpython3.13.dylib"),
+            ):
+                stray = app / relative
+                stray.parent.mkdir(parents=True, exist_ok=True)
+                stray.touch()
+                try:
+                    verify_module_build.verify_module_build("fixture", dist)
+                except ValueError as error:
+                    assert "Unexpected Swift-only App" in str(error), error
+                    assert extra in str(error), error
+                else:
+                    raise AssertionError(f"Unexpected Python payload passed verification: {relative}")
+                stray.unlink()
+                if stray.parent != executable.parent:
+                    stray.parent.rmdir()
+            assert verify_module_build.verify_module_build("fixture", dist) == app
+
+
 def test_shipped_module_lua_paths_are_verified_against_source():
     synthetic = SimpleNamespace(
         id="fixture",
@@ -273,6 +317,7 @@ print(adapter.answer, adapter.__file__ in compiled)
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_swift_worker_requires_selected_helper_and_never_falls_back()
+    test_swift_only_layout_rejects_python_outside_resources()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()
