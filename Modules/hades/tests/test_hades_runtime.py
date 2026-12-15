@@ -440,6 +440,32 @@ assert(runtime.status().healthLock.current == 24 and unit.Health == 24,
 runtime.disable_all()
 assert(not runtime.status().healthLocked, "Disable All did not release the health lock")
 
+-- The fixed Health pair and full-health effect may coexist. Check both
+-- activation orders and release each independently without changing policy.
+for _, lockFirst in ipairs({true, false}) do
+  runtime.set_value("health", 37)
+  if lockFirst then runtime.lock_vital("health", true) end
+  runtime.set_feature("fullHealth", true)
+  if not lockFirst then runtime.lock_vital("health", true) end
+  assert(runtime.status().healthLock.current == (lockFirst and 37 or unit.MaxHealth))
+  local edited = runtime.set_value("health", 23)
+  assert(edited.healthLocked and edited.healthLock.current == 23 and edited.features.fullHealth)
+  local _, floor = Damage(unit, { DamageAmount = 12 })
+  assert(floor == 23 and unit.Health == 23, "damage ignored the fixed health target")
+  if lockFirst then
+    local withoutEffect = runtime.set_feature("fullHealth", false)
+    assert(withoutEffect.healthLocked and withoutEffect.health == 23 and not withoutEffect.features.fullHealth)
+    runtime.lock_vital("health", false)
+  else
+    local unlocked = runtime.lock_vital("health", false)
+    assert(not unlocked.healthLocked and unlocked.features.fullHealth)
+    Damage(unit, { DamageAmount = 12 })
+    assert(unit.Health == unit.MaxHealth, "the remaining effect did not fill health on damage")
+    runtime.set_feature("fullHealth", false)
+  end
+end
+runtime.set_value("health", 24)
+
 -- Rarity changes only future legal Olympian/Hermes offers, including rerolls.
 local olympian = { Name = "ZeusUpgrade", RarityChances = { Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
   allowed = { Epic = true, Rare = true } }
@@ -709,7 +735,8 @@ assert(CurrentRun.Money == 91 and runtime.status().moneyLock == 91,
 runtime.set_feature("moneyNoDecrease", true)
 assert(not runtime.status().moneyLocked, "Infinite Gold did not release the conflicting fixed lock")
 expectError("invalidValue", function() runtime.lock_resource("Money", true) end)
-runtime.set_feature("moneyNoDecrease", false)
+assert(runtime.set_value("money", 17).money == 17)
+assert(not runtime.set_feature("moneyNoDecrease", false).moneyLocked, "disabling Infinite restored the old lock")
 
 runtime.set_feature("rerollsNoDecrease", true)
 AttemptBoonLootReroll()
@@ -741,7 +768,8 @@ assert(CurrentRun.NumRerolls == 8 and runtime.status().rerollsLock == 8,
 runtime.set_feature("rerollsNoDecrease", true)
 assert(not runtime.status().rerollsLocked, "Infinite Rerolls did not release the conflicting fixed lock")
 expectError("invalidValue", function() runtime.lock_rerolls(true) end)
-runtime.set_feature("rerollsNoDecrease", false)
+assert(runtime.set_value("rerolls", 4).rerolls == 4)
+assert(not runtime.set_feature("rerollsNoDecrease", false).rerollsLocked, "disabling Infinite restored the old lock")
 
 unit.hasCall, unit.SuperMeter = true, 10
 local existingDrain = coroutine.create(PostEncounterDrainSuper)

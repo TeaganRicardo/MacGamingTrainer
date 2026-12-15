@@ -1558,6 +1558,33 @@ struct Main {
         let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 450),
                                    styleMask: [.titled], backing: .buffered, defer: false)
         draftWindow.isReleasedWhenClosed = false
+        enableNativeAccessibility()
+        model.numericControlsExpanded = true
+        let values = NSHostingView(rootView: Hades2ValuesSection(model: model)
+            .environmentObject(localization).trainerTheme(.standard))
+        draftWindow.contentView = values
+        func hasEditableAmount(_ view: NSView, _ title: String) -> Bool {
+            if let field = view as? NSTextField, field.accessibilityLabel() == title {
+                return field.isEnabled && field.isEditable
+            }
+            return view.subviews.contains { hasEditableAmount($0, title) }
+        }
+        for (locked, infinite) in [(true, false), (false, true), (false, false)] {
+            model.applyBackendPayload(["moneyLocked": locked, "rerollsLocked": locked,
+                "desiredFeatures": ["infiniteMoney": infinite, "infiniteRerolls": infinite]])
+            for key in ["hades2.vital.runGold", "hades2.metric.rerolls"] {
+                let title = localization.string(key)
+                let button = localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [title])
+                waitEdit("Expected \(button), enabled=\(!infinite)") {
+                    values.layoutSubtreeIfNeeded()
+                    return namedNativeControl(values, role: "AXButton", name: button)?.enabled == !infinite
+                }
+                waitEdit("Expected editable field: " + title) {
+                    hasEditableAmount(values, title)
+                }
+            }
+        }
+        model.numericControlsExpanded = false
         let draftHost = NSHostingView(rootView: Hades2ResourcesSection(model: model)
             .environmentObject(localization).trainerTheme(.standard))
         draftWindow.contentView = draftHost
@@ -1857,6 +1884,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             main_path,
         ],
         output=binary,

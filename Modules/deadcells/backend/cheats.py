@@ -39,7 +39,7 @@ def _action(key: str, zh: str, en: str, command: str, *, shortcut: bool = True, 
 DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
     (
         _toggle('invincibility', '无敌模式', 'Invincibility', 'invincible'),
-        _toggle('infiniteHealth', '无限生命', 'Infinite Health'),
+        _toggle('infiniteHealth', '保持满血', 'Keep Health Full'),
         _toggle('noSkillCooldowns', '技能无冷却', 'No Skill Cooldowns'),
         _toggle('infiniteAmmo', '无限弹药', 'Infinite Ammo'),
         _toggle('rapidFire', '快速射击', 'Rapid Fire'),

@@ -79,8 +79,13 @@ Use the shared component that matches the player's task. Its layout and tokens f
    - Display every trainer label and game-catalog entry strictly in the active App UI language via Core localization — **never synthesize bilingual `"CN · EN"` / `"EN · CN"` strings or proactively append translations**. (If the game's own active-language text naturally uses a foreign-language proper noun or loanword, keep it as authored by the game without adding extra translation suffixes.)
    - Never drop down to unstyled SwiftUI `Button`, `TextField`, `Picker`, `Toggle`, or hand-rolled modals/cards in game modules when a Core `Trainer*` primitive or composite exists.
 
-6. **Mutually Exclusive Lock Conflicts** `[Hard review rule]`
-   - When an active infinite/override toggle supersedes a numeric value lock, do not offer a new contradictory lock. If the existing lock remains observed, allow clearing it, as with [Hades II Gold and Rerolls](../../Modules/hades2/frontend/Views/Hades2ValuesSection.swift#L171-L199).
+6. **Overlapping Values and Common Controls (`#1334`)** `[Hard review rule]`
+   - **Same effect:** Keep both entrances. Use one localized action name, one setter and the same acknowledged state when connected. In Dead Cells, **Keep Health Full** restores living players to maximum HP. Its Health-card shortcut is a labeled checkbox (`TrainerVitalMetricCard(toggleTitle:)`), not a padlock. Editing HP does not toggle it. Common Controls can still pre-arm it offline.
+   - **Exclusive effects:** Reserve a padlock for an exact target. In both Hades games, enabling Infinite Gold or Infinite Rerolls clears the corresponding fixed lock. Disable the lock button, not the numeric input. If a conflicting lock is still observed, allow clearing it as in [Hades II](../../Modules/hades2/frontend/Views/Hades2ValuesSection.swift#L171-L199). Turning Infinite off restores the button, not the old target.
+   - **Independent effects:** Document activation order, editing and release before changing precedence. In the Hades fixtures below, either order keeps both controls on. An edit updates the fixed target. Turning either control off leaves the other active.
+     - **Hades I Health:** Lock first to retain the current target; Infinite first fills Health, so the lock captures maximum. On damage the fixed target takes priority. With only Infinite left, damage restores full Health.
+     - **Hades II Health:** Either order captures current Health. Infinite prevents damage from reducing it; the lock reapplies the edited target on the timer.
+     - **Hades II Mana:** Lock first to retain the current target; Infinite first fills Mana, so the lock captures maximum. With both active, a mana change refills Mana, then the timer reapplies the edited target.
 
 ---
 

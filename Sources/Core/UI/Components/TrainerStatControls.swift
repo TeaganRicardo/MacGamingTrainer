@@ -17,11 +17,12 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let maximumEditable: Bool
     let maximumFieldEnabled: Bool
     let lockEditable: Bool
+    let toggleTitle: String?
     let currentObserved: Bool?
     let maximumObserved: Bool?
     let onLock: () -> Void
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: @escaping () -> Void) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, toggleTitle: String? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -37,6 +38,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.maximumEditable = maximumEditable
         self.maximumFieldEnabled = maximumFieldEnabled ?? editable
         self.lockEditable = lockEditable ?? editable
+        self.toggleTitle = toggleTitle
         self.currentObserved = currentObserved
         self.maximumObserved = maximumObserved
         self.onLock = onLock
@@ -44,7 +46,14 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            TrainerLockButton(title: title, locked: locked, enabled: lockEditable, action: onLock)
+            if let toggleTitle {
+                TrainerCheckboxControl(title: toggleTitle, isOn: locked, enabled: lockEditable) { _ in onLock() }
+                    .labelsHidden()
+                    .help(toggleTitle)
+                    .frame(width: 26, height: 24)
+            } else {
+                TrainerLockButton(title: title, locked: locked, enabled: lockEditable, action: onLock)
+            }
         } content: {
             HStack(spacing: 2) {
                 TrainerTextField(title: "—", text: currentObserved == false ? .constant("") : $current, accessibilityLabel: localization.localized("host.input.currentValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField), onCommit: onCurrentCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))

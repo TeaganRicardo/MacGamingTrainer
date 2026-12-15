@@ -115,7 +115,7 @@ assert(not SpendResource("Money", 0, "Shop"), "zero spend keeps native result")
 M.dispatch("set_resource", { resource = "Money", amount = 4,
   requestId = "edit-gold", includeCatalogs = false })
 eq(status().money, 4, "explicit numeric edit must be able to lower gold")
-feature("infiniteMoney", false)
+assert(not feature("infiniteMoney", false).moneyLocked, "disabling Infinite restored the old gold lock")
 assert(SpendResource("Money", 2, "Shop"))
 eq(status().money, 2, "disabling must restore ordinary spending")
 
@@ -187,7 +187,7 @@ M.dispatch("set_rerolls", { amount = 1, requestId = "edit-rerolls", includeCatal
 eq(status().rerolls, 1, "explicit reroll edit must replace the observed balance")
 assert(reroll(1))
 eq(status().rerolls, 1, "edited balance must become the new non-consuming baseline")
-feature("infiniteRerolls", false)
+assert(not feature("infiniteRerolls", false).rerollsLocked, "disabling Infinite restored the old reroll lock")
 assert(reroll(1))
 eq(status().rerolls, 0, "disabling restores native consumption")
 feature("infiniteRerolls", true)
