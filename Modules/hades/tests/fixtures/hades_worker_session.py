@@ -4,10 +4,13 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from unittest.mock import patch
 
 import build_swift_worker
 from build_inputs import runtime_source_files
+from hades_journey_budgets import JOURNEY_BUDGETS
+from macos_fixture_policy import FixtureWorker, launch_fixture
 
 
 def check_worker_session(root, launcher, invoke, steam_id):
@@ -213,3 +216,9 @@ def check_worker_session(root, launcher, invoke, steam_id):
     assert replies["changed-receipt"]["result"]["status"] == "restart_required"
     trace = (other / "trace").read_text().splitlines()
     assert trace.count("sample") == 9 and trace.count("reset") == 1, trace
+
+    launch_fixture(
+        [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_clock_exit.py").resolve()),
+         str(root / "host"), str(launcher), FixtureWorker(str(worker)), str(root / "module.json")],
+        check=True, cwd=root, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
+    )
