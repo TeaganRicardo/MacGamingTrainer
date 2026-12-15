@@ -157,8 +157,6 @@ final class Hades2Profiles {
             runtimeDirty = true
             let list = try profiles.list()
             return (row["name"]!, row["shortcuts"]!, list)
-        } catch let error as WorkerFailure {
-            throw error
         } catch {
             throw translateProfileError(error, action: .loadProfile, params: ["name": name as Any])
         }
@@ -223,29 +221,8 @@ final class Hades2Profiles {
                     identifier: params["profileId"] as? String ?? "", name: name))
             default: preconditionFailure("Not a profile command")
             }
-        } catch let error as WorkerFailure { throw error }
-        catch ProfileFailure.invalidName {
-            let id = params["profileId"] as? String ?? ""
-            let key: String
-            if action == .manageNewerProfile && (id.isEmpty || id.contains("/") || id.contains("\\") || id.contains("\0")) {
-                key = "profileNameSeparator"
-            } else if let name = name as? String, action != .manageNewerProfile || params["action"] as? String == "copy" {
-                key = name.contains("/") || name.contains("\\") ? "profileNameSeparator" : "profileNameLength"
-            } else { key = "profileNameInvalid" }
-            throw WorkerFailure("invalid_request", "hades2.error." + key)
-        } catch ProfileFailure.invalidShortcuts {
-            throw WorkerFailure("invalid_request", "hades2.error.profileShortcutsInvalid")
-        } catch ProfileFailure.notFound {
-            throw WorkerFailure("invalid_request", "hades2.error.profileNotFound")
-        } catch BackendStorageError.unsupportedVersion(let version) {
-            throw Self.schema("Profile", String(version), Self.versions.upperBound, older: version < Self.versions.lowerBound)
-        } catch BackendStorageError.malformed {
-            throw WorkerFailure("invalid_request", "hades2.error.profileCorrupt")
         } catch {
-            let reading = action == .loadProfile || action == .listProfiles ||
-                (action == .manageNewerProfile && params["action"] as? String == "export")
-            throw WorkerFailure("persistence_failed", reading ? "hades2.error.profileReadFailed" : "hades2.error.localWriteFailed",
-                                diagnostic: String(describing: error))
+            throw translateProfileError(error, action: action, params: params)
         }
     }
 }
