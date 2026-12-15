@@ -304,6 +304,46 @@ let writeCountAfterJumps = writes().count
 check(writeCountAfterJumps == 6, "Expected one Extra Jumps write")
 wait("Values did not remount") { field(goldLabel)?.stringValue == "25" }
 
+// The Health shortcut and the Common Controls switch operate one effect, not an exact HP lock.
+let common = NSHostingView(rootView: DeadCellsCommonControlsSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+let healthEffect = "Keep Health Full"
+func healthSwitch(_ view: NSView) -> NativeAccessibilityControl? {
+    view.layoutSubtreeIfNeeded()
+    return namedNativeControl(view, role: "AXCheckBox", name: healthEffect)
+}
+func checkHealthAction(_ view: NSView, enabled: Bool) throws {
+    window.contentView = view
+    wait("missing Keep Health Full control") { healthSwitch(view)?.enabled == true }
+    let before = writes().count
+    let receipt = folder.appendingPathComponent("reply")
+    try FileManager.default.removeItem(at: receipt)
+    check(healthSwitch(view)?.press() == true, "Keep Health Full was not actionable")
+    wait("missing lifeLock request") { writes().count == before + 1 }
+    check(writes().last?["field"] as? String == "lifeLock" && writes().last?["value"] as? Bool == enabled,
+          "Keep Health Full dispatched the wrong change")
+    check(model.infiniteHealthEnabled != enabled && model.featurePresentation(DeadCellsCheats.infiniteHealth).active != enabled,
+          "Keep Health Full appeared active before acknowledgement")
+    try Data().write(to: receipt)
+    wait("Keep Health Full acknowledgement did not reach both entrances") {
+        !model.busy && model.infiniteHealthEnabled == enabled
+            && model.featurePresentation(DeadCellsCheats.infiniteHealth).active == enabled
+    }
+    check(writes().count == before + 1, "Keep Health Full dispatched twice")
+}
+try checkHealthAction(host, enabled: true)
+let beforeHealthEdit = writes().count
+type("51", into: field(currentLabel)!)
+finish()
+wait("current HP edit did not settle independently") {
+    !model.busy && model.liveValue("life") == 51 && writes().count == beforeHealthEdit + 1
+}
+check(writes().last?["field"] as? String == "life" && model.infiniteHealthEnabled,
+      "editing HP toggled Keep Health Full")
+try checkHealthAction(common, enabled: false)
+try checkHealthAction(common, enabled: true)
+try checkHealthAction(host, enabled: false)
+
 for (label, requested) in [(localization.string("deadcells.stat.brutality"), "12"),
                            (localization.string("deadcells.stat.tactics"), "3"),
                            (localization.string("deadcells.stat.survival"), "5"),

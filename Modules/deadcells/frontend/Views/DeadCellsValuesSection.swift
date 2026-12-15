@@ -75,7 +75,7 @@ struct DeadCellsValuesSection: View {
     private var healthCard: some View {
         let function = DeadCellsWorkbench.health
         let generation = model.editGeneration
-        let locked = model.liveReady && model.infiniteHealthEnabled
+        let keepFull = DeadCellsCheats.infiniteHealth
         return TrainerVitalMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
@@ -86,15 +86,16 @@ struct DeadCellsValuesSection: View {
             currentField: .live(.life),
             onCurrentCommit: completion(.life),
             maximumField: .live(.maxLife),
-            locked: locked,
+            locked: model.liveReady && model.infiniteHealthEnabled,
             editable: canEdit(.life) || keepingDraft(.live(.life)),
             maximumEditable: false,
             lockEditable: canEdit(.life) && model.live?.flag("lifeLock") != nil,
+            toggleTitle: keepFull.label.resolve(using: localization),
             currentObserved: isObserved(.life),
             maximumObserved: isObserved(.maxLife),
             onLock: {
                 guard generation == model.editGeneration, canEdit(.life) else { return }
-                model.setInfiniteHealth(!locked)
+                model.toggle(keepFull)
             }
         )
         .environment(\.trainerUnavailableFieldHelp, help(.life))
