@@ -18,7 +18,7 @@
     "deadcells.status.updatingGameSpeed": "Updating Game Speed",
     "deadcells.manage.profiles": "Custom Profiles",
     "deadcells.manage.diagnostics": "Run Diagnostics",
-    "deadcells.profile.explanation": "A profile saves Keep Health Full, Game Speed and shortcuts.",
+    "deadcells.profile.explanation": "A profile saves feature toggles, speed and other multipliers, drop rates, and shortcuts. It does not save run progress.",
     "deadcells.profile.namePlaceholder": "Profile Name",
     "deadcells.profile.picker": "Profile",
     "deadcells.profile.saveCurrent": "Save Current State",
