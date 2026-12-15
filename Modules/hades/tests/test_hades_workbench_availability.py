@@ -377,6 +377,41 @@ private struct KeyboardActionProbe: View {
             check(hostPublishes > 0, "the Host did not receive actual request activity")
             check(refresh.filter { $0.key != "HadesManagementSection" }.isEmpty && HadesSectionProbe.sellStates.isEmpty,
                   "an unchanged detached Refresh re-evaluated gameplay sections: \(refresh)")
+            // Offline edits reserve the worker just like connected ones. The
+            // header's only changing pixels during Refresh are the status dot.
+            func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
+                namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
+            }
+            let startKey = sidebarButton("host.launchGame") != nil ? "host.launchGame" : "host.connectGame"
+            let offlineKeys = [startKey, "host.refreshStatus"]
+            check(offlineKeys.allSatisfy { sidebarButton($0)?.enabled == true }, "offline sidebar was not ready")
+            let header = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades" }!
+            let samples = ([header] + offlineKeys.map { sidebarButton($0)! }).map { SettingEditPaint(host, $0) }
+            startRefresh("offline contrast")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.38))
+            let busyPaint = samples.map { $0.delta() }
+            check(busyPaint.allSatisfy { $0 > 0 }, "Refresh must change sidebar paint: \(busyPaint)")
+            finishRefresh()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            let offlineHold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
+            let offlineRelease = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+            try! Data().write(to: offlineHold)
+            observed.setFeature(.invincibility, value: true)
+            condition("offline toggle reached the worker") {
+                observed.busy && !FileManager.default.fileExists(atPath: offlineHold.path)
+            }
+            for delay in [0.09, 0.30] {
+                RunLoop.current.run(until: Date().addingTimeInterval(delay))
+                let edits = samples.map { $0.delta() }
+                check(zip(edits, busyPaint).allSatisfy { $0 * 3 < $1 },
+                      "offline toggle changed sidebar pixels: \(edits) vs Refresh \(busyPaint)")
+                check(offlineKeys.allSatisfy { sidebarButton($0)?.enabled == false },
+                      "offline toggle admitted a conflicting sidebar action")
+            }
+            try! Data().write(to: offlineRelease)
+            condition("offline sidebar did not recover") {
+                !observed.busy && offlineKeys.allSatisfy { sidebarButton($0)?.enabled == true }
+            }
             try! FileManager.default.removeItem(at: snapshot)
 
             healthPayload(80)
@@ -460,28 +495,11 @@ private struct KeyboardActionProbe: View {
             // Read the actual bordered button from the hosted page, not a
             // proxy view or a body evaluation. Calibrate against a genuine
             // eligibility loss on the same machine, scale and appearance.
-            let sellRect = host.convert(window.convertFromScreen(sellButton()!.frame), from: nil).integral
-            func sellPixels() -> [UInt8] {
-                host.layoutSubtreeIfNeeded()
-                guard !sellRect.isEmpty, host.bounds.contains(sellRect),
-                      let rep = host.bitmapImageRepForCachingDisplay(in: sellRect) else {
-                    fatalError("Sell button outside the rendered workbench: \(sellRect)")
-                }
-                host.cacheDisplay(in: sellRect, to: rep)
-                guard !rep.isPlanar, let bytes = rep.bitmapData else { fatalError("No Sell pixels") }
-                let size = rep.pixelsWide * rep.bitsPerPixel / 8
-                var pixels = [UInt8]()
-                for y in 0..<rep.pixelsHigh {
-                    pixels.append(contentsOf: UnsafeBufferPointer(start: bytes + y * rep.bytesPerRow, count: size))
-                }
-                return pixels
-            }
-            let ready = sellPixels()
-            func delta() -> Int {
-                let sample = sellPixels()
-                check(sample.count == ready.count, "Sell render dimensions changed")
-                return zip(sample, ready).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
-            }
+            let sell = SettingEditPaint(host, sellButton()!)
+            let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
+            let connectedHeader = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades" }!
+            let connectedSamples = [connectedHeader, sidebarButton(disconnect)!, sidebarButton(refreshKey)!]
+                .map { SettingEditPaint(host, $0) }
             var unavailable = ack
             unavailable["features"] = ["invincibility": false]
             unavailable["activeFeatures"] = [String: Bool]()
@@ -489,10 +507,13 @@ private struct KeyboardActionProbe: View {
             observed.applyBackendPayload(unavailable)
             condition("Sell disabled when a room loses eligibility") { sellButton()?.enabled == false }
             settle()
-            let disabledDelta = delta()
+            let disabledDelta = sell.delta()
             check(disabledDelta > 0, "Sell capture did not distinguish a genuinely disabled button")
             func checkPaint(_ label: String) {
-                let difference = delta()
+                let edits = connectedSamples.map { $0.delta() }
+                check(zip(edits, busyPaint).allSatisfy { $0 * 3 < $1 },
+                      "connected \(label) changed sidebar pixels: \(edits) vs Refresh \(busyPaint)")
+                let difference = sell.delta()
                 print("sell_render \(label) delta=\(difference) disabled=\(disabledDelta)")
                 check(difference * 3 < disabledDelta, "Sell visibly changed during \(label)")
             }
@@ -537,10 +558,6 @@ private struct KeyboardActionProbe: View {
             HadesSectionProbe.counts = [:]
             HadesSectionProbe.sellStates = []
             HadesSectionProbe.switchStates = []
-            func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
-                namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
-            }
-            let disconnect = "host.disconnectGame", refreshKey = "host.refreshStatus"
             let sectionPasses = HadesSidebarProbe.sectionPasses
             check(sectionPasses > 0 && sidebarButton(disconnect)?.enabled == true
                   && sidebarButton(refreshKey)?.enabled == true, "connected sidebar not mounted")
@@ -576,7 +593,7 @@ private struct KeyboardActionProbe: View {
             _ = sidebarButton(disconnect)?.press()
             _ = sidebarButton(refreshKey)?.press()
             _ = sellButton()?.press()
-            let click = NSPoint(x: sellRect.midX, y: sellRect.midY)
+            let click = NSPoint(x: sell.rect.midX, y: sell.rect.midY)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = NSEvent.mouseEvent(with: type, location: host.convert(click, to: nil),
                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -665,7 +682,7 @@ private struct KeyboardActionProbe: View {
                     lost["canOpenSellTraits"] = false
                     observed.applyBackendPayload(lost)
                     settle()
-                    check(delta() * 2 > disabledDelta && sellButton()?.enabled == false,
+                    check(sell.delta() * 2 > disabledDelta && sellButton()?.enabled == false,
                           "temporary input barrier masked a real eligibility change")
                     observed.applyBackendPayload(current)
                     settle()
@@ -1350,6 +1367,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+        ROOT / "tests/fixtures/swift/SettingEditPaint.swift",
         source,
     ], output=binary, cwd=ROOT)
     failures = []

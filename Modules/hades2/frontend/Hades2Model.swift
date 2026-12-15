@@ -55,10 +55,14 @@ final class Hades2TrainerModel: TrainerHostModel {
         "enemyDamage": .init(min: 0, max: 1000, integer: false),
         "enemyHealth": .init(min: 10, max: 1000, integer: false),
     ]
-    var connected = false
+    var connected = false { didSet { projectRequests() } }
     private(set) var editGeneration: UInt64 = 0
     private var activeEditRequest: UUID?
     private var pendingBlockingRequests = 0
+    @ObservationIgnored private var pendingSettings = 0
+    @ObservationIgnored private var pendingOtherRequests = 0
+    let settingPause = TrainerActionPause()
+    let idlePause = TrainerActionPause()
     private var activeMaterialStatusRequestID: UUID?
     private var pendingRepeatableSpawns = 0
     private struct BoonRarityIntent: Equatable {
@@ -115,6 +119,24 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canAcceptRuntimeAction: Bool {
         !backendAccess.admission.requiresTargetRestart && canAcceptActionRequest
     }
+    var hostActionPause: TrainerActionPause? { settingPause }
+
+    // Edits that permit a following FIFO action still reserve idle-only
+    // controls (e.g. the material editor). A mixed queue is real busy work.
+    private func projectRequests() {
+        let settingsOnly = pendingSettings > 0 && pendingOtherRequests == 0 && canEditDesired
+            && !backendAccess.admission.requiresTargetRestart && !terminationRequestedFromHost
+        settingPause.update(settingsOnly: settingsOnly, blocked: !canAcceptRuntimeAction)
+        idlePause.update(settingsOnly: settingsOnly, blocked: busy || pendingBlockingRequests > 0)
+    }
+
+    enum Availability { case admission, presentation }
+
+    private func permitsAction(_ use: Availability, repeatable: Bool = false) -> Bool {
+        guard use == .presentation else { return repeatable ? canQueueAnotherSpawn : canAcceptRuntimeAction }
+        return !settingPause.visiblyBlocked || (repeatable && canQueueAnotherSpawn)
+    }
+
     var operation: TrainerTextToken { backendStatus.operation }
     /// Version plus PID as one token. An undetected version is its own key so
     /// the awaiting-detection state survives a language switch.
@@ -366,7 +388,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     private(set) var profileShortcutWarning: TrainerTextToken?
-    var exiting = false
+    var exiting = false { didSet { projectRequests() } }
     var shortcutSettingsPresented = false
     var profilesPresented = false
     var diagnosticsPresented = false
@@ -412,18 +434,20 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canSelectWorldOccurrenceTarget: Bool {
         worldActionsSupported && activeWorldOccurrenceTarget == nil && !occurrenceTargets.isEmpty
     }
-    var selectedWorldExitActionUnavailable: TrainerTextToken? {
+    var selectedWorldExitActionUnavailable: TrainerTextToken? { selectedWorldExitActionUnavailable(for: .admission) }
+    func selectedWorldExitActionUnavailable(for use: Availability) -> TrainerTextToken? {
         guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
         guard let exit = selectedWorldExit else { return presentation("hades2.worldActions.noExit") }
-        guard canAcceptRuntimeAction else { return presentation("hades2.workbench.unavailable") }
+        guard permitsAction(use) else { return presentation("hades2.workbench.unavailable") }
         if selectedWorldExitWillUndo || selectedWorldExitChoice.map(exit.isEnabled) == true { return nil }
         return presentation("hades2.worldActions.noTarget")
     }
     var selectedWorldExitActionAvailable: Bool { selectedWorldExitActionUnavailable == nil }
 
-    var occurrenceActionUnavailable: TrainerTextToken? {
+    var occurrenceActionUnavailable: TrainerTextToken? { occurrenceActionUnavailable(for: .admission) }
+    func occurrenceActionUnavailable(for use: Availability) -> TrainerTextToken? {
         guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
-        guard canAcceptRuntimeAction else { return presentation("hades2.workbench.unavailable") }
+        guard permitsAction(use) else { return presentation("hades2.workbench.unavailable") }
         if activeWorldOccurrenceTarget != nil || occurrenceTargets.contains(where: { $0.id == selectedNextOccurrenceTarget }) {
             return nil
         }
@@ -464,6 +488,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canUseMaterialEditor: Bool {
         canMutateMaterials && !busy && pendingBlockingRequests == 0
     }
+    var presentsMaterialEditor: Bool { canMutateMaterials && !idlePause.visiblyBlocked }
     // Keep a suspended amount draft while ready or during an actual status
     // read, not during a write that can return a new balance.
     var preservesMaterialDraft: Bool {
@@ -483,26 +508,32 @@ final class Hades2TrainerModel: TrainerHostModel {
             pendingRepeatableSpawns > 0 && pendingRepeatableSpawns == pendingBlockingRequests
         )
     }
-    var canSpawnReward: Bool {
-        connected && capabilities["spawnReward"] == true && canQueueAnotherSpawn && !exiting
+    var canSpawnReward: Bool { canSpawnReward(for: .admission) }
+    func canSpawnReward(for use: Availability) -> Bool {
+        connected && capabilities["spawnReward"] == true && permitsAction(use, repeatable: true) && !exiting
     }
-    var canAcquireExactReward: Bool {
-        connected && capabilities["acquireExactReward"] == true && canQueueAnotherSpawn && !exiting
+    var canAcquireExactReward: Bool { canAcquireExactReward(for: .admission) }
+    func canAcquireExactReward(for use: Availability) -> Bool {
+        connected && capabilities["acquireExactReward"] == true && permitsAction(use, repeatable: true) && !exiting
     }
-    var canAcquireChaosPair: Bool {
-        connected && capabilities["acquireChaosPair"] == true && canAcceptRuntimeAction && !exiting
+    var canAcquireChaosPair: Bool { canAcquireChaosPair(for: .admission) }
+    func canAcquireChaosPair(for use: Availability) -> Bool {
+        connected && capabilities["acquireChaosPair"] == true && permitsAction(use) && !exiting
     }
-    var canMutateTraits: Bool {
-        connected && capabilities["traitMutation"] == true && canAcceptRuntimeAction && !exiting
+    var canMutateTraits: Bool { canMutateTraits(for: .admission) }
+    func canMutateTraits(for use: Availability) -> Bool {
+        connected && capabilities["traitMutation"] == true && permitsAction(use) && !exiting
     }
-    var openSellTraitsUnavailable: TrainerTextToken? {
+    var openSellTraitsUnavailable: TrainerTextToken? { openSellTraitsUnavailable(for: .admission) }
+    func openSellTraitsUnavailable(for use: Availability) -> TrainerTextToken? {
         guard connected, !exiting else { return presentation("hades2.workbench.unavailable") }
         guard capabilities["sellTraits"] == true else { return presentation("hades2.error.sellNeedsTraitOwner") }
-        return canAcceptRuntimeAction ? nil : presentation("hades2.workbench.unavailable")
+        return permitsAction(use) ? nil : presentation("hades2.workbench.unavailable")
     }
     var canOpenSellTraits: Bool { openSellTraitsUnavailable == nil }
-    var canOpenSpecialChoice: Bool {
-        connected && capabilities["specialChoice"] == true && canAcceptRuntimeAction && !exiting
+    var canOpenSpecialChoice: Bool { canOpenSpecialChoice(for: .admission) }
+    func canOpenSpecialChoice(for use: Availability) -> Bool {
+        connected && capabilities["specialChoice"] == true && permitsAction(use) && !exiting
     }
     // A validated snapshot also supplies build definitions for navigation
     // when the runtime owner goes away. All execution uses the live catalog.
@@ -515,16 +546,18 @@ final class Hades2TrainerModel: TrainerHostModel {
         browsableBoons.filter { $0.group == "exact" }
     }
 
-    func canSpawnBoon(_ id: String) -> Bool {
-        canSpawnReward && boons.contains { $0.id == id }
+    func canSpawnBoon(_ id: String, for use: Availability = .admission) -> Bool {
+        canSpawnReward(for: use) && boons.contains { $0.id == id }
     }
 
-    var canAcquireSelectedExactBoon: Bool {
-        canAcquireExactReward && liveExactBoon != nil
+    var canAcquireSelectedExactBoon: Bool { canAcquireSelectedExactBoon(for: .admission) }
+    func canAcquireSelectedExactBoon(for use: Availability) -> Bool {
+        canAcquireExactReward(for: use) && liveExactBoon != nil
     }
 
-    var canAcquireSelectedChaosPair: Bool {
-        canAcquireChaosPair && liveChaosPair != nil
+    var canAcquireSelectedChaosPair: Bool { canAcquireSelectedChaosPair(for: .admission) }
+    func canAcquireSelectedChaosPair(for use: Availability) -> Bool {
+        canAcquireChaosPair(for: use) && liveChaosPair != nil
     }
 
     private var liveExactBoon: BoonOption? { selectedExactBoon(in: boons) }
@@ -616,9 +649,10 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var selectedSpecialBoon: BoonOption? {
         Self.specialRewards(in: boons).first { $0.id == selectedSpecialReward }
     }
-    var canPerformSelectedSpecialReward: Bool {
+    var canPerformSelectedSpecialReward: Bool { canPerformSelectedSpecialReward(for: .admission) }
+    func canPerformSelectedSpecialReward(for use: Availability) -> Bool {
         guard let option = selectedSpecialBoon else { return false }
-        return option.kind == "native_choice" ? canOpenSpecialChoice : canSpawnReward
+        return option.kind == "native_choice" ? canOpenSpecialChoice(for: use) : canSpawnReward(for: use)
     }
     var canSetStats: Bool { connected && capabilities["setStats"] == true && !exiting }
     func isStatLocked(_ stat: String) -> Bool {
@@ -703,6 +737,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         self.backendStatus = services.backendStatus
         self.busy = services.backendStatus.busy
         self.backendAccess = BackendAccess(services.backendStatus)
+        projectRequests()
         services.backendStatusTransitions
             .sink { [weak self] _, current in
                 guard let self else { return }
@@ -805,7 +840,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         send(.status, title: "hades2.op.probeScene", announceSuccess: false)
     }
 
-    private var terminationRequestedFromHost = false
+    private var terminationRequestedFromHost = false { didSet { projectRequests() } }
     @ObservationIgnored private var terminationTargetObservation: TrainerTargetObservation?
 
     func beginTerminationFromHost() {
@@ -1446,6 +1481,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         backendStatus = status
         backendAccess = BackendAccess(status)
         busy = status.busy
+        projectRequests()
         localError = nil
         localNotice = nil
         if status.busy { receiptPresentedDuringReply = false }
@@ -1514,8 +1550,12 @@ final class Hades2TrainerModel: TrainerHostModel {
         let identity = UUID()
         var previousFailureReceiptID: String?
         let observesMaterials = request.command == .status || request.command == .observeStatus
+        let setting = request.command == .setDesired || request.command == .setBoonRarityDesired
+            || request.command == .setGatheringDesired || request.command == .setChaosGateDesired
+        if setting { pendingSettings += 1 } else { pendingOtherRequests += 1 }
         if !allowsFollowingAction { pendingBlockingRequests += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
+        projectRequests()
         api.request(
             request,
             runtimeConnected: connected,
@@ -1524,6 +1564,7 @@ final class Hades2TrainerModel: TrainerHostModel {
             announceSuccess: announceSuccess,
             started: { [weak self] in
                 self?.activeEditRequest = allowsFollowingAction ? identity : nil
+                self?.projectRequests()
                 previousFailureReceiptID = self?.transientFailureReceiptID
                 if observesMaterials { self?.activeMaterialStatusRequestID = identity }
             },
@@ -1547,6 +1588,8 @@ final class Hades2TrainerModel: TrainerHostModel {
                     if self.activeMaterialStatusRequestID == identity { self.activeMaterialStatusRequestID = nil }
                     if !allowsFollowingAction { self.pendingBlockingRequests -= 1 }
                     if repeatableSpawn { self.pendingRepeatableSpawns -= 1 }
+                    if setting { self.pendingSettings -= 1 } else { self.pendingOtherRequests -= 1 }
+                    self.projectRequests()
                 }
                 completion?(success)
             }
@@ -1874,8 +1917,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         sendEdit(request: .setChaosGate(probability: probability), title: "hades2.chaosGate.apply")
     }
 
-    func canGenerateGathering(_ family: Hades2GatheringFamily) -> Bool {
-        connected && canAcceptRuntimeAction && !exiting && protocolCompatible
+    func canGenerateGathering(_ family: Hades2GatheringFamily, for use: Availability = .admission) -> Bool {
+        connected && permitsAction(use) && !exiting && protocolCompatible
             && gatheringTargets[family]?.available == true
     }
 
@@ -1883,8 +1926,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         facilityOptions.first { $0.id == selectedFacilityID }
     }
 
-    var canGenerateFacility: Bool {
-        connected && canAcceptRuntimeAction && !exiting && protocolCompatible
+    var canGenerateFacility: Bool { canGenerateFacility(for: .admission) }
+    func canGenerateFacility(for use: Availability) -> Bool {
+        connected && permitsAction(use) && !exiting && protocolCompatible
             && selectedFacility?.scopeToken != nil
     }
 
@@ -1896,8 +1940,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         return true
     }
 
-    var canGenerateChaosGate: Bool {
-        connected && canAcceptRuntimeAction && !exiting && protocolCompatible
+    var canGenerateChaosGate: Bool { canGenerateChaosGate(for: .admission) }
+    func canGenerateChaosGate(for use: Availability) -> Bool {
+        connected && permitsAction(use) && !exiting && protocolCompatible
             && chaosGateTarget?.available == true
     }
 
@@ -1910,8 +1955,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         return true
     }
 
-    var canMatureGarden: Bool {
-        connected && canAcceptRuntimeAction && !exiting && protocolCompatible
+    var canMatureGarden: Bool { canMatureGarden(for: .admission) }
+    func canMatureGarden(for use: Availability) -> Bool {
+        connected && permitsAction(use) && !exiting && protocolCompatible
             && capabilities["matureGarden"] == true && gardenScopeToken != nil
     }
 
