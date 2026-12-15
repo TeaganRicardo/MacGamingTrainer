@@ -171,6 +171,13 @@ os.execv({compiler!r}, [{compiler!r}, *args])
                     archive = root / f"{name}.zip"
                     verify_module_build.write_archive(app, archive)
                     verify_module_build.verify_archive(name, archive, probe_local_workers=True)
+                    with patch.object(verify_module_build, "WorkerSession",
+                                      wraps=verify_module_build.WorkerSession) as sessions:
+                        assert verify_module_build.main([
+                            name, "--dist-dir", str(dist), "--archive", str(archive), "--probe-local-swift-workers",
+                        ]) == 0
+                    started = [call.args[0][0].name for call in sessions.call_args_list]
+                    assert started == [f"{game}-worker" for game in swift], started
                 else:
                     verify_module_build._probe_local_workers(app, selection)
                 if name == "all":
@@ -189,6 +196,20 @@ os.execv({compiler!r}, [{compiler!r}, *args])
                         assert "beta" in str(error), error
                     else:
                         raise AssertionError("wrong worker accepted under a sibling's path")
+
+                    if sys.platform == "darwin":
+                        # A stale binary packaged under the expected signing identity
+                        # passes static checks but cannot answer for its sibling.
+                        tool(project, "package_app.py", "sign-swift-workers", manifest, contents)
+                        sign(app)
+                        verify_module_build.write_archive(app, archive)
+                        verify_module_build.verify_archive(name, archive)
+                        try:
+                            verify_module_build.verify_archive(name, archive, probe_local_swift_workers=True)
+                        except ValueError as error:
+                            assert "beta (Swift, local slice): extracted worker failed" in str(error), error
+                        else:
+                            raise AssertionError("a signed helper for the wrong module passed hello")
 
                     # Neither following diagnostic build may even typecheck this sibling.
                     (project / "Modules/alpha/worker/Peer.swift").write_text('#error("unselected")')

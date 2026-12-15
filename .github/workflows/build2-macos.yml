@@ -95,7 +95,7 @@ jobs:
           ./build.sh --all | tee -a "$build_log"
           # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK"
+          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
