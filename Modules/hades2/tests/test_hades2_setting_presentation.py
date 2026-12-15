@@ -70,16 +70,34 @@ import SwiftUI
 
 @main @MainActor
 struct SettingEditJourney {
+    enum Episode: String {
+        case toggles, values, occurrences
+
+        var edits: [String] {
+            switch self {
+            case .toggles: ["feature", "rejected feature"]
+            case .values: ["rarity", "speed", "multiplier"]
+            case .occurrences: ["gathering", "chaos"]
+            }
+        }
+    }
+
     static func main() throws {
         _ = NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let worker = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let folder = worker.deletingLastPathComponent()
+        let episode = Episode(rawValue: CommandLine.arguments[3])!
         let connected = folder.lastPathComponent != "offline"
+        let caseName = "\(folder.lastPathComponent)/\(episode.rawValue)"
         func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
+        func phase(_ name: String) {
+            try! "\(caseName): \(name)".write(to: file("native-phase.txt"), atomically: true, encoding: .utf8)
+        }
+        phase("start fixture worker")
         func fail(_ message: String) -> Never {
-            fputs("FAIL \(folder.lastPathComponent): \(message)\n", stderr)
+            fputs("FAIL \(caseName): \(message)\n", stderr)
             exit(1)
         }
         func check(_ value: Bool, _ message: String) {
@@ -141,7 +159,8 @@ struct SettingEditJourney {
             let controls = buttons()
             return keys.allSatisfy { controls[$0]?.enabled == true }
         }
-        if connected {
+        phase("mount native workbench")
+        if connected && episode == .toggles {
             let catalog = ["FixtureA", "FixtureB"].map {
                 ["id": $0, "name": $0, "kind": "trait", "group": "exact", "acquisitionMode": "direct"]
             }
@@ -167,28 +186,32 @@ struct SettingEditJourney {
             }
             checkCommands("holding \(command)")
         }
-        func release(_ phase: String, settled: () -> Bool = { true }) throws {
+        func release(_ label: String, settled: () -> Bool = { true }) throws {
+            phase("\(label): release and settle")
             check(model.busy && FileManager.default.fileExists(atPath: file("held").path),
-                  "\(phase) stopped being held before release")
+                  "\(label) stopped being held before release")
             try Data().write(to: file("release"))
-            wait("\(phase) did not settle and restore control admission") {
+            wait("\(label) did not settle and restore control admission") {
                 !FileManager.default.fileExists(atPath: file("held").path) && settled() && ready()
             }
             pump(0.35)
-            check(ready(), "\(phase) returned to busy or lost control admission after settling")
-            checkCommands(phase)
+            check(ready(), "\(label) returned to busy or lost control admission after settling")
+            checkCommands(label)
         }
+        phase("calibrate true Refresh")
         try hold(refresh) { model.refreshFromHost() }
         pump(0.38)
         let busy = samples.map { $0.delta() }
         check(busy.allSatisfy { $0 > 0 }, "Refresh did not visibly change header/buttons: \(busy)")
         try release("Refresh contrast")
         func checkPaint(_ label: String) {
+            phase("\(label): sample pixels")
             let deltas = samples.map { $0.delta() }
             check(zip(deltas, busy).allSatisfy { $0 * 3 < $1 }, "visible flash during \(label): \(deltas) vs \(busy)")
         }
         checkPaint("baseline")
-        for edit in ["feature", "rejected feature", "rarity", "speed", "multiplier", "gathering", "chaos"] {
+        for edit in episode.edits {
+            phase("\(edit): submit")
             let reject = edit == "rejected feature"
             if reject { try Data().write(to: file("reject")) }
             var receipt: Bool?
@@ -218,6 +241,7 @@ struct SettingEditJourney {
                     && idle.allSatisfy { controls[$0]?.enabled == false }, "wrong action admission for \(edit)")
             }
             if blocking {
+                phase("\(edit): input and genuine eligibility")
                 check(model.isFeatureActivationPending(.invincibility) && !model.hostActionsEnabled &&
                       !model.canAcceptRuntimeAction && !model.openSellTraits(), "conflicting action admitted")
                 for control in buttons().values { _ = control.press() }
@@ -263,31 +287,43 @@ struct SettingEditJourney {
                       "wrong ACK/rejection or retained pending state")
             }
         }
-        // A queue of settings stays stable. The latest intent owns the
-        // optimistic value and a following real action must still dim.
-        try hold("set_desired") { model.feature(.invincibility, value: false) }
-        model.feature(.invincibility, value: true)
-        model.setGameSpeed("1.3")
-        model.setGameSpeed("1.4")
-        pump(0.38)
-        checkPaint("queued settings")
-        check(model.invincibility && !model.hostActionsEnabled, "queued intent/admission")
-        expectedCommands += ["set_desired", "set_desired", "set_desired"]
-        try release("queued settings") { model.invincibility && model.gameSpeed == 1.4 }
-        checkPaint("queue drained")
-        check(model.invincibility && model.gameSpeed == 1.4, "latest setting lost")
-        try hold("set_desired") { model.setGameSpeed("1.6") }
-        check(model.hostActionsEnabled, "FIFO action should be admitted")
-        model.refreshFromHost()
-        check(!model.hostActionsEnabled, "queued Refresh did not close admission")
-        wait("settings concealed a real queued Refresh") {
-            let mixed = samples.map { $0.delta() }
-            return model.busy && zip(mixed, busy).allSatisfy { $0 * 2 >= $1 }
+        if episode == .toggles {
+            // Retain the acknowledged toggle from the two edits above so the
+            // temporary older intent and winning newer intent really differ.
+            phase("queue rapid settings")
+            try hold("set_desired") { model.feature(.invincibility, value: false) }
+            model.feature(.invincibility, value: true)
+            model.setGameSpeed("1.3")
+            model.setGameSpeed("1.4")
+            pump(0.38)
+            checkPaint("queued settings")
+            check(model.invincibility && !model.hostActionsEnabled, "queued intent/admission")
+            expectedCommands += ["set_desired", "set_desired", "set_desired"]
+            try release("queued settings") { model.invincibility && model.gameSpeed == 1.4 }
+            checkPaint("queue drained")
+            check(model.invincibility && model.gameSpeed == 1.4, "latest setting lost")
         }
-        expectedCommands.append(refresh)
-        try release("mixed queue")
-        checkPaint("mixed queue drained")
-        print("hades2_setting_presentation_ok \(folder.lastPathComponent) busy contrast: \(busy)")
+        if episode == .occurrences {
+            phase("queue a real Refresh behind a FIFO edit")
+            try hold("set_desired") { model.setGameSpeed("1.6") }
+            check(model.hostActionsEnabled, "FIFO action should be admitted")
+            model.refreshFromHost()
+            check(!model.hostActionsEnabled, "queued Refresh did not close admission")
+            // Only the status dot transitions its color. Let AppKit finish
+            // that animation before rendering every other control once.
+            pump(0.38)
+            wait("settings concealed the status dot for queued Refresh") {
+                model.busy && samples[0].delta() * 2 >= busy[0]
+            }
+            let mixed = samples.dropFirst().map { $0.delta() }
+            check(model.busy && zip(mixed, busy.dropFirst()).allSatisfy { $0 * 2 >= $1 },
+                  "queued Refresh did not visibly disable its buttons: \(mixed) vs \(busy.dropFirst())")
+            expectedCommands.append(refresh)
+            try release("mixed queue")
+            checkPaint("mixed queue drained")
+        }
+        phase("done")
+        print("hades2_setting_presentation_ok \(caseName) busy contrast: \(busy)")
     }
 }
 '''
@@ -332,22 +368,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-edit-paint-") as td:
     ], output=binary, cwd=ROOT)
     proto = json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]
     failures = []
-    for case in ("connected", "offline", "reduced"):
-        folder = root / case
-        folder.mkdir()
+    # Reuse the binary and fake worker, but give independent edits separate
+    # native windows and watchdogs. The held/ACK sequences stay in one window.
+    cases = ("connected", "offline", "reduced")
+    episodes = ("toggles", "values", "occurrences")
+    for case, episode in ((case, episode) for case in cases for episode in episodes):
+        folder = root / episode / case
+        folder.mkdir(parents=True)
         worker = folder / "worker.py"
         worker.write_text(WORKER.replace("HOST_VERSION", str(HOST_PROTOCOL_VERSION)).replace("MODULE_VERSION", str(proto)))
         result = launch_fixture(
-            [str(binary), str(worker), FixtureWorker(sys.executable), case],
+            [str(binary), str(worker), FixtureWorker(sys.executable), episode, case],
             journey="native.hades2_setting_presentation", provisional=True,
+            phase_file=folder / "native-phase.txt",
             diagnostics=(folder / "commands", folder / "host.log"),
             capture_output=True, text=True,
             env={**os.environ, "HOME": str(folder), "CFFIXED_USER_HOME": str(folder)},
         )
-        print(case, result.stdout, result.stderr, sep="\n")
+        print(f"{case}/{episode}", result.stdout, result.stderr, sep="\n")
         if result.returncode:
-            failures.append(case)
+            failures.append(f"{case}/{episode}")
             for name in ("commands", "host.log"):
                 if (folder / name).exists():
-                    print(f"{case} {name}:\n{(folder / name).read_text()}", file=sys.stderr)
+                    print(f"{case}/{episode} {name}:\n{(folder / name).read_text()}", file=sys.stderr)
     assert not failures, failures
