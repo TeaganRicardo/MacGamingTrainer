@@ -3,16 +3,17 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+import uuid
 
 from macos_fixture_policy import launch_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
-
 LINUX_FLAGS = ["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []
+INLINE_BYTES = 4096
 
 
 def launch_worker_fixture(argv, *, journey, budgets, wrapper_step=None, phase_file=None, **kwargs):
@@ -22,32 +23,55 @@ def launch_worker_fixture(argv, *, journey, budgets, wrapper_step=None, phase_fi
     return subprocess.run(argv, timeout=90, **kwargs)
 
 
-def worker_exchange(worker: Path, manifest: Path, home: Path, requests: list[dict], *, expected=0) -> list[dict]:
-    """Run one actual worker instance, with an independent private session on every restart."""
-    # Launching a prebuilt worker does not need the Python framing implementation.
-    from core.framing import JsonLineFileSession, SESSION_ENVIRONMENT
+def _encode_request(session, request):
+    data = json.dumps(request, ensure_ascii=False, allow_nan=False).encode()
+    if len(data) + 1 <= INLINE_BYTES:
+        return data
+    name = f"payload-{uuid.uuid4().hex}.json"
+    # Requests are all prepared before starting the worker, not published live.
+    with os.fdopen(os.open(session / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as payload:
+        payload.write(data)
+    return json.dumps(dict(type="mgt.file", id=request["id"], file=name, bytes=len(data))).encode()
 
+
+def _decode_reply(session, line):
+    def reject_constant(token):
+        raise ValueError(f"Non-finite fixture reply: {token}")
+
+    assert len(line) <= INLINE_BYTES, line[:120]
+    frame = json.loads(line, parse_constant=reject_constant)
+    if frame.get("type") != "mgt.file":
+        return frame
+    assert set(frame) == {"id", "type", "file", "bytes"}, frame
+    assert re.fullmatch(r"payload-[a-f0-9]{32}\.json", frame["file"]), frame
+    path = session / frame["file"]
+    assert not path.is_symlink() and path.is_file(), path
+    data = path.read_bytes()
+    assert type(frame["bytes"]) is int and len(data) == frame["bytes"] >= INLINE_BYTES, frame
+    reply = json.loads(data, parse_constant=reject_constant)
+    assert reply["id"] == frame["id"], frame
+    path.unlink()
+    return reply
+
+
+def worker_exchange(worker: Path, manifest: Path, home: Path, requests: list[dict], *, expected=0) -> list[dict]:
+    """Exchange well-formed fixture traffic with one prebuilt Swift worker."""
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mgt-ipc-") as temporary:
         session = Path(temporary)
-        (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
-        env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-        env[SESSION_ENVIRONMENT] = str(session)
-        channel = JsonLineFileSession(session)
-        try:
-            with tempfile.TemporaryFile() as stdin:
-                for request in requests:
-                    line = channel.encode(json.dumps(request), request["id"])
-                    stdin.write(line.encode() + b"\n")
-                stdin.seek(0)
-                result = launch_worker_fixture(
-                    [str(worker), str(manifest), "--game", json.loads(manifest.read_text())["id"]],
-                    env=env, stdin=stdin, capture_output=True,
-                    journey="native.swift_worker_exchange", budgets={"native.swift_worker_exchange": 15.0},
-                )
-            assert result.returncode == expected, (result.returncode, result.stderr)
-            replies = [channel.decode(line) for line in result.stdout.splitlines()]
-            assert not list(session.glob("payload-*.json"))
-            return replies
-        finally:
-            channel.close()
+        config = dict(version=1, inlineBytes=INLINE_BYTES, hostPID=os.getpid())
+        (session / "session.json").write_text(json.dumps(config))
+        env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=str(session))
+        with tempfile.TemporaryFile() as stdin:
+            for request in requests:
+                stdin.write(_encode_request(session, request) + b"\n")
+            stdin.seek(0)
+            result = launch_worker_fixture(
+                [str(worker), str(manifest), "--game", json.loads(manifest.read_text())["id"]],
+                env=env, stdin=stdin, capture_output=True,
+                journey="native.swift_worker_exchange", budgets={"native.swift_worker_exchange": 15.0},
+            )
+        assert result.returncode == expected, (result.returncode, result.stderr)
+        replies = [_decode_reply(session, line) for line in result.stdout.splitlines(keepends=True)]
+        assert not list(session.glob("payload-*.json"))
+        return replies

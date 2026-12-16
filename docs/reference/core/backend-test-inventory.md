@@ -32,7 +32,7 @@ These are not counts of assertions or estimates of porting effort.
 
 | Existing evidence | What must survive without the old implementation |
 | --- | --- |
-| `test_hades_scene_replay.py` has **no** direct match. It imports `portable_worker_fixture` (loads `core.framing` even to launch a child) and runs `hades_scene_replay.py`, which uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
+| `test_hades_scene_replay.py` has **no** direct match. The launcher is independent, but the `hades_scene_replay.py` child uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
 | `test_hades_cold_connect.py`, `hades_worker_recovery.py`, `test_hades_worker_mailbox_clock.py` and the embedded child in `test_hades_recovery.py` | Preserve unsupported-build refusal, first ready vs mere reply, confirmed vs unknown, reconnect, stale responses, speed reset and zero duplicate effects after replacement (#1492, #1497). Keep portable replay distinct from owned macOS/Rosetta runs. Retire LLDB-specific discovery assertions only with the corresponding consumer, not the failure behavior. |
 | `test_hades_worker_catalog.py` calls `hades_worker_profiles.py` and `hades_worker_saves.py`. All ten `fixtures/hades_save*.py` import backend code, including the base fixture's Save service. | Separate input construction from interpretation. Keep safe byte generators; verify preference migration, profile selection, hot Apply, interrupted writes, backup/restore and unchanged companion bytes against fixed independent inputs (#1498). Preserve rejected, accepted and uncertain outcomes separately. |
 | `test_hades_save_error_presentation.py` scans backend Python files without importing them. `test_hades_frontend.py` and `test_hades_rendezvous_time_scale_macos.py` have child imports **as well as** direct imports. | Empty source globs cannot establish correct presentation. Retain UI drivers, test actual localized errors and inspect child environments before claiming independence for #1499. |
@@ -41,8 +41,9 @@ Shared Hades consumers for #1528 (names under `tests/` and
 `Modules/hades/tests/`, suffix `.py` omitted):
 
 - `portable_worker_fixture` → `test_hades_cold_connect`, `test_hades_resident_scene`,
-  `test_hades_scene_replay`. Separate launch/watchdog from framing. A launch-only
-  fix does not cover large-file JSONL, malformed replies or request correlation.
+  `test_hades_scene_replay`. Launch/watchdog and valid fixture exchanges no
+  longer import the old framing module. The raw controls below still cover
+  malformed frames and duplicate request correlation.
 - `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
   `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
   Retain durable unknown after restart, explicit clears and no resend.
@@ -71,8 +72,11 @@ their children. Tooling can still build the executables before this boundary.
 | Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
 
 The three prebuilt Python drivers above live in `tests/fixtures/reference_fixture/`
-and run with `-I -S`. Only `worker_exchange` in `portable_worker_fixture`
-loads Python framing. Keep the Reference project builder and Python package,
+and run with `-I -S`. The shared `worker_exchange` also runs from a copied
+helper set with no Backend available under `-I -S`: the prebuilt Reference
+worker round-trips a wide Unicode file payload twice, then returns a small
+inline reply. Each response is checked and no payload file remains.
+Keep the Reference project builder and Python package,
 source-import, static-check and compiler-layout tests for their own toolchains.
 The embedded Core Save manager and generic editor workers remain useful UI
 comparisons; the native transaction tests do not replace their visual coverage.
@@ -90,10 +94,10 @@ removing a helper; none is a reason to delete its legacy assertion now.
 ## Remaining handoffs
 
 **Core/Reference (#1528).** Keep build-validation and Python harness tests.
-`test_reference_offline_replay`, `test_reference_swift_worker` and
-`test_swift_worker_development` reach shared framing indirectly.
-`reference_replay` also uses `Tools/headless_worker.py`, which imports
-`core.framing` and `core.protocol`. Preserve raw exchanges and state changes via
+Headless/replay tooling still depends on shared framing:
+`reference_replay` uses `Tools/headless_worker.py`, which imports
+`core.framing` and `core.protocol`. The direct Swift worker exchange no
+longer has either dependency; the build and comparison paths are separate. Preserve raw exchanges and state changes via
 the headless and replay paths (#1388, #1389, #1391); compare independent roots,
 never simultaneous writers. Embedded-only matches are
 `test_backend_large_message_lifecycle`, `test_core_generic_save_editor_macos`,
