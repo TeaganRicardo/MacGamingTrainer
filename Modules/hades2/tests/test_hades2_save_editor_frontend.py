@@ -2831,6 +2831,44 @@ struct Main {
         sourceFailureModel.requestSourceChange("main/Profile3.sav")
         pumpUntil { sourceFailureModel.documentCurrent && !sourceFailureModel.busy && !sourceFailureModel.querying
             && sourceFailureModel.sourceRelativePath == "Profile3.sav" }
+        recordPhase("target changes retain source browse intent")
+        // No mounted view can submit the search again and hide a dropped request.
+        guard let alternateTarget = sourceFailureModel.writeTargets.first(where: {
+            $0.id != sourceFailureModel.selectedTargetID
+        }) else { fail("retarget fixture has no alternate destination") }
+        sourceFailureModel.search = "fixture-no-matching-entries"
+        sourceFailureModel.searchChanged()
+        if !sourceFailureModel.querying { fail("fixture did not schedule its source search") }
+        sourceFailureModel.selectTarget(alternateTarget.id)
+        pumpUntil { !sourceFailureModel.busy && sourceFailureModel.selectedTargetID == alternateTarget.id }
+        if !sourceFailureModel.querying && !sourceFailureModel.items.isEmpty {
+            fail("choosing a write target dropped the debounced source search")
+        }
+        pumpUntil { !sourceFailureModel.querying && sourceFailureModel.items.isEmpty }
+
+        guard let nextTarget = sourceFailureModel.writeTargets.first(where: {
+            $0.id != sourceFailureModel.selectedTargetID
+        }) else { fail("retarget fixture has no second destination") }
+        let beforeTargetRace = commands(at: commandLog).count
+        try holdReply("save_editor_target")
+        sourceFailureModel.selectTarget(nextTarget.id)
+        pumpUntil { sourceFailureModel.busy && commands(at: commandLog).count == beforeTargetRace + 1 }
+        sourceFailureModel.search = "Ashes"
+        sourceFailureModel.submitSearch()
+        try releaseReply("save_editor_target")
+        pumpUntil { !sourceFailureModel.busy && sourceFailureModel.selectedTargetID == nextTarget.id }
+        if !sourceFailureModel.querying && sourceFailureModel.items.isEmpty {
+            fail("target acknowledgement retired the source search without replacing it")
+        }
+        pumpUntil { !sourceFailureModel.querying && sourceFailureModel.items.map(\.id) == ["resource:MetaCurrency"] }
+        let targetRace = commands(at: commandLog).dropFirst(beforeTargetRace)
+        if targetRace.compactMap({ $0["command"] as? String }) !=
+            ["save_editor_target", "save_editor_query", "save_editor_query"]
+            || !targetRace.dropFirst().allSatisfy({
+                ($0["params"] as? [String: Any])?["search"] as? String == "Ashes"
+            }) {
+            fail("target acknowledgement replayed more than the retired source read")
+        }
         sourceFailureModel.close()
 
         recordPhase("draft loss protection")
