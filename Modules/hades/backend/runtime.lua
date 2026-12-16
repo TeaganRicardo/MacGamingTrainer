@@ -14,6 +14,7 @@ local defaults = {
   damageMultiplier = 1, incomingDamageMultiplier = 1, moveSpeedMultiplier = 1,
   attackSpeedMultiplier = 1, dashBonus = 0, dodgeBonus = 0, dashIntervalMultiplier = 1,
   moneyMultiplier = 2, resourceMultiplier = 2,
+  criticalBonus = 0, enemyProjectileSpeedMultiplier = 1, enemyHealthMultiplier = 1,
 }
 local resourceNames = {
   "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
@@ -76,6 +77,7 @@ end
 -- In the House and the Courtyard these toggles wait for the next run.
 local runOnlyFeatures = {
   autoFishing = true, freezeTightDeadline = true,
+  enemyProjectileSpeedMultiplier = true, enemyHealthMultiplier = true,
   moneyNoDecrease = true, rerollsNoDecrease = true, forceRerolls = true,
   boonRarityEnabled = true, moneyMultiplierEnabled = true,
 }
@@ -287,16 +289,21 @@ local function mountForceImmunity(unit, enabled)
   end
   if not enabled then runtime.forceImmunity = nil end
 end
-local function setCombatProperties(unit, mounted, dodge, dashInterval)
+local function setCombatProperties(unit, mounted, dodge, crit, dashInterval)
   -- A fresh map can reuse both CurrentRun.Hero and its numeric ObjectId.
   -- Never subtract modifiers owned by the previous map from the new Thing.
   if mounted.combatMap ~= MapState then
-    mounted.combatMap, mounted.dodge, mounted.dashInterval = MapState, 0, 1
+    mounted.combatMap, mounted.dodge, mounted.crit, mounted.dashInterval = MapState, 0, 0, 1
   end
   if mounted.dodge ~= dodge then
     nativeChange(unit, { LifeProperty = "DodgeChance", DataValue = false,
       ChangeValue = (dodge - mounted.dodge) / 100, ChangeType = "Add" })
     mounted.dodge = dodge
+  end
+  if mounted.crit ~= crit then
+    nativeChange(unit, { UnitProperty = "CritAddition",
+      ChangeValue = (crit - mounted.crit) / 100, ChangeType = "Add" })
+    mounted.crit = crit
   end
   if mounted.dashInterval ~= dashInterval then
     nativeChange(unit, { WeaponNames = { "RushWeapon" }, WeaponProperty = "ClipRegenInterval",
@@ -308,7 +315,7 @@ local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
     mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0,
-      combatMap = MapState, dodge = 0, dashInterval = 1 }
+      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1 }
     runtime.mounted = mounted
   end
   local desired = runtime.features
@@ -358,8 +365,9 @@ local function mount(unit, rebuilt)
     mounted.dash = desired.dashBonus
   end
   local canDash = playable(unit) and unit.Weapons and unit.Weapons.RushWeapon
-  setCombatProperties(unit, mounted, playable(unit) and desired.dodgeBonus or 0,
-    canDash and desired.dashIntervalMultiplier or 1)
+  local readyForCombat = playable(unit)
+  setCombatProperties(unit, mounted, readyForCombat and desired.dodgeBonus or 0,
+    readyForCombat and desired.criticalBonus or 0, canDash and desired.dashIntervalMultiplier or 1)
   if finite(runtime.moneyLock) and finite(CurrentRun.Money) then
     CurrentRun.Money = runtime.moneyLock
     if type(UpdateMoneyUI) == "function" then UpdateMoneyUI(runtime.moneyLock) end
@@ -374,7 +382,7 @@ end
 suspendProperties = function(unit)
   local mounted = runtime.mounted
   if not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then return end
-  setCombatProperties(unit, mounted, 0, 1)
+  setCombatProperties(unit, mounted, 0, 0, 1)
   if mounted.move ~= 1 then
     nativeChange(unit, { UnitProperty = "Speed", ChangeValue = 1 / mounted.move, ChangeType = "Multiply" })
     mounted.move = 1
@@ -388,6 +396,59 @@ suspendProperties = function(unit)
       ChangeValue = -mounted.dash, ChangeType = "Add" })
     mounted.dash = 0
   end
+end
+-- Native enemy setup owns spawn health and boon modifiers. Layer ratios over
+-- its result, tracking the map, Lua unit and native ID independently.
+local enemyTuning = {}
+function enemyTuning.isTracked(enemy)
+  return type(enemy) == "table" and enemy.ObjectId ~= nil and type(ActiveEnemies) == "table"
+    and ActiveEnemies[enemy.ObjectId] == enemy and not enemy.IsDead
+end
+function enemyTuning.eligible(enemy)
+  return enemyTuning.isTracked(enemy) and enemy ~= hero()
+    and (enemy.RequiredKill or enemy.IsBoss or enemy.UseShrineUpgrades)
+    and not (enemy.IsClone or enemy.AlwaysTraitor or enemy.SkipModifiers
+      or HeroData.DefaultHero.HeroAlliedUnits[enemy.Name])
+end
+function enemyTuning.apply(enemy, speed, health)
+  if not enemyTuning.isTracked(enemy) then return end
+  if not enemyTuning.records or enemyTuning.map ~= MapState then
+    enemyTuning.map = MapState
+    enemyTuning.records = setmetatable({}, { __mode = "k" })
+  end
+  local record = enemyTuning.records[enemy]
+  if not record or record.id ~= enemy.ObjectId then
+    record = { id = enemy.ObjectId, speed = 1, health = 1 }
+  end
+  if record.speed ~= speed then
+    nativeChange(enemy, { UnitProperty = "ProjectileSpeedMultiplier", ChangeType = "Multiply",
+      ChangeValue = speed / record.speed })
+    record.speed = speed
+  end
+  -- An absolute native MaxHealth replacement retires the previous factor.
+  if enemy.MaxHealth ~= record.max then record.health = 1 end
+  if record.health ~= health and finite(enemy.MaxHealth) and enemy.MaxHealth > 0
+      and finite(enemy.Health) and enemy.Health > 0 then
+    local ratio = health / record.health
+    enemy.Health, enemy.MaxHealth = enemy.Health * ratio, enemy.MaxHealth * ratio
+    record.max, record.health = enemy.MaxHealth, health
+  end
+  enemyTuning.records[enemy] = (record.speed ~= 1 or record.health ~= 1) and record or nil
+end
+function enemyTuning.mount(enemy)
+  if runtime.features.enemyProjectileSpeedMultiplier == 1 and runtime.features.enemyHealthMultiplier == 1
+      and not (enemyTuning.records and enemyTuning.records[enemy]) then return end
+  if enemyTuning.eligible(enemy) then
+    enemyTuning.apply(enemy, runtime.features.enemyProjectileSpeedMultiplier, runtime.features.enemyHealthMultiplier)
+  elseif enemyTuning.records and enemyTuning.records[enemy] then
+    enemyTuning.apply(enemy, 1, 1)
+  end
+end
+function enemyTuning.sync()
+  if not activeRunRoom() or type(ActiveEnemies) ~= "table" then return end
+  if runtime.features.enemyProjectileSpeedMultiplier == 1 and runtime.features.enemyHealthMultiplier == 1
+      and not enemyTuning.records then return end
+  for _, enemy in pairs(ActiveEnemies) do enemyTuning.mount(enemy) end
 end
 local function beginMovement(unit)
   local owner = runtime.movementOwners[unit]
@@ -579,6 +640,17 @@ local function installHooks()
       return original(args, ...)
     end
   end)
+  hook("SetupEnemyObject", function(original)
+    return function(enemy, run, ...)
+      local room = activeRunRoom()
+      if room and CurrentRun == run and enemyTuning.records and enemyTuning.records[enemy] then
+        enemyTuning.apply(enemy, 1, 1)
+      end
+      local result = table.pack(original(enemy, run, ...))
+      if room and CurrentRun == run and activeRunRoom() == room then enemyTuning.mount(enemy) end
+      return table.unpack(result, 1, result.n)
+    end
+  end)
   hook("SetupHeroObject", function(original)
     return function(...)
       local unit = hero()
@@ -586,7 +658,7 @@ local function installHooks()
         runtime.movementOwners[unit] = nil
         local mounted = runtime.mounted
         if mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId then
-          setCombatProperties(unit, mounted, 0, 1)
+          setCombatProperties(unit, mounted, 0, 0, 1)
         end
       end
       runtime.propertyDepth = runtime.propertyDepth + 1
@@ -1092,6 +1164,8 @@ function runtime.status()
     if name == "autoFishing" then
       owned = owned and runtime.hooks.WaitForFishingInput ~= nil and runtime.hooks.WaitForFishingInput == WaitForFishingInput
         and runtime.hooks.UpdateTimers ~= nil and runtime.hooks.UpdateTimers == UpdateTimers
+    elseif name == "enemyProjectileSpeedMultiplier" or name == "enemyHealthMultiplier" then
+      owned = owned and runtime.hooks.SetupEnemyObject ~= nil and runtime.hooks.SetupEnemyObject == SetupEnemyObject
     elseif name == "freezeTightDeadline" then
       owned = owned and CurrentRun.ActiveBiomeTimer == true and runtime.hooks.IsBiomeTimerPaused ~= nil
         and runtime.hooks.IsBiomeTimerPaused == IsBiomeTimerPaused
@@ -1119,8 +1193,8 @@ function runtime.status()
     activeFeatures.dashIntervalMultiplier, dormantFeatures.dashIntervalMultiplier = false, true
   end
   for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash",
-    dodgeBonus = "dodge", dashIntervalMultiplier = "dashInterval" }) do
-    local tracksMap = feature == "dodgeBonus" or feature == "dashIntervalMultiplier"
+    dodgeBonus = "dodge", criticalBonus = "crit", dashIntervalMultiplier = "dashInterval" }) do
+    local tracksMap = property == "dodge" or property == "crit" or property == "dashInterval"
     activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
       and mounted.objectId == unit.ObjectId and (not tracksMap or mounted.combatMap == MapState)
       and mounted[property] == runtime.features[feature] or false
@@ -1199,7 +1273,7 @@ local function validateFeature(name, value)
   local default = defaults[name]
   if type(default) == "boolean" then
     assert(type(value) == "boolean", "hades.error.invalidValue")
-  elseif name == "dodgeBonus" then
+  elseif name == "dodgeBonus" or name == "criticalBonus" then
     assert(finite(value) and value >= 0 and value <= 100, "hades.error.invalidValue")
   elseif name == "dashBonus" then
     assert(finite(value) and value == math.floor(value) and value >= 0 and value <= 20, "hades.error.invalidValue")
@@ -1222,6 +1296,7 @@ function runtime.configure(features)
   if not runtime.features.forceRerolls then restoreRerollDoors() end
   local unit = hero()
   if unit then mount(unit, false) end
+  enemyTuning.sync()
   return runtime.status()
 end
 function runtime.set_feature(name, value)
@@ -1233,6 +1308,7 @@ function runtime.set_feature(name, value)
   if name == "forceRerolls" and not value then restoreRerollDoors() end
   local unit = hero()
   if unit then mount(unit, false) end
+  if name == "enemyProjectileSpeedMultiplier" or name == "enemyHealthMultiplier" then enemyTuning.sync() end
   return runtime.status()
 end
 function runtime.set_boon_rarity(target, forceLegendary, forceDuo)
@@ -1377,6 +1453,7 @@ function runtime.disable_all()
   runtime.resourceLocks = {}
   restoreRerollDoors()
   if unit then mount(unit, false) end
+  enemyTuning.sync()
   return runtime.status()
 end
 function runtime.set_value(field, value)

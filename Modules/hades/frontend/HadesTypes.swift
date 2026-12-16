@@ -4,6 +4,7 @@ import TrainerCore
 enum HadesFeature: String, CaseIterable, Identifiable {
     case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls, autoFishing, freezeTightDeadline, boonRarityEnabled, moneyMultiplierEnabled, resourceMultiplierEnabled, gameSpeed
     case damageMultiplier, incomingDamageMultiplier, moveSpeedMultiplier, attackSpeedMultiplier, dashBonus, dodgeBonus, dashIntervalMultiplier, moneyMultiplier, resourceMultiplier
+    case criticalBonus, enemyProjectileSpeedMultiplier, enemyHealthMultiplier
 
     var id: String { rawValue }
     var cheatDefinition: TrainerCheatDefinition { HadesCheatCatalog.definition(id: rawValue)! }
@@ -12,7 +13,7 @@ enum HadesFeature: String, CaseIterable, Identifiable {
     var helpKey: String { cheatDefinition.help?.rawKey ?? "hades.noConsumptionHelp" }
     var neutralValue: Double {
         switch self {
-        case .dashBonus, .dodgeBonus: return 0
+        case .dashBonus, .dodgeBonus, .criticalBonus: return 0
         case .moneyMultiplier, .resourceMultiplier: return 2
         default: return 1
         }

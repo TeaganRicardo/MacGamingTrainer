@@ -73,7 +73,7 @@ def check_profile_worker(root, manifest, host, invoke, records):
     replies = compare(
         request("status"), request("save_profile", "default"),
         replay, request("save_profile", "  预设  ", shortcuts={"_layoutVersion": 2, "infiniteMoney": chord}),
-        *(request("load_profile", name) for name in ("2", "3", "4", "5", "Current")),
+        *(request("load_profile", name) for name in ("2", "3", "4", "5", "6", "7", "8", "Current")),
         replay, request("reload_preferences"), request("list_profiles"),
         request("save_profile", "Opaque", shortcuts={"_layoutVersion": 1}), request("load_profile", "Opaque"),
         request("load_profile", "Invalid"), request("load_profile", "missing"),
@@ -110,6 +110,9 @@ def check_profile_worker(root, manifest, host, invoke, records):
         "moneyMultiplier": [0.99, 1, 100, 101], "damageMultiplier": [0.099, 0.1, 100, 101],
         "dodgeBonus": [-0.01, 0, 12.5, 100, 100.01, True],
         "dashIntervalMultiplier": [0.099, 0.1, 1, 1.25, 100, 101, True],
+        "criticalBonus": [-0.01, 0, 5.5, 100, 100.01, True],
+        "enemyHealthMultiplier": [0.099, 0.1, 1, 2, 100, 101, True],
+        "enemyProjectileSpeedMultiplier": [0.099, 0.1, 1, 2, 100, 101, True],
         "healthLock": [None], "forceRerolls": [True], "boonForceDuo": [True], "nonexistent": [True],
     }.items():
         edits.extend(set_feature(key, value) for value in values)

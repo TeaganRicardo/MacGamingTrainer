@@ -22,7 +22,7 @@ from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES, PREFERENCE
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test  # noqa: E402
 
 HADES_CHEAT_CATALOG.validate_commands(COMMAND_SPECS)
-assert PREFERENCE_SCHEMA_VERSION == 8
+assert PREFERENCE_SCHEMA_VERSION == 9
 to_legacy = HADES_CHEAT_CATALOG.alias_map()
 canonical_to_legacy = {canonical: alias for alias, canonical in to_legacy.items()}
 
@@ -121,7 +121,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-cheats-") as td:
     root = Path(td)
     pref_store = HadesPreferenceStore(root / "preferences.json")
 
-    v7_features = {k: v for k, v in DEFAULT_PREFERENCES.items() if k not in {"dodgeBonus", "dashIntervalMultiplier"}}
+    v8_features = {
+        k: v for k, v in DEFAULT_PREFERENCES.items()
+        if k not in {"criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"}
+    }
+    v7_features = {k: v for k, v in v8_features.items() if k not in {"dodgeBonus", "dashIntervalMultiplier"}}
+    pref_store.path.write_text(json.dumps({"schemaVersion": 8, "features": dict(v8_features, dodgeBonus=7.5)}),
+                               encoding="utf-8")
+    assert pref_store.load() == {**DEFAULT_PREFERENCES, "dodgeBonus": 7.5}
     v6_features = {k: v for k, v in v7_features.items() if k not in {"autoFishing", "freezeTightDeadline"}}
     pref_store.path.write_text(json.dumps({"schemaVersion": 7, "features": dict(v7_features, autoFishing=True)}),
                                encoding="utf-8")
