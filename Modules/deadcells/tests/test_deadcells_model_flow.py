@@ -235,7 +235,7 @@ guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
       HotkeyChord(payload: shortcutDefaults.object(forKey: speedKey) as Any) == legacySpeed
 else { fail("future local layout was writable or missing its warning") }
 shortcutDefaults.set(1, forKey: layoutKey)
-model.clearProfileShortcutWarning()
+model.clearProfileWarning()
 
 // The sheet help must describe saved settings, not just the original two controls.
 let helpKey = "deadcells.profile.explanation"
