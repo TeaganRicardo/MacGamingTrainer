@@ -35,7 +35,7 @@ extension WorkerSave where Codec == HadesSaveResources {
                 let snapshotID = params["snapshotId"] as? String
                 if command == "save_editor_inventory" { return try inventory(snapshotID: snapshotID) }
                 if params["source"] == nil || params["source"] is NSNull {
-                    guard let selected = try inventory(snapshotID: snapshotID)["defaultSource"] as? [String: String] else {
+                    guard let selected = try sourceInventory(snapshotID: snapshotID).preferred?.identity else {
                         throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.selectSource")
                     }
                     input["source"] = selected
@@ -69,22 +69,101 @@ extension WorkerSave where Codec == HadesSaveResources {
         }
     }
 
-    /// Only sources come from a backup. Targets always name live physical service.
-    private func inventory(snapshotID: String?) throws -> SaveObject {
+    private func sourceInventory(snapshotID: String?) throws -> (files: [SaveFile], preferred: SaveKey?, missing: [SaveKey]) {
         let files = try service.sourceFiles(snapshotID: snapshotID)
-        let sources = HadesSaveProvider.editorFiles(files)
         var defaults: [SaveKey] = []
+        var missing: [SaveKey] = []
         for file in files where file.key.relativePath == "activeProfile" {
             let marker: Data
             do { marker = try service.read(file.key, snapshotID: snapshotID) }
             catch is SaveFailure where snapshotID == nil { continue }
-            guard let slot = HadesSaveProvider.activeSlot(marker),
-                  let key = HadesSaveProvider.resumeSource(slot: slot, rootID: file.key.rootID, files: files)
-            else { continue }
-            defaults.append(key)
+            guard let slot = HadesSaveProvider.activeSlot(marker) else { continue }
+            let main = SaveKey(rootID: file.key.rootID, relativePath: "Profile\(slot).sav")
+            if !files.contains(where: { $0.key == main }) {
+                missing.append(main)
+            } else if let key = HadesSaveProvider.resumeSource(slot: slot, rootID: main.rootID, files: files) {
+                defaults.append(key)
+            }
         }
-        let selected = defaults.count == 1 ? defaults.first?.identity : nil
-        return ["sources": sources, "targets": try HadesSaveProvider.editorFiles(service.resolve()),
-                "defaultSource": selected as Any]
+        return (files, defaults.count == 1 ? defaults.first : nil, missing)
+    }
+
+    /// Only sources come from a backup. Targets always name live physical files.
+    private func inventory(snapshotID: String?) throws -> SaveObject {
+        let (files, preferred, missing) = try sourceInventory(snapshotID: snapshotID)
+        let liveFiles = snapshotID == nil ? files : try service.resolve()
+        var sources = [[String: String]]()
+        var issues = missing.map { sourceIssue($0, Self.missingSource) }
+        var recoveryTargets = [[String: String]]()
+        var readable = Set<SaveKey>()
+        for file in files {
+            guard let row = HadesSaveProvider.editorFile(file.key) else { continue }
+            do {
+                let bytes = try file.data()
+                if let issue = HadesSaveResources.recoveryDiagnosis(bytes) {
+                    issues.append(sourceIssue(file.key, issue.failure))
+                    if snapshotID == nil, issue.recoverable { recoveryTargets.append(row) }
+                } else {
+                    sources.append(row)
+                    readable.insert(file.key)
+                }
+            } catch POSIXError.ENOENT {
+                issues.append(sourceIssue(file.key, Self.missingSource))
+            } catch {
+                issues.append(sourceIssue(file.key, SaveFailure("save_unreadable",
+                    "hades.saveEditor.error.sourceUnreadable", String(describing: error))))
+            }
+        }
+        if snapshotID != nil {
+            recoveryTargets = liveFiles.compactMap { file in
+                guard let row = HadesSaveProvider.editorFile(file.key), let bytes = try? file.data(),
+                      HadesSaveResources.recoveryDiagnosis(bytes)?.recoverable == true else { return nil }
+                return row
+            }
+        }
+        let selected = preferred.flatMap { readable.contains($0) ? $0.identity : nil }
+        return ["sources": sources, "targets": HadesSaveProvider.editorFiles(liveFiles),
+                "defaultSource": selected as Any, "sourceIssues": issues, "recoveryTargets": recoveryTargets]
+    }
+
+    private static var missingSource: SaveFailure {
+        SaveFailure("save_not_found", "hades.saveEditor.error.sourceMissing", "The selected Hades save file was not found.")
+    }
+
+    private func sourceIssue(_ key: SaveKey, _ failure: SaveFailure) -> [String: String] {
+        var row = key.identity
+        row["code"] = failure.code
+        row["presentation"] = failure.presentation
+        return row
+    }
+}
+
+extension HadesSaveResources {
+    // Refuse any slot declaring an unknown container version, even when its checksum also fails.
+    static func recoveryDiagnosis(_ bytes: Data) -> (failure: SaveFailure, recoverable: Bool)? {
+        if let version = HadesSaveDocument.declaredVersion(bytes), version != HadesSaveDocument.version {
+            return (SaveFailure("save_unsupported_format", "hades.saveEditor.error.unsupportedVersion",
+                                "Only Hades v16 saves are supported."), false)
+        }
+        do {
+            _ = try HadesSaveDocument(decoding: bytes)
+            return nil
+        } catch let failure as SaveFailure {
+            if failure.presentation == "hades.saveEditor.error.checksumMismatch" {
+                return (SaveFailure("save_checksum_mismatch", failure.presentation, failure.description), true)
+            }
+            return (SaveFailure("save_invalid_format", failure.presentation, failure.description), true)
+        } catch {
+            return (SaveFailure("save_unreadable", "hades.saveEditor.error.sourceUnreadable", String(describing: error)), false)
+        }
+    }
+
+    func validateRecoveryTarget(_ bytes: Data) throws {
+        if let issue = Self.recoveryDiagnosis(bytes) {
+            if issue.recoverable { return }
+            throw issue.failure
+        }
+        throw SaveFailure("save_target_not_damaged", "hades.saveEditor.error.recoveryTargetHealthy",
+                          "Slot recovery requires a damaged target.")
     }
 }

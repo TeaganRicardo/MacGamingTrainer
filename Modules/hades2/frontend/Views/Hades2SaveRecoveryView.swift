@@ -98,7 +98,7 @@ struct Hades2SaveRecoveryView: View {
     }
 
     @ViewBuilder
-    private func files(_ plan: Hades2SaveRecoveryPlan) -> some View {
+    private func files(_ plan: TrainerSaveRecoveryPlan) -> some View {
         Text(text("sourceLine", [plan.source.id])).textSelection(.enabled)
         if let snapshot = plan.snapshotID {
             Text(text("snapshot", [snapshot])).textSelection(.enabled)

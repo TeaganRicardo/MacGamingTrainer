@@ -9,6 +9,7 @@ struct HadesSaveEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @Environment(\.dismiss) private var dismiss
+    @State private var showingRecovery = false
     @State private var retiredDraftsExpanded = false
 
     init(model: HadesSaveEditorModel) { _model = StateObject(wrappedValue: model) }
@@ -38,6 +39,7 @@ struct HadesSaveEditorView: View {
             Divider()
             documentBar
             documentContext
+            recoveryAvailability
             TrainerSaveEditorFailureBanner(
                 failures: model.failures.keys.sorted().compactMap { model.failures[$0] }
             )
@@ -113,6 +115,13 @@ struct HadesSaveEditorView: View {
         .onChange(of: model.retiredDrafts.isEmpty) { _, isEmpty in
             if isEmpty { retiredDraftsExpanded = false }
         }
+        .sheet(isPresented: $showingRecovery, onDismiss: {
+            model.resetRepairPlan()
+            if model.recovery.receipt != nil { model.refreshInventory() }
+        }) {
+            HadesSaveRecoveryView(model: model)
+                .modifier(HadesSaveDiscardAlert(model: model, enabled: true))
+        }
         .sheet(item: Binding(
             get: { model.editingRow },
             set: { next in
@@ -127,7 +136,42 @@ struct HadesSaveEditorView: View {
                     .modifier(HadesSaveDiscardAlert(model: model, enabled: true))
             }
         }
-        .modifier(HadesSaveDiscardAlert(model: model, enabled: model.editingRow == nil))
+        .modifier(HadesSaveDiscardAlert(model: model, enabled: model.editingRow == nil && !showingRecovery))
+    }
+
+    @ViewBuilder
+    private var recoveryAvailability: some View {
+        if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty || model.repairUnconfirmed {
+            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                if !model.sourceIssues.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                            ForEach(model.sourceIssues) { issue in
+                                TrainerInlineNotice(color: theme.warning) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(issue.id).font(.caption.monospaced())
+                                        Text(localization.string(issue.presentation))
+                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: model.sourceIssues.count == 1 ? 60 : 120)
+                }
+                if !model.repairTargets.isEmpty || model.repairUnconfirmed {
+                    TrainerSecondaryActionButton(
+                        title: text("hades.saveEditor.recovery.title"), enabled: !model.busy, widthRole: .sheet
+                    ) {
+                        model.beginRepair()
+                        showingRecovery = true
+                    }
+                }
+            }
+            .padding(.horizontal, theme.rowHorizontalPadding)
+            .padding(.bottom, theme.inlineRowVerticalPadding)
+        }
     }
 
     private var loadedSourceID: String { model.source?.id ?? "" }

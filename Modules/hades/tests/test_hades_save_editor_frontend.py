@@ -152,6 +152,25 @@ for raw in sys.stdin:
         if pathlib.Path(__file__).with_suffix(".manual-sources").exists():
             result["sources"].append(dict(file1, relativePath="Profile2_Archive.sav", profile="Profile 2"))
             result["defaultSource"] = None
+        if params.get("snapshotId") == "damaged-fixture":
+            result["defaultSource"] = None
+            result["sourceIssues"] = [{"rootId": "main", "relativePath": "Profile3.sav",
+                                       "presentation": "hades.saveEditor.error.checksumMismatch"}]
+            result["recoveryTargets"] = [dict(file1, relativePath="Profile3.sav", profile="Profile 3")]
+    elif cmd == "save_editor_preview_recovery":
+        source = dict(params["source"])
+        source["kind"] = "managedBackup" if "snapshotId" in params else "currentFile"
+        if "snapshotId" in params:
+            source["snapshotId"] = params["snapshotId"]
+        result = {"source": source, "target": params["target"], "sourceSHA256": "a" * 64,
+                  "targetSHA256": "b" * 64, "confirmationId": req["id"]}
+        state["repair"] = result
+    elif cmd == "save_editor_confirm_recovery":
+        plan = state.pop("repair")
+        assert plan["confirmationId"] == params["confirmationId"]
+        result = dict(plan, recovered=True, verified=True, installedSHA256="a" * 64, previousSnapshotId="pre-restore-1")
+        if pathlib.Path(__file__).with_suffix(".recovery-malformed").exists():
+            result["installedSHA256"] = "c" * 64
     elif cmd == "save_editor_open":
         source = params["source"]
         if source["relativePath"] == "Profile2_Archive.sav" and pathlib.Path(__file__).with_suffix(".reject-read").exists():
@@ -996,6 +1015,81 @@ func commands(at url: URL) -> [[String: Any]] {
         check(!commands(at: commandLog).dropFirst(beforeDiscard).contains {
             ["save_editor_stage", "save_editor_apply"].contains($0["command"] as? String ?? "")
         }, "document discard sent an edit or disk write")
+        do {
+            let shared = TrainerSaveRecoveryState()
+            func openRecovery(_ id: String) -> (HadesSaveEditorModel, NSWindow) {
+                let model = HadesSaveEditorModel(session: session, snapshotID: "damaged-fixture", repairState: shared)
+                let window = windows.open(id: id, title: "Recovery", localization: localization, theme: .standard) {
+                    TrainerToolWindowContent(canClose: { !model.busy }, onClose: model.close) {
+                        HadesSaveEditorView(model: model)
+                    }
+                }
+                wait("classified inventory loaded") { !model.busy && model.repairTargets.count == 1 }
+                guard let root = window.contentView else { fail("missing recovery editor") }
+                root.layoutSubtreeIfNeeded(); pump()
+                check(namedNativeControl(root, role: "AXStaticText", name: text("hades.saveEditor.error.checksumMismatch")) != nil,
+                      "damage classification was not visible")
+                return (model, window)
+            }
+            func press(_ title: String, in root: NSView) {
+                root.layoutSubtreeIfNeeded(); pump()
+                guard let button = namedNativeControl(root, role: "AXButton", name: text(title)),
+                      button.enabled, button.press() else { fail("missing recovery action \(title)") }
+            }
+            func sheet(_ window: NSWindow) -> NSView {
+                wait("recovery sheet visible") { window.attachedSheet?.contentView != nil }
+                return window.attachedSheet!.contentView!
+            }
+            func prepare(_ model: HadesSaveEditorModel, in sheet: NSView) {
+                check(model.recovery.sourceID.isEmpty && model.recovery.targetID.isEmpty && !model.canPreviewRepair,
+                      "recovery opened with implicitly selected or writable files")
+                model.selectRepairSource("main/Profile1.sav")
+                check(!model.canPreviewRepair, "one selection was enough to preview")
+                model.selectRepairTarget("main/Profile3.sav")
+                press("hades.saveEditor.recovery.preview", in: sheet)
+                wait("recovery preview loaded") { !model.busy && model.repairPlan != nil }
+            }
+            let (model, recoveryWindow) = openRecovery("hades-slot-recovery")
+            check(model.workspaceID == nil, "damaged inventory unexpectedly opened a workspace")
+            press("hades.saveEditor.recovery.title", in: recoveryWindow.contentView!)
+            let surface = sheet(recoveryWindow)
+            prepare(model, in: surface)
+            check(model.repairPlan?.sourceSHA256 == String(repeating: "a", count: 64), "source digest not pinned")
+            press("hades.saveEditor.recovery.confirm", in: surface)
+            wait("recovery receipt visible") { !model.busy && model.recovery.receipt != nil }
+            surface.layoutSubtreeIfNeeded(); pump()
+            check(model.recovery.receipt?.previousSnapshotID == "pre-restore-1"
+                  && namedNativeControl(surface, role: "AXStaticText", name: text("hades.saveEditor.recovery.wholeSetRestore")) != nil,
+                  "recovery omitted the whole-set backup scope")
+            press("host.done", in: surface)
+            wait("receipt sheet dismissed") { recoveryWindow.attachedSheet == nil && !model.busy }
+
+            let malformed = worker.deletingPathExtension().appendingPathExtension("recovery-malformed")
+            FileManager.default.createFile(atPath: malformed.path, contents: Data())
+            press("hades.saveEditor.recovery.title", in: recoveryWindow.contentView!)
+            let next = sheet(recoveryWindow)
+            prepare(model, in: next)
+            press("hades.saveEditor.recovery.confirm", in: next)
+            wait("unverified receipt surface") { !model.busy && model.repairUnconfirmed }
+            let confirmCount = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_confirm_recovery" }.count
+            model.confirmRepair()
+            check(model.recovery.receipt == nil && !model.canPreviewRepair, "unverified result allowed recovery")
+            press("host.cancel", in: next)
+            wait("unknown sheet dismissed") { recoveryWindow.attachedSheet == nil }
+            recoveryWindow.performClose(nil); pump()
+            let (reopened, reopenedWindow) = openRecovery("hades-slot-recovery-reopened")
+            check(reopened.repairUnconfirmed && !reopened.canPreviewRepair, "closing cleared unknown recovery")
+            press("hades.saveEditor.recovery.title", in: reopenedWindow.contentView!)
+            press("hades.saveEditor.recovery.acknowledgeReview", in: sheet(reopenedWindow))
+            wait("explicit review acknowledged") { !reopened.busy && !reopened.repairUnconfirmed }
+            check(!reopened.canPreviewRepair && reopened.recovery.sourceID.isEmpty && reopened.recovery.targetID.isEmpty,
+                  "acknowledgment reused old recovery selections")
+            check(commands(at: commandLog).filter { $0["command"] as? String == "save_editor_confirm_recovery" }.count == confirmCount,
+                  "unknown recovery was retried")
+            press("host.cancel", in: sheet(reopenedWindow))
+            wait("recovery dismissed") { reopenedWindow.attachedSheet == nil }
+            reopenedWindow.performClose(nil); pump()
+        }
         session.stop(); pump()
         print("hades_save_editor_frontend_ok")
     }

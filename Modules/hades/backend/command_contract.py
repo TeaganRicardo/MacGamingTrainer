@@ -196,6 +196,18 @@ _COMMAND_SPECS = (
         default_timeout=DEFAULT_COMMAND_TIMEOUT_SECONDS,
         default_inner=0.0,
     ),
+    _spec(
+        "save_editor_preview_recovery",
+        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
+        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
+        trusted=False,
+    ),
+    _spec(
+        "save_editor_confirm_recovery",
+        timeout=SAVE_EDITOR_COMMAND_TIMEOUT_SECONDS,
+        inner=SAVE_EDITOR_OPERATION_BUDGET_SECONDS,
+        trusted=False,
+    ),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
