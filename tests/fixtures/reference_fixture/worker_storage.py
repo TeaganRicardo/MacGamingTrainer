@@ -72,8 +72,9 @@ def retention(base, run):
     run(home, "retention-future")
     assert policy.read_bytes() == future
     stored = snapshots(storage)
-    assert len(stored) == 2 and set(stored.values()) == {(True, value(1)), (True, value(11))}
-    assert (fixture / "Slot1.json").read_bytes() == value(12)
+    expected = {(True, value(gold)) for gold in [1, *range(11, 31)]}
+    assert len(stored) == len(expected) and set(stored.values()) == expected
+    assert (fixture / "Slot1.json").read_bytes() == value(31)
     assert (fixture / "Slot2.json").read_bytes() == value(2)
 
     home, fixture, storage = setup("pinned-retention")

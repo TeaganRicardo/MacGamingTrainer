@@ -33,7 +33,8 @@ import Foundation
             } catch let failure as SaveFailure {
                 precondition(failure.code == "snapshot_invalid")
             }
-            for gold in [11, 12] {
+            // Cross the default 20-snapshot cap: a warning alone does not prove eviction was skipped.
+            for gold in 11...31 {
                 let write = try replace(gold)
                 let retention = write["retention"] as! SaveObject
                 try require(retention["warning"] as? String == "policy_invalid", "future policy warning")
