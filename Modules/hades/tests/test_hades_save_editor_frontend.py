@@ -187,20 +187,24 @@ for raw in sys.stdin:
             "review": review_payload(),
         }
     elif cmd == "save_editor_target":
-        state["target"] = params["target"]
         hold = pathlib.Path(__file__).with_suffix(".hold-target")
         deadline = time.monotonic() + 10
         while hold.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
-        result = {
-            "workspaceId": "ws-1",
-            "baselineGeneration": state["baseline"],
-            "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
-            "sourceSHA256": "abc123",
-            "target": state["target"],
-            "domains": ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"],
-            "review": review_payload(),
-        }
+        if pathlib.Path(__file__).with_suffix(".refuse-target").exists():
+            ok = False
+            failure = {"code": "not_found", "presentation": "hades.saveEditor.error.operationFailed", "arguments": []}
+        else:
+            state["target"] = params["target"]
+            result = {
+                "workspaceId": "ws-1",
+                "baselineGeneration": state["baseline"],
+                "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
+                "sourceSHA256": "abc123",
+                "target": state["target"],
+                "domains": ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"],
+                "review": review_payload(),
+            }
     elif cmd == "save_editor_query":
         state["query_count"] += 1
         if params.get("query") == "fail-query":
@@ -917,17 +921,58 @@ func commands(at url: URL) -> [[String: Any]] {
         editor.stage("row:container", operation: "set",
                      value: ["luaType": "table", "arraySize": 0, "hashSize": 0, "entries": []],
                      workspace: editor.workspaceID, baseline: editor.baselineGeneration!)
-        wait("first change ready for review") { !editor.busy && editor.review.actions.map(\.id) == ["row:container"] }
+        wait("first change ready for review") {
+            !editor.busy && !editor.queryLoading && editor.review.actions.map(\.id) == ["row:container"]
+        }
+        let previousTarget = editor.selectedTargetID
+        guard let previousReceipt = editor.receipt, previousReceipt.target.id == previousTarget else {
+            fail("verified receipt missing before target switch")
+        }
+        let previousReview = editor.review
+        let receiptLabel = text("hades.saveEditor.applied")
+        let attemptedTarget = "main/Profile2.sav"
+        let beforeSameTarget = commands(at: commandLog).count
+        editor.selectTarget(previousTarget, baseline: editor.baselineGeneration)
+        wait("same target acknowledgment settled") {
+            !editor.busy && commands(at: commandLog).count == beforeSameTarget + 1
+        }
+        check(editor.selectedTargetID == previousTarget && editor.review == previousReview
+              && editor.receipt?.installedSHA256 == previousReceipt.installedSHA256
+              && editor.receipt?.previousSnapshotId == previousReceipt.previousSnapshotId
+              && commands(at: commandLog).last?["command"] as? String == "save_editor_target",
+              "accepting the same physical target cleared its valid receipt or issued a write")
+
+        let refuseTarget = worker.deletingPathExtension().appendingPathExtension("refuse-target")
+        try Data().write(to: refuseTarget)
+        let beforeRefusal = commands(at: commandLog).count
+        editor.selectTarget(attemptedTarget, baseline: editor.baselineGeneration)
+        wait("target refusal settled") { !editor.busy && editor.failures["target"] != nil }
+        try FileManager.default.removeItem(at: refuseTarget)
+        pump()
+        check(editor.selectedTargetID == previousTarget && editor.review == previousReview
+              && editor.receipt?.target.id == previousReceipt.target.id
+              && editor.receipt?.installedSHA256 == previousReceipt.installedSHA256
+              && editor.receipt?.previousSnapshotId == previousReceipt.previousSnapshotId
+              && namedNativeControl(root, role: "AXStaticText", name: receiptLabel) != nil,
+              "refused target switch changed the selection/draft or hid the prior verified Apply")
+        check(commands(at: commandLog).dropFirst(beforeRefusal).map { $0["command"] as? String } == ["save_editor_target"],
+              "refused target switch sent a command other than the target request")
+
         let holdTarget = worker.deletingPathExtension().appendingPathExtension("hold-target")
         FileManager.default.createFile(atPath: holdTarget.path, contents: Data())
         let beforeTarget = commands(at: commandLog).count
-        editor.selectTarget("main/Profile2.sav", baseline: editor.baselineGeneration)
+        editor.selectTarget(attemptedTarget, baseline: editor.baselineGeneration)
         wait("held target reaches worker") {
             editor.busy && commands(at: commandLog).dropFirst(beforeTarget).contains {
                 $0["command"] as? String == "save_editor_target"
             }
         }
         root.layoutSubtreeIfNeeded(); pump()
+        check(editor.selectedTargetID == previousTarget
+              && editor.receipt?.installedSHA256 == previousReceipt.installedSHA256
+              && editor.receipt?.previousSnapshotId == previousReceipt.previousSnapshotId
+              && namedNativeControl(root, role: "AXStaticText", name: receiptLabel) != nil,
+              "in-flight target request hid the prior receipt before acknowledgment")
         guard let toggleDuringTarget = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") else {
             fail("inline toggle missing while target change is held")
         }
@@ -935,8 +980,14 @@ func commands(at url: URL) -> [[String: Any]] {
         if toggleWasEnabled { _ = toggleDuringTarget.press(); pump() }
         try FileManager.default.removeItem(at: holdTarget)
         wait("target change and queued work settled") {
-            !editor.busy && editor.selectedTargetID == "main/Profile2.sav"
+            !editor.busy && editor.selectedTargetID == attemptedTarget
         }
+        pump()
+        check(editor.receipt == nil && namedNativeControl(root, role: "AXStaticText", name: receiptLabel) == nil,
+              "accepted retarget left the old Apply receipt visible beside the new target")
+        check(editor.review == previousReview
+              && commands(at: commandLog).dropFirst(beforeTarget).map { $0["command"] as? String } == ["save_editor_target"],
+              "accepted retarget altered the review or issued an implicit write")
         let reviewedChanges = editor.review.count
         let hiddenStage = commands(at: commandLog).dropFirst(beforeTarget).contains {
             $0["command"] as? String == "save_editor_stage"

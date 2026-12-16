@@ -560,6 +560,9 @@ final class HadesSaveEditorModel: ObservableObject {
         perform("target", params: ["target": target.identity], scope: "target", workspace: workspaceID, baseline: baseline) { [weak self] result in
             guard let self, let summary: Summary = self.decode(result, scope: "target"), summary.baselineGeneration == baseline else { return }
             self.client.bind(workspaceID: workspaceID, baselineGeneration: summary.baselineGeneration)
+            if let previous = self.receipt, let accepted = summary.target, previous.target.id != accepted.id {
+                self.receipt = nil
+            }
             self.selectedTargetID = summary.target?.id ?? ""
             self.updateRecovery(summary)
             self.failures.removeValue(forKey: "apply")
