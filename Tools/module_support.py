@@ -1,5 +1,4 @@
 import json
-import math
 import plistlib
 import re
 import sys
@@ -19,6 +18,7 @@ from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
 from build_inputs import runtime_source_files
+from command_metadata import CommandContractSpec, CommandMetadataError, parse_command_contract, swift_string
 from supported_build import validate_supported_build
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE
 
@@ -66,13 +66,6 @@ class BuildRequirements:
     process_time_warp: bool = False
     lua_scripts: tuple = ()
     swift_worker: bool = False
-
-
-@dataclass(frozen=True)
-class CommandContractSpec:
-    metadata: str
-    enum_name: str
-    default_timeout_seconds: float
 
 
 @dataclass(frozen=True)
@@ -407,32 +400,10 @@ def load_manifest(game_id: str) -> BuildManifest:
             raise ManifestError(f'{field}.architectures must contain unique arm64/x86_64 values.')
         native_libraries.append(NativeLibrary(source, filename, tuple(library_arches)))
 
-    command_contract = None
-    if 'commandContract' in raw:
-        raw_contract = raw['commandContract']
-        if not isinstance(raw_contract, dict):
-            raise ManifestError('commandContract must be an object.')
-        unknown_keys = set(raw_contract) - {'metadata', 'enumName', 'defaultTimeoutSeconds'}
-        if unknown_keys:
-            raise ManifestError(f'commandContract contains unknown keys: {", ".join(sorted(unknown_keys))}.')
-        metadata = raw_contract.get('metadata')
-        if not isinstance(metadata, str) or ':' not in metadata:
-            raise ManifestError('commandContract.metadata must look like games.<id>.<module>:<callable>.')
-        module_name, attr_name = metadata.split(':', 1)
-        if (not module_name.startswith(f'games.{runtime.id}.')
-                or not all(part.isidentifier() for part in module_name.split('.'))
-                or not attr_name.isidentifier()):
-            raise ManifestError(f'commandContract.metadata must stay inside games.{runtime.id}.')
-        enum_name = raw_contract.get('enumName', f'{frontend_spec.swift_module}Command')
-        if not isinstance(enum_name, str) or not _SWIFT_TYPE_RE.fullmatch(enum_name):
-            raise ManifestError('commandContract.enumName must be a Swift type identifier.')
-        default_timeout = raw_contract.get('defaultTimeoutSeconds', 6.0)
-        if (type(default_timeout) not in (int, float)
-                or isinstance(default_timeout, bool)
-                or not math.isfinite(default_timeout)
-                or default_timeout <= 0):
-            raise ManifestError('commandContract.defaultTimeoutSeconds must be a finite positive number.')
-        command_contract = CommandContractSpec(metadata, enum_name, float(default_timeout))
+    try:
+        command_contract = parse_command_contract(raw)
+    except CommandMetadataError as error:
+        raise ManifestError(str(error)) from error
 
     backend_files = _backend_files(backend_dir, entitlement_path)
     for lua_rel in lua_scripts:
@@ -504,7 +475,3 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             for library in manifest.native_libraries
         ],
     }
-
-
-def swift_string(value: str) -> str:
-    return json.dumps(value, ensure_ascii=False)

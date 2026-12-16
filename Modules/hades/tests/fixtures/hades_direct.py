@@ -42,10 +42,11 @@ def prepare(root):
     uuid = executable_uuid(binary)
     metadata["supportedBuild"]["uuid"] = uuid
     (root / "module.json").write_text(json.dumps(metadata))
-    data = root / "backend"
-    data.mkdir()
-    for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json", "runtime.lua"):
-        shutil.copyfile(MODULE / "backend" / name, data / name)
+    (root / "backend").mkdir()
+    shutil.copyfile(MODULE / "backend/runtime.lua", root / "backend/runtime.lua")
+    (root / "data").mkdir()
+    for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
+        shutil.copyfile(MODULE / "data" / name, root / "data" / name)
     helper = root / "native/libMGTHadesCommandMailbox.dylib"
     helper.parent.mkdir()
     # CI builds the Lua archive for the host. Compile the Intel slice from
@@ -59,7 +60,7 @@ def prepare(root):
     subprocess.run([compiler, "-arch", "x86_64", "-dynamiclib", "-I", ROOT / "Native/CommandMailbox",
                     f"-DMGT_SUPPORTED_GAME_UUID_BYTES={build}", FIXTURES / "direct_consumer.c",
                     *flags, "-o", helper], check=True)
-    (data / "symbols.json").write_text(json.dumps({"symbols": {UPDATE: update_symbol(binary)}}))
+    (root / "backend/symbols.json").write_text(json.dumps({"symbols": {UPDATE: update_symbol(binary)}}))
     expected = runtime_definitions_identity(runtime_definitions())
     (root / "setup.lua").write_text(NATIVE + '\nCurrentDeathAreaRoom={Name="DeathArea"}\n'
                                     f'expectedIdentity="{expected}"\n')

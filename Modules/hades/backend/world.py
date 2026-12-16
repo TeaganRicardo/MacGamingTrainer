@@ -2,13 +2,14 @@
 
 import hashlib
 import json
-from pathlib import Path
 
 from core.adapter import AdapterError
+
+from .resources import module_resource_path
 from .schema import RESOURCE_IDS, invalid_value, number
 
 
-_DATA = json.loads(Path(__file__).with_name('world_catalog.json').read_text())
+_DATA = json.loads(module_resource_path('data/world_catalog.json').read_text())
 REWARDS = _DATA['rewards']
 GENERIC_ROUTES = frozenset(('combat', 'story', 'shop', 'reprieve', 'miniboss'))
 OCCURRENCE_TARGETS = frozenset(

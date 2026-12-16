@@ -1,87 +1,30 @@
 #!/usr/bin/env python3
-"""Generate Swift Host-command metadata from module.json commandContract declarations."""
+"""Generate Swift command bindings from declarative module command metadata."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
 from pathlib import Path
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
-from module_inventory import ModuleInventoryError, discover_module_ids  # noqa: E402
-from module_support import BuildManifest, ManifestError, load_manifest, swift_string  # noqa: E402
-from package_app import stage_runtime  # noqa: E402
-from product_support import diagnostic_selection  # noqa: E402
+from command_metadata import (  # noqa: E402
+    CommandContractSpec, CommandMetadataError, load_command_rows, parse_command_contract, read_json, swift_case, swift_string,
+)
+from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest  # noqa: E402
 
 
-_READ_STAGED_COMMANDS = """
-import json
-import sys
-from contextlib import redirect_stdout
-from importlib import import_module
-
-sys.path.insert(0, sys.argv[1])
-module_name, attr_name = sys.argv[2].split(':', 1)
-with redirect_stdout(sys.stderr):
-    rows = list(getattr(import_module(module_name), attr_name)())
-print(json.dumps(rows))
-"""
-
-
-def swift_case(name: str) -> str:
-    parts = name.split("_")
-    return parts[0] + "".join(part[:1].upper() + part[1:] for part in parts[1:])
-
-
-def load_command_rows(metadata_ref: str, manifest: BuildManifest) -> list[dict]:
-    selection = diagnostic_selection(manifest).normalized()
-    with TemporaryDirectory(prefix="mgt-command-metadata-") as temporary:
-        resources = Path(temporary) / "Contents/Resources"
-        stage_runtime(selection, ROOT, resources)
-        completed = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", _READ_STAGED_COMMANDS, resources / "Backend", metadata_ref],
-            capture_output=True,
-            text=True,
-        )
-    if completed.returncode:
-        raise ManifestError(f"{metadata_ref}: {completed.stderr.strip()}")
-    rows = json.loads(completed.stdout)
-    if not rows:
-        raise ManifestError(f"{metadata_ref} returned no commands.")
-    seen: set[str] = set()
-    validated: list[dict] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            raise ManifestError(f"{metadata_ref} entry must be an object.")
-        name = row.get("name")
-        if not isinstance(name, str) or not name or name in seen:
-            raise ManifestError(f"{metadata_ref} has invalid or duplicate command name: {name!r}")
-        seen.add(name)
-        timeout = row.get("timeoutSeconds")
-        if type(timeout) not in (int, float) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
-            raise ManifestError(f"{metadata_ref}.{name} has invalid timeoutSeconds: {timeout!r}")
-        trusted = row.get("requiresTrustedTarget")
-        offline = row.get("supportsOfflineIntent")
-        owner = row.get("requiresTargetOwnership")
-        if type(trusted) is not bool or type(offline) is not bool or type(owner) is not bool:
-            raise ManifestError(
-                f"{metadata_ref}.{name} requires boolean requiresTrustedTarget, supportsOfflineIntent"
-                " and requiresTargetOwnership."
-            )
-        if offline and not trusted:
-            raise ManifestError(
-                f"{metadata_ref}.{name} cannot declare supportsOfflineIntent when requiresTrustedTarget is false."
-            )
-        validated.append(row)
-    return validated
+def _module(game_id: str):
+    path = find_module_manifest(game_id, ROOT)
+    raw = read_json(path)
+    if not isinstance(raw, dict) or raw.get("id") != game_id:
+        raise CommandMetadataError(f"{path}: module ID must match {game_id!r}.")
+    return path, raw, parse_command_contract(raw)
 
 
 def _flag_property(signature: str, matching: list[str], total: int, value: bool) -> list[str]:
@@ -105,18 +48,27 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
     controls = []
     identifiers: set[str] = set()
     shortcuts: set[str] = set()
+    required = {"id", "kind", "default", "valueParam", "fixedParams", "bounds", "labelKey", "shortcutId"}
     for row in rows:
-        for item in row.get("controls", ()):
+        declared = row.get("controls", [])
+        if not isinstance(declared, list):
+            raise CommandMetadataError(f"{row['name']}: controls must be a list.")
+        for item in declared:
+            if not isinstance(item, dict) or item.keys() != required:
+                raise CommandMetadataError(f"{row['name']}: invalid generated control fields.")
             identity, kind, default = item["id"], item["kind"], item["default"]
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", identity):
-                raise ManifestError(f"Invalid generated control ID: {identity!r}")
+            if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", identity):
+                raise CommandMetadataError(f"Invalid generated control ID: {identity!r}")
             name = identity[:1].upper() + identity[1:]
             if name in identifiers:
-                raise ManifestError(f"Duplicate generated control ID: {identity}")
+                raise CommandMetadataError(f"Duplicate generated control ID: {identity}")
             identifiers.add(name)
             param, fixed = item["valueParam"], item["fixedParams"]
-            if not param or param in fixed or not all(isinstance(value, str) for value in fixed.values()):
-                raise ManifestError(f"Invalid standard action for {identity}")
+            if (not isinstance(param, str) or not param or not isinstance(fixed, dict) or param in fixed
+                    or not all(isinstance(value, str) for value in fixed.values())
+                    or any(value is not None and (not isinstance(value, str) or not value)
+                           for value in (item["labelKey"], item["shortcutId"]))):
+                raise CommandMetadataError(f"Invalid standard action for {identity}")
             bounds = item["bounds"]
             if kind == "toggle" and type(default) is bool and bounds is None:
                 swift_type = "Bool"
@@ -125,7 +77,7 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
                   and bounds[0] <= default <= bounds[1]):
                 swift_type = "Int"
             else:
-                raise ManifestError(f"Invalid standard kind, range or default for {identity}")
+                raise CommandMetadataError(f"Invalid standard kind, range or default for {identity}")
             fields = [f"{swift_string(key)}: {swift_string(value)}" for key, value in sorted(fixed.items())]
             fields.append("valueParam: value")
             controls.extend([
@@ -142,7 +94,7 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
                 controls.append(f"        static let bounds = {bounds[0]} ... {bounds[1]}")
             if (shortcut := item["shortcutId"]) is not None:
                 if shortcut in shortcuts:
-                    raise ManifestError(f"Duplicate generated shortcut ID: {shortcut}")
+                    raise CommandMetadataError(f"Duplicate generated shortcut ID: {shortcut}")
                 shortcuts.add(shortcut)
                 controls.append(f"        static let shortcutID = {swift_string(shortcut)}")
             controls.extend([
@@ -155,12 +107,42 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
 
 
 def render_commands(game_id: str, *, worker: bool = False) -> str:
-    manifest = load_manifest(game_id)
-    if manifest.command_contract is None:
-        raise ManifestError(f"Game module {game_id!r} does not declare commandContract.")
-    spec = manifest.command_contract
+    path, manifest, spec = _module(game_id)
+    if spec is None:
+        raise CommandMetadataError(f"Game module {game_id!r} does not declare commandContract.")
+    return render_manifest_commands(path, manifest, spec, worker=worker)
+
+
+def render_manifest_commands(path: Path, manifest: dict, spec: CommandContractSpec, *, worker: bool = False) -> str:
+    rows = load_command_rows(path)
+    result = render_contract(spec, rows, worker=worker)
+    # Control labels were previously validated as a side effect of importing
+    # the Python catalog. Verify the declared source tables directly.
+    labels = {item["labelKey"] for row in rows for item in row.get("controls", ()) if item["labelKey"] is not None}
+    if labels:
+        main = path.parent.resolve()
+        resources = {entry["destination"]: entry["source"] for entry in manifest.get("appResources", ())}
+        for language in ("zh-CN", "en"):
+            name = f'{manifest["id"]}.{language}.json'
+            source = resources.get(name)
+            if source is None:
+                raise CommandMetadataError(f"{path}: undeclared control localization {name}.")
+            file = (main / source).resolve()
+            if main not in file.parents:
+                raise CommandMetadataError(f"{path}: control localization must stay inside the module.")
+            table = read_json(file)
+            entries = table.get("entries") if isinstance(table, dict) else None
+            if not isinstance(entries, dict):
+                raise CommandMetadataError(f"{file}: missing control localization entries.")
+            for key in sorted(labels):
+                text = entries.get(key)
+                if not isinstance(text, str) or not text.strip():
+                    raise CommandMetadataError(f"{file}: missing or empty label {key}.")
+    return result
+
+
+def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool = False) -> str:
     module_ref = spec.metadata.split(":", 1)[0]
-    rows = load_command_rows(spec.metadata, manifest)
     default_timeout = float(spec.default_timeout_seconds)
 
     lines = [
@@ -233,15 +215,16 @@ def render_commands(game_id: str, *, worker: bool = False) -> str:
 
 
 def default_output_path(game_id: str) -> Path:
-    manifest = load_manifest(game_id)
-    if manifest.command_contract is None:
-        raise ManifestError(f"Game module {game_id!r} does not declare commandContract.")
-    return (
-        ROOT
-        / manifest.frontend.source_directory
-        / "Generated"
-        / f"{manifest.command_contract.enum_name}.generated.swift"
-    )
+    path, manifest, spec = _module(game_id)
+    if spec is None:
+        raise CommandMetadataError(f"Game module {game_id!r} does not declare commandContract.")
+    source = manifest["frontend"].get("sourceDirectory")
+    if not isinstance(source, str) or Path(source).is_absolute():
+        raise CommandMetadataError(f"{path}: frontend.sourceDirectory must be a relative path.")
+    frontend = (path.parent / source).resolve()
+    if path.parent not in frontend.parents or not frontend.is_dir():
+        raise CommandMetadataError(f"{path}: frontend.sourceDirectory must exist inside the module.")
+    return frontend / "Generated" / f"{spec.enum_name}.generated.swift"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -258,15 +241,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.all or args.check:
             if args.game_id or args.output:
                 parser.error("--all/--check cannot be combined with positional arguments.")
-            targets = [gid for gid in discover_module_ids(ROOT) if load_manifest(gid).command_contract is not None]
+            targets = [gid for gid in discover_module_ids(ROOT) if _module(gid)[2] is not None]
             if not targets:
-                raise ManifestError("No game modules declare commandContract.")
+                raise CommandMetadataError("No game modules declare commandContract.")
             for gid in targets:
                 rendered = render_commands(gid)
                 target = default_output_path(gid)
                 if args.check:
                     if not target.is_file() or target.read_text(encoding="utf-8") != rendered:
-                        raise ManifestError(f"{target.relative_to(ROOT)} is missing or out of date.")
+                        raise CommandMetadataError(f"{target.relative_to(ROOT)} is missing or out of date.")
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(rendered, encoding="utf-8")
@@ -278,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
         target = Path(args.output) if args.output else default_output_path(args.game_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered, encoding="utf-8")
-    except (ModuleInventoryError, ManifestError, OSError, subprocess.CalledProcessError, ValueError) as error:
+    except (ModuleInventoryError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0

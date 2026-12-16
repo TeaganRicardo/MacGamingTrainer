@@ -93,8 +93,11 @@ final class DeadCellsWorker: WorkerAdapter {
             switch action {
             case .listProfiles: return WorkerReply(["profiles": try profiles.list()])
             case .saveProfile:
-                let rows = try profiles.save(name, payload: preferences.desired, shortcuts: params["shortcuts"])
-                return WorkerReply(["profiles": rows])
+                let saved = try profiles.save(name, payload: preferences.desired, shortcuts: params["shortcuts"],
+                                              repairingCorruptJSON: true)
+                var fields: [String: Any] = ["profiles": saved.profiles]
+                fields["profileRecoveryPath"] = saved.recovery?.path
+                return WorkerReply(fields)
             case .loadProfile:
                 let record = try profiles.load(name)
                 // An inventory error must leave the committed intent intact.
