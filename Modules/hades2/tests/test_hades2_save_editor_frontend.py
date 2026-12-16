@@ -2874,8 +2874,8 @@ struct Main {
                 choice.performClick(nil)
                 pumpUntil { prompt.sheetParent == nil && guardedModel.pendingExit == nil }
             }
-            let keep = localization.string("hades2.saveEditor.discardPrompt.keep")
-            let discard = localization.string("hades2.saveEditor.discardPrompt.discard")
+            let keep = localization.string("host.saveEditor.discardPrompt.keep")
+            let discard = localization.string("host.saveEditor.discardPrompt.discard")
             let baseline = commands(at: commandLog).count
             guard let field = fields(guardedHost).first(where: { $0.accessibilityLabel() == entry.displayName }),
                   guardedWindow.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView
@@ -3354,8 +3354,8 @@ struct Main {
                 choice.performClick(nil)
                 pumpUntil { sheet.sheetParent == nil }
             }
-            let discard = "hades2.saveEditor.discardPrompt.discard"
-            let keep = "hades2.saveEditor.discardPrompt.keep"
+            let discard = "host.saveEditor.discardPrompt.discard"
+            let keep = "host.saveEditor.discardPrompt.keep"
 
             // The red button enters AppKit's terminate delegate; approving one
             // window is not permission to close it before its sibling decides.

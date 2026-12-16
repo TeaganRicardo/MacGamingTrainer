@@ -279,3 +279,8 @@
 "host.saveEditor.error" = "Save Editor error: {0}";
 
 "host.diagnostics.targetChanged" = "The game changed while diagnostics were running. Run diagnostics again.";
+
+"host.saveEditor.discardPrompt.title" = "Discard unsaved changes?";
+"host.saveEditor.discardPrompt.keep" = "Keep Editing";
+"host.saveEditor.discardPrompt.discard" = "Discard Changes";
+"host.saveEditor.discardPrompt.message" = "Staged changes and unfinished drafts will be lost. Nothing will be written.";

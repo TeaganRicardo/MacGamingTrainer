@@ -3149,11 +3149,9 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let profile1 = editor.sources.first { $0.relativePath == "Profile1.sav" }!
         let profile2 = editor.sources.first { $0.relativePath == "Profile2.sav" }!
         let firstWorkspace = editor.workspaceID
-        editor.selectedSourceID = profile2.id
-        editor.openSelection()
+        editor.requestSourceChange(profile2.id)
         wait("read Profile2") { !editor.busy && !editor.queryLoading && editor.source?.relativePath == "Profile2.sav" && editor.workspaceID != firstWorkspace }
-        editor.selectedSourceID = profile1.id
-        editor.openSelection()
+        editor.requestSourceChange(profile1.id)
         wait("read Profile1") { !editor.busy && !editor.queryLoading && editor.source?.relativePath == "Profile1.sav" }
         let pinnedWorkspace = editor.workspaceID
         let pinnedSHA = editor.sourceSHA256
@@ -3316,7 +3314,7 @@ func pump(_ seconds: TimeInterval = 0.05) {
         wait("worker restarted") { session.currentStatus.backendAvailable && !session.currentStatus.busy && session.lifecycleID != oldGen }
         check(!shifted.canEditRows && !reused.canEditRows && shifted.receipt?.installedSHA256 == retainedReceipt && reused.sourceSHA256 == retainedSource,
               "worker restart left stale doc editable or erased receipt")
-        reused.openSelection()
+        reused.requestReadCurrentSource()
         wait("reopened after restart") { reused.canEditRows && !reused.busy && !reused.rows.isEmpty }
         _ = reused.commit(reused.rows.first!, text: "87", workspace: reused.workspaceID)
         wait("staged before lost Apply") { !reused.busy && reused.review.count == 1 }

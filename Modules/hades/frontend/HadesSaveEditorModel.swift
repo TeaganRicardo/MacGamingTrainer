@@ -185,9 +185,9 @@ struct HadesSaveEditorRow: Decodable, Identifiable, Equatable {
     let choices: [Choice]?
 }
 
-struct HadesSaveEditorReview: Decodable {
-    struct Effect: Decodable, Identifiable { let id: String; let name: String; let before: String; let after: String }
-    struct Action: Decodable, Identifiable {
+struct HadesSaveEditorReview: Decodable, Equatable {
+    struct Effect: Decodable, Identifiable, Equatable { let id: String; let name: String; let before: String; let after: String }
+    struct Action: Decodable, Identifiable, Equatable {
         let id: String
         let name: String
         let before: String
@@ -287,10 +287,86 @@ final class HadesSaveEditorModel: ObservableObject {
     }
     private struct Detail: Decodable { let row: HadesSaveEditorRow }
 
+    enum DocumentExit: Equatable {
+        case close
+        case read(String)
+    }
+
+    private(set) var closeRevision: UInt64 = 0
+    @Published private(set) var pendingExit: DocumentExit? {
+        didSet { if oldValue != pendingExit { closeRevision &+= 1 } }
+    }
+    private var closeDecision: ((Bool) -> Void)?
+    private var quitAfterSave: AnyCancellable?
+
+    var hasUnsavedWork: Bool {
+        review.count > 0 || !textDrafts.isEmpty || typedDraft != nil || !retiredDrafts.isEmpty
+    }
+
+    func requestClose(_ reason: TrainerToolCloseReason, decide: @escaping (Bool) -> Void) -> Bool {
+        if reason == .application, pendingExit == .close {
+            // A pending window decision now belongs to the application vote.
+            closeDecision = decide
+            return false
+        }
+        guard pendingExit == nil else {
+            if reason == .application { decide(false) }
+            return false
+        }
+        if busy {
+            if reason == .application {
+                quitAfterSave = client.$activeLocks.filter(\.isEmpty).first()
+                    .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                        guard let self else { decide(true); return }
+                        self.quitAfterSave = nil
+                        if self.requestClose(.application, decide: decide) { decide(true) }
+                    }
+            }
+            return false
+        }
+        guard hasUnsavedWork else { return true }
+        closeDecision = decide
+        pendingExit = .close
+        return false
+    }
+
+    func requestReadCurrentSource() { requestRead(source?.id ?? "") }
+
+    func requestSourceChange(_ id: String) {
+        guard id != source?.id else { return }
+        requestRead(id)
+    }
+
+    private func requestRead(_ id: String) {
+        guard pendingExit == nil, !busy, !applying, sources.contains(where: { $0.id == id }) else { return }
+        if hasUnsavedWork { pendingExit = .read(id) }
+        else { readSource(id) }
+    }
+
+    func keepEditing() { clearExitRequest()?(false) }
+
+    func discardAndContinue() {
+        guard let action = pendingExit, !busy else { return }
+        let decide = clearExitRequest()
+        switch action {
+        case .close: decide?(true)
+        case .read(let id): readSource(id)
+        }
+    }
+
+    private func clearExitRequest() -> ((Bool) -> Void)? {
+        let decide = closeDecision
+        closeDecision = nil
+        pendingExit = nil
+        return decide
+    }
+
     @Published private(set) var sources: [HadesSaveFile] = []
     @Published private(set) var targets: [HadesSaveFile] = []
-    @Published var selectedSourceID = ""
-    @Published private(set) var selectedTargetID = ""
+    @Published private(set) var selectedSourceID = ""
+    @Published private(set) var selectedTargetID = "" {
+        didSet { if oldValue != selectedTargetID { closeRevision &+= 1 } }
+    }
     @Published private(set) var source: HadesSaveEditorSource?
     @Published private(set) var sourceSHA256 = ""
     @Published private(set) var domains = HadesSaveEditorDomain.allCases
@@ -302,18 +378,32 @@ final class HadesSaveEditorModel: ObservableObject {
     @Published private(set) var total = 0
     @Published private(set) var offset = 0
     @Published private(set) var pageLimit = HadesSaveEditorModel.pageSize
-    @Published private(set) var review = HadesSaveEditorReview.empty
+    @Published private(set) var review = HadesSaveEditorReview.empty {
+        didSet { if oldValue != review { closeRevision &+= 1 } }
+    }
     @Published private(set) var applying = false
     @Published private(set) var queryLoading = false
     @Published private var readyGeneration: String?
     @Published private var activeEdits: Set<String> = []
     @Published private var failedDrafts: Set<String> = []
-    @Published private(set) var textDrafts: [String: String] = [:]
-    @Published private(set) var retiredDrafts: [HadesSaveRetiredDraft] = []
+    @Published private(set) var textDrafts: [String: String] = [:] {
+        didSet { if oldValue != textDrafts { closeRevision &+= 1 } }
+    }
+    struct TypedDraft: Equatable {
+        let value: String
+        let appendKey: String?
+    }
+    @Published private var typedDraft: TypedDraft? {
+        didSet { if oldValue != typedDraft { closeRevision &+= 1 } }
+    }
+    @Published private(set) var retiredDrafts: [HadesSaveRetiredDraft] = [] {
+        didSet { if oldValue != retiredDrafts { closeRevision &+= 1 } }
+    }
     @Published private(set) var failures: [String: TrainerTextToken] = [:]
     @Published private(set) var receipt: HadesSaveEditorReceipt?
     @Published private(set) var editingRow: HadesSaveEditorRow?
     @Published private(set) var editingTyped = false
+    private(set) var detailID: UUID?
     @Published private(set) var editRevision = 0
     let snapshotID: String?
     static let pageSize = 40
@@ -366,7 +456,7 @@ final class HadesSaveEditorModel: ObservableObject {
     var canSelectTarget: Bool { canMutateDocument && !busy && source != nil }
     var canEditRows: Bool { canMutateDocument }
     var canApply: Bool {
-        canEditRows && !recoveryUnresolved && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
+        canEditRows && pendingExit == nil && typedDraft == nil && !recoveryUnresolved && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
             && review.count > 0 && review.baselineGeneration == baselineGeneration
     }
     func canEdit(_ row: HadesSaveEditorRow) -> Bool { canEditRows && row.baselineGeneration == baselineGeneration }
@@ -380,7 +470,7 @@ final class HadesSaveEditorModel: ObservableObject {
         } else { activeEdits.remove(key) }
     }
     private func ownsMutation(_ workspace: String?, _ baseline: String?) -> Bool {
-        client.owns(workspaceID: workspace, baseline: baseline) && canEditRows
+        pendingExit == nil && client.owns(workspaceID: workspace, baseline: baseline) && canEditRows
     }
     private func stale(_ scope: String) {
         failures[scope] = TrainerTextToken(key: "hades.saveEditor.error.staleBaseline")
@@ -397,16 +487,16 @@ final class HadesSaveEditorModel: ObservableObject {
             self.sources = inventory.sources; self.targets = inventory.targets
             if openDefault, self.workspaceID == nil, let selected = inventory.defaultSource,
                inventory.sources.contains(where: { $0.id == selected.id }) {
-                self.selectedSourceID = selected.id
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.workspaceID == nil, self.selectedSourceID == selected.id else { return }
-                    self.openSelection()
+                    guard let self, self.started, self.workspaceID == nil else { return }
+                    self.requestRead(selected.id)
                 }
             }
         }
     }
-    func openSelection() {
-        guard !busy, !applying, let file = sources.first(where: { $0.id == selectedSourceID }) else { return }
+    private func readSource(_ id: String) {
+        guard let file = sources.first(where: { $0.id == id }) else { return }
+        selectedSourceID = id
         var params: [String: Any] = ["source": file.identity]
         if let snapshotID { params["snapshotId"] = snapshotID }
         if let target = targets.first(where: { $0.id == (selectedTargetID.isEmpty ? file.id : selectedTargetID) }) { params["target"] = target.identity }
@@ -428,7 +518,7 @@ final class HadesSaveEditorModel: ObservableObject {
             self.source = summary.source; self.sourceSHA256 = summary.sourceSHA256
             self.selectedSourceID = summary.source.id; self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains; self.review = summary.review; self.rows = []; self.breadcrumbs = []; self.parentID = nil
-            self.domain = summary.domains.first ?? .resources; self.search = ""; self.editingRow = nil
+            self.domain = summary.domains.first ?? .resources; self.search = ""; self.dismissDetail()
             self.updateRecovery(summary)
             self.failures = [:]; self.editRevision += 1; self.typedEntries = []
             self.activeEdits = []; self.failedDrafts = []; self.textDrafts = [:]; self.retiredDrafts = []
@@ -526,10 +616,23 @@ final class HadesSaveEditorModel: ObservableObject {
         perform("detail", params: ["entryId": id, "language": language.rawValue], scope: "detail", workspace: workspaceID,
                 lane: .detail) { [weak self] result in
             guard let self, let detail: Detail = self.decode(result, scope: "detail"), detail.row.baselineGeneration == capturedBaseline else { return }
+            self.detailID = UUID()
             self.editingTyped = forceTyped; self.editingRow = detail.row
         }
     }
-    func dismissDetail() { client.invalidate(.detail); editingRow = nil; editingTyped = false }
+    func dismissDetail() {
+        if let row = editingRow {
+            activeEdits.remove(draftKey(row.id, row.baselineGeneration))
+            activeEdits.remove(draftKey(row.id + ":key", row.baselineGeneration))
+        }
+        client.invalidate(.detail); detailID = nil
+        typedDraft = nil; editingRow = nil; editingTyped = false
+    }
+
+    func retainTypedDraft(_ input: TypedDraft?, openedWith detail: UUID) {
+        guard detail == detailID else { return }
+        typedDraft = input
+    }
     func updateTextDraft(_ text: String?, for entryID: String, baseline: String? = nil) {
         if let baseline, baseline != baselineGeneration { return }
         if let text {
@@ -662,7 +765,7 @@ final class HadesSaveEditorModel: ObservableObject {
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt; self.applying = false
             self.review = .init(baselineGeneration: receipt.baselineGeneration, actions: [], count: 0, effectCount: 0)
-            self.typedEntries = []; self.editRevision += 1; self.editingRow = nil
+            self.typedEntries = []; self.editRevision += 1; self.dismissDetail()
             self.parentID = nil; self.breadcrumbs = []; self.query()
         }
     }
@@ -684,7 +787,10 @@ final class HadesSaveEditorModel: ObservableObject {
     }
     func close() {
         searchTask?.cancel(); started = false; queryLoading = false
-        readyGeneration = nil; editingRow = nil
+        readyGeneration = nil; dismissDetail()
+        quitAfterSave = nil
+        clearExitRequest()?(false)
+        review = .empty; activeEdits = []; failedDrafts = []
         textDrafts = [:]; retiredDrafts = []; knownEntryNames = [:]
         client.retireAndClose()
     }

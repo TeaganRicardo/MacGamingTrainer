@@ -279,3 +279,8 @@
 "host.saveEditor.error" = "存档编辑器错误：{0}";
 
 "host.diagnostics.targetChanged" = "诊断期间游戏进程发生变化，请重新运行诊断。";
+
+"host.saveEditor.discardPrompt.title" = "放弃未保存的修改？";
+"host.saveEditor.discardPrompt.keep" = "继续编辑";
+"host.saveEditor.discardPrompt.discard" = "放弃修改";
+"host.saveEditor.discardPrompt.message" = "暂存修改和未完成的草稿将丢失。不会写入存档。";
