@@ -104,6 +104,7 @@ try refuse { try stage(duplicate, zeus, .boolean(true)) }
 print("hades_offline_permanent_collection_and_prophecy_progress_ok")
 
 let gear = try open(4), fury = "companionLevel:FuryAssistTrait", shady = "companionLevel:SisyphusAssistTrait"
+let mort = "companionLevel:ThanatosAssistTrait"
 let equipment = try query(gear, "equipment", "")
 let companions = equipment.filter { ($0["id"] as! String).hasPrefix("companionLevel:") }
 precondition(companions.count == 4, "malformed and duplicate companion owners must be Advanced-only")
@@ -122,19 +123,26 @@ try refuse { try stage(gear, "companionLevel:SkellyAssistTrait", count(3)) }
 try refuse { try stage(gear, "companionLevel:DusaAssistTrait", count(3)) }
 let defaultShady = try stage(gear, shady, count(1))
 precondition(defaultShady["count"] as? Int == 0)
+let storedZero = try request("detail", gear, ["entryId": mort])["row"] as! SaveObject
+precondition(storedZero["displayValue"] as? String == "1")
+let clearZero = try stage(gear, mort, count(1))
+precondition(clearZero["count"] as? Int == 1, "explicit native zero must be removed")
 _ = try stage(gear, fury, count(1))
 let nativePath = "p:\(gear["baselineGeneration"]!):0/1/1/1"
 try refuse { try stage(gear, nativePath, count(2)) }
 let changed = try stage(gear, shady, count(4))
 let actions = changed["actions"] as! [SaveObject]
-precondition(actions.count == 2 && changed["effectCount"] as? Int == 0)
-precondition(actions[0]["before"] as? String == "5" && actions[0]["after"] as? String == "1")
-precondition(actions[1]["before"] as? String == "1" && actions[1]["after"] as? String == "4")
+precondition(actions.count == 3 && changed["effectCount"] as? Int == 0)
+precondition(actions[0]["id"] as? String == mort)
+precondition(actions[1]["before"] as? String == "5" && actions[1]["after"] as? String == "1")
+precondition(actions[2]["before"] as? String == "1" && actions[2]["after"] as? String == "4")
 let gearSaved = try request("apply", gear)
-precondition(gearSaved["verified"] as? Bool == true && gearSaved["changeCount"] as? Int == 2)
+precondition(gearSaved["verified"] as? Bool == true && gearSaved["changeCount"] as? Int == 3)
 let openedAgain = try open(4)
 let present = try query(openedAgain, "equipment", "Shady")
 precondition(present.first { $0["id"] as? String == shady }?["displayValue"] as? String == "4")
+let alreadyAbsent = try stage(openedAgain, mort, count(1))
+precondition(alreadyAbsent["count"] as? Int == 0)
 print("hades_offline_native_companion_rank_offsets_and_preservation_ok")
 '''
 
@@ -166,7 +174,8 @@ if __name__ == "__main__":
 
         (saves / "Profile4.sav").write_bytes(build_save(state={"GameState": {
             "AssistUnlocks": Entries([("FuryAssistTrait", 4), ("SkellyAssistTrait", False),
-                                     ("DusaAssistTrait", 2), ("DusaAssistTrait", 3), ("FutureTrait", 6)]),
+                                     ("DusaAssistTrait", 2), ("DusaAssistTrait", 3), ("FutureTrait", 6),
+                                     ("ThanatosAssistTrait", 0)]),
             "Resources": {"SuperGiftPoints": 9}, "LastAssistTrait": "FuryAssistTrait",
             "Gift": {"NPC_Meg_01": {"Value": 7}},
         }, "CurrentRun": {"Hero": {"Traits": [{"Name": "FuryAssistTrait"}]}}}))
