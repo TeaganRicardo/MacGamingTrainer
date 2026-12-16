@@ -1,4 +1,6 @@
 """Verify shipped native slices, resident Lua and Python startup bytecode."""
+from contextlib import redirect_stderr
+import io
 import json
 import os
 import plistlib
@@ -214,6 +216,41 @@ def test_python_free_check_inspects_mach_o_linkage_in_all_slices():
                 raise AssertionError(f"Python dependency passed verification: {dependency}")
 
 
+def test_archive_cli_only_publishes_verified_bytes():
+    with tempfile.TemporaryDirectory(prefix="mgt-archive-publication-") as temporary:
+        root = Path(temporary)
+        archive = root / "Trainer ZIP.zip"
+        app = root / "Trainer.app"
+        command = ["fixture", "--archive", str(archive)]
+
+        def write(source, destination):
+            assert source == app
+            destination.write_bytes(b"candidate")
+
+        def verify(_game, candidate, **_options):
+            assert candidate.read_bytes() == b"candidate"
+            assert archive.read_bytes() == b"previous"
+
+        with patch.object(verify_module_build, "expected_app_path", return_value=(app, None)), \
+             patch.object(verify_module_build, "write_archive", side_effect=write), \
+             patch.object(verify_module_build, "verify_archive") as check, redirect_stderr(io.StringIO()):
+            archive.write_bytes(b"previous")
+            check.side_effect = ValueError("bad signature")
+            assert verify_module_build.main(command) == 2
+            assert archive.read_bytes() == b"previous"
+            assert list(root.iterdir()) == [archive]
+
+            archive.unlink()
+            assert verify_module_build.main(command) == 2
+            assert not list(root.iterdir())
+
+            archive.write_bytes(b"previous")
+            check.side_effect = verify
+            assert verify_module_build.main(command) == 0
+            assert archive.read_bytes() == b"candidate"
+            assert list(root.iterdir()) == [archive]
+
+
 def test_shipped_module_lua_paths_are_verified_against_source():
     synthetic = SimpleNamespace(
         id="fixture",
@@ -369,6 +406,7 @@ if __name__ == "__main__":
     test_swift_only_layout_rejects_python_outside_resources()
     test_python_free_check_checks_nested_payload()
     test_python_free_check_inspects_mach_o_linkage_in_all_slices()
+    test_archive_cli_only_publishes_verified_bytes()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()

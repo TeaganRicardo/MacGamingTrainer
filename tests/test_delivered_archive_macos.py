@@ -163,16 +163,23 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                     "failed strict signature verification",
                 ),
             )
+            prior = root / "delivered.zip"
+            prior_bytes = prior.read_bytes()
             for name, damage, resign, reason in defects:
                 delivered = root / name / app.name
                 shutil.copytree(app, delivered, symlinks=True)
                 damage(delivered)
                 if resign:
                     sign(delivered)
+                archive = prior if name == "signature" else root / f"{name}.zip"
                 with patch.object(verify_module_build, "WorkerSession") as session:
-                    status, diagnostic = verify_delivery(dist, root / f"{name}.zip", delivered, probe=True)
+                    status, diagnostic = verify_delivery(dist, archive, delivered, probe=True)
                     session.assert_not_called()
                 assert status == 2 and reason in diagnostic, (name, status, diagnostic)
+                if archive == prior:
+                    assert archive.read_bytes() == prior_bytes
+                else:
+                    assert not archive.exists()
 
             sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
             sdk_version = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()

@@ -532,8 +532,8 @@ def main(argv=None):
                         help='refuse Python selections, nested Python payloads and Python linkages in declared Mach-O files')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
-                        help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
-                             'including its strict code signature, instead of the App itself')
+                        help='verify a fresh ZIP extraction, including its strict code signature, '
+                             'then write the verified ZIP to this path')
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument('--probe-local-workers', action='store_true',
                         help='with --archive, run an offline hello using each extracted worker. '
@@ -553,11 +553,16 @@ def main(argv=None):
         if args.archive:
             app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker,
                                                require_python_free=args.require_python_free)
-            write_archive(app, args.archive)
-            verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk,
-                           probe_local_workers=args.probe_local_workers,
-                           probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
-                           require_python_free=args.require_python_free)
+            # Keep the previous artifact intact until fresh-extraction verification
+            # succeeds. Stage beside it so publishing is a same-filesystem rename.
+            with tempfile.TemporaryDirectory(prefix='.mgt-archive-', dir=args.archive.parent) as staging:
+                candidate = Path(staging) / args.archive.name
+                write_archive(app, candidate)
+                verify_archive(args.game_id, candidate, linked_sdk=args.linked_sdk,
+                               probe_local_workers=args.probe_local_workers,
+                               probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
+                               require_python_free=args.require_python_free)
+                candidate.replace(args.archive)
             verified = args.archive
         else:
             verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk,
