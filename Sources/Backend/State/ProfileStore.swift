@@ -232,19 +232,22 @@ struct ProfileStore {
             var keepOpaqueShortcuts = false
             if let previous {
                 let existing: Fields
-                do { existing = try editable(previous) }
-                catch BackendStorageError.malformed where repairingCorruptJSON {
-                    // Do not replace an object whose schema/envelope we can't
-                    // interpret. Ignore numeric magnitude only to recognize
-                    // the object, not to read a version or accept its settings.
-                    let object = try? TrainerJSON.object(with: previous, number: { _ in NSNumber(value: 0) })
-                    let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
-                    guard !(object is Fields), type == .typeRegular else { throw BackendStorageError.malformed }
-                    let retained = url.appendingPathExtension("corrupt-" + UUID().uuidString)
-                    try BackendFiles.write(previous, to: retained, exclusive: true)
-                    guard try BackendFiles.read(retained) == previous else { throw BackendStorageError.fileChanged }
-                    backup = retained
-                    existing = [:]
+                let envelope: Data
+                do {
+                    existing = try editable(previous)
+                    envelope = previous
+                } catch BackendStorageError.malformed where repairingCorruptJSON {
+                    // Only a missing final object terminator can be proven here.
+                    // Parser limits and arbitrary damaged/future data are not repair candidates.
+                    guard previous.count <= 64 * 1024 else { throw BackendStorageError.malformed }
+                    envelope = previous + [UInt8(ascii: "}")]
+                    existing = try BackendFiles.json(envelope)
+                }
+                if repairingCorruptJSON {
+                    guard try OpaqueProfile.hasUniqueEnvelope(existing, in: envelope) else {
+                        throw BackendStorageError.malformed
+                    }
+                    _ = try decode(existing, at: url)
                 }
                 if let existing = existing["shortcuts"] as? Fields, existing[ProfileShortcuts.marker] != nil {
                     let incoming = ProfileShortcuts.version(fields["shortcuts"] as? Fields ?? [:])
@@ -253,6 +256,15 @@ struct ProfileStore {
                         keepOpaqueShortcuts = true
                         fields["shortcuts"] = NSNull()
                     }
+                }
+                if envelope != previous {
+                    guard !keepOpaqueShortcuts else { throw BackendStorageError.malformed }
+                    let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+                    guard type == .typeRegular else { throw CocoaError(.fileWriteUnknown) }
+                    let retained = url.appendingPathExtension("corrupt-" + UUID().uuidString)
+                    try BackendFiles.write(previous, to: retained, exclusive: true)
+                    guard try BackendFiles.read(retained) == previous else { throw BackendStorageError.fileChanged }
+                    backup = retained
                 }
             }
             var bytes = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])

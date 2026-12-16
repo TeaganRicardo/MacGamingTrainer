@@ -51,6 +51,15 @@ enum OpaqueProfile {
         return ranges
     }
 
+    static func hasUniqueEnvelope(_ fields: [String: Any], in data: Data) throws -> Bool {
+        for field in fields.keys where try ranges(field, in: data).count != 1 { return false }
+        if let shortcuts = fields["shortcuts"] as? [String: Any], shortcuts[ProfileShortcuts.marker] != nil,
+           let range = try ranges("shortcuts", in: data).first {
+            return try ranges(ProfileShortcuts.marker, in: Data(data[range])).count == 1
+        }
+        return true
+    }
+
     // Only for versions the ordinary decoder classified as oversized. Reject
     // large floating-point tokens: schema versions must be JSON integers.
     static func oversizedSchema(_ field: String, in data: Data) throws -> String {
