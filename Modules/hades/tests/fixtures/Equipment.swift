@@ -247,8 +247,12 @@ private final class EquipmentReplay: WorkerAdapter {
 enum Equipment {
     static func main() throws {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+        let phaseFile = folder.appendingPathComponent("native-phase.txt")
+        try "load-rows".write(to: phaseFile, atomically: true, encoding: .utf8)
         let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("rows.json"))) as! [Row]
-        let switching = CommandLine.arguments.last == "switching"
+        let switching = CommandLine.arguments[3] == "switching"
+        let shard = switching ? 0 : Int(CommandLine.arguments[4])!
+        let shardCount = switching ? 1 : Int(CommandLine.arguments[5])!
         let scenarios = switching
             ? [("normal", -1), ("retiredOwner", 3), ("borrowSibling", 4), ("dropSibling", 3), ("dropSibling", 4),
                ("duplicate", 4), ("changedRank", 4), ("retiredElsewhere", 3), ("retiredOwner", 5), ("dropSibling", 5), ("oldRows", 4), ("wrongHero", 3), ("lostAck", 4)]
@@ -271,8 +275,10 @@ enum Equipment {
                               ("noRanks", 28), ("foreignRank", 28), ("changedOldRank", 28), ("editableMixed", 28),
                               ("wrongNewRank", 29), ("implicitNewRank", 29), ("lostAck", 28),
                               ("extraExplicit", 28), ("flippedDisplay", 28), ("missingOwner", 28), ("singletonMap", 30)]
-        for (mode, index) in scenarios {
+        for (scenarioIndex, scenario) in scenarios.enumerated() where scenarioIndex % shardCount == shard {
+            let (mode, index) = scenario
             let label = index < 0 ? mode : "\(mode)-\(index)"
+            try "replay:\(label)".write(to: phaseFile, atomically: true, encoding: .utf8)
             let fixture = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
             let router = try WorkerRouter(adapter: fixture)
             for (i, row) in rows.enumerated() {
@@ -387,5 +393,6 @@ enum Equipment {
             }
             print(label, fixture.sends, fixture.acks)
         }
+        try "complete".write(to: phaseFile, atomically: true, encoding: .utf8)
     }
 }
