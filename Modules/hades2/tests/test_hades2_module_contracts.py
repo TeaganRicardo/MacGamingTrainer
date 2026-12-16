@@ -18,6 +18,7 @@ from games.hades2 import error_presentation, localization, operation_budgets as 
 from games.hades2.command_contract import Hades2CommandContract, command_metadata  # noqa: E402
 from games.hades2.reply_projection import Hades2ReplyProjection  # noqa: E402
 from games.hades2.transport_client import Hades2LuaTransport  # noqa: E402
+from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
@@ -159,6 +160,7 @@ assert module_support.load_manifest("hades2").requirements.lua_scripts == ("runt
 # 4. Command contract codegen parity, retired wire checks, Swift flag check, and watchdog budgets.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
 check_command_contract_codegen("hades2")
+check_legacy_command_metadata(ROOT / "Modules/hades2/module.json")
 check_command_budget_audit("hades2")
 
 
@@ -336,6 +338,9 @@ for selection in ("hades2", "all"):
         assert (resources / "Modules/hades2/backend/runtime/hades.lua").is_file()
         assert (resources / "Modules/hades2/backend/symbols.json").is_file()
         assert (resources / "Modules/hades2/ui_terminology.json").is_file()
+        notice = "Modules/hades2/data/SAVE_FORMAT_NOTICE.md"
+        assert (resources / notice).read_bytes() == (ROOT / notice).read_bytes()
+        assert not (resources / "Modules/hades2/backend/SAVE_FORMAT_NOTICE.md").exists()
         assert plan["buildRequirements"]["processTimeWarp"] is True
         assert plan["buildRequirements"]["lldbPython"] == any(
             item.requirements.lldb_python for item in default.modules if item.id != "hades2"

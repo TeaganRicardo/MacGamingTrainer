@@ -320,6 +320,6 @@ def generate(content):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--content', type=Path, required=True)
-    parser.add_argument('--output', type=Path, default=MODULE_ROOT / 'backend/save_catalog.json')
+    parser.add_argument('--output', type=Path, default=MODULE_ROOT / 'data/save_catalog.json')
     args = parser.parse_args()
     args.output.write_text(json.dumps(generate(args.content), ensure_ascii=False, indent=2) + '\n')

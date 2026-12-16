@@ -229,13 +229,13 @@ shortcutDefaults.set(2, forKey: layoutKey)
 model.resetShortcuts()
 model.applyBackendPayload(["shortcuts": ["_layoutVersion": 1]])
 guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
-      model.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable",
+      model.profileWarning?.key == "host.hotkeys.layoutUnavailable",
       model.setShortcut(.decreaseGameSpeed, chord: legacySpeed) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
       shortcutDefaults.integer(forKey: layoutKey) == 2,
       HotkeyChord(payload: shortcutDefaults.object(forKey: speedKey) as Any) == legacySpeed
 else { fail("future local layout was writable or missing its warning") }
 shortcutDefaults.set(1, forKey: layoutKey)
-model.clearProfileShortcutWarning()
+model.clearProfileWarning()
 
 // The sheet help must describe saved settings, not just the original two controls.
 let helpKey = "deadcells.profile.explanation"
@@ -314,6 +314,13 @@ wait("the repaired profile did not replace the desired settings") {
         && !model.liveTogglePresentation("infiniteGold").enabled
         && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
 }
+
+let backupPath = profileRoot.appendingPathComponent("preset.json.corrupt-fixture").path
+model.applyBackendPayload(["profileRecoveryPath": backupPath])
+precondition(model.profileWarning?.key == "deadcells.profile.corruptCopySaved")
+precondition(model.profileWarning?.arguments == [backupPath])
+model.clearProfileWarning()
+precondition(model.profileWarning == nil)
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.
 model.runDiagnostics()

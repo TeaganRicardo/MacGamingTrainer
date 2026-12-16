@@ -35,7 +35,7 @@ These are not counts of assertions or estimates of porting effort.
 | `test_hades_scene_replay.py` has **no** direct match. The launcher is independent, but the `hades_scene_replay.py` child uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
 | `test_hades_cold_connect.py`, `hades_worker_recovery.py`, `test_hades_worker_mailbox_clock.py` and the embedded child in `test_hades_recovery.py` | Preserve unsupported-build refusal, first ready vs mere reply, confirmed vs unknown, reconnect, stale responses, speed reset and zero duplicate effects after replacement (#1492, #1497). Keep portable replay distinct from owned macOS/Rosetta runs. Retire LLDB-specific discovery assertions only with the corresponding consumer, not the failure behavior. |
 | `test_hades_worker_catalog.py` calls `hades_worker_profiles.py` and `hades_worker_saves.py`. The synthetic SGB1 writer in `hades_save.py` is stdlib-only; comparison suites opt into `hades_save_comparison.py` separately. | Separate input construction from interpretation. Keep safe byte generators; verify preference migration, profile selection, hot Apply, interrupted writes, backup/restore and unchanged companion bytes against fixed independent inputs (#1498). Preserve rejected, accepted and uncertain outcomes separately. |
-| `test_hades_save_error_presentation.py` scans backend Python files without importing them. `test_hades_frontend.py` and `test_hades_rendezvous_time_scale_macos.py` have child imports **as well as** direct imports. | Empty source globs cannot establish correct presentation. Retain UI drivers, test actual localized errors and inspect child environments before claiming independence for #1499. |
+| `test_hades_save_error_presentation.py` passes three real Swift Save decode errors (checksum, unsupported version, invalid format) through the Host's Hades resolver in English and Simplified Chinese. It no longer reads legacy sources. `test_hades_frontend.py` and `test_hades_rendezvous_time_scale_macos.py` have child imports **as well as** direct imports. | Keep the localized error fixture independent and inspect the remaining child environments before claiming independence for #1499. |
 
 ### Hades Save provider and byte fixtures (#1527)
 
@@ -78,10 +78,11 @@ their children. Tooling can still build the executables before this boundary.
 
 | Behavior retained | Independent check |
 | --- | --- |
-| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_client_reliability.py`, `test_backend_reply_callbacks.py` and `test_backend_session_recovery.py` with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. These use `portable_runtime_core_module`, not the product layout subprocess. |
+| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_client_reliability.py`, `test_backend_reply_callbacks.py` and `test_backend_session_recovery.py` with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. These use `portable_runtime_core_module`, not the product layout subprocess. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
 | Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and `test_backend_large_message_lifecycle.py` independently of Python's file session. |
-| Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | `test_development_worker_restart.py` → `worker_recovery.py` checks exact replies, journal bytes and synthetic effect counts across fresh workers. Keep `reference_replay.py` and the headless runner as differential tooling, not as the oracle. |
+| Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | `test_development_worker_restart.py` → `worker_recovery.py` checks exact replies, journal bytes and synthetic effect counts across fresh workers; it also covers a late receipt in the original worker, a normal refusal without a disk write, and an independent live peer root. Keep `reference_replay.py` and the headless runner as differential tooling, not as the oracle. |
 | Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
+| Generic Save Editor refusal, recovery and stale replies | `test_core_save_editor_offline_macos.py` drives the SwiftUI editor with a stdlib-only peer. A changed target retains the draft; unresolved recovery blocks Apply but not editing or retargeting. Check the localized notices, discarded query, request sequence and verified readback. Keep `test_core_generic_save_editor_macos.py` for the real codec, disk and broader UI comparisons. |
 
 The three prebuilt Python drivers above live in `tests/fixtures/reference_fixture/`
 and run with `-I -S`. The shared `worker_exchange` also runs from a copied
@@ -132,6 +133,17 @@ loads modules dynamically; `test_hades2_stat_rule_parity` reads schema source
 and `test_hades2_live_trait_management` reads catalog source. Preserve identity
 and range expectations instead of deleting comparisons when files move.
 Lua-only drivers can remain. Report gaps before #1509.
+
+**Hades II physical Save codec (#1728).** `hades2_raw_corpus.py` is a stdlib-only fixture. The macOS test copies it
+beside the compiled Swift codec and runs with `-I -S`. Five hand-built
+valid containers cover both header versions, an empty root, 255 roots,
+and the exact decoded-size limit. Twenty-three named refusals cover the
+signature, checksum, size, LZ4, and Lua structure boundaries. The v17/v18
+physical edit changes one number while preserving duplicate keys, binary
+strings, negative zero, NaN payload bytes, other roots and unrelated header
+fields. The separate legacy pass decodes the same generated corpus and
+checks both Swift outputs; Python-authored edit comparisons still run.
+This does not remove the Python adapter import from the outer test.
 
 **Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
 borrow a builder from `test_deadcells_head_selector`, which no longer imports

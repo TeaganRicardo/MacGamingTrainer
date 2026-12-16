@@ -11,7 +11,8 @@ struct HadesResidentProgram {
 
     init(directory: URL) throws {
         let data = try Data(contentsOf: directory.appendingPathComponent("runtime.lua"))
-        let world = try BackendFiles.json(Data(contentsOf: directory.appendingPathComponent("world_catalog.json")))
+        let catalog = directory.deletingLastPathComponent().appendingPathComponent("data/world_catalog.json")
+        let world = try BackendFiles.json(Data(contentsOf: catalog))
         guard let template = String(data: data, encoding: .utf8),
               let rewards = world["rewards"] as? [String: [String: Any]] else { throw BackendStorageError.malformed }
         let definitions = rewards.mapValues { row in
