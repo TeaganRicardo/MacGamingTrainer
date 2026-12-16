@@ -3,7 +3,7 @@ import Foundation
 /// One complete 82-token live observation produced by the Dead Cells runtime
 /// overlay, decoded natively for the Direct route (backend/runtime/session.py
 /// `_observation`). Only a complete, well-formed receipt for this command
-/// sequence yields a value; every field is validated, not just the core ones.
+/// sequence yields a value. Decoding a record does not confirm its outcome.
 struct DeadCellsLiveObservation: Equatable {
     struct Row: Equatable {
         let field: DeadCellsLiveField
@@ -114,7 +114,7 @@ struct DeadCellsLiveObservation: Equatable {
                 runeValues[field.id] = value
             } else {
                 rows.append(Row(field: field, value: value,
-                                editable: DeadCellsLiveFields.editableOperations[field.id] != nil))
+                                editable: DeadCellsLiveFields.editableFields.contains(field.id)))
             }
         }
         guard case .integer(let generation)? = runeValues["runeProfileGeneration"] else { return nil }
@@ -137,8 +137,9 @@ struct DeadCellsLiveObservation: Equatable {
         let equipment = Array(trailing[11..<(11 + slots.count)])
         let shop = trailing[11 + slots.count], collector = trailing[12 + slots.count]
         let wardrobe = trailing[13 + slots.count]
-        guard let sceneID = Int(scene), let mapRevealed = Self.boolean(revealed),
-              let shopRerollAvailable = Self.boolean(shop) else { return nil }
+        guard biome == "-" || Self.isIdentifier(biome), let sceneID = Int(scene),
+              let mapRevealed = Self.boolean(revealed), let shopRerollAvailable = Self.boolean(shop),
+              let mutationIDs = Self.identifiers(mutations), let dlcIDs = Self.identifiers(dlc) else { return nil }
         let remainingEnemies: Int?
         do { remainingEnemies = try Self.optionalInt(remaining) } catch { return nil }
         let totalEnemies: Int?
@@ -153,7 +154,11 @@ struct DeadCellsLiveObservation: Equatable {
         for (slot, raw) in zip(slots, equipment) {
             if raw == "-" { continue }
             let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count >= 6, let token = Int(parts[0]), let gearLevel = Int(parts[2]) else { return nil }
+            // Older records omit the optional seventh (compatible affix) component.
+            guard (6...7).contains(parts.count), let token = Int(parts[0]),
+                  Self.isIdentifier(parts[1]), let gearLevel = Int(parts[2]),
+                  let affixes = Self.identifiers(parts[3]), let inactive = Self.identifiers(parts[4]),
+                  let compatible = Self.identifiers(parts.count == 7 ? parts[6] : "-") else { return nil }
             if parts[5] != "-" {
                 let magazine = parts[5].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
                 guard magazine.count == 2, let current = Int(magazine[0]), let capacity = Int(magazine[1]) else {
@@ -163,14 +168,14 @@ struct DeadCellsLiveObservation: Equatable {
             }
             loadout.append(LoadoutItem(
                 slot: slot, token: token, itemID: parts[1], level: gearLevel,
-                affixes: Self.identifiers(parts[3]), inactiveAffixes: Self.identifiers(parts[4]),
-                compatibleAffixes: parts.count > 6 ? Self.identifiers(parts[6]) : []))
+                affixes: affixes, inactiveAffixes: inactive, compatibleAffixes: compatible))
         }
 
         var collectorSelection: CollectorSelection?
         if collector != "-" {
             let parts = collector.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 6, let menu = Int(parts[0]), let cost = Int(parts[2]), let invested = Int(parts[3]),
+            guard parts.count == 6, let menu = Int(parts[0]), Self.isIdentifier(parts[1]),
+                  let cost = Int(parts[2]), let invested = Int(parts[3]),
                   let unlocked = Self.boolean(parts[4]), let available = Self.boolean(parts[5]) else { return nil }
             collectorSelection = CollectorSelection(menuID: menu, id: parts[1], cost: cost, investedCells: invested,
                                                     unlocked: unlocked, available: available)
@@ -180,14 +185,16 @@ struct DeadCellsLiveObservation: Equatable {
         if wardrobe != "-" {
             let parts = wardrobe.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 3, let appearance = Int(parts[0]), 0 < appearance, appearance < 2_147_483_648,
-                  !parts[1].isEmpty, !parts[2].isEmpty else { return nil }
+                  Self.isIdentifier(parts[1]), Self.isIdentifier(parts[2]) else { return nil }
             wardrobeWitness = WardrobeWitness(generation: appearance, outfitID: parts[1], headID: parts[2])
         }
 
         let spawnedItem: String? = item == "-" ? nil : item
         var spawnedLevel: Int?
-        if item != "-" {
-            guard let value = Int(level) else { return nil }
+        if item == "-" {
+            guard level == "-" || level == "0" else { return nil }
+        } else {
+            guard Self.isIdentifier(item), let value = Int(level) else { return nil }
             spawnedLevel = value
         }
 
@@ -199,8 +206,8 @@ struct DeadCellsLiveObservation: Equatable {
         self.collectorSelection = collectorSelection
         self.wardrobeWitness = wardrobeWitness
         self.ammunition = ammunition
-        self.mutations = Self.identifiers(mutations)
-        ownedDLC = Self.identifiers(dlc)
+        self.mutations = mutationIDs
+        self.ownedDLC = dlcIDs
         encounter = Encounter(sceneID: sceneID, levelID: biome, remainingEnemies: remainingEnemies,
                               totalEnemies: totalEnemies, mapRevealed: mapRevealed,
                               shopRerollAvailable: shopRerollAvailable)
@@ -211,10 +218,15 @@ struct DeadCellsLiveObservation: Equatable {
         blueprintDiscovery = nil
     }
 
-    /// Comma-separated identifiers, dropping the overlay's "-" placeholder.
-    static func identifiers(_ raw: String) -> [String] {
-        raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            .filter { !$0.isEmpty && $0 != "-" }
+    private static func isIdentifier(_ value: String) -> Bool {
+        !value.isEmpty && value != "-" && !value.contains(",") && !value.contains(":")
+    }
+
+    /// Comma-separated identifiers may contain the documented "-" placeholder.
+    private static func identifiers(_ raw: String) -> [String]? {
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard parts.allSatisfy({ $0 == "-" || isIdentifier($0) }) else { return nil }
+        return parts.filter { $0 != "-" }
     }
 
     private enum MissingValue: Error { case invalid }
@@ -233,9 +245,10 @@ struct DeadCellsLiveObservation: Equatable {
         }
     }
 
-    /// The observation keys the worker's live state carries, before catalog
-    /// decorations. Blueprint discovery stays in its receipt form here.
-    func json(pid: Int32) -> [String: Any] {
+    /// Only the normal observation markers may produce a ready snapshot.
+    /// An opaque detail or a well-formed set of fields does not confirm an outcome.
+    func confirmedJSON(pid: Int32) -> [String: Any]? {
+        guard outcome == "-" || outcome == "blocked" else { return nil }
         var live: [String: Any] = [
             "phase": "ready", "pid": Int(pid), "runId": runID,
             "rows": rows.map(\.json),

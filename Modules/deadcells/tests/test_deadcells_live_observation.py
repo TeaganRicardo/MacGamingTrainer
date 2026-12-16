@@ -58,8 +58,12 @@ do {
             continue
         }
         if let ids = step["blueprintDiscovery"] as? [String] { observation.blueprintDiscovery = ids }
-        let payload = presenter.ready(observation, pid: pid, catalog: catalog)
-        steps.append(["observation": observation.json(pid: pid), "payload": payload])
+        let payload = presenter.confirmed(observation, pid: pid, catalog: catalog)
+        steps.append([
+            "outcome": observation.outcome, "detail": observation.detail,
+            "observation": observation.confirmedJSON(pid: pid).map { $0 as Any } ?? NSNull(),
+            "payload": payload.map { $0 as Any } ?? NSNull(),
+        ])
     }
     let fields: [[Any]] = DeadCellsLiveFields.fields.map { field in
         [field.id, field.category, field.kind.rawValue,
@@ -70,7 +74,7 @@ do {
         DeadCellsLiveFields.areaKills.kind.rawValue, DeadCellsLiveFields.areaKills.minimum!.json,
         DeadCellsLiveFields.areaKills.maximum!.json,
     ]
-    emit(["fields": fields, "areaKills": areaKills, "editable": DeadCellsLiveFields.editableOperations,
+    emit(["fields": fields, "areaKills": areaKills, "editable": DeadCellsLiveFields.editableFields.sorted(),
           "steps": steps])
 } catch {
     emit(["error": String(describing: error)])
@@ -132,18 +136,18 @@ FIELDS = [
     ("extraJumpsOverridden", "world", "boolean", None, None),
 ]
 
-# Hand-transcribed EDITABLE operations (fields.py `_EFFECT_OPERATIONS` and index).
+# Expected controls that appear editable; this projection does not carry command IDs.
 EDITABLE = {
-    "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
-    "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
-    "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
-    "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
-    "unlimitedFlasks": 126, "oneHitKills": 130, "invisible": 131, "rapidFire": 129,
-    "infiniteGold": 136, "infiniteCells": 137, "infiniteAmmo": 134,
-    "blueprintDropChance": 143, "scrollFragments": 48, "freeMovement": 144, "movementSpeed": 153,
-    "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
-    "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
-    "extraJumps": 169, "revealHidden": 170,
+    "money", "cells", "debt", "life", "healings",
+    "tacticTier", "brutalityTier", "survivalTier", "curseCounter",
+    "heroInfection", "gameTimeS", "stopGameTime", "lifeLock", "gameSpeed",
+    "unlimitedJumps", "invincible", "noSkillCooldowns", "noKnockback",
+    "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire",
+    "infiniteGold", "infiniteCells", "infiniteAmmo",
+    "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed",
+    "damageMultiplier", "cellsMultiplier", "equipmentDropChance",
+    "extraFoodDropChance", "extraGemDropChance", "ignoreDoorConditions",
+    "extraJumps", "revealHidden",
 }
 
 RUNES = ("LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey")
@@ -308,6 +312,12 @@ def tokens(sequence=7, run=12, values=None, trailing=None):
 
 def wire(sequence=7, run=12, values=None, trailing=None):
     return " ".join(tokens(sequence, run, values, trailing))
+
+
+def trailing_with(index, token):
+    values = list(TRAILING)
+    values[index] = token
+    return values
 
 
 def expected_loadout():
@@ -477,6 +487,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         # No spawned item, collector selection or wardrobe witness.
         {"sequence": 11, "receipt": wire(sequence=11, trailing=[
             "-", "0", "blocked", "-", *TRAILING[4:18], "-", "-"])},
+        # A confirmed snapshot followed by an unknown outcome cannot make a ready projection.
+        {"sequence": 12, "receipt": wire(sequence=12), "blueprintDiscovery": discovery},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(2, "outcome_unknown"))},
+        {"sequence": 14, "receipt": wire(
+            sequence=14, trailing=["QuickSword", "3", "future_marker", "opaque_detail", *TRAILING[4:]])},
+        # The older neutral marker is valid. Returning from unknown must emit wardrobe choices again.
+        {"sequence": 15, "receipt": wire(sequence=15, trailing=trailing_with(2, "-")),
+         "blueprintDiscovery": discovery},
+        # The backward-compatible missing spawn level and six-component slot also decode.
+        {"sequence": 16, "receipt": wire(sequence=16, trailing=[
+            "-", "-", *TRAILING[2:15], "9:Amulet1:1:-:-:-", *TRAILING[16:]])},
         # Invalid receipts: one bad token or shape each.
         {"sequence": 12, "receipt": " ".join(tokens(sequence=12)[:-1])},
         {"sequence": 14, "receipt": wire(sequence=13)},
@@ -498,12 +519,23 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         {"sequence": 13, "receipt": wire(sequence=13, trailing=[*TRAILING[:19], "61,,BaseFlame"])},
         {"sequence": 13, "receipt": wire(sequence=13, trailing=[
             "QuickSword", "-", *TRAILING[2:]])},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(
+            11, "2:QuickSword:2:Fire:-:7,12:Freeze:extra"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(11, "2::2:Fire:-:-:-"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(11, "2:-:2:Fire:-:-:-"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(11, "2:QuickSword:2:Fire,,:-:-:-"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(18, "7,,20,3,false,true"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(18, "7,-,20,3,false,true"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(19, "61,SkinBase,-"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=trailing_with(10, "Poison,,Retired"))},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=["-", "junk", *TRAILING[2:]])},
+        {"sequence": 13, "receipt": wire(sequence=13, trailing=["-", "3", *TRAILING[2:]])},
     ]
     result = run(binary, work, "tables", catalog_document(steps))
     assert "error" not in result, result
     assert result["fields"] == [list(field) for field in FIELDS]
     assert result["areaKills"] == ["areaKills", "world", "integer", 0, 2147483647]
-    assert result["editable"] == EDITABLE
+    assert result["editable"] == sorted(EDITABLE)
 
     observed, repeated, reset, after_reset, changed, malaise, counters, empty = result["steps"][:8]
     assert reset == {"reset": True}
@@ -529,7 +561,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     assert "blueprintDiscovery" not in empty["payload"]
     assert "outfitSelection" not in empty["payload"] and "headSelection" not in empty["payload"]
     assert "collectorSelection" in empty["payload"] and empty["payload"]["collectorSelection"] is None
-    for invalid in result["steps"][8:]:
+    previous, unknown, future, resumed, older = result["steps"][8:13]
+    assert previous["payload"] == expected_payload()
+    assert unknown == {
+        "outcome": "outcome_unknown", "detail": "-", "observation": None, "payload": None,
+    }
+    assert future == {
+        "outcome": "future_marker", "detail": "opaque_detail", "observation": None, "payload": None,
+    }
+    assert resumed["outcome"] == "-"
+    assert resumed["payload"] == expected_payload()
+    assert older["observation"] == expected_observation(spawnedItem=None, spawnedLevel=None)
+    assert older["payload"]["loadout"] == expected_loadout()
+    for invalid in result["steps"][13:]:
         assert invalid == {"observation": None, "payload": None}, invalid
 
     if sys.platform == "darwin":

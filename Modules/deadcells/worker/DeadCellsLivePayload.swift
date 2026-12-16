@@ -20,9 +20,12 @@ struct DeadCellsLivePresenter {
         wardrobeOwner = nil
     }
 
-    mutating func ready(_ observation: DeadCellsLiveObservation, pid: Int32,
-                        catalog: DeadCellsLiveCatalog) -> [String: Any] {
-        var live = observation.json(pid: pid)
+    mutating func confirmed(_ observation: DeadCellsLiveObservation, pid: Int32,
+                            catalog: DeadCellsLiveCatalog) -> [String: Any]? {
+        guard var live = observation.confirmedJSON(pid: pid) else {
+            reset()
+            return nil
+        }
         let ownedDLC = Set(observation.ownedDLC)
         live["exitChoices"] = catalog.exitChoices(from: observation.encounter.levelID, ownedDLC: ownedDLC)
             .map { ["id": $0.id, "title": $0.title, "names": $0.names] as [String: Any] }

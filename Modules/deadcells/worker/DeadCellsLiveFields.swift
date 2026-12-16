@@ -2,7 +2,7 @@ import Foundation
 
 /// The Dead Cells runtime overlay's versioned field layout
 /// (backend/runtime/fields.py): observation order, kinds, bounds and the
-/// operations that make a field editable. The 82-token receipt positions and
+/// fields presented as editable. The 82-token receipt positions and
 /// the worker's live rows both depend on this exact order.
 enum DeadCellsLiveFieldKind: String {
     case integer, number, boolean
@@ -111,19 +111,18 @@ enum DeadCellsLiveFields {
     /// Read-only area kill count derived from the receipt's enemy counters.
     static let areaKills = DeadCellsLiveField.integer("world", "areaKills", 2_147_483_647)
 
-    /// EDITABLE: the fields a live_set or the worker may write, and the
-    /// overlay operation each one carries (fields.py `_EFFECT_OPERATIONS`).
-    static let editableOperations: [String: Int] = [
-        "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
-        "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
-        "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
-        "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
-        "unlimitedFlasks": 126, "oneHitKills": 130, "invisible": 131, "rapidFire": 129,
-        "infiniteGold": 136, "infiniteCells": 137, "infiniteAmmo": 134,
-        "blueprintDropChance": 143, "scrollFragments": 48, "freeMovement": 144, "movementSpeed": 153,
-        "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
-        "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
-        "extraJumps": 169, "revealHidden": 170,
+    /// Presentation metadata only: whether a value has an editable control.
+    static let editableFields: Set<String> = [
+        "money", "cells", "debt", "life", "healings",
+        "tacticTier", "brutalityTier", "survivalTier", "curseCounter",
+        "heroInfection", "gameTimeS", "stopGameTime", "lifeLock", "gameSpeed",
+        "unlimitedJumps", "invincible", "noSkillCooldowns", "noKnockback",
+        "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire",
+        "infiniteGold", "infiniteCells", "infiniteAmmo",
+        "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed",
+        "damageMultiplier", "cellsMultiplier", "equipmentDropChance",
+        "extraFoodDropChance", "extraGemDropChance", "ignoreDoorConditions",
+        "extraJumps", "revealHidden",
     ]
 
     static let runeStateIDs = Set(runeState.map(\.id))
