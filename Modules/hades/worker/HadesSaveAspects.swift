@@ -10,7 +10,7 @@ struct HadesSaveCatalog: Decodable {
     struct NativeIDs: Decodable {
         let characters, traits, diagnostics, quests, flags, cosmetics, chapters: Set<String>
         let codex: [String: Set<String>]
-        let rooms, encounters, meta: Set<String>
+        let rooms, encounters, meta, companions: Set<String>
         let fish, objectives: [String]
     }
     let nativeIds: NativeIDs

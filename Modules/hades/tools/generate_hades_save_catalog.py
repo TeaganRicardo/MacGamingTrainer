@@ -134,6 +134,7 @@ def native_identities(content, files):
         'meta': children('MetaUpgradeData.lua', 'MetaUpgradeData'),
         'characters': children('GiftData.lua', 'GiftData') + children('NPCData.lua', 'NPCs'),
         'traits': children('TraitData.lua', 'TraitData'),
+        'companions': children('GiftData.lua', 'AssistUpgradeData'),
         'quests': children('QuestData.lua', 'QuestData'),
         'cosmetics': children('ConditionalItemData.lua', 'ConditionalItemData'),
         'encounters': children('EncounterData.lua', 'EncounterData'),

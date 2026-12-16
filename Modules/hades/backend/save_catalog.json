@@ -106546,6 +106546,14 @@
       "ZeusShoutTrait",
       "ZeusWeaponTrait"
     ],
+    "companions": [
+      "AchillesPatroclusAssistTrait",
+      "DusaAssistTrait",
+      "FuryAssistTrait",
+      "SisyphusAssistTrait",
+      "SkellyAssistTrait",
+      "ThanatosAssistTrait"
+    ],
     "quests": [
       "AchillesPatroclusReunion_A",
       "AchillesPatroclusReunion_B",
