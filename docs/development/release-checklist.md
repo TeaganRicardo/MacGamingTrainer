@@ -4,7 +4,8 @@ Use this checklist for release work, not for every fix.
 
 ## Version and artifact
 
-- Update the product version and build number in [Info.plist](../../Info.plist). New games are a MINOR bump; fixes are PATCH.
+- Update the product version and build number in [Info.plist](../../Info.plist). New games are a MINOR bump; fixes are PATCH. The build number must be greater than all existing release builds.
+- State the App architecture, minimum macOS version and included modules in the release notes. Read them from the packaged App and [app.json](../../app.json), not from the previous tag.
 - The manual Release workflow builds `main`, publishes the ZIP and its SHA-256, and tags it as `vX.Y.Z` or `vX.Y.Z+bN` for a later build of the same version. Never move or reuse a tag.
 
 The Host session manifest and diagnostics export record `appIdentity`: version/build, the
@@ -22,8 +23,14 @@ resumes the session; the export's top-level identity identifies the exporter.
 
 ## Product checks
 
-1. Build the release head with `./build.sh` and launch it. At minimum width (about 760 pt), check Chinese and English layouts: picker lanes, trailing badges, sliders, labels, clipping, and raw localization keys. Switch games with a draft or inactive page open and verify that switching leaves the hidden page untouched. Check that Search, Shortcuts, Save Manager and Diagnostics render and that the App quits cleanly.
-2. Upgrade from the previous release with backed-up data. Verify profiles, shortcuts and backups survive.
+For pre-release smoke, download the `MacGamingTrainer-<full-source-SHA>` artifact from the successful [Build 2 macOS](../../.github/workflows/build2-macos.yml) App job for the exact candidate commit. Launch the App extracted from the included `MacGamingTrainer.zip` rather than building another App with the same version and build number. Compare `shasum -a 256 MacGamingTrainer.zip` with the App job summary and record the hash, full source SHA and test OS. This is the hash of the **inner App ZIP**, not the digest of GitHub Actions' artifact wrapper. This check does not publish a release.
+
+Verify the actual release ZIP separately if it differs from the tested ZIP. A strict signature check is not a Gatekeeper or notarization check. Launching on a newer macOS version does not test the declared minimum.
+
+1. Launch the extracted App with a fresh home before testing any game connection. At minimum width (about 760 pt), check Chinese and English layouts: picker lanes, trailing badges, sliders, labels, clipping, and raw localization keys. Switch games with a draft or inactive page open and verify that switching leaves the hidden page untouched. Check that Search, Shortcuts, Save Manager and Diagnostics render and that the App quits cleanly.
+2. Upgrade from the previous release using a separate home with a copy of its data. Verify a named profile and its shortcut mappings are still readable, and open an existing managed backup without altering the live save. Record which data and modules were tested.
 3. For each game, check launch, connection on a verified compatible build, one setting, IME composition and cancellation, focus moving across a disclosure, profile switching with an open draft, one action, and reconnect after restart. Check that cancelling or changing focus doesn't cause a premature write.
 4. Apply one edit to a backed-up save through the Save Editor, then load the result in the game.
 5. Check a global hotkey while the App is in the background and quit while connected.
+
+For an example with an exact artifact and a bounded result, see the [2026-12-16 offline smoke](../reference/core/release-candidate-smoke-2026-12-16.md).

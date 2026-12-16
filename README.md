@@ -1,6 +1,17 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App includes **Hades II**, **Hades**, and **Dead Cells**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App built from this branch includes **Hades II**, **Hades**, and **Dead Cells**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+
+## Download and system requirements
+
+Download the App ZIP and its SHA-256 file from [GitHub Releases](https://github.com/TeaganRicardo/MacGamingTrainer/releases). Check the ZIP against that release's checksum before extracting it.
+
+| Package | Mac requirements | Included games |
+| --- | --- | --- |
+| Published [v0.5.1 (build 10)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.5.1) | Apple silicon, macOS 14.0 or later | Hades, Hades II |
+| Builds from current source | Apple silicon, macOS 26.0 or later ([build manifest](app.json)) | Hades, Hades II, Dead Cells |
+
+The module notes below describe the current source build, not the published v0.5.1 ZIP. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
 ## Hades II
 
