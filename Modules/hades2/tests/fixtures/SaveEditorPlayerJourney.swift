@@ -93,9 +93,24 @@ private func fields(_ view: NSView) -> [NSTextField] {
             NSApp.postEvent(click, atStart: false)
         }
     } else {
-        // AppKit routes synthetic clicks in the inspector to its scroll
-        // container; a key-window accessibility action opens the actual popup.
-        require(picker.press(), "picker \(pickerLabel) refused the native accessibility action")
+        // Clicks injected into the inspector can stop at its scroll view.
+        // Focus the picker and open it with Down instead of relying on AXPress.
+        let setFocus = NSSelectorFromString("setAccessibilityFocused:")
+        let isFocused = NSSelectorFromString("isAccessibilityFocused")
+        typealias SetFocus = @convention(c) (AnyObject, Selector, Bool) -> Void
+        typealias IsFocused = @convention(c) (AnyObject, Selector) -> Bool
+        require(picker.object.responds(to: setFocus) && picker.object.responds(to: isFocused),
+                "picker \(pickerLabel) does not expose accessibility focus")
+        unsafeBitCast(picker.object.method(for: setFocus), to: SetFocus.self)(picker.object, setFocus, true)
+        let focused = unsafeBitCast(picker.object.method(for: isFocused), to: IsFocused.self)
+        let deadline = Date().addingTimeInterval(3)
+        while !focused(picker.object, isFocused) && Date() < deadline { pumpNativeEvent() }
+        require(focused(picker.object, isFocused), "picker \(pickerLabel) did not accept focus")
+        let key = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 125)!
+        NSApp.postEvent(event, atStart: true)
     }
     let openDeadline = Date().addingTimeInterval(5)
     while !selection.pressedReturn && Date() < openDeadline { pumpNativeEvent() }
