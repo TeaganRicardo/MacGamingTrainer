@@ -11,6 +11,7 @@ import tempfile
 from portable_worker_fixture import launch_worker_fixture
 from reference_module_project import MODULE_ID, ROOT, create_project, tool
 from swift_test_compiler import portable_runtime_core_module
+sys.path.insert(0, str(ROOT / "Backend"))
 from core.protocol import HOST_PROTOCOL_VERSION
 
 MGT_PLATFORM = "both"

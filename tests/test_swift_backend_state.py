@@ -11,6 +11,7 @@ import tempfile
 
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 
+sys.path.insert(0, str(ROOT / "Backend"))
 from core.persistence import ProfileStore, VersionedDocumentStore, normalize_shortcut_map
 from core.runtime_recovery import ProcessLifetime, RecoveryDocument, RuntimeRecoveryJournal, process_identity
 
