@@ -297,6 +297,8 @@ extension HadesLuaBrowser {
                    groups["prophecy:" + keys[2].display]?.contains(where: {
                        $0["id"] as? String == "prophecyStatus:" + keys[2].display
                    }) == true { return }
+                if keys.count == 3, keys[1].display == "AssistUnlocks",
+                   groups["companionLevel:" + keys[2].display] != nil { return }
                 try append(writable(row, keys: keys), keys: keys)
             }
             guard depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
@@ -346,7 +348,7 @@ extension HadesLuaBrowser {
             }
 
             for field in HadesSaveProgress.fields(document, catalog: catalog, domain: domain,
-                                                  includeMissing: !words.isEmpty) {
+                                                  includeMissing: domain == "equipment" || !words.isEmpty) {
                 try semantic(field.row(catalog, language), keys: [.string(Data(field.key.utf8))])
             }
 
