@@ -1,4 +1,6 @@
 """Verify shipped native slices, resident Lua and Python startup bytecode."""
+from contextlib import redirect_stderr
+import io
 import json
 import os
 import plistlib
@@ -165,6 +167,46 @@ def test_swift_only_layout_rejects_python_outside_resources():
             assert verify_module_build.verify_module_build("fixture", dist) == app
 
 
+def test_python_free_check_refuses_dead_cells_without_overwriting_archive():
+    with tempfile.TemporaryDirectory(prefix="mgt-python-free-") as temporary:
+        archive = Path(temporary) / "candidate.zip"
+        archive.write_bytes(b"unchanged")
+        for game in ("deadcells", "all", "hades,deadcells", "hades2,deadcells"):
+            errors = io.StringIO()
+            with redirect_stderr(errors):
+                assert verify_module_build.main([
+                    game, "--dist-dir", temporary, "--archive", str(archive), "--require-python-free",
+                ]) == 2
+            assert "still requires Python for: deadcells" in errors.getvalue()
+            assert archive.read_bytes() == b"unchanged"
+
+
+def test_python_free_check_inspects_mach_o_linkage_in_all_slices():
+    binary = Path("/package/Standalone App.app/Contents/Helpers/worker")
+    listing = (
+        f"{binary} (architecture arm64):\n"
+        "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+        f"{binary} (architecture x86_64):\n"
+        "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+    )
+    with patch.object(verify_module_build.subprocess, "run") as run:
+        run.return_value.stdout = listing
+        verify_module_build._verify_no_python_linkage(binary)
+        run.assert_called_once_with(
+            ["xcrun", "otool", "-arch", "all", "-L", str(binary)],
+            check=True, capture_output=True, text=True,
+        )
+        for dependency in ("@rpath/libpython3.15.dylib",
+                           "/Library/Frameworks/Python.framework/Versions/3.15/Python"):
+            run.return_value.stdout = listing + f"\t{dependency} (compatibility version 1.0.0, current version 1.0.0)\n"
+            try:
+                verify_module_build._verify_no_python_linkage(binary)
+            except ValueError as error:
+                assert str(binary) in str(error) and dependency in str(error)
+            else:
+                raise AssertionError(f"Python dependency passed verification: {dependency}")
+
+
 def test_shipped_module_lua_paths_are_verified_against_source():
     synthetic = SimpleNamespace(
         id="fixture",
@@ -318,6 +360,8 @@ if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_swift_worker_requires_selected_helper_and_never_falls_back()
     test_swift_only_layout_rejects_python_outside_resources()
+    test_python_free_check_refuses_dead_cells_without_overwriting_archive()
+    test_python_free_check_inspects_mach_o_linkage_in_all_slices()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()

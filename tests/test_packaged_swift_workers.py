@@ -175,6 +175,7 @@ os.execv({compiler!r}, [{compiler!r}, *args])
                                       wraps=verify_module_build.WorkerSession) as sessions:
                         assert verify_module_build.main([
                             name, "--dist-dir", str(dist), "--archive", str(archive), "--probe-local-swift-workers",
+                            *([] if python else ["--require-python-free"]),
                         ]) == 0
                     started = [call.args[0][0].name for call in sessions.call_args_list]
                     assert started == [f"{game}-worker" for game in swift], started
