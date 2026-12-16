@@ -4,15 +4,19 @@ MGT_PLATFORM = "macos"
 
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
-sys.path[:0] = [str(ROOT / "tests"), str(MODULE / "tests/fixtures")]
+LOCALIZATION = MODULE / "frontend/Presentation/Localization"
+LANGUAGES = ("en", "zh-CN")
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(MODULE / "tests/fixtures")]
+from build_inputs import source_tree_entries
 from hades_save import build_save, container, lua
 from macos_fixture_policy import launch_fixture
-from swift_test_compiler import compile_swift_test
+from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 HARNESS = r'''
 import Foundation
@@ -26,8 +30,8 @@ import Foundation
         }
 
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-        let registered = localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
-            HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
+        let registered = localization.registerModulePresentation(prefix: "hades.") {
+            HadesPresentation.text($0, language: $2, arguments: $1)
         }
         precondition(registered, "Hades presentation resolver did not register")
         _ = try HadesSaveDocument(decoding: bytes("valid"))
@@ -68,8 +72,8 @@ import Foundation
 def check_catalogs():
     prefix = "hades.saveEditor.error"
     keys = {}
-    for language in ("en", "zh-CN"):
-        path = MODULE / f"frontend/Presentation/Localization/hades.{language}.json"
+    for language in LANGUAGES:
+        path = LOCALIZATION / f"hades.{language}.json"
         entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
         assert prefix not in entries, f"{language}: generic raw-error wrapper returned"
         keys[language] = {key for key in entries if key.startswith(prefix + ".")}
@@ -89,15 +93,23 @@ if __name__ == "__main__":
         (directory / "format").write_bytes(b"BAD!" + valid[4:])
         harness, binary = directory / "main.swift", directory / "save-error-presentation"
         harness.write_text(HARNESS, encoding="utf-8")
+        # Build the source directly: the product layout loader still imports Backend/core.
+        core = [path for path in source_tree_entries(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
         compile_swift_test(
-            games=("hades",),
+            modules=[SwiftModule(SWIFT_CORE_MODULE, core)],
             harness_sources=[
                 ROOT / "Sources/Backend/Save/SaveFiles.swift",
                 MODULE / "worker/HadesSaveDocument.swift",
+                MODULE / "frontend/HadesPresentation.swift",
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 harness,
             ],
             output=binary,
         )
+        resources = directory / "Modules/hades"
+        resources.mkdir(parents=True)
+        for language in LANGUAGES:
+            filename = f"hades.{language}.json"
+            shutil.copy2(LOCALIZATION / filename, resources / filename)
         launch_fixture([binary, directory], journey="hades.save_error_presentation", provisional=True, check=True)
     print("hades_save_error_presentation_ok (checksum, version, format; en and zh-CN)")
