@@ -427,14 +427,15 @@ final class HadesSaveEditorModel: ObservableObject {
     var recoveryPath: String? { client.recoveryPath }
     var recoveryUnresolved: Bool { client.recoveryUnresolved }
     private struct PageScope: Equatable {
-        let domain: String
+        let domain: HadesSaveEditorDomain
         let language: String
         let search: String
         let parentID: String?
     }
     private var acceptedPageScope: PageScope?
+    var displayedDomain: HadesSaveEditorDomain { acceptedPageScope?.domain ?? domain }
     private var currentPageScope: PageScope {
-        PageScope(domain: domain.rawValue, language: language.rawValue, search: search, parentID: parentID)
+        PageScope(domain: domain, language: language.rawValue, search: search, parentID: parentID)
     }
     private var pageHistory: [Int] = []
     private var typedEntries: Set<String> = []

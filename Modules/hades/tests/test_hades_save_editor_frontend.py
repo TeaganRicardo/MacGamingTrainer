@@ -117,7 +117,8 @@ def review_payload():
             "hasChildren": entry_id != "row:bool",
             "typedValue": val,
             "typedKey": None,
-            "effects": [{"id": "fx:1", "name": "Linked Effect", "before": "0", "after": "1"}] if entry_id == "row:bool" else [],
+            "effects": [{"id": "fx:1", "name": "Linked Effect", "before": "0",
+                         "after": "detail" * 30}] if entry_id == "row:bool" else [],
         })
     return {
         "baselineGeneration": state["baseline"],
@@ -182,7 +183,7 @@ for raw in sys.stdin:
             "source": {"kind": "currentFile", "snapshotId": None, **source},
             "sourceSHA256": "abc123",
             "target": params.get("target"),
-            "domains": ["resources", "advanced"],
+            "domains": ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"],
             "review": review_payload(),
         }
     elif cmd == "save_editor_target":
@@ -197,7 +198,7 @@ for raw in sys.stdin:
             "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
             "sourceSHA256": "abc123",
             "target": state["target"],
-            "domains": ["resources", "advanced"],
+            "domains": ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"],
             "review": review_payload(),
         }
     elif cmd == "save_editor_query":
@@ -214,6 +215,9 @@ for raw in sys.stdin:
             offset = int(params.get("offset", 0))
             parent_id = params.get("parentId")
             rows = make_rows(offset, parent_id=parent_id, domain=params.get("domain", "resources"))
+            if params.get("query") == "catalog-fixture":
+                rows.append(dict(rows[0], id="row:second-owner", owner="Second owner", ownerId="second",
+                                 name="Second Switch", englishName="Second Switch"))
             crumbs = [{"id": "row:container", "name": "Container Row"}] if parent_id == "row:container" else []
             result = {
                 "baselineGeneration": state["baseline"],
@@ -225,6 +229,12 @@ for raw in sys.stdin:
                 "parentId": parent_id,
             }
     elif cmd == "save_editor_stage":
+        hold = pathlib.Path(__file__).with_suffix(".hold-stage")
+        deadline = time.monotonic() + 5
+        while hold.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("native fixture did not release save_editor_stage")
+            time.sleep(0.005)
         entry_id = params["entryId"]
         op = params["operation"]
         val = params.get("value")
@@ -404,17 +414,72 @@ func commands(at url: URL) -> [[String: Any]] {
         let window = windows.open(id: "hades-save-ui-parity", title: "Hades Save UI Parity", localization: localization, theme: .standard) {
             HadesSaveEditorView.windowContent(editor)
         }
+        window.setContentSize(NSSize(width: 980, height: 700))
         wait("initial save editor rows loaded (failures=\(editor.failures), ws=\(String(describing: editor.workspaceID)), rows=\(editor.rows.count))") {
             editor.workspaceID != nil && !editor.busy && !editor.queryLoading && !editor.rows.isEmpty
         }
         let root = window.contentView!
         root.layoutSubtreeIfNeeded(); pump()
 
+        func identified(_ id: String) -> NativeAccessibilityControl? {
+            nativeAccessibilityControls(root).first { $0.identifier == id }
+        }
+        func choose(_ id: String) {
+            wait("native control unavailable: \(id)") { identified(id)?.enabled == true }
+            check(identified(id)?.press() == true, "could not press " + id)
+            pump()
+        }
+        func actionBounds() -> NSRect {
+            let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
+            guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
+                  let target = identified("hades.saveEditor.target") else { fail("write controls missing") }
+            check(bounds.contains(apply.frame) && bounds.contains(target.frame)
+                  && target.frame.maxX <= apply.frame.minX && abs(target.frame.midY - apply.frame.midY) < 8,
+                  "target and Apply must fit alongside one another at 980 × 700")
+            return apply.frame
+        }
+        check(root.bounds.size == NSSize(width: 980, height: 700), "fixture is not at the minimum window size")
+        let initialActionBounds = actionBounds()
+
         // 1. Header subtitle, section header, paging bar, workbench refresh, toggle, overflow menu.
         check(namedNativeControl(root, role: "AXStaticText", name: "Profile1.sav") != nil,
               "window header subtitle did not surface active source")
-        check(namedNativeControl(root, role: "AXStaticText", name: text("hades.saveEditor.domain.resources")) != nil,
-              "TrainerSection domain header missing")
+        for domain in HadesSaveEditorDomain.allCases {
+            let button = identified("hades.saveEditor.scope." + domain.rawValue)
+            check(button?.enabled == true && button?.label == text(domain.titleKey),
+                  "native domain missing: " + domain.rawValue)
+        }
+        choose("hades.saveEditor.scope.equipment")
+        wait("scope control did not reload the selected native domain") {
+            editor.domain == .equipment && !editor.queryLoading
+        }
+        editor.search = "catalog-fixture"
+        wait("search did not return its two owners") {
+            !editor.queryLoading && editor.rows.contains { $0.ownerId == "second" }
+        }
+        choose("hades.saveEditor.owner.second")
+        check(namedNativeControl(root, role: "AXCheckBox", name: "Second Switch") != nil
+              && namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") == nil,
+              "the selected owner did not replace the inspector")
+        localization.language = .zhCN
+        wait("localized UI lost its selected owner") {
+            !editor.queryLoading && identified("hades.saveEditor.scope.all")?.label == "全部内容"
+                && namedNativeControl(root, role: "AXCheckBox", name: "Second Switch") != nil
+        }
+        _ = actionBounds()
+        localization.language = .en
+        wait("English scope labels did not return") {
+            !editor.queryLoading && identified("hades.saveEditor.scope.all")?.label == "All Content"
+        }
+        choose("hades.saveEditor.owner.profile")
+        check(namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") != nil
+              && namedNativeControl(root, role: "AXCheckBox", name: "Second Switch") == nil,
+              "owner navigation lost the first inspector")
+        editor.search = ""
+        choose("hades.saveEditor.scope." + HadesSaveEditorDomain.resources.rawValue)
+        wait("fixture resources were not restored") {
+            !editor.queryLoading && editor.domain == .resources && editor.rows.count == 2
+        }
 
         let prevTitle = text("hades.saveEditor.previous")
         let nextTitle = text("hades.saveEditor.next")
@@ -534,13 +599,11 @@ func commands(at url: URL) -> [[String: Any]] {
               window.makeFirstResponder(childField), childField.currentEditor() != nil,
               window.makeFirstResponder(nil) else { fail("could not focus and leave the child scalar field") }
         check(editor.textDrafts["row:child"] == nil, "unchanged scalar field created a text draft")
-        guard let domainCrumb = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.domain.resources")),
-              domainCrumb.enabled, domainCrumb.press() else {
-            fail("root breadcrumb button missing")
-        }
+        choose("hades.saveEditor.breadcrumb.root")
         wait("breadcrumb returned to root domain") { !editor.queryLoading && editor.parentID == nil }
 
-        // 2. Review drawer: Revise -> native sheet + Cancel, and Edit Typed Value -> Esc dismissal edge cases.
+        // 2. Opt-in Review: Revise -> native sheet + Cancel, and Edit Typed Value -> Esc dismissal edge cases.
+        choose("hades.saveEditor.reviewToggle")
         guard let reviseBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.revise")),
               reviseBtn.enabled, reviseBtn.press() else {
             fail("Revise button missing in Changes drawer")
@@ -618,6 +681,7 @@ func commands(at url: URL) -> [[String: Any]] {
         app.sendEvent(outsideEvent)
         wait("parent-window click used Revise Done and closed sheet") { window.attachedSheet == nil }
 
+        choose("hades.saveEditor.reviewToggle")
         guard let editTypedBtn = namedNativeControl(root, role: "AXButton", name: "Edit Typed Value for Container Row"),
               editTypedBtn.enabled, editTypedBtn.press() else {
             fail("Edit Typed Value button missing on complex container row")
@@ -743,10 +807,25 @@ func commands(at url: URL) -> [[String: Any]] {
         wait("explicit discard cleared the previously accepted typed edit") {
             !editor.busy && editor.review.count == 0
         }
+        let holdStage = worker.deletingPathExtension().appendingPathExtension("hold-stage")
+        try Data().write(to: holdStage)
         guard let switchAgainForRemove = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
               switchAgainForRemove.press() else { fail("switch missing before trash remove") }
-        wait("restaged switch before trash check") { !editor.busy && editor.review.count == 1 }
+        wait("stage did not wait for its acknowledgment") { editor.busy }
+        let displayed = editor.displayedDomain
+        let nextScope: HadesSaveEditorDomain = displayed == .equipment ? .resources : .equipment
+        choose("hades.saveEditor.scope." + nextScope.rawValue)
+        check(editor.domain == nextScope && editor.displayedDomain == displayed,
+              "a held stage disabled navigation or the requested scope remounted stale rows")
+        try FileManager.default.removeItem(at: holdStage)
+        wait("restaged switch and the requested scope settled") {
+            !editor.busy && !editor.queryLoading && editor.review.count == 1 && editor.displayedDomain == nextScope
+        }
 
+        check(identified("hades.saveEditor.remove.row:bool") == nil
+              && namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") != nil,
+              "staging replaced Browse with Review")
+        choose("hades.saveEditor.reviewToggle")
         guard let removeBtn = nativeAccessibilityControls(root).first(where: {
             $0.identifier == "hades.saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
         }), removeBtn.enabled, removeBtn.press() else {
@@ -761,13 +840,27 @@ func commands(at url: URL) -> [[String: Any]] {
         wait("second stage ready") { !editor.busy && editor.canApply }
         root.layoutSubtreeIfNeeded(); pump()
         let basketSummary = localization.string("hades.saveEditor.basket.summary", arguments: ["1", "1"])
-        let targetLine = localization.string("hades.saveEditor.workbench.target", arguments: ["Profile1.sav"])
-        check(namedNativeControl(root, role: "AXStaticText", name: basketSummary) != nil,
-              "Changes impact summary missing: \(basketSummary)")
-        check(namedNativeControl(root, role: "AXStaticText", name: targetLine) != nil,
-              "Changes target write path line missing: \(targetLine)")
+        check(identified("hades.saveEditor.reviewToggle")?.valueText == basketSummary,
+              "Review button omitted the live requested/linked counts")
+        check(actionBounds() == initialActionBounds, "staging moved the Apply row")
+        choose("hades.saveEditor.reviewToggle")
+        check(actionBounds() == initialActionBounds, "Review moved the Apply row")
         let booleanSwitches = nativeAccessibilityControls(root).filter { $0.role == "AXCheckBox" && $0.label == "Boolean Switch" }
-        check(booleanSwitches.count >= 2, "inline editable control missing from Changes drawer")
+        check(booleanSwitches.count == 1, "Review must keep one inline control without a hidden Browse duplicate")
+        check(namedNativeControl(root, role: "AXStaticText", name: "Linked Effect") != nil,
+              "physical linked effect unavailable in Review")
+        let fullEffect = String(repeating: "detail", count: 30)
+        func hasFullEffect() -> Bool {
+            nativeAccessibilityControls(root).contains { $0.text == fullEffect }
+        }
+        check(!hasFullEffect(), "the long linked value was not summarized")
+        choose("hades.saveEditor.deltaDisclosure.fx:1")
+        wait("the expanded linked value was not exposed") { hasFullEffect() }
+        choose("hades.saveEditor.deltaDisclosure.fx:1")
+        wait("collapsing left the full linked value visible") { !hasFullEffect() }
+        choose("hades.saveEditor.reviewToggle")
+        check(editor.review.count == 1 && namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") != nil,
+              "returning to Browse lost the staged action or selected owner")
 
         editor.updateTextDraft("999", for: "row:retired")
         guard let applyBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
