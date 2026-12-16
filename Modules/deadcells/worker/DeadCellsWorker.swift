@@ -62,10 +62,9 @@ final class DeadCellsWorker: WorkerAdapter {
             guard let live else { return preferences.observation(live: ["phase": "stopped", "rows": []]) }
             return reply(try live.observe())
         case .liveSet where live != nil:
-            // Gold is the only value the Direct consumer writes.
-            guard params.count == 2, params["field"] as? String == "money",
-                  let value = BackendFiles.integer(params["value"]) else { throw DeadCellsPreferences.invalid }
-            do { return reply(try live!.setGold(value)) }
+            guard params.count == 2, let field = params["field"] as? String,
+                  let write = Self.liveWrite(field, params["value"]) else { throw DeadCellsPreferences.invalid }
+            do { return reply(try live!.set(write)) }
             catch let stale as DeadCellsLiveStale {
                 errorState = reply(.ready(pid: stale.pid, receipt: stale.receipt))
                 throw WorkerFailure("stale_run", "deadcells.live.staleRun")
@@ -121,6 +120,19 @@ final class DeadCellsWorker: WorkerAdapter {
             throw WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
                                 writing ? "deadcells.error.profileWriteFailed" : "deadcells.error.profileReadFailed",
                                 diagnostic: String(describing: error))
+        }
+    }
+
+    /// The plain fields the Direct consumer writes, typed as fields.py
+    /// validates them: whole gold, game time in seconds, a Boolean freeze.
+    private static func liveWrite(_ field: String, _ raw: Any?) -> DeadCellsLiveWrite? {
+        guard let number = raw as? NSNumber else { return nil }
+        let boolean = CFGetTypeID(number) == CFBooleanGetTypeID()
+        switch field {
+        case "money": return BackendFiles.integer(number).flatMap(DeadCellsLiveWrite.money)
+        case "gameTimeS": return boolean ? nil : DeadCellsLiveWrite.gameTime(number.doubleValue)
+        case "stopGameTime": return boolean ? DeadCellsLiveWrite.stopGameTime(number.boolValue) : nil
+        default: return nil
         }
     }
 

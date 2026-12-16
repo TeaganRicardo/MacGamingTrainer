@@ -130,8 +130,9 @@ The `status` line on success:
   loading screen. `attach_denied` means approval was not given. All three leave
   the game running without a mailbox. `outcome_unknown` and `restart_required`
   are the fenced cases above.
-- `gold` is the value the game reported. Only `money`, `cells`, `life` and
-  `maxLife` are read.
+- `gold` is the value the game reported. Plain fields read are `money`, `cells`,
+  `debt`, `life`, `maxLife`, `curseCounter`, `gameTimeS`, `stopGameTime`, and
+  `encounter.mapRevealed`.
 
 Gold prints `status`, then `set_gold`, then `verify` and a final `result`:
 `{"step":"result","ok":true,"requested":12345,"reported":12345,"goldBefore":875,"undo":"--direct-live-test=gold:875"}`.

@@ -1,4 +1,4 @@
-"""Connect a Swift worker with the Direct live route to an owned Intel process, then read and set gold.
+"""Connect a Swift worker with the Direct live route to an owned Intel process, then read and set values.
 
 The process stands in for Dead Cells at the points Direct touches (its main
 executable UUID, libSDL2's SDL_GL_SwapWindow on the first thread) and the
@@ -113,13 +113,13 @@ class Session:
         assert row["id"] == name, row
         return row
 
-    def read(self, worker, *, money=None, run=12):
+    def read(self, worker, *, money=None, run=12, **values):
         """A status read that reached the game; only observed values are shown."""
         row = self.request(worker, "live_state")
         assert row["ok"] and row["targetScope"] == {"kind": "process", "pid": self.peer.pid}, row
         state = row["result"]
         assert state["connected"] and not self.marker.exists(), state
-        return check_live(state["live"], self.peer.pid, money=money, run=run)
+        return check_live(state["live"], self.peer.pid, money=money, run=run, **values)
 
     def failure(self, worker, command, code, **params):
         row = self.request(worker, command, **params)
@@ -141,13 +141,17 @@ class Session:
             (self.root / name).unlink()
 
 
-def check_live(live, pid, *, money=None, run=12):
+def check_live(live, pid, *, money=None, run=12, gameTimeS=321.25, stopGameTime=False):
     assert live["phase"] == "ready" and live["pid"] == pid and live["runId"] == run, live
     values = {row["id"]: row["value"] for row in live["rows"]}
-    assert {row["id"] for row in live["rows"] if row["editable"]} == {"money"}, live
+    assert [row["id"] for row in live["rows"]] == [
+        "money", "cells", "debt", "life", "maxLife", "curseCounter", "gameTimeS", "stopGameTime"], live
+    assert {row["id"] for row in live["rows"] if row["editable"]} == {"money", "gameTimeS", "stopGameTime"}, live
     assert values["cells"] == 1 and values["life"] == 90 and values["maxLife"] == 100, live
+    assert values["debt"] == 40 and values["curseCounter"] == 3, live
+    assert values["gameTimeS"] == gameTimeS and values["stopGameTime"] is stopGameTime, live
     assert money is None or values["money"] == money, live
-    assert live["encounter"] == {"sceneId": 35, "levelId": "PrisonStart"}, live
+    assert live["encounter"] == {"sceneId": 35, "levelId": "PrisonStart", "mapRevealed": False}, live
     return values["money"]
 
 
@@ -179,7 +183,8 @@ def refusals(session, worker):
 
 
 def journey(session, worker, report):
-    """Reads, gold, a run change, the menu, layout drift, a warm worker and a lost receipt."""
+    """Reads, gold, game time, the timer freeze, a run change, the menu, layout drift, a warm worker and a lost
+    receipt."""
     line = session.line
     with session.start(worker) as first:
         stamp = time.monotonic()
@@ -198,17 +203,32 @@ def journey(session, worker, report):
         assert written["ok"], written
         check_live(written["result"]["live"], session.peer.pid, money=173)
         assert line() == "delivered 3" and not session.marker.exists()
+        # Game time and the timer freeze, each read back in its own receipt.
+        written = session.request(first, "live_set", field="gameTimeS", value=123.45)
+        assert written["ok"], written
+        check_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45)
+        assert line() == "delivered 4" and not session.marker.exists()
+        written = session.request(first, "live_set", field="stopGameTime", value=True)
+        assert written["ok"], written
+        check_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45, stopGameTime=True)
+        assert line() == "delivered 5" and not session.marker.exists()
+        values = {"gameTimeS": 123.45, "stopGameTime": True}
         # Checked before anything is sent.
         session.failure(first, "live_set", "invalid_value", field="money", value=100_000_000)
-        session.failure(first, "live_set", "invalid_value", field="cells", value=5)
+        session.failure(first, "live_set", "invalid_value", field="gameTimeS", value=604800.01)
+        session.failure(first, "live_set", "invalid_value", field="gameTimeS", value=True)
+        session.failure(first, "live_set", "invalid_value", field="stopGameTime", value=1)
+        # The overlay changes these through game methods; Direct does not fake them with a field write.
+        for field, value in (("cells", 5), ("curseCounter", 0), ("heroInfection", 0)):
+            session.failure(first, "live_set", "invalid_value", field=field, value=value)
         # The run ended: the consumer reads the new run instead of writing.
         session.touch("newrun")
         stale = session.failure(first, "live_set", "stale_run", field="money", value=50)
-        check_live(stale["state"]["live"], session.peer.pid, money=173, run=13)
-        assert line() == "delivered 4" and not session.marker.exists()
+        check_live(stale["state"]["live"], session.peer.pid, money=173, run=13, **values)
+        assert line() == "delivered 6" and not session.marker.exists()
         written = session.request(first, "live_set", field="money", value=50)
-        check_live(written["result"]["live"], session.peer.pid, money=50, run=13)
-        assert line() == "delivered 5"
+        check_live(written["result"]["live"], session.peer.pid, money=50, run=13, **values)
+        assert line() == "delivered 7"
         # Outside a run: waiting, and nothing may be written to the last run.
         session.touch("menu")
         waiting = session.request(first, "live_state")
@@ -216,28 +236,29 @@ def journey(session, worker, report):
         assert waiting["result"]["live"] == {"phase": "waiting", "pid": session.peer.pid, "rows": []}, waiting
         assert line() == "declined -1100"
         session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
+        session.failure(first, "live_set", "runtime_not_ready", field="stopGameTime", value=False)
         session.remove("menu")
-        session.read(first, money=50, run=13)
-        assert line() == "delivered 6"
+        session.read(first, money=50, run=13, **values)
+        assert line() == "delivered 8"
         # A layout the consumer does not recognize refuses, and keeps the lease.
         session.touch("layout")
         session.failure(first, "live_state", "incompatible")
         assert line() == "declined -1104" and not session.marker.exists()
         session.remove("layout")
-        session.read(first, money=50, run=13)
-        assert line() == "delivered 7"
+        session.read(first, money=50, run=13, **values)
+        assert line() == "delivered 9"
         # A second bootstrap would fail: the next worker must not attach again.
         session.touch("refuse")
     with session.start(worker) as warm:
         stamp = time.monotonic()
-        session.read(warm, money=50, run=13)
+        session.read(warm, money=50, run=13, **values)
         report["warm_ms"] = round((time.monotonic() - stamp) * 1000, 3)
-        assert line() == "delivered 8"
+        assert line() == "delivered 10"
         session.assert_running()
         session.touch("garble")
         lost = session.failure(warm, "live_state", "outcome_unknown")
         assert lost["error"]["presentation"] == "deadcells.live.unknownOutcome", lost
-        assert line() == "delivered 9"
+        assert line() == "delivered 11"
         pending = session.pending("status")
         session.remove("garble")
         # Never replayed, and nothing else is sent to this process.
@@ -248,7 +269,7 @@ def journey(session, worker, report):
         session.failure(later, "live_set", "not_connected", field="money", value=1)
         assert session.marker.read_bytes() == pending
     session.touch("done")
-    assert line() == "done 9 50" and session.peer.wait(5) == 0
+    assert line() == "done 11 50" and session.peer.wait(5) == 0
     session.remove("refuse", "newrun", "done")
 
 
@@ -331,7 +352,10 @@ def unknown(session, worker):
 
     Each case starts a new process behind the previous one's unresolved record,
     as restarting the game does. That record must not block the new process."""
-    for mode, method in (("restart", "connect"), ("nochannel", "connect"), ("ignore", "live_set")):
+    for mode, method, write in (
+        ("restart", "connect", None), ("nochannel", "connect", None), ("ignore", "live_set", ("money", 7)),
+        ("ignore", "live_set", ("gameTimeS", 1.5)), ("ignore", "live_set", ("stopGameTime", True)),
+    ):
         with session, session.start(worker) as worker_process:
             if mode == "ignore":
                 session.read(worker_process, money=606)
@@ -343,7 +367,8 @@ def unknown(session, worker):
                 if mode == "nochannel":
                     assert session.line() == "bootstrapped"
             else:
-                session.failure(worker_process, "live_set", "outcome_unknown", field="money", value=7)
+                field, value = write
+                session.failure(worker_process, "live_set", "outcome_unknown", field=field, value=value)
                 assert session.line() == "delivered 2"
             session.assert_running()
             pending = session.pending(method)

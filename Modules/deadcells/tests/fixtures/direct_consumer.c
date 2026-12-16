@@ -5,6 +5,7 @@
  * wherever real HashLink would throw, so a test can prove none was reached. */
 #define _POSIX_C_SOURCE 200809L
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -174,6 +175,8 @@ static hl_field_lookup *fakeResolve(void *object, int hash) {
     return NULL;
 }
 
+/* HI32 and HBOOL are read and written in place, as src/std/obj.c does; any
+ * other kind would convert, which the consumer must never ask for. */
 static int fakeGetI(void *object, int hash, hl_type *type) {
     (void)type;
     hl_field_lookup *field = fakeResolve(object, hash);
@@ -181,6 +184,7 @@ static int fakeGetI(void *object, int hash, hl_type *type) {
         hlError("hl_dyn_geti without a data field");
         return 0;
     }
+    if (field->t->kind == HL_HBOOL) return *(bool *)((char *)object + field->field_index);
     if (field->t->kind != HL_HI32) {
         hlError("hl_dyn_geti would cast");
         return 0;
@@ -195,11 +199,41 @@ static void fakeSetI(void *object, int hash, hl_type *type, int value) {
         hlError("hl_dyn_seti: object does not have field");
         return;
     }
-    if (field->t->kind != HL_HI32) {
+    if (field->t->kind != HL_HI32 && field->t->kind != HL_HBOOL) {
         hlError("hl_dyn_seti would write a dynamic");
         return;
     }
-    if (!seti_ignored) *(int *)((char *)object + field->field_index) = value;
+    if (seti_ignored) return;
+    if (field->t->kind == HL_HBOOL) *(bool *)((char *)object + field->field_index) = value != 0;
+    else *(int *)((char *)object + field->field_index) = value;
+}
+
+static double fakeGetD(void *object, int hash) {
+    hl_field_lookup *field = fakeResolve(object, hash);
+    if (field == NULL || field->field_index <= 0) {
+        hlError("hl_dyn_getd without a data field");
+        return 0;
+    }
+    if (field->t->kind != HL_HF64) {
+        hlError("hl_dyn_getd would cast");
+        return 0;
+    }
+    double value;
+    memcpy(&value, (char *)object + field->field_index, sizeof(value));
+    return value;
+}
+
+static void fakeSetD(void *object, int hash, double value) {
+    hl_field_lookup *field = fakeResolve(object, hash);
+    if (field == NULL || field->field_index <= 0) {
+        hlError("hl_dyn_setd: object does not have field");
+        return;
+    }
+    if (field->t->kind != HL_HF64) {
+        hlError("hl_dyn_setd would write a dynamic");
+        return;
+    }
+    if (!seti_ignored) memcpy((char *)object + field->field_index, &value, sizeof(value));
 }
 
 static void *fakeGetP(void *object, int hash, hl_type *type) {
@@ -222,7 +256,7 @@ static void fakeAddRoot(void *pointer) {
 
 enum {
     T_GAME_CLASS = 100, T_GAME, T_ENTITY, T_HERO, T_GAME_DATA, T_USER, T_PROFILE, T_LEVEL, T_MAP, T_STRING,
-    T_I32, T_BYTES, T_F64, T_OTHER_HERO, T_LAST
+    T_I32, T_BYTES, T_F64, T_BOOL, T_OTHER_HERO, T_LAST
 };
 
 typedef struct { const char *name; int type; int offset; } FakeField;
@@ -281,19 +315,32 @@ static int getInt(const uint8_t *object, int offset) {
     return value;
 }
 
-enum { MONEY_OFFSET = 8, RUN_OFFSET = 12, LIFE_OFFSET = 8, MAX_LIFE_OFFSET = 12, CELLS_OFFSET = 16 };
+static void setDouble(uint8_t *object, int offset, double value) { memcpy(object + offset, &value, sizeof(value)); }
+static double getDouble(const uint8_t *object, int offset) {
+    double value;
+    memcpy(&value, object + offset, sizeof(value));
+    return value;
+}
+
+enum { MONEY_OFFSET = 8, RUN_OFFSET = 12, DEBT_OFFSET = 16, GAME_TIME_OFFSET = 24, STOP_GAME_TIME_OFFSET = 32,
+       LIFE_OFFSET = 8, MAX_LIFE_OFFSET = 12, CELLS_OFFSET = 16, CURSE_OFFSET = 32, MAP_REVEALED_OFFSET = 36 };
 
 static void buildHashLink(void) {
     types = calloc(DC_HL_CODE_TYPES, sizeof(hl_type));
     types[T_I32].kind = HL_HI32;
     types[T_BYTES].kind = HL_HBYTES;
     types[T_F64].kind = HL_HF64;
+    types[T_BOOL].kind = HL_HBOOL;
     static const FakeField game_class_fields[] = { { "ME", T_GAME, 8 } };
     static const FakeField game_fields[] = { { "hero", T_HERO, 8 }, { "data", T_GAME_DATA, 16 }, { "user", T_USER, 24 } };
     static const FakeField entity_fields[] = { { "life", T_I32, LIFE_OFFSET }, { "maxLife", T_I32, MAX_LIFE_OFFSET },
                                                { "toString", T_I32, -1 } };
-    static const FakeField hero_fields[] = { { "cells", T_I32, CELLS_OFFSET }, { "_level", T_LEVEL, 24 } };
-    static const FakeField data_fields[] = { { "money", T_I32, MONEY_OFFSET }, { "curRunId", T_I32, RUN_OFFSET } };
+    static const FakeField hero_fields[] = { { "cells", T_I32, CELLS_OFFSET }, { "_level", T_LEVEL, 24 },
+                                             { "curseCounter", T_I32, CURSE_OFFSET },
+                                             { "assistMapRevealed", T_BOOL, MAP_REVEALED_OFFSET } };
+    static const FakeField data_fields[] = { { "money", T_I32, MONEY_OFFSET }, { "curRunId", T_I32, RUN_OFFSET },
+                                             { "debt", T_I32, DEBT_OFFSET }, { "gameTimeS", T_F64, GAME_TIME_OFFSET },
+                                             { "stopGameTime", T_BOOL, STOP_GAME_TIME_OFFSET } };
     static const FakeField user_fields[] = { { "itemMeta", T_PROFILE, 8 } };
     static const FakeField level_fields[] = { { "uniqId", T_I32, 8 }, { "map", T_MAP, 16 } };
     static const FakeField map_fields[] = { { "id", T_STRING, 8 } };
@@ -301,9 +348,9 @@ static void buildHashLink(void) {
     defineClass(T_GAME_CLASS, "$pr.Game", 0, game_class_fields, 1);
     defineClass(T_GAME, "pr.Game", 0, game_fields, 3);
     defineClass(T_ENTITY, "Entity", 0, entity_fields, 3);
-    defineClass(T_HERO, "en.Hero", T_ENTITY, hero_fields, 2);
-    defineClass(T_OTHER_HERO, "en.Mob", T_ENTITY, hero_fields, 2);
-    defineClass(T_GAME_DATA, "tool.GameData", 0, data_fields, 2);
+    defineClass(T_HERO, "en.Hero", T_ENTITY, hero_fields, 4);
+    defineClass(T_OTHER_HERO, "en.Mob", T_ENTITY, hero_fields, 4);
+    defineClass(T_GAME_DATA, "tool.GameData", 0, data_fields, 5);
     defineClass(T_USER, "User", 0, user_fields, 1);
     defineClass(T_PROFILE, "tool.ItemMetaManager", 0, NULL, 0);
     defineClass(T_LEVEL, "en.Level", 0, level_fields, 2);
@@ -337,6 +384,9 @@ static void buildHashLink(void) {
     setInt(hero, LIFE_OFFSET, 90);
     setInt(hero, MAX_LIFE_OFFSET, 100);
     setInt(hero, CELLS_OFFSET, 1);
+    setInt(hero, CURSE_OFFSET, 3);
+    setInt(data, DEBT_OFFSET, 40);
+    setDouble(data, GAME_TIME_OFFSET, 321.25);
     setInt(level, 8, 35);
 
     fake_code = (hl_code){ .version = DC_HL_CODE_VERSION, .ntypes = DC_HL_CODE_TYPES,
@@ -369,6 +419,8 @@ static void *dcPlatformExport(uintptr_t image, const char *symbol) {
         if (strcmp(symbol, "hl_dyn_geti") == 0) return (void *)fakeGetI;
         if (strcmp(symbol, "hl_dyn_seti") == 0) return (void *)fakeSetI;
         if (strcmp(symbol, "hl_dyn_getp") == 0) return (void *)fakeGetP;
+        if (strcmp(symbol, "hl_dyn_getd") == 0) return (void *)fakeGetD;
+        if (strcmp(symbol, "hl_dyn_setd") == 0) return (void *)fakeSetD;
         if (strcmp(symbol, "hl_add_root") == 0) return (void *)fakeAddRoot;
     }
     if (image == imageBase(LIBSDL2) && strcmp(symbol, "SDL_GL_SwapWindow") == 0) return (void *)fakeSwapWindow;
@@ -449,6 +501,7 @@ EXPORTED void fixtureBreak(int what) {
     case 10: renameSymbol(SDL_HDLL, "_SDL_GL_SwapWindow"); break; /* no such import */
     case 11: put32(images[EXECUTABLE].memory + 12, DC_MH_DYLIB); break; /* not an executable */
     case 12: put32(images[EXECUTABLE].memory + VARIABLES_VM + 8, 2); break; /* two modules */
+    case 13: hidden_export = "hl_dyn_setd"; break;
     default: break;
     }
 }
@@ -466,6 +519,11 @@ static void retype(int owner, const char *name, int type) {
 EXPORTED void fixtureChangeLayout(int what) {
     if (what == 1) retype(T_GAME_DATA, "money", T_F64);
     if (what == 2) retype(T_GAME, "hero", T_OTHER_HERO);
+    if (what == 3) retype(T_GAME_DATA, "gameTimeS", T_I32);
+    if (what == 4) retype(T_GAME_DATA, "stopGameTime", T_I32);
+    if (what == 5) retype(T_GAME_DATA, "debt", T_F64);
+    if (what == 6) retype(T_HERO, "curseCounter", T_BOOL);
+    if (what == 7) retype(T_HERO, "assistMapRevealed", T_I32);
 }
 
 /* A prepared world with no run, or with one. */
@@ -473,6 +531,15 @@ EXPORTED void fixtureInRun(int in_run) { setPointer(class_object, 8, in_run ? ga
 EXPORTED void fixtureSetMoney(int value) { setInt(data, MONEY_OFFSET, value); }
 EXPORTED int fixtureMoney(void) { return getInt(data, MONEY_OFFSET); }
 EXPORTED void fixtureSetRun(int run) { setInt(data, RUN_OFFSET, run); }
+EXPORTED void fixtureSetGameTime(double value) { setDouble(data, GAME_TIME_OFFSET, value); }
+EXPORTED double fixtureGameTime(void) { return getDouble(data, GAME_TIME_OFFSET); }
+EXPORTED void fixtureSetStopGameTime(int stopped) { data[STOP_GAME_TIME_OFFSET] = (uint8_t)stopped; }
+EXPORTED int fixtureStopGameTime(void) { return data[STOP_GAME_TIME_OFFSET]; }
+EXPORTED void fixtureSetMapRevealed(int revealed) { hero[MAP_REVEALED_OFFSET] = (uint8_t)revealed; }
+/* What the game's own code keeps: these are only ever written by game methods. */
+EXPORTED int fixtureCells(void) { return getInt(hero, CELLS_OFFSET); }
+EXPORTED int fixtureCurse(void) { return getInt(hero, CURSE_OFFSET); }
+EXPORTED int fixtureDebt(void) { return getInt(data, DEBT_OFFSET); }
 EXPORTED void fixtureNewProfile(void) {
     profile = instance(T_PROFILE);
     setPointer(user, 8, profile);
@@ -543,6 +610,10 @@ EXPORTED void fixtureLayout(int *output) {
         DC_REQUEST_HEADER_SIZE, DC_FIELD_COUNT, DC_FIELD_MONEY, DC_FIELD_CELLS, DC_FIELD_LIFE, DC_FIELD_MAX_LIFE,
         DC_FIELD_PROFILE_GENERATION, DC_TRAILING_TOKENS, DC_OPERATION_STATUS, DC_OPERATION_MONEY,
         DC_MONEY_MINIMUM, DC_MONEY_MAXIMUM,
+        DC_FIELD_DEBT, DC_FIELD_CURSE_COUNTER, DC_FIELD_GAME_TIME, DC_FIELD_STOP_GAME_TIME,
+        DC_TRAILING_OUTCOME, DC_TRAILING_LEVEL, DC_TRAILING_SCENE, DC_TRAILING_MAP_REVEALED,
+        DC_OPERATION_GAME_TIME, DC_GAME_TIME_MINIMUM, DC_GAME_TIME_MAXIMUM, DC_OPERATION_STOP_GAME_TIME,
+        DC_DECIMAL_SCALE,
     };
     memcpy(output, values, sizeof(values));
 }

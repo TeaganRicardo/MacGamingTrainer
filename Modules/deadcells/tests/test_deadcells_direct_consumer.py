@@ -22,15 +22,31 @@ from core.command_mailbox import (  # noqa: E402
     _bind_library,
 )
 from games.deadcells.runtime import fields  # noqa: E402
-from games.deadcells.runtime.fields import EDITABLE, EQUIPMENT_SLOTS, FIELDS, REQUEST_HEADER  # noqa: E402
+from games.deadcells.runtime.fields import (  # noqa: E402
+    DECIMAL_SCALE, EDITABLE, EQUIPMENT_SLOTS, FIELDS, REQUEST_HEADER,
+)
 
 MONEY = EDITABLE["money"][0]
+GAME_TIME = EDITABLE["gameTimeS"][0]
+STOP_GAME_TIME = EDITABLE["stopGameTime"][0]
+WRITTEN = {MONEY, GAME_TIME, STOP_GAME_TIME}
 TOKENS = 2 + len(FIELDS) + 14 + len(EQUIPMENT_SLOTS)
 INDEX = {field.name: index for index, field in enumerate(FIELDS)}
+# The trailing observations in the order session.py's _observation unpacks them.
+TRAILING = ("item", "level", "outcome", "detail", "biome", "scene", "remaining", "total", "revealed", "dlc",
+            "mutations", *EQUIPMENT_SLOTS, "shop", "collector", "wardrobe")
+TRAIL = {name: index for index, name in enumerate(TRAILING)}
+# The FIELDS values and trailing observations this consumer reads.
+READ = ("money", "cells", "debt", "life", "maxLife", "curseCounter", "gameTimeS", "stopGameTime",
+        "runeProfileGeneration")
+READ_TRAILING = ("outcome", "biome", "scene", "revealed")
 NOT_IN_RUN, UNSUPPORTED, MALFORMED, INVALID_VALUE, LAYOUT_MISMATCH, WRITE_UNCONFIRMED = range(6)
+# Values the overlay changes through game methods (build_live_boot.py
+# apply_field), not as plain fields: refused natively, never faked by a write.
+METHOD_WRITES = ("cells", "debt", "life", "healings", "curseCounter", "heroInfection")
 # Every other operation the overlay understands; none may run natively yet.
 OTHER_OPERATIONS = sorted(
-    {operation for operation, _ in EDITABLE.values() if operation != MONEY}
+    {operation for operation, _ in EDITABLE.values() if operation not in WRITTEN}
     | {getattr(fields, name) for name in (
         "SPAWN_EQUIPMENT", "DISABLE_EFFECTS", "ADD_MUTATION", "REMOVE_MUTATION", "ADD_AFFIX", "REMOVE_AFFIX",
         "REVEAL_MAP", "ACTIVATE_TELEPORTERS", "SPAWN_ENEMY", "TAKE_EXIT", "CLEAR_ROOM", "ADD_SCROLL",
@@ -73,8 +89,11 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         api.fixtureSetLevelId.argtypes = [ctypes.c_char_p]
         for name in ("fixtureSetup", "fixtureBreak", "fixtureForeignSlot", "fixtureSlotWriteFault",
                      "fixtureIgnoreWrites", "fixtureChangeLayout", "fixtureInRun", "fixtureSetMoney", "fixtureSetRun",
-                     "fixtureNewProfile", "fixtureSetLevelId", "fixtureFrame"):
+                     "fixtureNewProfile", "fixtureSetLevelId", "fixtureFrame", "fixtureSetGameTime",
+                     "fixtureSetStopGameTime", "fixtureSetMapRevealed"):
             getattr(api, name).restype = None
+        api.fixtureSetGameTime.argtypes = [ctypes.c_double]
+        api.fixtureGameTime.restype = ctypes.c_double
         api.fixtureSetup()
         self.diagnostic = ctypes.create_string_buffer(256)
         self.sequence = 0
@@ -140,22 +159,39 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
     def field(tokens, name):
         return tokens[2 + INDEX[name]]
 
+    @staticmethod
+    def trailing(tokens, name):
+        return tokens[2 + len(FIELDS) + TRAIL[name]]
+
+    def unchanged_game(self):
+        """What a refused or lowered request must leave as the fixture set it up."""
+        self.assertEqual((self.api.fixtureMoney(), self.api.fixtureGameTime(), self.api.fixtureStopGameTime()),
+                         (606, 321.25, 0))
+        self.assertEqual((self.api.fixtureCells(), self.api.fixtureCurse(), self.api.fixtureDebt()), (1, 3, 40))
+
     # -- tests --
 
     def test_layout_copies_match_fields_py(self):
-        values = (ctypes.c_int * 12)()
+        values = (ctypes.c_int * 25)()
         self.api.fixtureLayout(values)
-        money = FIELDS[INDEX["money"]]
+        money, game_time = FIELDS[INDEX["money"]], FIELDS[INDEX["gameTimeS"]]
+        self.assertEqual((game_time.kind, FIELDS[INDEX["stopGameTime"]].kind), ("number", "boolean"))
         self.assertEqual(list(values), [
             REQUEST_HEADER.size, len(FIELDS), INDEX["money"], INDEX["cells"], INDEX["life"], INDEX["maxLife"],
-            INDEX["runeProfileGeneration"], 14 + len(EQUIPMENT_SLOTS), 0, MONEY, money.minimum, money.maximum,
+            INDEX["runeProfileGeneration"], len(TRAILING), 0, MONEY, money.minimum, money.maximum,
+            INDEX["debt"], INDEX["curseCounter"], INDEX["gameTimeS"], INDEX["stopGameTime"],
+            TRAIL["outcome"], TRAIL["biome"], TRAIL["scene"], TRAIL["revealed"],
+            GAME_TIME, game_time.minimum * DECIMAL_SCALE, game_time.maximum * DECIMAL_SCALE, STOP_GAME_TIME,
+            DECIMAL_SCALE,
         ])
+        self.assertEqual(len(TRAILING), 14 + len(EQUIPMENT_SLOTS))
 
     def test_identity_and_runtime_refusals_change_nothing(self):
         cases = {
             1: "deadcells", 2: "libhl.dylib", 3: "sdl.hdll", 4: "libSDL2-2.0.0.dylib", 5: "hlboot.dat",
             6: "module list", 7: "exactly one loaded libhl.dylib", 8: "exactly one loaded sdl.hdll",
             9: "hl_dyn_seti", 10: "SDL_GL_SwapWindow import", 11: "deadcells", 12: "exactly one HashLink module",
+            13: "hl_dyn_setd",
         }
         for what, expected in cases.items():
             with self.subTest(what=what):
@@ -206,15 +242,35 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.ready()
         tokens = self.observe()
         self.assertEqual(int(tokens[1]), 12)
-        self.assertEqual([self.field(tokens, name) for name in ("money", "cells", "life", "maxLife")],
-                         ["606", "1", "90", "100"])
+        self.assertEqual(
+            [self.field(tokens, name) for name in READ[:-1]],
+            ["606", "1", "40", "90", "100", "3", "321.25", "false"])
         first = self.field(tokens, "runeProfileGeneration")
         self.assertEqual(first, "1")
-        trailing = tokens[2 + len(FIELDS):]
-        self.assertEqual(trailing[2:6], ["blocked", "-", "PrisonStart", "35"])
-        observed = {INDEX[name] for name in ("money", "cells", "life", "maxLife", "runeProfileGeneration")}
+        self.assertEqual([self.trailing(tokens, name) for name in READ_TRAILING],
+                         ["blocked", "PrisonStart", "35", "false"])
+        self.assertEqual(self.trailing(tokens, "detail"), "-")
+        observed = {INDEX[name] for name in READ}
         unobserved = [token for index, token in enumerate(tokens[2:2 + len(FIELDS)]) if index not in observed]
-        self.assertEqual(set(unobserved) | set(trailing[:2]) | set(trailing[6:]), {"-"})
+        read_trailing = {TRAIL[name] for name in READ_TRAILING}
+        unread_trailing = [token for index, token in enumerate(tokens[2 + len(FIELDS):]) if index not in read_trailing]
+        # Malaise, flasks, tiers and the rest come only from game methods or overlay effects.
+        self.assertEqual(set(unobserved) | set(unread_trailing), {"-"})
+        self.assertEqual(self.field(tokens, "heroInfection"), "-")
+        self.assertEqual(self.field(tokens, "healings"), "-")
+        self.api.fixtureSetStopGameTime(1)
+        self.api.fixtureSetMapRevealed(1)
+        tokens = self.observe()
+        self.assertEqual((self.field(tokens, "stopGameTime"), self.trailing(tokens, "revealed")), ("true", "true"))
+        # Game time is the exact binary64; a value with no finite reading is unobserved.
+        for value, text in ((0.1, "0.1"), (604799.99, "604799.99"), (1e-7, "1e-07"), (0.0, "0"),
+                            (1 / 3, "0.3333333333333333")):
+            self.api.fixtureSetGameTime(value)
+            token = self.field(self.observe(), "gameTimeS")
+            self.assertEqual((token, float(token)), (text, value))
+        for value in (float("inf"), float("nan")):
+            self.api.fixtureSetGameTime(value)
+            self.assertEqual(self.field(self.observe(), "gameTimeS"), "-")
         # The generation stays constant for the same profile and advances monotonically on change.
         self.assertEqual(self.field(self.observe(), "runeProfileGeneration"), first)
         self.api.fixtureNewProfile()
@@ -242,6 +298,16 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.ready()
         self.api.fixtureChangeLayout(2)
         self.refused(LAYOUT_MISMATCH)
+        # Each newly read field is verified by its kind before anything is read or written.
+        for what in range(3, 8):
+            with self.subTest(layout=what):
+                self.setUp()
+                self.ready()
+                self.api.fixtureChangeLayout(what)
+                self.refused(LAYOUT_MISMATCH)
+                self.refused(LAYOUT_MISMATCH, GAME_TIME, 5)
+                self.refused(LAYOUT_MISMATCH, STOP_GAME_TIME, 1)
+                self.unchanged_game()
 
     def test_gold_set_reads_back_and_restores(self):
         self.ready()
@@ -258,14 +324,59 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(self.api.fixtureMoney(), before)
         self.assertFalse(self.api.fixtureTainted())
 
+    def test_game_time_set_reads_back_and_restores(self):
+        self.ready()
+        tokens = self.observe(GAME_TIME, 12345)
+        self.assertEqual(float(self.field(tokens, "gameTimeS")), 12345 / DECIMAL_SCALE)
+        self.assertEqual(self.trailing(tokens, "outcome"), "blocked")
+        self.assertEqual(self.api.fixtureGameTime(), 123.45)
+        for hundredths in (0, 60_480_000, 32125):
+            tokens = self.observe(GAME_TIME, hundredths)
+            self.assertEqual(float(self.field(tokens, "gameTimeS")), hundredths / DECIMAL_SCALE)
+            self.assertEqual(round(float(self.field(tokens, "gameTimeS")) * DECIMAL_SCALE), hundredths)
+        self.assertEqual(self.api.fixtureGameTime(), 321.25)
+        for value in (-1, 60_480_001, 2**31 - 1):
+            self.refused(INVALID_VALUE, GAME_TIME, value)
+        self.unchanged_game()
+        # A value the field already holds needs no write, so none can go missing.
+        self.api.fixtureIgnoreWrites(1)
+        self.assertEqual(self.field(self.observe(GAME_TIME, 32125), "gameTimeS"), "321.25")
+        self.assertFalse(self.api.fixtureTainted())
+
+    def test_timer_freeze_set_reads_back_and_restores(self):
+        self.ready()
+        tokens = self.observe(STOP_GAME_TIME, 1)
+        self.assertEqual(self.field(tokens, "stopGameTime"), "true")
+        self.assertEqual(self.api.fixtureStopGameTime(), 1)
+        self.assertEqual(self.field(self.observe(STOP_GAME_TIME, 1), "stopGameTime"), "true")
+        self.assertEqual(self.field(self.observe(STOP_GAME_TIME, 0), "stopGameTime"), "false")
+        for value in (-1, 2, 255):
+            self.refused(INVALID_VALUE, STOP_GAME_TIME, value)
+        self.unchanged_game()
+        self.assertFalse(self.api.fixtureTainted())
+
+    def test_values_changed_through_game_methods_are_refused_not_written(self):
+        self.ready()
+        for name in METHOD_WRITES:
+            with self.subTest(field=name):
+                text = self.refused(UNSUPPORTED, EDITABLE[name][0], 0)
+                self.assertIn(f"operation {EDITABLE[name][0]} ", text)
+        self.unchanged_game()
+
     def test_action_for_another_run_is_lowered_to_status(self):
         self.ready()
         self.api.fixtureSetRun(13)
         tokens = self.observe(MONEY, 99, run=12)
         self.assertEqual(int(tokens[1]), 13)
         self.assertEqual(self.field(tokens, "money"), "606")
-        self.assertEqual(self.api.fixtureMoney(), 606)
+        for operation, value in ((GAME_TIME, 5), (STOP_GAME_TIME, 1)):
+            tokens = self.observe(operation, value, run=12)
+            self.assertEqual((int(tokens[1]), self.field(tokens, "gameTimeS"), self.field(tokens, "stopGameTime")),
+                             (13, "321.25", "false"))
+        self.unchanged_game()
         self.assertEqual(self.field(self.observe(MONEY, 99, run=13), "money"), "99")
+        self.assertEqual(self.field(self.observe(GAME_TIME, 5, run=13), "gameTimeS"), "0.05")
+        self.assertEqual(self.field(self.observe(STOP_GAME_TIME, 1, run=13), "stopGameTime"), "true")
 
     def test_every_other_operation_is_refused_as_unsupported(self):
         self.ready()
@@ -296,6 +407,24 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.api.fixtureFrame(1, 0)
         self.assertEqual(self.api.fixtureMoney(), 606)
         self.assertEqual(self.api.fixtureSwaps(), 3)
+
+    def test_unconfirmed_value_writes_are_unknown_and_taint(self):
+        for operation, value in ((GAME_TIME, 12345), (STOP_GAME_TIME, 1)):
+            with self.subTest(operation=operation):
+                self.setUp()
+                self.ready()
+                self.api.fixtureIgnoreWrites(1)
+                sequence = self.submit(operation, value)
+                outcome, status, text = self.read(sequence)
+                self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(WRITE_UNCONFIRMED)), text)
+                self.assertIn("readback", text)
+                self.assertTrue(self.api.fixtureTainted())
+                self.api.fixtureIgnoreWrites(0)
+                packet = REQUEST_HEADER.pack(self.sequence + 1, operation, value, 12, 0)
+                self.assertEqual(self.api.MGTMailboxSubmit(*self.lease, self.sequence + 1, packet, len(packet)),
+                                 POISONED)
+                self.api.fixtureFrame(1, 0)
+                self.unchanged_game()
 
     def test_warm_reconnect_reuses_the_hook_without_a_second_bootstrap(self):
         self.assertEqual(self.connect(), INSTALL_FAILURE)  # no hook yet
