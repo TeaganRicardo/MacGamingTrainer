@@ -2789,15 +2789,16 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(HadesWorkbenchSection.visible == [.values, .common, .boons, .resources, .rooms, .management],
                   "workbench order lost native rooms panel")
             check(HadesWorkbenchCatalog.orderedShortcutActions == [.invincibility, .infiniteHealth, .infiniteMoney,
-                .infiniteRerolls, .fullGodGauge, .infiniteAmmo, .forceEnableRerolls, .decreaseGameSpeed, .increaseGameSpeed,
+                .infiniteRerolls, .fullGodGauge, .infiniteAmmo, .forceEnableRerolls, .autoFishing, .freezeTightDeadline,
+                .decreaseGameSpeed, .increaseGameSpeed,
                 .boonRarityEnabled, .openSellTraits,
                 .moneyMultiplierEnabled, .resourceMultiplierEnabled, .generateFishing, .applyWorldExit,
                 .applyWorldOccurrence, .generateChamberObject, .generateChaosGate, .spawnOlympian, .spawnPickup,
                 .spawnSpecial, .disableAll],
                   "shortcut order drifted from visible workbench")
-            check(HadesShortcutAction.spawnOlympian.defaultChord.displayText == "⌃⌥O"
-                  && HadesShortcutAction.spawnPickup.defaultChord.displayText == "⌃⌥P"
-                  && HadesShortcutAction.spawnSpecial.defaultChord.displayText == "⌃⌥A",
+            check(HadesShortcutAction.spawnOlympian.defaultChord.displayText == "⌃⌥A"
+                  && HadesShortcutAction.spawnPickup.defaultChord.displayText == "⌃⌥S"
+                  && HadesShortcutAction.spawnSpecial.defaultChord.displayText == "⌃⌥D",
                   "Generate row shortcuts drifted")
             func searchFunctions(_ query: String) -> [HadesWorkbenchEntry] {
                 HadesWorkbenchCatalog.matches(query, resources: model.resourceCatalog, worldTerms: model.worldTerms) { key in
@@ -2807,6 +2808,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
             check(searchFunctions("profile").contains { $0.section == .management && $0.id == "hades.manage.profiles" }
                   && searchFunctions("disable").contains { $0.id == "shortcut.disableAll" }
                   && searchFunctions("无敌").contains { $0.id == "shortcut.invincibility" }
+                  && searchFunctions("自动钓鱼").contains { $0.id == "shortcut.autoFishing" && $0.section == .common }
+                  && searchFunctions("Tight Deadline").contains { $0.id == "shortcut.freezeTightDeadline" && $0.section == .common }
                   && searchFunctions("gem").contains { $0.section == .resources && $0.resource != nil }
                   && searchFunctions("稀有度").contains { $0.id == "shortcut.boonRarityEnabled" && $0.section == .boons }
                   && searchFunctions("damage").contains { $0.requiresExpandedMetrics && $0.section == .values }

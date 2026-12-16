@@ -9,6 +9,7 @@ local trainerFlag = "MacGamingTrainer.Hades"
 local defaults = {
   invincibility = false, moneyNoDecrease = false, rerollsNoDecrease = false,
   fullGodGauge = false, fullHealth = false, infiniteAmmo = false, forceRerolls = false,
+  autoFishing = false, freezeTightDeadline = false,
   boonRarityEnabled = false, moneyMultiplierEnabled = false, resourceMultiplierEnabled = false,
   damageMultiplier = 1, incomingDamageMultiplier = 1, moveSpeedMultiplier = 1,
   attackSpeedMultiplier = 1, dashBonus = 0, moneyMultiplier = 2, resourceMultiplier = 2,
@@ -71,9 +72,9 @@ local function activeRunRoom()
   local room = CurrentRun.CurrentRoom
   if type(room) == "table" then return room end
 end
--- These toggles act only on a run room's loot, shops, money and rerolls. In the
--- House and the Courtyard they wait for the next run.
+-- In the House and the Courtyard these toggles wait for the next run.
 local runOnlyFeatures = {
+  autoFishing = true, freezeTightDeadline = true,
   moneyNoDecrease = true, rerollsNoDecrease = true, forceRerolls = true,
   boonRarityEnabled = true, moneyMultiplierEnabled = true,
 }
@@ -459,9 +460,50 @@ local function restoreRerollDoors()
     runtime.rerollDoors[door] = nil
   end
 end
+local fishingOwner
+local function reelAtBite()
+  local owner = fishingOwner
+  if not owner then return end
+  local unit = owner.unit
+  if not sameOwner(owner.run, unit) or activeRunRoom() ~= owner.room
+      or unit.IsDead or not unit.FishingStarted or unit.FishingInput then
+    fishingOwner = nil
+  elseif runtime.features.autoFishing and unit.FishingState == "Perfect" then
+    -- Keep the native listener and catch settlement. Unlike notify(), this
+    -- cannot leave a queued press for a later cast.
+    fishingOwner = nil
+    notifyExistingWaiters("FishingInput")
+  end
+end
 local world
 local function installHooks()
   if type(SaveIgnores) == "table" then SaveIgnores.MacGamingTrainerHades = true end
+  hook("WaitForFishingInput", function(original)
+    return function(...)
+      local room = activeRunRoom()
+      if room then fishingOwner = { run = CurrentRun, unit = hero(), room = room } end
+      return original(...)
+    end
+  end)
+  -- Main.lua calls UpdateTimers before resuming any ready threads. At that
+  -- boundary the Perfect state is still readable even after a frame stall
+  -- longer than its native window; a separate watcher could run too late.
+  hook("UpdateTimers", function(original)
+    return function(elapsed)
+      original(elapsed)
+      reelAtBite()
+    end
+  end)
+  -- Both the countdown and its penalty loop use this predicate. The run clock
+  -- and native additions of time on region changes do not.
+  hook("IsBiomeTimerPaused", function(original)
+    return function(...)
+      if runtime.features.freezeTightDeadline and activeRunRoom() and CurrentRun.ActiveBiomeTimer then
+        return true
+      end
+      return original(...)
+    end
+  end)
   hook("Save", function(original)
     return function(...)
       SaveIgnores.MacGamingTrainerHades = true
@@ -1018,6 +1060,13 @@ function runtime.status()
     -- is the loaded save's resources.
     local owned = alive and (runRoom or not runOnlyFeatures[name])
     if name == "resourceMultiplierEnabled" or name == "resourceMultiplier" then owned = resourcesReady end
+    if name == "autoFishing" then
+      owned = owned and runtime.hooks.WaitForFishingInput ~= nil and runtime.hooks.WaitForFishingInput == WaitForFishingInput
+        and runtime.hooks.UpdateTimers ~= nil and runtime.hooks.UpdateTimers == UpdateTimers
+    elseif name == "freezeTightDeadline" then
+      owned = owned and CurrentRun.ActiveBiomeTimer == true and runtime.hooks.IsBiomeTimerPaused ~= nil
+        and runtime.hooks.IsBiomeTimerPaused == IsBiomeTimerPaused
+    end
     activeFeatures[name] = requested and owned
     dormantFeatures[name] = requested and not owned
   end

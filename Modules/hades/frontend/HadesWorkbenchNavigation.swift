@@ -128,6 +128,8 @@ enum HadesWorkbenchCatalog {
         .fullGodGauge,
         .infiniteAmmo,
         .forceEnableRerolls,
+        .autoFishing,
+        .freezeTightDeadline,
         .decreaseGameSpeed,
         .increaseGameSpeed,
         .boonRarityEnabled,

@@ -385,7 +385,7 @@ with tempfile.TemporaryDirectory(prefix='hades-combat-preferences-') as director
                         'boonForceLegendary', 'boonForceDuo',
                         'fishingChance', 'chaosGateChance',
                         'healthLock', 'moneyLock', 'rerollsLock',
-                        'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
+                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                         'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
     }
     store.path.write_text(json.dumps({'schemaVersion': 1, 'features': historical}))

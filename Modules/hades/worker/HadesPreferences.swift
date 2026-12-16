@@ -8,11 +8,12 @@ import Foundation
 /// files stay untouched: enumerating profiles must never migrate them on disk.
 enum HadesPreferences {
     typealias Fields = [String: Any]
-    static let versions = 1...6
+    static let versions = 1...7
     static let aliases = ["fullHealth": "infiniteHealth", "moneyNoDecrease": "infiniteMoney",
                           "rerollsNoDecrease": "infiniteRerolls", "forceRerolls": "forceEnableRerolls"]
     static let toggles: Set<String> = [
         "invincibility", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteHealth",
+        "autoFishing", "freezeTightDeadline",
         "infiniteAmmo", "forceEnableRerolls", "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
     ]
     static let multipliers: Set<String> = [
@@ -94,6 +95,7 @@ enum HadesPreferences {
 
     private static func shape(_ keys: Set<String>, _ version: Int) -> Bool {
         var required = Set(defaults.keys)
+        if version < 7 { required.subtract(["autoFishing", "freezeTightDeadline"]) }
         if version < 6 {
             required.subtract(["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier",
                                "resourceMultiplier", "resourceLocks"])
