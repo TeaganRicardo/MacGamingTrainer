@@ -4,7 +4,7 @@ import TrainerCore
 
 /// An unfinished member request belongs to its table in the open document,
 /// including its correction when the structure sheet is temporarily closed.
-struct Hades2SaveAdvancedMembershipDraft {
+struct Hades2SaveAdvancedMembershipDraft: Equatable {
     var keyType = "string"
     var key = ""
     var value = "{\"luaType\":\"string\",\"value\":\"\"}"
