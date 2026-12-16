@@ -57,35 +57,50 @@ let session = try open(1)
 let zh = try query(session, "progression", "Lightning Strike", "zh-CN")
 precondition(zh.first { $0["id"] as? String == zeus }?["name"] as? String == "闪电攻击")
 let absent = try query(session, "all", "神圣攻击")
-precondition(absent.first { $0["id"] as? String == athena }?["displayValue"] as? String == "0")
+precondition(absent.first { $0["id"] as? String == athena }?["displayValue"] as? String == "false")
 let detail = try request("detail", session, ["entryId": athena])["row"] as! SaveObject
 precondition(detail["id"] as? String == athena && detail["typedValue"] != nil)
 let quests = try query(session, "narrative", "Distant Relatives", "zh-CN")
 let missingQuest = quests.first { $0["id"] as? String == olympians }!
 precondition((missingQuest["choices"] as! [SaveObject]).map { $0["name"] as! String } == ["未记录", "已解锁", "已完成", "已领取"])
 precondition(quests.contains { $0["id"] as? String == olympiansViewed && $0["ownerId"] as? String == "prophecy:MeetOlympians" })
-try refuse { try stage(session, zeus, count(-1)) }
-try refuse { try stage(session, zeus, count(1.5)) }
-try refuse { try stage(session, zeus, count(9_007_199_254_740_992)) }
-try refuse { try stage(session, "traitTaken:InventedBoon", count(1)) }
+try refuse { try stage(session, zeus, count(0)) }
+try refuse { try stage(session, zeus, count(1)) }
+try refuse { try stage(session, "traitTaken:PoseidonWeaponTrait", .boolean(true)) }
+try refuse { try stage(session, "traitTaken:InventedBoon", .boolean(true)) }
 try refuse { try stage(session, "prophecyStatus:DefaultQuestItem", status("Complete")) }
 try refuse { try stage(session, olympians, status("Pending")) }
 try refuse { try stage(session, olympiansViewed, count(1)) }
 
-_ = try stage(session, zeus, count(0))
-_ = try stage(session, athena, count(3))
+_ = try stage(session, zeus, .boolean(false))
+_ = try stage(session, athena, .boolean(true))
 _ = try stage(session, first, .none)
 _ = try stage(session, olympians, status("CashedOut"))
 _ = try stage(session, firstViewed, .boolean(false))
 let preview = try stage(session, olympiansViewed, .boolean(true))
 precondition(preview["count"] as? Int == 6 && preview["effectCount"] as? Int == 0)
 let firstStatusPath = "p:\(session["baselineGeneration"]!):0/1/3/1"
-try refuse { try stage(session, firstStatusPath, status("Unlocked")) }
+try refuse { try stage(session, firstStatusPath, status("Complete")) }
 let saved = try request("apply", session)
 precondition(saved["verified"] as? Bool == true && saved["changeCount"] as? Int == 6)
 
+let claim = try open(3)
+let claimID = "questClaim:SwordHammerUpgrades"
+let statusID = "prophecyStatus:SwordHammerUpgrades"
+let reviewed = try stage(claim, claimID, .boolean(true))
+precondition(reviewed["effectCount"] as? Int == 3)
+try refuse { try stage(claim, statusID, status("CashedOut")) }
+let retainedClaim = try request("review", claim)
+precondition((retainedClaim["actions"] as! [SaveObject]).map { $0["id"] as? String } == [claimID])
+_ = try request("unstage", claim, ["entryId": claimID])
+let direct = try stage(claim, statusID, status("CashedOut"))
+precondition(direct["effectCount"] as? Int == 0)
+try refuse { try stage(claim, claimID, .boolean(true)) }
+let retainedDirect = try request("review", claim)
+precondition((retainedDirect["actions"] as! [SaveObject]).map { $0["id"] as? String } == [statusID])
+
 let duplicate = try open(2)
-try refuse { try stage(duplicate, zeus, count(5)) }
+try refuse { try stage(duplicate, zeus, .boolean(true)) }
 print("hades_offline_permanent_collection_and_prophecy_progress_ok")
 '''
 
@@ -102,15 +117,18 @@ if __name__ == "__main__":
             shutil.copyfile(MODULE / "backend" / name, base / "backend" / name)
         current = {"Hero": {"Traits": [{"Name": "ZeusWeaponTrait"}]}, "Untouched": 3}
         state = {
-            "TraitsTaken": {"ZeusWeaponTrait": 7, "FutureTrait": 9},
+            "TraitsTaken": {"ZeusWeaponTrait": True, "PoseidonWeaponTrait": 7, "FutureTrait": 9},
             "QuestStatus": {"FirstClear": "Unlocked", "UnknownProphecy": "Future"},
             "QuestsViewed": {"FirstClear": True},
             "Resources": {"MetaPoints": 12},
             "LifetimeResourcesGained": {"MetaPoints": 13},
         }
         (saves / "Profile1.sav").write_bytes(build_save(state={"GameState": state, "CurrentRun": current}))
-        duplicate = {"GameState": {"TraitsTaken": Entries([("ZeusWeaponTrait", 1), ("ZeusWeaponTrait", 2)])}}
+        duplicate = {"GameState": {"TraitsTaken": Entries([("ZeusWeaponTrait", True), ("ZeusWeaponTrait", False)])}}
         (saves / "Profile2.sav").write_bytes(build_save(state=duplicate))
+        (saves / "Profile3.sav").write_bytes(build_save(state={"GameState": {
+            "QuestStatus": {"SwordHammerUpgrades": "Complete"}, "Resources": {"Gems": 7},
+        }}))
 
         main, binary = base / "main.swift", base / "save-progress"
         main.write_text(HARNESS)
@@ -129,7 +147,7 @@ if __name__ == "__main__":
         launch_fixture([binary, base], journey="hades.save_progress", provisional=True, env=dict(os.environ, HOME=str(base)), check=True)
         saved = HadesSaveDocument.load(saves / "Profile1.sav").lua_state
         state = saved["GameState"]
-        assert dict(state["TraitsTaken"].items()) == {"AthenaWeaponTrait": 3, "FutureTrait": 9}
+        assert dict(state["TraitsTaken"].items()) == {"AthenaWeaponTrait": True, "PoseidonWeaponTrait": 7, "FutureTrait": 9}
         assert dict(state["QuestStatus"].items()) == {"MeetOlympians": "CashedOut", "UnknownProphecy": "Future"}
         assert dict(state["QuestsViewed"].items()) == {"MeetOlympians": True}
         assert dict(state["Resources"].items()) == {"MetaPoints": 12}

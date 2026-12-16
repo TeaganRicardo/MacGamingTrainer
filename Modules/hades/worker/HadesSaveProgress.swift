@@ -18,17 +18,15 @@ struct HadesSaveProgress {
         var domain: String { self == .trait ? "progression" : "narrative" }
         var missing: HadesLuaValue {
             switch self {
-            case .trait: .number(bits: 0)
+            case .trait, .viewed: .boolean(false)
             case .status: .none
-            case .viewed: .boolean(false)
             }
         }
     }
 
     static let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
-                                      "Expected a known prophecy status, viewed flag or exact nonnegative collection count.")
+                                      "Expected a known prophecy status or boolean progress flag.")
     static func owns(_ id: String) -> Bool { Kind.allCases.contains { id.hasPrefix($0.rawValue + ":") } }
-    private static let maxCount = 9_007_199_254_740_991
     private static let statuses: [(HadesLuaValue, String, String)] = [
         (.none, "Not recorded", "未记录"), (.string(Data("Unlocked".utf8)), "Unlocked", "已解锁"),
         (.string(Data("Complete".utf8)), "Complete", "已完成"), (.string(Data("CashedOut".utf8)), "Claimed", "已领取"),
@@ -83,15 +81,12 @@ struct HadesSaveProgress {
         return result
     }
 
-    /// Nil means remove the actual table entry, not leave a serialized zero.
+    /// An unset flag removes the actual table entry, just like an unseen record.
     func mutation(_ proposed: HadesLuaValue) throws -> HadesLuaValue? {
         switch (kind, proposed) {
-        case (.status, .none), (.viewed, .boolean(false)): return nil
+        case (.status, .none), (.trait, .boolean(false)), (.viewed, .boolean(false)): return nil
         case (.status, .string) where Self.statuses.contains(where: { $0.0.same(proposed) }): return proposed
-        case (.viewed, .boolean(true)): return proposed
-        case (.trait, .number(let bits)):
-            guard let count = Int(exactly: Double(bitPattern: bits)), (0...Self.maxCount).contains(count) else { break }
-            return count == 0 ? nil : proposed
+        case (.trait, .boolean(true)), (.viewed, .boolean(true)): return proposed
         default: break
         }
         throw Self.invalid
@@ -106,7 +101,7 @@ struct HadesSaveProgress {
         let group = quest ? (zh ? "命运清单" : "Fated List") : (zh ? "祝福收集记录" : "Boon collection")
         let warning = quest
             ? (zh ? "只更新存档中的任务记录，不发放奖励或判定是否符合条件。" : "Updates the saved quest record only. Does not grant a reward or evaluate eligibility.")
-            : (zh ? "修改累计选取记录，不装备祝福或修改当前挑战。" : "Updates the permanent acquisition count without equipping a boon or modifying the current run.")
+            : (zh ? "修改是否曾获得此祝福，不装备祝福或修改当前挑战。" : "Updates whether this boon has been collected; does not equip it or modify the current run.")
         var row: SaveObject = [
             "id": id, "domain": kind.domain, "name": quest ? label : title, "englishName": quest ? english : names["en"]!,
             "owner": title, "ownerId": ownerID, "group": group, "groupId": ownerID,
