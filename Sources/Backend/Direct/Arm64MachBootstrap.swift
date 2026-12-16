@@ -1,114 +1,210 @@
+#if canImport(Darwin)
 import Darwin
 import Foundation
 import MachO
 import MGTMailboxClient
 
-/// Loads the packaged mailbox into a running, prepared Hades II (#1488) without
-/// `debugserver`, LLDB, Xcode or Command Line Tools.
-///
-/// The worker never traces, stops or suspends the game. It starts one thread
-/// there, which loads the library and calls `MGTCommandMailboxDirectEntry`; the
-/// library finds its own safe point. A worker that dies at any moment therefore
-/// leaves a running game, and a started connection finishes without it.
-enum Hades2MachAttacher {
-    struct Request: Decodable {
-        let id: String
-        let pid: Int32
-        let identity: String
-        let executable: String
+/// What one arm64 game supplies for its first connection over Mach injection.
+/// The module reads it from its own files; nothing in a request names it.
+struct Arm64MachPlan {
+    /// Runtime facts discovered after verifying the running executable, used to
+    /// encode the module's opaque entry-point argument block.
+    struct EntryContext {
+        /// Runtime load address of the verified main executable.
+        let imageBase: UInt64
+        /// Monotonic nanosecond deadline (`CLOCK_MONOTONIC`) by which the entry
+        /// function must stop attempting changes to the target.
+        let deadlineNanoseconds: UInt64
+        /// Verified `LC_UUID` of the packaged helper dylib.
+        let helperUUID: UUID
+        /// Validated rendezvous socket path from the bootstrap request.
         let socketPath: String
-        let milliseconds: Int
+    }
 
-        var isCurrent: Bool {
-            guard let path = TrainerTargetExecutable.path(for: pid) else { return false }
-            return TrainerTargetExecutable(path).url.path == TrainerTargetExecutable(executable).url.path &&
-                ProcessLifetime.identify(pid)?.same(ProcessLifetime(pid: pid, identity: identity)) == true
+    /// Byte offsets inside the opaque entry-point argument block that
+    /// `Arm64MachBootstrap` polls after `dlopen` + `dlsym(entrySymbol)`.
+    struct CompletionLayout: Equatable {
+        /// Byte offset of the `_Atomic uint32_t` completion flag (non-zero when finished).
+        let doneOffset: UInt64
+        /// Byte offset of the `int32_t` install status written before setting `done`.
+        let statusOffset: UInt64
+        /// Optional byte offset and byte capacity of a NUL-terminated UTF-8 diagnostic buffer.
+        let outputOffset: UInt64?
+        let outputCapacity: Int
+
+        init(doneOffset: UInt64, statusOffset: UInt64, outputOffset: UInt64? = nil, outputCapacity: Int = 0) {
+            self.doneOffset = doneOffset
+            self.statusOffset = statusOffset
+            self.outputOffset = outputOffset
+            self.outputCapacity = outputCapacity
+        }
+
+        func fits(in size: Int) -> Bool {
+            guard size > 0, outputCapacity >= 0 else { return false }
+            let limit = UInt64(size)
+            guard doneOffset <= limit, limit - doneOffset >= 4,
+                  statusOffset <= limit, limit - statusOffset >= 4 else { return false }
+            if let outputOffset {
+                guard outputOffset <= limit, limit - outputOffset >= UInt64(outputCapacity) else { return false }
+            }
+            return true
         }
     }
 
-    struct Refusal: Error {
-        let code: String
-        let tainted: Bool
-        let diagnostic: String
+    /// Expected `LC_UUID` of the running arm64 main executable.
+    var executableUUID: UUID
+    /// Optional code-prefix checks at offsets in the main executable.
+    var code: [DirectBootstrapCodeCheck]
+    /// Packaged arm64 helper dylib. Any already-loaded copy with the same filename must carry its UUID.
+    var helper: URL
+    /// Exported `void *(*)(void *)` entry symbol inside `helper`.
+    var entrySymbol: String
+    /// Where the entry function writes completion, status, and optional diagnostic bytes.
+    var completion: CompletionLayout
+    /// Status code indicating nothing changed yet and the caller may retry (`runtime_not_ready`).
+    var notReadyStatus: Int32 = -4
+    /// Builds the opaque byte payload passed as `raw_arg` to `entrySymbol`.
+    var makeArguments: (EntryContext) throws -> Data
+}
 
-        init(_ code: String, _ diagnostic: String, tainted: Bool = false) {
-            self.code = code
-            self.tainted = tainted
-            self.diagnostic = diagnostic
-        }
-    }
-
-    private struct Symbols: Decodable {
-        struct Symbol: Decodable { let rva: UInt64, prefix: String? }
-        let symbols: [String: Symbol]
-    }
-
-    private struct Manifest: Decodable {
-        struct Build: Decodable { let uuid: UUID }
-        let supportedBuild: Build
-    }
+/// The first connection to a running native arm64 game: verify signing flags
+/// and the supported executable UUID, load the packaged helper library via a
+/// short-lived Mach thread, invoke its entry symbol with opaque arguments, and
+/// wait within the request budget for completion.
+///
+/// The worker never traces, stops, or suspends the target. A worker that dies
+/// at any moment leaves a running target, and an in-flight entry finishes on
+/// its own.
+enum Arm64MachBootstrap {
+    typealias Request = DirectBootstrapRequest
+    typealias Refusal = DirectBootstrapRefusal
 
     private struct LoadedImage { let address: UInt64, path: String }
+
+    /// Maximum opaque argument payload size accepted by the loader block.
+    static let maximumArgumentsSize = Block.argumentsCapacity
 
     /// macOS takes most of a second to load a library it has not seen before, and
     /// longer on a busy Mac. With less time than this, the worker could give up
     /// before the library answers and report a clean refusal as unknown.
     private static let minimumMilliseconds = 3000
 
-    static func install(_ request: Request, until end: ContinuousClock.Instant) throws {
-        let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-        let mailbox = module.appendingPathComponent("native/libMGTCommandMailbox.dylib").resolvingSymlinksInPath().path
-        let query = module.appendingPathComponent("native/libMGTNativeEffectQuery.dylib").resolvingSymlinksInPath().path
-        guard mailbox.utf8.count < Block.pathCapacity, query.utf8.count < Arguments.queryPathCapacity,
-              let mailboxUUID = packagedUUID(mailbox), let queryUUID = packagedUUID(query),
-              let build = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: WorkerConfiguration.manifestURL)),
-              let table = try? JSONDecoder().decode(
-                Symbols.self, from: Data(contentsOf: module.appendingPathComponent("backend/symbols.json")))
-        else { throw Refusal("incompatible", "Missing or unreadable Hades II package metadata or native helper") }
+    /// Reads the `LC_UUID` of a packaged arm64 dynamic library on disk.
+    static func packagedDylibUUID(at url: URL) -> UUID? {
+        var raw = UUID().uuid
+        let readable = withUnsafeMutableBytes(of: &raw) {
+            mgtRdvReadFileUuid(url.path, UInt32(CPU_TYPE_ARM64), UInt32(MH_DYLIB),
+                               $0.bindMemory(to: UInt8.self).baseAddress)
+        }
+        return readable != 0 ? UUID(uuid: raw) : nil
+    }
+
+    /// Answer the one request on standard input. `plan` throws when the module's
+    /// own files do not describe a supported build.
+    static func serve(plan prepare: () throws -> Arm64MachPlan) -> Int32 {
+        DirectBootstrapWire.serve { request in perform(request, prepare) }
+    }
+
+    private static func perform(_ request: Request, _ prepare: () throws -> Arm64MachPlan) -> [String: Any] {
+        // Keep time to answer before the parent gives up.
+        let budget = request.milliseconds - min(2000, request.milliseconds / 5)
+        let end = ContinuousClock.now.advanced(by: .milliseconds(budget))
+        do {
+            let plan: Arm64MachPlan
+            do {
+                plan = try prepare()
+            } catch let refusal as Refusal {
+                throw refusal
+            } catch {
+                throw Refusal.incompatible("Missing or unreadable package metadata or native helper")
+            }
+            try install(plan, request, until: end)
+            return DirectBootstrapWire.reply(to: request, refusal: nil)
+        } catch let refusal as Refusal {
+            return DirectBootstrapWire.reply(to: request, refusal: refusal)
+        } catch {
+            return DirectBootstrapWire.reply(to: request, refusal: .debuggerLost(String(describing: error)))
+        }
+    }
+
+    private static func install(_ plan: Arm64MachPlan, _ request: Request, until end: ContinuousClock.Instant) throws {
+        let helper = plan.helper.resolvingSymlinksInPath()
+        let helperPath = helper.path
+        guard helperPath.utf8.count < Block.pathCapacity,
+              !plan.entrySymbol.isEmpty, plan.entrySymbol.utf8.count < Block.symbolCapacity,
+              let helperUUID = packagedDylibUUID(at: helper)
+        else { throw Refusal.incompatible("Missing or unreadable packaged helper library") }
 
         // The library opens the socket last, when the hook is already in place.
         guard request.socketPath.hasPrefix("/"),
               request.socketPath.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path)
-        else { throw Refusal("incompatible", "The mailbox socket path is not usable") }
+        else { throw Refusal.incompatible("The mailbox socket path is not usable") }
 
-        guard request.isCurrent else { throw Refusal("not_connected", "Target process is no longer current") }
+        guard request.isCurrent else { throw Refusal.notConnected("Target process is no longer current") }
         try requireModifiableCode(request.pid)
         var task = mach_port_t(MACH_PORT_NULL)
         let attached = task_for_pid(mach_task_self_, request.pid, &task)
-        guard attached == KERN_SUCCESS else { throw Refusal("attach_denied", "task_for_pid denied (\(attached))") }
+        guard attached == KERN_SUCCESS else { throw Refusal.attachDenied("task_for_pid denied (\(attached))") }
         defer { mach_port_deallocate(mach_task_self_, task) }
-        guard request.isCurrent else { throw Refusal("not_connected", "Target process changed after task_for_pid") }
+        guard request.isCurrent else { throw Refusal.notConnected("Target process changed after task_for_pid") }
 
         // Prove the running image before changing anything in it.
         let images = try loadedImages(in: task, until: end)
         let executable = TrainerTargetExecutable(request.executable).url.path
         guard let main = images.first(where: { TrainerTargetExecutable($0.path).url.path == executable }),
-              try uuid(in: task, of: main, type: MH_EXECUTE) == build.supportedBuild.uuid
-        else { throw Refusal("incompatible", "Running Hades II executable does not match supported build UUID") }
-        for (name, symbol) in table.symbols {
-            guard let prefix = symbol.prefix else { continue }
-            let bytes = try? read(task, main.address + symbol.rva, prefix.utf8.count / 2)
-            guard let bytes, !bytes.isEmpty, bytes.map({ String(format: "%02x", $0) }).joined() == prefix else {
-                throw Refusal("incompatible", "Hades II symbol prefix mismatch for \(name)")
+              try uuid(in: task, of: main, type: MH_EXECUTE) == plan.executableUUID
+        else { throw Refusal.incompatible("Running executable does not match supported build UUID") }
+        for check in plan.code {
+            let bytes = try? read(task, main.address + check.rva, check.hex.utf8.count / 2)
+            guard let bytes, !bytes.isEmpty, bytes.map({ String(format: "%02x", $0) }).joined() == check.hex else {
+                let detail = check.label.map { "Executable code prefix mismatch for \($0)" }
+                    ?? "Executable code prefix mismatch at 0x\(String(check.rva, radix: 16))"
+                throw Refusal.incompatible(detail)
             }
         }
 
-        // An App updated while the game runs finds its old library there. Loading the
-        // new one as well would only find App::Update already changed.
-        for image in images where image.path.hasSuffix("/libMGTCommandMailbox.dylib") {
-            guard try uuid(in: task, of: image, type: MH_DYLIB) == mailboxUUID else {
-                throw Refusal("incompatible", "Hades II already has a different mailbox library; restart the game")
+        // An App updated while the target runs finds its old library there. Loading
+        // the new one as well would collide with the already-installed hook.
+        let helperSuffix = "/" + helper.lastPathComponent
+        for image in images where image.path.hasSuffix(helperSuffix) {
+            guard try uuid(in: task, of: image, type: MH_DYLIB) == helperUUID else {
+                throw Refusal.incompatible("Target already has a different helper library; restart the target")
             }
         }
 
         // The library gives up first, so that its answer still arrives. It gets a
         // deadline rather than a duration, because loading it takes part of the time.
         let remaining = Int(ContinuousClock.now.duration(to: end) / .milliseconds(1))
-        guard remaining >= minimumMilliseconds else { throw Refusal("runtime_not_ready", "No time left to connect") }
-        let arguments = Arguments(imageBase: main.address, milliseconds: remaining - min(1000, remaining / 4),
-                                  mailboxUUID: mailboxUUID, queryUUID: queryUUID,
-                                  queryPath: query, socketPath: request.socketPath)
-        try run(arguments, mailbox: mailbox, in: task, images: images, until: end)
+        guard remaining >= minimumMilliseconds else { throw Refusal.runtimeNotReady("No time left to connect") }
+        let deadlineNS = mgt_mailbox_monotonic_ns() + UInt64(remaining - min(1000, remaining / 4)) * 1_000_000
+        let context = Arm64MachPlan.EntryContext(
+            imageBase: main.address,
+            deadlineNanoseconds: deadlineNS,
+            helperUUID: helperUUID,
+            socketPath: request.socketPath
+        )
+        let arguments: Data
+        do {
+            arguments = try plan.makeArguments(context)
+        } catch let refusal as Refusal {
+            throw refusal
+        } catch {
+            throw Refusal.incompatible("Cannot encode direct bootstrap arguments")
+        }
+        guard !arguments.isEmpty, arguments.count <= Block.argumentsCapacity, plan.completion.fits(in: arguments.count) else {
+            throw Refusal.incompatible("Direct bootstrap arguments exceed layout bounds")
+        }
+
+        try run(
+            arguments,
+            helperPath: helperPath,
+            entrySymbol: plan.entrySymbol,
+            completion: plan.completion,
+            notReadyStatus: plan.notReadyStatus,
+            in: task,
+            images: images,
+            until: end
+        )
     }
 
     // MARK: - Prerequisites
@@ -117,55 +213,37 @@ enum Hades2MachAttacher {
     private static func codeSigningOperation(_ pid: pid_t, _ operation: UInt32,
                                              _ data: UnsafeMutableRawPointer, _ size: Int) -> Int32
 
-    /// Reads the kernel's signing flags first: asking for the task port of a game
-    /// that is not prepared makes macOS wait for an administrator's approval.
-    /// Hades II is signed with `allow-unsigned-executable-memory`, which turns
-    /// page enforcement off. With enforcement on, the hook would kill the game.
+    /// Reads the kernel's signing flags first: asking for the task port of a
+    /// target that is not prepared makes macOS wait for an administrator's approval.
+    /// Prepared targets also carry `allow-unsigned-executable-memory`, turning
+    /// page enforcement off so installing a code hook does not kill the process.
     private static func requireModifiableCode(_ pid: pid_t) throws {
         let status: UInt32 = 0, getTaskAllow: UInt32 = 0x4, enforcement: UInt32 = 0x1000
         var flags: UInt32 = 0
         guard codeSigningOperation(pid, status, &flags, MemoryLayout<UInt32>.size) == 0 else {
-            throw Refusal("not_connected", "Cannot read the target's code-signing status")
+            throw Refusal.notConnected("Cannot read the target's code-signing status")
         }
         guard flags & getTaskAllow != 0 else {
-            throw Refusal("attach_denied", "Hades II is not prepared: its signature lacks get-task-allow")
+            throw Refusal.attachDenied("Target is not prepared: its signature lacks get-task-allow")
         }
         guard flags & enforcement == 0 else {
-            throw Refusal("incompatible", "Hades II's signature does not permit changing its code")
+            throw Refusal.incompatible("Target's signature does not permit changing its code")
         }
     }
 
-    // MARK: - The thread in the game
+    // MARK: - The thread in the target
 
-    /// `MGTDirectBootstrapArgs` in CommandMailbox.c.
-    private struct Arguments {
-        static let queryPathCapacity = 1024, outputCapacity = 4096
-        static let done: UInt64 = 4, status: UInt64 = 8, output: UInt64 = 1344, size = 5440
-        let imageBase: UInt64, milliseconds: Int
-        let mailboxUUID: UUID, queryUUID: UUID
-        let queryPath: String, socketPath: String
-
-        var bytes: Data {
-            var data = Data(count: Self.size)
-            data.put(UInt32(1), at: 0)
-            data.put(imageBase, at: 16)
-            data.put(mgt_mailbox_monotonic_ns() + UInt64(milliseconds) * 1_000_000, at: 24)
-            data.put(mailboxUUID.uuid, at: 32)
-            data.put(queryUUID.uuid, at: 48)
-            data.put(queryPath, at: 64)
-            data.put(socketPath, at: 1088)
-            return data
-        }
-    }
-
-    /// One allocation in the game: a page of code, a stack for the thread that
+    /// One allocation in the target: a page of code, a stack for the thread that
     /// only calls pthread_create, and the data both stubs use.
     private enum Block {
         static let codeSize: UInt64 = 16384, stackSize: UInt64 = 65536, dataSize: UInt64 = 16384
         static let size = codeSize + stackSize + dataSize
         static let created: UInt64 = 0, loadFailed: UInt64 = 4 // UInt32 results, polled by the worker
         static let dlopen = 16, dlsym = 24, path = 32, symbol = 40, arguments = 48, thread: UInt64 = 56
-        static let symbolText = 64, pathText = 256, pathCapacity = 1024, argumentsText = 2048
+        static let symbolText = 64, symbolCapacity = 192
+        static let pathText = 256, pathCapacity = 1024
+        static let argumentsText = 2048
+        static let argumentsCapacity = Int(dataSize) - argumentsText
         static let pending = UInt32.max
     }
 
@@ -211,15 +289,23 @@ enum Hades2MachAttacher {
         0xd65f_03c0, // ret
     ]
 
-    private static func run(_ arguments: Arguments, mailbox: String, in task: mach_port_t,
-                            images: [LoadedImage], until end: ContinuousClock.Instant) throws {
+    private static func run(
+        _ arguments: Data,
+        helperPath: String,
+        entrySymbol: String,
+        completion: Arm64MachPlan.CompletionLayout,
+        notReadyStatus: Int32,
+        in task: mach_port_t,
+        images: [LoadedImage],
+        until end: ContinuousClock.Instant
+    ) throws {
         let pthreadCreate = try address(of: "pthread_create_from_mach_thread", in: images)
         let threadSwitch = try address(of: "thread_switch", in: images)
         let dlopen = try address(of: "dlopen", in: images), dlsym = try address(of: "dlsym", in: images)
 
         var block: mach_vm_address_t = 0
         guard mach_vm_allocate(task, &block, Block.size, VM_FLAGS_ANYWHERE) == KERN_SUCCESS else {
-            throw Refusal("debugger_lost", "Cannot allocate memory in the target")
+            throw Refusal.debuggerLost("Cannot allocate memory in the target")
         }
         // A thread that may still run keeps its memory; the rest is given back.
         var retained = false
@@ -234,13 +320,13 @@ enum Hades2MachAttacher {
         contents.put(data + UInt64(Block.pathText), at: Block.path)
         contents.put(data + UInt64(Block.symbolText), at: Block.symbol)
         contents.put(remoteArguments, at: Block.arguments)
-        contents.put("MGTCommandMailboxDirectEntry", at: Block.symbolText)
-        contents.put(mailbox, at: Block.pathText)
-        contents.replaceSubrange(Block.argumentsText..<(Block.argumentsText + Arguments.size), with: arguments.bytes)
+        contents.put(entrySymbol, at: Block.symbolText)
+        contents.put(helperPath, at: Block.pathText)
+        contents.replaceSubrange(Block.argumentsText..<(Block.argumentsText + arguments.count), with: arguments)
         try write(task, data, contents)
         try write(task, block, (createStub + loadStub).withUnsafeBytes { Data($0) })
         guard mach_vm_protect(task, block, Block.codeSize, 0, VM_PROT_READ | VM_PROT_EXECUTE) == KERN_SUCCESS else {
-            throw Refusal("debugger_lost", "Cannot make the loader executable")
+            throw Refusal.debuggerLost("Cannot make the loader executable")
         }
 
         var state = arm_thread_state64_t()
@@ -259,19 +345,22 @@ enum Hades2MachAttacher {
                 thread_create_running(task, ARM_THREAD_STATE64, $0, count, &creator)
             }
         }
-        guard started == KERN_SUCCESS else { throw Refusal("debugger_lost", "thread_create_running failed (\(started))") }
+        guard started == KERN_SUCCESS else { throw Refusal.debuggerLost("thread_create_running failed (\(started))") }
         defer { mach_port_deallocate(mach_task_self_, creator) }
 
         retained = true
-        func unknown(_ detail: String) -> Refusal { Refusal("outcome_unknown", detail, tainted: true) }
         func poll(_ ready: () throws -> Bool) throws {
             while try !ready() {
-                guard ContinuousClock.now < end else { throw unknown("Direct bootstrap did not finish before its deadline") }
+                guard ContinuousClock.now < end else {
+                    throw Refusal.outcomeUnknown("Direct bootstrap did not finish before its deadline")
+                }
                 usleep(500)
             }
         }
         func word(_ address: UInt64) throws -> UInt32 {
-            guard let bytes = try? read(task, address, 4) else { throw unknown("The target exited during Direct bootstrap") }
+            guard let bytes = try? read(task, address, 4) else {
+                throw Refusal.outcomeUnknown("The target exited during Direct bootstrap")
+            }
             return bytes.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
         }
 
@@ -283,25 +372,31 @@ enum Hades2MachAttacher {
         let ended = thread_terminate(creator) == KERN_SUCCESS
         guard created == 0 else {
             retained = !ended
-            throw Refusal("debugger_lost", "The target could not create a thread (\(created))")
+            throw Refusal.debuggerLost("The target could not create a thread (\(created))")
         }
         var loadFailed = false
         try poll {
             loadFailed = try word(data + Block.loadFailed) != 0
-            return try loadFailed || word(remoteArguments + Arguments.done) != 0
+            return try loadFailed || word(remoteArguments + completion.doneOffset) != 0
         }
         // This exit still returns through the stub, so the block stays.
-        guard !loadFailed else { throw Refusal("incompatible", "The target could not load the packaged mailbox library") }
+        guard !loadFailed else { throw Refusal.incompatible("The target could not load the packaged helper library") }
 
-        let status = Int32(bitPattern: try word(remoteArguments + Arguments.status))
-        let output = (try? read(task, remoteArguments + Arguments.output, Arguments.outputCapacity)) ?? Data()
-        let diagnostic = String(decoding: output.prefix { $0 != 0 }, as: UTF8.self)
+        let status = Int32(bitPattern: try word(remoteArguments + completion.statusOffset))
+        let diagnostic: String?
+        if let outputOffset = completion.outputOffset, completion.outputCapacity > 0 {
+            let output = (try? read(task, remoteArguments + outputOffset, completion.outputCapacity)) ?? Data()
+            let text = String(decoding: output.prefix { $0 != 0 }, as: UTF8.self)
+            diagnostic = text.isEmpty ? nil : text
+        } else {
+            diagnostic = nil
+        }
         retained = !ended
         switch status {
         case 0: return
-        case MGT_MAILBOX_INSTALL_FAILURE.rawValue: throw Refusal("incompatible", diagnostic)
-        case -4: throw Refusal("runtime_not_ready", diagnostic) // INSTALL_NOT_READY
-        default: throw unknown(diagnostic)
+        case MGT_MAILBOX_INSTALL_FAILURE.rawValue: throw Refusal.incompatible(diagnostic)
+        case notReadyStatus: throw Refusal.runtimeNotReady(diagnostic)
+        default: throw Refusal.outcomeUnknown(diagnostic)
         }
     }
 
@@ -316,7 +411,7 @@ enum Hades2MachAttacher {
             }
         }
         guard result == KERN_SUCCESS, info.all_image_info_addr != 0 else {
-            throw Refusal("incompatible", "Cannot read target dyld image list")
+            throw Refusal.incompatible("Cannot read target dyld image list")
         }
         // dyld clears the array pointer while it changes the list.
         let waitEnd = min(end, ContinuousClock.now.advanced(by: .milliseconds(500)))
@@ -327,10 +422,10 @@ enum Hades2MachAttacher {
                 ($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self), $0.loadUnaligned(fromByteOffset: 8, as: UInt64.self))
             }
             if array != 0 { break }
-            guard ContinuousClock.now < waitEnd else { throw Refusal("runtime_not_ready", "Target dyld image list is changing") }
+            guard ContinuousClock.now < waitEnd else { throw Refusal.runtimeNotReady("Target dyld image list is changing") }
             usleep(1000)
         }
-        guard total > 0, total < 16384 else { throw Refusal("incompatible", "Target dyld image list is invalid") }
+        guard total > 0, total < 16384 else { throw Refusal.incompatible("Target dyld image list is invalid") }
         let entries = try read(task, array, Int(total) * 24)
         return (0..<Int(total)).compactMap { index in
             let (base, path) = entries.withUnsafeBytes {
@@ -348,7 +443,7 @@ enum Hades2MachAttacher {
         guard let local = dlsym(UnsafeMutableRawPointer(bitPattern: -2), symbol), dladdr(local, &info) != 0,
               let base = info.dli_fbase, let name = info.dli_fname,
               let image = images.first(where: { $0.path == String(cString: name) })
-        else { throw Refusal("incompatible", "Cannot locate \(symbol) in the target") }
+        else { throw Refusal.incompatible("Cannot locate \(symbol) in the target") }
         return image.address + UInt64(UInt(bitPattern: local) - UInt(bitPattern: base))
     }
 
@@ -370,21 +465,13 @@ enum Hades2MachAttacher {
         }
     }
 
-    private static func packagedUUID(_ path: String) -> UUID? {
-        var raw = UUID().uuid
-        let readable = withUnsafeMutableBytes(of: &raw) {
-            mgtRdvReadFileUuid(path, UInt32(CPU_TYPE_ARM64), UInt32(MH_DYLIB), $0.bindMemory(to: UInt8.self).baseAddress)
-        }
-        return readable != 0 ? UUID(uuid: raw) : nil
-    }
-
     // MARK: - Target memory
 
     private static func write(_ task: mach_port_t, _ address: UInt64, _ data: Data) throws {
         let result = data.withUnsafeBytes {
             mach_vm_write(task, address, vm_offset_t(UInt(bitPattern: $0.baseAddress!)), mach_msg_type_number_t($0.count))
         }
-        guard result == KERN_SUCCESS else { throw Refusal("debugger_lost", "Cannot write target memory (\(result))") }
+        guard result == KERN_SUCCESS else { throw Refusal.debuggerLost("Cannot write target memory (\(result))") }
     }
 
     private static func read(_ task: mach_port_t, _ address: UInt64, _ count: Int) throws -> Data {
@@ -395,7 +482,7 @@ enum Hades2MachAttacher {
                                    mach_vm_address_t(UInt(bitPattern: $0.baseAddress!)), &size)
         }
         guard result == KERN_SUCCESS, size == count else {
-            throw Refusal("debugger_lost", "Cannot read target memory (\(result))")
+            throw Refusal.debuggerLost("Cannot read target memory (\(result))")
         }
         return data
     }
@@ -423,3 +510,4 @@ private extension Data {
         replaceSubrange(offset..<(offset + text.utf8.count), with: Data(text.utf8))
     }
 }
+#endif

@@ -31,7 +31,7 @@ struct RosettaDirectPlan {
     struct Identity: Equatable { let image: Image, uuid: UUID }
 
     /// Lowercase hex the executable must hold at an offset.
-    struct Code: Equatable { let rva: UInt64, hex: String }
+    typealias Code = DirectBootstrapCodeCheck
 
     var identities: [Identity]
     var code: [Code]
@@ -51,51 +51,22 @@ struct RosettaDirectPlan {
 /// executable to package or select, and a worker that dies mid-connection
 /// cannot leave the game stopped: the copy finishes releasing it first.
 enum RosettaDirectBootstrap {
-    private struct Request: Decodable {
-        let id: String, pid: Int32, identity: String, executable: String, socketPath: String, milliseconds: Int
-        var isCurrent: Bool {
-            guard let path = TrainerTargetExecutable.path(for: pid) else { return false }
-            return TrainerTargetExecutable(path).url.path == executable &&
-                ProcessLifetime.identify(pid)?.same(ProcessLifetime(pid: pid, identity: identity)) == true
-        }
-    }
-
-    /// A definite answer. Only `outcome_unknown` taints the process.
-    struct Refusal: Error, Equatable {
-        let code: String, tainted: Bool
-        static let incompatible = Refusal(code: "incompatible", tainted: false)
-    }
+    typealias Request = DirectBootstrapRequest
+    typealias Refusal = DirectBootstrapRefusal
 
     /// Answer the one request on standard input. `plan` runs once Rosetta's
     /// debugserver has started and before it attaches; it throws when the
     /// module's own files do not describe a supported build.
     static func serve(plan prepare: () throws -> RosettaDirectPlan) -> Int32 {
-        // A parent that gives up must not interrupt the release of the game.
-        signal(SIGTERM, SIG_IGN)
-        signal(SIGPIPE, SIG_IGN)
-        guard let line = readLine(),
-              let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)) else { return EX_DATAERR }
-        guard var reply = try? JSONSerialization.data(withJSONObject: perform(request, prepare)) else { return EX_SOFTWARE }
-        reply.append(10)
-        try? FileHandle.standardOutput.write(contentsOf: reply)
-        while readLine() != nil {}
-        return 0
+        DirectBootstrapWire.serve { request in perform(request, prepare) }
     }
 
     private static func perform(_ request: Request, _ prepare: () throws -> RosettaDirectPlan) -> [String: Any] {
-        func reply(_ refusal: Refusal?, released: Bool, boundary: [String: Any]? = nil) -> [String: Any] {
-            let state: [String: Any] = ["pid": released ? NSNull() : request.pid, "pendingResumePid": NSNull(),
-                                        "cleanupPending": !released, "tainted": refusal?.tainted == true]
-            var answer: [String: Any] = ["id": request.id, "state": state]
-            if let refusal { answer["error"] = ["code": refusal.code] } else { answer["result"] = true }
-            // Which thread stopped at the boundary, for a module's diagnostics.
-            // The outcome is classified from the fields above alone.
-            answer["boundaryThread"] = boundary
-            return answer
+        guard request.isCurrent else {
+            return DirectBootstrapWire.reply(to: request, refusal: .notConnected())
         }
-        guard request.isCurrent else { return reply(Refusal(code: "not_connected", tainted: false), released: true) }
         guard let debugger = try? RosettaDebugserver(pid: request.pid) else {
-            return reply(Refusal(code: "debugger_start", tainted: false), released: true)
+            return DirectBootstrapWire.reply(to: request, refusal: .debuggerStart())
         }
         // Keep time to release the game and answer before the parent gives up.
         // The rest goes to attaching, which may wait for the player to approve it.
@@ -103,18 +74,25 @@ enum RosettaDirectBootstrap {
         var refusal: Refusal?
         do {
             let plan: RosettaDirectPlan
-            do { plan = try prepare() } catch { throw Refusal.incompatible }
+            do { plan = try prepare() }
+            catch let planRefusal as Refusal { throw planRefusal }
+            catch { throw Refusal.incompatible }
             try install(plan, request, through: debugger, until: end)
         } catch { refusal = classify(error) }
-        return reply(refusal, released: debugger.close(within: 5), boundary: debugger.boundary.json)
+        return DirectBootstrapWire.reply(
+            to: request,
+            refusal: refusal,
+            released: debugger.close(within: 5),
+            boundaryThread: debugger.boundary.json
+        )
     }
 
     private static func classify(_ error: Error) -> Refusal {
         switch error {
         case let refusal as Refusal: return refusal
-        case RosettaDebugserver.Failure.denied: return Refusal(code: "attach_denied", tainted: false)
-        case RosettaDebugserver.Failure.exited: return Refusal(code: "not_connected", tainted: false)
-        default: return Refusal(code: "debugger_lost", tainted: false)
+        case RosettaDebugserver.Failure.denied: return .attachDenied()
+        case RosettaDebugserver.Failure.exited: return .notConnected()
+        default: return .debuggerLost()
         }
     }
 
@@ -129,7 +107,7 @@ enum RosettaDirectBootstrap {
         guard readable != 0, plan.arguments.count <= 4 else { throw incompatible }
 
         try debugger.attach(until: end.advanced(by: .seconds(-15)))
-        guard request.isCurrent else { throw Refusal(code: "not_connected", tainted: false) }
+        guard request.isCurrent else { throw Refusal.notConnected() }
 
         // Prove the running images before changing anything in them.
         let loaded = try debugger.images(end)
@@ -166,7 +144,7 @@ enum RosettaDirectBootstrap {
 
         do {
             try debugger.run(to: boundary, thread: plan.thread, min(end, .now.advanced(by: .seconds(3))))
-        } catch RosettaDebugserver.Failure.timedOut { throw Refusal(code: "runtime_not_ready", tainted: false) }
+        } catch RosettaDebugserver.Failure.timedOut { throw Refusal.runtimeNotReady() }
 
         let capacity = 4096, path = Array(helper.path.utf8) + [0], socket = Array(request.socketPath.utf8) + [0]
         guard path.count <= capacity, socket.count <= 256 else { throw incompatible }
@@ -180,7 +158,7 @@ enum RosettaDirectBootstrap {
                 return try debugger.call(function, arguments, returningTo: entry, min(end, .now.advanced(by: .seconds(8))))
             } catch {
                 interrupted = true
-                throw Refusal(code: "outcome_unknown", tainted: true)
+                throw Refusal.outcomeUnknown()
             }
         }
         // Loading cannot be undone. Whatever follows, the library stays mapped,
@@ -205,7 +183,7 @@ enum RosettaDirectBootstrap {
         case 0: return
         case MGT_MAILBOX_INSTALL_FAILURE.rawValue: throw incompatible
         // The hook is in place without its channel, or the old mailbox is unusable.
-        default: throw Refusal(code: "outcome_unknown", tainted: true)
+        default: throw Refusal.outcomeUnknown()
         }
     }
 

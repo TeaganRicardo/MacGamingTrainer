@@ -440,7 +440,7 @@ typedef struct {
     char output[4096];
 } MGTDirectBootstrapArgs;
 
-/* Hades2MachAttacher.swift writes this layout into the game. */
+/* Hades2Direct.swift writes this layout for Core's Arm64MachBootstrap. */
 _Static_assert(offsetof(MGTDirectBootstrapArgs, image_base) == 16, "image_base offset mismatch");
 _Static_assert(offsetof(MGTDirectBootstrapArgs, deadline_ns) == 24, "deadline offset mismatch");
 _Static_assert(offsetof(MGTDirectBootstrapArgs, expected_mailbox_uuid) == 32, "mailbox uuid offset mismatch");

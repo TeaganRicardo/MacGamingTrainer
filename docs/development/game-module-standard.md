@@ -223,6 +223,13 @@ Rules are tagged by how they are enforced:
    - **Core owns** the mailbox protocol (`Native/CommandMailbox/`), pump, install steps, `check_install_status` mapping, and every receipt transition (`Backend/core/command_mailbox.py`); LLDB injection loads the library via [`load_native_image`](../../Backend/debugger/native_image.py#L37).
    - **Each module owns** its lease, exact-image check (`SupportedBuildIdentity.h`), game update hook, command payload, and `_classify_error` verdict separating a known business `Refusal` from an `UnknownOutcome`.
 
+4. **Two-Primitive Core Direct Injection Cap (`Sources/Backend/Direct/`, `#1718`, `#1720`)** `[Hard review rule]`
+   - Core Direct under [`Sources/Backend/Direct/`](../../Sources/Backend/Direct) is capped at **exactly two** OS-level injection primitives sharing one narrow, game-agnostic wire and refusal contract ([`DirectBootstrap.swift`](../../Sources/Backend/Direct/DirectBootstrap.swift)): **verify supported image `LC_UUID` (and optional code prefixes) → load packaged module dylib → invoke its entry symbol with opaque arguments**, reporting uniform refusal codes (`incompatible`, `not_connected`, `attach_denied`, `runtime_not_ready`, `debugger_start`, `debugger_lost`, `outcome_unknown`):
+     - [`RosettaDirectBootstrap`](../../Sources/Backend/Direct/RosettaDirectBootstrap.swift) (with [`RosettaDebugserver`](../../Sources/Backend/Direct/RosettaDebugserver.swift)) — for `x86_64` games running under Rosetta 2 via `/Library/Apple/usr/libexec/oah/debugserver`.
+     - [`Arm64MachBootstrap`](../../Sources/Backend/Direct/Arm64MachBootstrap.swift) — for native `arm64` games via `csops` modifiable-code preflight, `task_for_pid`, `dyld_all_image_infos` inspection, and an anonymous Mach loader thread running `dlopen` + `dlsym(entrySymbol)(opaqueArguments)`.
+   - **No third Core Direct injector** may be added without explicit architectural review. `Sources/Backend/Direct/` must stay strictly free of game names, auxiliary helper paths, or VM/Lua concepts.
+   - **Thin-C + in-engine runtime pattern**: each module wraps one of the two Core primitives in a thin `<Game>Direct.swift` adapter (`HadesDirect.swift`, `Hades2Direct.swift`, `DeadCellsDirect.swift`) and keeps all game-specific hooking, auxiliary library loading, and VM bridging inside its injected `CommandMailbox.c` and in-engine runtime (for example, Lua VM for Hades I / Hades II, or in-process HashLink JIT for Dead Cells) rather than adding per-game attachers or thick engine logic in Core.
+
 ---
 
 ## 9. Global Hotkeys & Shortcut Persistence
@@ -312,6 +319,7 @@ Before writing any of these in a module, use the Core piece:
 | Profiles, backups and a Save Editor | Profiles: `Backend/core/persistence.py`. Backups, restores and writes: Core Save (`Backend/core/save_service.py`). Editor: `SaveEditorSpec` and `CatalogSaveWorkspace` in `Backend/core/save_editor.py`, `TrainerSaveEditorModel.makeWindow` | [§10](#10-persistence-schema-evolution--core-save-transactions) |
 | Diagnostics report and export | `TrainerDiagnosticsService` | [UI §10](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
 | Run commands on the game's main thread | `Native/CommandMailbox/` and `Backend/core/command_mailbox.py`, starting from the template's `native/CommandMailbox.c` | [§8.3](#8-wire-protocol-command-contracts-sidecars--recovery-journal) |
+| Direct first-connection injection into a running game | Core Direct under `Sources/Backend/Direct/`: `RosettaDirectBootstrap` (`x86_64`/Rosetta) or `Arm64MachBootstrap` (`arm64`), wrapped by a thin `<Game>Direct.swift` | [§8.4](#8-wire-protocol-command-contracts-sidecars--recovery-journal) |
 
 When a new module needs shared behavior that is not listed and another game already has it, move it into Core first and use it from both. The module writes only game meaning: commands, names, rules and save fields.
 
