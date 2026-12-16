@@ -88,6 +88,7 @@ typedef struct {
 #define DC_REQUEST_HEADER_SIZE 20u
 #define DC_MAX_OVERLAY_BYTES (64u * 1024u * 1024u)
 #define DC_MAX_APPENDED_GLOBALS_BYTES (16u * 1024u * 1024u)
+#define DC_MAX_APPENDED_GLOBALS 256u
 #define DC_MAX_PATCHED_FUNCTIONS 128
 #define DC_PATCH_PROLOGUE_BYTES 12u
 #define DC_BRIDGE_TIMEOUT_NS UINT64_C(4000000000)
@@ -174,6 +175,8 @@ typedef struct {
     HLTypeSize type_size;
     HLAddRoot add_root;
     HLFlushProto flush_proto;
+    HLCodeFree code_free;
+    HLFree free_alloc;
     /* Verified Mach-O LC_SYMTAB locals (deadcells). */
     hl_module ***cur_modules;
     int *modules_count;
@@ -697,6 +700,7 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     RESOLVE_EXE(jit_code, HLJitCode, "hl_jit_code")
     RESOLVE_EXE(jit_patch_method, HLJitPatchMethod, "hl_jit_patch_method")
     RESOLVE_EXE(jit_free, HLJitFree, "hl_jit_free")
+    RESOLVE_EXE(code_free, HLCodeFree, "hl_code_free")
 #undef RESOLVE_EXE
 
 #define RESOLVE_LIBHL(field, type, symbol) \
@@ -707,6 +711,7 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     RESOLVE_LIBHL(type_size, HLTypeSize, "hl_type_size")
     RESOLVE_LIBHL(add_root, HLAddRoot, "hl_add_root")
     RESOLVE_LIBHL(flush_proto, HLFlushProto, "hl_flush_proto")
+    RESOLVE_LIBHL(free_alloc, HLFree, "hl_free")
 #undef RESOLVE_LIBHL
 
     candidate->swap_window = (DCSwapWindowFn)dcPlatformExport(libsdl2.base, "SDL_GL_SwapWindow");
@@ -747,6 +752,9 @@ static int dcVerifyOverlayParity(const hl_code *c1, const hl_code *c2, int *out_
         || c2->nglobals < c1->nglobals + DC_DIRECT_BRIDGE_GLOBAL_COUNT)
         return failure(output, capacity, INSTALL_FAILURE,
                        "Direct overlay is missing appended ints, strings, or bridge globals");
+    if (c2->nglobals > c1->nglobals + (int)DC_MAX_APPENDED_GLOBALS)
+        return failure(output, capacity, INSTALL_FAILURE,
+                       "Direct overlay has too many appended globals");
 
     for (int i = 0; i < c1->ntypes; ++i) {
         const hl_type *t1 = c1->types + i;
@@ -852,7 +860,9 @@ static void dcFlushAllProtos(const DCRuntime *rt) {
 }
 
 /* Commit 12-byte entry jumps (Variant B: hl_jit_patch_method +
- * sys_icache_invalidate(old, 12)) followed by hl_flush_proto. */
+ * sys_icache_invalidate(old, 12)) followed by hl_flush_proto.
+ * Callers must run on the game main thread at a stopped frame boundary; the
+ * 12-byte writes are not atomic against another thread executing a target. */
 static void dcCommitOverlayEntries(const DCRuntime *rt) {
     hl_module *m1 = rt->m1;
     for (int k = 0; k < overlay.count; ++k) {
@@ -866,6 +876,7 @@ static void dcCommitOverlayEntries(const DCRuntime *rt) {
 }
 
 /* Restore all saved 12-byte prologues + m1->functions_ptrs + hl_flush_proto.
+ * Same main-thread stopped-boundary requirement as dcCommitOverlayEntries.
  * Never frees c2, m2, jit_code, or the GC-rooted globals block. */
 static int dcRevertOverlay(const DCRuntime *rt) {
     if (!overlay.loaded || !overlay.patched || rt->m1 == NULL) return 0;
@@ -905,10 +916,23 @@ static int dcFindCompareFindex(const hl_type *t) {
     if (t == NULL || (t->kind != HL_HOBJ && t->kind != HL_HSTRUCT) || t->obj == NULL || t->obj->proto == NULL)
         return -1;
     const hl_type_obj *o = t->obj;
+    const hl_module_context *m = o->m;
+    if (m == NULL || m->functions_types == NULL) return -1;
+    int found = -1;
     for (int i = 0; i < o->nproto; ++i) {
-        if (dcNameEquals(o->proto[i].name, "__compare")) return o->proto[i].findex;
+        if (!dcNameEquals(o->proto[i].name, "__compare")) continue;
+        int findex = o->proto[i].findex;
+        if (findex < 0) continue;
+        hl_type *ft = m->functions_types[findex];
+        /* Mirror obj.c:265-268: only a __compare with (?, HDYN) -> HI32
+         * receives compareFun and is passed to op_call_fun by jit.c. */
+        if (ft == NULL || ft->kind != HL_HFUN || ft->fun == NULL || ft->fun->nargs != 2
+            || ft->fun->args == NULL || ft->fun->args[1] == NULL || ft->fun->args[1]->kind != HL_HDYN
+            || ft->fun->ret == NULL || ft->fun->ret->kind != HL_HI32)
+            continue;
+        found = findex;
     }
-    return -1;
+    return found;
 }
 
 typedef struct {
@@ -916,53 +940,79 @@ typedef struct {
     void *saved_compare_fun;
 } DCSavedCompareFun;
 
+static void dcRestoreCompareFuns(DCSavedCompareFun *saved, int count) {
+    for (int r = 0; r < count; ++r) saved[r].rt->compareFun = saved[r].saved_compare_fun;
+}
+
 /* Atomically parse, verify, near-allocate appended globals, JIT-compile all
  * patched functions, register GC roots, and commit 12-byte entry jumps.
- * Any failure before GC-root registration / commit mutates zero live HL state. */
+ * Every failure path restores temporary live mutations and releases partial
+ * allocations before returning. */
 static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay_bytes, size_t overlay_size,
                                      char *output, size_t capacity) {
     if (overlay_bytes == NULL || overlay_size == 0 || overlay_size > DC_MAX_OVERLAY_BYTES
         || overlay_size > (size_t)INT32_MAX)
         return failure(output, capacity, INSTALL_FAILURE, "Direct overlay buffer is empty or exceeds size limit");
 
-    char *err = NULL;
-    hl_code *c2 = rt->code_read(overlay_bytes, (int)overlay_size, &err);
-    if (c2 == NULL || err != NULL)
-        return failure(output, capacity, INSTALL_FAILURE,
-                       err != NULL ? err : "hl_code_read failed on Direct overlay");
-
     hl_module *m1 = rt->m1;
     hl_code *c1 = m1->code;
+    hl_code *c2 = NULL;
+    hl_module *m2 = NULL;
+    int *gidx = NULL;
+    void *block = NULL;
+    size_t map_size = 0;
+    int block_mapped = 0;
+    DCSavedCompareFun *saved_cmp = NULL;
+    int saved_cmp_count = 0;
+    int saved_cmp_cap = 0;
+    jit_ctx *ctx = NULL;
+    int status = INSTALL_FAILURE;
     int findexes[DC_MAX_PATCHED_FUNCTIONS];
     int nf = 0;
-    int status = dcVerifyOverlayParity(c1, c2, findexes, &nf, output, capacity);
-    if (status != 0) return status;
+    void *old_entries[DC_MAX_PATCHED_FUNCTIONS];
+    uint8_t saved_prologues[DC_MAX_PATCHED_FUNCTIONS][DC_PATCH_PROLOGUE_BYTES];
+
+    char *err = NULL;
+    c2 = rt->code_read(overlay_bytes, (int)overlay_size, &err);
+    if (c2 == NULL || err != NULL) {
+        status = failure(output, capacity, INSTALL_FAILURE,
+                         err != NULL ? err : "hl_code_read failed on Direct overlay");
+        goto cleanup;
+    }
+    status = dcVerifyOverlayParity(c1, c2, findexes, &nf, output, capacity);
+    if (status != 0) goto cleanup;
 
     /* Pre-verify every target entry point is readable and distinct before
      * allocating or compiling anything. */
-    void *old_entries[DC_MAX_PATCHED_FUNCTIONS];
-    uint8_t saved_prologues[DC_MAX_PATCHED_FUNCTIONS][DC_PATCH_PROLOGUE_BYTES];
     for (int k = 0; k < nf; ++k) {
         int fi = findexes[k];
         void *old_fn = m1->functions_ptrs[fi];
-        if (old_fn == NULL || !dcRead((uintptr_t)old_fn, saved_prologues[k], DC_PATCH_PROLOGUE_BYTES))
-            return failure(output, capacity, INSTALL_FAILURE,
-                           "Target HashLink function entry point is null or unreadable");
+        if (old_fn == NULL || !dcRead((uintptr_t)old_fn, saved_prologues[k], DC_PATCH_PROLOGUE_BYTES)) {
+            status = failure(output, capacity, INSTALL_FAILURE,
+                             "Target HashLink function entry point is null or unreadable");
+            goto cleanup;
+        }
         for (int prev = 0; prev < k; ++prev) {
-            if (old_entries[prev] == old_fn)
-                return failure(output, capacity, INSTALL_FAILURE,
-                               "Duplicate target HashLink function entry point");
+            if (old_entries[prev] == old_fn) {
+                status = failure(output, capacity, INSTALL_FAILURE,
+                                 "Duplicate target HashLink function entry point");
+                goto cleanup;
+            }
         }
         old_entries[k] = old_fn;
     }
 
-    hl_module *m2 = rt->module_alloc(c2);
-    if (m2 == NULL)
-        return failure(output, capacity, INSTALL_FAILURE, "hl_module_alloc failed for Direct overlay");
+    m2 = rt->module_alloc(c2);
+    if (m2 == NULL) {
+        status = failure(output, capacity, INSTALL_FAILURE, "hl_module_alloc failed for Direct overlay");
+        goto cleanup;
+    }
 
-    int *gidx = malloc(sizeof(int) * (size_t)c2->nglobals);
-    if (gidx == NULL)
-        return failure(output, capacity, INSTALL_FAILURE, "Out of memory allocating globals_indexes");
+    gidx = malloc(sizeof(int) * (size_t)c2->nglobals);
+    if (gidx == NULL) {
+        status = failure(output, capacity, INSTALL_FAILURE, "Out of memory allocating globals_indexes");
+        goto cleanup;
+    }
     if (c1->nglobals > 0)
         memcpy(gidx, m1->globals_indexes, sizeof(int) * (size_t)c1->nglobals);
 
@@ -971,35 +1021,33 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
         hl_type *t = c2->globals[i];
         int sz = rt->type_size(t);
         if (sz < 0 || (size_t)sz > 64u) {
-            free(gidx);
-            return failure(output, capacity, INSTALL_FAILURE, "Unexpected HashLink appended global size");
+            status = failure(output, capacity, INSTALL_FAILURE, "Unexpected HashLink appended global size");
+            goto cleanup;
         }
         if (t->kind != HL_HVOID && sz > 0) {
             size_t align = (size_t)sz;
             if ((align & (align - 1u)) == 0) extra = (extra + align - 1u) & ~(align - 1u);
         }
         if (extra > DC_MAX_APPENDED_GLOBALS_BYTES || (size_t)sz > DC_MAX_APPENDED_GLOBALS_BYTES - extra) {
-            free(gidx);
-            return failure(output, capacity, INSTALL_FAILURE, "Appended globals block exceeds size limit");
+            status = failure(output, capacity, INSTALL_FAILURE, "Appended globals block exceeds size limit");
+            goto cleanup;
         }
         gidx[i] = (int)extra;
         extra += (size_t)sz;
     }
 
-    void *block = NULL;
-    size_t map_size = 0;
     int32_t delta = 0;
     if (!dcPlatformAllocNearGlobals((uintptr_t)m1->globals_data, extra, &block, &map_size, &delta)) {
-        free(gidx);
-        return failure(output, capacity, INSTALL_FAILURE,
-                       "Cannot allocate appended globals within +/-2 GiB of m1->globals_data");
+        status = failure(output, capacity, INSTALL_FAILURE,
+                         "Cannot allocate appended globals within +/-2 GiB of m1->globals_data");
+        goto cleanup;
     }
+    block_mapped = 1;
     for (int i = c1->nglobals; i < c2->nglobals; ++i) {
         int64_t shifted = (int64_t)gidx[i] + (int64_t)delta;
         if (shifted < INT32_MIN || shifted > INT32_MAX) {
-            munmap(block, map_size);
-            free(gidx);
-            return failure(output, capacity, INSTALL_FAILURE, "Appended global offset overflows signed 32-bit index");
+            status = failure(output, capacity, INSTALL_FAILURE, "Appended global offset overflows signed 32-bit index");
+            goto cleanup;
         }
         gidx[i] = (int)shifted;
     }
@@ -1008,6 +1056,7 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     free(m2->globals_indexes);
     m2->globals_data = m1->globals_data;
     m2->globals_indexes = gidx;
+    gidx = NULL;
 
     /* Alias every stock type so runtime types, vtables, class globals, and
      * Std.is identity match the running module. */
@@ -1016,8 +1065,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     int total_slots = c2->nfunctions + c2->nnatives;
     m2->functions_hashes = calloc((size_t)c2->nfunctions, sizeof(int));
     if (m2->functions_hashes == NULL) {
-        munmap(block, map_size);
-        return failure(output, capacity, INSTALL_FAILURE, "Out of memory allocating functions_hashes");
+        status = failure(output, capacity, INSTALL_FAILURE, "Out of memory allocating functions_hashes");
+        goto cleanup;
     }
     for (int i = 0; i < c2->nfunctions; ++i) {
         hl_function *f = c2->functions + i;
@@ -1029,8 +1078,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     for (int i = 0; i < c2->nnatives; ++i) {
         hl_native *n = c2->natives + i;
         if (n->findex < 0 || n->findex >= total_slots) {
-            munmap(block, map_size);
-            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay native findex out of range");
+            status = failure(output, capacity, INSTALL_FAILURE, "Direct overlay native findex out of range");
+            goto cleanup;
         }
         m2->functions_indexes[n->findex] = i + c2->nfunctions;
         m2->ctx.functions_types[n->findex] = n->t;
@@ -1042,10 +1091,10 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
      * __compare; afterwards it holds the native code pointer. jit.c's op_jump
      * (OJEq/OJNotEq on HOBJ) casts rt->compareFun directly to an int findex!
      * Temporarily substitute the integer findex during hl_jit_function, then
-     * restore the exact runtime pointers immediately afterwards. */
-    DCSavedCompareFun *saved_cmp = NULL;
-    int saved_cmp_count = 0;
-    int saved_cmp_cap = 0;
+     * restore the exact runtime pointers immediately afterwards. This assumes
+     * installation runs alone on the main thread at a stopped frame boundary;
+     * cleanup restores on every explicit failure path (a HashLink longjmp out
+     * of hl_jit_function itself would bypass C cleanup). */
     for (int i = 0; i < c1->ntypes; ++i) {
         hl_type *t = c1->types + i;
         if ((t->kind != HL_HOBJ && t->kind != HL_HSTRUCT) || t->obj == NULL
@@ -1057,10 +1106,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
             int next_cap = saved_cmp_cap == 0 ? 16 : saved_cmp_cap * 2;
             DCSavedCompareFun *grown = realloc(saved_cmp, sizeof(*saved_cmp) * (size_t)next_cap);
             if (grown == NULL) {
-                for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
-                free(saved_cmp);
-                munmap(block, map_size);
-                return failure(output, capacity, INSTALL_FAILURE, "Out of memory saving compareFun pointers");
+                status = failure(output, capacity, INSTALL_FAILURE, "Out of memory saving compareFun pointers");
+                goto cleanup;
             }
             saved_cmp = grown;
             saved_cmp_cap = next_cap;
@@ -1071,36 +1118,30 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
 
     /* Atomic JIT compilation of all modified functions into a fresh executable
      * block. Nothing in m1 or libhl GC roots is mutated until this succeeds. */
-    jit_ctx *ctx = rt->jit_alloc();
+    ctx = rt->jit_alloc();
     if (ctx == NULL) {
-        for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
-        free(saved_cmp);
-        munmap(block, map_size);
-        return failure(output, capacity, INSTALL_FAILURE, "hl_jit_alloc failed");
+        status = failure(output, capacity, INSTALL_FAILURE, "hl_jit_alloc failed");
+        goto cleanup;
     }
     rt->jit_init(ctx, m2);
     for (int k = 0; k < nf; ++k) {
         int fi = findexes[k];
         int idx = m2->functions_indexes[fi];
         if (idx < 0 || idx >= c2->nfunctions) {
-            for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
-            free(saved_cmp);
-            rt->jit_free(ctx, 0);
-            munmap(block, map_size);
-            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay patched findex is not a function");
+            status = failure(output, capacity, INSTALL_FAILURE, "Direct overlay patched findex is not a function");
+            goto cleanup;
         }
         int pos = rt->jit_function(ctx, m2, c2->functions + idx);
         if (pos <= 0) {
-            for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
-            free(saved_cmp);
-            rt->jit_free(ctx, 0);
-            munmap(block, map_size);
-            return failure(output, capacity, INSTALL_FAILURE, "hl_jit_function failed on Direct overlay");
+            status = failure(output, capacity, INSTALL_FAILURE, "hl_jit_function failed on Direct overlay");
+            goto cleanup;
         }
         m2->functions_ptrs[fi] = (void *)(intptr_t)pos;
     }
-    for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
+    dcRestoreCompareFuns(saved_cmp, saved_cmp_count);
     free(saved_cmp);
+    saved_cmp = NULL;
+    saved_cmp_count = 0;
 
     /* Fresh JIT context quirk (HashLink 1.10 jit.c:4161): reset call_jit_c2hl
      * to NULL across hl_jit_code so the new context's static trampolines are
@@ -1112,10 +1153,22 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     *rt->call_jit_c2hl = old_c2hl;
     *rt->call_jit_hl2c = old_hl2c;
     rt->jit_free(ctx, 0);
+    ctx = NULL;
+
+    /* m2->jit_debug is never read after installation; free its per-function
+     * offsets for the functions we compiled plus the array itself. */
+    if (m2->jit_debug != NULL) {
+        for (int k = 0; k < nf; ++k) {
+            int idx = m2->functions_indexes[findexes[k]];
+            free(m2->jit_debug[idx].offsets);
+        }
+        free(m2->jit_debug);
+        m2->jit_debug = NULL;
+    }
 
     if (jit_code == NULL || m2->codesize <= 0) {
-        munmap(block, map_size);
-        return failure(output, capacity, INSTALL_FAILURE, "hl_jit_code failed on Direct overlay");
+        status = failure(output, capacity, INSTALL_FAILURE, "hl_jit_code failed on Direct overlay");
+        goto cleanup;
     }
     m2->jit_code = jit_code;
 
@@ -1158,6 +1211,30 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
 
     dcCommitOverlayEntries(rt);
     return 0;
+
+cleanup:
+    if (ctx != NULL) rt->jit_free(ctx, 0);
+    dcRestoreCompareFuns(saved_cmp, saved_cmp_count);
+    free(saved_cmp);
+    if (block_mapped) munmap(block, map_size);
+    free(gidx);
+    if (m2 != NULL) {
+        if (m2->globals_data != NULL && m2->globals_data != m1->globals_data) free(m2->globals_data);
+        if (m2->globals_indexes != NULL && m2->globals_indexes != m1->globals_indexes)
+            free(m2->globals_indexes);
+        free(m2->functions_hashes);
+        free(m2->functions_ptrs);
+        free(m2->functions_indexes);
+        free(m2->ctx.functions_types);
+        rt->free_alloc(&m2->ctx.alloc);
+        free(m2);
+    }
+    if (c2 != NULL) {
+        hl_alloc c2_alloc = c2->alloc;
+        rt->code_free(c2);
+        rt->free_alloc(&c2_alloc);
+    }
+    return status;
 }
 
 /* -------------------- Thin SwapWindow <-> Boot.update bridge -------------------- */

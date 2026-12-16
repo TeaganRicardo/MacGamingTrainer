@@ -29,6 +29,7 @@ enum DeadCellsDirect {
     }
 
     private struct OverlayPatch: Decodable {
+        let abiVersion: Int
         let sourceSHA256: String
         let overlaySHA256: String
         let patches: [PatchSpan]
@@ -53,6 +54,7 @@ enum DeadCellsDirect {
     }
 
     private enum OverlayError: Error {
+        case unsupportedABI
         case shaMismatch
         case invalidRange
         case tempFileFailed
@@ -70,6 +72,7 @@ enum DeadCellsDirect {
     /// Never bundles copyrighted game bytecode in the App.
     static func materializeOverlay(executablePath: String, patchURL: URL) throws -> URL {
         let patch = try JSONDecoder().decode(OverlayPatch.self, from: Data(contentsOf: patchURL))
+        guard patch.abiVersion == 1 else { throw OverlayError.unsupportedABI }
         let hlbootURL = URL(fileURLWithPath: executablePath)
             .deletingLastPathComponent()
             .appendingPathComponent("hlboot.dat")

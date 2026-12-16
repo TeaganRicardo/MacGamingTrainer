@@ -7,6 +7,12 @@ slim Direct overlay from a supplied ``hlboot.dat`` (or takes an existing ``.hl``
 and patch list), and proves every modified function parses, matches stock table
 parity, and compiles via ``hl_jit_function`` + ``hl_jit_code`` with zero
 ``hl_fatal``.
+
+``--hotpatch`` additionally builds ``hl110_hotpatch_fixture.c``, which links the
+same upstream sources together with production ``CommandMailbox.c`` and drives
+the real hot-patch install/revert/reapply path after prototypes are populated
+(``rt->compareFun`` code pointer, non-NULL ``call_jit_c2hl`` and an
+unprototyped class).
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parents[2]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
@@ -147,6 +154,94 @@ def build_smoke_binary(hl_src: Path, output: Path) -> Path:
     return output
 
 
+def build_hotpatch_fixture(hl_src: Path, output: Path, *, synthetic: bool = False,
+                           boot_findex: int = 1) -> Path:
+    """Build the real HashLink 1.10 + production CommandMailbox.c fixture."""
+    fixture_c = TOOLS_DIR / "hl110_hotpatch_fixture.c"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    system = platform.system()
+    compiler = os.environ.get("CC", "cc")
+    cmd = [
+        compiler,
+        "-O1",
+        "-std=c11",
+        "-msse2",
+        "-mfpmath=sse",
+        "-DLIBHL_EXPORTS",
+        f"-I{hl_src / 'src'}",
+        f"-I{hl_src / 'include' / 'pcre'}",
+        "-I", str(TOOLS_DIR.parent / "native"),
+        "-I", str(REPO_ROOT / "Native" / "CommandMailbox"),
+    ]
+    if synthetic:
+        cmd.extend([
+            "-DDC_SKIP_PINNED_STOCK_COUNTS=1",
+            f"-DDC_EXPECTED_BOOT_UPDATE_FINDEX={boot_findex}",
+        ])
+    if system == "Darwin":
+        cmd.extend(["-arch", "x86_64"])
+    else:
+        cmd.extend(["-m64", "-fPIC", "-pthread"])
+    cmd.extend(str(hl_src / rel) for rel in HASHLINK_110_SOURCES)
+    cmd.append(str(fixture_c))
+    cmd.extend(["-lpthread", "-lm", "-ldl", "-o", str(output)])
+    subprocess.run(cmd, check=True)
+    return output
+
+
+def ensure_hotpatch_fixture(hl_src: Path, cache: Path, *, synthetic: bool = False,
+                            boot_findex: int = 1) -> Path:
+    binary = cache / ("hl110_hotpatch_fixture_synthetic" if synthetic else "hl110_hotpatch_fixture")
+    deps = [
+        TOOLS_DIR / "hl110_hotpatch_fixture.c",
+        TOOLS_DIR.parent / "native" / "CommandMailbox.c",
+        TOOLS_DIR.parent / "native" / "HashLinkABI.h",
+        TOOLS_DIR.parent / "native" / "DirectOverlayABI.h",
+        TOOLS_DIR.parent / "native" / "SupportedRuntimeImages.h",
+        TOOLS_DIR.parent / "native" / "SupportedBuildIdentity.h",
+        REPO_ROOT / "Native" / "CommandMailbox" / "MailboxConsumer.h",
+        REPO_ROOT / "Native" / "CommandMailbox" / "MailboxProtocol.h",
+    ]
+    newest = max(path.stat().st_mtime for path in deps)
+    if not binary.is_file() or binary.stat().st_mtime < newest:
+        build_hotpatch_fixture(hl_src, binary, synthetic=synthetic, boot_findex=boot_findex)
+    return binary
+
+
+def run_hotpatch_fixture(
+    binary: Path,
+    stock_path: Path,
+    overlay_path: Path,
+    patched_count: int,
+    root_count: int,
+    *,
+    bad_overlay: Path | None = None,
+) -> dict[str, Any]:
+    cmd: list[str] = []
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        cmd.extend(["/usr/bin/arch", "-x86_64"])
+    cmd.extend([str(binary), str(stock_path), str(overlay_path), str(patched_count), str(root_count)])
+    env = dict(os.environ)
+    if bad_overlay is not None:
+        env["MGT_HOTPATCH_BAD_OVERLAY"] = str(bad_overlay)
+    completed = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"hl110_hotpatch_fixture failed (exit {completed.returncode}):\n"
+            f"stdout: {completed.stdout}\nstderr: {completed.stderr}"
+        )
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    if not result.get("ok") or result.get("patchedCount") != patched_count:
+        raise RuntimeError(f"Unexpected hl110_hotpatch_fixture output: {result!r}")
+    if result.get("roots") != root_count:
+        raise RuntimeError(f"Unexpected GC root count from hl110_hotpatch_fixture: {result!r}")
+    if platform.system() == "Darwin" and not result.get("realTrampolines"):
+        raise RuntimeError(f"Hot-patch fixture did not exercise the real jit.c trampolines: {result!r}")
+    if bad_overlay is not None and not result.get("badOverlayRefused"):
+        raise RuntimeError(f"Hot-patch fixture did not refuse the malformed overlay: {result!r}")
+    return result
+
+
 def run_smoke_binary(
     binary: Path,
     overlay_path: Path,
@@ -200,13 +295,44 @@ def validate_hlboot(hlboot_path: Path, *, cache_dir: Path | None = None, allow_d
     }
 
 
+def validate_hotpatch(hlboot_path: Path, *, cache_dir: Path | None = None, allow_download: bool = True) -> dict[str, Any]:
+    cache = cache_dir or (Path(tempfile.gettempdir()) / "mgt-hl110-cache")
+    hl_src = resolve_hashlink_110_source(cache, allow_download=allow_download)
+    binary = ensure_hotpatch_fixture(hl_src, cache)
+    built = build_direct_overlay(hlboot_path.read_bytes())
+    with tempfile.TemporaryDirectory(prefix="mgt-dc-direct-hotpatch-") as tmp:
+        overlay_path = Path(tmp) / "deadcells_direct_slim.hl"
+        overlay_path.write_bytes(built.slim_bytes)
+        hotpatch_result = run_hotpatch_fixture(
+            binary,
+            hlboot_path,
+            overlay_path,
+            built.metadata["patchedCount"],
+            built.metadata["appendedCounts"]["gcRootGlobals"],
+        )
+    return {
+        "overlay": {
+            "sourceSHA256": built.metadata["sourceSHA256"],
+            "overlaySHA256": built.metadata["overlaySHA256"],
+            "patchedCount": built.metadata["patchedCount"],
+            "gcRootGlobals": built.metadata["appendedCounts"]["gcRootGlobals"],
+        },
+        "hotpatch": hotpatch_result,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate Dead Cells slim Direct overlay with HashLink 1.10 JIT.")
     parser.add_argument("hlboot", type=Path, help="Path to pinned Dead Cells hlboot.dat (build 23762174).")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Cache directory for HashLink 1.10 build.")
     parser.add_argument("--no-download", action="store_true", help="Fail instead of downloading HashLink 1.10.")
+    parser.add_argument("--hotpatch", action="store_true", help="Also run the real-HL hot-patch fixture.")
     args = parser.parse_args()
     summary = validate_hlboot(args.hlboot, cache_dir=args.cache_dir, allow_download=not args.no_download)
+    if args.hotpatch:
+        summary["hotpatch"] = validate_hotpatch(
+            args.hlboot, cache_dir=args.cache_dir, allow_download=not args.no_download
+        )["hotpatch"]
     print(json.dumps(summary, indent=2))
 
 

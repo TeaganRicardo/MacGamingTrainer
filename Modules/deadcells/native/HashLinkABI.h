@@ -240,6 +240,10 @@ typedef void (*HLJitFree)(jit_ctx *ctx, unsigned char can_reset);
 typedef int (*HLTypeSize)(hl_type *t);
 typedef void (*HLAddRoot)(void *pointer);
 typedef void (*HLFlushProto)(hl_type *ot);
+typedef void (*HLFree)(hl_alloc *a);
+
+/* Launcher/libhl teardown exports (only used on failed overlay installs). */
+typedef void (*HLCodeFree)(hl_code *c);
 
 #if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(hl_type) == 0x20, "HashLink hl_type layout");

@@ -180,6 +180,8 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
             27: "Boot.update",
             28: "hl_jit_function",
             29: "hl_jit_code",
+            30: "hl_code_free",
+            31: "hl_free",
         }
         for what, expected in cases.items():
             with self.subTest(what=what):
@@ -194,6 +196,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
                 self.assertEqual(self.api.fixtureIcacheFlushes(), 0)
                 self.assertTrue(self.api.fixtureAllProloguesStock())
                 self.assertTrue(self.api.fixtureTrampolinesRestored())
+                self.assertTrue(self.api.fixtureCompareFunRestored())
                 self.assertEqual(self.connect(), INSTALL_FAILURE)
                 self.api.fixtureSwapOnly(1, 0)
                 self.assertEqual(self.api.fixtureSwaps(), 1)
@@ -206,6 +209,8 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(self.api.fixtureJitCompiled(), 60)
         self.assertTrue(self.api.fixtureJitSawNullC2hl())
         self.assertTrue(self.api.fixtureTrampolinesRestored())
+        self.assertTrue(self.api.fixtureCompareFunRestored())
+        self.assertEqual(self.api.fixtureCompareFunSubstituted(), 60)
         self.assertEqual(self.api.fixtureJitFreeCalls(), 1)
         self.assertTrue(self.api.fixtureGlobalsWithin2GiB())
         self.assertEqual(self.api.fixtureRoots(), 33)

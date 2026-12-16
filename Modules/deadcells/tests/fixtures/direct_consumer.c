@@ -143,7 +143,8 @@ static uintptr_t *swapSlot(int got) {
 /* -------------------- Stand-in HashLink 1.10 JIT runtime -------------------- */
 
 enum {
-    T_VOID = 0, T_I32 = 3, T_F64 = 6, T_BOOL = 7, T_STRING = 13, T_BYTES = 14, T_ENUM_SHOP = 10506,
+    T_VOID = 0, T_I32 = 3, T_F64 = 6, T_BOOL = 7, T_HDYN = 9, T_STRING = 13, T_BYTES = 14,
+    T_COMPARE_OBJ = 100, T_UNPROTO_OBJ = 101, T_ENUM_SHOP = 10506,
     T_FUN_BOOT = 200, T_FUN_HOOK = 201,
     FAKE_APPENDED_GLOBALS = 76,
     FAKE_APPENDED_PTR_GLOBALS = 33,
@@ -165,6 +166,19 @@ static int *c1_functions_indexes;
 static hl_type_obj c1_string_obj;
 static hl_runtime_obj c1_string_rt;
 static void *c1_string_methods[1];
+static hl_type_obj c1_compare_obj, c1_unproto_obj;
+static hl_runtime_obj c1_compare_rt, c1_unproto_rt;
+static hl_obj_proto c1_compare_proto;
+static hl_type c1_compare_fun_type;
+static hl_type_fun c1_compare_fun;
+static hl_type *c1_compare_args[2];
+static hl_type **c1_functions_types;
+static hl_module_context c1_ctx;
+static hl_uchar compare_proto_name[] = { '_', '_', 'c', 'o', 'm', 'p', 'a', 'r', 'e', 0 };
+static hl_uchar compare_class_name[] = { 'C', 'o', 'm', 'p', 'a', 'r', 'e', 'M', 'o', 'd', 'e', 'l', 0 };
+static hl_uchar unproto_class_name[] = { 'U', 'n', 'p', 'r', 'o', 't', 'o', 'M', 'o', 'd', 'e', 'l', 0 };
+static int jit_compare_substituted;
+static void *const compare_fun_pointer = (void *)(uintptr_t)0x7f123456;
 static hl_type_fun c1_fun_boot, c1_fun_hook;
 static hl_type_enum c1_shop_enum;
 static hl_enum_construct c1_shop_construct;
@@ -243,7 +257,8 @@ static void fakeAddRoot(void *pointer) {
 }
 
 static void fakeFlushProto(hl_type *ot) {
-    if (ot == NULL || (ot->kind != HL_HOBJ && ot->kind != HL_HSTRUCT)) {
+    if (ot == NULL || (ot->kind != HL_HOBJ && ot->kind != HL_HSTRUCT) || ot->obj == NULL
+        || ot->obj->rt == NULL || ot->obj->rt->methods == NULL) {
         ++hl_errors;
         return;
     }
@@ -357,6 +372,12 @@ static void fakeJitInit(jit_ctx *ctx, hl_module *m) {
 
 static int fakeJitFunction(jit_ctx *ctx, hl_module *m, hl_function *f) {
     (void)m;
+    if (c1_compare_rt.compareFun != (void *)(intptr_t)1000) {
+        /* Models jit.c:2126/2141: a code pointer used as a findex is a crash. */
+        ++hl_errors;
+        return -1;
+    }
+    ++jit_compare_substituted;
     if (jit_function_fault && ctx->compiled == 3) return -1;
     int pos = ctx->next_pos;
     ctx->next_pos += 32;
@@ -397,6 +418,9 @@ static void fakeJitFree(jit_ctx *ctx, unsigned char can_reset) {
     ++jit_free_calls;
     if (!can_reset) free(ctx);
 }
+
+static void fakeCodeFree(hl_code *c) { free(c); }
+static void fakeFree(hl_alloc *a) { (void)a; }
 
 /* -------------------- Simulated patched Boot.update -------------------- */
 
@@ -546,11 +570,13 @@ static void *dcPlatformExport(uintptr_t image, const char *symbol) {
         if (strcmp(symbol, "hl_jit_code") == 0) return (void *)fakeJitCode;
         if (strcmp(symbol, "hl_jit_patch_method") == 0) return (void *)fakeJitPatchMethod;
         if (strcmp(symbol, "hl_jit_free") == 0) return (void *)fakeJitFree;
+        if (strcmp(symbol, "hl_code_free") == 0) return (void *)fakeCodeFree;
     }
     if (image == imageBase(LIBHL)) {
         if (strcmp(symbol, "hl_type_size") == 0) return (void *)fakeTypeSize;
         if (strcmp(symbol, "hl_add_root") == 0) return (void *)fakeAddRoot;
         if (strcmp(symbol, "hl_flush_proto") == 0) return (void *)fakeFlushProto;
+        if (strcmp(symbol, "hl_free") == 0) return (void *)fakeFree;
     }
     if (image == imageBase(LIBSDL2) && strcmp(symbol, "SDL_GL_SwapWindow") == 0) return (void *)fakeSwapWindow;
     return NULL;
@@ -600,6 +626,43 @@ static void buildHashLink(void) {
     c1_types[T_STRING].kind = HL_HOBJ;
     c1_types[T_STRING].obj = &c1_string_obj;
 
+    c1_compare_obj.name = compare_class_name;
+    c1_compare_obj.nfields = 0;
+    c1_compare_obj.nproto = 1;
+    c1_compare_obj.proto = &c1_compare_proto;
+    c1_compare_obj.nbindings = 0;
+    c1_compare_obj.m = &c1_ctx;
+    c1_compare_obj.rt = &c1_compare_rt;
+    c1_compare_proto.name = compare_proto_name;
+    c1_compare_proto.findex = 1000;
+    c1_compare_proto.pindex = 0;
+    c1_compare_rt.t = c1_types + T_COMPARE_OBJ;
+    c1_compare_rt.methods = c1_string_methods;
+    c1_compare_rt.compareFun = compare_fun_pointer;
+    c1_types[T_COMPARE_OBJ].kind = HL_HOBJ;
+    c1_types[T_COMPARE_OBJ].obj = &c1_compare_obj;
+
+    c1_unproto_obj.name = unproto_class_name;
+    c1_unproto_obj.nfields = 0;
+    c1_unproto_obj.nproto = 0;
+    c1_unproto_obj.nbindings = 1;
+    c1_unproto_obj.m = &c1_ctx;
+    c1_unproto_obj.rt = &c1_unproto_rt;
+    c1_unproto_rt.t = c1_types + T_UNPROTO_OBJ;
+    c1_unproto_rt.methods = NULL;
+    c1_types[T_UNPROTO_OBJ].kind = HL_HOBJ;
+    c1_types[T_UNPROTO_OBJ].obj = &c1_unproto_obj;
+
+    c1_types[T_HDYN].kind = HL_HDYN;
+    c1_compare_fun_type.kind = HL_HFUN;
+    c1_compare_fun_type.fun = &c1_compare_fun;
+    c1_compare_fun.args = c1_compare_args;
+    c1_compare_fun.ret = c1_types + T_I32;
+    c1_compare_fun.nargs = 2;
+    c1_compare_args[0] = c1_types + T_COMPARE_OBJ;
+    c1_compare_args[1] = c1_types + T_HDYN;
+    c1_ctx.functions_types = NULL;
+
     c1_fun_boot.ret = c1_types + T_VOID;
     c1_types[T_FUN_BOOT].kind = HL_HFUN;
     c1_types[T_FUN_BOOT].fun = &c1_fun_boot;
@@ -633,6 +696,9 @@ static void buildHashLink(void) {
     c1_functions = calloc(DC_STOCK_NFUNCTIONS, sizeof(hl_function));
     c1_functions_ptrs = calloc((size_t)total_slots, sizeof(void *));
     c1_functions_indexes = calloc((size_t)total_slots, sizeof(int));
+    c1_functions_types = calloc((size_t)total_slots, sizeof(hl_type *));
+    c1_functions_types[1000] = &c1_compare_fun_type;
+    c1_ctx.functions_types = c1_functions_types;
 
     for (int i = 0; i < DC_STOCK_NFUNCTIONS; ++i) {
         c1_functions[i].findex = i;
@@ -743,6 +809,8 @@ EXPORTED void fixtureBreak(int what) {
     case 27: overlay_break = 7; break; /* missing Boot.update body */
     case 28: jit_function_fault = 1; break;
     case 29: jit_code_fault = 1; break;
+    case 30: hidden_export = "hl_code_free"; break;
+    case 31: hidden_export = "hl_free"; break;
     default: break;
     }
 }
@@ -777,6 +845,8 @@ EXPORTED int fixtureProtoFlushes(void) { return proto_flushes; }
 EXPORTED int fixtureJitCompiled(void) { return jit_functions_compiled; }
 EXPORTED int fixtureJitSawNullC2hl(void) { return jit_code_saw_null_c2hl; }
 EXPORTED int fixtureJitFreeCalls(void) { return jit_free_calls; }
+EXPORTED int fixtureCompareFunRestored(void) { return c1_compare_rt.compareFun == compare_fun_pointer; }
+EXPORTED int fixtureCompareFunSubstituted(void) { return jit_compare_substituted; }
 EXPORTED int fixtureTrampolinesRestored(void) {
     void *c2hl = *(void **)(images[EXECUTABLE].memory + VARIABLES_VM + 16);
     void *hl2c = *(void **)(images[EXECUTABLE].memory + VARIABLES_VM + 24);
