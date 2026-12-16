@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 from core.adapter import AdapterError, GameAdapterContext
 from games.hades.adapter import HadesAdapter
 from games.hades.preferences import HadesPreferenceStore
-from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES
+from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES, PREFERENCE_SCHEMA_VERSION
 
 
 class Runtime:
@@ -180,7 +180,8 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     historical = {
         to_legacy.get(name, name): value for name, value in DEFAULT_FEATURES.items()
         if name not in {'infiniteHealth', 'infiniteAmmo', 'forceEnableRerolls', 'incomingDamageMultiplier',
-                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled', 'moneyMultiplier', 'resourceMultiplier'}
+                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled', 'moneyMultiplier', 'resourceMultiplier',
+                        'dodgeBonus', 'dashIntervalMultiplier'}
     }
     legacy = dict(historical)
     legacy.pop('boonRarityEnabled')
@@ -194,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
                         'fishingChance', 'chaosGateChance',
                         'healthLock', 'moneyLock', 'rerollsLock',
                         'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     previous_before_rarity_target['boonRarityEnabled'] = True
     previous_before_rarity_target['gameSpeed'] = 2.0
@@ -206,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     schema_five = {
         name: value for name, value in DEFAULT_PREFERENCES.items()
         if name not in {'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     schema_four = {
         name: value for name, value in schema_five.items()
@@ -260,11 +261,11 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
         'fishingChance': 25.0,
     }, 'schema-5 canonical preferences did not migrate economy multipliers and resource locks'
     # Schema 1/2/3/4/5 named those historical feature sets. The next write
-    # identifies the current canonical set as schema 7.
+    # identifies the current canonical set.
     expected_canonical = store.load()
     store.save(expected_canonical)
     assert json.loads(store.path.read_text()) == {
-        'schemaVersion': 7, 'features': expected_canonical}
+        'schemaVersion': PREFERENCE_SCHEMA_VERSION, 'features': expected_canonical}
     for shipped in (legacy, historical, previous_before_rarity_target, schema_two, schema_three, schema_four, schema_five):
         store.path.write_text(json.dumps({'schemaVersion': 7, 'features': shipped}))
         try:
@@ -276,7 +277,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
 
     # Settings written by a newer Trainer are refused and never replaced: not by
     # edits, a Profile load, or the Disable All the Host sends on app exit.
-    newer = json.dumps({'schemaVersion': 8, 'features': {'futureFeature': True}})
+    newer = json.dumps({'schemaVersion': PREFERENCE_SCHEMA_VERSION + 1, 'features': {'futureFeature': True}})
     store.path.write_text(newer)
     newer_runtime = Runtime()
     newer_adapter = HadesAdapter(context, runtime=newer_runtime, preferences=store,
@@ -312,7 +313,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
                         'fishingChance', 'chaosGateChance',
                         'healthLock', 'moneyLock', 'rerollsLock',
                         'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     previous_current['boonRarityEnabled'] = True
     previous_current['boonRarityTarget'] = 'Rare'
@@ -424,7 +425,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     connected_profile['chaosGateChance'] = 0.0
     connected_name = 'Connected Epic'
     adapter.profiles.path(connected_name).write_text(json.dumps({
-        'schemaVersion': 7, 'gameID': 'hades', 'name': connected_name,
+        'schemaVersion': PREFERENCE_SCHEMA_VERSION, 'gameID': 'hades', 'name': connected_name,
         'updatedAt': '2026-11-04T00:00:01+00:00', 'features': connected_profile,
     }))
     before_profile_events = len(runtime.events)
@@ -691,7 +692,7 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     assert runtime.speed == 1.0
     adapter.dispatch('disable_all', {}, 'offline-disable')
     assert store.load() == DEFAULT_PREFERENCES
-    assert json.loads(store.path.read_text())['schemaVersion'] == 7
+    assert json.loads(store.path.read_text())['schemaVersion'] == PREFERENCE_SCHEMA_VERSION
 
     class UnwritablePreferences:
         def save(self, features):

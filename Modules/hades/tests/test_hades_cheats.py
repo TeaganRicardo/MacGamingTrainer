@@ -22,7 +22,7 @@ from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES, PREFERENCE
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test  # noqa: E402
 
 HADES_CHEAT_CATALOG.validate_commands(COMMAND_SPECS)
-assert PREFERENCE_SCHEMA_VERSION == 7
+assert PREFERENCE_SCHEMA_VERSION == 8
 to_legacy = HADES_CHEAT_CATALOG.alias_map()
 canonical_to_legacy = {canonical: alias for alias, canonical in to_legacy.items()}
 
@@ -121,7 +121,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-cheats-") as td:
     root = Path(td)
     pref_store = HadesPreferenceStore(root / "preferences.json")
 
-    v6_features = {k: v for k, v in DEFAULT_PREFERENCES.items() if k not in {"autoFishing", "freezeTightDeadline"}}
+    v7_features = {k: v for k, v in DEFAULT_PREFERENCES.items() if k not in {"dodgeBonus", "dashIntervalMultiplier"}}
+    v6_features = {k: v for k, v in v7_features.items() if k not in {"autoFishing", "freezeTightDeadline"}}
+    pref_store.path.write_text(json.dumps({"schemaVersion": 7, "features": dict(v7_features, autoFishing=True)}),
+                               encoding="utf-8")
+    assert pref_store.load() == {**DEFAULT_PREFERENCES, "autoFishing": True}
     pref_store.path.write_text(json.dumps({"schemaVersion": 6, "features": v6_features}), encoding="utf-8")
     assert pref_store.load() == DEFAULT_PREFERENCES
     v5_features = {
@@ -151,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-cheats-") as td:
     except AdapterError as error:
         assert error.code == "preferences_failed"
     else:
-        raise AssertionError("schema 1 accepted unshipped v6 canonical keys")
+        raise AssertionError("schema 1 accepted unshipped current canonical keys")
 
     pref_store.path.write_text(json.dumps({"schemaVersion": 2, "features": v2_features}), encoding="utf-8")
     migrated_prefs = pref_store.load()
@@ -187,14 +191,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-cheats-") as td:
     else:
         raise AssertionError("schema 6 accepted v5 keys missing economy modifiers")
 
-    future_pref_payload = json.dumps({"schemaVersion": 8, "features": {"futureToggle": True}})
+    future_pref_payload = json.dumps({"schemaVersion": PREFERENCE_SCHEMA_VERSION + 1, "features": {"futureToggle": True}})
     pref_store.path.write_text(future_pref_payload, encoding="utf-8")
     try:
         pref_store.load()
     except AdapterError as error:
         assert error.code == "preferences_unsupported_schema"
     else:
-        raise AssertionError("future v7 preferences were loaded")
+        raise AssertionError("future preferences were loaded")
     try:
         pref_store.save(migrated_prefs)
     except AdapterError as error:
@@ -258,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-cheats-") as td:
     configure_sent = [payload for cmd, payload in runtime.events if cmd == "configure"][-1]
     assert configure_sent["features"]["fullHealth"] is True  # type: ignore[index]
 
-    future_profile = json.dumps({**v2_profile, "schemaVersion": 8, "name": "Future", "features": {"future": True}})
+    future_profile = json.dumps({**v2_profile, "schemaVersion": PREFERENCE_SCHEMA_VERSION + 1, "name": "Future", "features": {"future": True}})
     profiles.path("Future").write_text(future_profile, encoding="utf-8")
     try:
         profiles.load_record("Future")

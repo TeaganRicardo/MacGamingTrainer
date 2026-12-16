@@ -99,7 +99,8 @@ local function newHero(id)
     Traits = {}, Weapons = { SwordWeapon = true }, OutgoingDamageModifiers = { copy(nativeModifier) },
     SuperMeter = 20, SuperMeterLimit = 100,
     LastStands = { { Name = "NativeDeathDefiance" } }, MaxLastStands = 1,
-    properties = { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4 },
+    properties = { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4,
+      DodgeChance = 0.15, ClipRegenInterval = 0.74 },
   }
 end
 CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
@@ -125,7 +126,7 @@ end
 function AddOutgoingDamageModifier(unit, data) table.insert(unit.OutgoingDamageModifiers, data) end
 function ApplyUnitPropertyChanges(unit, changes)
   for _, change in ipairs(changes) do
-    local property = change.UnitProperty or change.WeaponProperty or change.EffectProperty
+    local property = change.UnitProperty or change.WeaponProperty or change.EffectProperty or change.LifeProperty
     local previous = unit.properties[property]
     assert(previous ~= nil, property)
     if change.ChangeType == "Multiply" then unit.properties[property] = previous * change.ChangeValue
@@ -145,6 +146,7 @@ function SetupHeroObject(run, binding)
   run.Hero.properties = {
     Speed = 540 * (run.Hero.nativeMove or 1), ClipSize = 2 + (run.Hero.nativeDash or 0),
     ChargeTime = 2 * (run.Hero.nativeAttack or 1), Duration = 0.4 * (run.Hero.nativeAttack or 1),
+    DodgeChance = 0.15, ClipRegenInterval = 0.74,
   }
   return "room", nil, 7
 end
@@ -739,6 +741,37 @@ do
     runtime.set_feature("invincibility", false)
     assert(things[id].ImmuneToForce == native, "new Thing inherited old immunity")
   end
+end
+do
+  local unit = CurrentRun.Hero
+  local dashDormant = runtime.set_feature("dashIntervalMultiplier", 0.5)
+  assert(dashDormant.dormantFeatures.dashIntervalMultiplier and not dashDormant.activeFeatures.dashIntervalMultiplier)
+  near(unit.properties.ClipRegenInterval, 0.74)
+  unit.Weapons.RushWeapon = true
+  local active = runtime.set_feature("dodgeBonus", 12.5)
+  assert(active.activeFeatures.dodgeBonus and active.activeFeatures.dashIntervalMultiplier)
+  near(unit.properties.DodgeChance, 0.275)
+  near(unit.properties.ClipRegenInterval, 0.37)
+  runtime.set_feature("dashIntervalMultiplier", 2)
+  near(unit.properties.ClipRegenInterval, 1.48)
+  assert(EquipPlayerWeapon() == "equipped")
+  near(unit.properties.ClipRegenInterval, 1.48)
+  SetupHeroObject(CurrentRun, "rebind")
+  near(unit.properties.DodgeChance, 0.275)
+  near(unit.properties.ClipRegenInterval, 1.48)
+  runtime.set_feature("dodgeBonus", 0)
+  runtime.set_feature("dashIntervalMultiplier", 1)
+  near(unit.properties.DodgeChance, 0.15)
+  near(unit.properties.ClipRegenInterval, 0.74)
+  runtime.configure({ dodgeBonus = 10, dashIntervalMultiplier = 0.5 })
+  ApplyUnitPropertyChanges(unit, {{ LifeProperty = "DodgeChance", ChangeValue = 0.05, ChangeType = "Add" }})
+  local reset = runtime.disable_all()
+  assert(reset.features.dodgeBonus == 0 and reset.features.dashIntervalMultiplier == 1)
+  near(unit.properties.DodgeChance, 0.20)
+  near(unit.properties.ClipRegenInterval, 0.74)
+  expectError("invalidValue", function() runtime.set_feature("dodgeBonus", 101) end)
+  expectError("invalidValue", function() runtime.set_feature("dashIntervalMultiplier", 0) end)
+  unit.Weapons.RushWeapon = nil
 end
 runtime.set_feature("invincibility", true)
 runtime.set_feature("damageMultiplier", 3)
