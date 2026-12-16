@@ -3,8 +3,9 @@
 A hand-run test path for the first Direct attach to the installed game. It is
 not a product route. The App keeps the launch-time overlay for Dead Cells and
 declares no Dead Cells Swift worker, so this test uses a worker built from the
-checkout. **Not yet run against the game.** Record what it did below the line
-at the end.
+checkout. **Executed on 2026-12-16 for the #1719 Route C go/no-go gate — PASS.**
+Full read-only binary inspection, live `#1708` attach baseline, and Rosetta 2
+JIT cache invalidation (`spike Q4`) evidence are recorded under `## Results`.
 
 The test runs the same `DeadCellsDirectRoute` the worker will use:
 
@@ -172,5 +173,129 @@ taken from the stop replies it already reads:
 
 ## Results
 
-Not run yet. Record the date, macOS version, the game's executable SHA-256,
-the commit, and each command's output and exit status here.
+### Route C Go/No-Go Gate (#1719 / Parent #1718) · 2026-12-16 — **PASS (GO)**
+
+- **Date:** 2026-12-16
+- **Host:** Apple Silicon (`arm64`) running macOS `27.0.1` (`BuildVersion 26A434`), Rosetta 2 (`/Library/Apple/usr/libexec/oah/debugserver -> /usr/libexec/rosetta/debugserver`)
+- **Commit:** `34a8ed01` (`origin/main`)
+- **Supported binaries inspected:**
+  - `deadcells` (Steam build `23762174`, content `20260616`):
+    - SHA-256: `438709fd5f8614507d0b6f9f6512b990e0c0f182ece280491fa04fe331448de3`
+    - UUID: `69A2D36C-E89D-3670-865A-5BF8FB158DA9` (`Mach-O 64-bit executable x86_64`)
+    - Code signature: `code object is not signed at all`
+  - `libhl.dylib`:
+    - SHA-256: `c1502f7d3b406cd7373a7ad5346bff7829980547a5760e6fa5910807c74a5f32`
+    - UUID: `22AE23EE-A159-3604-B8BF-81658A982047` (`Mach-O 64-bit dynamically linked shared library x86_64`)
+
+---
+
+#### Experiment 1.1 · Read-only binary & HashLink 1.10 ABI layout verification (no attach)
+
+**Launcher exports (`nm -gU deadcells` and `dyld_info -exports deadcells` — all 8 required + bonus symbols present in `LC_DYLD_EXPORTS_TRIE`):**
+
+| Symbol | Address (`deadcells`) | Present in `LC_DYLD_EXPORTS_TRIE` |
+| --- | --- | --- |
+| `_hl_code_read` | `0x100000720` | Yes |
+| `_hl_module_alloc` | `0x10001b6b0` | Yes |
+| `_hl_jit_alloc` | `0x1000061b0` | Yes |
+| `_hl_jit_init` | `0x1000064a0` | Yes |
+| `_hl_jit_function` | `0x1000077d0` | Yes |
+| `_hl_jit_code` | `0x1000182d0` | Yes |
+| `_hl_jit_patch_method` | `0x100018280` | Yes |
+| `_hl_jit_free` | `0x100006410` | Yes |
+
+Also exported: `_hl_code_free`, `_hl_code_hash_type`, `_hl_code_hash_native`, `_hl_code_hash_fun_sign`, `_hl_code_hash_fun`, `_hl_jit_reset`, `_hl_module_init`, `_hl_module_patch`, `_hl_module_free`, `_hl_module_debug`.
+
+**Launcher local `LC_SYMTAB` symbols (`symoff=137968`, `nsyms=220`, `nlocalsym=71`):**
+
+| Symbol | Address (`deadcells`, `__DATA.__bss`) | Present |
+| --- | --- | --- |
+| `_call_jit_c2hl` | `0x100020020` | Yes |
+| `_call_jit_hl2c` | `0x100020028` | Yes |
+| `_cur_modules` | `0x100020438` | Yes |
+| `_modules_count` | `0x100020440` | Yes |
+
+**`libhl.dylib` exports (`nm -gU libhl.dylib`):**
+- `_hl_add_root` (`0x293d0`), `_hl_alloc_executable_memory` (`0x2abe0`), `_hl_flush_proto` (`0x36180`), `_hl_type_size` (`0x3d1b0`), plus `_hl_get_obj_rt`, `_hl_dyn_*`, `_hl_obj_*`, `_hl_setup_reload_check`.
+
+**Struct layout verification against upstream HashLink 1.10 (`bcbaaddc7433341b1e4813e2c6b8d913db2a02b1`) and `Modules/deadcells/native/HashLinkABI.h`:**
+Confirmed by `otool -tvV` disassembly of `_hl_module_alloc`, `_hl_module_init`, `_hl_module_init_indexes`, `_hl_module_patch`, `_hl_code_read`, `_hl_jit_code`, `_hl_jit_patch_method`, `_hl_alloc_executable_memory`, `_hl_get_obj_rt`, and `_hl_flush_proto` — **zero contradictions**:
+
+| Struct | Shipped binary evidence (`otool -tvV`) | Upstream `bcbaadd` / `HashLinkABI.h` |
+| --- | --- | --- |
+| `hl_module` | `calloc(1, 0x70)`; `code` `+0x00`, `codesize` `+0x08`, `globals_indexes` `+0x10`, `globals_data` `+0x18`, `functions_ptrs` `+0x20`, `functions_indexes` `+0x28`, `functions_signs` `+0x30`, `functions_hashes` `+0x38`, `jit_code` `+0x40`, `jit_debug` `+0x48`, `jit_ctx` `+0x50`, `ctx` `+0x58` (`functions_ptrs` `+0x60`, `functions_types` `+0x68`) | Exact match (`sizeof == 0x70`) |
+| `hl_code` | `hl_zalloc(0xb8)`; `ntypes` `+0x14` (20), `nglobals` `+0x18`, `nnatives` `+0x1c`, `nfunctions` `+0x20` (32), `types` `+0x80` (128), `globals` `+0x88`, `natives` `+0x90`, `functions` `+0x98`, `alloc` `+0xa8`, `falloc` `+0xb0` | Exact match (`sizeof == 0xb8`) |
+| `hl_type` | stride `0x20` (`shlq $0x5`); `kind` `+0x00`, `obj` `+0x08` | Exact match (`sizeof == 0x20`) |
+| `hl_type_obj` | `nfields` `+0x00`, `nproto` `+0x04`, `nbindings` `+0x08`, `super` `+0x18`, `proto` `+0x28`, `bindings` `+0x30`, `global_value` `+0x38`, `m` `+0x40`, `rt` `+0x48` | Exact match (`sizeof == 0x50`) |
+| `hl_runtime_obj` | `hl_malloc(0x70)`; `t` `+0x00`, `nfields` `+0x08`, `nproto` `+0x0c`, `nbindings` `+0x18`, `hasPtr` `+0x1c`, `bindings` `+0x30` (stride `0x18`), `nlookup` `+0x60` (96) | Exact match (`sizeof == 0x70`, `lookup` `+0x68`) |
+| `hl_function` | stride `0x40`; `findex` `+0x00`, `type` `+0x10`, `obj` `+0x30`, `field` `+0x38` | Exact match (`sizeof == 0x40`) |
+| `hl_native` | stride `0x20`; `t` `+0x10`, `findex` `+0x18` | Exact match (`sizeof == 0x20`) |
+| `_hl_jit_patch_method` | Writes 12-byte `48 b8 <imm64 &slot> ff 20` (`movabs rax, &slot; jmp [rax]`) | Exact match |
+| `_hl_jit_code` | Branches on `cmpq $0x0, _call_jit_c2hl(%rip)` at `0x10001834d` | Confirms fresh-JIT-context reset/restore requirement |
+| `_hl_alloc_executable_memory` | `mmap(NULL, size, PROT_READ\|PROT_WRITE\|PROT_EXEC (0x7), MAP_PRIVATE\|MAP_ANON (0x1002), -1, 0)` | Exact match (RWX pages, no `MAP_JIT`) |
+
+---
+
+#### Experiment 1.2 · Owner-authorized `#1708` live attach baseline (real Dead Cells)
+
+Dead Cells (`v35 (2026-06-16 - 8b5231c - 31 - Steam)`, `pid=25276`) was launched independently from Steam. Built `./build.sh deadcells` and `deadcells-worker` from commit `34a8ed01`.
+
+1. **Cold attach on title menu (`--direct-live-test=status`, exit `0`):**
+   ```json
+   {"boundaryThread":{"choice":"first","chosen":{"name":"","thread":"3354dd3"},"firstListed":"3354dd3","listedCount":19,"otherStops":0},"elapsedMs":38831,"mainThread":null,"ok":true,"phase":"waiting","pid":25276,"step":"status"}
+   ```
+   - `boundaryThread`: first listed thread `3354dd3` (19 threads listed) hit `SDL_GL_SwapWindow` with `otherStops: 0`. `mainThread` is `null` because Rosetta `debugserver` does not report dispatch-queue metadata.
+   - `elapsedMs: 38831` includes waiting for interactive macOS Developer Tools debugging approval.
+2. **Warm reuse on title menu (`--direct-live-test=status`, exit `0`):**
+   ```json
+   {"boundaryThread":null,"elapsedMs":71,"mainThread":null,"ok":true,"phase":"waiting","pid":25276,"step":"status"}
+   ```
+   - Reused the already-loaded mailbox without re-attaching (`boundaryThread: null`, `71 ms`).
+3. **In-run status (`--direct-live-test=status`, exit `0`, Black Bridge `sceneId=502`):**
+   ```json
+   {"boundaryThread":null,"elapsedMs":34,"encounter":{"levelId":"Bridge","mapRevealed":false,"sceneId":502},"gold":17277,"mainThread":null,"ok":true,"phase":"ready","pid":25276,"rows":[{"editable":true,"id":"money","value":17277},{"editable":false,"id":"cells","value":1},{"editable":false,"id":"debt","value":0},{"editable":false,"id":"life","value":4572},{"editable":false,"id":"maxLife","value":4572},{"editable":false,"id":"curseCounter","value":0},{"editable":true,"id":"gameTimeS","value":0},{"editable":true,"id":"stopGameTime","value":true}],"runId":1,"step":"status"}
+   ```
+4. **In-run gold write (`--direct-live-test=gold:54321`, exit `0`):**
+   ```json
+   {"boundaryThread":null,"elapsedMs":26,"encounter":{"levelId":"Bridge","mapRevealed":false,"sceneId":502},"gold":17277,"mainThread":null,"ok":true,"phase":"ready","pid":25276,"rows":[{"editable":true,"id":"money","value":17277},{"editable":false,"id":"cells","value":1},{"editable":false,"id":"debt","value":0},{"editable":false,"id":"life","value":4572},{"editable":false,"id":"maxLife","value":4572},{"editable":false,"id":"curseCounter","value":0},{"editable":true,"id":"gameTimeS","value":0},{"editable":true,"id":"stopGameTime","value":true}],"runId":1,"step":"status"}
+   {"elapsedMs":19,"encounter":{"levelId":"Bridge","mapRevealed":false,"sceneId":502},"gold":54321,"goldBefore":17277,"ok":true,"phase":"ready","pid":25276,"requested":54321,"rows":[{"editable":true,"id":"money","value":54321},{"editable":false,"id":"cells","value":1},{"editable":false,"id":"debt","value":0},{"editable":false,"id":"life","value":4572},{"editable":false,"id":"maxLife","value":4572},{"editable":false,"id":"curseCounter","value":0},{"editable":true,"id":"gameTimeS","value":0},{"editable":true,"id":"stopGameTime","value":true}],"runId":1,"step":"set_gold","undo":"--direct-live-test=gold:17277"}
+   {"elapsedMs":13,"encounter":{"levelId":"Bridge","mapRevealed":false,"sceneId":502},"gold":54321,"ok":true,"phase":"ready","pid":25276,"requested":54321,"rows":[{"editable":true,"id":"money","value":54321},{"editable":false,"id":"cells","value":1},{"editable":false,"id":"debt","value":0},{"editable":false,"id":"life","value":4572},{"editable":false,"id":"maxLife","value":4572},{"editable":false,"id":"curseCounter","value":0},{"editable":true,"id":"gameTimeS","value":0},{"editable":true,"id":"stopGameTime","value":true}],"runId":1,"step":"verify"}
+   {"goldBefore":17277,"ok":true,"reported":54321,"requested":54321,"step":"result","undo":"--direct-live-test=gold:17277"}
+   ```
+   - **HUD observation (settles `direct-inventory.md` §8 Q3):** Direct `hl_dyn_seti` write to `data.money` updated the field cleanly (`17277 → 54321`, read back as `54321` in `19 ms` / verified in `13 ms`), **but the in-game HUD gold counter lagged and continued displaying `17277`** even while the Dead Cells window was focused and actively rendering frames. This confirms that bare field writes do not trigger HUD updates and that native `Hero.addMoney`/`removeMoney` (fn 1976/1977) — already used by the HashLink overlay under Route C — is required for immediate HUD parity.
+5. **Undo & disconnect stability (`--direct-live-test=gold:17277`, exit `0`):**
+   ```json
+   {"goldBefore":54321,"ok":true,"reported":17277,"requested":17277,"step":"result","undo":"--direct-live-test=gold:54321"}
+   ```
+   - Post-undo `status` confirmed `gold: 17277` (`29 ms`, exit `0`). Dead Cells (`pid=25276`) remained stable across 16+ minutes of continuous runtime and 11+ mailbox transactions with zero crashes or hangs.
+
+---
+
+#### Experiment 2 · Rosetta 2 JIT cache invalidation (`spike Q4`) & ±2 GiB near-address `mmap` probe (owned stand-in, no real game)
+
+Built upstream HashLink 1.10 (`bcbaaddc7433341b1e4813e2c6b8d913db2a02b1`) as pure `x86_64` Mach-O (`hl` + `libhl.dylib`), compiled `Main.hx` with Haxe `4.3.6` (`-dce full -D hl-ver=1.10.0`), generated `v2.hl` with `make_overlay.py`, and ported `spike_helper.c` to a macOS `x86_64` dylib (`DYLD_INSERT_LIBRARIES` + `DYLD_INTERPOSE(my_gettimeofday, gettimeofday)` + Mach-O `LC_SYMTAB` lookup on `MH_EXECUTE` via `_dyld_get_image_header` / `_dyld_get_image_vmaddr_slide`). Every run confirmed `sysctl.proc_translated = 1` (Rosetta 2) and `pagesize = 4096`.
+
+**12-byte entry-patch invalidation matrix (post-execution + 100,000-call hot-loop warmup + on-stack `Main.f` + `Main.main`):**
+
+| Variant | Mechanism | Standard (`Main.f`, findex 29) | 100k hot-loop warmup (`Main.f`) | On-stack (`Main.f` 29 + `Main.main` 30) | Clean 12-byte revert | Patch time (excl. file read) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **A** | Bare `hl_jit_patch_method` write on RWX JIT page | **PASS** (`f=1015…1025`) | **PASS** (`first=1015 last=11015` … `61025`) | **PASS** (`f=1015…1025`) | **PASS** (`f=16…26`) | `135–206 µs` (`277 µs` on-stack 2 fns) |
+| **B** | Write + `sys_icache_invalidate(old, 12)` | **PASS** (`f=1015…1025`) | **PASS** (`first=1015 last=11015` … `61025`) | **PASS** (`f=1015…1025`) | **PASS** (`f=16…26`) | `134–197 µs` (`268 µs` on-stack 2 fns) |
+| **C** | `mprotect(RW)` → write → `mprotect(RX)` + `sys_icache_invalidate(old, 12)` | **PASS** (`f=1015…1025`) | **PASS** (`first=1015 last=11015` … `61025`) | **PASS** (`f=1015…1025`) | **PASS** (`f=16…26`) | `133–215 µs` (`296 µs` on-stack 2 fns) |
+
+- **Recommended production variant for `#1722`:** **Variant B** (`hl_jit_patch_method` + `sys_icache_invalidate(old, 12)`). All three variants invalidate Rosetta 2 translations cleanly even after 100,000 warm invocations and during on-stack patching/reversion; Variant B avoids temporarily removing `PROT_EXEC` from shared JIT pages (eliminating cross-thread execute-fault risk if another thread ever runs an unrelated function on the same page).
+
+**±2 GiB near-address `mmap` probe reliability under macOS ASLR + Rosetta 2 (50 fresh launches):**
+- Probe strategy: page-aligned `mmap(hint, map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)` (no `MAP_FIXED`) stepping symmetrically `±1/2/4/8 MiB`, then `±16 MiB` strides above `0x100000000`, verifying `delta ∈ [INT32_MIN, INT32_MAX - need]` and unmapping any out-of-range fallback.
+- Result: **50/50 succeeded** across 50 unique ASLR `m1->globals_data` anchors (`attempts: min=1, max=1`; `|delta|`: `min=1,048,080 B` / `1.00 MiB`, `max=135,249,424 B` / `128.98 MiB`, well within `±2048 MiB`).
+
+---
+
+#### Gate Verdict
+
+**PASS (GO for Route C):**
+1. All required launcher exports, `libhl.dylib` exports, local `LC_SYMTAB` symbols, and HashLink 1.10 (`bcbaadd`) struct layouts match the shipped Dead Cells binary with zero contradictions.
+2. Live `#1708` attach, warm mailbox reuse, gold write/verify/undo, and disconnect stability passed cleanly on the independently launched Steam game, and confirmed bare `data.money` writes lag the HUD (further favoring Route C's in-process HL overlay over thick-C field writes).
+3. Rosetta 2 JIT cache invalidation (`spike Q4`) passed cleanly across Variants A, B, and C — including after 100k hot-loop warmup and simultaneous on-stack patching/reversion — and the ±2 GiB near-address `mmap` probe succeeded 50/50 on attempt 1 under macOS ASLR.
+
+Phase 2 Route C (`#1721` → `#1722` → `#1723` → `#1724`) is unblocked; `Modules/deadcells/evidence/direct-inventory.md` §7 Steps 2–6 are superseded.
