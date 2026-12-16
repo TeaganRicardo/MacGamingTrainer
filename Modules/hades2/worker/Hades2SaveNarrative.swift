@@ -21,6 +21,7 @@ struct Hades2SaveNarrative {
             case "flag": owner = "Flags"
             case "dialogue": owner = "TextLinesRecord"
             case "dialogueChoice": owner = "TextLinesChoiceRecord"
+            case "speech": owner = "SpeechRecord"
             default: return nil
             }
             name = String(decoding: bytes[bytes.index(after: index)...], as: UTF8.self)
@@ -36,6 +37,7 @@ struct Hades2SaveNarrative {
     }
 
     private func savedRow(_ entry: Entry, state: LuaValue) throws -> SaveObject? {
+        if entry.prefix == "speech" { return try speech(entry.name, state: state) }
         var value: LuaValue?
         var issue: LuaValue.Lookup?
         var ownerIssue = true
@@ -51,21 +53,17 @@ struct Hades2SaveNarrative {
         return field(entry.name, entry.owner, entry.prefix, value, issue, ownerIssue: ownerIssue)
     }
 
-    // This search result is evidence only. It does not advertise an edit
-    // or change the existing direct dialogue command's permissions.
     func absentPlayback(_ id: String, state: LuaValue) throws -> SaveObject? {
-        guard let entry = Entry("dialogue:" + id), var row = try savedRow(entry, state: state) else { return nil }
-        row["editable"] = false
-        row["mutationKinds"] = [String]()
-        if row["reasonCode"] as? String == "editable" { row["reasonCode"] = "readOnly" }
-        return row
+        guard let entry = Entry("dialogue:" + id) else { return nil }
+        return try savedRow(entry, state: state)
     }
 
     func speech(_ cue: String, state: LuaValue) throws -> SaveObject? {
         var row: SaveObject = [
             "id": "speech:" + cue, "rawId": cue, "domain": "speechHistory", "path": ["GameState", "SpeechRecord", cue],
             "value": NSNull(), "valueType": "integer", "choices": [], "group": zh ? "语音历史" : "Speech history",
-            "editable": false, "mutationKinds": [], "reasonCode": "readOnly",
+            "name": (zh ? "语音历史" : "Speech history") + " · " + cue, "englishName": "Speech history · " + cue,
+            "editable": true, "mutationKinds": ["set"], "reasonCode": "editable",
         ]
         var lookup = "SpeechRecord"
         do {
@@ -224,11 +222,11 @@ struct Hades2SaveNarrative {
             default: diagnostic = "Save Editor value does not match its writable Lua type: " + kind
             }
         }
-        row["editable"] = diagnostic == nil
-        row["mutationKinds"] = diagnostic == nil ? ["set"] : []
         if let diagnostic {
             block(&row, diagnostic, ambiguous: ambiguous)
         } else {
+            row["editable"] = true
+            row["mutationKinds"] = ["set"]
             row["constraints"] = SaveObject()
         }
         return row
@@ -236,6 +234,8 @@ struct Hades2SaveNarrative {
 
     private func block(_ row: inout SaveObject, _ diagnostic: String, ambiguous: Bool) {
         let code = ambiguous ? "ambiguousOwner" : "unsupportedOwner"
+        row["editable"] = false
+        row["mutationKinds"] = [String]()
         row["blockReasonCode"] = code
         row["reasonCode"] = code
         row["blockReasonDiagnostic"] = diagnostic

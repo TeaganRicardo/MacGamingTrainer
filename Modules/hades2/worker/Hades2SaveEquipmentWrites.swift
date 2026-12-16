@@ -5,9 +5,12 @@ extension Hades2SaveEquipment {
     /// A downgrade removes tiers but never erases their first purchase.
     struct Purchases {
         var state: LuaValue
+        var raw = Hades2SaveAdvanced.RawPaths()
 
         mutating func mark(_ key: String, _ value: Bool, pet: Bool = false) throws {
             let owner = pet ? "FamiliarUpgrades" : "WeaponsUnlocked"
+            try raw.check(["GameState", owner, key])
+            try raw.check(["GameState", "WorldUpgrades", key])
             var current = try state.equipmentTable(owner)
             var world = try state.equipmentTable("WorldUpgrades")
             var history = try state.equipmentTable("WorldUpgradesAdded")
@@ -16,13 +19,17 @@ extension Hades2SaveEquipment {
             let purchased = try world.membership(key) || (!free && current.membership(key))
             try current.assign(key, value ? .boolean(true) : nil)
             try world.assign(key, value ? .boolean(true) : nil)
-            if value || purchased { try history.assign(key, .boolean(true)) }
+            if value || purchased {
+                try raw.check(["GameState", "WorldUpgradesAdded", key])
+                try history.assign(key, .boolean(true))
+            }
             try state.assign(owner, current)
             try state.assign("WorldUpgrades", world)
             try state.assign("WorldUpgradesAdded", history)
         }
 
         mutating func set(_ owner: String, _ key: String, _ value: LuaValue?) throws {
+            try raw.check(["GameState", owner, key])
             var table = try state.equipmentTable(owner)
             try table.assign(key, value)
             try state.assign(owner, table)
@@ -58,6 +65,7 @@ extension Hades2SaveEquipment {
                 else { try revoke(key) }
             case .aspect:
                 let level = value as! Int
+                try raw.check(["GameState", "WeaponsUnlocked", parent])
                 if field.free, level == 0 { return try revoke(parent) }
                 if level > 0, try !state.equipmentTable("WeaponsUnlocked").membership(parent) { try mark(parent, true) }
                 try setAspect(key, parent, level)
@@ -70,6 +78,7 @@ extension Hades2SaveEquipment {
                 let selected = value as! String
                 try set("LastWeaponUpgradeName", key, selected.isEmpty ? nil : .string(Data(selected.utf8)))
                 if !selected.isEmpty {
+                    try raw.check(["GameState", "WeaponsUnlocked", key])
                     if try !state.equipmentTable("WeaponsUnlocked").membership(key) { try mark(key, true) }
                     let rank = try Markers(state.equipmentTable("WeaponsUnlocked")).aspectRank(selected, weapon: key)
                     try setAspect(selected, key, max(1, rank))
@@ -93,6 +102,7 @@ extension Hades2SaveEquipment {
                 try setUpgrade(key, rank)
                 if rank > 0 { try set("FamiliarsUnlocked", parent, .boolean(true)) }
             case .familiarSelected, .familiarSelection:
+                try raw.check(["GameState", "EquippedFamiliar"])
                 let selected: String
                 if field.kind == .familiarSelected {
                     if value as! Bool { selected = key }
