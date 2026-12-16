@@ -25,6 +25,14 @@ resumes the session; the export's top-level identity identifies the exporter.
 
 For pre-release smoke, download the `MacGamingTrainer-<full-source-SHA>` artifact from the successful [Build 2 macOS](../../.github/workflows/build2-macos.yml) App job for the exact candidate commit. Launch the App extracted from the included `MacGamingTrainer.zip` rather than building another App with the same version and build number. Compare `shasum -a 256 MacGamingTrainer.zip` with the App job summary and record the hash, full source SHA and test OS. This is the hash of the **inner App ZIP**, not the digest of GitHub Actions' artifact wrapper. This check does not publish a release.
 
+At handoff, use the **recorded** values, not a checksum computed from the file being checked. From a checkout containing the tested commit, run:
+
+```bash
+python3 Tools/verify_release_handoff.py "$ZIP" --revision "$TESTED_COMMIT" --sha256 "$TESTED_INNER_SHA256"
+```
+
+Keep the JSON receipt with the Build 2 run and artifact ID. It checks the ZIP bytes, clean unified CI stamp, declared version, build, architectures, minimum OS and modules against that commit. Renaming is fine; repacking changes the hash. A mismatch means the earlier smoke result does not cover this file. The command does not build, launch, sign, check tag eligibility or publish anything. The manual Release workflow still builds its own ZIP.
+
 Verify the actual release ZIP separately if it differs from the tested ZIP. A strict signature check is not a Gatekeeper or notarization check. Launching on a newer macOS version does not test the declared minimum.
 
 1. Launch the extracted App with a fresh home before testing any game connection. At minimum width (about 760 pt), check Chinese and English layouts: picker lanes, trailing badges, sliders, labels, clipping, and raw localization keys. Switch games with a draft or inactive page open and verify that switching leaves the hidden page untouched. Check that Search, Shortcuts, Save Manager and Diagnostics render and that the App quits cleanly.
