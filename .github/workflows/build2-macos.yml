@@ -56,7 +56,7 @@ jobs:
                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$GITHUB_SHA?per_page=1&page=1")" &&
                jq -e --arg base "$BASE_SHA" '
                  def ordinary_path:
-                   type == "string" and . != ".github" and (startswith(".github/") | not);
+                   type == "string" and (ascii_downcase | . != ".github" and (startswith(".github/") | not));
                  .merge_base_commit.sha == $base and
                  (.files | type == "array" and length < 300 and all(.[];
                    (.filename | ordinary_path) and
