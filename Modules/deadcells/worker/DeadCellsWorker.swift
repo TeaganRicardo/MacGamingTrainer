@@ -24,9 +24,9 @@ final class DeadCellsWorker: WorkerAdapter {
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
         archive = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-        let editor = try DeadCellsEditor(directory: module.appendingPathComponent("backend/editor"))
+        let editor = try DeadCellsEditor(directory: module.appendingPathComponent("data/editor"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: editor, provider: DeadCellsSaveProvider())
-        workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("backend/workshop/rules.json"))
+        workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("data/workshop/rules.json"))
         profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
                                 payloadKey: "features", gameID: "deadcells",
                                 futureError: { _, _ in

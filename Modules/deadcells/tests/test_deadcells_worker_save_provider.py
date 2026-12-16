@@ -181,15 +181,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-member-") as temporary:
         ROOT / "Modules/deadcells/worker/DeadCellsSaveProvider.swift", harness,
     ])
     isolated = home / "isolated"
-    for resource in ("module.json", "backend/editor/labels.json", "backend/editor/settings_fields.json",
-                     "backend/editor/binary/enum_layouts.json"):
+    for resource in ("module.json", "data/editor/labels.json", "data/editor/settings_fields.json",
+                     "data/editor/binary/enum_layouts.json"):
         (isolated / resource).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(module / resource, isolated / resource)
     driver = shutil.copy2(Path(__file__).with_name("deadcells_editor_vectors.py"), isolated)
     shutil.copy2(Path(__file__).with_name("deadcells_save_vectors.py"), isolated)
     launch_fixture([sys.executable, "-I", "-S", driver, binary, isolated],
                    journey="deadcells_worker_save_provider", provisional=True, check=True)
-    result = launch_fixture([binary, home, module / "backend/editor"],
+    result = launch_fixture([binary, home, module / "data/editor"],
                             journey="deadcells_worker_save_provider",
                             provisional=True, capture_output=True, check=True)
     assert len(expected) == 15

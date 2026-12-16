@@ -25,6 +25,8 @@ from games.deadcells.workshop import RULES  # noqa: E402
 from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
+from package_app import stage_runtime  # noqa: E402
+from product_support import load_selection  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
@@ -171,14 +173,14 @@ try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPath
 """
 
 
-def stage(root, manifest):
-    module = manifest.source_path.parent
-    shutil.copyfile(manifest.source_path, root / "module.json")
-    for name in ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
-                 "editor/binary/enum_layouts.json"):
-        resource = Path("backend") / name
-        (root / resource.parent).mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(module / resource, root / resource)
+def stage(root):
+    # Give the Swift worker only the packaged metadata and shared data, never the Python package.
+    with tempfile.TemporaryDirectory(dir=root, prefix="package-") as package:
+        resources = Path(package) / "Contents/Resources"
+        stage_runtime(load_selection("deadcells").normalized(), ROOT, resources)
+        module = resources / "Modules/deadcells"
+        shutil.copyfile(module / "module.json", root / "module.json")
+        shutil.copytree(module / "data", root / "data")
     build_worker("deadcells", root / "worker", optimize=False)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
@@ -496,11 +498,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     send("live_state", readOnly=True)
     send("diagnostics")
     manifest = load_manifest("deadcells").runtime
-    stage(root, manifest)
+    stage(root)
     # Run with only the staged Swift artifacts, metadata and a stdlib-only driver.
     # The legacy-backed build and differential tests below stay available.
     isolated = root / "isolated"
-    shutil.copytree(root / "backend", isolated / "backend")
+    shutil.copytree(root / "data", isolated / "data")
     for name in ("host", "worker", "module.json"):
         shutil.copy2(root / name, isolated / name)
     driver = shutil.copy2(Path(__file__).with_name("fixtures") / "offline_contract.py", isolated)

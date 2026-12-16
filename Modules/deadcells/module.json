@@ -56,6 +56,22 @@
   },
   "appResources": [
     {
+      "source": "data/editor/labels.json",
+      "destination": "data/editor/labels.json"
+    },
+    {
+      "source": "data/editor/settings_fields.json",
+      "destination": "data/editor/settings_fields.json"
+    },
+    {
+      "source": "data/editor/binary/enum_layouts.json",
+      "destination": "data/editor/binary/enum_layouts.json"
+    },
+    {
+      "source": "data/workshop/rules.json",
+      "destination": "data/workshop/rules.json"
+    },
+    {
       "source": "frontend/Presentation/Localization/deadcells.zh-CN.json",
       "destination": "deadcells.zh-CN.json"
     },
