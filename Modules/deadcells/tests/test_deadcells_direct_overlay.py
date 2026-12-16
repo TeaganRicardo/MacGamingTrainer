@@ -1,0 +1,527 @@
+"""Verify the pure-Python HL 1.10 codec, C <-> HL bridge ABI, and globals-based Boot.update."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+TOOLS = ROOT / "Modules" / "deadcells" / "tools"
+NATIVE = ROOT / "Modules" / "deadcells" / "native"
+sys.path[:0] = [str(TOOLS), str(ROOT / "Backend")]
+
+from build_live_boot import (  # noqa: E402
+    DC_RESP_MALFORMED,
+    DC_RESP_NONE,
+    DC_RESP_READY,
+    DC_RESP_WAITING,
+    DIRECT_BRIDGE_GLOBALS,
+    DIRECT_OVERLAY_ABI_VERSION,
+    FILE_IO_FINDEXES,
+    LiveUpdate,
+)
+from games.deadcells.runtime.fields import REQUEST_HEADER, SESSION_PLACEHOLDER  # noqa: E402
+from hl_bytecode import (  # noqa: E402
+    Bytecode,
+    DebugInfo,
+    EnumConstruct,
+    EnumDef,
+    FieldDef,
+    Float64,
+    Fun,
+    Function,
+    HBOOL,
+    HBYTES,
+    HDYN,
+    HENUM,
+    HF64,
+    HFUN,
+    HI32,
+    HOBJ,
+    HREF,
+    HVOID,
+    Int32,
+    NativeDef,
+    Obj,
+    Opcode,
+    ParamTypeDef,
+    ProtoDef,
+    Reg,
+    Type,
+    VarInt,
+    decode_debug_bytes,
+    encode_debug_pairs,
+    sIndex,
+    tIndex,
+)
+
+
+def _make_synthetic_bytecode() -> Bytecode:
+    """Build a minimal valid HashLink 1.10 v4 bytecode module covering all Direct bridge types."""
+    code = Bytecode()
+    code.version = VarInt(4)
+    code.flags = VarInt(1)
+    code.entrypoint = VarInt(6130)
+    code.ints = [Int32(0), Int32(0), Int32(1)]
+    code.floats = [Float64(struct.pack("<d", 0.0)), Float64(struct.pack("<d", 0.0))]
+    for _ in range(65):
+        code.floats.append(Float64(struct.pack("<d", 1.5)))
+    code._strings_bytes = [b""]
+    code.strings = [""]
+    code._string_index = {"": 0}
+    code.debugfiles = [b"Boot.hx"]
+
+    def add_str(text: str) -> sIndex:
+        return code.add_string(text)
+
+    # Stock primitive types up to index 14 (matching hlboot.dat indices).
+    # 0=HVOID, 3=HI32, 6=HF64, 7=HBOOL, 9=HDYN, 13=String(HOBJ), 14=HBYTES.
+    code.types = [Type(HVOID, None) for _ in range(15)]
+    code.types[3] = Type(HI32, None)
+    code.types[6] = Type(HF64, None)
+    code.types[7] = Type(HBOOL, None)
+    code.types[9] = Type(HDYN, None)
+    code.types[14] = Type(HBYTES, None)
+
+    def add_type(item: Type) -> int:
+        code.types.append(item)
+        return len(code.types) - 1
+
+    def add_obj(name: str, fields: list[tuple[str, int]], *, proto: list[ProtoDef] | None = None) -> int:
+        obj = Obj(
+            name=add_str(name),
+            super=tIndex(-1),
+            global_value=VarInt(0),
+            fields=[FieldDef(add_str(fname), tIndex(ftype)) for fname, ftype in fields],
+            proto=proto or [],
+            bindings=[],
+        )
+        return add_type(Type(HOBJ, obj))
+
+    # Type 13: String
+    code.types[13] = Type(
+        HOBJ,
+        Obj(
+            name=add_str("String"),
+            super=tIndex(-1),
+            global_value=VarInt(0),
+            fields=[FieldDef(add_str("bytes"), tIndex(14)), FieldDef(add_str("length"), tIndex(3))],
+            proto=[],
+            bindings=[],
+        ),
+    )
+
+    t_ref_f64 = add_type(Type(HREF, ParamTypeDef(tIndex(6))))
+    t_null_bool = add_type(Type(HREF, ParamTypeDef(tIndex(7))))
+    t_bytes = add_obj("haxe.io.Bytes", [("length", 3), ("b", 14)])
+    add_obj("libs.heaps.slib.HSprite", [])
+    t_profile = add_obj("tool.ItemMetaManager", [])
+    add_obj("tool.ItemProgress", [])
+    t_booth = add_obj("en.inter.ShopBooth", [])
+    add_obj("tool.InventItem", [])
+    t_inventory = add_obj("tool.Inventory", [])
+    t_map = add_obj("tool.LevelMap", [("id", 13)])
+    t_level = add_obj("pr.Level", [("map", t_map)])
+    t_user = add_obj("User", [("itemMeta", t_profile)])
+    t_cd = add_obj("Cooldown", [("fastCheck", 3)])
+    t_affect = add_obj("Affect", [("t", 6)])
+    t_data = add_obj("tool.GameData", [("money", 3), ("curRunId", 3)])
+    t_hero = add_obj(
+        "en.Hero",
+        [
+            ("life", 3),
+            ("maxLife", 3),
+            ("invisibilityTimer", 6),
+            ("cd", t_cd),
+            ("_level", t_level),
+            ("inventory", t_inventory),
+        ],
+    )
+    t_game = add_obj("pr.Game", [("hero", t_hero), ("data", t_data), ("user", t_user)])
+    t_game_cls = add_obj("pr.$Game", [("ME", t_game)])
+
+    # Add an enum type to exercise enum round-tripping in hl_bytecode.py.
+    add_type(
+        Type(
+            HENUM,
+            EnumDef(
+                name=add_str("TestCapture"),
+                global_value=VarInt(0),
+                constructs=[EnumConstruct(add_str(""), [tIndex(t_hero), tIndex(t_booth)])],
+            ),
+        )
+    )
+
+    # Stock globals up to 430 so global 429 = pr.$Game.
+    code.global_types = [tIndex(3) for _ in range(430)]
+    code.global_types[429] = tIndex(t_game_cls)
+
+    def add_fn(findex: int, arg_types: list[int], ret_type: int, ops: list[Opcode] | None = None, regs: list[int] | None = None) -> Function:
+        ft = add_type(Type(HFUN, Fun([tIndex(a) for a in arg_types], tIndex(ret_type))))
+        fn_ops = ops if ops is not None else [Opcode("Ret", {"ret": Reg(0)})]
+        fn_regs = [tIndex(r) for r in (regs if regs is not None else [ret_type])]
+        dbg = DebugInfo(encode_debug_pairs([(0, i + 1) for i in range(len(fn_ops))]), len(fn_ops))
+        fn = Function(tIndex(ft), VarInt(findex), fn_regs, fn_ops, dbg, [])
+        code._fn_index_by_findex[findex] = len(code.functions)
+        code._fn_by_findex[findex] = fn
+        code.functions.append(fn)
+        return fn
+
+    # Boot.update (fn 6130) + helper signatures used by _emit_globals_intake / apply_field.
+    add_fn(6130, [3, 6], 0, [Opcode("Ret", {"ret": Reg(0)})], [3, 6, 0])
+    add_fn(313, [t_bytes, 3], 3)  # Bytes.getInt32
+    add_fn(1991, [t_hero, 3, 3], 0)  # Hero.setLifeAndRally
+    add_fn(664, [t_game], 7)  # Game.hasCinematic
+    add_fn(880, [t_hero, 3, 9], t_affect)  # Entity.getAffect
+    add_fn(873, [t_hero, 3], 7)  # Entity.hasAffect
+    add_fn(340, [3, 3], 7)  # fastCheck
+    add_fn(2083, [t_hero, 3, 6, t_ref_f64, 9], 0)  # Entity.setAffectS
+    add_fn(1976, [t_hero, 3, t_null_bool], 0)  # Hero.addMoney
+    add_fn(1977, [t_hero, 3, t_null_bool], 0)  # Hero.removeMoney
+    add_fn(9999, [3], 3, [Opcode("Nop", {}), Opcode("Ret", {"ret": Reg(0)})], [3])  # Unchanged fn to test stubbing
+
+    # Add one native to test native table round-trip.
+    native_type = add_type(Type(HFUN, Fun([], tIndex(0))))
+    code.natives.append(NativeDef(add_str("std"), add_str("sys_time"), tIndex(native_type), VarInt(10000)))
+    code.constants.append((0, [0]))
+
+    # Populate section_offsets via round-trip.
+    raw = code.serialise()
+    return Bytecode.from_bytes(raw)
+
+
+class _MiniVM:
+    """Execute actual HashLink opcodes emitted by LiveUpdate(transport='globals')."""
+
+    def __init__(self, code: Bytecode, update: LiveUpdate, *, raise_on_call: int | None = None) -> None:
+        self.code = code
+        self.update = update
+        self.globals: dict[int, object] = {}
+        for idx, gtype in enumerate(code.global_types):
+            kind = code.types[gtype.value].kind
+            self.globals[idx] = False if kind == HBOOL else (0 if kind == HI32 else None)
+        self.calls: list[tuple[int, tuple[object, ...]]] = []
+        self.raise_on_call = raise_on_call
+
+    def run(self, ops: list[Opcode], reg_types: list[tIndex]) -> None:
+        regs: dict[int, object] = {}
+        pc = 0
+        while pc < len(ops):
+            op = ops[pc]
+            pc += 1
+            df = {k: v.value for k, v in op.df.items()}
+            name = op.op
+            if name == "GetGlobal":
+                regs[df["dst"]] = self.globals[df["global"]]
+            elif name == "SetGlobal":
+                self.globals[df["global"]] = regs[df["src"]]
+            elif name == "Incr":
+                regs[df["dst"]] = int(regs[df["dst"]]) + 1
+            elif name == "Null":
+                regs[df["dst"]] = None
+            elif name == "Bool":
+                regs[df["dst"]] = bool(df["value"])
+            elif name == "Int":
+                regs[df["dst"]] = self.code.ints[df["ptr"]].value
+            elif name == "Float":
+                regs[df["dst"]] = self.code.floats[df["ptr"]].value
+            elif name == "String":
+                regs[df["dst"]] = self.code.strings[df["ptr"]]
+            elif name == "Mov":
+                regs[df["dst"]] = regs[df["src"]]
+            elif name == "New":
+                regs[df["dst"]] = {}
+            elif name == "Field":
+                regs[df["dst"]] = regs[df["obj"]][df["field"]]
+            elif name == "SetField":
+                regs[df["obj"]][df["field"]] = regs[df["src"]]
+            elif name == "Sub":
+                regs[df["dst"]] = regs[df["a"]] - regs[df["b"]]
+            elif name == "Add":
+                regs[df["dst"]] = regs[df["a"]] + regs[df["b"]]
+            elif name == "ToSFloat":
+                regs[df["dst"]] = float(regs[df["src"]])
+            elif name == "ToDyn":
+                regs[df["dst"]] = regs[df["src"]]
+            elif name == "Ref":
+                regs[df["dst"]] = [regs[df["src"]]]
+            elif name == "JNull":
+                if regs[df["reg"]] is None:
+                    pc += df["offset"]
+            elif name == "JNotNull":
+                if regs[df["reg"]] is not None:
+                    pc += df["offset"]
+            elif name == "JFalse":
+                if not regs[df["cond"]]:
+                    pc += df["offset"]
+            elif name == "JTrue":
+                if regs[df["cond"]]:
+                    pc += df["offset"]
+            elif name == "JEq":
+                if regs[df["a"]] == regs[df["b"]]:
+                    pc += df["offset"]
+            elif name == "JNotEq":
+                if regs[df["a"]] != regs[df["b"]]:
+                    pc += df["offset"]
+            elif name == "JSLt":
+                if regs[df["a"]] < regs[df["b"]]:
+                    pc += df["offset"]
+            elif name == "JSGt":
+                if regs[df["a"]] > regs[df["b"]]:
+                    pc += df["offset"]
+            elif name == "JSGte":
+                if regs[df["a"]] >= regs[df["b"]]:
+                    pc += df["offset"]
+            elif name == "JNotGte":
+                if not (regs[df["a"]] >= regs[df["b"]]):
+                    pc += df["offset"]
+            elif name == "JNotLt":
+                if not (regs[df["a"]] < regs[df["b"]]):
+                    pc += df["offset"]
+            elif name == "JAlways":
+                pc += df["offset"]
+            elif name == "Ret":
+                return
+            elif name in ("Call0", "Call1", "Call2", "Call3", "Call4", "CallN"):
+                fid = df["fun"]
+                if name == "CallN":
+                    args = tuple(regs[r.value] for r in df["args"])
+                else:
+                    nargs = int(name[4:])
+                    args = tuple(regs[df[f"arg{i}"]] for i in range(nargs))
+                self.calls.append((fid, args))
+                if self.raise_on_call == fid:
+                    raise RuntimeError(f"Simulated HL exception in fn {fid}")
+                if fid == 313:  # Bytes.getInt32(packet, offset)
+                    pkt, offset = args
+                    raw_buf = pkt[1]
+                    regs[df["dst"]] = struct.unpack_from("<i", raw_buf, offset)[0]
+                elif fid == 1976:  # Hero.addMoney(hero, delta, silent)
+                    self.game_data[0] += args[1]
+                    regs[df["dst"]] = None
+                elif fid == 1977:  # Hero.removeMoney(hero, delta, silent)
+                    self.game_data[0] -= args[1]
+                    regs[df["dst"]] = None
+                else:
+                    regs[df["dst"]] = False
+            else:
+                raise AssertionError(f"Unhandled opcode in MiniVM: {name}")
+
+
+class DirectOverlayTests(unittest.TestCase):
+    def test_hl_bytecode_roundtrip_and_unchanged_function_stubbing(self):
+        code = _make_synthetic_bytecode()
+        raw = code.serialise()
+        reparsed = Bytecode.from_bytes(raw)
+        self.assertEqual(reparsed.serialise(), raw)
+
+        # Debug info RLE round-trip across file switches, jumps, and repeats.
+        sample_pairs = [(0, 1), (0, 1), (0, 1), (0, 5), (0, 100), (0, 100), (0, 2)]
+        self.assertEqual(decode_debug_bytes(encode_debug_pairs(sample_pairs), len(sample_pairs)), sample_pairs)
+
+        # Stubbing preserves nfunctions, order, findexes, and signatures.
+        orig_sigs = [(f.findex.value, f.type.value) for f in reparsed.functions]
+        stubbed = reparsed.stub_unchanged_functions({6130})
+        self.assertEqual(stubbed, len(reparsed.functions) - 1)
+        slim = Bytecode.from_bytes(reparsed.serialise())
+        self.assertEqual([(f.findex.value, f.type.value) for f in slim.functions], orig_sigs)
+        self.assertEqual(len(slim.fn(6130).ops), 1)
+        self.assertEqual(len(slim.fn(9999).ops), 0)
+        self.assertEqual(len(slim.fn(9999).regs), 0)
+
+    def test_c_header_direct_overlay_abi_matches_python_and_compiles(self):
+        header_path = NATIVE / "DirectOverlayABI.h"
+        header = header_path.read_text(encoding="utf-8")
+
+        def macro(name: str) -> int:
+            match = re.search(rf"#define\s+{name}\s+(\d+)", header)
+            self.assertIsNotNone(match, f"Missing macro {name} in DirectOverlayABI.h")
+            return int(match.group(1))
+
+        def enum_val(name: str) -> int:
+            match = re.search(rf"\b{name}\s*=\s*(\d+)", header)
+            self.assertIsNotNone(match, f"Missing enum {name} in DirectOverlayABI.h")
+            return int(match.group(1))
+
+        self.assertEqual(macro("DC_DIRECT_OVERLAY_ABI_VERSION"), DIRECT_OVERLAY_ABI_VERSION)
+        self.assertEqual(macro("DC_DIRECT_BRIDGE_GLOBAL_COUNT"), len(DIRECT_BRIDGE_GLOBALS))
+        self.assertEqual(enum_val("DC_RESP_NONE"), DC_RESP_NONE)
+        self.assertEqual(enum_val("DC_RESP_READY"), DC_RESP_READY)
+        self.assertEqual(enum_val("DC_RESP_WAITING"), DC_RESP_WAITING)
+        self.assertEqual(enum_val("DC_RESP_MALFORMED"), DC_RESP_MALFORMED)
+
+        expected_enums = (
+            "DC_GLOBAL_REQ_SEQ",
+            "DC_GLOBAL_REQ_BYTES",
+            "DC_GLOBAL_REQ_LEN",
+            "DC_GLOBAL_STARTED_SEQ",
+            "DC_GLOBAL_RESP_SEQ",
+            "DC_GLOBAL_RESP_STATUS",
+            "DC_GLOBAL_RESP_TEXT",
+            "DC_GLOBAL_FRAME_COUNT",
+        )
+        for index, name in enumerate(expected_enums):
+            self.assertEqual(enum_val(name), index)
+
+        # Syntax-check DirectOverlayABI.h (including LP64 _Static_asserts) if a C compiler is available.
+        compiler = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        if compiler:
+            with tempfile.TemporaryDirectory(prefix="mgt-dc-abi-") as tmp:
+                probe = Path(tmp) / "probe.c"
+                probe.write_text('#include "DirectOverlayABI.h"\nint ok(void) { return DC_DIRECT_OVERLAY_ABI_VERSION; }\n')
+                subprocess.run(
+                    [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", f"-I{NATIVE}", str(probe)],
+                    check=True,
+                )
+
+    def test_globals_bridge_state_machine_native_money_and_hard_rule_2(self):
+        code = _make_synthetic_bytecode()
+        stock_nglobals = len(code.global_types)
+        update = LiveUpdate(code, transport="globals")
+
+        # Verify the 8 fixed bridge globals sit at stock_nglobals + 0..7.
+        self.assertEqual(update.req_seq, stock_nglobals + 0)
+        self.assertEqual(update.req_bytes, stock_nglobals + 1)
+        self.assertEqual(update.req_len, stock_nglobals + 2)
+        self.assertEqual(update.started_seq, stock_nglobals + 3)
+        self.assertEqual(update.resp_seq, stock_nglobals + 4)
+        self.assertEqual(update.resp_status, stock_nglobals + 5)
+        self.assertEqual(update.resp_text, stock_nglobals + 6)
+        self.assertEqual(update.frame_count, stock_nglobals + 7)
+
+        (
+            _game, hero, data, _stage, _map_data, _inventory, _user, profile,
+            _packet, _length, (_seq, operation, argument, _expected_run, _expected_target),
+            req_seq, waiting_jumps, malformed_jumps,
+        ) = update._emit_globals_intake()
+        profile_gen = update.profile_token(profile, req_seq)
+        # Op 1 = money: exercises native Hero.addMoney / removeMoney (1976 / 1977)
+        # rather than bare data.money writes (HUD parity proved in #1719).
+        not_money = update.emit("JNotEq", a=operation, b=update.constant(1), offset=0)
+        update.apply_field("money", argument, hero, data, None, None, None)
+        update.jump_to(not_money, len(update.instructions))
+        receipt = update.literal("ok-receipt")
+        update._emit_globals_reply(req_seq, receipt, waiting_jumps, malformed_jumps)
+        for jump in update.return_jumps:
+            update.jump_to(jump, len(update.instructions))
+
+        # Verify ZERO disk file I/O opcodes or SESSION_PLACEHOLDER strings exist.
+        for op in update.instructions:
+            fun = op.df.get("fun")
+            if fun is not None:
+                self.assertNotIn(fun.value, FILE_IO_FINDEXES)
+        for text in code.strings:
+            self.assertNotIn(SESSION_PLACEHOLDER, text)
+
+        ops = list(update.instructions)
+        vm = _MiniVM(code, update)
+
+        # 1. Idle frame on title menu: frameCount increments, nothing dispatched.
+        vm.globals[429] = {0: None}  # pr.$Game.ME = null
+        vm.run(ops, update.function.regs)
+        self.assertEqual(vm.globals[update.frame_count], 1)
+        self.assertEqual(vm.globals[update.resp_seq], 0)
+        self.assertEqual(vm.globals[update.resp_status], DC_RESP_NONE)
+
+        # 2. Request on title menu (not in run) -> fast 1-frame DC_RESP_WAITING.
+        pkt_status = REQUEST_HEADER.pack(1, 0, 0, 0, 0)
+        vm.globals[update.req_bytes] = pkt_status
+        vm.globals[update.req_len] = len(pkt_status)
+        vm.globals[update.req_seq] = 1
+        vm.run(ops, update.function.regs)
+        self.assertEqual(vm.globals[update.frame_count], 2)
+        self.assertEqual(vm.globals[update.started_seq], 1)
+        self.assertEqual(vm.globals[update.resp_seq], 1)
+        self.assertEqual(vm.globals[update.resp_status], DC_RESP_WAITING)
+        self.assertIsNone(vm.globals[update.resp_text])
+
+        # 3. Malformed request (short buffer < 20 bytes) -> DC_RESP_MALFORMED.
+        vm.globals[update.req_bytes] = b"short"
+        vm.globals[update.req_len] = 5
+        vm.globals[update.req_seq] = 2
+        vm.run(ops, update.function.regs)
+        self.assertEqual(vm.globals[update.started_seq], 2)
+        self.assertEqual(vm.globals[update.resp_seq], 2)
+        self.assertEqual(vm.globals[update.resp_status], DC_RESP_MALFORMED)
+        self.assertIsNone(vm.globals[update.resp_text])
+
+        # 4. In-run money increase -> calls native Hero.addMoney (fn 1976), NOT bare field write!
+        profile_obj = {"id": "p1"}
+        game_data = {0: 1000, 1: 7}  # money=1000, curRunId=7
+        vm.game_data = game_data
+        hero_obj = {
+            0: 100, 1: 100, 2: 0.0, 3: {0: 0},
+            4: {0: {0: "PrisonStart"}},  # _level -> map
+            5: {},  # inventory
+        }
+        vm.globals[429] = {0: {0: hero_obj, 1: game_data, 2: {0: profile_obj}}}
+        pkt_add = REQUEST_HEADER.pack(1, 1, 54321, 7, 0)
+        vm.globals[update.req_bytes] = pkt_add
+        vm.globals[update.req_len] = len(pkt_add)
+        vm.globals[update.req_seq] = 3
+        vm.run(ops, update.function.regs)
+        self.assertEqual(vm.globals[update.started_seq], 3)
+        self.assertEqual(vm.globals[update.resp_seq], 3)
+        self.assertEqual(vm.globals[update.resp_status], DC_RESP_READY)
+        self.assertEqual(vm.globals[update.resp_text], {0: "ok-receipt", 1: len("ok-receipt")})
+        self.assertEqual(game_data[0], 54321)
+        self.assertIn(1976, [fid for fid, _ in vm.calls])
+        self.assertEqual(vm.globals[update.profile_generation], 3)
+
+        # 5. Reconnect with reset packet.sequence = 1 and money decrease -> calls Hero.removeMoney (1977).
+        vm.calls.clear()
+        pkt_sub = REQUEST_HEADER.pack(1, 1, 17277, 7, 0)
+        vm.globals[update.req_bytes] = pkt_sub
+        vm.globals[update.req_len] = len(pkt_sub)
+        vm.globals[update.req_seq] = 4
+        vm.run(ops, update.function.regs)
+        self.assertEqual(vm.globals[update.resp_seq], 4)
+        self.assertEqual(vm.globals[update.resp_status], DC_RESP_READY)
+        self.assertEqual(game_data[0], 17277)
+        self.assertIn(1977, [fid for fid, _ in vm.calls])
+
+        # 6. Hard Rule 2 (at-most-once / never replay on mid-request exception):
+        # Simulate an exception inside Hero.addMoney (fn 1976) on seq 5.
+        vm.calls.clear()
+        vm.raise_on_call = 1976
+        pkt_fail = REQUEST_HEADER.pack(2, 1, 99999, 7, 0)
+        vm.globals[update.req_bytes] = pkt_fail
+        vm.globals[update.req_len] = len(pkt_fail)
+        vm.globals[update.req_seq] = 5
+        with self.assertRaises(RuntimeError):
+            vm.run(ops, update.function.regs)
+        # startedSequence == 5 while responseSequence stays 4 -> C fences UNKNOWN!
+        self.assertEqual(vm.globals[update.started_seq], 5)
+        self.assertEqual(vm.globals[update.resp_seq], 4)
+
+        # Next frame: Boot.update MUST NOT replay seq 5!
+        vm.calls.clear()
+        vm.raise_on_call = None
+        vm.run(ops, update.function.regs)
+        self.assertEqual(vm.calls, [])
+        self.assertEqual(vm.globals[update.started_seq], 5)
+        self.assertEqual(vm.globals[update.resp_seq], 4)
+        self.assertEqual(profile_gen, profile_gen)  # referenced register sanity
+
+    def test_optional_real_hlboot_jit_smoke(self):
+        hlboot = os.environ.get("MGT_DEADCELLS_HLBOOT")
+        hl_src = os.environ.get("MGT_HASHLINK110_SRC")
+        if not hlboot or not hl_src:
+            self.skipTest("Set MGT_DEADCELLS_HLBOOT and MGT_HASHLINK110_SRC to run real hlboot.dat HL 1.10 JIT smoke.")
+        from validate_direct_overlay_jit import validate_hlboot
+
+        result = validate_hlboot(Path(hlboot), allow_download=False)
+        self.assertTrue(result["jit"]["ok"])
+        self.assertTrue(result["jit"]["stockVerified"])
+        self.assertEqual(result["jit"]["compiledCount"], result["overlay"]["patchedCount"])
+
+
+if __name__ == "__main__":
+    unittest.main()
