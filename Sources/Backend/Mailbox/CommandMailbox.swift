@@ -127,16 +127,25 @@ final class CommandMailbox {
 
     func execute(_ source: String, timeout: TimeInterval,
                  classifyError: (Int32, String) -> MailboxErrorVerdict) throws -> MailboxCommandReply {
+        try execute(timeout: timeout, classifyError: classifyError) { _ in Data(source.utf8) }
+    }
+
+    /// For a consumer whose request is a binary packet that names its own
+    /// command sequence. `packet` gets the sequence this command will carry;
+    /// if it throws, nothing was published.
+    func execute(timeout: TimeInterval, classifyError: (Int32, String) -> MailboxErrorVerdict,
+                 packet: (UInt64) throws -> Data) throws -> MailboxCommandReply {
         let slot = try current()
-        guard !source.isEmpty, source.utf8.count <= MGTClientSourceCapacity,
+        let source = try packet(sequence &+ 1)
+        guard !source.isEmpty, source.count <= MGTClientSourceCapacity,
               timeout > 0, timeout <= 30 else { throw MailboxFailure.invalidRequest }
         guard !Task.isCancelled else { throw MailboxFailure.notStarted(targetLost: false) }
         guard sequence < .max else { throw MailboxFailure.restartRequired }
         sequence += 1
         let started = mgt_mailbox_monotonic_ns()
         let deadline = started + UInt64(timeout * 1e9)
-        let published = source.withCString {
-            mgt_mailbox_submit(slot.memory, slot.hi, slot.lo, sequence, $0, source.utf8.count)
+        let published = source.withUnsafeBytes {
+            mgt_mailbox_submit(slot.memory, slot.hi, slot.lo, sequence, $0.baseAddress, $0.count)
         }
         if published == MGT_MAILBOX_POISONED { throw unknown("Poisoned lease") }
         guard published == MGT_MAILBOX_OK else {
