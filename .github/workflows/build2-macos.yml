@@ -28,13 +28,13 @@ jobs:
   route:
     if: >-
       vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-      github.repository == 'TeaganRicardo/MacGamingTrainer' && github.event.repository.private == true &&
+      github.repository == 'TeaganRicardo/MacGamingTrainer' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.user.login == github.repository_owner) ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-        github.ref == 'refs/heads/main'))
+        github.event.repository.private == true && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
@@ -109,13 +109,13 @@ jobs:
     runs-on: >-
       ${{ needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
           vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-          github.repository == 'TeaganRicardo/MacGamingTrainer' && github.event.repository.private == true &&
+          github.repository == 'TeaganRicardo/MacGamingTrainer' &&
           github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
           ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
             github.event.pull_request.head.repo.full_name == github.repository &&
             github.event.pull_request.user.login == github.repository_owner) ||
            ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.ref == 'refs/heads/main')) &&
+            github.event.repository.private == true && github.ref == 'refs/heads/main')) &&
           'mgt-local-xcode-27-3' || 'xcode-27' }}
     timeout-minutes: 45
     env:
@@ -183,13 +183,13 @@ jobs:
     runs-on: >-
       ${{ needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
           vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-          github.repository == 'TeaganRicardo/MacGamingTrainer' && github.event.repository.private == true &&
+          github.repository == 'TeaganRicardo/MacGamingTrainer' &&
           github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
           ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
             github.event.pull_request.head.repo.full_name == github.repository &&
             github.event.pull_request.user.login == github.repository_owner) ||
            ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.ref == 'refs/heads/main')) &&
+            github.event.repository.private == true && github.ref == 'refs/heads/main')) &&
           'mgt-local-xcode-27-3' || 'xcode-27' }}
     timeout-minutes: 45
     strategy:
@@ -238,13 +238,13 @@ jobs:
     runs-on: >-
       ${{ needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
           vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-          github.repository == 'TeaganRicardo/MacGamingTrainer' && github.event.repository.private == true &&
+          github.repository == 'TeaganRicardo/MacGamingTrainer' &&
           github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
           ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
             github.event.pull_request.head.repo.full_name == github.repository &&
             github.event.pull_request.user.login == github.repository_owner) ||
            ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.ref == 'refs/heads/main')) &&
+            github.event.repository.private == true && github.ref == 'refs/heads/main')) &&
           'mgt-local-xcode-27-3' || 'macos-26' }}
     timeout-minutes: 45
     strategy:
