@@ -387,6 +387,11 @@ extension HadesLuaBrowser {
                 try roots(Self.statisticsRoots, under: "GameState")
                 try roots(["GameplayTime"], under: "CurrentRun")
             }
+            if wants("statistics") || wants("resources") {
+                for record in try HadesSaveRecords.read(document, domain: domain) {
+                    try semantic(record.row(language), keys: record.searchKeys)
+                }
+            }
             if wants("history") {
                 try roots(["RunHistory"], under: "GameState")
                 try roots(["CurrentRun"])

@@ -67,6 +67,7 @@ struct HadesSaveResources: SaveEditorCodec {
 
     func rows(_ document: Document, language: String) throws -> [SaveObject] {
         try balances(document, language: language)
+            + HadesSaveRecords.read(document).map { $0.row(language) }
             + HadesSaveMirror.read(document).map { $0.row(language) }
             + HadesSaveAspects(file: document, catalog: catalog).rows(language)
     }
@@ -104,6 +105,9 @@ struct HadesSaveResources: SaveEditorCodec {
         }
         if entryIDs.contains(where: { $0.hasPrefix("mirror:") }) {
             result += try HadesSaveMirror.read(document, ids: Set(entryIDs)).map { $0.row(language) }
+        }
+        if entryIDs.contains(where: { $0.hasPrefix(HadesSaveRecords.prefix) }) {
+            result += try HadesSaveRecords.read(document, ids: Set(entryIDs)).map { $0.row(language) }
         }
         if entryIDs.contains(where: HadesSaveAspects.owns) {
             result += try HadesSaveAspects(file: document, catalog: catalog).rows(language, ids: Set(entryIDs))

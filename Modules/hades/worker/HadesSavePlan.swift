@@ -240,6 +240,16 @@ private struct HadesSavePlan {
                             throw invalid
                         }
                         try link(["GameState", "Resources", .text(Data(id.utf8.dropFirst(9)))], after)
+                    } else if id.hasPrefix(HadesSaveRecords.prefix) {
+                        let change = try HadesSaveRecords.change(id, after)
+                        if change.remove {
+                            // Empty ledgers omit zeros. Even a zero-valued fish key passes Lua presence checks.
+                            let (_, address) = try Self.locate(baseline, change.path)
+                            guard address.missing.isEmpty else { continue }
+                            work.append(Write(owner: n, address: address, op: .unset, keys: nil, changed: true))
+                        } else {
+                            try link(change.path, after)
+                        }
                     } else if id.hasPrefix("mirror:") {
                         guard case .boolean = after, let i = Int(id.dropFirst(7)) else { throw invalid }
                         for talent in catalog.mirrorRows[i - 1] {
