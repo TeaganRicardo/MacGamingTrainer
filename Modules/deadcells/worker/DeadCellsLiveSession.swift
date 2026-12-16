@@ -126,7 +126,7 @@ final class DeadCellsLiveSession {
     private(set) var refusedBootstrap = false
 
     var isCurrent: Bool { endpoint.isCurrent() }
-    var usable: Bool { lease != nil && session.binding != nil }
+    var usable: Bool { lease != nil && lease?.tainted == false && session.binding != nil }
 
     init(_ target: BackendTarget, game: UUID, helper: URL, journal: RuntimeRecoveryJournal,
          handoff: @escaping Handoff) throws {
@@ -275,9 +275,19 @@ final class DeadCellsLiveSession {
         } catch MailboxFailure.notStarted(let lost) {
             throw withdraw(lost ? Self.disconnected : WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun"))
         } catch MailboxFailure.rejected, MailboxFailure.invalidRequest, MailboxFailure.notSent {
-            throw withdraw(Self.disconnected)
+            let failure = withdraw(Self.disconnected)
+            if self.lease != nil {
+                try? self.lease?.close()
+                self.lease = nil
+            }
+            throw failure
         } catch MailboxFailure.restartRequired, MailboxFailure.unacknowledged {
-            throw withdraw(Self.restartRequired)
+            let failure = withdraw(Self.restartRequired)
+            if self.lease != nil {
+                self.lease?.poison()
+                self.lease = nil
+            }
+            throw failure
         } catch {
             throw unknown(String(describing: error))
         }

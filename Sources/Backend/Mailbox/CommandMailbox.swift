@@ -136,11 +136,11 @@ final class CommandMailbox {
     func execute(timeout: TimeInterval, classifyError: (Int32, String) -> MailboxErrorVerdict,
                  packet: (UInt64) throws -> Data) throws -> MailboxCommandReply {
         let slot = try current()
-        let source = try packet(sequence &+ 1)
+        guard sequence < .max else { throw MailboxFailure.restartRequired }
+        let source = try packet(sequence + 1)
         guard !source.isEmpty, source.count <= MGTClientSourceCapacity,
               timeout > 0, timeout <= 30 else { throw MailboxFailure.invalidRequest }
         guard !Task.isCancelled else { throw MailboxFailure.notStarted(targetLost: false) }
-        guard sequence < .max else { throw MailboxFailure.restartRequired }
         sequence += 1
         let started = mgt_mailbox_monotonic_ns()
         let deadline = started + UInt64(timeout * 1e9)
