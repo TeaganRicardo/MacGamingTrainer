@@ -85,7 +85,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
     private var pendingGameSpeedIntents: [PendingGameSpeedIntent] = []
     private let services: TrainerModuleServices
-    private let saveRecovery = Hades2SaveRecoveryState()
+    private let saveRecovery = TrainerSaveRecoveryState()
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     private let runLogDirectoryURL: URL?
     private var backendSession: TrainerBackendSession { services.session }

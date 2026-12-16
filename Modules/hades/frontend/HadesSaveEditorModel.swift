@@ -272,6 +272,8 @@ struct HadesSaveFileIdentity: Decodable {
 final class HadesSaveEditorModel: ObservableObject {
     private struct Inventory: Decodable {
         let sources: [HadesSaveFile]; let targets: [HadesSaveFile]; let defaultSource: HadesSaveFileIdentity?
+        let sourceIssues: [TrainerSaveSourceIssue]?
+        let recoveryTargets: [HadesSaveFile]?
     }
     private struct Summary: Decodable {
         let workspaceId: String; let baselineGeneration: String
@@ -363,6 +365,8 @@ final class HadesSaveEditorModel: ObservableObject {
 
     @Published private(set) var sources: [HadesSaveFile] = []
     @Published private(set) var targets: [HadesSaveFile] = []
+    @Published private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
+    @Published private(set) var repairTargets: [HadesSaveFile] = []
     @Published private(set) var selectedSourceID = ""
     @Published private(set) var selectedTargetID = "" {
         didSet { if oldValue != selectedTargetID { closeRevision &+= 1 } }
@@ -407,9 +411,15 @@ final class HadesSaveEditorModel: ObservableObject {
     @Published private(set) var editRevision = 0
     let snapshotID: String?
     static let pageSize = 40
-    private let client: TrainerStructuredSaveEditorClient
+    let client: TrainerStructuredSaveEditorClient
+    let repairState: TrainerSaveRecoveryState
+    @Published var recovery = HadesSaveRecoveryDraft()
+    private var repairObserver: AnyCancellable?
+    var canWriteRecovery: Bool {
+        !busy && pendingExit == nil && !hasUnsavedWork && activeEdits.isEmpty && editingRow == nil
+    }
     private var clientObserver: AnyCancellable?
-    private var language: TrainerPresentationLanguage = .en
+    private(set) var language: TrainerPresentationLanguage = .en
     private var knownEntryNames: [String: String] = [:]
     var workspaceID: String? { client.workspaceID }
     var baselineGeneration: String? { client.baselineGeneration }
@@ -431,7 +441,12 @@ final class HadesSaveEditorModel: ObservableObject {
     private var searchTask: DispatchWorkItem?
     private var started = false
 
-    init(session: TrainerBackendSession, snapshotID: String? = nil) {
+    convenience init(session: TrainerBackendSession, snapshotID: String? = nil) {
+        self.init(session: session, snapshotID: snapshotID, repairState: TrainerSaveRecoveryState())
+    }
+
+    init(session: TrainerBackendSession, snapshotID: String?, repairState: TrainerSaveRecoveryState) {
+        self.repairState = repairState
         client = TrainerStructuredSaveEditorClient(
             session: session,
             closeCommand: HadesCommand.saveEditorClose.rawValue,
@@ -441,12 +456,17 @@ final class HadesSaveEditorModel: ObservableObject {
         clientObserver = client.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        repairObserver = repairState.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         client.onLifecycleExpired = { [weak self] in
             guard let self else { return }
             self.searchTask?.cancel()
             self.queryLoading = false
             self.applying = false
             self.readyGeneration = nil
+            if self.recovery.prepared != nil {
+                self.recovery.prepared = nil
+                self.recovery.failure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
+            }
             self.failures["workspace"] = TrainerTextToken(key: "host.save.error.workspaceExpired")
         }
     }
@@ -456,7 +476,7 @@ final class HadesSaveEditorModel: ObservableObject {
     var canSelectTarget: Bool { canMutateDocument && !busy && source != nil }
     var canEditRows: Bool { canMutateDocument }
     var canApply: Bool {
-        canEditRows && pendingExit == nil && typedDraft == nil && !recoveryUnresolved && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
+        canEditRows && repairState.available && pendingExit == nil && typedDraft == nil && !recoveryUnresolved && !busy && activeEdits.isEmpty && failedDrafts.isEmpty && !selectedTargetID.isEmpty
             && review.count > 0 && review.baselineGeneration == baselineGeneration
     }
     func canEdit(_ row: HadesSaveEditorRow) -> Bool { canEditRows && row.baselineGeneration == baselineGeneration }
@@ -485,6 +505,8 @@ final class HadesSaveEditorModel: ObservableObject {
                 workspace: nil, lane: .inventory) { [weak self] result in
             guard let self, let inventory: Inventory = self.decode(result, scope: "inventory") else { return }
             self.sources = inventory.sources; self.targets = inventory.targets
+            self.sourceIssues = inventory.sourceIssues ?? []
+            self.repairTargets = inventory.recoveryTargets ?? []
             if openDefault, self.workspaceID == nil, let selected = inventory.defaultSource,
                inventory.sources.contains(where: { $0.id == selected.id }) {
                 DispatchQueue.main.async { [weak self] in
@@ -793,6 +815,7 @@ final class HadesSaveEditorModel: ObservableObject {
         review = .empty; activeEdits = []; failedDrafts = []
         textDrafts = [:]; retiredDrafts = []; knownEntryNames = [:]
         client.retireAndClose()
+        recovery = HadesSaveRecoveryDraft()
     }
     private func decode<T: Decodable>(_ result: [String: Any], scope: String) -> T? {
         guard let decoded = TrainerStructuredSaveEditorClient.decode(T.self, from: result) else {

@@ -519,20 +519,20 @@ final class Hades2SaveEditorModel: ObservableObject {
     @Published private(set) var relativePath = ""
     @Published private(set) var sourceFiles: [Hades2SaveEditorFile] = []
     @Published private(set) var writeTargets: [Hades2SaveEditorFile] = []
-    @Published private(set) var sourceIssues: [Hades2SaveSourceIssue] = []
+    @Published private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
     @Published private(set) var repairTargets: [Hades2SaveEditorFile] = []
     @Published private(set) var repairSourceID = ""
     @Published private(set) var repairTargetID = ""
-    @Published private var preparedRepair: (plan: Hades2SaveRecoveryPlan, lifecycle: UUID, revision: UUID)?
-    @Published private(set) var repairReceipt: Hades2SaveRecoveryReceipt?
+    @Published private var preparedRepair: (plan: TrainerSaveRecoveryPlan, lifecycle: UUID, revision: UUID)?
+    @Published private(set) var repairReceipt: TrainerSaveRecoveryReceipt?
     @Published private(set) var repairFailure: TrainerTextToken?
-    private let repairState: Hades2SaveRecoveryState
+    private let repairState: TrainerSaveRecoveryState
     private var repairObserver: AnyCancellable?
-    var repairPlan: Hades2SaveRecoveryPlan? {
+    var repairPlan: TrainerSaveRecoveryPlan? {
         guard let preparedRepair, preparedRepair.revision == repairState.revision else { return nil }
         return preparedRepair.plan
     }
-    var unconfirmedRepair: Hades2SaveRecoveryPlan? { repairState.unconfirmed }
+    var unconfirmedRepair: TrainerSaveRecoveryPlan? { repairState.unconfirmed }
     var repairUnconfirmed: Bool { unconfirmedRepair != nil }
     var canChooseRepair: Bool { !busy && repairState.available }
     @Published private(set) var selectedSourceID = ""
@@ -648,10 +648,10 @@ final class Hades2SaveEditorModel: ObservableObject {
     var canNextPage: Bool { canPage && offset + Self.pageSize < total }
 
     convenience init(session: TrainerBackendSession, snapshotID: String? = nil) {
-        self.init(session: session, snapshotID: snapshotID, repairState: Hades2SaveRecoveryState())
+        self.init(session: session, snapshotID: snapshotID, repairState: TrainerSaveRecoveryState())
     }
 
-    init(session: TrainerBackendSession, snapshotID: String?, repairState: Hades2SaveRecoveryState) {
+    init(session: TrainerBackendSession, snapshotID: String?, repairState: TrainerSaveRecoveryState) {
         self.repairState = repairState
         client = TrainerStructuredSaveEditorClient(
             session: session,
@@ -703,7 +703,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             let damaged = result["recoveryTargets"] as? [[String: Any]] ?? []
             self.sourceFiles = decodedSources
             self.writeTargets = decodedTargets
-            self.sourceIssues = issues.compactMap(Hades2SaveSourceIssue.init)
+            self.sourceIssues = issues.compactMap(TrainerSaveSourceIssue.init)
             self.repairTargets = damaged.compactMap(Hades2SaveEditorFile.init)
             self.operationFailures.removeValue(forKey: .saveEditorInventory)
             if openDefault, self.workspaceID == nil,
@@ -772,8 +772,9 @@ final class Hades2SaveEditorModel: ObservableObject {
             onReply: { [weak self] reply in
                 guard let self, self.repairState.revision == revision else { return }
                 guard reply.success, let result = reply.result,
-                      let plan = Hades2SaveRecoveryPlan(result, source: source, target: target,
-                                                        snapshotID: self.snapshotID) else {
+                      let plan = TrainerSaveRecoveryPlan(result, source: .init(rootID: source.rootID, relativePath: source.relativePath),
+                                                         target: .init(rootID: target.rootID, relativePath: target.relativePath),
+                                                         snapshotID: self.snapshotID) else {
                     self.showRepairFailure(reply.failure)
                     return
                 }
@@ -796,7 +797,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             .saveEditorConfirmRecovery(confirmationID: plan.confirmationID, language: language.rawValue),
             onReply: { [weak self, repairState] reply in
                 if reply.success {
-                    let receipt = reply.result.flatMap { Hades2SaveRecoveryReceipt($0, plan: plan) }
+                    let receipt = reply.result.flatMap { TrainerSaveRecoveryReceipt($0, plan: plan) }
                     repairState.settle(confirmation, outcomeUnknown: receipt == nil)
                     self?.repairReceipt = receipt
                 } else if let failure = reply.failure {

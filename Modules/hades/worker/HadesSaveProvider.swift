@@ -3,15 +3,16 @@ import Foundation
 struct HadesSaveProvider: SaveProvider {
     /// Only .sav members are editor documents. Other declared files stay in the backup.
     static func editorFiles(_ files: [SaveFile]) -> [[String: String]] {
-        files.compactMap { file in
-            let name = file.url.lastPathComponent
-            guard let match = name.wholeMatch(of: #/(Profile[0-9]+)((?:[_\.][A-Za-z0-9_-]+)?)\.sav/#),
-                  match.2 != ".v" else { return nil }
-            var row = file.key.identity
-            row["profile"] = String(match.1)
-            row["variant"] = String(match.2)
-            return row
-        }
+        files.compactMap { editorFile($0.key) }
+    }
+
+    static func editorFile(_ key: SaveKey) -> [String: String]? {
+        guard let match = key.relativePath.wholeMatch(of: #/(Profile[0-9]+)((?:[_\.][A-Za-z0-9_-]+)?)\.sav/#),
+              match.2 != ".v" else { return nil }
+        var row = key.identity
+        row["profile"] = String(match.1)
+        row["variant"] = String(match.2)
+        return row
     }
 
     /// A recovery copy can outlive a run. Only the active slot's validation

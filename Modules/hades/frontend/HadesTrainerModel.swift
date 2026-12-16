@@ -1291,8 +1291,10 @@ final class HadesTrainerModel: TrainerHostModel {
         profileDraftGeneration &+= 1
         send(.disableAll, operation: "host.disableAll", completion: completion)
     }
+    private let saveRecovery = TrainerSaveRecoveryState()
+
     func makeSaveEditorModel(snapshotID: String? = nil) -> HadesSaveEditorModel {
-        HadesSaveEditorModel(session: session, snapshotID: snapshotID)
+        HadesSaveEditorModel(session: session, snapshotID: snapshotID, repairState: saveRecovery)
     }
     func listProfiles() { send(.listProfiles, operation: "hades.manage.profiles", announceSuccess: false) }
     func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {

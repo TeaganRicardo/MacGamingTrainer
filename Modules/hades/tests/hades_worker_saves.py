@@ -1,6 +1,7 @@
 """Native and Python backups interoperate even when the live and archived active profiles differ."""
 
 from dataclasses import replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,11 +59,11 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     def request(label, command="save_editor_inventory", **params):
         return {"id": label, "command": command, "params": params}
 
-    def run(*batch):
+    def run(*batch, stopped=False):
         inputs, output = home / "requests", home / "replies"
         inputs.write_text(json.dumps(batch))
         launch_fixture(
-            [str(launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
+            [str(host if stopped else launcher), FixtureWorker(str(binary)), str(fixture), str(inputs), str(output)],
             check=True, journey="hades.save_provider", budgets=JOURNEY_BUDGETS,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
         )
@@ -73,6 +74,13 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
         for req, actual in zip(batch, replies, strict=True):
             with patch("logging.exception"):
                 expected = router.handle(req)
+            if actual["ok"] and req["command"] == "save_editor_inventory":
+                annotations = {"sourceIssues": [], "recoveryTargets": []}
+                if req["id"] == "absent_slot":
+                    annotations["sourceIssues"] = [{"rootId": "main", "relativePath": "Profile99.sav",
+                                                    "code": "save_not_found",
+                                                    "presentation": "hades.saveEditor.error.sourceMissing"}]
+                expected["result"].update(annotations)
             assert actual == expected, (req, actual, expected)
         return replies
 
@@ -161,7 +169,89 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     assert corrupt["error"]["code"] == "snapshot_invalid", corrupt
     assert invalid["error"]["code"] == "save_editor_invalid", invalid
     print("Hades Swift Save: real Host backup, replay, inventory, hot restore and checkpoint verified")
+    check_damaged_save(saves, router.save_service, request, run)
 
+
+
+def check_damaged_save(saves, service, request, run):
+    def key(name):
+        return {"rootId": "main", "relativePath": name}
+
+    def contents():
+        return {file.name: file.read_bytes() for file in saves.iterdir() if file.is_file()}
+
+    def assert_refused(reply, code):
+        assert not reply["ok"] and reply["error"]["code"] == code, reply
+
+    source, target = "Profile51.sav", "Profile52.sav"
+    intact = build_save(155)
+    corrupted = bytearray(build_save(21))
+    corrupted[4] ^= 0x40
+    future = bytearray(corrupted)
+    future[8:12] = (27).to_bytes(4, "little")
+    for name, data in ((source, intact), (target, corrupted),
+                       ("Profile53.sav", future), ("Profile54.sav", b"truncated container")):
+        (saves / name).write_bytes(data)
+    (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile52"))
+    baseline = contents()
+
+    def preview(label="plan", *, origin=source, destination=target, **extra):
+        return request(label, "save_editor_preview_recovery", source=key(origin), target=key(destination), **extra)
+
+    def confirm(label="confirm", plan="$plan"):
+        return request(label, "save_editor_confirm_recovery", confirmationId=plan)
+
+    inventory, = run(request("damage"), stopped=True)
+    files = inventory["result"]
+    assert files["defaultSource"] is None, files
+    src_names = {row["relativePath"] for row in files["sources"]}
+    target_names = {row["relativePath"] for row in files["recoveryTargets"]}
+    assert source in src_names and not {target, "Profile53.sav", "Profile54.sav"} & src_names
+    assert {target, "Profile54.sav"} <= target_names and "Profile53.sav" not in target_names
+    issues = {row["relativePath"]: row["code"] for row in files["sourceIssues"]}
+    assert {name: issues[name] for name in (target, "Profile53.sav", "Profile54.sav")} == {
+        target: "save_checksum_mismatch", "Profile53.sav": "save_unsupported_format",
+        "Profile54.sav": "save_invalid_format",
+    }, issues
+
+    healthy, unsupported, same, busy_preview, busy_confirm = run(
+        preview("healthy", destination="Profile1.sav"), preview("unsupported", destination="Profile53.sav"),
+        preview("same", origin=target), preview(), confirm(),
+    )
+    assert_refused(healthy, "save_target_not_damaged")
+    assert_refused(unsupported, "save_unsupported_format")
+    assert_refused(same, "invalid_request")
+    assert busy_preview["ok"], busy_preview
+    assert_refused(busy_confirm, "save_target_running")
+    assert contents() == baseline
+
+    standalone, = run(preview("standalone"), stopped=True)
+    assert standalone["ok"] and contents() == baseline, standalone
+    stale, = run(confirm("stale", standalone["result"]["confirmationId"]), stopped=True)
+    assert_refused(stale, "recovery_confirmation_required")
+
+    old, plan, rejected, issued, again = run(
+        preview("retired"), preview(), confirm("old", "$retired"), confirm(), confirm("again"), stopped=True
+    )
+    assert old["ok"] and plan["ok"], (old, plan)
+    assert plan["result"]["sourceSHA256"] == hashlib.sha256(intact).hexdigest(), plan
+    assert plan["result"]["targetSHA256"] == hashlib.sha256(corrupted).hexdigest(), plan
+    assert_refused(rejected, "recovery_confirmation_required")
+    assert_refused(again, "recovery_confirmation_required")
+    result = issued["result"]
+    assert result["recovered"] and result["verified"] and result["installedSHA256"] == plan["result"]["sourceSHA256"]
+    assert contents() == dict(baseline, **{target: intact})
+    snapshot = service.store.load_verified_snapshot(result["previousSnapshotId"])
+    for name in ("activeProfile", source, target, "Profile53.sav", "Profile1_Temp.sav"):
+        assert (snapshot["root"] / "files/main" / name).read_bytes() == baseline[name]
+    (saves / target).write_bytes(corrupted)
+    archived, from_snapshot = run(
+        preview(snapshotId=result["previousSnapshotId"]), confirm(), stopped=True
+    )
+    assert archived["result"]["source"] == dict(key(source), kind="managedBackup",
+                                                 snapshotId=result["previousSnapshotId"]), archived
+    assert from_snapshot["ok"] and contents() == dict(baseline, **{target: intact}), from_snapshot
+    print("Hades Swift recovery: detached live and managed source; corrupt bytes, marker and siblings preserved.")
 
 def check_restored_selection(router, request, run, previous):
     # The old inventory still names Profile3. It is now an archived source
