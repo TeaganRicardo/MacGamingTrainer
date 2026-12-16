@@ -22,7 +22,18 @@ private func fields(_ view: NSView) -> [NSTextField] {
 
 /// Use the real SwiftUI popup. AppKit tracks menus in a nested run loop,
 /// so post arrow and Return events there, scoped to this fixture's window.
-@MainActor private func choose(_ title: String, from picker: NativeAccessibilityControl, in window: NSWindow) {
+@MainActor private func choose(
+    _ title: String, pickerLabel: String, in window: NSWindow, clickToOpen: Bool = false
+) {
+    let root = window.contentView!
+    let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
+    func readyPicker() -> NativeAccessibilityControl? {
+        guard let control = namedNativeControl(root, role: "AXPopUpButton", name: pickerLabel),
+              control.enabled, !control.frame.isEmpty, bounds.contains(control.frame) else { return nil }
+        return control
+    }
+    until("picker \(pickerLabel) did not become enabled and visible") { readyPicker() != nil }
+    let picker = readyPicker()!
     let observer = NotificationCenter.default.addObserver(
         forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
     ) { note in
@@ -51,7 +62,23 @@ private func fields(_ view: NSView) -> [NSTextField] {
         }
     }
     defer { NotificationCenter.default.removeObserver(observer) }
-    require(picker.enabled && picker.press(), "could not open the picker for \(title)")
+    if clickToOpen {
+        // SwiftUI can refuse AXPress on this popup in a prohibited fixture
+        // app. Send an actual click directly to the test window instead.
+        let frame = picker.frame
+        let center = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: center, modifierFlags: [],
+            timestamp: timestamp, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)!
+        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: center, modifierFlags: [],
+            timestamp: timestamp, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 0)!
+        NSApp.postEvent(up, atStart: true)
+        window.sendEvent(down)
+    } else {
+        require(picker.press(), "could not open picker \(pickerLabel) by accessibility action")
+    }
     pump()
 }
 
@@ -92,10 +119,7 @@ enum SaveEditorPlayerJourney {
         let originalBytes = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         pump()
         require(root.bounds.size == NSSize(width: 980, height: 700), "unexpected content size: \(root.bounds)")
-        guard let target = namedNativeControl(root, role: "AXPopUpButton", name: text("hades2.saveEditor.target.label")) else {
-            fatalError("write target picker missing")
-        }
-        choose("Profile2.sav", from: target, in: window)
+        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window, clickToOpen: true)
         until("explicit physical write target was not selected") { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
         require(model.sourceRelativePath == "Profile1.sav" && model.sourceSHA256 == originalSHA,
                 "choosing a write target replaced the originally read source")
@@ -285,10 +309,8 @@ enum SaveEditorPlayerJourney {
         // An inline enum uses the same native keyboard path as the target.
         search("QuestHelpDora")
         let selector = entry("quest:QuestHelpDora")
-        guard let popup = namedNativeControl(root, role: "AXPopUpButton", name: selector.displayName) else {
-            fatalError("inline enum requires another entity/edit mode before selection")
-        }
-        choose(selector.choiceNames["Complete"] ?? text("hades2.saveEditor.quest.complete"), from: popup, in: window)
+        choose(selector.choiceNames["Complete"] ?? text("hades2.saveEditor.quest.complete"),
+               pickerLabel: selector.displayName, in: window)
         until("enum selection did not stage") { !model.busy && model.pendingActions.first?.entryID == selector.id }
         require(model.pendingActions.first?.after == AnyHashable("Complete"), "enum choice lost its semantic value")
         toggleChanges(review: true); remove(selector.id, remaining: 0)
