@@ -1,0 +1,147 @@
+"""Verify timeout attribution and captured diagnostics with synthetic commands only."""
+
+from contextlib import redirect_stderr, redirect_stdout
+import io
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+import macos_fixture_policy as policy
+
+MGT_PLATFORM = "both"
+
+
+budget = policy.FixtureBudget("fixture.reporting", "test", 1.0)
+environment = {
+    "HEAD_SHA": "0123456789abcdef",
+    "GITHUB_JOB": "tests",
+    "MGT_MACOS_TEST_SCOPE": "fixture-module",
+    "MGT_MACOS_TEST_SHARD": "1/2",
+    "MGT_MACOS_TEST_PATH": "tests/test_fixture.py",
+}
+
+# The bounded post-termination drain expires on a pipe still held open.
+# Keep the newly available bytes and preserve attribution of the first expiry.
+with tempfile.TemporaryDirectory(prefix="mgt-watchdog-report-") as temporary:
+    phase = Path(temporary) / "phase"
+    phase.write_text("after-first-reply\n", encoding="utf-8")
+    for phase_file, marker in ((phase, "after-first-reply phase_marker=recorded"),
+                               (phase.with_name("missing"), "<none> phase_marker=not_reported"),
+                               (None, "<none> phase_marker=not_configured")):
+        output = io.StringIO()
+        with patch.object(policy.subprocess, "Popen") as launch, \
+             patch.object(policy.time, "monotonic", side_effect=(0, 0, 1)), redirect_stderr(output):
+            process = launch.return_value
+            process.poll.return_value = -15
+            process.communicate.side_effect = [
+                subprocess.TimeoutExpired(["fixture"], 1, output=b"before", stderr=b"first warning"),
+                subprocess.TimeoutExpired(["fixture"], 2, output=b"before\nlate", stderr=b"last warning\xe4"),
+            ]
+            try:
+                policy.run_watchdog(["fixture"], budget=budget, environ=environment,
+                                    phase_file=phase_file, capture_output=True, text=True, check=True)
+            except policy.FixtureWatchdogExpired as error:
+                assert error.elapsed == 1 and error.budget is budget
+                assert error.stdout == "before\nlate" and error.stderr == "last warning\ufffd"
+            else:
+                raise AssertionError("second timeout hid original deadline expiry")
+        report = output.getvalue()
+        assert "budget=1s elapsed=1.0s source=0123456789ab" in report
+        assert "job=tests scope=fixture-module shard=1/2 test=tests/test_fixture.py" in report
+        assert f"macos_fixture_watchdog_last_phase={marker}" in report
+        assert "macos_fixture_watchdog_stdout_tail:\nbefore\nlate" in report
+        assert "macos_fixture_watchdog_stderr_tail:\nlast warning\ufffd" in report
+        assert report.count("macos_fixture_watchdog_expired ") == 1
+        assert process.communicate.call_count == 2
+
+# The real child path preserves success and semantic failure, not timeout.
+for code in (0, 7):
+    output = io.StringIO()
+    with redirect_stdout(output), redirect_stderr(output):
+        try:
+            result = policy.run_watchdog(
+                [sys.executable, "-c", f"import sys; print('fixture output'); sys.exit({code})"],
+                budget=policy.FixtureBudget("fixture.exit", "test", 5), capture_output=True, text=True, check=True,
+            )
+        except subprocess.CalledProcessError as error:
+            assert code == error.returncode == 7 and error.stdout == "fixture output\n"
+        else:
+            assert code == result.returncode == 0 and result.stdout == "fixture output\n"
+    assert f"returncode={code}" in output.getvalue() and "watchdog_expired" not in output.getvalue()
+
+# A real short-lived child writes final diagnostics from its SIGTERM handler.
+# A split UTF-8 character on stderr must not erase either stream's final line.
+for close_stderr in (False, True):
+    child = r"""
+import os, signal, time
+
+def finish(*_):
+    os.write(1, b"terminated\r\n")
+    if not CLOSE_STDERR:
+        os.write(2, b"last warning \xe4")
+    os._exit(0)
+
+signal.signal(signal.SIGTERM, finish)
+if CLOSE_STDERR:
+    os.write(2, b"last warning \xe4")
+    os.close(2)
+os.write(1, b"ready\r\n")
+time.sleep(10)
+""".replace("CLOSE_STDERR", str(close_stderr))
+    output = io.StringIO()
+    with redirect_stderr(output):
+        try:
+            policy.run_watchdog(
+                [sys.executable, "-c", child],
+                budget=policy.FixtureBudget("fixture.partial-text", "test", 2),
+                capture_output=True, encoding="utf-8", check=True,
+            )
+        except policy.FixtureWatchdogExpired as error:
+            assert error.stdout == "ready\nterminated\n", error.stdout
+            assert error.stderr == "last warning \ufffd", error.stderr
+        else:
+            raise AssertionError("partial UTF-8 changed the watchdog outcome")
+    assert "macos_fixture_watchdog_stdout_tail:\nready\nterminated\n" in output.getvalue()
+    assert "macos_fixture_watchdog_stderr_tail:\nlast warning \ufffd" in output.getvalue()
+
+# When both pipes had already closed before the deadline, Popen can time out
+# in wait() without including data. Its second communicate() must still report
+# both buffered streams after the fixture is reaped.
+with redirect_stderr(io.StringIO()) as closed_report:
+    try:
+        policy.run_watchdog(
+            [sys.executable, "-c", r"""
+import os, time
+os.write(1, b"closed-out\n")
+os.close(1)
+os.write(2, b"closed-error\xe4")
+os.close(2)
+time.sleep(10)
+"""],
+            budget=policy.FixtureBudget("fixture.closed-stdio", "test", 2),
+            capture_output=True, encoding="utf-8", check=True,
+        )
+    except policy.FixtureWatchdogExpired as error:
+        assert error.stdout == "closed-out\n" and error.stderr == "closed-error\ufffd"
+    else:
+        raise AssertionError("closed pipes masked a fixture still running")
+assert "macos_fixture_watchdog_stderr_tail:\nclosed-error\ufffd" in closed_report.getvalue()
+
+# Normal completion still obeys the caller's encoding, newline and error
+# policy. A real decode failure without a deadline is not a watchdog expiry.
+with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as output:
+    command = [sys.executable, "-c", r"import os; os.write(1, b'caf\xe9\r\nnext\rline')"]
+    exit_budget = policy.FixtureBudget("fixture.text-exit", "test", 5)
+    normal = policy.run_watchdog(command, budget=exit_budget, capture_output=True, encoding="latin-1", check=True)
+    assert normal.stdout == "café\nnext\nline" and normal.returncode == 0
+    try:
+        policy.run_watchdog(command, budget=exit_budget, capture_output=True, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError:
+        pass
+    else:
+        raise AssertionError("ordinary completion suppressed a strict decode error")
+    assert "watchdog_expired" not in output.getvalue()
+
+print("macos_fixture_watchdog_reporting_ok")

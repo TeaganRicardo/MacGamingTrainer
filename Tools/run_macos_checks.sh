@@ -49,11 +49,13 @@ if [ -n "$shard" ]; then
     { echo "ERROR: could not shard the selected macOS tests" >&2; exit 2; }
 fi
 
+shard_label="${shard:-1/1}"
+export MGT_MACOS_TEST_SCOPE="$scope" MGT_MACOS_TEST_SHARD="$shard_label"
 failures=()
 run() {
   local started=$SECONDS
   echo "==> $1"
-  if "${@:2}"; then
+  if MGT_MACOS_TEST_PATH="$1" "${@:2}"; then
     echo "PASS: $1 ($((SECONDS - started))s)"
     return 0
   fi
@@ -83,7 +85,6 @@ scheduled_count="$(wc -l < "$LANE_TMP/scheduled-tests" | tr -d ' ')"
 executed_count="$(wc -l < "$LANE_TMP/test-results" | tr -d ' ')"
 passed_count="$(awk -F'\t' '$1 == "pass" { n++ } END { print n + 0 }' "$LANE_TMP/test-results")"
 failed_count="$(awk -F'\t' '$1 == "fail" { n++ } END { print n + 0 }' "$LANE_TMP/test-results")"
-shard_label="${shard:-1/1}"
 echo "macOS checks ($scope, shard $shard_label): executed $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed; scope total $scope_total)."
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   echo "- macOS lane (\`$scope\`, shard \`$shard_label\`): ran $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed; scope total $scope_total)." >> "$GITHUB_STEP_SUMMARY"

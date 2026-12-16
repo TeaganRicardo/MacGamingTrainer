@@ -15,6 +15,7 @@ which is a different outcome from a failed semantic assertion.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import platform
@@ -214,7 +215,7 @@ class FixtureWatchdogExpired(RuntimeError):
     """The outer watchdog expired; this is not a semantic assertion failure."""
 
     def __init__(self, budget: FixtureBudget, elapsed: float, phase: str,
-                 stdout: str | None, stderr: str | None) -> None:
+                 stdout: str | bytes | None, stderr: str | bytes | None) -> None:
         super().__init__(
             f"{budget.describe()} elapsed={elapsed:.1f}s "
             f"last_phase={phase or '<none>'}"
@@ -329,12 +330,15 @@ def _record_timing(budget: FixtureBudget, elapsed: float, outcome: str,
               file=sys.stderr, flush=True)
 
 
-def _tail(text: str | None, limit: int = DIAGNOSTIC_TAIL_CHARACTERS) -> str:
+def _tail(text: str | bytes | None, limit: int = DIAGNOSTIC_TAIL_CHARACTERS) -> str:
     if not text:
         return ""
-    if len(text) <= limit:
-        return text
-    return "...[truncated]\n" + text[-limit:]
+    ending = text[-limit:]
+    # TimeoutExpired carries raw bytes even for text-mode Popen. The last
+    # write may have stopped partway through a character.
+    if isinstance(ending, bytes):
+        ending = ending.decode("utf-8", errors="replace")
+    return ("...[truncated]\n" if len(text) > limit else "") + ending
 
 
 def _redact(text: str) -> str:
@@ -353,7 +357,7 @@ def _read_phase(phase_file: Path | None) -> str:
         return ""
 
 
-def _report_tail(label: str, text: str | None) -> None:
+def _report_tail(label: str, text: str | bytes | None) -> None:
     body = _redact(_tail(text))
     if not body.strip():
         return
@@ -361,14 +365,22 @@ def _report_tail(label: str, text: str | None) -> None:
 
 
 def _report_expiry(budget: FixtureBudget, elapsed: float, phase: str,
-                   stdout: str | None, stderr: str | None,
+                   phase_file: Path | None, stdout: str | bytes | None, stderr: str | bytes | None,
                    diagnostics: Sequence[Path], environ: Mapping[str, str]) -> None:
+    context = ''.join(f" {key}={environ[var]}" for key, var in (
+        ("job", "GITHUB_JOB"), ("scope", "MGT_MACOS_TEST_SCOPE"),
+        ("shard", "MGT_MACOS_TEST_SHARD"), ("test", "MGT_MACOS_TEST_PATH"),
+    ) if environ.get(var))
     print(
         "macos_fixture_watchdog_expired "
-        f"{budget.describe()} elapsed={elapsed:.1f}s source={_source_identity(environ)}",
+        f"{budget.describe()} elapsed={elapsed:.1f}s source={_source_identity(environ)}{context}",
         file=sys.stderr, flush=True,
     )
-    print(f"macos_fixture_watchdog_last_phase={phase or '<none>'}", file=sys.stderr, flush=True)
+    marker = "not_configured" if phase_file is None else ("recorded" if phase else "not_reported")
+    print(f"macos_fixture_watchdog_last_phase={phase or '<none>'} phase_marker={marker}",
+          file=sys.stderr, flush=True)
+    if not stdout and not stderr:
+        print("macos_fixture_watchdog_output=none_captured", file=sys.stderr, flush=True)
     _report_tail("macos_fixture_watchdog_stdout_tail", stdout)
     _report_tail("macos_fixture_watchdog_stderr_tail", stderr)
     for path in diagnostics:
@@ -452,18 +464,45 @@ def _terminate(process: subprocess.Popen, owner: _WorkerOwner | None) -> None:
             process.wait(timeout=GROUP_TERMINATION_GRACE_SECONDS)
 
 
+def _raw_text_capture(options: dict) -> tuple[str, str] | None:
+    """Use binary pipes without changing the caller's requested text format."""
+    text, universal = options.get("text"), options.get("universal_newlines")
+    if text is not None and universal is not None and bool(text) != bool(universal):
+        return None  # Popen diagnoses conflicting options.
+    if subprocess.PIPE not in (options.get("stdout"), options.get("stderr")):
+        return None
+    encoding, errors = options.get("encoding"), options.get("errors")
+    if not (text or universal or encoding or errors):
+        return None
+    with io.TextIOWrapper(io.BytesIO(), encoding=encoding, errors=errors) as stream:
+        mode = stream.encoding, stream.errors
+    for name in ("text", "universal_newlines", "encoding", "errors"):
+        options.pop(name, None)
+    if options.get("bufsize") == 1:
+        options["bufsize"] = -1  # Popen likewise uses default binary buffering for line-buffered text.
+    return mode
+
+
+def _capture_output(output: str | bytes | None, mode: tuple[str, str] | None, *,
+                    expired: bool = False) -> str | bytes | None:
+    if mode is None or not isinstance(output, bytes):
+        return output
+    encoding, errors = mode
+    return output.decode(encoding, "replace" if expired else errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _drain(process: subprocess.Popen,
-           timeout: float) -> tuple[str | None, str | None]:
+           timeout: float) -> tuple[str | bytes | None, str | bytes | None]:
     """Collect the fixture's output without outliving its own watchdog.
 
     A worker that outlived its parent still holds the write end of the pipe, so
     reading to EOF would make the watchdog the hang it exists to report. When
-    the grace window expires, stop reading and report without output; the phase
-    file and the owned journals still describe the stall.
+    the grace window expires, stop reading but retain the partial output
+    already captured by communicate().
     """
     try:
         return process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
         for stream in (process.stdout, process.stderr):
             try:
                 if stream is not None:
@@ -477,7 +516,7 @@ def _drain(process: subprocess.Popen,
                 process.kill()
             except (ProcessLookupError, PermissionError):
                 pass
-        return None, None
+        return expired.stdout, expired.stderr
 
 
 def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
@@ -497,6 +536,7 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
     if capture:
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
+    text_capture = _raw_text_capture(kwargs)
     started = time.monotonic()
     deadline = started + budget.seconds
     ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
@@ -508,7 +548,7 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                 try:
                     stdout, stderr = process.communicate(timeout=max(0.0, deadline - time.monotonic()))
                     break
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as expired:
                     observed = time.monotonic()
                     if observed < deadline:
                         # Python 3.15's kqueue fallback can report an early timeout.
@@ -516,11 +556,18 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                         # original deadline's remainder; no new budget or launch.
                         continue
                     elapsed = observed - started
-                    _terminate(process, owner)
-                    stdout, stderr = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
                     phase = _read_phase(phase_file)
-                    _report_expiry(budget, elapsed, phase, stdout, stderr, tuple(diagnostics), env)
-                    _record_timing(budget, elapsed, "watchdog_expired", env)
+                    stdout, stderr = expired.stdout, expired.stderr
+                    try:
+                        _terminate(process, owner)
+                        out, err = _drain(process, GROUP_TERMINATION_GRACE_SECONDS)
+                        stdout = out if out is not None else stdout
+                        stderr = err if err is not None else stderr
+                    finally:
+                        stdout = _capture_output(stdout, text_capture, expired=True)
+                        stderr = _capture_output(stderr, text_capture, expired=True)
+                        _report_expiry(budget, elapsed, phase, phase_file, stdout, stderr, tuple(diagnostics), env)
+                        _record_timing(budget, elapsed, "watchdog_expired", env)
                     raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
         except BaseException as error:
             try:
@@ -531,9 +578,11 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                 # Cancellation or a communication failure remains the outcome,
                 # including when cleanup cannot decode the same buffered output.
                 raise error
+    stdout = _capture_output(stdout, text_capture)
+    stderr = _capture_output(stderr, text_capture)
     elapsed = time.monotonic() - started
-    print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s",
-          flush=True)
+    print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
+          f"returncode={process.returncode}", flush=True)
     _record_timing(budget, elapsed, "completed", env)
     result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:
