@@ -20,6 +20,7 @@
 #include <mach-o/dyld.h>
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #endif
+#include <math.h>
 #include "HashLinkABI.h"
 #include "SupportedRuntimeImages.h"
 
@@ -39,14 +40,31 @@ typedef struct {
 #define DC_FIELD_COUNT 60
 #define DC_FIELD_MONEY 0
 #define DC_FIELD_CELLS 1
+#define DC_FIELD_DEBT 2
 #define DC_FIELD_LIFE 3
 #define DC_FIELD_MAX_LIFE 4
+#define DC_FIELD_CURSE_COUNTER 9
+#define DC_FIELD_GAME_TIME 11
+#define DC_FIELD_STOP_GAME_TIME 12
 #define DC_FIELD_PROFILE_GENERATION 33
 #define DC_TRAILING_TOKENS 20
+#define DC_TRAILING_OUTCOME 2
+#define DC_TRAILING_LEVEL 4
+#define DC_TRAILING_SCENE 5
+#define DC_TRAILING_MAP_REVEALED 8
 #define DC_OPERATION_STATUS 0
+/* Writable fields: the overlay's live_set operation (EDITABLE) and its range.
+ * Each is one the overlay itself writes as a plain field, except gold, whose
+ * overlay path goes through the game's add and remove methods (#1664). Game
+ * time travels in hundredths (fields.py DECIMAL_SCALE). */
 #define DC_OPERATION_MONEY 1
 #define DC_MONEY_MINIMUM 0
 #define DC_MONEY_MAXIMUM 99999999
+#define DC_OPERATION_GAME_TIME 12
+#define DC_GAME_TIME_MINIMUM 0
+#define DC_GAME_TIME_MAXIMUM 60480000
+#define DC_OPERATION_STOP_GAME_TIME 13
+#define DC_DECIMAL_SCALE 100
 
 /* Definite refusals: each proves the request changed nothing. */
 enum {
@@ -118,11 +136,14 @@ typedef struct {
     HLDynGetI geti;
     HLDynSetI seti;
     HLDynGetP getp;
+    HLDynGetD getd;
+    HLDynSetD setd;
     HLAddRoot add_root;
     DCSwapWindowFn swap_window;
     hl_type *game_type;
     int h_ME, h_hero, h_data, h_user, h_itemMeta, h_curRunId, h_money, h_cells, h_life, h_maxLife;
     int h_level, h_uniqId, h_map, h_id, h_bytes, h_length;
+    int h_debt, h_curseCounter, h_gameTimeS, h_stopGameTime, h_assistMapRevealed;
 } DCRuntime;
 
 static DCRuntime runtime;
@@ -491,6 +512,8 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     RESOLVE_LIBHL(geti, HLDynGetI, "hl_dyn_geti")
     RESOLVE_LIBHL(seti, HLDynSetI, "hl_dyn_seti")
     RESOLVE_LIBHL(getp, HLDynGetP, "hl_dyn_getp")
+    RESOLVE_LIBHL(getd, HLDynGetD, "hl_dyn_getd")
+    RESOLVE_LIBHL(setd, HLDynSetD, "hl_dyn_setd")
     RESOLVE_LIBHL(add_root, HLAddRoot, "hl_add_root")
 #undef RESOLVE_LIBHL
     candidate->swap_window = (DCSwapWindowFn)dcPlatformExport(libsdl2.base, "SDL_GL_SwapWindow");
@@ -510,6 +533,8 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     HASH(h_itemMeta, "itemMeta") HASH(h_curRunId, "curRunId") HASH(h_money, "money") HASH(h_cells, "cells")
     HASH(h_life, "life") HASH(h_maxLife, "maxLife") HASH(h_level, "_level") HASH(h_uniqId, "uniqId")
     HASH(h_map, "map") HASH(h_id, "id") HASH(h_bytes, "bytes") HASH(h_length, "length")
+    HASH(h_debt, "debt") HASH(h_curseCounter, "curseCounter") HASH(h_gameTimeS, "gameTimeS")
+    HASH(h_stopGameTime, "stopGameTime") HASH(h_assistMapRevealed, "assistMapRevealed")
 #undef HASH
 
 release_all:
@@ -644,17 +669,23 @@ static int dcObject(void *object, int hash, const char *class_name, void **out) 
     return *out == NULL ? DC_NOT_IN_RUN : 0;
 }
 
-static int dcInteger(void *object, int hash, const hl_field_lookup **out) {
+/* A data field of exactly this HashLink kind. */
+static int dcScalar(void *object, int hash, hl_type_kind kind, const hl_field_lookup **out) {
     const hl_field_lookup *field = dcField(object, hash);
-    if (field == NULL || field->t == NULL || field->t->kind != HL_HI32) return DC_LAYOUT_MISMATCH;
+    if (field == NULL || field->t == NULL || field->t->kind != kind) return DC_LAYOUT_MISMATCH;
     *out = field;
     return 0;
+}
+
+static int dcInteger(void *object, int hash, const hl_field_lookup **out) {
+    return dcScalar(object, hash, HL_HI32, out);
 }
 
 typedef struct {
     void *game, *hero, *data, *user, *profile, *level, *map, *level_id;
     const hl_field_lookup *run_id, *money, *cells, *life, *max_life, *scene, *level_id_length;
     const hl_field_lookup *level_id_bytes;
+    const hl_field_lookup *debt, *curse_counter, *game_time, *stop_game_time, *map_revealed;
 } DCRun;
 
 /* The overlay's roots: pr.Game.ME, its hero and data, the user's profile and
@@ -677,9 +708,14 @@ static int dcResolveRun(DCRun *run) {
         || (status = dcObject(run->map, runtime.h_id, "String", &run->level_id)) != 0
         || (status = dcInteger(run->data, runtime.h_curRunId, &run->run_id)) != 0
         || (status = dcInteger(run->data, runtime.h_money, &run->money)) != 0
+        || (status = dcInteger(run->data, runtime.h_debt, &run->debt)) != 0
+        || (status = dcScalar(run->data, runtime.h_gameTimeS, HL_HF64, &run->game_time)) != 0
+        || (status = dcScalar(run->data, runtime.h_stopGameTime, HL_HBOOL, &run->stop_game_time)) != 0
         || (status = dcInteger(run->hero, runtime.h_cells, &run->cells)) != 0
         || (status = dcInteger(run->hero, runtime.h_life, &run->life)) != 0
         || (status = dcInteger(run->hero, runtime.h_maxLife, &run->max_life)) != 0
+        || (status = dcInteger(run->hero, runtime.h_curseCounter, &run->curse_counter)) != 0
+        || (status = dcScalar(run->hero, runtime.h_assistMapRevealed, HL_HBOOL, &run->map_revealed)) != 0
         || (status = dcInteger(run->level, runtime.h_uniqId, &run->scene)) != 0
         || (status = dcInteger(run->level_id, runtime.h_length, &run->level_id_length)) != 0)
         return status;
@@ -689,8 +725,13 @@ static int dcResolveRun(DCRun *run) {
     return 0;
 }
 
+/* An HI32 field, or an HBOOL one as 0 or 1. */
 static int dcGet(void *object, const hl_field_lookup *field) {
     return runtime.geti(object, field->hashed_name, field->t);
+}
+
+static double dcGetDouble(void *object, const hl_field_lookup *field) {
+    return runtime.getd(object, field->hashed_name);
 }
 
 /* Level IDs are short ASCII names; anything else is reported as unobserved. */
@@ -704,6 +745,69 @@ static void dcLevelId(const DCRun *run, char *output, size_t capacity) {
     for (int index = 0; index < length; ++index)
         output[index] = (char)bytes[index];
     output[length] = 0;
+}
+
+/* A finite float in the fewest digits that read back as the same binary64;
+ * anything else, or a locale's decimal comma, is reported as unobserved. */
+static void dcDecimal(double value, char *output, size_t capacity) {
+    char text[40];
+    snprintf(output, capacity, "-");
+    if (!isfinite(value)) return;
+    int length = 0;
+    for (int precision = 1; precision <= 17; ++precision) {
+        length = snprintf(text, sizeof(text), "%.*g", precision, value);
+        if (length <= 0 || (size_t)length >= sizeof(text)) return;
+        if (strtod(text, NULL) == value) break;
+    }
+    if ((size_t)length >= capacity) return;
+    for (int index = 0; index < length; ++index)
+        if (strchr("0123456789.-+e", text[index]) == NULL) return;
+    memcpy(output, text, (size_t)length + 1);
+}
+
+static const char *dcBoolean(int value) { return value ? "true" : "false"; }
+
+/* The plain fields this consumer writes, by the overlay's live_set operation.
+ * The overlay writes game time and the timer freeze as plain GameData fields
+ * (build_live_boot.py apply_field); the values it changes through game
+ * methods (cells, curse, Malaise, life, flasks, debt) are not written here. */
+typedef struct {
+    int32_t operation, minimum, maximum;
+    const char *name;
+} DCWritable;
+
+static const DCWritable dc_writable[] = {
+    { DC_OPERATION_MONEY, DC_MONEY_MINIMUM, DC_MONEY_MAXIMUM, "gold" },
+    { DC_OPERATION_GAME_TIME, DC_GAME_TIME_MINIMUM, DC_GAME_TIME_MAXIMUM, "game time" },
+    { DC_OPERATION_STOP_GAME_TIME, 0, 1, "timer freeze" },
+};
+
+static const DCWritable *dcWritable(int32_t operation) {
+    for (size_t index = 0; index < sizeof(dc_writable) / sizeof(dc_writable[0]); ++index)
+        if (dc_writable[index].operation == operation) return &dc_writable[index];
+    return NULL;
+}
+
+/* Write one field of the observed run, unless it already holds the value,
+ * and read it back. Zero, with a message, when the readback differs. */
+static int dcWrite(const DCRun *run, const DCWritable *writable, int32_t value, char *message, size_t capacity) {
+    if (writable->operation == DC_OPERATION_GAME_TIME) {
+        /* The overlay's own conversion: the hundredths as a float, over 100. */
+        double target = (double)value / DC_DECIMAL_SCALE;
+        if (dcGetDouble(run->data, run->game_time) != target)
+            runtime.setd(run->data, run->game_time->hashed_name, target);
+        if (dcGetDouble(run->data, run->game_time) == target) return 1;
+        snprintf(message, capacity, "Dead Cells %s readback differs from requested %d hundredths", writable->name,
+                 (int)value);
+        return 0;
+    }
+    const hl_field_lookup *field = writable->operation == DC_OPERATION_MONEY ? run->money : run->stop_game_time;
+    if (dcGet(run->data, field) != value) runtime.seti(run->data, field->hashed_name, field->t, value);
+    int observed = dcGet(run->data, field);
+    if (observed == value) return 1;
+    snprintf(message, capacity, "Dead Cells %s readback %d differs from requested %d", writable->name, observed,
+             (int)value);
+    return 0;
 }
 
 static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
@@ -724,9 +828,9 @@ static int dcAppendInteger(char *buffer, size_t capacity, size_t *used, long val
     return dcAppend(buffer, capacity, used, token);
 }
 
-/* One status or gold request on the game main thread. A receipt is the
- * overlay's observation line; every refusal is an ERROR that proves nothing
- * ran, and only an unconfirmed write is UNKNOWN. */
+/* One status read or plain-field write on the game main thread. A receipt is
+ * the overlay's observation line; every refusal is an ERROR that proves
+ * nothing ran, and only an unconfirmed write is UNKNOWN. */
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     int32_t header[5];
     if (request->length < DC_REQUEST_HEADER_SIZE) {
@@ -739,7 +843,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         dcRefuse(lease, request, DC_MALFORMED, "Dead Cells packet sequence differs from the mailbox sequence", started);
         return;
     }
-    if (operation != DC_OPERATION_STATUS && operation != DC_OPERATION_MONEY) {
+    const DCWritable *writable = dcWritable(operation);
+    if (operation != DC_OPERATION_STATUS && writable == NULL) {
         char message[96];
         snprintf(message, sizeof(message), "Dead Cells operation %d is not supported by the native mailbox yet",
                  (int)operation);
@@ -747,11 +852,13 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         return;
     }
     if (request->length != DC_REQUEST_HEADER_SIZE) {
-        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells status and gold requests carry no payload", started);
+        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells status and value requests carry no payload", started);
         return;
     }
-    if (operation == DC_OPERATION_MONEY && (value < DC_MONEY_MINIMUM || value > DC_MONEY_MAXIMUM)) {
-        dcRefuse(lease, request, DC_INVALID_VALUE, "Dead Cells gold is out of range", started);
+    if (writable != NULL && (value < writable->minimum || value > writable->maximum)) {
+        char message[64];
+        snprintf(message, sizeof(message), "Dead Cells %s is out of range", writable->name);
+        dcRefuse(lease, request, DC_INVALID_VALUE, message, started);
         return;
     }
     DCRun run;
@@ -770,13 +877,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }
     int32_t observed_run = dcGet(run.data, run.run_id);
     /* An action for another run is lowered to a status read, as the overlay does. */
-    if (operation == DC_OPERATION_MONEY && issued_run == observed_run) {
-        if (dcGet(run.data, run.money) != value) runtime.seti(run.data, run.money->hashed_name, run.money->t, value);
-        int observed = dcGet(run.data, run.money);
-        if (observed != value) {
-            char message[96];
-            snprintf(message, sizeof(message), "Dead Cells gold readback %d differs from requested %d",
-                     observed, (int)value);
+    if (writable != NULL && issued_run == observed_run) {
+        char message[112];
+        if (!dcWrite(&run, writable, value, message, sizeof(message))) {
             finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, DC_WRITE_UNCONFIRMED, message, strlen(message),
                           started);
             return;
@@ -785,24 +888,34 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 
     static char receipt[2048];
     const char *fields[DC_FIELD_COUNT];
-    char money[16], cells[16], life[16], max_life[16], generation[16], scene[16], level_id[72];
+    char money[16], cells[16], debt[16], life[16], max_life[16], curse_counter[16], game_time[40];
+    char generation[16], scene[16], level_id[72];
     for (int index = 0; index < DC_FIELD_COUNT; ++index) fields[index] = "-";
     snprintf(money, sizeof(money), "%d", dcGet(run.data, run.money));
     snprintf(cells, sizeof(cells), "%d", dcGet(run.hero, run.cells));
+    snprintf(debt, sizeof(debt), "%d", dcGet(run.data, run.debt));
     snprintf(life, sizeof(life), "%d", dcGet(run.hero, run.life));
     snprintf(max_life, sizeof(max_life), "%d", dcGet(run.hero, run.max_life));
+    snprintf(curse_counter, sizeof(curse_counter), "%d", dcGet(run.hero, run.curse_counter));
+    dcDecimal(dcGetDouble(run.data, run.game_time), game_time, sizeof(game_time));
     snprintf(generation, sizeof(generation), "%d", (int)profile_generation);
     snprintf(scene, sizeof(scene), "%d", dcGet(run.level, run.scene));
     dcLevelId(&run, level_id, sizeof(level_id));
     fields[DC_FIELD_MONEY] = money;
     fields[DC_FIELD_CELLS] = cells;
+    fields[DC_FIELD_DEBT] = debt;
     fields[DC_FIELD_LIFE] = life;
     fields[DC_FIELD_MAX_LIFE] = max_life;
+    fields[DC_FIELD_CURSE_COUNTER] = curse_counter;
+    fields[DC_FIELD_GAME_TIME] = game_time;
+    fields[DC_FIELD_STOP_GAME_TIME] = dcBoolean(dcGet(run.data, run.stop_game_time));
     fields[DC_FIELD_PROFILE_GENERATION] = generation;
-    const char *trailing[DC_TRAILING_TOKENS] = {
-        "-", "-", "blocked", "-", level_id, scene, "-", "-", "-", "-", "-",
-        "-", "-", "-", "-", "-", "-", "-", "-", "-",
-    };
+    const char *trailing[DC_TRAILING_TOKENS];
+    for (int index = 0; index < DC_TRAILING_TOKENS; ++index) trailing[index] = "-";
+    trailing[DC_TRAILING_OUTCOME] = "blocked";
+    trailing[DC_TRAILING_LEVEL] = level_id;
+    trailing[DC_TRAILING_SCENE] = scene;
+    trailing[DC_TRAILING_MAP_REVEALED] = dcBoolean(dcGet(run.hero, run.map_revealed));
     size_t used = 0;
     int complete = dcAppendInteger(receipt, sizeof(receipt), &used, sequence)
         && dcAppendInteger(receipt, sizeof(receipt), &used, observed_run);

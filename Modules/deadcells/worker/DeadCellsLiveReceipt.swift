@@ -4,8 +4,6 @@ import Foundation
 /// REQUEST_HEADER: sequence, operation, value, issued run, target).
 enum DeadCellsLivePacket {
     static let status: Int32 = 0
-    static let money: Int32 = 1
-    static let moneyRange: ClosedRange<Int> = 0...99_999_999
 
     /// The packet for one mailbox command. Its sequence must be the mailbox's own.
     static func encode(sequence: UInt64, operation: Int32, value: Int32 = 0, run: Int32 = 0) -> Data? {
@@ -16,6 +14,89 @@ enum DeadCellsLivePacket {
             withUnsafeBytes(of: &little) { packet.append(contentsOf: $0) }
         }
         return packet
+    }
+}
+
+/// One value a receipt reports, typed as its fields.py FIELDS kind.
+enum DeadCellsLiveValue: Equatable {
+    case integer(Int32)
+    case number(Double)
+    case boolean(Bool)
+
+    enum Kind { case integer, number, boolean }
+
+    /// The token as this kind, or nil. A number is finite and plainly written.
+    init?(_ token: String, as kind: Kind) {
+        switch kind {
+        case .integer:
+            guard let value = Int32(token) else { return nil }
+            self = .integer(value)
+        case .number:
+            guard !token.isEmpty, token.utf8.allSatisfy({ "0123456789.-+e".utf8.contains($0) }),
+                  let value = Double(token), value.isFinite else { return nil }
+            self = .number(value)
+        case .boolean:
+            guard token == "true" || token == "false" else { return nil }
+            self = .boolean(token == "true")
+        }
+    }
+
+    var json: Any {
+        switch self {
+        case .integer(let value): return Int(value)
+        case .number(let value): return value
+        case .boolean(let value): return value
+        }
+    }
+}
+
+/// A plain field the Direct consumer writes in the observed run and reads
+/// back in the same receipt: fields.py's live_set operation and argument.
+/// Only these factories make one, so every write is in range.
+struct DeadCellsLiveWrite: Equatable {
+    /// fields.py EDITABLE operations of the fields the consumer writes. The
+    /// overlay changes cells, curse, Malaise, life, flasks and debt through
+    /// game methods, so none of those is written here.
+    static let operations: [String: Int32] = ["money": 1, "gameTimeS": 12, "stopGameTime": 13]
+    static let moneyRange: ClosedRange<Int> = 0...99_999_999
+    static let gameTimeRange: ClosedRange<Double> = 0...604_800
+    /// fields.py DECIMAL_SCALE: game time travels in hundredths.
+    static let decimalScale = 100.0
+
+    let field: String
+    let operation: Int32
+    let argument: Int32
+    /// The receipt value that confirms the write.
+    let expected: DeadCellsLiveValue
+
+    private init(_ field: String, argument: Int32, expected: DeadCellsLiveValue) {
+        self.field = field
+        operation = Self.operations[field]!
+        self.argument = argument
+        self.expected = expected
+    }
+
+    static func money(_ value: Int) -> DeadCellsLiveWrite? {
+        guard moneyRange.contains(value), let gold = Int32(exactly: value) else { return nil }
+        return DeadCellsLiveWrite("money", argument: gold, expected: .integer(gold))
+    }
+
+    /// Seconds, rounded to hundredths as the Python backend rounds them. The
+    /// consumer stores the hundredths over 100, as the overlay does, so the
+    /// receipt carries exactly that binary64.
+    static func gameTime(_ seconds: Double) -> DeadCellsLiveWrite? {
+        guard seconds.isFinite, gameTimeRange.contains(seconds),
+              let hundredths = Int32(exactly: (seconds * decimalScale).rounded(.toNearestOrEven)) else { return nil }
+        return DeadCellsLiveWrite("gameTimeS", argument: hundredths,
+                                  expected: .number(Double(hundredths) / decimalScale))
+    }
+
+    static func stopGameTime(_ stopped: Bool) -> DeadCellsLiveWrite {
+        DeadCellsLiveWrite("stopGameTime", argument: stopped ? 1 : 0, expected: .boolean(stopped))
+    }
+
+    func confirmed(by receipt: DeadCellsLiveReceipt) -> Bool {
+        receipt.values[field] == expected
     }
 }
 
@@ -42,20 +123,32 @@ struct DeadCellsLiveReceipt: Equatable {
     static let fieldCount = 60
     static let trailingCount = 20
     static let tokenCount = 2 + fieldCount + trailingCount
-    /// FIELDS positions of the values the consumer reads.
-    static let observedFields = [("money", 0), ("cells", 1), ("life", 3), ("maxLife", 4)]
+    /// FIELDS positions and kinds of the values the consumer reads, in FIELDS
+    /// order. Game time is "-" when the game holds no finite value.
+    static let observedFields: [(name: String, index: Int, kind: DeadCellsLiveValue.Kind)] = [
+        ("money", 0, .integer), ("cells", 1, .integer), ("debt", 2, .integer), ("life", 3, .integer),
+        ("maxLife", 4, .integer), ("curseCounter", 9, .integer), ("gameTimeS", 11, .number),
+        ("stopGameTime", 12, .boolean),
+    ]
     static let profileGenerationField = 33
-    /// Trailing positions: the action outcome placeholder, level ID and scene.
-    static let outcomeToken = 2, levelToken = 4, sceneToken = 5
+    /// Trailing positions: the action outcome placeholder, level ID, scene
+    /// and whether the map is revealed.
+    static let outcomeToken = 2, levelToken = 4, sceneToken = 5, mapRevealedToken = 8
 
     let sequence: UInt64
     let runID: Int32
-    let values: [String: Int32]
+    let values: [String: DeadCellsLiveValue]
     let profileGeneration: Int32
     let levelID: String?
     let sceneID: Int32
+    let mapRevealed: Bool
 
-    var money: Int32 { values["money"]! }
+    var money: Int32 {
+        guard case let .integer(value)? = values["money"] else {
+            preconditionFailure("DeadCellsLiveReceipt always carries money.")
+        }
+        return value
+    }
 
     /// Nil for anything but this layout from this command. A token the
     /// consumer does not observe must be "-", so nothing unread is shown.
@@ -66,16 +159,19 @@ struct DeadCellsLiveReceipt: Equatable {
         }
         let fields = tokens[2..<(2 + Self.fieldCount)].map { $0 }
         let trailing = tokens[(2 + Self.fieldCount)...].map { $0 }
-        var values = [String: Int32]()
-        for (name, index) in Self.observedFields {
-            guard let value = Int32(fields[index]) else { return nil }
-            values[name] = value
+        var values = [String: DeadCellsLiveValue]()
+        for field in Self.observedFields {
+            let token = fields[field.index]
+            if field.kind == .number && token == "-" { continue }
+            guard let value = DeadCellsLiveValue(token, as: field.kind) else { return nil }
+            values[field.name] = value
         }
         guard let generation = Int32(fields[Self.profileGenerationField]) else { return nil }
-        let read = Set(Self.observedFields.map { $0.1 } + [Self.profileGenerationField])
-        let kept: Set<Int> = [Self.outcomeToken, Self.levelToken, Self.sceneToken]
+        let read = Set(Self.observedFields.map { $0.index } + [Self.profileGenerationField])
+        let kept: Set<Int> = [Self.outcomeToken, Self.levelToken, Self.sceneToken, Self.mapRevealedToken]
         guard fields.indices.allSatisfy({ read.contains($0) || fields[$0] == "-" }),
               trailing[Self.outcomeToken] == "blocked", let scene = Int32(trailing[Self.sceneToken]),
+              case .boolean(let revealed)? = DeadCellsLiveValue(trailing[Self.mapRevealedToken], as: .boolean),
               trailing.indices.allSatisfy({ kept.contains($0) || trailing[$0] == "-" }) else { return nil }
         let level = trailing[Self.levelToken]
         guard !level.isEmpty, level.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return nil }
@@ -85,14 +181,17 @@ struct DeadCellsLiveReceipt: Equatable {
         profileGeneration = generation
         levelID = level == "-" ? nil : level
         sceneID = scene
+        mapRevealed = revealed
     }
 
-    /// The worker's live-state shape. Gold is the only value this route writes.
+    /// The worker's live-state shape. Only the fields the consumer writes are editable.
     func live(pid: Int32) -> [String: Any] {
-        let rows: [[String: Any]] = Self.observedFields.map { field in
-            ["id": field.0, "value": Int(values[field.0]!), "editable": field.0 == "money"]
+        let rows: [[String: Any]] = Self.observedFields.compactMap { field -> [String: Any]? in
+            guard let value = values[field.name] else { return nil }
+            return ["id": field.name, "value": value.json,
+                    "editable": DeadCellsLiveWrite.operations[field.name] != nil]
         }
-        var encounter: [String: Any] = ["sceneId": Int(sceneID)]
+        var encounter: [String: Any] = ["sceneId": Int(sceneID), "mapRevealed": mapRevealed]
         if let levelID { encounter["levelId"] = levelID }
         return ["phase": "ready", "pid": Int(pid), "runId": Int(runID), "rows": rows, "encounter": encounter]
     }
@@ -105,8 +204,8 @@ enum DeadCellsLiveRead {
     case ready(pid: Int32, receipt: DeadCellsLiveReceipt)
 }
 
-/// A gold request issued for a run that has since ended. The consumer read
-/// the new run instead of writing, so nothing changed.
+/// A write issued for a run that has since ended. The consumer read the new
+/// run instead of writing, so nothing changed.
 struct DeadCellsLiveStale: Error {
     let pid: Int32
     let receipt: DeadCellsLiveReceipt
@@ -117,7 +216,7 @@ struct DeadCellsLiveStale: Error {
 protocol DeadCellsLiveRoute: AnyObject {
     /// Connect to the running game on first use, then read it.
     func observe() throws -> DeadCellsLiveRead
-    /// Set gold in the observed run and confirm it by readback.
-    func setGold(_ value: Int) throws -> DeadCellsLiveRead
+    /// Write one plain field in the observed run and confirm it by readback.
+    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead
     func close()
 }

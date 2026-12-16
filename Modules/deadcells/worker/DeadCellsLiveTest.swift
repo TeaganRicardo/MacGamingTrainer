@@ -11,7 +11,7 @@ enum DeadCellsLiveTest {
     static let prefix = "--direct-live-test="
     static let mainQueue = "com.apple.main-thread"
 
-    enum Step: Equatable { case status, gold(Int) }
+    enum Step: Equatable { case status, gold(DeadCellsLiveWrite) }
 
     /// 0 passed; 1 a definite failure, in which nothing unknown happened;
     /// 2 an unknown outcome, after which the game must restart. 64 is usage.
@@ -23,8 +23,8 @@ enum DeadCellsLiveTest {
         let value = argument.dropFirst(prefix.count)
         if value == "status" { return .status }
         guard value.hasPrefix("gold:"), let gold = Int(value.dropFirst("gold:".count)),
-              DeadCellsLivePacket.moneyRange.contains(gold) else { return nil }
-        return .gold(gold)
+              let write = DeadCellsLiveWrite.money(gold) else { return nil }
+        return .gold(write)
     }
 
     /// Status: locate, attach on first use, bootstrap and read. Gold: the
@@ -32,7 +32,7 @@ enum DeadCellsLiveTest {
     static func run(_ argument: String) -> Int32 {
         guard let step = parse(argument) else {
             fputs("usage: \(CommandLine.arguments[0]) <module.json> \(prefix)status | \(prefix)gold:<0-"
-                  + "\(DeadCellsLivePacket.moneyRange.upperBound)>\n", stderr)
+                  + "\(DeadCellsLiveWrite.moneyRange.upperBound)>\n", stderr)
             return EX_USAGE
         }
         // A closed output must not end this process in the middle of an exchange.
@@ -51,10 +51,11 @@ enum DeadCellsLiveTest {
 
         let status = perform("status", route) { try route.observe() }
         guard case let .success(read) = status else { return exitStatus(status) }
-        guard case let .gold(value) = step else {
+        guard case let .gold(write) = step else {
             if case .stopped = read { return failed }
             return passed
         }
+        let value = Int(write.argument)
         guard case let .ready(_, before) = read else {
             emit(["step": "set_gold", "ok": false, "requested": value, "skipped": true,
                   "reason": "Status did not reach ready, so nothing was written. Start a run first."])
@@ -63,7 +64,7 @@ enum DeadCellsLiveTest {
         let original = Int(before.money)
         let undo = prefix + "gold:\(original)"
         let written = perform("set_gold", route, ["requested": value, "goldBefore": original, "undo": undo]) {
-            try route.setGold(value)
+            try route.set(write)
         }
         guard case .success = written else { return exitStatus(written) }
         let verify = perform("verify", route, ["requested": value]) { try route.observe() }
