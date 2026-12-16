@@ -395,8 +395,7 @@ enum SaveEditorPlayerJourney {
                     "linked physical effect was not directly visible")
         }
 
-        // The complete text can be a virtual AX node even when AppKit
-        // hosts a separate selectable text interaction view.
+        // Expanding a structured change exposes its full text for native selection and copy.
         let layout = model.pendingActions.first!.effects.first { $0.rawID == "MetaUpgradeCardLayout" }!
         let fullLayout = layout.afterDisplay!
         let disclosureID = "hades2.saveEditor.deltaDisclosure." + layout.entryID
@@ -410,32 +409,42 @@ enum SaveEditorPlayerJourney {
             }
         }
         func exposesFullLayout() -> Bool { !layoutTextNodes().isEmpty }
-        func selectFullLayout(on object: NSObject) -> Bool {
-            let setRange = NSSelectorFromString("setAccessibilitySelectedTextRange:")
-            let selectedText = NSSelectorFromString("accessibilitySelectedText")
-            guard object.responds(to: setRange), object.responds(to: selectedText) else { return false }
-            typealias SetRange = @convention(c) (AnyObject, Selector, NSRange) -> Void
-            let set = unsafeBitCast(object.method(for: setRange), to: SetRange.self)
-            set(object, setRange, NSRange(location: 0, length: fullLayout.utf16.count))
-            return (object.perform(selectedText)?.takeUnretainedValue() as? String) == fullLayout
+        func selectableLayout(in view: NSView) -> NSTextView? {
+            if let field = view as? NSTextView, field.string == fullLayout, field.isSelectable {
+                return field
+            }
+            return view.subviews.lazy.compactMap(selectableLayout).first
         }
-        func selectFullLayout(in view: NSView) -> Bool {
-            if (view.accessibilityValue() as? String) == fullLayout,
-               selectFullLayout(on: view) { return true }
-            return view.subviews.contains(where: selectFullLayout)
-        }
+        let closedDisclosureSize = control(disclosureID).frame.size
+        let closedApplyFrame = applyFrame()
         require(!exposesFullLayout() && disclosures[0].press(), "structured layout not initially collapsed")
         until("structured layout did not expand") {
             control(disclosureID).label == text("hades2.section.collapse")
         }
         until("expanded layout did not expose the complete text") { exposesFullLayout() }
-        until("could not select the complete card layout") {
-            layoutTextNodes().contains { selectFullLayout(on: $0.object) } || selectFullLayout(in: root)
-        }
-        print("native structured layout disclosed and selected: \(fullLayout.utf16.count) UTF-16 code units")
+        until("expanded layout did not mount a native selectable text view") { selectableLayout(in: root) != nil }
+        let details = selectableLayout(in: root)!
+        require(details.enclosingScrollView?.enclosingScrollView == nil, "structured details introduced a nested scroller")
+        require(applyFrame() == closedApplyFrame, "structured text moved the sticky Apply action")
+        require(!details.isEditable && window.makeFirstResponder(details),
+                "structured layout must support native focus without being editable")
+        details.selectAll(nil)
+        require(details.selectedRange() == NSRange(location: 0, length: fullLayout.utf16.count),
+                "native selection did not span the complete card layout")
+        let board = NSPasteboard(name: .init("mgt.save.review." + UUID().uuidString))
+        let copyTypes = details.writablePasteboardTypes
+        require(details.writeSelection(to: board, types: copyTypes)
+                && copyTypes.contains { board.string(forType: $0) == fullLayout },
+                "native copy did not preserve the complete card layout")
+        board.releaseGlobally()
+        print("native structured layout copied: \(fullLayout.utf16.count) UTF-16 code units")
         require(control(disclosureID).press(), "could not collapse the layout")
         until("collapsed layout still exposed the entire value") {
             control(disclosureID).label == text("hades2.section.expand") && !exposesFullLayout()
+                && selectableLayout(in: root) == nil
+        }
+        until("collapse did not restore the previous review geometry") {
+            control(disclosureID).frame.size == closedDisclosureSize && applyFrame() == closedApplyFrame
         }
 
         // Updating the chosen slot and active profile leaves the source and destination selected.

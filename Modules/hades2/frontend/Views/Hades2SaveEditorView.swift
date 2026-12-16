@@ -1192,16 +1192,69 @@ private struct SaveReviewDelta: View {
             if long {
                 TrainerDisclosure(isExpanded: expanded) {
                     HStack(alignment: .top, spacing: theme.compactControlSpacing) {
-                        Text(before).foregroundStyle(.secondary)
+                        expandedValue(before, preview: old, secondary: true)
                         Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                        Text(after)
+                        expandedValue(after, preview: new, secondary: false)
                     }
                     .font(.caption.monospaced())
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func expandedValue(_ value: String, preview: String, secondary: Bool) -> some View {
+        if value != preview {
+            SaveReviewSelectableValue(value: value, secondary: secondary, expanded: expanded)
+        } else {
+            Text(value)
+                .foregroundStyle(secondary ? .secondary : .primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Give expanded raw values AppKit's native selection and copy behavior,
+/// including on OS versions where SwiftUI Text only exposes an AX label.
+private struct SaveReviewSelectableValue: NSViewRepresentable {
+    let value: String
+    let secondary: Bool
+    let expanded: Bool
+
+    func makeNSView(context: Context) -> NSTextView {
+        let view = NSTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isRichText = false
+        view.drawsBackground = false
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer!.lineFragmentPadding = 0
+        return view
+    }
+
+    func updateNSView(_ view: NSTextView, context: Context) {
+        if view.string != value {
+            view.string = value
+            let size = NSFont.preferredFont(forTextStyle: .caption1, options: [:]).pointSize
+            view.font = .monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+        view.textColor = secondary ? .secondaryLabelColor : .labelColor
+        view.isSelectable = expanded
+        view.setAccessibilityElement(expanded)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        let proposedWidth = proposal.width ?? 360
+        let width = proposedWidth.isFinite ? max(150, proposedWidth) : 360
+        let container = nsView.textContainer!
+        let size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        if container.containerSize != size { container.containerSize = size }
+        let layout = nsView.layoutManager!
+        layout.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
 }
 
