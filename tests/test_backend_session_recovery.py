@@ -14,13 +14,13 @@ if not SWIFTC or not PYTHON:
 
 worker = r'''
 import argparse, json, os, sys, time
+from pathlib import Path
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
-log_path=os.environ.get('MGT_DEV8_WORKER_LOG')
+log_path=Path(os.environ['MGT_DEV8_WORKER_LOG'])
+scratch=log_path.parent
 
 def record(command):
-    if not log_path:
-        return
-    with open(log_path, 'a', encoding='utf-8') as f:
+    with log_path.open('a', encoding='utf-8') as f:
         f.write(command + '\n')
         f.flush()
 
@@ -28,6 +28,17 @@ for raw in sys.stdin:
     req=json.loads(raw)
     command=req.get('command','')
     record(command)
+    if command == 'held-sibling-read':
+        (scratch / 'sibling-reading').touch()
+        deadline = time.monotonic() + 10
+        while not (scratch / 'release-sibling').exists():
+            if time.monotonic() >= deadline:
+                sys.exit('sibling read was not released')
+            time.sleep(0.01)
+    if command == 'commit-before-exit':
+        with (scratch / 'synthetic-save').open('ab') as save:
+            save.write(b'committed\n')
+        sys.exit(7)
     if command in {'crash', 'quit-crash'}:
         sys.exit(7)
     if command == 'hang':
@@ -190,6 +201,59 @@ func waitForRecovery(after stateIndex: Int, notice: String) {
         return sawUnavailable && session.currentStatus.backendAvailable && session.currentStatus.notice.contains(notice) && !session.currentStatus.busy
     }
     if !ok { fail("recovery did not complete: \(notice) status=\(session.currentStatus)") }
+}
+
+// A local write may reach disk before its worker exits without a receipt.
+// A sibling's in-flight read stays owned by the sibling across recovery.
+do {
+    let scratch = URL(fileURLWithPath: worker).deletingLastPathComponent()
+    let sibling = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+    let siblingDescriptor = GameModuleDescriptor(id: "sibling", expectedHostProtocolVersion: 6,
+                                                expectedModuleProtocolVersion: 5)
+    var siblingResets = 0
+    try sibling.start(descriptor: siblingDescriptor, backendScriptURL: URL(fileURLWithPath: worker),
+                      applyPayload: { _ in }, resetGameState: { siblingResets += 1 }, log: { _ in })
+    let siblingGeneration = sibling.lifecycleID
+    var siblingUnavailable = false
+    sibling.observeStatus { _, state in
+        if !state.backendAvailable { siblingUnavailable = true }
+    }
+    var siblingReplies: [String] = []
+    var siblingCompletions: [Bool] = []
+    sibling.send("held-sibling-read", operation: "read sibling save", timeout: requestTimeout + waitBudget,
+                 requiresTrustedTarget: false,
+                 reply: { siblingReplies.append($0.gameID) },
+                 completion: { siblingCompletions.append($0) })
+    let reading = scratch.appendingPathComponent("sibling-reading")
+    if !waitUntil(waitBudget, { FileManager.default.fileExists(atPath: reading.path) }) {
+        fail("sibling worker did not start its read")
+    }
+
+    let startIndex = states.count
+    let generation = session.lifecycleID
+    var writeFailures: [BackendFailure] = []
+    var writeCompletions: [Bool] = []
+    session.send("commit-before-exit", operation: "save offline", timeout: requestTimeout,
+                 requiresTrustedTarget: false,
+                 failed: { writeFailures.append($0) }, completion: { writeCompletions.append($0) })
+    waitForRecovery(after: startIndex, notice: "host.backend.notice.recovered")
+    if session.lifecycleID == generation || session.currentStatus.requiresTargetRestart
+        || writeCompletions != [false] || writeFailures.map(\.outcomeUnknown) != [true] {
+        fail("offline write loss did not preserve its own uncertain result")
+    }
+    if !sibling.currentStatus.busy || !siblingReplies.isEmpty || !siblingCompletions.isEmpty {
+        fail("recovering a worker prematurely settled its sibling's held read")
+    }
+    try Data().write(to: scratch.appendingPathComponent("release-sibling"), options: .atomic)
+    if !waitUntil(waitBudget, { !siblingCompletions.isEmpty }) || siblingReplies != ["sibling"]
+        || siblingCompletions != [true] || sibling.lifecycleID != siblingGeneration
+        || siblingUnavailable || siblingResets != 0 {
+        fail("a sibling worker exit disturbed the surviving worker or its reply")
+    }
+    sibling.stop()
+    if !waitUntil(waitBudget, { !sibling.isStarted }) { fail("sibling worker did not stop") }
 }
 
 // A hard child crash is recovered globally without any module-specific restart code.
@@ -576,6 +640,9 @@ with tempfile.TemporaryDirectory(prefix='mgt-session-recovery-') as td:
     commands = command_log.read_text(encoding='utf-8').splitlines()
     if commands.count('hang') != 1:
         raise AssertionError(f'outcome-unknown timeout request was replayed: {commands!r}')
+    if (commands.count('held-sibling-read') != 1 or commands.count('commit-before-exit') != 1
+            or (td / 'synthetic-save').read_bytes() != b'committed\n'):
+        raise AssertionError(f'peer recovery duplicated a request or local write: {commands!r}')
     if commands.count('crash') != 1:
         raise AssertionError(f'crash request was replayed: {commands!r}')
     if 'ping-after-stop' in commands:
