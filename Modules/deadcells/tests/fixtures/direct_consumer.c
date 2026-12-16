@@ -477,6 +477,13 @@ EXPORTED void fixtureNewProfile(void) {
     profile = instance(T_PROFILE);
     setPointer(user, 8, profile);
 }
+EXPORTED void fixtureSetLevelId(const char *ascii) {
+    size_t length = strlen(ascii);
+    if (length >= sizeof(level_name) / sizeof(level_name[0])) length = sizeof(level_name) / sizeof(level_name[0]) - 1;
+    for (size_t index = 0; index < length; ++index) level_name[index] = (unsigned char)ascii[index];
+    level_name[length] = 0;
+    setInt(level_id, 16, (int)length);
+}
 EXPORTED int fixtureHashLinkErrors(void) { return hl_errors; }
 EXPORTED int fixtureRoots(void) { return roots; }
 EXPORTED int fixtureRootIsProfileHolder(void) { return root_address == &last_profile; }

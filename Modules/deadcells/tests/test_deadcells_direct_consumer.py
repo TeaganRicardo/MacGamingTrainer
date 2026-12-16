@@ -70,9 +70,10 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
                                          ctypes.c_size_t]
         api.fixtureLayout.argtypes = [ctypes.POINTER(ctypes.c_int)]
         api.fixtureLayout.restype = None
+        api.fixtureSetLevelId.argtypes = [ctypes.c_char_p]
         for name in ("fixtureSetup", "fixtureBreak", "fixtureForeignSlot", "fixtureSlotWriteFault",
                      "fixtureIgnoreWrites", "fixtureChangeLayout", "fixtureInRun", "fixtureSetMoney", "fixtureSetRun",
-                     "fixtureNewProfile", "fixtureFrame"):
+                     "fixtureNewProfile", "fixtureSetLevelId", "fixtureFrame"):
             getattr(api, name).restype = None
         api.fixtureSetup()
         self.diagnostic = ctypes.create_string_buffer(256)
@@ -193,6 +194,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.api.fixtureSlotWriteFault(1)
         self.assertEqual(self.bootstrap(), INSTALL_FAILURE)
         self.assertEqual(self.api.fixtureSlotState(), 0)
+        self.assertEqual(self.api.fixtureRoots(), 0)
         self.assertFalse(self.api.fixtureTainted())
         self.setUp()
         self.api.fixtureSlotWriteFault(2)
@@ -206,19 +208,24 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(int(tokens[1]), 12)
         self.assertEqual([self.field(tokens, name) for name in ("money", "cells", "life", "maxLife")],
                          ["606", "1", "90", "100"])
-        self.assertEqual(self.field(tokens, "runeProfileGeneration"), tokens[0])
+        first = self.field(tokens, "runeProfileGeneration")
+        self.assertEqual(first, "1")
         trailing = tokens[2 + len(FIELDS):]
         self.assertEqual(trailing[2:6], ["blocked", "-", "PrisonStart", "35"])
         observed = {INDEX[name] for name in ("money", "cells", "life", "maxLife", "runeProfileGeneration")}
         unobserved = [token for index, token in enumerate(tokens[2:2 + len(FIELDS)]) if index not in observed]
         self.assertEqual(set(unobserved) | set(trailing[:2]) | set(trailing[6:]), {"-"})
-        # The generation is the sequence that first saw this profile.
-        first = tokens[0]
+        # The generation stays constant for the same profile and advances monotonically on change.
         self.assertEqual(self.field(self.observe(), "runeProfileGeneration"), first)
         self.api.fixtureNewProfile()
         tokens = self.observe()
-        self.assertEqual(self.field(tokens, "runeProfileGeneration"), tokens[0])
+        self.assertGreater(int(self.field(tokens, "runeProfileGeneration")), int(first))
         self.assertEqual(self.api.fixtureRoots(), 1)
+        # Non-printable or whitespace bytes after a valid prefix still report unobserved ("-").
+        for bad_level in (b"Pris on", b"AB\x7fC"):
+            self.api.fixtureSetLevelId(bad_level)
+            tokens = self.observe()
+            self.assertEqual(tokens[2 + len(FIELDS) + 4], "-")
 
     def test_menu_and_layout_drift_are_definite_refusals(self):
         self.ready()
@@ -293,15 +300,19 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
     def test_warm_reconnect_reuses_the_hook_without_a_second_bootstrap(self):
         self.assertEqual(self.connect(), INSTALL_FAILURE)  # no hook yet
         self.ready()
-        self.observe(MONEY, 250)
+        first_tokens = self.observe(MONEY, 250)
+        first_generation = int(self.field(first_tokens, "runeProfileGeneration"))
         first = self.lease
         # A live, open producer keeps its lease.
         self.assertEqual(self.connect(2), INSTALL_FAILURE)
         self.lease = first
         self.assertEqual(self.api.MGTMailboxClose(*first), OK)
         self.assertEqual(self.connect(3), INSTALL_SUCCESS, self.diagnostic.value)
+        # A profile switch across reconnect must not collide even though sequence resets to 1.
+        self.api.fixtureNewProfile()
         tokens = self.observe()
         self.assertEqual((int(tokens[0]), self.field(tokens, "money")), (1, "250"))
+        self.assertGreater(int(self.field(tokens, "runeProfileGeneration")), first_generation)
         self.assertEqual(self.api.fixtureSlotState(), 1)
         # An unacknowledged success cannot be retired by a new connection.
         sequence = self.submit(MONEY, 251)

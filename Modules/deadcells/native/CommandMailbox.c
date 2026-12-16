@@ -557,10 +557,6 @@ static int dcInstall(uintptr_t base, char *output, size_t capacity) {
     if (!dcSlotsHold(slots, slot_count, (uintptr_t)candidate.swap_window))
         return failure(output, capacity, INSTALL_RESTART_REQUIRED,
                        "sdl.hdll's SDL_GL_SwapWindow import is already modified or incompatible with this mailbox");
-    if (!profile_rooted) {
-        candidate.add_root(&last_profile);
-        profile_rooted = 1;
-    }
     runtime = candidate;
     original_swap_window = candidate.swap_window;
     for (int index = 0; index < slot_count; ++index) {
@@ -571,6 +567,10 @@ static int dcInstall(uintptr_t base, char *output, size_t capacity) {
         process_tainted = 1;
         return failure(output, capacity, INSTALL_RESTART_REQUIRED,
                        "sdl.hdll's SDL_GL_SwapWindow import is only partly or uncertainly rebound");
+    }
+    if (!profile_rooted) {
+        candidate.add_root(&last_profile);
+        profile_rooted = 1;
     }
     memcpy(hook_slots, slots, sizeof(uintptr_t) * (size_t)slot_count);
     hook_slot_count = slot_count;
@@ -699,10 +699,10 @@ static void dcLevelId(const DCRun *run, char *output, size_t capacity) {
     const hl_uchar *bytes = runtime.getp(run->level_id, run->level_id_bytes->hashed_name, run->level_id_bytes->t);
     snprintf(output, capacity, "-");
     if (bytes == NULL || length <= 0 || (size_t)length >= capacity) return;
-    for (int index = 0; index < length; ++index) {
+    for (int index = 0; index < length; ++index)
         if (bytes[index] <= 0x20 || bytes[index] >= 0x7f) return;
+    for (int index = 0; index < length; ++index)
         output[index] = (char)bytes[index];
-    }
     output[length] = 0;
 }
 
@@ -766,7 +766,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }
     if (run.profile != last_profile) {
         last_profile = run.profile;
-        profile_generation = sequence;
+        if (profile_generation < INT32_MAX) ++profile_generation;
     }
     int32_t observed_run = dcGet(run.data, run.run_id);
     /* An action for another run is lowered to a status read, as the overlay does. */
