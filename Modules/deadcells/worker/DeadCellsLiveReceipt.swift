@@ -143,6 +143,13 @@ struct DeadCellsLiveReceipt: Equatable {
     let sceneID: Int32
     let mapRevealed: Bool
 
+    var money: Int32 {
+        guard case let .integer(value)? = values["money"] else {
+            preconditionFailure("DeadCellsLiveReceipt always carries money.")
+        }
+        return value
+    }
+
     /// Nil for anything but this layout from this command. A token the
     /// consumer does not observe must be "-", so nothing unread is shown.
     init?(_ text: String, sequence: UInt64) {
