@@ -230,12 +230,40 @@ enum SaveEditorPlayerJourney {
         let initialTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
         search("Ashes")
         let initialApplyFrame = applyFrame()
+        let edited = numericInput("resource:MetaCurrency")
+        let editedFrame = edited.convert(edited.bounds, to: nil)
+        func assertEditedValue() {
+            let field = numericInput("resource:MetaCurrency")
+            require(field === edited && field.window === window && field.stringValue == "20",
+                    "edited row remounted, blanked, or showed the stale value")
+            require(field.convert(field.bounds, to: nil) == editedFrame, "edited row moved during stage acknowledgement")
+        }
         try hold("save_editor_stage") {
-            edit(numericInput("resource:MetaCurrency"), "20")
+            edit(edited, "20")
             navigationDuringStage()
+            assertEditedValue()
+            require(control("hades2.saveEditor.scope.resources").press(), "could not navigate during held edit")
+            until("scope navigation did not dispatch before the stage acknowledged") {
+                model.busy && model.querying && model.selectedScope == "resources"
+            }
+            assertEditedValue()
         }
         until("held edit did not stage") {
-            !model.busy && model.pendingActions.contains { $0.entryID == "resource:MetaCurrency" && $0.after == AnyHashable(20) }
+            assertEditedValue()
+            return !model.busy && model.pendingActions.contains { $0.entryID == "resource:MetaCurrency" && $0.after == AnyHashable(20) }
+        }
+        until("resources scope query did not complete after the edit acknowledged") {
+            assertEditedValue()
+            return !model.querying && model.selectedScope == "resources"
+                && model.items.contains { $0.id == "resource:MetaCurrency" }
+        }
+        for _ in 0..<12 {
+            pump(1.0 / 120)
+            assertEditedValue()
+        }
+        require(control("hades2.saveEditor.scope.all").press(), "could not return to the original scope")
+        until("returning to all content lost the staged resource") {
+            !model.querying && model.items.contains { $0.id == "resource:MetaCurrency" } && model.pendingCount == 1
         }
         require(applyFrame() == initialApplyFrame && searchInput.window === window,
                 "staging unexpectedly displaced the action bar or switched to review")
