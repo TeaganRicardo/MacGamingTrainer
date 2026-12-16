@@ -28,36 +28,96 @@ def payload(seconds):
     )
 
 
-def original(version):
-    lua = payload(7.25)
-    block = bytes([0xF0, len(lua) - 15]) + lua  # one literal run
-    body = header(version) + struct.pack("<I", len(block)) + block
+def literal_lz4(lua):
+    if len(lua) < 15:
+        return bytes([len(lua) << 4]) + lua
+    runs, tail = divmod(len(lua) - 15, 255)
+    return b"\xf0" + b"\xff" * runs + bytes([tail]) + lua
+
+
+def with_checksum(body):
     return b"SGB1" + struct.pack("<I", zlib.adler32(body)) + body
 
 
-def check_edit(version, encoded, *, decompress=None):
-    from save_conformance import check_bytes
+def container(version, block):
+    return with_checksum(header(version) + struct.pack("<I", len(block)) + block)
 
-    if decompress is None:  # Existing differential and portable Python tests.
-        from core import lz4_block
-        decompress = lz4_block.decompress
+
+def original(version):
+    return container(version, literal_lz4(payload(7.25)))
+
+
+def check_edit(version, encoded, *, decompress):
     fixed = header(version)
-    check_bytes("signature", encoded[:4], b"SGB1")
-    check_bytes("untouched header", encoded[8:8 + len(fixed)], fixed)
-    assert struct.unpack_from("<I", encoded, 4)[0] == zlib.adler32(encoded[8:])
+    assert encoded[:4] == b"SGB1", "signature changed"
+    assert encoded[8:8 + len(fixed)] == fixed, "unrelated header bytes changed"
+    assert struct.unpack_from("<I", encoded, 4)[0] == zlib.adler32(encoded[8:]), "checksum differs"
     block = encoded[12 + len(fixed):]
-    assert struct.unpack_from("<I", encoded, 8 + len(fixed))[0] == len(block)
-    check_bytes("one-number edit", decompress(block, 1024), payload(1.25))
+    assert struct.unpack_from("<I", encoded, 8 + len(fixed))[0] == len(block), "compressed size differs"
+    assert decompress(block, 1024) == payload(1.25), "edit changed unrelated Lua bytes, ordering or values"
 
 
-if __name__ == "__main__":
+# Fixed decoded-byte boundary of the Save codec contract. Do not take it
+# from either implementation: a regression in the limit must fail this test.
+MAX_DECODED_BYTES = 6_258_688
+EMPTY_TABLE = b"T" + bytes(8)
+ONE_FIELD = b"T" + struct.pack("<ii", 0, 1)
+
+
+def bounded_document(size):
+    lua = b"\x02" + EMPTY_TABLE + b"S" + struct.pack("<i", size - 15) + bytes(size - 15)
+    assert len(lua) == size
+    return container(18, literal_lz4(lua))
+
+
+def accepted():
+    for version in (17, 18):
+        yield f"physical-{version}", original(version)
+    yield "empty-root", container(17, literal_lz4(b"\x01" + EMPTY_TABLE))
+    yield "max-roots", container(18, literal_lz4(b"\xff" + EMPTY_TABLE + b"1" * 254))
+    yield "max-length", bounded_document(MAX_DECODED_BYTES)
+
+
+def refused():
+    raw = original(18)
+    for name, blob in (
+        ("bad-magic", b"Nope" + raw[4:]),
+        ("bad-checksum", raw[:4] + bytes([raw[4] ^ 1]) + raw[5:]),
+        ("truncated-file", raw[:-1]),
+        ("unknown-version", with_checksum(bytes([19]) + raw[9:])),
+        ("trailing-file", with_checksum(raw[8:] + b"extra")),
+        ("truncated-block", with_checksum(raw[8:-1])),
+    ):
+        yield name, blob
+    for name, block in (
+        ("empty-lz4", b""),
+        ("zero-match-offset", b"\x00\x00\x00"),
+        ("truncated-literal-extension", b"\xff"),
+        ("truncated-literals", b"\xf0\x00"),
+    ):
+        yield name, container(18, block)
+    for name, lua in (
+        ("missing-root-count", b""),
+        ("zero-roots", b"\x00"),
+        ("scalar-root", b"\x011"),
+        ("trailing-lua", b"\x01" + EMPTY_TABLE + b"-"),
+        ("negative-table-count", b"\x01T" + struct.pack("<ii", -1, 1)),
+        ("nil-key", b"\x01" + ONE_FIELD + b"--"),
+        ("table-key", b"\x01" + ONE_FIELD + EMPTY_TABLE + b"-"),
+        ("nan-key", b"\x01" + ONE_FIELD + b"N" + bytes.fromhex("000000000000f87f") + b"1"),
+        ("negative-string-length", b"\x01" + ONE_FIELD + b"1S" + struct.pack("<i", -1)),
+        ("unknown-value-tag", b"\x01" + ONE_FIELD + b"0X"),
+        ("truncated-number", b"\x01" + ONE_FIELD + b"1N\x00"),
+        ("table-depth", b"\x01" + (ONE_FIELD + b"1") * 129 + EMPTY_TABLE),
+    ):
+        yield name, container(18, literal_lz4(lua))
+    yield "over-decoded-limit", bounded_document(MAX_DECODED_BYTES + 1)
+
+
+def replay(binary, root):
     import ctypes
-    from pathlib import Path
     import subprocess
-    import sys
-    import tempfile
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
     decode = ctypes.CDLL("/usr/lib/libcompression.dylib").compression_decode_buffer
     decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
                        ctypes.c_void_p, ctypes.c_int]
@@ -68,11 +128,30 @@ if __name__ == "__main__":
         count = decode(buffer, limit, block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
         return buffer.raw[:count]
 
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        for version in (17, 18):
-            (root / f"physical-{version}").write_bytes(original(version))
-        subprocess.run([Path(sys.argv[1]).resolve(), root], cwd=root, check=True, timeout=15)
-        for version in (17, 18):
-            check_edit(version, (root / f"physical-{version}.edited").read_bytes(), decompress=unpack)
-        print("Hades II independent v17/v18 physical key order and unknown bytes passed")
+    tests = 0
+    for name, data in accepted():
+        (root / name).write_bytes(data)
+        tests += 1
+    refusals = 0
+    for name, data in refused():
+        (root / f"reject-{name}").write_bytes(data)
+        refusals += 1
+    subprocess.run([binary.resolve(), root], cwd=root, check=True, timeout=15)
+    for version in (17, 18):
+        check_edit(version, (root / f"physical-{version}.edited").read_bytes(), decompress=unpack)
+    print(f"Hades II independent SGB1: {tests} valid, {refusals} refused, v17/v18 exact Lua edit bytes")
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+    import tempfile
+
+    binary = Path(sys.argv[1])
+    if len(sys.argv) == 3:
+        root = Path(sys.argv[2]).resolve()
+        root.mkdir()
+        replay(binary, root)
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            replay(binary, Path(directory))
