@@ -1,19 +1,40 @@
 #!/usr/bin/env python3
-"""Build the game-specific live asset recipe with the optional Crashlink tooling."""
+"""Build the Dead Cells live overlay recipes (legacy launch-time and Direct slim JIT)."""
 
 from __future__ import annotations
 
 import argparse
 import base64
+from dataclasses import dataclass
 import hashlib
 import json
 import struct
 import sys
 from difflib import SequenceMatcher
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
-from crashlink import Bytecode
-from crashlink.core import Obj, Opcode, Reg, Virtual, opcodes, tIndex
+from hl_bytecode import (
+    Bytecode,
+    HBYTES,
+    Obj,
+    Opcode,
+    Reg,
+    TYPE_KIND_NAMES,
+    Virtual,
+    opcodes,
+    tIndex,
+)
+
+# Supply tIndex for splice modules that import from crashlink.core when the
+# optional external crashlink package is not installed.
+if "crashlink.core" not in sys.modules:
+    _crashlink_pkg = sys.modules.setdefault("crashlink", ModuleType("crashlink"))
+    _crashlink_core = ModuleType("crashlink.core")
+    _crashlink_core.tIndex = tIndex
+    _crashlink_pkg.core = _crashlink_core
+    sys.modules["crashlink.core"] = _crashlink_core
 from air_jump import observe_extra_jumps, patch_air_jump
 from ammunition_observation import observe_ammunition
 from ammo_consume import install_ammo_guards
@@ -27,7 +48,7 @@ from cell_investments import CELL_INVESTMENT_FUNCTIONS, install_cell_investment_
 from equipment_legendary import emit_legendary_conversion
 from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_UP_AFFIX, emit_quality_change
 from free_movement import install_free_movement
-from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, SHOP_PURCHASE_TYPES, install_free_shop_purchases
+from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, install_free_shop_purchases
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
@@ -65,10 +86,32 @@ INVISIBILITY_REVEAL_COOLDOWN = 220200960
 HEAL_FLASK_ON_END = 34985
 FORGE_REFORGE = 14928
 
+# Direct Route C C <-> HL globals-block bridge ABI (pinned to native/DirectOverlayABI.h).
+DIRECT_OVERLAY_ABI_VERSION = 1
+DC_RESP_NONE = 0
+DC_RESP_READY = 1
+DC_RESP_WAITING = 2
+DC_RESP_MALFORMED = 3
+# Fixed relative offsets from stock_nglobals: (name, hl_type_or_name, owner)
+DIRECT_BRIDGE_GLOBALS: tuple[tuple[str, int | str, str], ...] = (
+    ("requestSequence", 3, "c"),
+    ("requestBytes", 14, "c"),
+    ("requestLength", 3, "c"),
+    ("startedSequence", 3, "hl"),
+    ("responseSequence", 3, "hl"),
+    ("responseStatus", 3, "hl"),
+    ("responseText", "String", "hl"),
+    ("frameCount", 3, "hl"),
+)
+FILE_IO_FINDEXES = frozenset({6411, 8336, 34723})  # FileSystem.exists, File.getBytes, File.saveContent
+
 
 class LiveUpdate:
-    def __init__(self, code: Bytecode) -> None:
+    def __init__(self, code: Bytecode, *, transport: str = "file") -> None:
+        if transport not in ("file", "globals"):
+            raise ValueError(f"Unsupported Dead Cells overlay transport: {transport!r}")
         self.code = code
+        self.transport = transport
         self.function = code.fn(6130)  # Boot.update
         self.types = {
             item.definition.name.resolve(code): index
@@ -76,37 +119,50 @@ class LiveUpdate:
         }
         self.instructions = []
         self.return_jumps = []
-        self.last_sequence = self.new_global(3)
-        self.appearance_sprite = self.new_global(self.types["libs.heaps.slib.HSprite"])
-        self.appearance_outfit = self.new_global(self.types["String"])
-        self.appearance_head = self.new_global(self.types["String"])
-        self.appearance_scene = self.new_global(3)
-        self.appearance_generation = self.new_global(3)
-        self.last_profile = self.new_global(self.types["tool.ItemMetaManager"])
-        self.profile_generation = self.new_global(3)
-        self.health_lock = self.new_global(7)
-        self.no_malaise = self.new_global(7)
-        self.unlimited_jumps = self.new_global(7)
-        self.jump_limit = self.new_global(3)
-        self.jump_run = self.new_global(3)
-        self.free_movement = self.new_global(7)
-        self.ignore_door_conditions = self.new_global(7)
-        self.multiplier_slots = {name: self.new_global(3) for name in PREFERENCE_MULTIPLIERS}
-        self.invincible = self.new_global(7)
-        self.no_skill_cooldown = self.new_global(7)
-        self.no_knockback = self.new_global(7)
-        self.one_hit_kills = self.new_global(7)
-        self.unlimited_flasks = self.new_global(7)
-        self.invisible = self.new_global(7)
-        self.rapid_fire = self.new_global(7)
-        self.infinite_ammo = self.new_global(7)
-        self.free_cell_investments = self.new_global(7)
-        self.collector_completion = self.new_global(self.types["tool.ItemProgress"])
-        self.free_shop_purchases = self.new_global(7)
-        self.drop_chances = {name: self.new_global(3) for name in DROP_CHANCES}
-        self.enemy_cell_bonus = self.new_global(3)
-        self.reveal_hidden = self.new_global(7)
-        self.reveal_tag = self.new_global(13)
+        self.global_names: dict[int, str] = {}
+        if transport == "globals":
+            self.req_seq = self.new_global(3, "requestSequence")
+            self.req_bytes = self.new_global(14, "requestBytes")
+            self.req_len = self.new_global(3, "requestLength")
+            self.started_seq = self.new_global(3, "startedSequence")
+            self.resp_seq = self.new_global(3, "responseSequence")
+            self.resp_status = self.new_global(3, "responseStatus")
+            self.resp_text = self.new_global(self.types["String"], "responseText")
+            self.frame_count = self.new_global(3, "frameCount")
+            self.last_sequence = self.started_seq
+        else:
+            self.last_sequence = self.new_global(3, "lastSequence")
+        self.appearance_sprite = self.new_global(self.types["libs.heaps.slib.HSprite"], "appearanceSprite")
+        self.appearance_outfit = self.new_global(self.types["String"], "appearanceOutfit")
+        self.appearance_head = self.new_global(self.types["String"], "appearanceHead")
+        self.appearance_scene = self.new_global(3, "appearanceScene")
+        self.appearance_generation = self.new_global(3, "appearanceGeneration")
+        self.last_profile = self.new_global(self.types["tool.ItemMetaManager"], "lastProfile")
+        self.profile_generation = self.new_global(3, "profileGeneration")
+        self.health_lock = self.new_global(7, "lifeLock")
+        self.no_malaise = self.new_global(7, "noMalaise")
+        self.unlimited_jumps = self.new_global(7, "unlimitedJumps")
+        self.jump_limit = self.new_global(3, "jumpLimit")
+        self.jump_run = self.new_global(3, "jumpRun")
+        self.free_movement = self.new_global(7, "freeMovement")
+        self.ignore_door_conditions = self.new_global(7, "ignoreDoorConditions")
+        self.multiplier_slots = {name: self.new_global(3, f"multiplier.{name}") for name in PREFERENCE_MULTIPLIERS}
+        self.invincible = self.new_global(7, "invincible")
+        self.no_skill_cooldown = self.new_global(7, "noSkillCooldowns")
+        self.no_knockback = self.new_global(7, "noKnockback")
+        self.one_hit_kills = self.new_global(7, "oneHitKills")
+        self.unlimited_flasks = self.new_global(7, "unlimitedFlasks")
+        self.invisible = self.new_global(7, "invisible")
+        self.rapid_fire = self.new_global(7, "rapidFire")
+        self.infinite_ammo = self.new_global(7, "infiniteAmmo")
+        self.free_cell_investments = self.new_global(7, "infiniteCells")
+        self.collector_completion = self.new_global(self.types["tool.ItemProgress"], "collectorCompletion")
+        self.free_shop_purchases = self.new_global(7, "infiniteGold")
+        self.waived_shop_booth = self.new_global(self.types["en.inter.ShopBooth"], "waivedShopBooth")
+        self.drop_chances = {name: self.new_global(3, f"dropChance.{name}") for name in DROP_CHANCES}
+        self.enemy_cell_bonus = self.new_global(3, "enemyCellBonus")
+        self.reveal_hidden = self.new_global(7, "revealHidden")
+        self.reveal_tag = self.new_global(13, "revealTag")
         self.feature_flags = {
             "revealHidden": self.reveal_hidden,
             "lifeLock": self.health_lock, "unlimitedJumps": self.unlimited_jumps, "freeMovement": self.free_movement,
@@ -117,11 +173,20 @@ class LiveUpdate:
             "noSkillCooldowns": self.no_skill_cooldown, "noKnockback": self.no_knockback,
             "noMalaise": self.no_malaise, "oneHitKills": self.one_hit_kills,
         }
-        self.equipment = [(self.new_global(self.types["tool.InventItem"]), self.new_global(3)) for _ in EQUIPMENT_SLOTS]
+        self.equipment = [
+            (
+                self.new_global(self.types["tool.InventItem"], f"equipment.{slot}.item"),
+                self.new_global(3, f"equipment.{slot}.token"),
+            )
+            for slot in EQUIPMENT_SLOTS
+        ]
 
-    def new_global(self, kind):
+    def new_global(self, kind, name: str | None = None):
         self.code.global_types.append(tIndex(kind))
-        return len(self.code.global_types) - 1
+        index = len(self.code.global_types) - 1
+        if name is not None:
+            self.global_names[index] = name
+        return index
 
     @staticmethod
     def encode(instruction, operands):
@@ -1273,11 +1338,90 @@ class LiveUpdate:
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         self.jump_to(skip, len(self.instructions))
 
+    def _emit_globals_intake(self):
+        """Emit Boot.update request intake strictly through appended bridge globals."""
+        frames = self.read_global(self.frame_count, 3)
+        self.emit("Incr", dst=frames)
+        self.emit("SetGlobal", **{"global": self.frame_count, "src": frames})
+
+        game = self.get(self.read_global(429, "pr.$Game"), "ME")
+        hero = self.register("en.Hero")
+        data = self.register("tool.GameData")
+        self.emit("Null", dst=hero)
+        self.emit("Null", dst=data)
+        no_pumps = [self.emit("JNull", reg=game, offset=0)]
+        self.emit("Mov", dst=hero, src=self.get(game, "hero"))
+        no_pumps.append(self.emit("JNull", reg=hero, offset=0))
+        self.emit("Mov", dst=data, src=self.get(game, "data"))
+        no_pumps.append(self.emit("JNull", reg=data, offset=0))
+        self.keep_hero_healed(hero)
+        self.maintain_invisibility(game, hero)
+        for jump in no_pumps:
+            self.jump_to(jump, len(self.instructions))
+
+        req_seq = self.read_global(self.req_seq, 3)
+        previous = self.read_global(self.started_seq, 3)
+        self.skip("JSGte", a=previous, b=req_seq)
+
+        req_bytes = self.read_global(self.req_bytes, 14)
+        length = self.read_global(self.req_len, 3)
+        malformed_jumps = [
+            self.emit("JNull", reg=req_bytes, offset=0),
+            self.emit("JSLt", a=length, b=self.constant(REQUEST_HEADER.size), offset=0),
+        ]
+        waiting_jumps = [
+            self.emit("JNull", reg=game, offset=0),
+            self.emit("JNull", reg=hero, offset=0),
+            self.emit("JNull", reg=data, offset=0),
+        ]
+        stage = self.get(hero, "_level")
+        waiting_jumps.append(self.emit("JNull", reg=stage, offset=0))
+        map_data = self.get(stage, "map")
+        waiting_jumps.append(self.emit("JNull", reg=map_data, offset=0))
+        inventory = self.get(hero, "inventory")
+        waiting_jumps.append(self.emit("JNull", reg=inventory, offset=0))
+        user = self.get(game, "user")
+        waiting_jumps.append(self.emit("JNull", reg=user, offset=0))
+        profile = self.get(user, "itemMeta")
+        waiting_jumps.append(self.emit("JNull", reg=profile, offset=0))
+
+        # Commit at-most-once execution BEFORE any mutation (Hard Rule 2).
+        self.emit("SetGlobal", **{"global": self.started_seq, "src": req_seq})
+        packet = self.register("haxe.io.Bytes")
+        self.emit("New", dst=packet)
+        self.emit("SetField", obj=packet, field=0, src=length)
+        self.emit("SetField", obj=packet, field=1, src=req_bytes)
+        header = tuple(self.call(313, packet, self.constant(offset)) for offset in range(0, REQUEST_HEADER.size, 4))
+        return (
+            game, hero, data, stage, map_data, inventory, user, profile,
+            packet, length, header, req_seq, waiting_jumps, malformed_jumps,
+        )
+
+    def _emit_globals_reply(self, req_seq, text, waiting_jumps, malformed_jumps):
+        """Publish the 82-token receipt or fast non-run/malformed status to bridge globals."""
+        self.emit("SetGlobal", **{"global": self.resp_text, "src": text})
+        self.emit("SetGlobal", **{"global": self.resp_status, "src": self.constant(DC_RESP_READY)})
+        self.emit("SetGlobal", **{"global": self.resp_seq, "src": req_seq})
+        self.skip("JAlways")
+
+        empty_text = self.register("String")
+        for status_code, jumps in ((DC_RESP_WAITING, waiting_jumps), (DC_RESP_MALFORMED, malformed_jumps)):
+            for jump in jumps:
+                self.jump_to(jump, len(self.instructions))
+            self.emit("SetGlobal", **{"global": self.started_seq, "src": req_seq})
+            self.emit("Null", dst=empty_text)
+            self.emit("SetGlobal", **{"global": self.resp_text, "src": empty_text})
+            self.emit("SetGlobal", **{"global": self.resp_status, "src": self.constant(status_code)})
+            self.emit("SetGlobal", **{"global": self.resp_seq, "src": req_seq})
+            self.skip("JAlways")
+
     def install(self):
         install_malaise_guard(self.code, self.encode, self.no_malaise)
         self.install_hero_attack_guard()
         install_cell_investment_guards(self.code, self.encode, self.free_cell_investments, self.collector_completion)
-        install_free_shop_purchases(self.code, self.encode, self.free_shop_purchases, tIndex)
+        install_free_shop_purchases(
+            self.code, self.encode, self.free_shop_purchases, self.waived_shop_booth, tIndex
+        )
         install_no_skill_cooldown(self.code, self.encode, self.no_skill_cooldown)
         install_hit_knockback_guard(self.code, self.encode, self.no_knockback)
         multiplier = self.speed_multiplier(self.multiplier_slots["gameSpeed"])
@@ -1286,38 +1430,51 @@ class LiveUpdate:
             raise ValueError("The supported game frame multiplier was not found.")
         self.function.ops[68] = self.encode("Mov", {"dst": 22, "src": multiplier})
 
-        game = self.get(self.read_global(429, "pr.$Game"), "ME")
-        self.skip("JNull", reg=game)
-        hero = self.get(game, "hero")
-        self.skip("JNull", reg=hero)
-        data = self.get(game, "data")
-        self.skip("JNull", reg=data)
-        self.keep_hero_healed(hero)
-        self.maintain_invisibility(game, hero)
+        waiting_jumps = []
+        malformed_jumps = []
+        req_seq = None
+        if self.transport == "globals":
+            (
+                game, hero, data, stage, map_data, inventory, user, profile,
+                packet, length, (sequence, operation, argument, expected_run, expected_target),
+                req_seq, waiting_jumps, malformed_jumps,
+            ) = self._emit_globals_intake()
+            token_sequence = req_seq
+            profile_generation = self.profile_token(profile, token_sequence)
+        else:
+            game = self.get(self.read_global(429, "pr.$Game"), "ME")
+            self.skip("JNull", reg=game)
+            hero = self.get(game, "hero")
+            self.skip("JNull", reg=hero)
+            data = self.get(game, "data")
+            self.skip("JNull", reg=data)
+            self.keep_hero_healed(hero)
+            self.maintain_invisibility(game, hero)
 
-        request = self.literal(SESSION_PLACEHOLDER + "/request")
-        self.skip("JFalse", cond=self.call(6411, request))  # FileSystem.exists
+            request = self.literal(SESSION_PLACEHOLDER + "/request")
+            self.skip("JFalse", cond=self.call(6411, request))  # FileSystem.exists
 
-        packet = self.call(8336, request)  # File.getBytes
-        length = self.get(packet, "length")
-        self.skip("JSLt", a=length, b=self.constant(REQUEST_HEADER.size))
-        sequence, operation, argument, expected_run, expected_target = (
-            self.call(313, packet, self.constant(offset)) for offset in range(0, REQUEST_HEADER.size, 4)
-        )
-        previous = self.read_global(self.last_sequence, 3)
-        self.skip("JSGte", a=previous, b=sequence)
-        stage = self.get(hero, "_level")
-        self.skip("JNull", reg=stage)
-        map_data = self.get(stage, "map")
-        self.skip("JNull", reg=map_data)
-        inventory = self.get(hero, "inventory")
-        self.skip("JNull", reg=inventory)
-        user = self.get(game, "user")
-        self.skip("JNull", reg=user)
-        profile = self.get(user, "itemMeta")
-        self.skip("JNull", reg=profile)
-        profile_generation = self.profile_token(profile, sequence)
-        self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
+            packet = self.call(8336, request)  # File.getBytes
+            length = self.get(packet, "length")
+            self.skip("JSLt", a=length, b=self.constant(REQUEST_HEADER.size))
+            sequence, operation, argument, expected_run, expected_target = (
+                self.call(313, packet, self.constant(offset)) for offset in range(0, REQUEST_HEADER.size, 4)
+            )
+            previous = self.read_global(self.last_sequence, 3)
+            self.skip("JSGte", a=previous, b=sequence)
+            stage = self.get(hero, "_level")
+            self.skip("JNull", reg=stage)
+            map_data = self.get(stage, "map")
+            self.skip("JNull", reg=map_data)
+            inventory = self.get(hero, "inventory")
+            self.skip("JNull", reg=inventory)
+            user = self.get(game, "user")
+            self.skip("JNull", reg=user)
+            profile = self.get(user, "itemMeta")
+            self.skip("JNull", reg=profile)
+            token_sequence = sequence
+            profile_generation = self.profile_token(profile, token_sequence)
+            self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
         has_infection = self.call(233, user)  # User.br_hasInfection
         run = self.get(data, "curRunId")
         same_run = self.emit("JEq", a=run, b=expected_run, offset=0)
@@ -1354,7 +1511,7 @@ class LiveUpdate:
         self.set_malaise_immunity(operation, argument, outcome)
         self.use_scroll(operation, argument, length, game, hero, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
-        slots = self.observe_equipment(self.read_equipment(inventory), sequence)
+        slots = self.observe_equipment(self.read_equipment(inventory), token_sequence)
         spawned, spawned_level = self.spawn_equipment(
             operation, packet, length, hero, stage, argument, expected_target, outcome, detail
         )
@@ -1363,7 +1520,7 @@ class LiveUpdate:
         self.reset_mutations(operation, length, game, hero, inventory, data, outcome)
         self.edit_affixes(operation, identifier, packet, length, game, hero, inventory, slots, argument, expected_target,
                           outcome)
-        wardrobe = appearance(self, hero, stage, user, operation, identifier, expected_target, sequence, outcome,
+        wardrobe = appearance(self, hero, stage, user, operation, identifier, expected_target, token_sequence, outcome,
                               OUTFIT, HEAD, Reg)
         scene = self.edit_encounter(operation, identifier, game, hero, stage, map_data, argument, expected_target,
                                     outcome, detail)
@@ -1446,7 +1603,11 @@ class LiveUpdate:
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)
-        self.call(34723, self.literal(SESSION_PLACEHOLDER + "/response"), text)
+        if self.transport == "globals":
+            assert req_seq is not None
+            self._emit_globals_reply(req_seq, text, waiting_jumps, malformed_jumps)
+        else:
+            self.call(34723, self.literal(SESSION_PLACEHOLDER + "/response"), text)
 
         function = self.function
         for jump in self.return_jumps:
@@ -1457,13 +1618,16 @@ class LiveUpdate:
         function.nregs.value = len(function.regs)
 
 
-def recipe(source: bytes) -> list[list]:
-    code = Bytecode.from_bytes(source)
-    if code.serialise() != source:
-        raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
-    base = code.section_offsets.copy()
-    function_indices = [code.functions.index(code.fn(identifier)) for identifier in (6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL, HERO_ON_DAMAGE, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS)]
-    update = LiveUpdate(code)
+def _install_all_splices(code: Bytecode, *, transport: str) -> tuple[LiveUpdate, list[int]]:
+    """Apply Boot.update and every R-class behavior splice without mutating types."""
+    function_indices = [
+        code.functions.index(code.fn(identifier))
+        for identifier in (
+            6130, HERO_ADD_INFECTION, HERO_CAN_RECEIVE_ATTACK, HERO_ON_ACTIVE_SKILL,
+            HERO_ON_DAMAGE, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS,
+        )
+    ]
+    update = LiveUpdate(code, transport=transport)
     update.install()
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(
@@ -1474,7 +1638,7 @@ def recipe(source: bytes) -> list[list]:
     # Install the later Hero.fixedUpdate seam first (LightningAoe, then movement).
     function_indices.extend(install_player_damage(
         code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
-        update.one_hit_kills, update.new_global(321),
+        update.one_hit_kills, update.new_global(321, "secondaryAttackScope"),
     ))
     function_indices.extend(install_free_movement(
         code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
@@ -1487,15 +1651,17 @@ def recipe(source: bytes) -> list[list]:
     function_indices.extend(install_food_drop(code, update.encode, chances["extraFoodDropChance"]))
     function_indices.extend(install_extra_gem_drop(code, update.encode, chances["extraGemDropChance"], tIndex))
     function_indices.extend(install_reveal_hidden(code, update.encode, update.reveal_hidden, update.reveal_tag))
-    changed = code.serialise()
-    del update, code
-    parsed = Bytecode.from_bytes(changed).section_offsets
-    spans = [(key, next_key) for key, next_key in (
-        ("nints", "nfloats"), ("nstrings", "ntypes"), ("nglobals", "nnatives"),
-        ("ints", "floats"), ("globals", "natives"),
-        *((f"type {index}", f"type {index + 1}") for index in SHOP_PURCHASE_TYPES),
-        *((f"function {index}", f"function {index + 1}") for index in dict.fromkeys(function_indices)),
-    )]
+    return update, list(dict.fromkeys(function_indices))
+
+
+def _section_replacements(
+    source: bytes,
+    changed: bytes,
+    base: dict[str, int],
+    parsed: dict[str, int],
+    spans: list[tuple[str, str]],
+    whole_spans: tuple[tuple[str, str], ...] = (),
+) -> list[list]:
     replacements = []
     for first, last in spans:
         start, end = (base[key] for key in (first, last))
@@ -1508,6 +1674,10 @@ def recipe(source: bytes) -> list[list]:
         for tag, i, j, p, q in SequenceMatcher(None, old_span, new_span, autojunk=False).get_opcodes():
             if tag != "equal":
                 replacements.append((start + i, start + j, new_span[p:q]))
+    for first, last in whole_spans:
+        start, end = (base[key] for key in (first, last))
+        new_start, new_end = (parsed[key] for key in (first, last))
+        replacements.append((start, end, changed[new_start:new_end]))
 
     # The string table appends both the UTF-8 constants and their encoded lengths.
     sections = list(base)
@@ -1535,9 +1705,177 @@ def recipe(source: bytes) -> list[list]:
     return [[start, end, base64.b64encode(content).decode()] for start, end, content in replacements]
 
 
+def recipe(source: bytes) -> list[list]:
+    code = Bytecode.from_bytes(source)
+    if code.serialise() != source:
+        raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
+    base = code.section_offsets.copy()
+    update, function_indices = _install_all_splices(code, transport="file")
+    changed = code.serialise()
+    del update, code
+    parsed = Bytecode.from_bytes(changed).section_offsets
+    spans = [
+        ("nints", "nfloats"), ("nstrings", "ntypes"), ("nglobals", "nnatives"),
+        ("ints", "floats"), ("globals", "natives"),
+        *((f"function {index}", f"function {index + 1}") for index in function_indices),
+    ]
+    return _section_replacements(source, changed, base, parsed, spans)
+
+
+@dataclass(frozen=True)
+class DirectOverlayBuild:
+    """Slim HashLink 1.10 overlay bytes and C <-> HL contract metadata for #1722."""
+
+    slim_bytes: bytes
+    metadata: dict[str, Any]
+    patches: list[list]
+
+
+def build_direct_overlay(source: bytes) -> DirectOverlayBuild:
+    """Emit a slim Direct in-process JIT overlay and verify every table invariant.
+
+    Preserves ``ntypes``, ``nnatives``, ``nfunctions``, function order/findex/
+    signatures, and all stock global types byte-for-byte.  Stubs unchanged
+    function bodies and appends only ``ints``, ``strings``, and ``globals``.
+    ``Boot.update`` (fn 6130) exchanges requests and 82-token receipts strictly
+    through helper-owned appended globals with zero disk file I/O.
+    """
+    code = Bytecode.from_bytes(source)
+    if code.serialise() != source:
+        raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
+    base = code.section_offsets.copy()
+    stock_counts = {
+        "version": code.version.value,
+        "flags": code.flags.value,
+        "nints": len(code.ints),
+        "nfloats": len(code.floats),
+        "nstrings": len(code.strings),
+        "ntypes": len(code.types),
+        "nglobals": len(code.global_types),
+        "nnatives": len(code.natives),
+        "nfunctions": len(code.functions),
+        "nconstants": len(code.constants),
+        "entrypoint": code.entrypoint.value,
+    }
+    stock_types_span = source[base["types"]:base["globals"]]
+    stock_natives_span = source[base["natives"]:base["functions"]]
+    stock_constants_span = source[base["constants"]:base["end"]]
+    stock_global_types = [g.value for g in code.global_types]
+    stock_fn_signatures = [(fn.findex.value, fn.type.value) for fn in code.functions]
+
+    update, function_indices = _install_all_splices(code, transport="globals")
+    patched_findexes = [code.functions[idx].findex.value for idx in function_indices]
+    patched_set = set(patched_findexes)
+    stubbed_count = code.stub_unchanged_functions(patched_set)
+
+    # Verify zero disk file I/O or session path markers in Boot.update / strings.
+    boot = code.fn(6130)
+    for op in boot.ops:
+        fun_operand = op.df.get("fun")
+        if fun_operand is not None and fun_operand.value in FILE_IO_FINDEXES:
+            raise ValueError(f"Direct Boot.update must not call disk file I/O function {fun_operand.value}.")
+    for text in code.strings[stock_counts["nstrings"]:]:
+        if SESSION_PLACEHOLDER in text:
+            raise ValueError("Direct overlay must not append SESSION_PLACEHOLDER disk paths.")
+
+    slim_bytes = code.serialise()
+    reparsed = Bytecode.from_bytes(slim_bytes)
+    parsed = reparsed.section_offsets
+
+    # Enforce strict in-process HL 1.10 hot-patch invariants.
+    if (
+        reparsed.version.value != stock_counts["version"]
+        or reparsed.flags.value != stock_counts["flags"]
+        or len(reparsed.floats) != stock_counts["nfloats"]
+        or len(reparsed.types) != stock_counts["ntypes"]
+        or len(reparsed.natives) != stock_counts["nnatives"]
+        or len(reparsed.functions) != stock_counts["nfunctions"]
+        or len(reparsed.constants) != stock_counts["nconstants"]
+        or reparsed.entrypoint.value != stock_counts["entrypoint"]
+    ):
+        raise ValueError("Slim Direct overlay altered forbidden HashLink header counts.")
+    if slim_bytes[parsed["types"]:parsed["globals"]] != stock_types_span:
+        raise ValueError("Slim Direct overlay mutated stock HashLink types.")
+    if slim_bytes[parsed["natives"]:parsed["functions"]] != stock_natives_span:
+        raise ValueError("Slim Direct overlay mutated stock HashLink natives.")
+    if slim_bytes[parsed["constants"]:parsed["end"]] != stock_constants_span:
+        raise ValueError("Slim Direct overlay mutated stock HashLink constants.")
+    if [g.value for g in reparsed.global_types[:stock_counts["nglobals"]]] != stock_global_types:
+        raise ValueError("Slim Direct overlay mutated stock global types.")
+    if [(fn.findex.value, fn.type.value) for fn in reparsed.functions] != stock_fn_signatures:
+        raise ValueError("Slim Direct overlay altered function order, findexes, or signatures.")
+    for fn in reparsed.functions:
+        if fn.findex.value in patched_set:
+            if not fn.ops:
+                raise ValueError(f"Patched function {fn.findex.value} has an empty body.")
+        elif fn.ops or fn.regs:
+            raise ValueError(f"Unchanged function {fn.findex.value} was not stubbed.")
+
+    # Build the complete appended globals inventory for #1722 (near-address
+    # allocation, hl_add_root registration, and bridge slot verification).
+    appended_globals = []
+    stock_nglobals = stock_counts["nglobals"]
+    for index in range(stock_nglobals, len(reparsed.global_types)):
+        type_index = reparsed.global_types[index].value
+        type_kind = reparsed.types[type_index].kind
+        relative = index - stock_nglobals
+        name = update.global_names.get(index, f"spliceGlobal_{relative}")
+        appended_globals.append({
+            "globalIndex": index,
+            "relativeIndex": relative,
+            "name": name,
+            "typeIndex": type_index,
+            "typeKind": type_kind,
+            "typeKindName": TYPE_KIND_NAMES[type_kind],
+            "gcRoot": type_kind >= HBYTES,
+        })
+
+    # Verify the first 8 appended globals match the pinned C <-> HL bridge ABI.
+    if len(appended_globals) < len(DIRECT_BRIDGE_GLOBALS):
+        raise ValueError("Direct overlay is missing C <-> HL bridge globals.")
+    for offset, (expected_name, expected_type, _) in enumerate(DIRECT_BRIDGE_GLOBALS):
+        entry = appended_globals[offset]
+        expected_type_index = update.types[expected_type] if isinstance(expected_type, str) else expected_type
+        if entry["name"] != expected_name or entry["typeIndex"] != expected_type_index:
+            raise ValueError(f"Direct bridge global +{offset} mismatch: {entry!r}")
+
+    # Byte-patch recipe from stock hlboot.dat -> slim_bytes (replace the
+    # functions section in one contiguous span so stubbing is instant).
+    spans = [
+        ("nints", "nfloats"), ("nstrings", "ntypes"), ("nglobals", "nnatives"),
+        ("ints", "floats"), ("globals", "natives"),
+    ]
+    patches = _section_replacements(
+        source, slim_bytes, base, parsed, spans, whole_spans=(("functions", "constants"),)
+    )
+
+    metadata: dict[str, Any] = {
+        "abiVersion": DIRECT_OVERLAY_ABI_VERSION,
+        "sourceSHA256": hashlib.sha256(source).hexdigest(),
+        "overlaySHA256": hashlib.sha256(slim_bytes).hexdigest(),
+        "sourceSize": len(source),
+        "overlaySize": len(slim_bytes),
+        "stockCounts": stock_counts,
+        "appendedCounts": {
+            "ints": len(reparsed.ints) - stock_counts["nints"],
+            "strings": len(reparsed.strings) - stock_counts["nstrings"],
+            "globals": len(reparsed.global_types) - stock_counts["nglobals"],
+            "gcRootGlobals": sum(1 for item in appended_globals if item["gcRoot"]),
+        },
+        "patchedFindexes": patched_findexes,
+        "patchedCount": len(patched_findexes),
+        "stubbedCount": stubbed_count,
+        "bridgeGlobals": appended_globals[:len(DIRECT_BRIDGE_GLOBALS)],
+        "appendedGlobals": appended_globals,
+    }
+    return DirectOverlayBuild(slim_bytes=slim_bytes, metadata=metadata, patches=patches)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("gameplay_asset", type=Path)
+    parser.add_argument("--direct-hl", type=Path, help="Write the slim Direct HashLink 1.10 overlay (.hl).")
+    parser.add_argument("--direct-manifest", type=Path, help="Write Direct overlay metadata + patch recipe JSON.")
     args = parser.parse_args()
     raw = args.gameplay_asset.read_bytes()
     module = ROOT / "Modules" / "deadcells"
@@ -1545,6 +1883,14 @@ def main():
     fingerprint = hashlib.sha256(args.gameplay_asset.with_name("deadcells").read_bytes()).hexdigest()
     if fingerprint != build["originalExecutableSHA256"]:
         raise ValueError("Use the installed Dead Cells build declared by the module.")
+    if args.direct_hl or args.direct_manifest:
+        result = build_direct_overlay(raw)
+        if args.direct_hl:
+            args.direct_hl.write_bytes(result.slim_bytes)
+        if args.direct_manifest:
+            payload = {**result.metadata, "patches": result.patches}
+            args.direct_manifest.write_text(json.dumps(payload, indent=2) + "\n")
+        return
     target = module / "backend" / "runtime" / "live_boot_patch.json"
     target.write_text(json.dumps({"sourceSHA256": hashlib.sha256(raw).hexdigest(), "patches": recipe(raw)}, indent=2) + "\n")
 

@@ -1,4 +1,4 @@
-"""Exercise the stock checkout's captured fee waiver and payment branch."""
+"""Exercise the stock checkout's scope-global fee waiver and payment branch."""
 
 import sys
 import unittest
@@ -7,9 +7,12 @@ from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from free_shop_purchases import (  # noqa: E402
-    SHOP_BUY, SHOP_BUY_SIGNATURE, SHOP_ON_ACTIVATE, SHOP_PICKUP_RECEIPT, SHOP_RECEIPT_CAPTURE,
+    SHOP_BOOTH_TYPE, SHOP_BUY, SHOP_BUY_SIGNATURE, SHOP_ON_ACTIVATE, SHOP_PICKUP_RECEIPT, SHOP_RECEIPT_CAPTURE,
     install_free_shop_purchases,
 )
+
+ENABLED_GLOBAL = 1
+WAIVED_BOOTH_GLOBAL = 2
 
 
 def number(value):
@@ -29,9 +32,9 @@ def function(size, initial_types):
 
 
 def patched_shop():
-    activate = function(212, [3] * 39)
-    buy = function(72, [7761, 323, 111, 7])
-    receipt = function(7, [10506, 7, 0, 7761, 323, 111])
+    activate = function(212, [SHOP_BOOTH_TYPE] + [3] * 38)
+    buy = function(72, [SHOP_BOOTH_TYPE, 323, 111, 7])
+    receipt = function(7, [SHOP_RECEIPT_CAPTURE, 7, 0, SHOP_BOOTH_TYPE, 323, 111])
     activate.ops[22] = opcode("JSLt", a=11, b=15, offset=97)
     activate.ops[27] = opcode("JFalse", cond=4, offset=84)
     activate.ops[108] = opcode("Bool", dst=4, value=False)
@@ -43,7 +46,7 @@ def patched_shop():
     activate.ops[118] = opcode("Ret", ret=31)
     activate.ops[120] = opcode("Refused")
     buy.type = number(SHOP_BUY_SIGNATURE)
-    signature = NS(args=[number(i) for i in [7761, 323, 111]])
+    signature = NS(args=[number(i) for i in [SHOP_BOOTH_TYPE, 323, 111]])
     buy.resolve_fun = lambda code: signature
     buy.ops[0] = opcode("JNotNull", reg=2, offset=2)
     buy.ops[1] = opcode("Bool", dst=3, value=True)
@@ -61,16 +64,17 @@ def patched_shop():
     funcs = {SHOP_ON_ACTIVATE: activate, SHOP_BUY: buy, SHOP_PICKUP_RECEIPT: receipt}
     activate.name = "en.inter.ShopBooth.onActivate"
     buy.name = "en.inter.ShopBooth.buy"
-    capture = NS(params=[number(323), number(7761)])
+    capture = NS(params=[number(323), number(SHOP_BOOTH_TYPE)])
     types = {SHOP_RECEIPT_CAPTURE: NS(definition=NS(constructs=[capture]))}
     code = NS(fn=funcs.__getitem__, types=types, full_func_name=lambda fn: fn.name)
-    install_free_shop_purchases(code, opcode, 1, number)
-    assert [r.value for r in signature.args] == [7761, 323, 111, 7]
-    assert [r.value for r in capture.params] == [323, 7761, 7]
+    install_free_shop_purchases(code, opcode, ENABLED_GLOBAL, WAIVED_BOOTH_GLOBAL, number)
+    # Direct-compatible invariant: zero HashLink type or signature mutations.
+    assert [r.value for r in signature.args] == [SHOP_BOOTH_TYPE, 323, 111]
+    assert [r.value for r in capture.params] == [323, SHOP_BOOTH_TYPE]
     return funcs
 
 
-def run(shop, method, initial, enabled, calls=None):
+def run(shop, method, initial, globals_state, calls=None):
     calls = [] if calls is None else calls
     registers = dict(initial)
     function = shop[method]
@@ -82,19 +86,26 @@ def run(shop, method, initial, enabled, calls=None):
         if op.op == "Nop":
             continue
         if op.op == "GetGlobal":
-            assert a["global"] == 1
-            registers[a["dst"]] = enabled
+            registers[a["dst"]] = globals_state[a["global"]]
+        elif op.op == "SetGlobal":
+            globals_state[a["global"]] = registers[a["src"]]
         elif op.op == "JTrue":
             if registers[a["cond"]]:
                 pc += a["offset"]
         elif op.op == "JFalse":
             if not registers[a["cond"]]:
                 pc += a["offset"]
-        elif op.op == "JSLt":
-            if registers[a["a"]] < registers[a["b"]]:
+        elif op.op == "JNull":
+            if registers[a["reg"]] is None:
                 pc += a["offset"]
         elif op.op == "JNotNull":
             if registers[a["reg"]] is not None:
+                pc += a["offset"]
+        elif op.op == "JNotEq":
+            if registers[a["a"]] is not registers[a["b"]]:
+                pc += a["offset"]
+        elif op.op == "JSLt":
+            if registers[a["a"]] < registers[a["b"]]:
                 pc += a["offset"]
         elif op.op == "JAlways":
             pc += a["offset"]
@@ -118,20 +129,20 @@ def run(shop, method, initial, enabled, calls=None):
             return registers.get(a["ret"]), calls
         elif op.op == "Refused":
             return "unaffordable", calls
-        elif op.op == "Call4":
-            assert a["fun"] == SHOP_BUY
-            result, _ = run(shop, SHOP_BUY, {
-                index: registers[a[f"arg{index}"]] for index in range(4)
-            }, enabled, calls)
-            registers[a["dst"]] = result
         elif op.op == "Call3":
-            calls.append(a["fun"])
+            if a["fun"] == SHOP_BUY:
+                result, _ = run(shop, SHOP_BUY, {
+                    index: registers[a[f"arg{index}"]] for index in range(3)
+                }, globals_state, calls)
+                registers[a["dst"]] = result
+            else:
+                calls.append(a["fun"])
         else:
             raise AssertionError(op.op)
 
 
-def quote(wallet, *, mimic=False):
-    return {0: "booth", 1: "hero", 4: mimic, 11: wallet, 15: 100,
+def quote(wallet, *, mimic=False, booth="booth"):
+    return {0: booth, 1: "hero", 4: mimic, 11: wallet, 15: 100,
             32: {0: "hero"}}
 
 
@@ -140,19 +151,66 @@ class FreeShopPurchaseTests(unittest.TestCase):
         shop = patched_shop()
         for enabled, wallet, payment in ((True, 0, []), (False, 100, [1977, 819])):
             with self.subTest(enabled=enabled):
-                (method, capture), before = run(shop, SHOP_ON_ACTIVATE, quote(wallet), enabled)
+                globals_state = {ENABLED_GLOBAL: enabled, WAIVED_BOOTH_GLOBAL: None}
+                (method, capture), before = run(shop, SHOP_ON_ACTIVATE, quote(wallet), globals_state)
                 assert before == []
-                result, spent = run(shop, method, {0: capture, 1: True}, not enabled)
+                assert globals_state[WAIVED_BOOTH_GLOBAL] == ("booth" if enabled else None)
+                globals_state[ENABLED_GLOBAL] = not enabled
+                result, spent = run(shop, method, {0: capture, 1: True}, globals_state)
                 assert result is True
                 assert spent == payment
-                _, cancelled = run(shop, method, {0: capture, 1: False}, not enabled)
+                assert globals_state[WAIVED_BOOTH_GLOBAL] is None
+                _, cancelled = run(shop, method, {0: capture, 1: False}, globals_state)
                 assert cancelled == []
+                assert globals_state[WAIVED_BOOTH_GLOBAL] is None
+
+    def test_cancelling_deferred_purchase_releases_waiver_and_subsequent_paid_quote_charges(self):
+        shop = patched_shop()
+        booth = object()
+        globals_state = {ENABLED_GLOBAL: True, WAIVED_BOOTH_GLOBAL: None}
+        (method, capture), _ = run(shop, SHOP_ON_ACTIVATE, quote(0, booth=booth), globals_state)
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is booth
+        _, cancelled = run(shop, method, {0: capture, 1: False}, globals_state)
+        assert cancelled == []
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is None
+
+        # Turning off infiniteGold and re-activating the same booth pays normally,
+        # even if infiniteGold is re-enabled before modal confirmation.
+        globals_state[ENABLED_GLOBAL] = False
+        (method, capture), _ = run(shop, SHOP_ON_ACTIVATE, quote(100, booth=booth), globals_state)
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is None
+        globals_state[ENABLED_GLOBAL] = True
+        result, spent = run(shop, method, {0: capture, 1: True}, globals_state)
+        assert result is True
+        assert spent == [1977, 819]
+
+    def test_waiver_is_scoped_to_the_exact_booth_instance(self):
+        shop = patched_shop()
+        booth_a, booth_b = object(), object()
+        globals_state = {ENABLED_GLOBAL: True, WAIVED_BOOTH_GLOBAL: None}
+        (method, _), _ = run(shop, SHOP_ON_ACTIVATE, quote(0, booth=booth_a), globals_state)
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is booth_a
+        # An unrelated booth must never inherit booth_a's waiver.
+        result, spent = run(shop, SHOP_BUY, {0: booth_b, 1: "hero", 2: None}, globals_state)
+        assert result is True
+        assert spent == [1977, 819]
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is booth_a
+        # Cancelling booth_b's receipt must not disturb booth_a's waiver either.
+        _, cancelled = run(shop, method, {0: {0: "hero", 1: booth_b}, 1: False}, globals_state)
+        assert cancelled == []
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is booth_a
 
     def test_stock_affordability_and_mimic_fx_mode_stay_unchanged(self):
         shop = patched_shop()
-        assert run(shop, SHOP_ON_ACTIVATE, quote(0), False) == ("unaffordable", [])
-        assert run(shop, SHOP_ON_ACTIVATE, quote(0, mimic=True), True) == (False, [])
-        assert run(shop, SHOP_ON_ACTIVATE, quote(100, mimic=True), False) == (False, [1977, 819])
+        globals_state = {ENABLED_GLOBAL: False, WAIVED_BOOTH_GLOBAL: None}
+        assert run(shop, SHOP_ON_ACTIVATE, quote(0), globals_state) == ("unaffordable", [])
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is None
+        globals_state[ENABLED_GLOBAL] = True
+        assert run(shop, SHOP_ON_ACTIVATE, quote(0, mimic=True), globals_state) == (False, [])
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is None
+        globals_state[ENABLED_GLOBAL] = False
+        assert run(shop, SHOP_ON_ACTIVATE, quote(100, mimic=True), globals_state) == (False, [1977, 819])
+        assert globals_state[WAIVED_BOOTH_GLOBAL] is None
 
 
 if __name__ == "__main__":
