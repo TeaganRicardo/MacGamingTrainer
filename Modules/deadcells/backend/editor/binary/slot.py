@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ...config import MODULE_MANIFEST
 from ..settings import Field, JsonScalar
 from . import hxbit
 from .save_container import SaveContainer, SaveFormatError, read_file
@@ -121,7 +122,7 @@ class SlotDocument:
 
 @lru_cache(maxsize=1)
 def _enum_layouts() -> dict[str, list[list[dict[str, Any]]]]:
-    return json.loads(Path(__file__).with_name('enum_layouts.json').read_text(encoding='utf-8'))
+    return json.loads(MODULE_MANIFEST.module_resource_path('data/editor/binary/enum_layouts.json').read_bytes())
 
 
 def supports_slot(relative_path: str) -> bool:

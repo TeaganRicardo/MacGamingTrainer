@@ -11,6 +11,7 @@ from pathlib import Path
 
 from core.save_restore import _rename_retaining
 
+from ..config import MODULE_MANIFEST
 from .archive import Pak, WorkshopError, workshop_pak
 
 
@@ -49,7 +50,8 @@ def _rule(fields: dict) -> Rule:
     return Rule(**fields)
 
 
-RULES = tuple(_rule(row) for row in json.loads(Path(__file__).with_name("rules.json").read_bytes()))
+_RULES_RESOURCE = MODULE_MANIFEST.module_resource_path("data/workshop/rules.json")
+RULES = tuple(_rule(row) for row in json.loads(_RULES_RESOURCE.read_bytes()))
 _BY_NAME = {rule.name: rule for rule in RULES}
 
 

@@ -121,7 +121,7 @@ def check_queries(replies):
 def replay(probe, module, home):
     fixture = prepare(home, module)
     original = (fixture / "user_0.dat").read_bytes()
-    output = subprocess.check_output([probe, home, module / "backend/editor"])
+    output = subprocess.check_output([probe, home, module / "data/editor"])
     members, replies, defaults = json.loads(output)
     names = ["customGameData_0_customPreset_09.json", "customGameData_3.json", "dc_options.json",
              "user_0.dat", "user_012.dat"]

@@ -80,7 +80,7 @@ cases = [(envelope(chunks), edits) for chunks, edits, _ in vectors.slot_vectors(
 changes = [(name, raw, edits) for name, raw, edits, _ in vectors.settings_vectors()]
 scalar_input = scalar_slot(17)
 options, opaque = vectors.OPTIONS, vectors.OPAQUE_SETTINGS
-fields = ROOT / "Modules/deadcells/backend/editor/settings_fields.json"
+fields = ROOT / "Modules/deadcells/data/editor/settings_fields.json"
 
 with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
     directory = Path(temporary)
@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-slot-codec-") as temporary:
         ROOT / "Modules/deadcells/worker/DeadCellsJSON.swift",
         harness,
     ])
-    layouts = ROOT / "Modules/deadcells/backend/editor/binary/enum_layouts.json"
+    layouts = ROOT / "Modules/deadcells/data/editor/binary/enum_layouts.json"
     # #1530: replay the independent outcomes with only the prebuilt probe and stdlib.
     launch_fixture([sys.executable, "-I", "-S", vectors.__file__, binary, layouts, fields],
                    journey="deadcells_swift_slot", provisional=True, check=True)

@@ -128,7 +128,10 @@ Workshop output ownership and exact large integers into #1517's evidence.
 
 The existing macOS offline test builds the Swift Host and Worker once, then
 runs a copied stdlib-only driver with isolated Python. Its input is generated;
-the driver needs no legacy imports, game install or real saves.
+the driver needs no legacy imports, game install or real saves. The production
+resource stager supplies the four editor and Workshop JSON inputs from
+`appResources`; the Swift fixture receives no `backend/` tree. The Python
+fallback reads those same declared resources.
 
 | Legacy-backed coverage kept | Independent Swift Host assertion |
 | --- | --- |

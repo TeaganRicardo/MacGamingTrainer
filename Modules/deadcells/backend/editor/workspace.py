@@ -15,6 +15,7 @@ from core.structured_save_edit import (
     StructuredSaveEligibility,
 )
 
+from ..config import MODULE_MANIFEST
 from .binary import SlotCodec, SlotDocument, supports_slot
 from .binary.slot import SlotEntry
 from .settings import Entry, JsonScalar, SettingsCodec, SettingsDocument, SettingsFormatError, supports_settings
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
 EditorDocument = Union[SettingsDocument, SlotDocument]
 
-_LABELS = json.loads(Path(__file__).with_name('labels.json').read_bytes())
+_LABELS = json.loads(MODULE_MANIFEST.module_resource_path('data/editor/labels.json').read_bytes())
 _NAMES = {key: (row['en'], row['zh']) for key, row in _LABELS['names'].items()}
 _DOMAINS = {key: _NAMES[key] for key in _LABELS['domains']}
 
