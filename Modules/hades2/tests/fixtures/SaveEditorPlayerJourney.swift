@@ -119,12 +119,15 @@ enum SaveEditorPlayerJourney {
             guard let entry = model.items.first(where: { $0.id == id }) else { fatalError("searched entity field missing: \(id)") }
             return entry
         }
-        func number(_ id: String, _ value: String, basket: Bool = false) {
+        func numericInput(_ id: String, basket: Bool = false) -> NSTextField {
             let name = basket ? model.pendingActions.first(where: { $0.entryID == id })!.name : entry(id).displayName
             guard let field = fields(root).first(where: { $0.isEditable && $0.accessibilityLabel() == name }) else {
                 fatalError("native numeric Save control missing: \(name)")
             }
-            edit(field, value)
+            return field
+        }
+        func number(_ id: String, _ value: String, basket: Bool = false) {
+            edit(numericInput(id, basket: basket), value)
             until("completed numeric edit did not stage: \(id)") {
                 !model.busy && model.pendingActions.contains { $0.entryID == id && String(describing: $0.after!.base) == value }
             }
@@ -162,6 +165,36 @@ enum SaveEditorPlayerJourney {
             return apply.frame
         }
 
+        func control(_ identifier: String) -> NativeAccessibilityControl {
+            nativeAccessibilityControls(root).first { $0.identifier == identifier }!
+        }
+        func searchNativeInput() -> NSTextField {
+            fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+        }
+        func hold(_ command: String, inspect: () -> Void) throws {
+            let gate = base.appendingPathComponent(".hold-" + command)
+            try Data().write(to: gate)
+            inspect()
+            try FileManager.default.removeItem(at: gate)
+        }
+        func navigationDuringStage() {
+            require(model.busy && searchNativeInput().isEnabled && control("hades2.saveEditor.scope.all").enabled,
+                    "an entry-local request disabled unrelated navigation")
+            require(!control("hades2.saveEditor.source").enabled && !control("hades2.saveEditor.target").enabled,
+                    "an entry-local request failed to keep read-source and write-target changes locked")
+        }
+        let idleSearchFrame = searchNativeInput().frame
+        try hold("save_editor_query") {
+            require(control("hades2.saveEditor.scope.resources").press(), "could not switch to resource scope")
+            until("scope query did not start") { model.querying }
+            pump()
+            require(searchNativeInput().frame == idleSearchFrame,
+                    "query indicator moved the search field while switching scope")
+        }
+        until("resource scope query did not finish") { !model.querying && model.selectedScope == "resources" }
+        require(control("hades2.saveEditor.scope.all").press(), "could not return to all content")
+        until("all content query did not finish") { !model.querying && model.selectedScope == "all" }
+
         // Typeahead must complete while the native field editor keeps focus.
         // A combined owner/action query also works across the other locale.
         let searchInput = fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
@@ -197,7 +230,13 @@ enum SaveEditorPlayerJourney {
         let initialTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
         search("Ashes")
         let initialApplyFrame = applyFrame()
-        number("resource:MetaCurrency", "20")
+        try hold("save_editor_stage") {
+            edit(numericInput("resource:MetaCurrency"), "20")
+            navigationDuringStage()
+        }
+        until("held edit did not stage") {
+            !model.busy && model.pendingActions.contains { $0.entryID == "resource:MetaCurrency" && $0.after == AnyHashable(20) }
+        }
         require(applyFrame() == initialApplyFrame && searchInput.window === window,
                 "staging unexpectedly displaced the action bar or switched to review")
         let stagedTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
@@ -230,8 +269,12 @@ enum SaveEditorPlayerJourney {
         // actual Changes field. The Arcana action carries physical effects.
         search("Sorceress")
         let unlock = entry("card:ChanneledCast:Unlocked")
-        require(namedNativeControl(root, role: "AXCheckBox", name: unlock.displayName)?.press() == true,
-                "native inline boolean did not dispatch")
+        try hold("save_editor_stage") {
+            require(namedNativeControl(root, role: "AXCheckBox", name: unlock.displayName)?.press() == true,
+                    "native inline boolean did not dispatch")
+            pump()
+            navigationDuringStage()
+        }
         until("inline boolean did not stage linked effects") { !model.busy && model.pendingCount == 1 && model.pendingEffectCount == 7 }
         search("Hecate"); number("interaction:NPC_Hecate_01", "4")
         search("Ashes"); number("resource:MetaCurrency", "50")

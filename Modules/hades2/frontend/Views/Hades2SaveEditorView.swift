@@ -327,8 +327,8 @@ struct Hades2SaveEditorView: View {
                     search: $model.search,
                     searchPlaceholder: text("hades2.saveEditor.workbench.search"),
                     clearLabel: localization.localized("host.search.clear"),
-                    searchEnabled: !model.busy && model.documentCurrent,
-                    loading: model.querying,
+                    searchEnabled: model.canBrowse,
+                    loading: false,
                     onSubmit: model.submitSearch
                 ) {
                     EmptyView()
@@ -379,7 +379,7 @@ struct Hades2SaveEditorView: View {
                     }
                     .accessibilityIdentifier("hades2.saveEditor.scope." + item.rawValue)
                     .accessibilityLabel(text(item.titleKey))
-                    .disabled(model.busy || !model.documentCurrent
+                    .disabled(!model.canBrowse
                         || !model.availableDomains.contains(item == .advanced ? .advanced : .entities))
                 }
             }
@@ -405,10 +405,15 @@ struct Hades2SaveEditorView: View {
 
     private var saveScopeTrailing: some View {
         HStack(spacing: theme.compactControlSpacing) {
+            // Keep the query indicator from resizing the active search field.
+            ZStack {
+                if model.querying { TrainerLoadingIndicator() }
+            }
+            .frame(width: 16, height: 16)
             if model.selectedDomain == .advanced && !model.advancedPath.isEmpty {
                 TrainerSecondaryActionButton(
                     title: text("hades2.saveEditor.up"),
-                    enabled: !model.busy && model.documentCurrent,
+                    enabled: model.canBrowse,
                     widthRole: .sheet
                 ) {
                     model.leaveAdvanced()
@@ -420,7 +425,7 @@ struct Hades2SaveEditorView: View {
                 TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
-            .disabled(!model.documentCurrent || model.busy)
+            .disabled(!model.canBrowse)
             .help(text("hades2.saveEditor.refreshRows"))
             .accessibilityLabel(text("hades2.saveEditor.refreshRows"))
         }
@@ -903,7 +908,7 @@ struct Hades2SaveEditorView: View {
             .accessibilityIdentifier("hades2.saveEditor.reviewToggle")
             .accessibilityLabel(title)
             .accessibilityValue(summary)
-            .disabled(!hasReview || model.busy)
+            .disabled(!hasReview || !model.canBrowse)
             Spacer(minLength: 0)
             TrainerSecondaryActionButton(
                 title: text("hades2.saveEditor.cancelChanges"),
