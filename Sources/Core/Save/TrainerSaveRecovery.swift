@@ -1,15 +1,23 @@
 import Combine
 import Foundation
-import TrainerCore
 
-struct Hades2SaveSourceIssue: Identifiable {
-    let rootID: String
-    let relativePath: String
-    let presentation: TrainerTextToken
+package struct TrainerSaveSourceIssue: Identifiable, Decodable {
+    package let rootID: String
+    package let relativePath: String
+    package let presentation: TrainerTextToken
 
-    var id: String { rootID + "/" + relativePath }
+    private enum CodingKeys: String, CodingKey { case rootID = "rootId", relativePath, presentation, arguments }
+    package var id: String { rootID + "/" + relativePath }
 
-    init?(_ row: [String: Any]) {
+    package init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rootID = try container.decode(String.self, forKey: .rootID)
+        relativePath = try container.decode(String.self, forKey: .relativePath)
+        presentation = try TrainerTextToken(key: container.decode(String.self, forKey: .presentation),
+                                            arguments: container.decodeIfPresent([String].self, forKey: .arguments) ?? [])
+    }
+
+    package init?(_ row: [String: Any]) {
         guard let root = row["rootId"] as? String, let path = row["relativePath"] as? String,
               let key = row["presentation"] as? String else { return nil }
         rootID = root
@@ -18,15 +26,26 @@ struct Hades2SaveSourceIssue: Identifiable {
     }
 }
 
-struct Hades2SaveRecoveryPlan {
-    let confirmationID: String
-    let source: Hades2SaveEditorFile
-    let target: Hades2SaveEditorFile
-    let snapshotID: String?
-    let sourceSHA256: String
-    let targetSHA256: String
+package struct TrainerSaveRecoveryFile {
+    package let rootID: String
+    package let relativePath: String
+    package var id: String { rootID + "/" + relativePath }
 
-    init?(_ result: [String: Any], source: Hades2SaveEditorFile, target: Hades2SaveEditorFile, snapshotID: String?) {
+    package init(rootID: String, relativePath: String) {
+        self.rootID = rootID
+        self.relativePath = relativePath
+    }
+}
+
+package struct TrainerSaveRecoveryPlan {
+    package let confirmationID: String
+    package let source: TrainerSaveRecoveryFile
+    package let target: TrainerSaveRecoveryFile
+    package let snapshotID: String?
+    package let sourceSHA256: String
+    package let targetSHA256: String
+
+    package init?(_ result: [String: Any], source: TrainerSaveRecoveryFile, target: TrainerSaveRecoveryFile, snapshotID: String?) {
         guard let confirmationID = result["confirmationId"] as? String, !confirmationID.isEmpty,
               let sourceSHA256 = result["sourceSHA256"] as? String, Self.isDigest(sourceSHA256),
               let targetSHA256 = result["targetSHA256"] as? String, Self.isDigest(targetSHA256),
@@ -39,19 +58,19 @@ struct Hades2SaveRecoveryPlan {
         self.targetSHA256 = targetSHA256
     }
 
-    func matchesReceipt(_ result: [String: Any]) -> Bool {
+    package func matchesReceipt(_ result: [String: Any]) -> Bool {
         Self.matches(result, source: source, target: target, snapshotID: snapshotID)
             && result["sourceSHA256"] as? String == sourceSHA256
             && result["targetSHA256"] as? String == targetSHA256
     }
 
     private static func matches(
-        _ result: [String: Any], source: Hades2SaveEditorFile, target: Hades2SaveEditorFile, snapshotID: String?
+        _ result: [String: Any], source: TrainerSaveRecoveryFile, target: TrainerSaveRecoveryFile, snapshotID: String?
     ) -> Bool {
         guard let selected = result["source"] as? [String: String] else { return false }
         return selected["rootId"] == source.rootID && selected["relativePath"] == source.relativePath
             && selected["snapshotId"] == snapshotID && selected["kind"] == (snapshotID == nil ? "currentFile" : "managedBackup")
-            && result["target"] as? [String: String] == target.identity
+            && result["target"] as? [String: String] == ["rootId": target.rootID, "relativePath": target.relativePath]
     }
 
     private static func isDigest(_ value: String) -> Bool {
@@ -59,13 +78,13 @@ struct Hades2SaveRecoveryPlan {
     }
 }
 
-struct Hades2SaveRecoveryReceipt {
-    let plan: Hades2SaveRecoveryPlan
-    let previousSnapshotID: String
-    let maintenanceWarning: String?
-    let namingWarning: String?
+package struct TrainerSaveRecoveryReceipt {
+    package let plan: TrainerSaveRecoveryPlan
+    package let previousSnapshotID: String
+    package let maintenanceWarning: String?
+    package let namingWarning: String?
 
-    init?(_ result: [String: Any], plan: Hades2SaveRecoveryPlan) {
+    package init?(_ result: [String: Any], plan: TrainerSaveRecoveryPlan) {
         guard result["recovered"] as? Bool == true, result["verified"] as? Bool == true,
               plan.matchesReceipt(result),
               result["installedSHA256"] as? String == plan.sourceSHA256,
@@ -79,22 +98,24 @@ struct Hades2SaveRecoveryReceipt {
 
 /// One live save set is shared by the live editor and every backup editor.
 @MainActor
-final class Hades2SaveRecoveryState: ObservableObject {
+package final class TrainerSaveRecoveryState: ObservableObject {
     private enum Outstanding {
-        case confirming(Hades2SaveRecoveryPlan)
-        case unconfirmed(Hades2SaveRecoveryPlan)
+        case confirming(TrainerSaveRecoveryPlan)
+        case unconfirmed(TrainerSaveRecoveryPlan)
     }
 
     @Published private var outstanding: Outstanding?
-    private(set) var revision = UUID()
+    package private(set) var revision = UUID()
 
-    var available: Bool { outstanding == nil }
-    var unconfirmed: Hades2SaveRecoveryPlan? {
+    package init() {}
+
+    package var available: Bool { outstanding == nil }
+    package var unconfirmed: TrainerSaveRecoveryPlan? {
         guard case .unconfirmed(let plan) = outstanding else { return nil }
         return plan
     }
 
-    func begin(_ plan: Hades2SaveRecoveryPlan, from previewRevision: UUID) -> UUID? {
+    package func begin(_ plan: TrainerSaveRecoveryPlan, from previewRevision: UUID) -> UUID? {
         guard available, previewRevision == revision else { return nil }
         // Starting a write retires all previews from before it, in every window.
         revision = UUID()
@@ -102,12 +123,12 @@ final class Hades2SaveRecoveryState: ObservableObject {
         return revision
     }
 
-    func settle(_ confirmation: UUID, outcomeUnknown: Bool) {
+    package func settle(_ confirmation: UUID, outcomeUnknown: Bool) {
         guard confirmation == revision, case .confirming(let plan) = outstanding else { return }
         outstanding = outcomeUnknown ? .unconfirmed(plan) : nil
     }
 
-    func acknowledgeReview() {
+    package func acknowledgeReview() {
         guard unconfirmed != nil else { return }
         outstanding = nil
     }

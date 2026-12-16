@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         // Resolve fixture references only in the Host. The worker sees the real
         // identity returned by Open or Apply for the specific document.
         if var params = request["params"] as? [String: Any] {
-            for field in ["workspaceId", "baselineGeneration", "parentId", "entryId"] {
+            for field in ["workspaceId", "baselineGeneration", "parentId", "entryId", "confirmationId"] {
                 guard let raw = params[field] as? String, raw.hasPrefix("$") || raw.hasPrefix("p:$") else { continue }
                 let marker = raw.hasPrefix("$") ? raw : String(raw.split(separator: ":")[1])
                 let label = String(marker.dropFirst())
@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                 while receipt() == nil && !exited && Date() < deadline {
                     RunLoop.current.run(until: Date().addingTimeInterval(0.005))
                 }
-                let key = field == "workspaceId" ? "workspaceId" : "baselineGeneration"
+                let key = field == "parentId" || field == "entryId" ? "baselineGeneration" : field
                 guard let value = receipt()?[key] as? String else { fatalError("Missing receipt: \(label)") }
                 params[field] = raw.replacingOccurrences(of: marker, with: value)
             }

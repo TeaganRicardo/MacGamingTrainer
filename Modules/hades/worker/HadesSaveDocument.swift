@@ -108,7 +108,7 @@ enum HadesLuaValue {
 }
 
 struct HadesSaveDocument {
-    private static let version: UInt32 = 16
+    static let version: UInt32 = 16
     private static let headerLimit = 0x4000
     private static let blockLimit = 0x2fc000
     fileprivate static let luaLimit = 0x8f4000
@@ -126,6 +126,11 @@ struct HadesSaveDocument {
     var values: [HadesLuaValue]
     private let originalBlock: Data
     private let originalLua: Data
+
+    static func declaredVersion(_ bytes: Data) -> UInt32? {
+        guard bytes.count >= 12, bytes.starts(with: "SGB1".utf8) else { return nil }
+        return bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self)) }
+    }
 
     init(decoding bytes: Data) throws {
         guard bytes.count <= Self.headerLimit + Self.blockLimit + 4, bytes.starts(with: "SGB1".utf8)

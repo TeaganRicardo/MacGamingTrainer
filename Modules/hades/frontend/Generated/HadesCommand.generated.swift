@@ -54,6 +54,8 @@ enum HadesCommand: String, TrainerCommandContract {
     case saveEditorCancel = "save_editor_cancel"
     case saveEditorApply = "save_editor_apply"
     case saveEditorClose = "save_editor_close"
+    case saveEditorPreviewRecovery = "save_editor_preview_recovery"
+    case saveEditorConfirmRecovery = "save_editor_confirm_recovery"
 
     var timeout: TimeInterval {
         switch self {
@@ -101,7 +103,7 @@ enum HadesCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .observeStatus, .reloadPreferences, .launch, .catalog, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
+        case .observeStatus, .reloadPreferences, .launch, .catalog, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .saveEditorPreviewRecovery, .saveEditorConfirmRecovery: return false
         default: return true
         }
     }
