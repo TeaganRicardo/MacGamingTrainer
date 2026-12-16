@@ -395,8 +395,8 @@ enum SaveEditorPlayerJourney {
                     "linked physical effect was not directly visible")
         }
 
-        // Only the structured card layout should need disclosure. SwiftUI
-        // exposes selectable text through an AppKit text-interaction view.
+        // The complete text can be a virtual AX node even when AppKit
+        // hosts a separate selectable text interaction view.
         let layout = model.pendingActions.first!.effects.first { $0.rawID == "MetaUpgradeCardLayout" }!
         let fullLayout = layout.afterDisplay!
         let disclosureID = "hades2.saveEditor.deltaDisclosure." + layout.entryID
@@ -404,17 +404,39 @@ enum SaveEditorPlayerJourney {
             $0.identifier?.hasPrefix("hades2.saveEditor.deltaDisclosure.") == true
         }
         require(disclosures.map(\.identifier) == [disclosureID], "expected one card layout disclosure")
-        func visibleLayout() -> NSView? {
-            nativeAccessibilityControls(root).first { $0.valueText == fullLayout && $0.object is NSView }?.object as? NSView
+        func layoutTextNodes() -> [NativeAccessibilityControl] {
+            nativeAccessibilityControls(root).filter {
+                $0.valueText == fullLayout || $0.text == fullLayout
+            }
         }
-        require(visibleLayout() == nil && disclosures[0].press(), "structured layout not initially collapsed")
-        until("expanded layout missing selectable full value") { visibleLayout() != nil }
-        let details = visibleLayout()!
-        details.setAccessibilitySelectedTextRange(NSRange(location: 0, length: fullLayout.utf16.count))
-        require(details.accessibilitySelectedText() == fullLayout, "could not select the complete card layout")
-        let collapse = nativeAccessibilityControls(root).first { $0.identifier == disclosureID }!
-        require(collapse.press(), "could not collapse the layout")
-        until("collapsed layout still exposed the entire value") { visibleLayout() == nil }
+        func exposesFullLayout() -> Bool { !layoutTextNodes().isEmpty }
+        func selectFullLayout(on object: NSObject) -> Bool {
+            let setRange = NSSelectorFromString("setAccessibilitySelectedTextRange:")
+            let selectedText = NSSelectorFromString("accessibilitySelectedText")
+            guard object.responds(to: setRange), object.responds(to: selectedText) else { return false }
+            typealias SetRange = @convention(c) (AnyObject, Selector, NSRange) -> Void
+            let set = unsafeBitCast(object.method(for: setRange), to: SetRange.self)
+            set(object, setRange, NSRange(location: 0, length: fullLayout.utf16.count))
+            return (object.perform(selectedText)?.takeUnretainedValue() as? String) == fullLayout
+        }
+        func selectFullLayout(in view: NSView) -> Bool {
+            if (view.accessibilityValue() as? String) == fullLayout,
+               selectFullLayout(on: view) { return true }
+            return view.subviews.contains(where: selectFullLayout)
+        }
+        require(!exposesFullLayout() && disclosures[0].press(), "structured layout not initially collapsed")
+        until("structured layout did not expand") {
+            control(disclosureID).label == text("hades2.section.collapse")
+        }
+        until("expanded layout did not expose the complete text") { exposesFullLayout() }
+        until("could not select the complete card layout") {
+            layoutTextNodes().contains { selectFullLayout(on: $0.object) } || selectFullLayout(in: root)
+        }
+        print("native structured layout disclosed and selected: \(fullLayout.utf16.count) UTF-16 code units")
+        require(control(disclosureID).press(), "could not collapse the layout")
+        until("collapsed layout still exposed the entire value") {
+            control(disclosureID).label == text("hades2.section.expand") && !exposesFullLayout()
+        }
 
         // Updating the chosen slot and active profile leaves the source and destination selected.
         try Data(contentsOf: base.appendingPathComponent("target-newer.sav"))
