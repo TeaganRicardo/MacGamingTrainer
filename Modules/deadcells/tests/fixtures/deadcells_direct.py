@@ -4,6 +4,8 @@ The process stands in for Dead Cells at the points Direct touches (its main
 executable UUID, libSDL2's SDL_GL_SwapWindow on the first thread) and the
 packaged library stands in for CommandMailbox.c on Core's real rendezvous."""
 
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -52,6 +54,20 @@ def prepare(root):
         resource = Path("data") / name
         (root / resource.parent).mkdir(parents=True, exist_ok=True)
         shutil.copyfile(MODULE / resource, root / resource)
+    # Supply a synthetic hlboot.dat beside the target and its matching direct
+    # overlay patch recipe so DeadCellsDirect.materializeOverlay() exercises
+    # real SHA-256 verification, patching, temp-file handoff, and cleanup.
+    stock_hlboot = b"HLB\x04SYNTHETIC_DIRECT_SESSION_HLBOOT"
+    slim_overlay = b"HLB\x04SYNTHETIC_DIRECT_SESSION_OVERLAY"
+    (binary.parent / "hlboot.dat").write_bytes(stock_hlboot)
+    patch_recipe = {
+        "abiVersion": 1,
+        "sourceSHA256": hashlib.sha256(stock_hlboot).hexdigest(),
+        "overlaySHA256": hashlib.sha256(slim_overlay).hexdigest(),
+        "patches": [[len(b"HLB\x04SYNTHETIC_DIRECT_SESSION_"), len(stock_hlboot),
+                     base64.b64encode(b"OVERLAY").decode("ascii")]],
+    }
+    (root / "data/direct_overlay_patch.json").write_text(json.dumps(patch_recipe))
     helper = root / "native/libMGTDeadCellsCommandMailbox.dylib"
     helper.parent.mkdir()
     build = ",".join(str(n) for n in UUID(uuid).bytes)
@@ -319,9 +335,23 @@ def live_test(session, worker, report):
     assert [line(), line(), line()] == ["delivered 5", "delivered 6", "delivered 7"]
     assert not session.marker.exists()
 
-    for invalid in ("gold:-1", "gold:100000000", "gold:", "gold", "status:1"):
+    for invalid in ("gold:-1", "gold:100000000", "gold:", "gold", "status:1", "toggle:money:1", "toggle:invincible:2"):
         code, rows = test("--direct-live-test=" + invalid)
         assert code == 64 and rows == [], (invalid, code, rows)
+
+    # Reversible R-toggle round-trip and clean 12-byte revert over rendezvous control.
+    code, rows = test("--direct-live-test=toggle:invincible:1")
+    assert code == 0 and [row["step"] for row in rows] == ["status", "toggle", "verify", "result"], (code, rows)
+    assert rows[-1] == {"step": "result", "ok": True, "field": "invincible", "requested": True,
+                        "before": False, "reported": True, "undo": "--direct-live-test=toggle:invincible:0"}, rows[-1]
+    assert [line(), line(), line()] == ["delivered 8", "delivered 9", "delivered 10"]
+    code, rows = test("--direct-live-test=toggle:invincible:0")
+    assert code == 0 and rows[-1]["reported"] is False, (code, rows)
+    assert [line(), line(), line()] == ["delivered 11", "delivered 12", "delivered 13"]
+    code, rows = test("--direct-live-test=revert")
+    assert code == 0 and [row["step"] for row in rows] == ["status", "revert"], (code, rows)
+    assert rows[1]["ok"] and rows[1]["revertedCount"] == 60, rows[1]
+    assert [line(), line()] == ["delivered 14", "reverted 60"]
 
     # Outside a run: status reports waiting and nothing is written.
     session.touch("menu")
@@ -337,7 +367,7 @@ def live_test(session, worker, report):
     code, rows = test("--direct-live-test=status")
     assert code == 2 and rows[0]["error"]["code"] == "outcome_unknown", (code, rows)
     assert rows[0]["pid"] == session.peer.pid, rows
-    assert line() == "delivered 8"
+    assert line() == "delivered 15"
     pending = session.pending("status")
     session.remove("garble")
     code, rows = test("--direct-live-test=gold:1")

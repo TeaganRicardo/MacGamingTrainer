@@ -1,15 +1,35 @@
-/* Dead Cells command transport: the x86_64 game-side consumer around the Core
- * mailbox (Native/CommandMailbox). Protocol entry points are compiled for both
- * arm64 (producer) and x86_64 (target consumer under Rosetta 2), so every
- * shared-memory transition uses the same C11 ABI.
+/* Dead Cells Route C command transport (#1722): the x86_64 game-side consumer
+ * around Core's shared-memory mailbox (Native/CommandMailbox).
  *
- * The frame boundary is sdl.hdll's import pointer for SDL_GL_SwapWindow: the
- * consumer rebinds that data pointer to a wrapper that pumps the mailbox and
- * then calls libSDL2. Nothing in __TEXT or the HashLink JIT is patched.
- * Payloads keep the module's request packet (fields.py REQUEST_HEADER) and
- * reach game state only by HashLink field hash through libhl. */
-#if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+ * Protocol entry points compile for both arm64 (producer) and x86_64 (target
+ * consumer under Rosetta 2) so every shared-memory transition uses one C11
+ * ABI. On x86_64 macOS inside Dead Cells:
+ *   1. Verifies the four supported Mach-O images (deadcells, libhl.dylib,
+ *      sdl.hdll, libSDL2-2.0.0.dylib), resolves verified HL 1.10 exports and
+ *      Mach-O LC_SYMTAB locals (_cur_modules, _modules_count, _call_jit_c2hl,
+ *      _call_jit_hl2c), and checks live hl_code/hl_module layout fail-closed.
+ *   2. Loads the slim Direct overlay derived from the installed hlboot.dat,
+ *      allocates the appended globals block within +/-2 GiB of m1->globals_data
+ *      via near-address mmap probing, atomically compiles all modified
+ *      functions (Boot.update + R-hooks), registers every appended pointer
+ *      global as a GC root via hl_add_root, and commits 12-byte entry jumps
+ *      with Rosetta-safe cache invalidation (Variant B: hl_jit_patch_method +
+ *      sys_icache_invalidate(old, 12)) + hl_flush_proto. Saved 12-byte
+ *      prologues are retained for clean revert on disconnect or failure.
+ *   3. Rebinds sdl.hdll's SDL_GL_SwapWindow import to a thin bridge that
+ *      submits claimed Core mailbox packets into the 8-global DirectOverlayABI
+ *      handshake, collects Boot.update's 82-token receipts on the next frame,
+ *      and fences MGT_MAILBOX_UNKNOWN (Hard Rule 2) if startedSequence ever
+ *      advances without a confirmed receipt. */
+#if !defined(__APPLE__)
+#if !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#endif
+#if !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1
+#endif
+#elif !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
 #endif
 #include "MailboxExports.h"
 #include "SupportedBuildIdentity.h"
@@ -17,11 +37,12 @@
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST))
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <dlfcn.h>
+#include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_CONTROL 1
 #endif
-#include <math.h>
-#include "HashLinkABI.h"
+#include "DirectOverlayABI.h"
 #include "SupportedRuntimeImages.h"
 
 typedef struct {
@@ -32,52 +53,62 @@ typedef struct {
 #define MGT_MAILBOX_IMAGE_NAME "Dead Cells"
 #include "MailboxConsumer.h"
 
-/* Request packets and receipts. The layout belongs to
- * backend/runtime/fields.py; test_deadcells_direct_consumer.py pins these
- * copies to it. A receipt keeps the overlay's token order, with "-" for every
- * value this consumer does not observe yet. */
-#define DC_REQUEST_HEADER_SIZE 20
-#define DC_FIELD_COUNT 60
-#define DC_FIELD_MONEY 0
-#define DC_FIELD_CELLS 1
-#define DC_FIELD_DEBT 2
-#define DC_FIELD_LIFE 3
-#define DC_FIELD_MAX_LIFE 4
-#define DC_FIELD_CURSE_COUNTER 9
-#define DC_FIELD_GAME_TIME 11
-#define DC_FIELD_STOP_GAME_TIME 12
-#define DC_FIELD_PROFILE_GENERATION 33
-#define DC_TRAILING_TOKENS 20
-#define DC_TRAILING_OUTCOME 2
-#define DC_TRAILING_LEVEL 4
-#define DC_TRAILING_SCENE 5
-#define DC_TRAILING_MAP_REVEALED 8
-#define DC_OPERATION_STATUS 0
-/* Writable fields: the overlay's live_set operation (EDITABLE) and its range.
- * Each is one the overlay itself writes as a plain field, except gold, whose
- * overlay path goes through the game's add and remove methods (#1664). Game
- * time travels in hundredths (fields.py DECIMAL_SCALE). */
-#define DC_OPERATION_MONEY 1
-#define DC_MONEY_MINIMUM 0
-#define DC_MONEY_MAXIMUM 99999999
-#define DC_OPERATION_GAME_TIME 12
-#define DC_GAME_TIME_MINIMUM 0
-#define DC_GAME_TIME_MAXIMUM 60480000
-#define DC_OPERATION_STOP_GAME_TIME 13
-#define DC_DECIMAL_SCALE 100
+#if !defined(MAP_ANON) && defined(MAP_ANONYMOUS)
+#define MAP_ANON MAP_ANONYMOUS
+#endif
 
-/* Definite refusals: each proves the request changed nothing. */
+/* Expected stock HashLink 1.10 bytecode counts (pinned to DirectOverlayABI.h
+ * for Steam build 23762174; stand-in HL 1.10 tests may override at compile
+ * time). */
+#ifndef DC_EXPECTED_HL_VERSION
+#define DC_EXPECTED_HL_VERSION DC_STOCK_HL_VERSION
+#endif
+#ifndef DC_EXPECTED_NTYPES
+#define DC_EXPECTED_NTYPES DC_STOCK_NTYPES
+#endif
+#ifndef DC_EXPECTED_NGLOBALS
+#define DC_EXPECTED_NGLOBALS DC_STOCK_NGLOBALS
+#endif
+#ifndef DC_EXPECTED_NNATIVES
+#define DC_EXPECTED_NNATIVES DC_STOCK_NNATIVES
+#endif
+#ifndef DC_EXPECTED_NFUNCTIONS
+#define DC_EXPECTED_NFUNCTIONS DC_STOCK_NFUNCTIONS
+#endif
+#ifndef DC_EXPECTED_NFLOATS
+#define DC_EXPECTED_NFLOATS DC_STOCK_NFLOATS
+#endif
+#ifndef DC_EXPECTED_NCONSTANTS
+#define DC_EXPECTED_NCONSTANTS DC_STOCK_NCONSTANTS
+#endif
+#ifndef DC_EXPECTED_BOOT_UPDATE_FINDEX
+#define DC_EXPECTED_BOOT_UPDATE_FINDEX DC_BOOT_UPDATE_FINDEX
+#endif
+
+#define DC_REQUEST_HEADER_SIZE 20u
+#define DC_MAX_OVERLAY_BYTES (64u * 1024u * 1024u)
+#define DC_MAX_APPENDED_GLOBALS_BYTES (16u * 1024u * 1024u)
+#define DC_MAX_PATCHED_FUNCTIONS 128
+#define DC_PATCH_PROLOGUE_BYTES 12u
+#define DC_BRIDGE_TIMEOUT_NS UINT64_C(4000000000)
+
+/* Definite refusals prove the request changed zero game state. Only
+ * DC_EXECUTION_ABORTED is paired with MGT_MAILBOX_UNKNOWN (Hard Rule 2). */
 enum {
     DC_NOT_IN_RUN = -1100,
-    DC_UNSUPPORTED = -1101,
     DC_MALFORMED = -1102,
-    DC_INVALID_VALUE = -1103,
     DC_LAYOUT_MISMATCH = -1104,
-    /* A write whose readback differs: reported as an unknown outcome. */
-    DC_WRITE_UNCONFIRMED = -1105
+    DC_EXECUTION_ABORTED = -1105
 };
 
-/* Mach-O constants, spelled out so the portable test build needs no SDK. */
+/* Main-thread rendezvous control sub-operations (MGT_RDV_CONTROL). */
+enum {
+    DC_CTRL_REVERT = 1u,
+    DC_CTRL_REAPPLY = 2u,
+    DC_CTRL_STATUS = 3u
+};
+
+/* Mach-O constants, spelled out so portable builds need no Apple SDK. */
 enum {
     DC_MH_MAGIC_64 = 0xfeedfacf,
     DC_CPU_TYPE_X86_64 = 0x01000007,
@@ -115,7 +146,6 @@ typedef struct {
     uint8_t uuid[16];
     int has_uuid;
     int has_text;
-    /* __LINKEDIT file range and the address where its first byte is mapped. */
     uint64_t linkedit_fileoff, linkedit_filesize;
     uintptr_t linkedit_address;
     int has_linkedit;
@@ -131,37 +161,146 @@ typedef void (*DCSwapWindowFn)(void *window);
 
 typedef struct {
     uintptr_t executable, libhl, sdl_hdll, libsdl2;
-    HLHashUTF8 hash;
-    HLGetObjRT get_rt;
-    HLDynGetI geti;
-    HLDynSetI seti;
-    HLDynGetP getp;
-    HLDynGetD getd;
-    HLDynSetD setd;
+    /* Verified launcher exports (deadcells). */
+    HLCodeRead code_read;
+    HLModuleAlloc module_alloc;
+    HLJitAlloc jit_alloc;
+    HLJitInit jit_init;
+    HLJitFunction jit_function;
+    HLJitCode jit_code;
+    HLJitPatchMethod jit_patch_method;
+    HLJitFree jit_free;
+    /* Verified libhl.dylib exports. */
+    HLTypeSize type_size;
     HLAddRoot add_root;
+    HLFlushProto flush_proto;
+    /* Verified Mach-O LC_SYMTAB locals (deadcells). */
+    hl_module ***cur_modules;
+    int *modules_count;
+    void **call_jit_c2hl;
+    void **call_jit_hl2c;
+    /* Verified live HashLink module and SDL swap target. */
+    hl_module *m1;
     DCSwapWindowFn swap_window;
-    hl_type *game_type;
-    int h_ME, h_hero, h_data, h_user, h_itemMeta, h_curRunId, h_money, h_cells, h_life, h_maxLife;
-    int h_level, h_uniqId, h_map, h_id, h_bytes, h_length;
-    int h_debt, h_curseCounter, h_gameTimeS, h_stopGameTime, h_assistMapRevealed;
 } DCRuntime;
 
+typedef struct {
+    int32_t *req_seq;
+    const uint8_t **req_bytes;
+    int32_t *req_len;
+    int32_t *started_seq;
+    int32_t *resp_seq;
+    int32_t *resp_status;
+    hl_string **resp_text;
+    int32_t *frame_count;
+} DCBridge;
+
+typedef struct {
+    int loaded;
+    int patched;
+    int count;
+    int findex[DC_MAX_PATCHED_FUNCTIONS];
+    void *old_entry[DC_MAX_PATCHED_FUNCTIONS];
+    void *new_entry[DC_MAX_PATCHED_FUNCTIONS];
+    uint8_t saved[DC_MAX_PATCHED_FUNCTIONS][DC_PATCH_PROLOGUE_BYTES];
+    hl_code *c2;
+    hl_module *m2;
+    void *globals_block;
+    size_t globals_map_size;
+    int gc_roots_added;
+} DCOverlay;
+
+typedef struct {
+    int active;
+    MailboxLease lease;
+    uint64_t mailbox_sequence;
+    uint64_t started_ns;
+    int32_t transport_seq;
+    int32_t frame_count_at_submit;
+} DCInFlight;
+
 static DCRuntime runtime;
+static DCBridge bridge;
+static DCOverlay overlay;
+static DCInFlight in_flight;
+static int32_t transport_sequence;
 static DCSwapWindowFn original_swap_window;
 static uintptr_t hook_slots[DC_MAX_IMPORT_SLOTS];
 static int hook_slot_count;
 static _Atomic int hook_installed;
-/* The last profile object stays a HashLink GC root, as the overlay's global
- * did, so a new profile can never reuse its address. */
-static void *last_profile;
-static int profile_rooted;
-static int32_t profile_generation;
+/* Private C-owned request copy handed to Boot.update via DC_GLOBAL_REQ_BYTES,
+ * keeping it immutable even if the producer mutates shared memory after post. */
+static uint8_t bridge_request_buffer[MGT_MAILBOX_SOURCE_CAPACITY];
+static char bridge_receipt_buffer[MGT_MAILBOX_RESULT_CAPACITY];
 
-/* Platform shims. The runtime test supplies its own fake images, exports and
- * slot writer; the target uses dyld, dlsym and Mach VM. */
+/* Platform shims. Runtime tests supply fake images, exports, slot writer,
+ * icache flush observer, and optional near-mmap fault injection; the target
+ * uses dyld, dlsym, Mach VM, sys_icache_invalidate, and POSIX mmap. */
 static int dcPlatformImage(const char *file_name, uintptr_t *base);
 static void *dcPlatformExport(uintptr_t image, const char *symbol);
 static int dcPlatformWriteSlot(uintptr_t slot, uintptr_t expected, uintptr_t value);
+static void dcPlatformFlushICache(void *address, size_t size);
+static int dcPlatformAllocNearGlobals(uintptr_t anchor, size_t need, void **out_block,
+                                      size_t *out_map_size, int32_t *out_delta);
+
+/* Signed 32-bit offset check for hl_module.globals_indexes: every byte of
+ * [block, block + need) must be reachable via int32_t offset from anchor. */
+static int dcDeltaInRange(uintptr_t block, uintptr_t anchor, size_t need, int32_t *out_delta) {
+    if (need > (size_t)INT32_MAX) return 0;
+    if (block >= anchor) {
+        uintptr_t diff = block - anchor;
+        if (diff > (uintptr_t)INT32_MAX || need > (uintptr_t)INT32_MAX - diff) return 0;
+        *out_delta = (int32_t)diff;
+        return 1;
+    }
+    uintptr_t diff = anchor - block;
+    if (diff > (uintptr_t)INT32_MAX + 1u) return 0;
+    *out_delta = (int32_t)(-(int64_t)diff);
+    return 1;
+}
+
+/* +/-2 GiB near-address mmap probe around m1->globals_data (proven 50/50 on
+ * attempt 1 under macOS ASLR + Rosetta 2 in #1719). Never uses MAP_FIXED. */
+static int dcDefaultAllocNearGlobals(uintptr_t anchor, size_t need, void **out_block,
+                                     size_t *out_map_size, int32_t *out_delta) {
+    long page_raw = sysconf(_SC_PAGESIZE);
+    size_t page_size = page_raw > 0 ? (size_t)page_raw : 4096u;
+    size_t map_size = need == 0 ? page_size : ((need + page_size - 1u) & ~(page_size - 1u));
+    if (map_size == 0 || map_size < need) return 0;
+
+    static const size_t initial_strides[] = {
+        1u << 20, 2u << 20, 4u << 20, 8u << 20
+    };
+    const uintptr_t min_hint = (uintptr_t)UINT64_C(0x100000000);
+    const uintptr_t page_mask = ~(uintptr_t)(page_size - 1u);
+
+    for (size_t step = 0; step < sizeof(initial_strides) / sizeof(initial_strides[0]) + 124u; ++step) {
+        size_t stride = step < 4u ? initial_strides[step] : (step - 3u) * (16u << 20);
+        for (int sign = 0; sign < 2; ++sign) {
+            uintptr_t hint = 0;
+            if (sign == 0) {
+                if (anchor > UINTPTR_MAX - stride) continue;
+                hint = (anchor + stride) & page_mask;
+            } else {
+                if (anchor <= stride) continue;
+                hint = (anchor - stride) & page_mask;
+            }
+            if (hint < min_hint) continue;
+            void *mapped = mmap((void *)hint, map_size, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (mapped == MAP_FAILED) continue;
+            int32_t delta = 0;
+            if (dcDeltaInRange((uintptr_t)mapped, anchor, need, &delta)) {
+                *out_block = mapped;
+                *out_map_size = map_size;
+                *out_delta = delta;
+                return 1;
+            }
+            munmap(mapped, map_size);
+        }
+    }
+    return 0;
+}
 
 #if defined(MGT_MAILBOX_RUNTIME_TEST)
 /* The test owns every address it hands the consumer. */
@@ -189,15 +328,22 @@ static int dcPlatformImage(const char *file_name, uintptr_t *base) {
     return found;
 }
 
-/* An export of exactly this loaded image, never one interposed from another. */
+/* An export of exactly this loaded image, never one interposed from another.
+ * Uses RTLD_MAIN_ONLY for MH_EXECUTE (dlopen(..., RTLD_NOLOAD) can fail on the
+ * main executable under macOS/Rosetta) and dlopen(RTLD_NOLOAD) for dylibs. */
 static void *dcPlatformExport(uintptr_t image, const char *symbol) {
     Dl_info info;
-    if (!dladdr((const void *)image, &info) || (uintptr_t)info.dli_fbase != image || info.dli_fname == NULL)
-        return NULL;
-    void *handle = dlopen(info.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
-    if (handle == NULL) return NULL;
-    void *address = dlsym(handle, symbol);
-    dlclose(handle);
+    void *address = NULL;
+    if (image == (uintptr_t)_dyld_get_image_header(0)) {
+        address = dlsym(RTLD_MAIN_ONLY, symbol);
+    } else {
+        if (!dladdr((const void *)image, &info) || (uintptr_t)info.dli_fbase != image || info.dli_fname == NULL)
+            return NULL;
+        void *handle = dlopen(info.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+        if (handle == NULL) return NULL;
+        address = dlsym(handle, symbol);
+        dlclose(handle);
+    }
     if (address == NULL || !dladdr(address, &info) || (uintptr_t)info.dli_fbase != image) return NULL;
     return address;
 }
@@ -232,18 +378,28 @@ static int dcPlatformWriteSlot(uintptr_t slot, uintptr_t expected, uintptr_t val
     if (changed_protection
         && mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection) != KERN_SUCCESS)
         return INSTALL_RESTART_REQUIRED;
-    /* Someone else changed the pointer since it was checked. */
     return swapped ? 0 : INSTALL_RESTART_REQUIRED;
 }
+
+/* #1719 Variant B: Rosetta 2 instruction-cache invalidation for 12-byte entry
+ * jumps on RWX JIT pages (avoids removing PROT_EXEC across shared pages). */
+static void dcPlatformFlushICache(void *address, size_t size) {
+    sys_icache_invalidate(address, size);
+}
+
+static int dcPlatformAllocNearGlobals(uintptr_t anchor, size_t need, void **out_block,
+                                      size_t *out_map_size, int32_t *out_delta) {
+    return dcDefaultAllocNearGlobals(anchor, need, out_block, out_map_size, out_delta);
+}
 #endif
+
+/* -------------------- Mach-O image & symbol parsing -------------------- */
 
 static void dcReleaseMachO(DCMachO *image) {
     free(image->commands);
     image->commands = NULL;
 }
 
-/* Read a loaded 64-bit x86_64 image's load commands and the tables this file
- * uses. Addresses come from the image itself, never from the request. */
 static int dcParseMachO(uintptr_t base, DCMachO *image) {
     memset(image, 0, sizeof(*image));
     uint32_t header[8];
@@ -316,8 +472,6 @@ invalid:
     return 0;
 }
 
-/* A __LINKEDIT table, after checking that it lies inside the mapped segment
- * and that both ends of it are readable. */
 static const uint8_t *dcLinkedit(const DCMachO *image, uint64_t offset, uint64_t size) {
     if (!image->has_linkedit || size == 0 || offset < image->linkedit_fileoff
         || offset - image->linkedit_fileoff > image->linkedit_filesize
@@ -329,14 +483,12 @@ static const uint8_t *dcLinkedit(const DCMachO *image, uint64_t offset, uint64_t
     return (const uint8_t *)address;
 }
 
-/* Symbol names are compared within the string table, never past it. */
 static int dcSymbolNamed(const DCMachO *image, const uint8_t *strings, uint32_t strx, const char *name) {
     size_t length = strlen(name);
     return strx < image->strsize && image->strsize - strx > length
         && memcmp(strings + strx, name, length + 1) == 0;
 }
 
-/* The one defined local or external data symbol of that name in the image. */
 static int dcFindDefinedSymbol(const DCMachO *image, const char *name, uintptr_t *address) {
     if (!image->has_symtab || image->nsyms == 0) return 0;
     const DCNList *symbols = (const DCNList *)dcLinkedit(image, image->symoff, (uint64_t)image->nsyms * sizeof(DCNList));
@@ -354,7 +506,6 @@ static int dcFindDefinedSymbol(const DCMachO *image, const char *name, uintptr_t
     return found == 1;
 }
 
-/* Every symbol-pointer slot in the image that imports this symbol. */
 static int dcFindImportSlots(const DCMachO *image, const char *name, uintptr_t *slots, int capacity) {
     if (!image->has_symtab || !image->has_dysymtab || image->nsyms == 0 || image->nindirectsyms == 0) return -1;
     const DCNList *symbols = (const DCNList *)dcLinkedit(image, image->symoff, (uint64_t)image->nsyms * sizeof(DCNList));
@@ -401,7 +552,6 @@ static int dcFindImportSlots(const DCMachO *image, const char *name, uintptr_t *
     return found;
 }
 
-/* The single loaded image with this file name, carrying the expected UUID. */
 static int dcVerifyImage(const char *file_name, uintptr_t base, const uint8_t expected[16], int executable,
                          DCMachO *image, char *output, size_t capacity) {
     char message[160];
@@ -427,6 +577,8 @@ static int dcVerifyImage(const char *file_name, uintptr_t base, const uint8_t ex
     return 0;
 }
 
+/* -------------------- HashLink 1.10 verification & JIT -------------------- */
+
 static int dcNameEquals(const hl_uchar *name, const char *ascii) {
     if (name == NULL) return 0;
     size_t index = 0;
@@ -439,48 +591,78 @@ static int dcClassNamed(const hl_type *type, const char *name) {
     return type != NULL && type->kind == HL_HOBJ && type->obj != NULL && dcNameEquals(type->obj->name, name);
 }
 
-/* HashLink's loaded hlboot.dat module, found through the launcher's
- * module.c statics and pinned by its bytecode table sizes. */
+static int dcSameTypeIndex(const hl_code *a, const hl_type *ta, const hl_code *b, const hl_type *tb) {
+    if (ta == NULL || tb == NULL) return 0;
+    ptrdiff_t ia = ta - a->types;
+    ptrdiff_t ib = tb - b->types;
+    return ia >= 0 && ia < a->ntypes && ib >= 0 && ib < b->ntypes && ia == ib;
+}
+
+/* Resolve the launcher's LC_SYMTAB locals (_cur_modules, _modules_count,
+ * _call_jit_c2hl, _call_jit_hl2c) and prove the live hl_module/hl_code
+ * matches the pinned HashLink 1.10 hlboot.dat layout. Changes nothing. */
 static int dcResolveModule(const DCMachO *executable, DCRuntime *candidate, char *output, size_t capacity) {
-    uintptr_t modules_address = 0, count_address = 0, modules = 0, module = 0;
-    if (!dcFindDefinedSymbol(executable, "_cur_modules", &modules_address))
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot find the HashLink module list in deadcells");
-    if (dcFindDefinedSymbol(executable, "_modules_count", &count_address)) {
-        int count = 0;
-        if (!dcRead(count_address, &count, sizeof(count)) || count != 1)
-            return failure(output, capacity, INSTALL_FAILURE, "Dead Cells must run exactly one HashLink module");
-    }
-    hl_module header;
-    hl_code code;
-    if (!dcRead(modules_address, &modules, sizeof(modules)) || modules == 0
-        || !dcRead(modules, &module, sizeof(module)) || module == 0
-        || !dcRead(module, &header, sizeof(header)) || header.code == NULL
-        || !dcRead((uintptr_t)header.code, &code, sizeof(code)))
+    uintptr_t cur_modules_addr = 0, modules_count_addr = 0, c2hl_addr = 0, hl2c_addr = 0;
+    if (!dcFindDefinedSymbol(executable, "_cur_modules", &cur_modules_addr))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot find _cur_modules in deadcells");
+    if (!dcFindDefinedSymbol(executable, "_modules_count", &modules_count_addr))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot find _modules_count in deadcells");
+    if (!dcFindDefinedSymbol(executable, "_call_jit_c2hl", &c2hl_addr))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot find _call_jit_c2hl in deadcells");
+    if (!dcFindDefinedSymbol(executable, "_call_jit_hl2c", &hl2c_addr))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot find _call_jit_hl2c in deadcells");
+
+    int count = 0;
+    uintptr_t modules = 0, module_ptr = 0;
+    void *c2hl_val = NULL, *hl2c_val = NULL;
+    if (!dcRead(modules_count_addr, &count, sizeof(count)) || count != 1)
+        return failure(output, capacity, INSTALL_FAILURE, "Dead Cells must run exactly one HashLink module");
+    if (!dcRead(c2hl_addr, &c2hl_val, sizeof(c2hl_val)) || !dcRead(hl2c_addr, &hl2c_val, sizeof(hl2c_val)))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot read HashLink JIT trampoline locals");
+
+    hl_module m1;
+    hl_code c1;
+    if (!dcRead(cur_modules_addr, &modules, sizeof(modules)) || modules == 0
+        || !dcRead(modules, &module_ptr, sizeof(module_ptr)) || module_ptr == 0
+        || !dcRead(module_ptr, &m1, sizeof(m1)) || m1.code == NULL
+        || !dcRead((uintptr_t)m1.code, &c1, sizeof(c1)))
         return failure(output, capacity, INSTALL_FAILURE, "HashLink module is not loaded yet");
-    hl_type probe;
-    if (code.version != DC_HL_CODE_VERSION || code.ntypes != DC_HL_CODE_TYPES
-        || code.nglobals != DC_HL_CODE_GLOBALS || code.nnatives != DC_HL_CODE_NATIVES
-        || code.nfunctions != DC_HL_CODE_FUNCTIONS || code.types == NULL
-        || !dcRead((uintptr_t)code.types, &probe, sizeof(probe))
-        || !dcRead((uintptr_t)(code.types + code.ntypes - 1), &probe, sizeof(probe)))
+
+    if (m1.globals_indexes == NULL || m1.globals_data == NULL || m1.functions_ptrs == NULL
+        || m1.functions_indexes == NULL)
+        return failure(output, capacity, INSTALL_FAILURE, "HashLink module tables are incomplete");
+
+    if (c1.version != DC_EXPECTED_HL_VERSION
+#if !defined(DC_SKIP_PINNED_STOCK_COUNTS)
+        || c1.ntypes != DC_EXPECTED_NTYPES || c1.nglobals != DC_EXPECTED_NGLOBALS
+        || c1.nnatives != DC_EXPECTED_NNATIVES || c1.nfunctions != DC_EXPECTED_NFUNCTIONS
+        || c1.nfloats != DC_EXPECTED_NFLOATS || c1.nconstants != DC_EXPECTED_NCONSTANTS
+#endif
+        || c1.ntypes <= 0 || c1.nglobals < 0 || c1.nnatives < 0 || c1.nfunctions <= 0
+        || c1.types == NULL || c1.functions == NULL
+        || (c1.nglobals > 0 && c1.globals == NULL)
+        || (c1.nnatives > 0 && c1.natives == NULL))
         return failure(output, capacity, INSTALL_FAILURE, "Loaded HashLink bytecode is not the supported hlboot.dat");
-    hl_type *game = NULL;
-    for (int index = 0; index < code.ntypes; ++index) {
-        hl_type *type = code.types + index;
-        if (!dcClassNamed(type, "pr.Game")) continue;
-        if (game != NULL) return failure(output, capacity, INSTALL_FAILURE, "HashLink defines pr.Game twice");
-        game = type;
-    }
-    void *class_object = NULL;
-    if (game == NULL || game->obj->global_value == NULL
-        || !dcRead((uintptr_t)game->obj->global_value, &class_object, sizeof(class_object)) || class_object == NULL)
-        return failure(output, capacity, INSTALL_FAILURE, "HashLink class pr.Game is unavailable");
-    candidate->game_type = game;
+
+    hl_type t_probe;
+    hl_function f_probe;
+    if (!dcRead((uintptr_t)c1.types, &t_probe, sizeof(t_probe))
+        || !dcRead((uintptr_t)(c1.types + c1.ntypes - 1), &t_probe, sizeof(t_probe))
+        || !dcRead((uintptr_t)c1.functions, &f_probe, sizeof(f_probe))
+        || !dcRead((uintptr_t)(c1.functions + c1.nfunctions - 1), &f_probe, sizeof(f_probe)))
+        return failure(output, capacity, INSTALL_FAILURE, "HashLink code tables are not readable");
+
+    candidate->cur_modules = (hl_module ***)cur_modules_addr;
+    candidate->modules_count = (int *)modules_count_addr;
+    candidate->call_jit_c2hl = (void **)c2hl_addr;
+    candidate->call_jit_hl2c = (void **)hl2c_addr;
+    candidate->m1 = (hl_module *)module_ptr;
     return 0;
 }
 
-/* Prove every image, resolve the HashLink runtime and find the import slots.
- * Changes nothing. */
+/* Prove every image, resolve all HL 1.10 launcher/libhl exports and Mach-O
+ * LC_SYMTAB locals, verify m1/c1 layout, and locate sdl.hdll import slots.
+ * Mutates nothing. */
 static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int *slot_count,
                     char *output, size_t capacity) {
     static const uint8_t executable_uuid[16] = { MGT_SUPPORTED_GAME_UUID_BYTES };
@@ -502,20 +684,31 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     candidate->sdl_hdll = sdl_hdll.base;
     candidate->libsdl2 = libsdl2.base;
 
+#define RESOLVE_EXE(field, type, symbol) \
+    if ((candidate->field = (type)dcPlatformExport(executable.base, symbol)) == NULL) { \
+        result = failure(output, capacity, INSTALL_FAILURE, "deadcells does not export " symbol); \
+        goto release_all; \
+    }
+    RESOLVE_EXE(code_read, HLCodeRead, "hl_code_read")
+    RESOLVE_EXE(module_alloc, HLModuleAlloc, "hl_module_alloc")
+    RESOLVE_EXE(jit_alloc, HLJitAlloc, "hl_jit_alloc")
+    RESOLVE_EXE(jit_init, HLJitInit, "hl_jit_init")
+    RESOLVE_EXE(jit_function, HLJitFunction, "hl_jit_function")
+    RESOLVE_EXE(jit_code, HLJitCode, "hl_jit_code")
+    RESOLVE_EXE(jit_patch_method, HLJitPatchMethod, "hl_jit_patch_method")
+    RESOLVE_EXE(jit_free, HLJitFree, "hl_jit_free")
+#undef RESOLVE_EXE
+
 #define RESOLVE_LIBHL(field, type, symbol) \
     if ((candidate->field = (type)dcPlatformExport(libhl.base, symbol)) == NULL) { \
         result = failure(output, capacity, INSTALL_FAILURE, "libhl does not export " symbol); \
         goto release_all; \
     }
-    RESOLVE_LIBHL(hash, HLHashUTF8, "hl_hash_utf8")
-    RESOLVE_LIBHL(get_rt, HLGetObjRT, "hl_get_obj_rt")
-    RESOLVE_LIBHL(geti, HLDynGetI, "hl_dyn_geti")
-    RESOLVE_LIBHL(seti, HLDynSetI, "hl_dyn_seti")
-    RESOLVE_LIBHL(getp, HLDynGetP, "hl_dyn_getp")
-    RESOLVE_LIBHL(getd, HLDynGetD, "hl_dyn_getd")
-    RESOLVE_LIBHL(setd, HLDynSetD, "hl_dyn_setd")
+    RESOLVE_LIBHL(type_size, HLTypeSize, "hl_type_size")
     RESOLVE_LIBHL(add_root, HLAddRoot, "hl_add_root")
+    RESOLVE_LIBHL(flush_proto, HLFlushProto, "hl_flush_proto")
 #undef RESOLVE_LIBHL
+
     candidate->swap_window = (DCSwapWindowFn)dcPlatformExport(libsdl2.base, "SDL_GL_SwapWindow");
     if (candidate->swap_window == NULL) {
         result = failure(output, capacity, INSTALL_FAILURE, "libSDL2 does not export SDL_GL_SwapWindow");
@@ -527,15 +720,6 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
         goto release_all;
     }
     result = dcResolveModule(&executable, candidate, output, capacity);
-    if (result != 0) goto release_all;
-#define HASH(field, name) candidate->field = candidate->hash(name);
-    HASH(h_ME, "ME") HASH(h_hero, "hero") HASH(h_data, "data") HASH(h_user, "user")
-    HASH(h_itemMeta, "itemMeta") HASH(h_curRunId, "curRunId") HASH(h_money, "money") HASH(h_cells, "cells")
-    HASH(h_life, "life") HASH(h_maxLife, "maxLife") HASH(h_level, "_level") HASH(h_uniqId, "uniqId")
-    HASH(h_map, "map") HASH(h_id, "id") HASH(h_bytes, "bytes") HASH(h_length, "length")
-    HASH(h_debt, "debt") HASH(h_curseCounter, "curseCounter") HASH(h_gameTimeS, "gameTimeS")
-    HASH(h_stopGameTime, "stopGameTime") HASH(h_assistMapRevealed, "assistMapRevealed")
-#undef HASH
 
 release_all:
     dcReleaseMachO(&libsdl2);
@@ -548,6 +732,605 @@ release_executable:
     return result;
 }
 
+/* Verify that parsed slim overlay c2 matches live stock c1 byte-for-byte in
+ * every invariant required for in-process HL 1.10 hot patching, validates the
+ * 8 DirectOverlayABI bridge globals, and extracts the list of modified
+ * functions (every function with nops > 0). Changes nothing. */
+static int dcVerifyOverlayParity(const hl_code *c1, const hl_code *c2, int *out_findexes, int *out_count,
+                                 char *output, size_t capacity) {
+    if (c2->version != c1->version || c2->ntypes != c1->ntypes || c2->nnatives != c1->nnatives
+        || c2->nfunctions != c1->nfunctions || c2->nfloats != c1->nfloats
+        || c2->nconstants != c1->nconstants || c2->entrypoint != c1->entrypoint)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct overlay header counts do not match stock hlboot.dat");
+
+    if (c2->nints < c1->nints || c2->nstrings < c1->nstrings
+        || c2->nglobals < c1->nglobals + DC_DIRECT_BRIDGE_GLOBAL_COUNT)
+        return failure(output, capacity, INSTALL_FAILURE,
+                       "Direct overlay is missing appended ints, strings, or bridge globals");
+
+    for (int i = 0; i < c1->ntypes; ++i) {
+        const hl_type *t1 = c1->types + i;
+        const hl_type *t2 = c2->types + i;
+        if (t1->kind != t2->kind)
+            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay altered a HashLink type kind");
+        if (t1->kind == HL_HFUN || t1->kind == HL_HMETHOD) {
+            if (t1->fun == NULL || t2->fun == NULL || t1->fun->nargs != t2->fun->nargs
+                || !dcSameTypeIndex(c1, t1->fun->ret, c2, t2->fun->ret))
+                return failure(output, capacity, INSTALL_FAILURE, "Direct overlay altered a function type signature");
+            for (int a = 0; a < t1->fun->nargs; ++a) {
+                if (!dcSameTypeIndex(c1, t1->fun->args[a], c2, t2->fun->args[a]))
+                    return failure(output, capacity, INSTALL_FAILURE,
+                                   "Direct overlay altered a function type argument");
+            }
+        } else if (t1->kind == HL_HENUM) {
+            if (t1->tenum == NULL || t2->tenum == NULL || t1->tenum->nconstructs != t2->tenum->nconstructs)
+                return failure(output, capacity, INSTALL_FAILURE, "Direct overlay altered an enum construct count");
+            for (int k = 0; k < t1->tenum->nconstructs; ++k) {
+                const hl_enum_construct *k1 = t1->tenum->constructs + k;
+                const hl_enum_construct *k2 = t2->tenum->constructs + k;
+                if (k1->nparams != k2->nparams)
+                    return failure(output, capacity, INSTALL_FAILURE, "Direct overlay altered an enum construct arity");
+                for (int p = 0; p < k1->nparams; ++p) {
+                    if (!dcSameTypeIndex(c1, k1->params[p], c2, k2->params[p]))
+                        return failure(output, capacity, INSTALL_FAILURE,
+                                       "Direct overlay altered an enum construct parameter type");
+                }
+            }
+        } else if (t1->kind == HL_HOBJ || t1->kind == HL_HSTRUCT) {
+            if (t1->obj == NULL || t2->obj == NULL || t1->obj->nfields != t2->obj->nfields
+                || t1->obj->nproto != t2->obj->nproto || t1->obj->nbindings != t2->obj->nbindings)
+                return failure(output, capacity, INSTALL_FAILURE, "Direct overlay altered an object type layout");
+        }
+    }
+
+    for (int i = 0; i < c1->nglobals; ++i) {
+        if (!dcSameTypeIndex(c1, c1->globals[i], c2, c2->globals[i]))
+            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay altered a stock global type");
+    }
+
+    static const hl_type_kind expected_bridge[DC_DIRECT_BRIDGE_GLOBAL_COUNT] = {
+        HL_HI32, HL_HBYTES, HL_HI32, HL_HI32, HL_HI32, HL_HI32, HL_HOBJ, HL_HI32
+    };
+    for (int b = 0; b < DC_DIRECT_BRIDGE_GLOBAL_COUNT; ++b) {
+        const hl_type *gt = c2->globals[c1->nglobals + b];
+        if (gt == NULL || gt->kind != expected_bridge[b])
+            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay bridge global ABI mismatch");
+        if (b == DC_GLOBAL_RESP_TEXT) {
+            ptrdiff_t idx = gt - c2->types;
+            if (idx < 0 || idx >= c1->ntypes || !dcClassNamed(c1->types + idx, "String"))
+                return failure(output, capacity, INSTALL_FAILURE,
+                               "Direct overlay responseText bridge global is not String");
+        }
+    }
+    for (int i = c1->nglobals; i < c2->nglobals; ++i) {
+        if (c2->globals[i] == NULL || c2->globals[i]->kind == HL_HFUN)
+            return failure(output, capacity, INSTALL_FAILURE,
+                           "Direct overlay contains an unsupported appended HFUN global");
+    }
+
+    int count = 0;
+    int has_boot_update = 0;
+    int total_slots = c1->nfunctions + c1->nnatives;
+    for (int i = 0; i < c1->nfunctions; ++i) {
+        const hl_function *f1 = c1->functions + i;
+        const hl_function *f2 = c2->functions + i;
+        if (f1->findex != f2->findex || f2->findex < 0 || f2->findex >= total_slots
+            || !dcSameTypeIndex(c1, f1->type, c2, f2->type))
+            return failure(output, capacity, INSTALL_FAILURE,
+                           "Direct overlay altered function order, findex, or signature");
+        if (f2->nops > 0) {
+            if (count >= DC_MAX_PATCHED_FUNCTIONS)
+                return failure(output, capacity, INSTALL_FAILURE, "Direct overlay exceeds maximum patched functions");
+            out_findexes[count++] = f2->findex;
+            if (f2->findex == DC_EXPECTED_BOOT_UPDATE_FINDEX) has_boot_update = 1;
+        }
+    }
+    if (count == 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct overlay contains no patched functions");
+#if !defined(DC_SKIP_PINNED_STOCK_COUNTS)
+    if (!has_boot_update)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct overlay is missing Boot.update (fn 6130)");
+#else
+    (void)has_boot_update;
+#endif
+    *out_count = count;
+    return 0;
+}
+
+static void dcFlushAllProtos(const DCRuntime *rt) {
+    hl_code *c1 = rt->m1->code;
+    for (int i = 0; i < c1->ntypes; ++i) {
+        hl_type *t = c1->types + i;
+        /* Only call hl_flush_proto when hl_get_obj_proto has already populated
+         * rt->methods/bindings (HashLink 1.10 obj.c:395 checks !rt, not !rt->methods,
+         * so calling hl_flush_proto on a class that ran hl_get_obj_rt without
+         * hl_get_obj_proto dereferences NULL rt->bindings[i].ptr). */
+        if ((t->kind == HL_HOBJ || t->kind == HL_HSTRUCT) && t->obj != NULL
+            && t->obj->rt != NULL && t->obj->rt->methods != NULL)
+            rt->flush_proto(t);
+    }
+}
+
+/* Commit 12-byte entry jumps (Variant B: hl_jit_patch_method +
+ * sys_icache_invalidate(old, 12)) followed by hl_flush_proto. */
+static void dcCommitOverlayEntries(const DCRuntime *rt) {
+    hl_module *m1 = rt->m1;
+    for (int k = 0; k < overlay.count; ++k) {
+        int fi = overlay.findex[k];
+        m1->functions_ptrs[fi] = overlay.new_entry[k];
+        rt->jit_patch_method(overlay.old_entry[k], m1->functions_ptrs + fi);
+        dcPlatformFlushICache(overlay.old_entry[k], DC_PATCH_PROLOGUE_BYTES);
+    }
+    dcFlushAllProtos(rt);
+    overlay.patched = 1;
+}
+
+/* Restore all saved 12-byte prologues + m1->functions_ptrs + hl_flush_proto.
+ * Never frees c2, m2, jit_code, or the GC-rooted globals block. */
+static int dcRevertOverlay(const DCRuntime *rt) {
+    if (!overlay.loaded || !overlay.patched || rt->m1 == NULL) return 0;
+    hl_module *m1 = rt->m1;
+    if (bridge.req_bytes != NULL) *bridge.req_bytes = NULL;
+    if (bridge.req_len != NULL) *bridge.req_len = 0;
+    for (int k = overlay.count - 1; k >= 0; --k) {
+        int fi = overlay.findex[k];
+        memcpy(overlay.old_entry[k], overlay.saved[k], DC_PATCH_PROLOGUE_BYTES);
+        dcPlatformFlushICache(overlay.old_entry[k], DC_PATCH_PROLOGUE_BYTES);
+        m1->functions_ptrs[fi] = overlay.old_entry[k];
+    }
+    dcFlushAllProtos(rt);
+    overlay.patched = 0;
+    return overlay.count;
+}
+
+/* Re-apply already-compiled overlay entries after a clean revert. */
+static int dcReapplyOverlay(const DCRuntime *rt, char *output, size_t capacity) {
+    if (!overlay.loaded)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct overlay is not loaded");
+    if (overlay.patched) return 0;
+    hl_module *m1 = rt->m1;
+    for (int k = 0; k < overlay.count; ++k) {
+        uint8_t current[DC_PATCH_PROLOGUE_BYTES];
+        if (m1->functions_ptrs[overlay.findex[k]] != overlay.old_entry[k]
+            || !dcRead((uintptr_t)overlay.old_entry[k], current, sizeof(current))
+            || memcmp(current, overlay.saved[k], sizeof(current)) != 0)
+            return failure(output, capacity, INSTALL_RESTART_REQUIRED,
+                           "Stock HashLink entry prologues changed since revert");
+    }
+    dcCommitOverlayEntries(rt);
+    return 0;
+}
+
+static int dcFindCompareFindex(const hl_type *t) {
+    if (t == NULL || (t->kind != HL_HOBJ && t->kind != HL_HSTRUCT) || t->obj == NULL || t->obj->proto == NULL)
+        return -1;
+    const hl_type_obj *o = t->obj;
+    for (int i = 0; i < o->nproto; ++i) {
+        if (dcNameEquals(o->proto[i].name, "__compare")) return o->proto[i].findex;
+    }
+    return -1;
+}
+
+typedef struct {
+    hl_runtime_obj *rt;
+    void *saved_compare_fun;
+} DCSavedCompareFun;
+
+/* Atomically parse, verify, near-allocate appended globals, JIT-compile all
+ * patched functions, register GC roots, and commit 12-byte entry jumps.
+ * Any failure before GC-root registration / commit mutates zero live HL state. */
+static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay_bytes, size_t overlay_size,
+                                     char *output, size_t capacity) {
+    if (overlay_bytes == NULL || overlay_size == 0 || overlay_size > DC_MAX_OVERLAY_BYTES
+        || overlay_size > (size_t)INT32_MAX)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct overlay buffer is empty or exceeds size limit");
+
+    char *err = NULL;
+    hl_code *c2 = rt->code_read(overlay_bytes, (int)overlay_size, &err);
+    if (c2 == NULL || err != NULL)
+        return failure(output, capacity, INSTALL_FAILURE,
+                       err != NULL ? err : "hl_code_read failed on Direct overlay");
+
+    hl_module *m1 = rt->m1;
+    hl_code *c1 = m1->code;
+    int findexes[DC_MAX_PATCHED_FUNCTIONS];
+    int nf = 0;
+    int status = dcVerifyOverlayParity(c1, c2, findexes, &nf, output, capacity);
+    if (status != 0) return status;
+
+    /* Pre-verify every target entry point is readable and distinct before
+     * allocating or compiling anything. */
+    void *old_entries[DC_MAX_PATCHED_FUNCTIONS];
+    uint8_t saved_prologues[DC_MAX_PATCHED_FUNCTIONS][DC_PATCH_PROLOGUE_BYTES];
+    for (int k = 0; k < nf; ++k) {
+        int fi = findexes[k];
+        void *old_fn = m1->functions_ptrs[fi];
+        if (old_fn == NULL || !dcRead((uintptr_t)old_fn, saved_prologues[k], DC_PATCH_PROLOGUE_BYTES))
+            return failure(output, capacity, INSTALL_FAILURE,
+                           "Target HashLink function entry point is null or unreadable");
+        for (int prev = 0; prev < k; ++prev) {
+            if (old_entries[prev] == old_fn)
+                return failure(output, capacity, INSTALL_FAILURE,
+                               "Duplicate target HashLink function entry point");
+        }
+        old_entries[k] = old_fn;
+    }
+
+    hl_module *m2 = rt->module_alloc(c2);
+    if (m2 == NULL)
+        return failure(output, capacity, INSTALL_FAILURE, "hl_module_alloc failed for Direct overlay");
+
+    int *gidx = malloc(sizeof(int) * (size_t)c2->nglobals);
+    if (gidx == NULL)
+        return failure(output, capacity, INSTALL_FAILURE, "Out of memory allocating globals_indexes");
+    if (c1->nglobals > 0)
+        memcpy(gidx, m1->globals_indexes, sizeof(int) * (size_t)c1->nglobals);
+
+    size_t extra = 0;
+    for (int i = c1->nglobals; i < c2->nglobals; ++i) {
+        hl_type *t = c2->globals[i];
+        int sz = rt->type_size(t);
+        if (sz < 0 || (size_t)sz > 64u) {
+            free(gidx);
+            return failure(output, capacity, INSTALL_FAILURE, "Unexpected HashLink appended global size");
+        }
+        if (t->kind != HL_HVOID && sz > 0) {
+            size_t align = (size_t)sz;
+            if ((align & (align - 1u)) == 0) extra = (extra + align - 1u) & ~(align - 1u);
+        }
+        if (extra > DC_MAX_APPENDED_GLOBALS_BYTES || (size_t)sz > DC_MAX_APPENDED_GLOBALS_BYTES - extra) {
+            free(gidx);
+            return failure(output, capacity, INSTALL_FAILURE, "Appended globals block exceeds size limit");
+        }
+        gidx[i] = (int)extra;
+        extra += (size_t)sz;
+    }
+
+    void *block = NULL;
+    size_t map_size = 0;
+    int32_t delta = 0;
+    if (!dcPlatformAllocNearGlobals((uintptr_t)m1->globals_data, extra, &block, &map_size, &delta)) {
+        free(gidx);
+        return failure(output, capacity, INSTALL_FAILURE,
+                       "Cannot allocate appended globals within +/-2 GiB of m1->globals_data");
+    }
+    for (int i = c1->nglobals; i < c2->nglobals; ++i) {
+        int64_t shifted = (int64_t)gidx[i] + (int64_t)delta;
+        if (shifted < INT32_MIN || shifted > INT32_MAX) {
+            munmap(block, map_size);
+            free(gidx);
+            return failure(output, capacity, INSTALL_FAILURE, "Appended global offset overflows signed 32-bit index");
+        }
+        gidx[i] = (int)shifted;
+    }
+
+    free(m2->globals_data);
+    free(m2->globals_indexes);
+    m2->globals_data = m1->globals_data;
+    m2->globals_indexes = gidx;
+
+    /* Alias every stock type so runtime types, vtables, class globals, and
+     * Std.is identity match the running module. */
+    for (int i = 0; i < c1->ntypes; ++i) c2->types[i] = c1->types[i];
+
+    int total_slots = c2->nfunctions + c2->nnatives;
+    m2->functions_hashes = calloc((size_t)c2->nfunctions, sizeof(int));
+    if (m2->functions_hashes == NULL) {
+        munmap(block, map_size);
+        return failure(output, capacity, INSTALL_FAILURE, "Out of memory allocating functions_hashes");
+    }
+    for (int i = 0; i < c2->nfunctions; ++i) {
+        hl_function *f = c2->functions + i;
+        m2->functions_indexes[f->findex] = i;
+        m2->ctx.functions_types[f->findex] = f->type;
+        m2->functions_hashes[i] = m1->functions_indexes[f->findex];
+        m2->functions_ptrs[f->findex] = NULL;
+    }
+    for (int i = 0; i < c2->nnatives; ++i) {
+        hl_native *n = c2->natives + i;
+        if (n->findex < 0 || n->findex >= total_slots) {
+            munmap(block, map_size);
+            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay native findex out of range");
+        }
+        m2->functions_indexes[n->findex] = i + c2->nfunctions;
+        m2->ctx.functions_types[n->findex] = n->t;
+        m2->functions_ptrs[n->findex] = m1->functions_ptrs[n->findex];
+    }
+
+    /* HashLink 1.10 quirk (obj.c:268 vs obj.c:382, jit.c:2141):
+     * Before hl_get_obj_proto runs, rt->compareFun holds the integer findex of
+     * __compare; afterwards it holds the native code pointer. jit.c's op_jump
+     * (OJEq/OJNotEq on HOBJ) casts rt->compareFun directly to an int findex!
+     * Temporarily substitute the integer findex during hl_jit_function, then
+     * restore the exact runtime pointers immediately afterwards. */
+    DCSavedCompareFun *saved_cmp = NULL;
+    int saved_cmp_count = 0;
+    int saved_cmp_cap = 0;
+    for (int i = 0; i < c1->ntypes; ++i) {
+        hl_type *t = c1->types + i;
+        if ((t->kind != HL_HOBJ && t->kind != HL_HSTRUCT) || t->obj == NULL
+            || t->obj->rt == NULL || t->obj->rt->compareFun == NULL)
+            continue;
+        int cmp_fi = dcFindCompareFindex(t);
+        if (cmp_fi < 0) continue;
+        if (saved_cmp_count == saved_cmp_cap) {
+            int next_cap = saved_cmp_cap == 0 ? 16 : saved_cmp_cap * 2;
+            DCSavedCompareFun *grown = realloc(saved_cmp, sizeof(*saved_cmp) * (size_t)next_cap);
+            if (grown == NULL) {
+                for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
+                free(saved_cmp);
+                munmap(block, map_size);
+                return failure(output, capacity, INSTALL_FAILURE, "Out of memory saving compareFun pointers");
+            }
+            saved_cmp = grown;
+            saved_cmp_cap = next_cap;
+        }
+        saved_cmp[saved_cmp_count++] = (DCSavedCompareFun){ t->obj->rt, t->obj->rt->compareFun };
+        t->obj->rt->compareFun = (void *)(intptr_t)cmp_fi;
+    }
+
+    /* Atomic JIT compilation of all modified functions into a fresh executable
+     * block. Nothing in m1 or libhl GC roots is mutated until this succeeds. */
+    jit_ctx *ctx = rt->jit_alloc();
+    if (ctx == NULL) {
+        for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
+        free(saved_cmp);
+        munmap(block, map_size);
+        return failure(output, capacity, INSTALL_FAILURE, "hl_jit_alloc failed");
+    }
+    rt->jit_init(ctx, m2);
+    for (int k = 0; k < nf; ++k) {
+        int fi = findexes[k];
+        int idx = m2->functions_indexes[fi];
+        if (idx < 0 || idx >= c2->nfunctions) {
+            for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
+            free(saved_cmp);
+            rt->jit_free(ctx, 0);
+            munmap(block, map_size);
+            return failure(output, capacity, INSTALL_FAILURE, "Direct overlay patched findex is not a function");
+        }
+        int pos = rt->jit_function(ctx, m2, c2->functions + idx);
+        if (pos <= 0) {
+            for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
+            free(saved_cmp);
+            rt->jit_free(ctx, 0);
+            munmap(block, map_size);
+            return failure(output, capacity, INSTALL_FAILURE, "hl_jit_function failed on Direct overlay");
+        }
+        m2->functions_ptrs[fi] = (void *)(intptr_t)pos;
+    }
+    for (int r = 0; r < saved_cmp_count; ++r) saved_cmp[r].rt->compareFun = saved_cmp[r].saved_compare_fun;
+    free(saved_cmp);
+
+    /* Fresh JIT context quirk (HashLink 1.10 jit.c:4161): reset call_jit_c2hl
+     * to NULL across hl_jit_code so the new context's static trampolines are
+     * rebased to the new code block, then restore both pointers immediately. */
+    void *old_c2hl = *rt->call_jit_c2hl;
+    void *old_hl2c = *rt->call_jit_hl2c;
+    *rt->call_jit_c2hl = NULL;
+    void *jit_code = rt->jit_code(ctx, m2, &m2->codesize, &m2->jit_debug, m1);
+    *rt->call_jit_c2hl = old_c2hl;
+    *rt->call_jit_hl2c = old_hl2c;
+    rt->jit_free(ctx, 0);
+
+    if (jit_code == NULL || m2->codesize <= 0) {
+        munmap(block, map_size);
+        return failure(output, capacity, INSTALL_FAILURE, "hl_jit_code failed on Direct overlay");
+    }
+    m2->jit_code = jit_code;
+
+    /* Register every pointer-typed appended global with hl_add_root BEFORE any
+     * patched code can execute. */
+    int gc_roots = 0;
+    for (int i = c1->nglobals; i < c2->nglobals; ++i) {
+        if (hl_type_is_ptr(c2->globals[i])) {
+            rt->add_root(m1->globals_data + m2->globals_indexes[i]);
+            ++gc_roots;
+        }
+    }
+
+    /* Bind the 8 DirectOverlayABI.h bridge globals at stock_nglobals + 0..7. */
+    int base_g = c1->nglobals;
+    bridge.req_seq = (int32_t *)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_REQ_SEQ]);
+    bridge.req_bytes = (const uint8_t **)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_REQ_BYTES]);
+    bridge.req_len = (int32_t *)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_REQ_LEN]);
+    bridge.started_seq = (int32_t *)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_STARTED_SEQ]);
+    bridge.resp_seq = (int32_t *)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_RESP_SEQ]);
+    bridge.resp_status = (int32_t *)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_RESP_STATUS]);
+    bridge.resp_text = (hl_string **)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_RESP_TEXT]);
+    bridge.frame_count = (int32_t *)(m1->globals_data + m2->globals_indexes[base_g + DC_GLOBAL_FRAME_COUNT]);
+
+    memset(&overlay, 0, sizeof(overlay));
+    overlay.loaded = 1;
+    overlay.count = nf;
+    overlay.c2 = c2;
+    overlay.m2 = m2;
+    overlay.globals_block = block;
+    overlay.globals_map_size = map_size;
+    overlay.gc_roots_added = gc_roots;
+    for (int k = 0; k < nf; ++k) {
+        int fi = findexes[k];
+        overlay.findex[k] = fi;
+        overlay.old_entry[k] = old_entries[k];
+        overlay.new_entry[k] = (unsigned char *)jit_code + (intptr_t)m2->functions_ptrs[fi];
+        memcpy(overlay.saved[k], saved_prologues[k], DC_PATCH_PROLOGUE_BYTES);
+    }
+
+    dcCommitOverlayEntries(rt);
+    return 0;
+}
+
+/* -------------------- Thin SwapWindow <-> Boot.update bridge -------------------- */
+
+static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
+    return status == DC_NOT_IN_RUN || status == DC_MALFORMED || status == DC_LAYOUT_MISMATCH;
+}
+
+static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
+                     uint64_t started) {
+    finishRequest(lease, request, MGT_MAILBOX_ERROR, status, message, strlen(message), started);
+}
+
+static void dcFenceUnknown(MailboxLease *lease, const MGTMailboxRequest *request, const char *message,
+                           uint64_t started) {
+    finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, DC_EXECUTION_ABORTED, message, strlen(message), started);
+}
+
+/* Decode HashLink String (UTF-16LE hl_uchar*) into ASCII receipt bytes. */
+static int dcDecodeReceiptString(const hl_string *str, char *out, size_t capacity, size_t *out_length) {
+    if (str == NULL || str->bytes == NULL || str->length <= 0 || (size_t)str->length > capacity) return 0;
+    int32_t len = str->length;
+    for (int32_t i = 0; i < len; ++i) {
+        hl_uchar ch = str->bytes[i];
+        if (ch < 0x20 || ch > 0x7e) return 0;
+        out[i] = (char)ch;
+    }
+    *out_length = (size_t)len;
+    return 1;
+}
+
+/* Complete any in-flight request submitted to Boot.update on a prior frame.
+ * Runs on the game main thread at SDL_GL_SwapWindow BEFORE claiming a new
+ * Core mailbox request. */
+static void dcBridgePollInFlight(void) {
+    if (!in_flight.active) return;
+    MGTMailboxSlot *slot = in_flight.lease.slot;
+    if (slot == NULL || process_tainted) {
+        if (bridge.req_bytes != NULL) *bridge.req_bytes = NULL;
+        if (bridge.req_len != NULL) *bridge.req_len = 0;
+        in_flight.active = 0;
+        return;
+    }
+    uint32_t flags = mgt_mailbox_flags(slot);
+    if (flags & MGT_MAILBOX_POISONED_FLAG) {
+        process_tainted = 1;
+        if (bridge.req_bytes != NULL) *bridge.req_bytes = NULL;
+        if (bridge.req_len != NULL) *bridge.req_len = 0;
+        in_flight.active = 0;
+        return;
+    }
+
+    int32_t expected = in_flight.transport_seq;
+    int32_t started_seq = *bridge.started_seq;
+    int32_t resp_seq = *bridge.resp_seq;
+    int32_t resp_status = *bridge.resp_status;
+    const hl_string *resp_text = *bridge.resp_text;
+    int32_t frame_count = *bridge.frame_count;
+
+    MGTMailboxRequest req = { in_flight.mailbox_sequence, NULL, 0 };
+
+    if (resp_seq > expected || started_seq > expected) {
+        *bridge.req_bytes = NULL;
+        *bridge.req_len = 0;
+        in_flight.active = 0;
+        dcFenceUnknown(&in_flight.lease, &req, "Dead Cells bridge sequence advanced unexpectedly", in_flight.started_ns);
+        return;
+    }
+
+    if (resp_seq == expected) {
+        *bridge.req_bytes = NULL;
+        *bridge.req_len = 0;
+        in_flight.active = 0;
+        if (resp_status == DC_RESP_READY) {
+            size_t receipt_len = 0;
+            if (!dcDecodeReceiptString(resp_text, bridge_receipt_buffer, sizeof(bridge_receipt_buffer), &receipt_len)) {
+                dcFenceUnknown(&in_flight.lease, &req, "Dead Cells Boot.update produced an invalid receipt string",
+                               in_flight.started_ns);
+                return;
+            }
+            finishRequest(&in_flight.lease, &req, MGT_MAILBOX_SUCCESS, 0, bridge_receipt_buffer, receipt_len,
+                          in_flight.started_ns);
+            return;
+        }
+        if (resp_status == DC_RESP_WAITING) {
+            dcRefuse(&in_flight.lease, &req, DC_NOT_IN_RUN, "Dead Cells is not in a run", in_flight.started_ns);
+            return;
+        }
+        if (resp_status == DC_RESP_MALFORMED) {
+            dcRefuse(&in_flight.lease, &req, DC_MALFORMED, "Dead Cells request packet is malformed",
+                     in_flight.started_ns);
+            return;
+        }
+        dcFenceUnknown(&in_flight.lease, &req, "Dead Cells Boot.update returned an unrecognized bridge status",
+                       in_flight.started_ns);
+        return;
+    }
+
+    /* Hard Rule 2: Boot.update committed startedSequence == expected before
+     * running commands, then aborted (e.g. uncaught HL exception) before
+     * publishing responseSequence == expected. Because Boot.update and
+     * SDL_GL_SwapWindow share the main thread, execution already unwound. */
+    if (started_seq == expected) {
+        *bridge.req_bytes = NULL;
+        *bridge.req_len = 0;
+        in_flight.active = 0;
+        dcFenceUnknown(&in_flight.lease, &req,
+                       "Dead Cells Boot.update aborted after committing request execution", in_flight.started_ns);
+        return;
+    }
+
+    /* Boot.update ran (frame_count advanced) without advancing started_seq, or
+     * exceeded the bridge deadline before Boot.update ticked. Prevent any late
+     * replay by advancing started_seq and fence MGT_MAILBOX_UNKNOWN. */
+    uint64_t now = mgt_mailbox_monotonic_ns();
+    int timed_out = now > in_flight.started_ns && (now - in_flight.started_ns) >= DC_BRIDGE_TIMEOUT_NS;
+    if (frame_count != in_flight.frame_count_at_submit || timed_out) {
+        *bridge.req_bytes = NULL;
+        *bridge.req_len = 0;
+        *bridge.started_seq = expected;
+        in_flight.active = 0;
+        dcFenceUnknown(&in_flight.lease, &req,
+                       timed_out ? "Dead Cells Boot.update did not execute before bridge deadline"
+                                 : "Dead Cells Boot.update ticked without consuming bridge request",
+                       in_flight.started_ns);
+    }
+}
+
+/* Claimed by Core's pump on the main thread. Validates header framing, copies
+ * the immutable packet bytes into private storage, and publishes them to the
+ * 8-global DirectOverlayABI bridge for the next Boot.update tick. */
+static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    if (!overlay.loaded || !overlay.patched || bridge.req_seq == NULL) {
+        dcRefuse(lease, request, DC_LAYOUT_MISMATCH, "Dead Cells Direct overlay is not active", started);
+        return;
+    }
+    if (in_flight.active) {
+        dcFenceUnknown(lease, request, "Dead Cells bridge already has an in-flight request", started);
+        return;
+    }
+    if (request->length < DC_REQUEST_HEADER_SIZE || request->length > sizeof(bridge_request_buffer)) {
+        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells request packet length is invalid", started);
+        return;
+    }
+    int32_t header[5];
+    memcpy(header, request->source, sizeof(header));
+    if (header[0] <= 0 || (uint64_t)header[0] != request->sequence) {
+        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells packet sequence differs from the mailbox sequence", started);
+        return;
+    }
+    if (transport_sequence >= INT32_MAX) {
+        dcFenceUnknown(lease, request, "Dead Cells bridge sequence space exhausted", started);
+        return;
+    }
+
+    memcpy(bridge_request_buffer, request->source, request->length);
+    int32_t next_seq = ++transport_sequence;
+    in_flight = (DCInFlight){
+        .active = 1,
+        .lease = *lease,
+        .mailbox_sequence = request->sequence,
+        .started_ns = started,
+        .transport_seq = next_seq,
+        .frame_count_at_submit = *bridge.frame_count,
+    };
+    *bridge.req_bytes = bridge_request_buffer;
+    *bridge.req_len = (int32_t)request->length;
+    atomic_signal_fence(memory_order_seq_cst);
+    *bridge.req_seq = next_seq;
+}
+
+/* -------------------- Frame hook & lifecycle -------------------- */
+
 static int dcSlotsHold(const uintptr_t *slots, int count, uintptr_t value) {
     for (int index = 0; index < count; ++index) {
         uintptr_t current = 0;
@@ -557,14 +1340,21 @@ static int dcSlotsHold(const uintptr_t *slots, int count, uintptr_t value) {
 }
 
 static void dcSwapWindowHook(void *window) {
+    if (pthread_main_np() && !installing) {
+        dcBridgePollInFlight();
+    }
     mgtCommandMailboxPump();
     DCSwapWindowFn original = original_swap_window;
     if (original != NULL) original(window);
 }
 
-/* Installation runs on the game main thread at a frame boundary. A second
- * call with the same verified hook in place is a no-op. */
-static int dcInstall(uintptr_t base, char *output, size_t capacity) {
+/* Installation runs on the game main thread at a frame boundary. Verifies all
+ * images and HL 1.10 layout, atomically compiles and commits the slim Direct
+ * overlay, and rebinds sdl.hdll's SDL_GL_SwapWindow import pointer. */
+static int dcInstall(uintptr_t base, const uint8_t *overlay_bytes, size_t overlay_size,
+                     char *output, size_t capacity) {
+    if (in_flight.active)
+        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Dead Cells bridge has an unfinished command");
     DCRuntime candidate;
     uintptr_t slots[DC_MAX_IMPORT_SLOTS];
     int slot_count = 0;
@@ -574,28 +1364,31 @@ static int dcInstall(uintptr_t base, char *output, size_t capacity) {
     if (atomic_load_explicit(&hook_installed, memory_order_acquire)) {
         if (candidate.executable != runtime.executable || candidate.libhl != runtime.libhl
             || candidate.sdl_hdll != runtime.sdl_hdll || candidate.libsdl2 != runtime.libsdl2
+            || candidate.m1 != runtime.m1 || !overlay.loaded
             || slot_count != hook_slot_count || memcmp(slots, hook_slots, sizeof(uintptr_t) * (size_t)slot_count) != 0
             || !dcSlotsHold(slots, slot_count, hook))
             return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Existing mailbox hook has changed");
+        if (!overlay.patched) return dcReapplyOverlay(&runtime, output, capacity);
         return 0;
     }
     if (!dcSlotsHold(slots, slot_count, (uintptr_t)candidate.swap_window))
         return failure(output, capacity, INSTALL_RESTART_REQUIRED,
                        "sdl.hdll's SDL_GL_SwapWindow import is already modified or incompatible with this mailbox");
+
+    result = dcCompileAndCommitOverlay(&candidate, overlay_bytes, overlay_size, output, capacity);
+    if (result != 0) return result;
+
     runtime = candidate;
     original_swap_window = candidate.swap_window;
     for (int index = 0; index < slot_count; ++index) {
         result = dcPlatformWriteSlot(slots[index], (uintptr_t)candidate.swap_window, hook);
         if (result == 0) continue;
+        dcRevertOverlay(&runtime);
         if (index == 0 && result == INSTALL_FAILURE)
             return failure(output, capacity, INSTALL_FAILURE, "Cannot write sdl.hdll's SDL_GL_SwapWindow import");
         process_tainted = 1;
         return failure(output, capacity, INSTALL_RESTART_REQUIRED,
                        "sdl.hdll's SDL_GL_SwapWindow import is only partly or uncertainly rebound");
-    }
-    if (!profile_rooted) {
-        candidate.add_root(&last_profile);
-        profile_rooted = 1;
     }
     memcpy(hook_slots, slots, sizeof(uintptr_t) * (size_t)slot_count);
     hook_slot_count = slot_count;
@@ -603,10 +1396,8 @@ static int dcInstall(uintptr_t base, char *output, size_t capacity) {
     return 0;
 }
 
-/* A reconnect reuses the hook. Its images and import pointers must be the
- * ones verified at installation. */
 static int dcCheckInstalled(char *output, size_t capacity) {
-    if (!atomic_load_explicit(&hook_installed, memory_order_acquire))
+    if (!atomic_load_explicit(&hook_installed, memory_order_acquire) || !overlay.loaded)
         return failure(output, capacity, INSTALL_FAILURE, "Dead Cells mailbox hook is not installed");
     static const uint8_t executable_uuid[16] = { MGT_SUPPORTED_GAME_UUID_BYTES };
     static const uint8_t libhl_uuid[16] = { DC_LIBHL_UUID_BYTES };
@@ -633,316 +1424,29 @@ static int dcCheckInstalled(char *output, size_t capacity) {
     return 0;
 }
 
-/* -------------------- Payload runtime -------------------- */
-
-static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return status == DC_NOT_IN_RUN || status == DC_UNSUPPORTED || status == DC_MALFORMED
-        || status == DC_INVALID_VALUE || status == DC_LAYOUT_MISMATCH;
-}
-
-/* HashLink's own resolution order (obj_resolve_field): this class, then each
- * super class. Only a data field qualifies. Checking here keeps libhl's
- * accessors away from paths where they would raise a HashLink exception. */
-static const hl_field_lookup *dcField(void *object, int hash) {
-    hl_object *value = object;
-    if (value == NULL || value->t == NULL || value->t->kind != HL_HOBJ || value->t->obj == NULL) return NULL;
-    for (hl_runtime_obj *rt = runtime.get_rt(value->t); rt != NULL; rt = rt->parent) {
-        int minimum = 0, maximum = rt->nlookup;
-        while (minimum < maximum) {
-            int middle = (minimum + maximum) >> 1;
-            int candidate = rt->lookup[middle].hashed_name;
-            if (candidate < hash) minimum = middle + 1;
-            else if (candidate > hash) maximum = middle;
-            else return rt->lookup[middle].field_index > 0 ? &rt->lookup[middle] : NULL;
-        }
-    }
-    return NULL;
-}
-
-/* An object field whose declared type is a class (optionally this one). */
-static int dcObject(void *object, int hash, const char *class_name, void **out) {
-    const hl_field_lookup *field = dcField(object, hash);
-    if (field == NULL || field->t == NULL || field->t->kind != HL_HOBJ
-        || (class_name != NULL && !dcClassNamed(field->t, class_name)))
-        return DC_LAYOUT_MISMATCH;
-    *out = runtime.getp(object, hash, field->t);
-    return *out == NULL ? DC_NOT_IN_RUN : 0;
-}
-
-/* A data field of exactly this HashLink kind. */
-static int dcScalar(void *object, int hash, hl_type_kind kind, const hl_field_lookup **out) {
-    const hl_field_lookup *field = dcField(object, hash);
-    if (field == NULL || field->t == NULL || field->t->kind != kind) return DC_LAYOUT_MISMATCH;
-    *out = field;
-    return 0;
-}
-
-static int dcInteger(void *object, int hash, const hl_field_lookup **out) {
-    return dcScalar(object, hash, HL_HI32, out);
-}
-
-typedef struct {
-    void *game, *hero, *data, *user, *profile, *level, *map, *level_id;
-    const hl_field_lookup *run_id, *money, *cells, *life, *max_life, *scene, *level_id_length;
-    const hl_field_lookup *level_id_bytes;
-    const hl_field_lookup *debt, *curse_counter, *game_time, *stop_game_time, *map_revealed;
-} DCRun;
-
-/* The overlay's roots: pr.Game.ME, its hero and data, the user's profile and
- * the hero's level. Every step is type-checked before a value is read. */
-static int dcResolveRun(DCRun *run) {
-    memset(run, 0, sizeof(*run));
-    void *class_object = *(void *volatile *)runtime.game_type->obj->global_value;
-    if (class_object == NULL) return DC_LAYOUT_MISMATCH;
-    const hl_field_lookup *me = dcField(class_object, runtime.h_ME);
-    if (me == NULL || me->t == NULL || me->t != runtime.game_type) return DC_LAYOUT_MISMATCH;
-    run->game = runtime.getp(class_object, runtime.h_ME, me->t);
-    if (run->game == NULL) return DC_NOT_IN_RUN;
-    int status;
-    if ((status = dcObject(run->game, runtime.h_hero, "en.Hero", &run->hero)) != 0
-        || (status = dcObject(run->game, runtime.h_data, "tool.GameData", &run->data)) != 0
-        || (status = dcObject(run->game, runtime.h_user, NULL, &run->user)) != 0
-        || (status = dcObject(run->user, runtime.h_itemMeta, NULL, &run->profile)) != 0
-        || (status = dcObject(run->hero, runtime.h_level, NULL, &run->level)) != 0
-        || (status = dcObject(run->level, runtime.h_map, NULL, &run->map)) != 0
-        || (status = dcObject(run->map, runtime.h_id, "String", &run->level_id)) != 0
-        || (status = dcInteger(run->data, runtime.h_curRunId, &run->run_id)) != 0
-        || (status = dcInteger(run->data, runtime.h_money, &run->money)) != 0
-        || (status = dcInteger(run->data, runtime.h_debt, &run->debt)) != 0
-        || (status = dcScalar(run->data, runtime.h_gameTimeS, HL_HF64, &run->game_time)) != 0
-        || (status = dcScalar(run->data, runtime.h_stopGameTime, HL_HBOOL, &run->stop_game_time)) != 0
-        || (status = dcInteger(run->hero, runtime.h_cells, &run->cells)) != 0
-        || (status = dcInteger(run->hero, runtime.h_life, &run->life)) != 0
-        || (status = dcInteger(run->hero, runtime.h_maxLife, &run->max_life)) != 0
-        || (status = dcInteger(run->hero, runtime.h_curseCounter, &run->curse_counter)) != 0
-        || (status = dcScalar(run->hero, runtime.h_assistMapRevealed, HL_HBOOL, &run->map_revealed)) != 0
-        || (status = dcInteger(run->level, runtime.h_uniqId, &run->scene)) != 0
-        || (status = dcInteger(run->level_id, runtime.h_length, &run->level_id_length)) != 0)
-        return status;
-    run->level_id_bytes = dcField(run->level_id, runtime.h_bytes);
-    if (run->level_id_bytes == NULL || run->level_id_bytes->t == NULL || run->level_id_bytes->t->kind != HL_HBYTES)
-        return DC_LAYOUT_MISMATCH;
-    return 0;
-}
-
-/* An HI32 field, or an HBOOL one as 0 or 1. */
-static int dcGet(void *object, const hl_field_lookup *field) {
-    return runtime.geti(object, field->hashed_name, field->t);
-}
-
-static double dcGetDouble(void *object, const hl_field_lookup *field) {
-    return runtime.getd(object, field->hashed_name);
-}
-
-/* Level IDs are short ASCII names; anything else is reported as unobserved. */
-static void dcLevelId(const DCRun *run, char *output, size_t capacity) {
-    int length = dcGet(run->level_id, run->level_id_length);
-    const hl_uchar *bytes = runtime.getp(run->level_id, run->level_id_bytes->hashed_name, run->level_id_bytes->t);
-    snprintf(output, capacity, "-");
-    if (bytes == NULL || length <= 0 || (size_t)length >= capacity) return;
-    for (int index = 0; index < length; ++index)
-        if (bytes[index] <= 0x20 || bytes[index] >= 0x7f) return;
-    for (int index = 0; index < length; ++index)
-        output[index] = (char)bytes[index];
-    output[length] = 0;
-}
-
-/* A finite float in the fewest digits that read back as the same binary64;
- * anything else, or a locale's decimal comma, is reported as unobserved. */
-static void dcDecimal(double value, char *output, size_t capacity) {
-    char text[40];
-    snprintf(output, capacity, "-");
-    if (!isfinite(value)) return;
-    int length = 0;
-    for (int precision = 1; precision <= 17; ++precision) {
-        length = snprintf(text, sizeof(text), "%.*g", precision, value);
-        if (length <= 0 || (size_t)length >= sizeof(text)) return;
-        if (strtod(text, NULL) == value) break;
-    }
-    if ((size_t)length >= capacity) return;
-    for (int index = 0; index < length; ++index)
-        if (strchr("0123456789.-+e", text[index]) == NULL) return;
-    memcpy(output, text, (size_t)length + 1);
-}
-
-static const char *dcBoolean(int value) { return value ? "true" : "false"; }
-
-/* The plain fields this consumer writes, by the overlay's live_set operation.
- * The overlay writes game time and the timer freeze as plain GameData fields
- * (build_live_boot.py apply_field); the values it changes through game
- * methods (cells, curse, Malaise, life, flasks, debt) are not written here. */
-typedef struct {
-    int32_t operation, minimum, maximum;
-    const char *name;
-} DCWritable;
-
-static const DCWritable dc_writable[] = {
-    { DC_OPERATION_MONEY, DC_MONEY_MINIMUM, DC_MONEY_MAXIMUM, "gold" },
-    { DC_OPERATION_GAME_TIME, DC_GAME_TIME_MINIMUM, DC_GAME_TIME_MAXIMUM, "game time" },
-    { DC_OPERATION_STOP_GAME_TIME, 0, 1, "timer freeze" },
-};
-
-static const DCWritable *dcWritable(int32_t operation) {
-    for (size_t index = 0; index < sizeof(dc_writable) / sizeof(dc_writable[0]); ++index)
-        if (dc_writable[index].operation == operation) return &dc_writable[index];
-    return NULL;
-}
-
-/* Write one field of the observed run, unless it already holds the value,
- * and read it back. Zero, with a message, when the readback differs. */
-static int dcWrite(const DCRun *run, const DCWritable *writable, int32_t value, char *message, size_t capacity) {
-    if (writable->operation == DC_OPERATION_GAME_TIME) {
-        /* The overlay's own conversion: the hundredths as a float, over 100. */
-        double target = (double)value / DC_DECIMAL_SCALE;
-        if (dcGetDouble(run->data, run->game_time) != target)
-            runtime.setd(run->data, run->game_time->hashed_name, target);
-        if (dcGetDouble(run->data, run->game_time) == target) return 1;
-        snprintf(message, capacity, "Dead Cells %s readback differs from requested %d hundredths", writable->name,
-                 (int)value);
-        return 0;
-    }
-    const hl_field_lookup *field = writable->operation == DC_OPERATION_MONEY ? run->money : run->stop_game_time;
-    if (dcGet(run->data, field) != value) runtime.seti(run->data, field->hashed_name, field->t, value);
-    int observed = dcGet(run->data, field);
-    if (observed == value) return 1;
-    snprintf(message, capacity, "Dead Cells %s readback %d differs from requested %d", writable->name, observed,
-             (int)value);
-    return 0;
-}
-
-static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
-                     uint64_t started) {
-    finishRequest(lease, request, MGT_MAILBOX_ERROR, status, message, strlen(message), started);
-}
-
-static int dcAppend(char *buffer, size_t capacity, size_t *used, const char *token) {
-    int written = snprintf(buffer + *used, capacity - *used, "%s%s", *used ? " " : "", token);
-    if (written < 0 || (size_t)written >= capacity - *used) return 0;
-    *used += (size_t)written;
-    return 1;
-}
-
-static int dcAppendInteger(char *buffer, size_t capacity, size_t *used, long value) {
-    char token[24];
-    snprintf(token, sizeof(token), "%ld", value);
-    return dcAppend(buffer, capacity, used, token);
-}
-
-/* One status read or plain-field write on the game main thread. A receipt is
- * the overlay's observation line; every refusal is an ERROR that proves
- * nothing ran, and only an unconfirmed write is UNKNOWN. */
-static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    int32_t header[5];
-    if (request->length < DC_REQUEST_HEADER_SIZE) {
-        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells request packet is shorter than its header", started);
-        return;
-    }
-    memcpy(header, request->source, sizeof(header));
-    int32_t sequence = header[0], operation = header[1], value = header[2], issued_run = header[3];
-    if (sequence <= 0 || (uint64_t)sequence != request->sequence) {
-        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells packet sequence differs from the mailbox sequence", started);
-        return;
-    }
-    const DCWritable *writable = dcWritable(operation);
-    if (operation != DC_OPERATION_STATUS && writable == NULL) {
-        char message[96];
-        snprintf(message, sizeof(message), "Dead Cells operation %d is not supported by the native mailbox yet",
-                 (int)operation);
-        dcRefuse(lease, request, DC_UNSUPPORTED, message, started);
-        return;
-    }
-    if (request->length != DC_REQUEST_HEADER_SIZE) {
-        dcRefuse(lease, request, DC_MALFORMED, "Dead Cells status and value requests carry no payload", started);
-        return;
-    }
-    if (writable != NULL && (value < writable->minimum || value > writable->maximum)) {
-        char message[64];
-        snprintf(message, sizeof(message), "Dead Cells %s is out of range", writable->name);
-        dcRefuse(lease, request, DC_INVALID_VALUE, message, started);
-        return;
-    }
-    DCRun run;
-    int status = dcResolveRun(&run);
-    if (status == DC_NOT_IN_RUN) {
-        dcRefuse(lease, request, status, "Dead Cells is not in a run", started);
-        return;
-    }
-    if (status != 0) {
-        dcRefuse(lease, request, status, "Dead Cells runtime fields differ from the verified build", started);
-        return;
-    }
-    if (run.profile != last_profile) {
-        last_profile = run.profile;
-        if (profile_generation < INT32_MAX) ++profile_generation;
-    }
-    int32_t observed_run = dcGet(run.data, run.run_id);
-    /* An action for another run is lowered to a status read, as the overlay does. */
-    if (writable != NULL && issued_run == observed_run) {
-        char message[112];
-        if (!dcWrite(&run, writable, value, message, sizeof(message))) {
-            finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, DC_WRITE_UNCONFIRMED, message, strlen(message),
-                          started);
-            return;
-        }
-    }
-
-    static char receipt[2048];
-    const char *fields[DC_FIELD_COUNT];
-    char money[16], cells[16], debt[16], life[16], max_life[16], curse_counter[16], game_time[40];
-    char generation[16], scene[16], level_id[72];
-    for (int index = 0; index < DC_FIELD_COUNT; ++index) fields[index] = "-";
-    snprintf(money, sizeof(money), "%d", dcGet(run.data, run.money));
-    snprintf(cells, sizeof(cells), "%d", dcGet(run.hero, run.cells));
-    snprintf(debt, sizeof(debt), "%d", dcGet(run.data, run.debt));
-    snprintf(life, sizeof(life), "%d", dcGet(run.hero, run.life));
-    snprintf(max_life, sizeof(max_life), "%d", dcGet(run.hero, run.max_life));
-    snprintf(curse_counter, sizeof(curse_counter), "%d", dcGet(run.hero, run.curse_counter));
-    dcDecimal(dcGetDouble(run.data, run.game_time), game_time, sizeof(game_time));
-    snprintf(generation, sizeof(generation), "%d", (int)profile_generation);
-    snprintf(scene, sizeof(scene), "%d", dcGet(run.level, run.scene));
-    dcLevelId(&run, level_id, sizeof(level_id));
-    fields[DC_FIELD_MONEY] = money;
-    fields[DC_FIELD_CELLS] = cells;
-    fields[DC_FIELD_DEBT] = debt;
-    fields[DC_FIELD_LIFE] = life;
-    fields[DC_FIELD_MAX_LIFE] = max_life;
-    fields[DC_FIELD_CURSE_COUNTER] = curse_counter;
-    fields[DC_FIELD_GAME_TIME] = game_time;
-    fields[DC_FIELD_STOP_GAME_TIME] = dcBoolean(dcGet(run.data, run.stop_game_time));
-    fields[DC_FIELD_PROFILE_GENERATION] = generation;
-    const char *trailing[DC_TRAILING_TOKENS];
-    for (int index = 0; index < DC_TRAILING_TOKENS; ++index) trailing[index] = "-";
-    trailing[DC_TRAILING_OUTCOME] = "blocked";
-    trailing[DC_TRAILING_LEVEL] = level_id;
-    trailing[DC_TRAILING_SCENE] = scene;
-    trailing[DC_TRAILING_MAP_REVEALED] = dcBoolean(dcGet(run.hero, run.map_revealed));
-    size_t used = 0;
-    int complete = dcAppendInteger(receipt, sizeof(receipt), &used, sequence)
-        && dcAppendInteger(receipt, sizeof(receipt), &used, observed_run);
-    for (int index = 0; complete && index < DC_FIELD_COUNT; ++index)
-        complete = dcAppend(receipt, sizeof(receipt), &used, fields[index]);
-    for (int index = 0; complete && index < DC_TRAILING_TOKENS; ++index)
-        complete = dcAppend(receipt, sizeof(receipt), &used, trailing[index]);
-    if (!complete) {
-        const char *message = "Dead Cells receipt exceeds its buffer";
-        finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, DC_WRITE_UNCONFIRMED, message, strlen(message), started);
-        return;
-    }
-    finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used, started);
-}
-
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
+#include "MailboxRendezvousProtocol.h"
+
 static int mgtMailboxIsReady(void) {
-    return atomic_load_explicit(&hook_installed, memory_order_acquire) != 0 && runtime.game_type != NULL;
+    return atomic_load_explicit(&hook_installed, memory_order_acquire) != 0 && overlay.loaded != 0;
 }
 
-/* Warm reconnect: a new lease for the hook already in this process. */
+/* Warm reconnect: installs a new Core mailbox slot and re-commits the compiled
+ * overlay entries if a prior session cleanly reverted on disconnect. */
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                            uint32_t producer_pid, char *output, size_t capacity) {
     int result = mgtMailboxBeginInstall(output, capacity);
     if (result != 0) goto close_fds;
+    if (in_flight.active) {
+        result = failure(output, capacity, INSTALL_RESTART_REQUIRED, "Dead Cells bridge has an unfinished command");
+        goto close_fds;
+    }
     result = dcCheckInstalled(output, capacity);
     if (result != 0) goto close_fds;
+    if (!overlay.patched) {
+        result = dcReapplyOverlay(&runtime, output, capacity);
+        if (result != 0) goto close_fds;
+    }
     MGTMailboxSlot *slot = NULL;
     result = mgtMailboxMapSlotFd(slot_fd, hi, lo, producer_pid, &slot, output, capacity);
     slot_fd = -1;
@@ -951,7 +1455,7 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     installing = 1;
     if (mgt_mailbox_monotonic_ns() == 0)
         result = failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
-    return mgtMailboxFinishInstallWithWake(&candidate, wake_fd, result);
+    return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, result, producer_pid);
 
 close_fds:
     if (slot_fd >= 0) close(slot_fd);
@@ -959,23 +1463,104 @@ close_fds:
     return result;
 }
 
+/* Main-thread rendezvous control (MGT_RDV_CONTROL): clean 12-byte revert,
+ * re-apply, and patch status query. */
+static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
+                                       uint32_t payload_len, uint32_t *u32_out, double *f64_out,
+                                       char *output, size_t capacity) {
+    (void)flags;
+    (void)payload;
+    if (payload_len != 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Dead Cells control command takes no payload");
+    if (f64_out != NULL) *f64_out = 0.0;
+    if (u32_out != NULL) *u32_out = 0;
+
+    if (subop == DC_CTRL_STATUS) {
+        if (u32_out != NULL) *u32_out = (overlay.loaded && overlay.patched) ? (uint32_t)overlay.count : 0u;
+        return 0;
+    }
+    if (atomic_load_explicit(&process_tainted, memory_order_acquire) != 0)
+        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Dead Cells mailbox is tainted");
+    if (in_flight.active)
+        return failure(output, capacity, MGT_RDV_WAITING, "Dead Cells command is currently in flight");
+    if (subop == DC_CTRL_REVERT) {
+        int reverted = dcRevertOverlay(&runtime);
+        if (u32_out != NULL) *u32_out = (uint32_t)reverted;
+        return 0;
+    }
+    if (subop == DC_CTRL_REAPPLY) {
+        int rc = dcReapplyOverlay(&runtime, output, capacity);
+        if (rc == 0 && u32_out != NULL) *u32_out = (uint32_t)overlay.count;
+        return rc;
+    }
+    return failure(output, capacity, MGT_RDV_UNSUPPORTED, "Unsupported Dead Cells control sub-operation");
+}
+
 #include "MailboxRendezvous.h"
 
-/* Called once, by the first connection, at a main-thread frame boundary such
- * as SDL_GL_SwapWindow's entry. Returns a Core install status; after the hook
- * is in place, a rendezvous that cannot start returns -3, as Hades I does. */
-EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, char *output, size_t capacity) {
+/* Read a private user-owned slim overlay file from disk into a temporary buffer. */
+static int dcReadOverlayFile(const char *path, uint8_t **out_bytes, size_t *out_size,
+                             char *output, size_t capacity) {
+    if (path == NULL || path[0] != '/' || strnlen(path, PATH_MAX) == PATH_MAX)
+        return failure(output, capacity, INSTALL_FAILURE, "Invalid Direct overlay path");
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return failure(output, capacity, INSTALL_FAILURE, "Cannot open Direct overlay file");
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid()
+        || st.st_size <= 0 || (uint64_t)st.st_size > DC_MAX_OVERLAY_BYTES) {
+        close(fd);
+        return failure(output, capacity, INSTALL_FAILURE, "Invalid Direct overlay file ownership or size");
+    }
+    size_t total = (size_t)st.st_size;
+    uint8_t *buffer = malloc(total);
+    if (buffer == NULL) {
+        close(fd);
+        return failure(output, capacity, INSTALL_FAILURE, "Out of memory reading Direct overlay");
+    }
+    size_t received = 0;
+    while (received < total) {
+        ssize_t n = read(fd, buffer + received, total - received);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            free(buffer);
+            close(fd);
+            return failure(output, capacity, INSTALL_FAILURE, "Short read from Direct overlay file");
+        }
+        received += (size_t)n;
+    }
+    close(fd);
+    *out_bytes = buffer;
+    *out_size = total;
+    return 0;
+}
+
+/* Called once, by the first connection, at a main-thread frame boundary
+ * (SDL_GL_SwapWindow entry). Loads and commits the slim Direct overlay from
+ * overlay_path (derived from the installed hlboot.dat) and starts rendezvous. */
+EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, const char *overlay_path,
+                                      char *output, size_t capacity) {
     int result = mgtMailboxBeginInstall(output, capacity);
     if (result != 0) return result;
     if (socket_path == NULL || socket_path[0] == 0)
         return failure(output, capacity, INSTALL_FAILURE, "Dead Cells mailbox requires a rendezvous socket path");
     if (mgt_mailbox_monotonic_ns() == 0)
         return failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
-    result = dcInstall(base, output, capacity);
+
+    uint8_t *overlay_bytes = NULL;
+    size_t overlay_size = 0;
+    if (!atomic_load_explicit(&hook_installed, memory_order_acquire)) {
+        result = dcReadOverlayFile(overlay_path, &overlay_bytes, &overlay_size, output, capacity);
+        if (result != 0) return result;
+    }
+    result = dcInstall(base, overlay_bytes, overlay_size, output, capacity);
+    free(overlay_bytes);
     if (result != 0) return result;
     int started = mgtRdvStart(socket_path, output, capacity);
-    // The hook is installed; only the channel is unavailable.
-    return started == 0 ? 0 : -3;
+    if (started != 0) {
+        dcRevertOverlay(&runtime);
+        return -3;
+    }
+    return 0;
 }
 #endif
 

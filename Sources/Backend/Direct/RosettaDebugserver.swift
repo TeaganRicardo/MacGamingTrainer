@@ -46,7 +46,7 @@ final class RosettaDebugserver {
     }
 
     static let executable = URL(fileURLWithPath: "/Library/Apple/usr/libexec/oah/debugserver")
-    private static let registerNames: Set = ["rip", "rsp", "rax", "rdi", "rsi", "rdx", "rcx"]
+    private static let registerNames: Set = ["rip", "rsp", "rax", "rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 
     private let pid: Int32
     private let socket: Int32
@@ -310,7 +310,7 @@ final class RosettaDebugserver {
     /// Call a function with integer arguments on the thread `run` stopped, then
     /// put that thread back. If this throws, the function may have run in part.
     func call(_ function: UInt64, _ arguments: [UInt64], returningTo trap: UInt64, _ deadline: Instant) throws -> UInt64 {
-        precondition(!thread.isEmpty && arguments.count <= 4)
+        precondition(!thread.isEmpty && arguments.count <= 6)
         let saved = try text("QSaveRegisterState;thread:\(thread);", deadline)
         guard UInt64(saved) != nil else { throw Failure.rejected("save registers") }
         // Stay clear of the red zone, and enter as a call instruction would:
@@ -334,7 +334,7 @@ final class RosettaDebugserver {
     private func enter(_ function: UInt64, _ arguments: [UInt64], stack: UInt64, trap: UInt64,
                        _ deadline: Instant) throws -> UInt64 {
         try write(stack, Self.bytes(trap), deadline)
-        for (name, value) in zip(["rdi", "rsi", "rdx", "rcx"], arguments) + [("rsp", stack), ("rip", function)] {
+        for (name, value) in zip(["rdi", "rsi", "rdx", "rcx", "r8", "r9"], arguments) + [("rsp", stack), ("rip", function)] {
             try expectOK("P\(hex(UInt64(registers[name]!)))=\(Self.hex(Self.bytes(value)));thread:\(thread);", deadline)
         }
         try expectOK("Z0,\(hex(trap)),1", deadline)

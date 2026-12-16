@@ -54,10 +54,13 @@ enum DeadCellsLiveValue: Equatable {
 /// back in the same receipt: fields.py's live_set operation and argument.
 /// Only these factories make one, so every write is in range.
 struct DeadCellsLiveWrite: Equatable {
-    /// fields.py EDITABLE operations of the fields the consumer writes. The
-    /// overlay changes cells, curse, Malaise, life, flasks and debt through
-    /// game methods, so none of those is written here.
-    static let operations: [String: Int32] = ["money": 1, "gameTimeS": 12, "stopGameTime": 13]
+    /// fields.py EDITABLE operations for live_set writes supported by the
+    /// Direct live codec (value fields plus reversible R-class toggles).
+    static let operations: [String: Int32] = [
+        "money": 1, "gameTimeS": 12, "stopGameTime": 13,
+        "invincible": 125, "infiniteGold": 136,
+    ]
+    static let editableRowFields: Set<String> = ["money", "gameTimeS", "stopGameTime"]
     static let moneyRange: ClosedRange<Int> = 0...99_999_999
     static let gameTimeRange: ClosedRange<Double> = 0...604_800
     /// fields.py DECIMAL_SCALE: game time travels in hundredths.
@@ -95,8 +98,16 @@ struct DeadCellsLiveWrite: Equatable {
         DeadCellsLiveWrite("stopGameTime", argument: stopped ? 1 : 0, expected: .boolean(stopped))
     }
 
+    static func toggle(_ field: String, enabled: Bool) -> DeadCellsLiveWrite? {
+        guard field == "invincible" || field == "infiniteGold" else { return nil }
+        return DeadCellsLiveWrite(field, argument: enabled ? 1 : 0, expected: .boolean(enabled))
+    }
+
     func confirmed(by receipt: DeadCellsLiveReceipt) -> Bool {
-        receipt.values[field] == expected
+        if let value = receipt.values[field] { return value == expected }
+        guard case .boolean(let flag) = expected,
+              let token = receipt.fieldToken(field) else { return false }
+        return token == (flag ? "true" : "false")
     }
 }
 
@@ -115,23 +126,24 @@ enum DeadCellsLiveRefusal: Int32 {
     }
 }
 
-/// One Direct receipt: the overlay's 82-token observation line, in which the
-/// native consumer fills only what it reads and writes "-" for the rest.
-/// Only the observed values reach the live state.
+/// One Direct receipt: the overlay's 82-token observation line produced by
+/// Boot.update (or a stand-in fixture). Strictly validates sequence, run ID,
+/// token count, and typed core fields while preserving all 82 tokens.
 struct DeadCellsLiveReceipt: Equatable {
     /// Sequence and run, the FIELDS values, then the trailing tokens.
     static let fieldCount = 60
     static let trailingCount = 20
     static let tokenCount = 2 + fieldCount + trailingCount
-    /// FIELDS positions and kinds of the values the consumer reads, in FIELDS
-    /// order. Game time is "-" when the game holds no finite value.
+    /// FIELDS positions and kinds of the core observed values, in FIELDS order.
+    /// Game time is "-" when the game holds no finite value.
     static let observedFields: [(name: String, index: Int, kind: DeadCellsLiveValue.Kind)] = [
         ("money", 0, .integer), ("cells", 1, .integer), ("debt", 2, .integer), ("life", 3, .integer),
         ("maxLife", 4, .integer), ("curseCounter", 9, .integer), ("gameTimeS", 11, .number),
         ("stopGameTime", 12, .boolean),
     ]
+    static let toggleFieldIndices: [String: Int] = ["invincible": 17, "infiniteGold": 24]
     static let profileGenerationField = 33
-    /// Trailing positions: the action outcome placeholder, level ID, scene
+    /// Trailing positions: the action outcome token, level ID, scene
     /// and whether the map is revealed.
     static let outcomeToken = 2, levelToken = 4, sceneToken = 5, mapRevealedToken = 8
 
@@ -139,9 +151,11 @@ struct DeadCellsLiveReceipt: Equatable {
     let runID: Int32
     let values: [String: DeadCellsLiveValue]
     let profileGeneration: Int32
+    let outcome: String
     let levelID: String?
     let sceneID: Int32
     let mapRevealed: Bool
+    let rawTokens: [String]
 
     var money: Int32 {
         guard case let .integer(value)? = values["money"] else {
@@ -150,15 +164,22 @@ struct DeadCellsLiveReceipt: Equatable {
         return value
     }
 
-    /// Nil for anything but this layout from this command. A token the
-    /// consumer does not observe must be "-", so nothing unread is shown.
+    func fieldToken(_ name: String) -> String? {
+        guard let index = Self.toggleFieldIndices[name], rawTokens.count > 2 + index else { return nil }
+        return rawTokens[2 + index]
+    }
+
+    /// Nil for anything but a valid 82-token receipt for this command sequence.
     init?(_ text: String, sequence: UInt64) {
         let tokens = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard tokens.count == Self.tokenCount, tokens[0] == String(sequence), let run = Int32(tokens[1]) else {
             return nil
         }
-        let fields = tokens[2..<(2 + Self.fieldCount)].map { $0 }
-        let trailing = tokens[(2 + Self.fieldCount)...].map { $0 }
+        guard tokens.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (0x21...0x7e).contains($0) } }) else {
+            return nil
+        }
+        let fields = Array(tokens[2..<(2 + Self.fieldCount)])
+        let trailing = Array(tokens[(2 + Self.fieldCount)...])
         var values = [String: DeadCellsLiveValue]()
         for field in Self.observedFields {
             let token = fields[field.index]
@@ -166,30 +187,29 @@ struct DeadCellsLiveReceipt: Equatable {
             guard let value = DeadCellsLiveValue(token, as: field.kind) else { return nil }
             values[field.name] = value
         }
-        guard let generation = Int32(fields[Self.profileGenerationField]) else { return nil }
-        let read = Set(Self.observedFields.map { $0.index } + [Self.profileGenerationField])
-        let kept: Set<Int> = [Self.outcomeToken, Self.levelToken, Self.sceneToken, Self.mapRevealedToken]
-        guard fields.indices.allSatisfy({ read.contains($0) || fields[$0] == "-" }),
-              trailing[Self.outcomeToken] == "blocked", let scene = Int32(trailing[Self.sceneToken]),
-              case .boolean(let revealed)? = DeadCellsLiveValue(trailing[Self.mapRevealedToken], as: .boolean),
-              trailing.indices.allSatisfy({ kept.contains($0) || trailing[$0] == "-" }) else { return nil }
+        guard let generation = Int32(fields[Self.profileGenerationField]),
+              let scene = Int32(trailing[Self.sceneToken]),
+              case .boolean(let revealed)? = DeadCellsLiveValue(trailing[Self.mapRevealedToken], as: .boolean) else {
+            return nil
+        }
         let level = trailing[Self.levelToken]
-        guard !level.isEmpty, level.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return nil }
         self.sequence = sequence
         runID = run
         self.values = values
         profileGeneration = generation
+        outcome = trailing[Self.outcomeToken]
         levelID = level == "-" ? nil : level
         sceneID = scene
         mapRevealed = revealed
+        rawTokens = tokens
     }
 
-    /// The worker's live-state shape. Only the fields the consumer writes are editable.
+    /// The worker's live-state shape.
     func live(pid: Int32) -> [String: Any] {
         let rows: [[String: Any]] = Self.observedFields.compactMap { field -> [String: Any]? in
             guard let value = values[field.name] else { return nil }
             return ["id": field.name, "value": value.json,
-                    "editable": DeadCellsLiveWrite.operations[field.name] != nil]
+                    "editable": DeadCellsLiveWrite.editableRowFields.contains(field.name)]
         }
         var encounter: [String: Any] = ["sceneId": Int(sceneID), "mapRevealed": mapRevealed]
         if let levelID { encounter["levelId"] = levelID }
