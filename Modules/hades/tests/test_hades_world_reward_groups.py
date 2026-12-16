@@ -70,7 +70,7 @@ def grouping(rewards):
     return [(row['id'], row['group'], row['section'], 'sectionNames' in row) for row in rewards]
 
 
-committed = json.loads((ROOT / 'Modules/hades/backend/world_catalog.json').read_text())
+committed = json.loads((ROOT / 'Modules/hades/data/world_catalog.json').read_text())
 assert generated['rewardOrder'] == committed['rewardOrder'] == list(committed['rewards'])
 assert grouping(generated['rewards'].values()) == grouping(committed['rewards'].values())
 assert generated['rewards']['TrialUpgrade']['sectionNames'] == {

@@ -10,7 +10,7 @@ from hades_save import Entries, RawNumber, build_save, compare_stored_rows, envi
 
 
 def check_mirror(home, saves, service, request, run):
-    catalog = Path(__file__).resolve().parents[2] / "backend/save_catalog.json"
+    catalog = Path(__file__).resolve().parents[2] / "data/save_catalog.json"
     data = json.loads(catalog.read_text())
     pairs = data["mirrorRows"]
     ids = [f"mirror:{n}" for n in range(1, len(pairs) + 1)]

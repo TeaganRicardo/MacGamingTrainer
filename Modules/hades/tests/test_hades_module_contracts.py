@@ -37,7 +37,7 @@ check_module_layout("hades", expected_swift_module="Hades", expected_lua=("runti
 # 2. Supported-build governance (contentBuildInfo, catalog.json, UUID header, transport).
 hades_supported = check_supported_build_contract("hades", c_sources=("CommandMailbox.c",))
 assert "contentBuildInfo" in hades_supported and "bundleVersion" not in hades_supported
-hades_catalog = json.loads((ROOT / "Modules/hades/backend/catalog.json").read_text(encoding="utf-8"))
+hades_catalog = json.loads((ROOT / "Modules/hades/data/catalog.json").read_text(encoding="utf-8"))
 assert hades_catalog["steamBuildID"] == hades_supported["steamBuildID"]
 assert "0xba,0x8c,0xe5,0x10" not in (ROOT / "Modules/hades/native/CommandMailbox.c").read_text(encoding="utf-8")
 assert "self.supported_build['uuid']" in (ROOT / "Modules/hades/backend/transport.py").read_text(encoding="utf-8")
@@ -120,9 +120,13 @@ for selection in ("hades", "all"):
             item.requirements.lldb_python for item in default.modules if item.id != "hades"
         )
         backend = resources / "Modules/hades/backend"
-        assert {path.name for path in backend.rglob("*") if path.is_file()} == {
+        assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
+        data = backend.parent / "data"
+        assert {path.name for path in data.iterdir()} == {
             "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json",
-            "symbols.json", "runtime.lua",
         }
+        for asset in data.iterdir():
+            assert asset.read_bytes() == (ROOT / "Modules/hades/data" / asset.name).read_bytes()
+        assert not (backend.parent / "resource_catalog.json").exists()
 
 print("hades_module_contracts_ok")

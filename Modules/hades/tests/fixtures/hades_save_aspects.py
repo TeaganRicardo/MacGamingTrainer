@@ -10,7 +10,7 @@ from hades_save import Entries, RawNumber, build_save, compare_stored_rows, envi
 
 
 def check_aspects(home, saves, service, request, run):
-    catalog = json.loads((Path(__file__).resolve().parents[2] / "backend/save_catalog.json").read_text())
+    catalog = json.loads((Path(__file__).resolve().parents[2] / "data/save_catalog.json").read_text())
     weapons = catalog["weapons"]
     assert catalog["weaponOrder"] == list(weapons)
     source = {"rootId": "main", "relativePath": "Profile1.sav"}

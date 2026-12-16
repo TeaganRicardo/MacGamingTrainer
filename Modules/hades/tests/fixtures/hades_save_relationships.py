@@ -13,7 +13,7 @@ def check_relationships(home, saves, service, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, py_service = environment(home / "relationships", running=True)
-    catalog = json.loads((Path(__file__).resolve().parents[2] / "backend/save_catalog.json").read_text())
+    catalog = json.loads((Path(__file__).resolve().parents[2] / "data/save_catalog.json").read_text())
     npc = "NPC_Achilles_01"
     assist = "AchillesPatroclusAssistTrait"
     traits = Entries([(1, "é"), ("1", "string"), (True, "boolean"), (2.5, "fraction"),
