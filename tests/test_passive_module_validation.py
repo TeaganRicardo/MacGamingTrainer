@@ -35,15 +35,13 @@ raise SystemExit(result)
 
 with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     checkout = Path(temporary)
-    (checkout / "Tools").mkdir()
-    for name in ("Info.plist", "app.json", "Tools/validate_game_module.py", "Tools/module_support.py",
-                 "Tools/module_inventory.py", "Tools/manifest_contract.py", "Tools/supported_build.py",
-                 "Tools/swift_module_layout.py", "Tools/build_inputs.py"):
+    for name in ("Info.plist", "app.json"):
         shutil.copy2(ROOT / name, checkout / name)
-    for source in runtime_source_files(ROOT, ROOT / "Modules"):
-        destination = checkout / source.relative_to(ROOT)
-        destination.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copy2(source, destination)
+    for directory in ("Tools", "Modules"):
+        for source in runtime_source_files(ROOT, ROOT / directory):
+            destination = checkout / source.relative_to(ROOT)
+            destination.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy2(source, destination)
 
     good = validate(checkout, "--all", "--json")
     assert good.returncode == 0, good.stderr
