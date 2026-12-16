@@ -8,6 +8,19 @@ from tempfile import TemporaryDirectory
 from reference_module_project import MODULE_ID, create_project, tool
 
 
+def retag_module(raw, game_id):
+    previous = raw["id"]
+    raw["id"] = game_id
+    raw["backend"]["adapter"] = raw["backend"]["adapter"].replace(f"games.{previous}.", f"games.{game_id}.", 1)
+    raw["commandContract"]["metadata"] = raw["commandContract"]["metadata"].replace(
+        f"games.{previous}.", f"games.{game_id}.", 1
+    )
+    for resource in raw["appResources"]:
+        name = resource["destination"]
+        if name in (f"{previous}.zh-CN.json", f"{previous}.en.json"):
+            resource["destination"] = game_id + name[len(previous):]
+
+
 def test_selected_identity_conflict_scope():
     with TemporaryDirectory(prefix="mgt-diagnostic-identities-") as temporary:
         checkout = Path(temporary).resolve() / "checkout"
@@ -23,10 +36,8 @@ def test_selected_identity_conflict_scope():
             sibling = checkout / "Modules" / game_id
             shutil.copytree(module, sibling)
             raw = json.loads((sibling / "module.json").read_text(encoding="utf-8"))
-            raw["id"] = game_id
+            retag_module(raw, game_id)
             raw["displayName"] = game_id
-            raw["backend"]["adapter"] = raw["backend"]["adapter"].replace(MODULE_ID, game_id)
-            raw["commandContract"]["metadata"] = raw["commandContract"]["metadata"].replace(MODULE_ID, game_id)
             raw["app"] = {"bundleIdentifier": f"com.example.{game_id}", "displayName": f"Diagnostic {game_id}"}
             siblings[game_id] = (sibling / "module.json", raw)
 
@@ -76,10 +87,8 @@ def test_unified_product_frontend_collision_in_diagnostic_selection():
             sibling = checkout / "Modules" / game_id
             shutil.copytree(module, sibling)
             raw = json.loads((sibling / "module.json").read_text(encoding="utf-8"))
-            raw["id"] = game_id
+            retag_module(raw, game_id)
             raw["displayName"] = title
-            raw["backend"]["adapter"] = raw["backend"]["adapter"].replace(MODULE_ID, game_id)
-            raw["commandContract"]["metadata"] = raw["commandContract"]["metadata"].replace(MODULE_ID, game_id)
             raw["app"] = {"bundleIdentifier": f"com.example.{game_id}", "displayName": f"Diagnostic {title}"}
             raw["frontend"]["moduleType"] = module_type
             raw["frontend"]["swiftModule"] = swift_module
@@ -137,10 +146,8 @@ def test_unified_product_frontend_collision_in_diagnostic_selection():
         extra = checkout / "Modules/non_product"
         shutil.copytree(checkout / "Modules/beta", extra)
         extra_raw = json.loads((extra / "module.json").read_text(encoding="utf-8"))
-        extra_raw["id"] = "non_product"
+        retag_module(extra_raw, "non_product")
         extra_raw["displayName"] = "Non Product"
-        extra_raw["backend"]["adapter"] = extra_raw["backend"]["adapter"].replace("beta", "non_product")
-        extra_raw["commandContract"]["metadata"] = extra_raw["commandContract"]["metadata"].replace("beta", "non_product")
         extra_raw["app"] = {"bundleIdentifier": "com.example.nonproduct", "displayName": "Diagnostic NonProduct"}
         (extra / "module.json").write_text(json.dumps(extra_raw), encoding="utf-8")
         save_siblings()

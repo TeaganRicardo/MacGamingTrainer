@@ -18,6 +18,7 @@ from games.hades2 import error_presentation, localization, operation_budgets as 
 from games.hades2.command_contract import Hades2CommandContract, command_metadata  # noqa: E402
 from games.hades2.reply_projection import Hades2ReplyProjection  # noqa: E402
 from games.hades2.transport_client import Hades2LuaTransport  # noqa: E402
+from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_budget_audit,
     check_command_contract_codegen,
@@ -158,6 +159,7 @@ assert module_support.load_manifest("hades2").requirements.lua_scripts == ("runt
 # 4. Command contract codegen parity, retired wire checks, Swift flag check, and watchdog budgets.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
 check_command_contract_codegen("hades2")
+check_legacy_command_metadata(ROOT / "Modules/hades2/module.json")
 check_command_budget_audit("hades2")
 
 
