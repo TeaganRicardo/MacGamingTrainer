@@ -163,7 +163,7 @@ def check_module_localization(
 def check_module_layout(
     game_id: str, *, expected_swift_module: str, expected_lua: tuple[str, ...], root: Path = ROOT
 ) -> None:
-    from module_support import load_manifest
+    from module_support import GameModuleManifest, load_manifest
     from product_support import load_selection
     from supported_build import supported_reference_directory
 
@@ -191,7 +191,7 @@ def check_module_layout(
     assert (module / "native/CommandMailbox.c").is_file()
     assert supported_reference_directory(game_id, root=root).is_relative_to(module / "evidence")
 
-    runtime = build.runtime
+    runtime = GameModuleManifest.load(manifest_path, layout="source")
     for resource in runtime.app_resources:
         resolved = runtime.module_resource_path(resource.destination)
         assert resolved.is_file(), (manifest_path, resource.destination, resolved)
