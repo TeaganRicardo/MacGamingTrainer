@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path[:0] = [str(ROOT / 'Backend'), str(Path(__file__).resolve().parent / 'fixtures')]
 
-from hades_save import build_save, environment
+from hades_save import build_save
+from hades_save_comparison import environment
 from games.hades.save_document import HadesSaveDocument, LuaTable, LuaNumber, encode_lua
 from games.hades import save_values
 from games.hades.save_workspace import HadesSaveWorkspace

@@ -1,7 +1,8 @@
 """Unified Hades I ordinary pages through the real Host vs the Python workspace."""
 
 from games.hades.save_workspace import HadesSaveWorkspace, physical
-from hades_save import Entries, build_save, compare_stored_rows, environment, root_state
+from hades_save import Entries, build_save, root_state
+from hades_save_comparison import compare_stored_rows, environment
 
 
 def check_all(home, saves, request, run):

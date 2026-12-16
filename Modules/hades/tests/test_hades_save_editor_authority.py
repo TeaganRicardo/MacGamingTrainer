@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 
-from hades_save import build_save, environment, root_state
+from hades_save import build_save, root_state
+from hades_save_comparison import environment
 from games.hades.save_document import HadesSaveDocument
 from games.hades.save_workspace import HadesSaveWorkspace, physical
 from games.hades import save_values as values
