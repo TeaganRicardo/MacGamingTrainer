@@ -1,4 +1,6 @@
 """Two independently compiled helpers and a Python sibling in one disposable App."""
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -123,6 +125,19 @@ def exercise_host(project, root, selection, contents):
                           journey="native.packaged_workers", budgets={"native.packaged_workers": 15.0})
 
 
+def assert_python_free_refuses_python_selections(root):
+    archive = root / "refused-selection.zip"
+    archive.write_bytes(b"unchanged")
+    for game in (MODULE_ID, "all", f"alpha,{MODULE_ID}", f"beta,{MODULE_ID}"):
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            assert verify_module_build.main([
+                game, "--dist-dir", str(root), "--archive", str(archive), "--require-python-free",
+            ]) == 2
+        assert f"still requires Python for: {MODULE_ID}" in errors.getvalue()
+        assert archive.read_bytes() == b"unchanged"
+
+
 def test_packaged_workers():
     with tempfile.TemporaryDirectory(prefix="mgt-workers-") as temporary:
         root = Path(temporary).resolve()
@@ -145,6 +160,7 @@ os.execv({compiler!r}, [{compiler!r}, *args])
             compiler = wrapper
         with patch.object(module_support, "ROOT", project), patch.object(product_support, "ROOT", project), \
              patch.object(verify_module_build, "ROOT", project):
+            assert_python_free_refuses_python_selections(root)
             for name, swift, python in (("all", ("alpha", "beta"), (MODULE_ID,)),
                                         ("beta", ("beta",), ()), (MODULE_ID, (), (MODULE_ID,))):
                 selection = product_support.load_selection(name)

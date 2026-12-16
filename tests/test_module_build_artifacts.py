@@ -1,6 +1,4 @@
 """Verify shipped native slices, resident Lua and Python startup bytecode."""
-from contextlib import redirect_stderr
-import io
 import json
 import os
 import plistlib
@@ -165,20 +163,6 @@ def test_swift_only_layout_rejects_python_outside_resources():
                 if stray.parent != executable.parent:
                     stray.parent.rmdir()
             assert verify_module_build.verify_module_build("fixture", dist) == app
-
-
-def test_python_free_check_refuses_dead_cells_without_overwriting_archive():
-    with tempfile.TemporaryDirectory(prefix="mgt-python-free-") as temporary:
-        archive = Path(temporary) / "candidate.zip"
-        archive.write_bytes(b"unchanged")
-        for game in ("deadcells", "all", "hades,deadcells", "hades2,deadcells"):
-            errors = io.StringIO()
-            with redirect_stderr(errors):
-                assert verify_module_build.main([
-                    game, "--dist-dir", temporary, "--archive", str(archive), "--require-python-free",
-                ]) == 2
-            assert "still requires Python for: deadcells" in errors.getvalue()
-            assert archive.read_bytes() == b"unchanged"
 
 
 def test_python_free_check_checks_nested_payload():
@@ -383,7 +367,6 @@ if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_swift_worker_requires_selected_helper_and_never_falls_back()
     test_swift_only_layout_rejects_python_outside_resources()
-    test_python_free_check_refuses_dead_cells_without_overwriting_archive()
     test_python_free_check_checks_nested_payload()
     test_python_free_check_inspects_mach_o_linkage_in_all_slices()
     test_shipped_module_lua_paths_are_verified_against_source()
