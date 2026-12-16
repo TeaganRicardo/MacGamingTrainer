@@ -11,7 +11,6 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from core.registry import create_adapter  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
-    check_command_budget_audit,
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
     check_module_localization,
@@ -19,6 +18,7 @@ from module_contract_helpers import (  # noqa: E402
     check_single_module_production_isolation,
 )
 import module_support  # noqa: E402
+from legacy_module_contract_helpers import check_command_budget_audit  # noqa: E402
 from games.deadcells.adapter import DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.command_contract import command_metadata  # noqa: E402
 from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG  # noqa: E402

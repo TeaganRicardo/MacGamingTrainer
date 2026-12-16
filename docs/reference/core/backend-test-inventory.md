@@ -61,9 +61,10 @@ Shared Hades consumers for #1528 (names under `tests/` and
 - `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
   `save_transaction_fixture` → `test_hades_save_editor_recovery`.
   Exercise older/newer schemas, interruption, recovery copies and exact disk state.
-- `module_contract_helpers` → `test_hades_module_contracts`. Its dynamic adapter
-  and command-contract loads are distinct from static isolation checks. Keep
-  the latter usable without importing a retired adapter.
+- `module_contract_helpers` keeps the static layout, localization and isolation
+  checks separate from `legacy_module_contract_helpers`. Module contract tests
+  explicitly opt into the retained Python adapter resolution and budget
+  comparisons; static helper imports no longer load a Python adapter.
 - `swift_test_compiler` can start a separate interpreter to derive the layout.
   Check `test_hades_{profile_shortcuts,run_log_watcher,save_editor_frontend,shortcut_semantics}`
   even though none imports a backend directly. Verify which call actually asks
@@ -97,10 +98,12 @@ Remaining comparison-helper consumers (including non-entry helpers):
 both Hades games; `persistence_test_helpers` also serves atomic persistence.
 `save_transaction_fixture` serves both games' editor recovery, Hades I's
 interrupted Apply, and Core generic editing, retention, restore, service and
-structured edits. `module_contract_helpers` serves all three module contracts,
-cross-game isolation, localization, fixture preference isolation, command,
-native tool path and standard-control checks. Recount these imports before
-removing a helper; none is a reason to delete its legacy assertion now.
+structured edits. `legacy_module_contract_helpers` is called by the three
+module contract tests and Reference's explicit command budget comparison.
+The remaining static consumers can use `module_contract_helpers` without
+loading those comparisons. `test_passive_module_contract_helpers.py`
+runs localization-key and Swift storage checks under `-I -S` with no
+`Backend/`, including a negative control for unscoped preferences.
 
 ## Remaining handoffs
 

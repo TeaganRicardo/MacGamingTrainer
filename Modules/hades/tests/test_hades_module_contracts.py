@@ -16,7 +16,6 @@ from games.hades import (  # noqa: E402
 )
 from games.hades.command_contract import command_metadata as hades_command_metadata  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
-    check_command_budget_audit,
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
     check_module_layout,
@@ -28,11 +27,13 @@ from module_contract_helpers import (  # noqa: E402
     verify_command_swift_flags,
 )
 import module_support  # noqa: E402
+from legacy_module_contract_helpers import check_command_budget_audit, check_legacy_adapter_resolution  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout, adapter resolution, and declared resources.
 check_module_layout("hades", expected_swift_module="Hades", expected_lua=("runtime.lua",))
+check_legacy_adapter_resolution("hades")
 
 # 2. Supported-build governance (contentBuildInfo, catalog.json, UUID header, transport).
 hades_supported = check_supported_build_contract("hades", c_sources=("CommandMailbox.c",))
