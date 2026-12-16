@@ -15,6 +15,36 @@ final class RosettaDebugserver {
     /// thread of the process, which is its main thread.
     enum ThreadChoice: Equatable { case named(String), first }
 
+    /// What `run` saw at its boundary, from the stop replies it already reads.
+    /// Diagnostics only: nothing decides on it.
+    struct BoundaryEvidence {
+        /// One stop at the boundary, as debugserver reported its thread. The
+        /// dispatch queue is present only when debugserver reports one.
+        struct Stop { let thread: String, name: String, queue: String?, queueSerial: String? }
+        var choice = ""
+        /// For `.first`: the first thread qfThreadInfo listed, and how many it listed.
+        var firstListed: String?
+        var listedCount = 0
+        var chosen: Stop?
+        var otherStops = 0
+        var lastOther: Stop?
+
+        var json: [String: Any]? {
+            guard !choice.isEmpty else { return nil }
+            func row(_ stop: Stop) -> [String: Any] {
+                var value: [String: Any] = ["thread": stop.thread, "name": stop.name]
+                value["queue"] = stop.queue
+                value["queueSerial"] = stop.queueSerial
+                return value
+            }
+            var value: [String: Any] = ["choice": choice, "listedCount": listedCount, "otherStops": otherStops]
+            value["firstListed"] = firstListed
+            value["chosen"] = chosen.map(row)
+            value["lastOther"] = lastOther.map(row)
+            return value
+        }
+    }
+
     static let executable = URL(fileURLWithPath: "/Library/Apple/usr/libexec/oah/debugserver")
     private static let registerNames: Set = ["rip", "rsp", "rax", "rdi", "rsi", "rdx", "rcx"]
 
@@ -28,6 +58,7 @@ final class RosettaDebugserver {
     private var attached = false
     private var registers = [String: Int]()
     private var thread = ""
+    private(set) var boundary = BoundaryEvidence()
 
     init(pid: Int32) throws {
         self.pid = pid
@@ -227,9 +258,14 @@ final class RosettaDebugserver {
     /// remove the breakpoint while that thread is stopped on it.
     func run(to address: UInt64, thread wanted: ThreadChoice, _ deadline: Instant) throws {
         let first: UInt64?
+        boundary = BoundaryEvidence()
         switch wanted {
-        case .named: first = nil
-        case .first: first = try firstThread(deadline)
+        case let .named(name):
+            boundary.choice = "named:" + name
+            first = nil
+        case .first:
+            boundary.choice = "first"
+            first = try firstThread(deadline)
         }
         try expectOK("Z0,\(hex(address)),1", deadline)
         do {
@@ -244,6 +280,14 @@ final class RosettaDebugserver {
                 case .first: chosen = UInt64(stop.thread, radix: 16) == first
                 }
                 thread = chosen ? stop.thread : ""
+                let seen = BoundaryEvidence.Stop(thread: stop.thread, name: stop.name, queue: stop.queue,
+                                                 queueSerial: stop.queueSerial)
+                if chosen {
+                    boundary.chosen = seen
+                } else {
+                    boundary.otherStops += 1
+                    boundary.lastOther = seen
+                }
             } while thread.isEmpty
         } catch {
             try? expectOK("z0,\(hex(address)),1", cleanup)
@@ -255,8 +299,11 @@ final class RosettaDebugserver {
     /// The process's threads in creation order start with its main thread.
     private func firstThread(_ deadline: Instant) throws -> UInt64 {
         let reply = try text("qfThreadInfo", deadline)
-        guard reply.hasPrefix("m"), let first = reply.dropFirst().split(separator: ",").first,
+        let listed = reply.dropFirst().split(separator: ",")
+        guard reply.hasPrefix("m"), let first = listed.first,
               let id = UInt64(first, radix: 16) else { throw Failure.rejected("threads") }
+        boundary.firstListed = String(first)
+        boundary.listedCount = listed.count
         return id
     }
 
@@ -302,6 +349,8 @@ final class RosettaDebugserver {
 
     private struct Stop {
         let description: String, thread: String, name: String
+        /// The thread's dispatch queue name and serial number, when debugserver reports them.
+        let queue: String?, queueSerial: String?
         let breakpoint: Bool, signal: UInt64?
     }
 
@@ -325,6 +374,8 @@ final class RosettaDebugserver {
             let kind = fields["metype"]?.first.flatMap { Int32($0, radix: 16) }
             let name = fields["name"]?.first ?? fields["hexname"]?.first.map { Self.unhex($0) } ?? ""
             let stop = Stop(description: String(reply.prefix(200)), thread: fields["thread"]?.first ?? "", name: name,
+                            queue: fields["qname"]?.first.map { Self.unhex($0) },
+                            queueSerial: fields["qserialnum"]?.first,
                             breakpoint: kind == EXC_BREAKPOINT,
                             signal: kind == EXC_SOFTWARE && data.first == UInt64(EXC_SOFT_SIGNAL) ? data.dropFirst().first : nil)
             // An ordinary signal belongs to the game. Rosetta's debugserver delivers it on
