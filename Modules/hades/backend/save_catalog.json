@@ -7034,6 +7034,208 @@
       "en": "Twin Fists · Press Special while Dashing to Maim Foes"
     }
   },
+  "questRewards": {
+    "SwordHammerUpgrades": {
+      "resource": "Gems",
+      "amount": 200
+    },
+    "BowHammerUpgrades": {
+      "resource": "Gems",
+      "amount": 200
+    },
+    "ShieldHammerUpgrades": {
+      "resource": "Gems",
+      "amount": 200
+    },
+    "SpearHammerUpgrades": {
+      "resource": "Gems",
+      "amount": 200
+    },
+    "FistHammerUpgrades": {
+      "resource": "Gems",
+      "amount": 200
+    },
+    "GunHammerUpgrades": {
+      "resource": "Gems",
+      "amount": 200
+    },
+    "AthenaUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "ZeusUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "ArtemisUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "AphroditeUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "AresUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "PoseidonUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "DionysusUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "HermesUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "DemeterUpgrades": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "LegendaryUpgrades": {
+      "resource": "Gems",
+      "amount": 1000
+    },
+    "SynergyUpgrades": {
+      "resource": "SuperGiftPoints",
+      "amount": 15
+    },
+    "WeaponUnlocks": {
+      "resource": "Gems",
+      "amount": 60
+    },
+    "WeaponClears": {
+      "resource": "SuperLockKeys",
+      "amount": 10
+    },
+    "WeaponAspects": {
+      "resource": "SuperGems",
+      "amount": 6
+    },
+    "KeepsakesQuest": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "FirstSkellyStatue": {
+      "resource": "SuperGems",
+      "amount": 5
+    },
+    "MiniBossKills": {
+      "resource": "SuperLockKeys",
+      "amount": 3
+    },
+    "EliteAttributeKills": {
+      "resource": "Gems",
+      "amount": 450
+    },
+    "CosmeticsSmall": {
+      "resource": "SuperGems",
+      "amount": 4
+    },
+    "WellShopItems": {
+      "resource": "Gems",
+      "amount": 150
+    },
+    "CodexSmall": {
+      "resource": "Gems",
+      "amount": 40
+    },
+    "PactUpgrades": {
+      "resource": "SuperLockKeys",
+      "amount": 15
+    },
+    "MirrorUpgrades": {
+      "resource": "SuperLockKeys",
+      "amount": 8
+    },
+    "SkellyTrueDeath": {
+      "resource": "SuperGems",
+      "amount": 6
+    },
+    "EpilogueSetUp": {
+      "resource": "SuperGems",
+      "amount": 5
+    },
+    "OlympianReunion": {
+      "resource": "SuperGiftPoints",
+      "amount": 20
+    },
+    "NyxChaosReunion": {
+      "resource": "SuperGiftPoints",
+      "amount": 4
+    },
+    "SisyphusLiberation": {
+      "resource": "SuperGiftPoints",
+      "amount": 4
+    },
+    "OrpheusRelease": {
+      "resource": "Gems",
+      "amount": 80
+    },
+    "OrpheusEurydiceReunion": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "AchillesPatroclusReunion_A": {
+      "resource": "SuperGiftPoints",
+      "amount": 4
+    },
+    "DusaLoungeRenovation": {
+      "resource": "SuperGems",
+      "amount": 4
+    },
+    "PoseidonFish": {
+      "resource": "Gems",
+      "amount": 250
+    },
+    "MusicLessons": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "GuanYuAspectEscape": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "ArthurAspectEscape": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "RamaAspectEscape": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "BeowulfAspectEscape": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "GilgameshAspectEscape": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "LuciferAspectEscape": {
+      "resource": "SuperGiftPoints",
+      "amount": 2
+    },
+    "ChaosKeepsakeEscape": {
+      "resource": "SuperGems",
+      "amount": 3
+    },
+    "PoseidonBeatTheseus": {
+      "resource": "SuperGiftPoints",
+      "amount": 3
+    },
+    "AresEarnKills": {
+      "resource": "SuperLockKeys",
+      "amount": 2
+    },
+    "HermesBeatCharon": {
+      "resource": "SuperLockKeys",
+      "amount": 5
+    }
+  },
   "scenes": {
     "InspectHouse01": {
       "owner": "",
@@ -107197,7 +107399,8 @@
       "Game/Text/zh-CN/_RoomDataSurface.zh-CN.sjson": "a2cef27f09359039eb384f41c6d7f73f6b6c1af59a8a7c2c3eacd07007f61e45",
       "Game/Text/zh-CN/_RoomDataTartarus.zh-CN.sjson": "e8544ffff473af84f884291d0a1f5ededfde6bf1bb3180caac378b6e07d1f9f0",
       "Game/Text/en/HelpText.en.sjson": "3e9236427492819d19ec6a3240933c0a713f705568eeb4b080770d87a5a284d5",
-      "Game/Text/en/MiscText.en.sjson": "4f506d9205630977541afe0d44dc060a2b340b2402b21f85dd66d33029157fd7"
+      "Game/Text/en/MiscText.en.sjson": "4f506d9205630977541afe0d44dc060a2b340b2402b21f85dd66d33029157fd7",
+      "Scripts/ConsumableData.lua": "90cc8a8b2c81a9b93a8ec1bff9a9924f32d8c5fe9343a4309c933693ad5ca399"
     }
   }
 }

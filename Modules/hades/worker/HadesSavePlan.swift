@@ -141,6 +141,7 @@ private struct Write {
     let op: Mutation
     let keys: [Key]?
     let changed: Bool
+    var exclusive = false
 }
 
 private struct HadesSavePlan {
@@ -198,6 +199,10 @@ private struct HadesSavePlan {
         let catalog = try HadesSaveCatalog.shared.get()
         var output = baseline
         var header = [String: UInt32]()
+        // Several prophecies may award the same resource. Accumulate on the
+        // pinned baseline, then materialize each counter once for overlap checks.
+        var rewards = [String: (owner: Int, reward: HadesSaveReward, balance: Int, lifetime: Int)]()
+        func luaCount(_ count: Int) -> Lua { .number(bits: Double(count).bitPattern) }
         for (n, input) in inputs.enumerated() {
             let intent = input.edit
             let id = intent.id
@@ -216,10 +221,11 @@ private struct HadesSavePlan {
             var afterDisplay = op.display
             var effects = [SaveEditEffect]()
             let start = work.count
-            func link(_ keys: [Key], _ value: Lua, _ linkedID: String? = nil, _ title: String = "") throws {
+            func link(_ keys: [Key], _ value: Lua, _ linkedID: String? = nil, _ title: String = "",
+                      exclusive: Bool = false) throws {
                 let (before, address) = try Self.locate(baseline, keys)
                 let changed = !before.same(value)
-                work.append(Write(owner: n, address: address, op: .set(value), keys: keys, changed: changed))
+                work.append(Write(owner: n, address: address, op: .set(value), keys: keys, changed: changed, exclusive: exclusive))
                 if let linkedID, changed {
                     effects.append(.init(id: linkedID, name: title, before: before.display, after: value.display))
                 }
@@ -252,7 +258,32 @@ private struct HadesSavePlan {
                     try browser.codec.edit(&output, entryID: id, operation: "set", value: wire)
                     if case .number(let bits) = after { header[id] = UInt32(Double(bitPattern: bits)) }
                 } else {
-                    if id.hasPrefix("resource:") {
+                    if id.hasPrefix(HadesSaveReward.prefix) {
+                        guard case .boolean(let grant) = after else { throw HadesSaveReward.invalid }
+                        if !grant { continue }
+                        let quest = String(id.dropFirst(HadesSaveReward.prefix.count))
+                        guard let reward = try HadesSaveReward(quest: quest, file: baseline), !reward.claimed,
+                              reward.id.utf8.elementsEqual(id.utf8) else { throw HadesSaveReward.invalid }
+                        let total = rewards[reward.policy.resource] ?? (n, reward, reward.balance, reward.lifetime)
+                        let amount = reward.policy.amount
+                        guard max(total.balance, total.lifetime) <= HadesSaveReward.maximum - amount else {
+                            throw HadesSaveReward.invalid
+                        }
+                        let balance = total.balance + amount, lifetime = total.lifetime + amount
+                        let resource = browser.codec.catalog.resourceNames[Data(reward.policy.resource.utf8)]?[language]
+                            ?? reward.policy.resource
+                        let zh = language == "zh-CN"
+                        try link(reward.statusPath, .string(Data("CashedOut".utf8)), "linked:questStatus:" + quest,
+                                 zh ? "命运清单进度" : "Prophecy progress", exclusive: true)
+                        effects += [
+                            .init(id: "linked:balance:" + reward.policy.resource, name: resource,
+                                  before: String(total.balance), after: String(balance)),
+                            .init(id: "linked:lifetime:" + reward.policy.resource,
+                                  name: (zh ? "累计获得 · " : "Lifetime gains · ") + resource,
+                                  before: String(total.lifetime), after: String(lifetime)),
+                        ]
+                        rewards[reward.policy.resource] = (total.owner, total.reward, balance, lifetime)
+                    } else if id.hasPrefix("resource:") {
                         guard case .number(let bits) = after else { throw invalid }
                         let number = Double(bitPattern: bits)
                         guard number >= 0, number <= 9_007_199_254_740_991, number.rounded() == number else {
@@ -284,12 +315,21 @@ private struct HadesSavePlan {
             result[n] = SaveEditResult(edit: intent, after: afterDisplay, effects: effects)
         }
 
+        for resource in rewards.keys.sorted() {
+            let total = rewards[resource]!
+            for (keys, value) in [(total.reward.balancePath, total.balance), (total.reward.lifetimePath, total.lifetime)] {
+                let (_, address) = try Self.locate(baseline, keys)
+                work.append(Write(owner: total.owner, address: address, op: .set(luaCount(value)),
+                                  keys: keys, changed: true, exclusive: true))
+            }
+        }
+
         // Check the entire linked footprint, including an unchanged half
         // of a pair. Equal aliases keep both receipts and write just once.
         var unique = [Write]()
         outer: for item in work {
             for prior in unique where prior.owner != item.owner && prior.address.overlaps(item.address) {
-                if item.address == prior.address, case .set(let a) = item.op, case .set(let b) = prior.op, a.same(b) {
+                if !item.exclusive, !prior.exclusive, item.address == prior.address, case .set(let a) = item.op, case .set(let b) = prior.op, a.same(b) {
                     continue outer
                 }
                 throw overlap

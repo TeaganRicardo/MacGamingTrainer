@@ -44,6 +44,10 @@ def native_tables(source):
         elif (stack and index + 2 < len(tokens) and tokens[index + 1] == '='
               and tokens[index + 2].startswith(('"', "'"))):
             stack[-1]['fields'][token] = lua_string(tokens[index + 2])
+        elif (stack and token == 'RewardResourceAmount' and index + 2 < len(tokens)
+              and tokens[index + 1] == '=' and tokens[index + 2].isascii()
+              and tokens[index + 2].isdecimal() and tokens[index + 3:index + 4] == [',']):
+            stack[-1]['fields'][token] = int(tokens[index + 2])
         elif (stack and token == 'DebugOnly' and index + 2 < len(tokens)
               and tokens[index + 1:index + 3] == ['=', 'true']):
             stack[-1]['debugOnly'] = True
@@ -203,6 +207,32 @@ def block(source, start):
     raise ValueError('Unclosed native data table')
 
 
+def extract_quest_rewards(content):
+    """Only player-facing quests with literal rewards and callback-free resource definitions."""
+    quest_source = (content / 'Scripts/QuestData.lua').read_text(encoding='utf-8-sig')
+    order, _ = block(quest_source, quest_source.index('QuestOrderData ='))
+    active = set(re.findall(r'"(\w+)"', re.sub(r'--[^\n]*', '', order)))
+    quests = next(node for node in native_tables(quest_source) if node['key'] == 'QuestData')
+    resource_source = (content / 'Scripts/ConsumableData.lua').read_text(encoding='utf-8-sig')
+    resource_body, _ = block(resource_source, resource_source.index('\nResourceData ='))
+    resources = native_tables(resource_body)[0]['children']
+    # Restrict to resource types independently audited against AddResource
+    # and their exact block; no claim policy for a resource with a callback.
+    simple = {'Gems', 'SuperGiftPoints', 'SuperGems', 'SuperLockKeys'}
+    supported = {node['key'] for node in resources if node['key'] in simple
+                 and not {'OnAddedFunctionName', 'InheritFrom'}.intersection(node['fields'])
+                 and not any(child['key'] in {'InheritFrom', 'OnAddedFunctionName'} for child in node['children'])}
+    rewards = {}
+    for quest in quests['children']:
+        name, fields = quest['key'], quest['fields']
+        resource, amount = fields.get('RewardResourceName'), fields.get('RewardResourceAmount')
+        if name in active and not quest.get('debugOnly') and resource in supported and isinstance(amount, int) and amount > 0:
+            if name in rewards: raise ValueError('Duplicate native quest: ' + name)
+            rewards[name] = {'resource': resource, 'amount': amount}
+    if not rewards or {r['resource'] for r in rewards.values()} != supported:
+        raise ValueError('Supported native reward inventory changed')
+    return rewards
+
 def generate(content):
     content = Path(content)
     files = [content / 'Scripts' / name for name in
@@ -280,10 +310,10 @@ def generate(content):
         raise ValueError('Missing native fish name')
     scenes = extract_scenes(scene_paths, localized)
     return {'schemaVersion': 1, 'mirrorRows': mirror, 'weaponOrder': list(weapons), 'weapons': weapons,
-            'names': names, 'scenes': scenes, 'nativeIds': identities,
+            'names': names, 'questRewards': extract_quest_rewards(content), 'scenes': scenes, 'nativeIds': identities,
             'sourceEvidence': {'method': 'Static native tables, displayed scene lines/choices and same-ID official bilingual text.',
                 'files': {str(path.relative_to(content)): hashlib.sha256(path.read_bytes()).hexdigest()
-                          for path in files}}}
+                          for path in [*files, content / 'Scripts/ConsumableData.lua']}}}
 
 
 if __name__ == '__main__':
