@@ -23,6 +23,8 @@ DEFAULT_FEATURES = {
     'moveSpeedMultiplier': 1,
     'attackSpeedMultiplier': 1,
     'dashBonus': 0,
+    'dodgeBonus': 0,
+    'dashIntervalMultiplier': 1,
     'moneyMultiplier': 2,
     'resourceMultiplier': 2,
 }
@@ -43,7 +45,7 @@ DEFAULT_PREFERENCES = {
     'resourceLocks': {},
 }
 # Persisted feature-set format of HadesPreferenceStore and HadesProfileStore.
-PREFERENCE_SCHEMA_VERSION = 7
+PREFERENCE_SCHEMA_VERSION = 8
 RESOURCE_IDS = frozenset(
     ('MetaPoints', 'Gems', 'SuperGems', 'LockKeys', 'SuperLockKeys', 'GiftPoints', 'SuperGiftPoints')
 )
@@ -132,6 +134,8 @@ def feature_value(name, value):
         return value
     if name == 'dashBonus':
         return number(value, 0, 20, integer=True)
+    if name == 'dodgeBonus':
+        return number(value, 0, 100)
     if name in ('moneyMultiplier', 'resourceMultiplier'):
         return number(value, 1, 100)
     return number(value, 0.1, 100)
@@ -213,7 +217,8 @@ _LEGACY_V2_FEATURE_OVERRIDES = {
     'infiniteRerolls': 'rerollsNoDecrease',
     'forceEnableRerolls': 'forceRerolls',
 }
-_SCHEMA_V6_KEYS = frozenset(DEFAULT_PREFERENCES) - {'autoFishing', 'freezeTightDeadline'}
+_SCHEMA_V7_KEYS = frozenset(DEFAULT_PREFERENCES) - {'dodgeBonus', 'dashIntervalMultiplier'}
+_SCHEMA_V6_KEYS = _SCHEMA_V7_KEYS - {'autoFishing', 'freezeTightDeadline'}
 _SCHEMA_V5_KEYS = _SCHEMA_V6_KEYS - {
     'moneyMultiplierEnabled',
     'resourceMultiplierEnabled',
@@ -229,7 +234,7 @@ _SCHEMA_V2_KEYS = frozenset(_LEGACY_V2_FEATURE_OVERRIDES.get(key, key) for key i
 def persisted_preference_document(schema_version, values):
     """Interpret a preference or Profile feature document of a supported schema.
 
-    Schema 7 is the current canonical set. Callers refuse a newer schema first.
+    Callers refuse a newer schema before normalizing it.
     """
     if type(schema_version) is not int:
         raise invalid_value()
@@ -245,6 +250,10 @@ def persisted_preference_document(schema_version, values):
         return _migrate_v5_preference_document(values)
     if schema_version == 6:
         if not isinstance(values, dict) or set(values) != _SCHEMA_V6_KEYS:
+            raise invalid_value()
+        return preference_document({**default_preferences(), **values})
+    if schema_version == 7:
+        if not isinstance(values, dict) or set(values) != _SCHEMA_V7_KEYS:
             raise invalid_value()
         return preference_document({**default_preferences(), **values})
     if schema_version == PREFERENCE_SCHEMA_VERSION:

@@ -437,6 +437,8 @@
     "hades.moveSpeedMultiplier": "移动速度倍率",
     "hades.attackSpeedMultiplier": "攻击速度倍率",
     "hades.dashBonus": "额外冲刺次数",
+    "hades.dodgeBonus": "额外闪避率",
+    "hades.dashIntervalMultiplier": "冲刺恢复间隔倍率",
     "hades.rerolls": "重掷次数",
     "hades.godGauge": "神力槽",
     "hades.acquire": "获取",

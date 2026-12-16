@@ -8,7 +8,7 @@ import Foundation
 /// files stay untouched: enumerating profiles must never migrate them on disk.
 enum HadesPreferences {
     typealias Fields = [String: Any]
-    static let versions = 1...7
+    static let versions = 1...8
     static let aliases = ["fullHealth": "infiniteHealth", "moneyNoDecrease": "infiniteMoney",
                           "rerollsNoDecrease": "infiniteRerolls", "forceRerolls": "forceEnableRerolls"]
     static let toggles: Set<String> = [
@@ -17,10 +17,10 @@ enum HadesPreferences {
         "infiniteAmmo", "forceEnableRerolls", "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
     ]
     static let multipliers: Set<String> = [
-        "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
+        "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier", "dashIntervalMultiplier",
     ]
     static let featureKeys = toggles.union(multipliers).union([
-        "dashBonus", "moneyMultiplier", "resourceMultiplier",
+        "dashBonus", "dodgeBonus", "moneyMultiplier", "resourceMultiplier",
     ])
     static let rarities: Set<String> = ["Common", "Rare", "Epic", "Heroic"]
     static let resources: Set<String> = [
@@ -28,7 +28,7 @@ enum HadesPreferences {
     ]
     static var defaults: Fields {
         var values: Fields = [
-            "dashBonus": 0, "moneyMultiplier": 2, "resourceMultiplier": 2, "boonRarityTarget": "Heroic",
+            "dashBonus": 0, "dodgeBonus": 0, "moneyMultiplier": 2, "resourceMultiplier": 2, "boonRarityTarget": "Heroic",
             "boonForceLegendary": false, "boonForceDuo": false, "fishingChance": NSNull(),
             "chaosGateChance": NSNull(), "gameSpeed": 1, "healthLock": NSNull(), "moneyLock": NSNull(),
             "rerollsLock": NSNull(), "resourceLocks": Fields(),
@@ -95,6 +95,7 @@ enum HadesPreferences {
 
     private static func shape(_ keys: Set<String>, _ version: Int) -> Bool {
         var required = Set(defaults.keys)
+        if version < 8 { required.subtract(["dodgeBonus", "dashIntervalMultiplier"]) }
         if version < 7 { required.subtract(["autoFishing", "freezeTightDeadline"]) }
         if version < 6 {
             required.subtract(["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier",
@@ -147,6 +148,7 @@ enum HadesPreferences {
         }
         _ = try number(values["gameSpeed"], 0...10)
         values["dashBonus"] = Int(try number(values["dashBonus"], 0...20, integral: true))
+        values["dodgeBonus"] = try number(values["dodgeBonus"], 0...100)
         if !(values["healthLock"] is NSNull) {
             guard let pair = values["healthLock"] as? Fields, pair.count == 2 else { throw BackendStorageError.malformed }
             let max = try number(pair["max"], 1...Double.greatestFiniteMagnitude)

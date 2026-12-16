@@ -70,16 +70,11 @@ context = GameAdapterContext('hades', 'Hades', 2, ROOT / 'Modules/hades', {})
 with tempfile.TemporaryDirectory(prefix='hades-speed-') as directory:
     path = Path(directory) / 'preferences.json'
     store = HadesPreferenceStore(path)
-    to_legacy = {
-        'infiniteHealth': 'fullHealth',
-        'infiniteMoney': 'moneyNoDecrease',
-        'infiniteRerolls': 'rerollsNoDecrease',
-        'forceEnableRerolls': 'forceRerolls',
-    }
+    # Literal first-generation bytes: current feature additions must not alter their shape.
     historical = {
-        to_legacy.get(name, name): value for name, value in DEFAULT_FEATURES.items()
-        if name not in {'infiniteHealth', 'infiniteAmmo', 'forceEnableRerolls', 'incomingDamageMultiplier',
-                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled', 'moneyMultiplier', 'resourceMultiplier'}
+        'invincibility': False, 'moneyNoDecrease': False, 'rerollsNoDecrease': False, 'fullGodGauge': False,
+        'damageMultiplier': 1, 'moveSpeedMultiplier': 1, 'attackSpeedMultiplier': 1, 'dashBonus': 0,
+        'boonRarityEnabled': False,
     }
     legacy = dict(historical)
     legacy.pop('boonRarityEnabled')

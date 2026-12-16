@@ -108,6 +108,8 @@ def check_profile_worker(root, manifest, host, invoke, records):
     for key, values in {
         "gameSpeed": [0, 1.125, 10, 10.01, True], "dashBonus": [0, 20, 1.1, 21],
         "moneyMultiplier": [0.99, 1, 100, 101], "damageMultiplier": [0.099, 0.1, 100, 101],
+        "dodgeBonus": [-0.01, 0, 12.5, 100, 100.01, True],
+        "dashIntervalMultiplier": [0.099, 0.1, 1, 1.25, 100, 101, True],
         "healthLock": [None], "forceRerolls": [True], "boonForceDuo": [True], "nonexistent": [True],
     }.items():
         edits.extend(set_feature(key, value) for value in values)

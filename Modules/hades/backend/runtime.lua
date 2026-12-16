@@ -12,7 +12,8 @@ local defaults = {
   autoFishing = false, freezeTightDeadline = false,
   boonRarityEnabled = false, moneyMultiplierEnabled = false, resourceMultiplierEnabled = false,
   damageMultiplier = 1, incomingDamageMultiplier = 1, moveSpeedMultiplier = 1,
-  attackSpeedMultiplier = 1, dashBonus = 0, moneyMultiplier = 2, resourceMultiplier = 2,
+  attackSpeedMultiplier = 1, dashBonus = 0, dodgeBonus = 0, dashIntervalMultiplier = 1,
+  moneyMultiplier = 2, resourceMultiplier = 2,
 }
 local resourceNames = {
   "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
@@ -286,10 +287,28 @@ local function mountForceImmunity(unit, enabled)
   end
   if not enabled then runtime.forceImmunity = nil end
 end
+local function setCombatProperties(unit, mounted, dodge, dashInterval)
+  -- A fresh map can reuse both CurrentRun.Hero and its numeric ObjectId.
+  -- Never subtract modifiers owned by the previous map from the new Thing.
+  if mounted.combatMap ~= MapState then
+    mounted.combatMap, mounted.dodge, mounted.dashInterval = MapState, 0, 1
+  end
+  if mounted.dodge ~= dodge then
+    nativeChange(unit, { LifeProperty = "DodgeChance", DataValue = false,
+      ChangeValue = (dodge - mounted.dodge) / 100, ChangeType = "Add" })
+    mounted.dodge = dodge
+  end
+  if mounted.dashInterval ~= dashInterval then
+    nativeChange(unit, { WeaponNames = { "RushWeapon" }, WeaponProperty = "ClipRegenInterval",
+      ChangeValue = dashInterval / mounted.dashInterval, ChangeType = "Multiply" })
+    mounted.dashInterval = dashInterval
+  end
+end
 local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
-    mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0 }
+    mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0,
+      combatMap = MapState, dodge = 0, dashInterval = 1 }
     runtime.mounted = mounted
   end
   local desired = runtime.features
@@ -338,6 +357,9 @@ local function mount(unit, rebuilt)
       ChangeValue = desired.dashBonus - mounted.dash, ChangeType = "Add" })
     mounted.dash = desired.dashBonus
   end
+  local canDash = playable(unit) and unit.Weapons and unit.Weapons.RushWeapon
+  setCombatProperties(unit, mounted, playable(unit) and desired.dodgeBonus or 0,
+    canDash and desired.dashIntervalMultiplier or 1)
   if finite(runtime.moneyLock) and finite(CurrentRun.Money) then
     CurrentRun.Money = runtime.moneyLock
     if type(UpdateMoneyUI) == "function" then UpdateMoneyUI(runtime.moneyLock) end
@@ -352,6 +374,7 @@ end
 suspendProperties = function(unit)
   local mounted = runtime.mounted
   if not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then return end
+  setCombatProperties(unit, mounted, 0, 1)
   if mounted.move ~= 1 then
     nativeChange(unit, { UnitProperty = "Speed", ChangeValue = 1 / mounted.move, ChangeType = "Multiply" })
     mounted.move = 1
@@ -559,7 +582,13 @@ local function installHooks()
   hook("SetupHeroObject", function(original)
     return function(...)
       local unit = hero()
-      if unit then runtime.movementOwners[unit] = nil end
+      if unit then
+        runtime.movementOwners[unit] = nil
+        local mounted = runtime.mounted
+        if mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId then
+          setCombatProperties(unit, mounted, 0, 1)
+        end
+      end
       runtime.propertyDepth = runtime.propertyDepth + 1
       local result = table.pack(original(...))
       runtime.propertyDepth = runtime.propertyDepth - 1
@@ -1086,9 +1115,15 @@ function runtime.status()
       and mounted.objectId == unit.ObjectId and modifier ~= nil and mounted[feature] == modifier
       and modifier.GlobalMultiplier == runtime.features[feature] and modifier.Multiplicative == true or false
   end
-  for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash" }) do
+  if features.dashIntervalMultiplier ~= 1 and not (alive and unit.Weapons and unit.Weapons.RushWeapon) then
+    activeFeatures.dashIntervalMultiplier, dormantFeatures.dashIntervalMultiplier = false, true
+  end
+  for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash",
+    dodgeBonus = "dodge", dashIntervalMultiplier = "dashInterval" }) do
+    local tracksMap = feature == "dodgeBonus" or feature == "dashIntervalMultiplier"
     activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
-      and mounted.objectId == unit.ObjectId and mounted[property] == runtime.features[feature] or false
+      and mounted.objectId == unit.ObjectId and (not tracksMap or mounted.combatMap == MapState)
+      and mounted[property] == runtime.features[feature] or false
   end
   local movement = ready and runtime.movementOwners[unit]
   if movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition) then
@@ -1164,6 +1199,8 @@ local function validateFeature(name, value)
   local default = defaults[name]
   if type(default) == "boolean" then
     assert(type(value) == "boolean", "hades.error.invalidValue")
+  elseif name == "dodgeBonus" then
+    assert(finite(value) and value >= 0 and value <= 100, "hades.error.invalidValue")
   elseif name == "dashBonus" then
     assert(finite(value) and value == math.floor(value) and value >= 0 and value <= 20, "hades.error.invalidValue")
   elseif name == "moneyMultiplier" or name == "resourceMultiplier" then

@@ -221,6 +221,20 @@ HADES_CHEAT_CATALOG = CheatCatalog(
             default_value=0,
         ),
         CheatDefinition(
+            id="dodgeBonus",
+            kind="value",
+            label=CheatLabel(zh_cn="额外闪避率", en="Bonus Dodge Chance"),
+            action=CheatBackendAction("set_feature", {"feature": "dodgeBonus"}, "value"),
+            default_value=0,
+        ),
+        CheatDefinition(
+            id="dashIntervalMultiplier",
+            kind="value",
+            label=CheatLabel(zh_cn="冲刺恢复间隔倍率", en="Dash Interval Multiplier"),
+            action=CheatBackendAction("set_feature", {"feature": "dashIntervalMultiplier"}, "value"),
+            default_value=1,
+        ),
+        CheatDefinition(
             id="moneyMultiplier",
             kind="value",
             label=CheatLabel(zh_cn="金币获取倍率", en="Gold Multiplier"),

@@ -69,11 +69,10 @@ struct HadesValuesSection: View {
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(Self.multipliers) { feature in
-                            // Native units: multipliers are ×, additional dashes a count.
                             TrainerCheatMultiplierCard(
                                 definition: feature.cheatDefinition,
                                 text: draft(.feature(feature)), focus: $focusedField, focusValue: .feature(feature),
-                                suffix: feature == .dashBonus ? "" : "×", editable: model.canEditIntent,
+                                suffix: feature == .dashBonus ? "" : feature == .dodgeBonus ? "%" : "×", editable: model.canEditIntent,
                                 onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
                             )
                             .environment(\.trainerUnavailableFieldHelp,
