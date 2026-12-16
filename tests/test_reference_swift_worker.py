@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 
@@ -378,6 +379,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     pending = observed["result"]["pending"]
     assert pending["requestId"] == "lost" and pending["outcome"] == "unknown" and pending["receipt"] is None
     assert (scratch / "closed").read_bytes() == b"closed"
+
+    # Move the exchange path, including its helpers, outside the test checkout.
+    # Its isolated interpreter cannot resolve the retired Python framing code.
+    independent = root / "exchange"
+    independent.mkdir()
+    for name in ("portable_worker_fixture.py", "macos_fixture_policy.py"):
+        shutil.copy2(ROOT / "tests" / name, independent)
+    shutil.copy2(ROOT / "tests/fixtures/reference_fixture/worker_exchange_probe.py", independent)
+    # The copied launcher owns the native watchdog inside this Python child.
+    subprocess.run(
+        [sys.executable, "-I", "-S", str(independent / "worker_exchange_probe.py"), str(worker), str(manifest)],
+        cwd=independent, check=True, timeout=120,
+    )
 
     driver = ROOT / "tests/fixtures/reference_fixture/worker_framing.py"
     launch_worker_fixture(

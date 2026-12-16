@@ -8,6 +8,7 @@ import tempfile
 
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 
+sys.path.insert(0, str(ROOT / "Backend"))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
