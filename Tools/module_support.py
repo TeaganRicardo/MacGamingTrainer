@@ -1,19 +1,13 @@
 import json
 import plistlib
 import re
-import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / 'Backend'
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
-
-from core.module_manifest import AppResource, GameModuleManifest, ManifestError, module_backend_directory
-from core.protocol import HOST_PROTOCOL_VERSION
+from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError, module_backend_directory
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )

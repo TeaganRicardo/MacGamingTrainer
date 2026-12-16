@@ -21,6 +21,8 @@ BACKEND = ROOT / "Backend"
 
 SUPPORTED_RUNTIME_ARCHITECTURES = ("arm64", "x86_64")
 HOST_LANGUAGES = ("en", "zh-CN")
+MANIFEST_CONTRACT_SOURCE = "Tools/manifest_contract.py"
+MANIFEST_CONTRACT_RUNTIME = "Backend/manifest_contract.py"
 
 
 def manifest_field(manifest_path: Path, field_path: str) -> str:
@@ -285,6 +287,7 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
             destination = backend / package
             stage_source_tree(root, source, destination)
         (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
+        _copy_runtime_file(_runtime_source(root, MANIFEST_CONTRACT_SOURCE), resources / MANIFEST_CONTRACT_RUNTIME)
         games = backend / "games"
         _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
 

@@ -1,48 +1,20 @@
 import json
 import logging
-import plistlib
 from collections import OrderedDict
 from pathlib import Path
 
 from core.operation_profile import operation, phase
 from core.adapter import GameAdapter
 from core.errors import PresentableError
+from core.module_manifest import HOST_PROTOCOL_VERSION, product_version
 from core.reply_target import ScopedReply, reply_target
 from core.save_resolution import load_save_provider
 from core.save_restore import SaveBusyError as SaveBusyError
 from core.save_service import CoreSaveService
 from core.target_probe import target_process_running as _target_process_running
 
-# Host protocol covers only the JSONL envelope and request semantics. Each game
-# module has its own independent protocol/schema version exposed alongside it.
-HOST_PROTOCOL_VERSION = 6
-
-
-def _product_version():
-    """Read the app-level SemVer without introducing a second version source.
-
-    Source-tree execution finds the repository Info.plist. A packaged backend
-    finds Contents/Info.plist. Detached test fixtures may have neither; in that
-    case 0.0.0 is an explicit non-release sentinel, not a product version.
-    """
-    source = Path(__file__).resolve()
-    for parent_index in (2, 3):
-        candidate = source.parents[parent_index] / 'Info.plist'
-        if not candidate.is_file():
-            continue
-        try:
-            with candidate.open('rb') as stream:
-                value = plistlib.load(stream).get('CFBundleShortVersionString')
-        except (OSError, ValueError, plistlib.InvalidFileException):
-            continue
-        if isinstance(value, str):
-            parts = value.split('.')
-            if len(parts) == 3 and all(part.isdigit() for part in parts):
-                return value
-    return '0.0.0'
-
-
-APP_BACKEND_VERSION = _product_version()
+_source = Path(__file__).resolve()
+APP_BACKEND_VERSION = product_version(*(_source.parents[index] / 'Info.plist' for index in (2, 3)))
 
 
 _CORE_SAVE_PREFIX = 'core.save.'

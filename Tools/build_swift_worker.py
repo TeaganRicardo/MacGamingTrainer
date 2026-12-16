@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from build_inputs import runtime_source_files
 from generate_module_commands import render_commands
 from module_support import HOST_PROTOCOL_VERSION, ROOT, load_manifest, swift_string
-from core.protocol import APP_BACKEND_VERSION
+from manifest_contract import product_version
 
 
 def worker_inputs(game_id: str) -> tuple[list[Path], str]:
@@ -32,7 +32,7 @@ enum WorkerConfiguration {{
     static let identity = BackendProtocolExpectation(
         gameID: {swift_string(game_id)}, hostProtocolVersion: {HOST_PROTOCOL_VERSION},
         moduleProtocolVersion: {manifest.module_protocol_version})
-    static let backendVersion = {swift_string(APP_BACKEND_VERSION)}
+    static let backendVersion = {swift_string(product_version(ROOT / 'Info.plist'))}
     static let gameJSON = {swift_string(metadata)}
     static let displayName = {swift_string(manifest.display_name)}
 }}

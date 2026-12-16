@@ -9,12 +9,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKEND = str(ROOT / "Backend")
-if BACKEND not in sys.path:
-    sys.path.insert(0, BACKEND)
-
-from core.module_manifest import module_backend_directory
-from core.module_manifest import resolved_resource_source as resolved_resource_source
+from manifest_contract import module_backend_directory
+from manifest_contract import resolved_resource_source as resolved_resource_source
 from module_inventory import ModuleInventoryError, discover_module_manifests, find_module_manifest
 
 _HEADER_KEY = "nativeUUIDHeader"

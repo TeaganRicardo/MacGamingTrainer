@@ -2,7 +2,7 @@
 """Lint, format-check and type-check the runtime Python that the App ships.
 
 Targets come from the module inventory and each module.json, never from a list
-of games: every shared Backend package, every module's backend.sourceDirectory,
+of games: the shared Backend packages and passive manifest contract, each module's backend.sourceDirectory,
 and every declared saveManagement.provider. CI and local runs use this script.
 In a Git checkout, sources come from the index, so stage new files first.
 
@@ -29,12 +29,11 @@ import sys
 import tempfile
 import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "Backend") not in sys.path:
-    sys.path.insert(0, str(ROOT / "Backend"))
-
-from core.module_manifest import GameModuleManifest, ManifestError, module_backend_directory, read_module_manifest
+from manifest_contract import GameModuleManifest, ManifestError, module_backend_directory, read_module_manifest
 from module_inventory import ModuleInventoryError, discover_module_manifests
+from package_app import MANIFEST_CONTRACT_SOURCE
+
+ROOT = Path(__file__).resolve().parents[1]
 
 # Core modules held to the typed policy in pyproject.toml. Save providers are added from their manifests.
 TYPED_CORE_SOURCES = (
@@ -135,6 +134,7 @@ def discover(root: Path = ROOT, scope: str = "all") -> Targets:
     sources: list[Path] = []
     if scope in ("all", "core"):
         sources.extend(_python_sources(root, root / "Backend"))
+        sources.append(root / MANIFEST_CONTRACT_SOURCE)
     for module in modules:
         backend_sources = _python_sources(root, module.backend)
         if not backend_sources:
@@ -180,6 +180,7 @@ def _mypy(targets: Targets) -> bool:
             if entry.name != "games":
                 (view / entry.name).symlink_to(entry)
                 sources[entry.name] = targets.relative(entry)
+        (view / "manifest_contract.py").symlink_to(targets.root / MANIFEST_CONTRACT_SOURCE)
         # Only the resolver ships from Backend/games; each game package is a module's backend.
         (view / "games").mkdir()
         (view / "games/__init__.py").symlink_to(backend / "games/__init__.py")

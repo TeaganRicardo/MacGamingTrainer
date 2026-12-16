@@ -155,8 +155,19 @@ def test_diagnostic_resource_isolation():
                 p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 p.chmod(0o755)
 
-            compile_startup(res_dir, [Path("Modules/alpha/backend/adapter.py")])
+            contract = Path(package_app.MANIFEST_CONTRACT_RUNTIME)
+            compile_startup(res_dir, [Path("Modules/alpha/backend/adapter.py"), contract])
             assert verify_module_build.verify_module_build("alpha", dist) == app_path.resolve()
+
+            original_contract = (res_dir / contract).read_bytes()
+            (res_dir / contract).write_bytes(original_contract + b"\n# different declaration")
+            try:
+                verify_module_build.verify_module_build("alpha", dist)
+            except ValueError as error:
+                assert "Packaged manifest contract is missing or differs from source" in str(error), error
+            else:
+                raise AssertionError("modified packaged manifest contract was accepted")
+            (res_dir / contract).write_bytes(original_contract)
 
             stale = res_dir / "Backend/games/obsolete"
             stale.mkdir()
