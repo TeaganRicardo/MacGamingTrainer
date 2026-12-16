@@ -25,7 +25,7 @@ enum WorkerConfiguration {
 }
 
 let base = WorkerConfiguration.manifestURL.deletingLastPathComponent(), saves = base.appendingPathComponent("saves")
-let catalog = try HadesCatalog(directory: base.appendingPathComponent("backend"))
+let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
 let worker = try WorkerSave(dataDirectory: base.appendingPathComponent("trainer"),
                             codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { false })
 func key(_ slot: Int) -> [String: String] { ["rootId": "main", "relativePath": "Profile\(slot).sav"] }
@@ -110,9 +110,9 @@ if __name__ == "__main__":
         (base / "module.json").write_text(json.dumps(manifest))
         saves = base / "saves"
         saves.mkdir()
-        (base / "backend").mkdir()
+        (base / "data").mkdir()
         for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
-            shutil.copyfile(MODULE / "backend" / name, base / "backend" / name)
+            shutil.copyfile(MODULE / "data" / name, base / "data" / name)
         quests = {
             "SwordHammerUpgrades": "Complete", "BowHammerUpgrades": "Complete", "WeaponAspects": "Complete",
             "SynergyUpgrades": "Unlocked", "FirstClear": "Complete",

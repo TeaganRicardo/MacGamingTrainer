@@ -375,7 +375,7 @@ final class HadesTrainerModel: TrainerHostModel {
         case .success(let definitions):
             resourceCatalog = definitions
         case .failure(let error):
-            services.logSink.append("HadesResourceCatalog load_failed file=resource_catalog.json detail=\(error)")
+            services.logSink.append("HadesResourceCatalog load_failed file=data/resource_catalog.json detail=\(error)")
         }
         services.backendStatusTransitions
             .sink { [weak self] previous, current in

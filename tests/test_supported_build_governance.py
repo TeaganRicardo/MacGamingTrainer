@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
     generated.parent.mkdir()
     terms_path = reference_dir / "ui_terminology.json"
     hashes_path = reference_dir / "installed_source_hashes.json"
-    catalog_path = backend_dir / "catalog.json"
+    catalog_path = module_dir / "data/catalog.json"
+    catalog_path.parent.mkdir()
     valid_hashes = {
         "target": {"gameVersion": "1.42", "steamBuild": "123"},
         "owners": {"reset": {"files": {"Reset.lua": "b" * 64}}},
@@ -158,8 +159,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
     assert "Standalone 2.4.1-gog arm64" in native_header(nonsteam_build, game_name="Standalone")
 
     version = nonsteam_build["buildVersion"]
+    (module_dir / "data").mkdir()
     reference_payloads = (
-        (backend_dir / "catalog.json", {"sourceEvidence": {"files": {}}}, "buildVersion"),
+        (module_dir / "data/catalog.json", {"sourceEvidence": {"files": {}}}, "buildVersion"),
         (reference_dir / "installed_source_hashes.json", {}, "gameVersion"),
         (reference_dir / "ui_terminology.json", {}, "gameVersion"),
     )

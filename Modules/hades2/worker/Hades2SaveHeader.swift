@@ -1,7 +1,7 @@
 import Foundation
 import zlib
 
-/// SGB1 format credit: see backend/SAVE_FORMAT_NOTICE.md. Snapshot names read the
+/// SGB1 format credit: see data/SAVE_FORMAT_NOTICE.md. Snapshot names read the
 /// checked header only; the editor continues at the compressed payload length.
 struct Hades2SaveHeader {
     static let maxTextBytes = 1024 * 1024
