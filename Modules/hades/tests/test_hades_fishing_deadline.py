@@ -17,16 +17,7 @@ assert(status.dormantFeatures.autoFishing and status.dormantFeatures.freezeTight
 
 -- The native waiter stays registered for manual presses and cancellation.
 -- Only the waiter advances presentation and records the game's outcome.
-local pending, listener, result, signals = nil, nil, nil, 0
-function wait(duration, tag)
-  assert(duration > 0 and duration < 0.34 and tag == "Fishing")
-  coroutine.yield()
-end
-function thread(fn, ...)
-  assert(not pending)
-  pending = coroutine.create(fn)
-  assert(coroutine.resume(pending, ...))
-end
+local listener, result, signals = nil, nil, 0
 function WaitForFishingInput(point)
   assert(not listener)
   listener = function()
@@ -42,9 +33,19 @@ function notifyExistingWaiters(name)
   listener()
 end
 function IsBiomeTimerPaused() return run.CurrentRoom.nativePause == true end
-local function tick()
-  assert(coroutine.resume(pending))
-  if coroutine.status(pending) == "dead" then pending = nil end
+function UpdateTimers(elapsed)
+  run.GameplayTime = run.GameplayTime + elapsed
+  if run.ActiveBiomeTimer and not IsBiomeTimerPaused() then
+    run.BiomeTime = run.BiomeTime - elapsed
+  end
+end
+-- Main.lua runs the timer callback before resuming any ready threads,
+-- including the cast whose Perfect wait expires at 0.34 s.
+local function frame(elapsed)
+  UpdateTimers(elapsed)
+  if elapsed > 0.34 and not unit.FishingInput and unit.FishingState == "Perfect" then
+    unit.FishingState = "Good"
+  end
 end
 local function cast()
   unit.FishingStarted, unit.FishingInput, unit.FishingState = true, false, "TooEarly"
@@ -54,49 +55,48 @@ end
 status = runtime.status()
 assert(status.activeFeatures.autoFishing and status.dormantFeatures.freezeTightDeadline)
 cast()
-for i = 1, 3 do tick(); assert(not result and signals == 0) end
+for i = 1, 3 do frame(0.1); assert(not result and signals == 0) end
 unit.FishingState = "Perfect"
-tick()
-assert(result[1] == 23 and result[2] == "Perfect" and signals == 1 and not pending)
+frame(0.8)
+assert(result[1] == 23 and result[2] == "Perfect" and signals == 1)
+frame(0.8)
+assert(signals == 1, "catch was not consumed")
 cast()
 listener()
-tick()
+frame(0.8)
 assert(result[2] == "TooEarly" and signals == 1)
 cast()
 unit.FishingStarted = false
 unit.FishingState = "Perfect"
-tick()
-assert(not result and not pending)
+frame(0.8)
+assert(not result and signals == 1)
 listener()
 cast()
 run.CurrentRoom = {}
 unit.FishingState = "Perfect"
-tick()
-assert(not pending and signals == 1)
+frame(0.8)
+assert(not result and signals == 1)
 listener()
 cast()
 runtime.set_feature("autoFishing", false)
 unit.FishingState = "Perfect"
-tick()
-assert(not result and not pending)
+frame(0.8)
+assert(not result and unit.FishingState == "Good")
 listener()
 cast()
-assert(not pending and listener)
-listener()
+runtime.set_feature("autoFishing", true)
+unit.FishingState = "Perfect"
+frame(0.8)
+assert(result[2] == "Perfect" and signals == 2)
+run.GameplayTime = 7
 
-local function advance(elapsed)
-  run.GameplayTime = run.GameplayTime + elapsed
-  if run.ActiveBiomeTimer and not IsBiomeTimerPaused() then
-    run.BiomeTime = run.BiomeTime - elapsed
-  end
-end
 assert(not IsBiomeTimerPaused())
 run.ActiveBiomeTimer = true
 assert(runtime.status().activeFeatures.freezeTightDeadline)
-advance(5)
+UpdateTimers(5)
 assert(run.BiomeTime == 31 and run.GameplayTime == 12)
 run.BiomeTime = run.BiomeTime + 300
-advance(1)
+UpdateTimers(1)
 assert(run.BiomeTime == 331 and run.GameplayTime == 13)
 CurrentDeathAreaRoom = {}
 status = runtime.set_feature("autoFishing", true)
@@ -109,10 +109,10 @@ status = runtime.disable_all()
 assert(not status.features.autoFishing and not status.features.freezeTightDeadline)
 assert(IsBiomeTimerPaused())
 unit.FishingState = "Perfect"
-tick()
-assert(not pending and not result and signals == 1)
+frame(0)
+assert(not result and signals == 2)
 run.CurrentRoom.nativePause = false
-advance(2)
+UpdateTimers(2)
 assert(run.BiomeTime == 329 and run.GameplayTime == 15)
 '''
 

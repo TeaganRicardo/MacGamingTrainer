@@ -460,16 +460,19 @@ local function restoreRerollDoors()
     runtime.rerollDoors[door] = nil
   end
 end
--- Leave the native input listener, fake dunks and catch settlement intact.
--- Only wake an existing waiter: notify() can queue input for the next cast.
-local function reelAtBite(run, unit, room)
-  while sameOwner(run, unit) and activeRunRoom() == room and unit.FishingStarted
-      and not unit.FishingInput and runtime.features.autoFishing do
-    if unit.FishingState == "Perfect" then
-      notifyExistingWaiters("FishingInput")
-      return
-    end
-    wait(0.01, "Fishing")
+local fishingOwner
+local function reelAtBite()
+  local owner = fishingOwner
+  if not owner then return end
+  local unit = owner.unit
+  if not sameOwner(owner.run, unit) or activeRunRoom() ~= owner.room
+      or unit.IsDead or not unit.FishingStarted or unit.FishingInput then
+    fishingOwner = nil
+  elseif runtime.features.autoFishing and unit.FishingState == "Perfect" then
+    -- Keep the native listener and catch settlement. Unlike notify(), this
+    -- cannot leave a queued press for a later cast.
+    fishingOwner = nil
+    notifyExistingWaiters("FishingInput")
   end
 end
 local world
@@ -478,10 +481,17 @@ local function installHooks()
   hook("WaitForFishingInput", function(original)
     return function(...)
       local room = activeRunRoom()
-      if runtime.features.autoFishing and room then
-        thread(reelAtBite, CurrentRun, hero(), room)
-      end
+      if room then fishingOwner = { run = CurrentRun, unit = hero(), room = room } end
       return original(...)
+    end
+  end)
+  -- Main.lua calls UpdateTimers before resuming any ready threads. At that
+  -- boundary the Perfect state is still readable even after a frame stall
+  -- longer than its native window; a separate watcher could run too late.
+  hook("UpdateTimers", function(original)
+    return function(elapsed)
+      original(elapsed)
+      reelAtBite()
     end
   end)
   -- Both the countdown and its penalty loop use this predicate. The run clock
@@ -1052,6 +1062,7 @@ function runtime.status()
     if name == "resourceMultiplierEnabled" or name == "resourceMultiplier" then owned = resourcesReady end
     if name == "autoFishing" then
       owned = owned and runtime.hooks.WaitForFishingInput ~= nil and runtime.hooks.WaitForFishingInput == WaitForFishingInput
+        and runtime.hooks.UpdateTimers ~= nil and runtime.hooks.UpdateTimers == UpdateTimers
     elseif name == "freezeTightDeadline" then
       owned = owned and CurrentRun.ActiveBiomeTimer == true and runtime.hooks.IsBiomeTimerPaused ~= nil
         and runtime.hooks.IsBiomeTimerPaused == IsBiomeTimerPaused

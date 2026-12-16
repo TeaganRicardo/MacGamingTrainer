@@ -60,7 +60,9 @@ Executed automation evidence belongs to each exact-source PR. Native gameplay, r
 - Auto Fishing waits for the player's cast. In `FishingScripts.lua:1–58`, the
   native input listener starts before the fake dunks; only the real bite sets
   `FishingState` to `Perfect`. The Trainer wakes the existing listener at that
-  point (`Main.lua:498`), without queuing input. The native ending still chooses
+  point, without queuing input. `Main.lua:611–636` invokes the timer callback
+  before resuming any timed threads; that boundary leaves the Perfect state
+  visible even after a frame stalls past the end of the native window. The native ending still chooses
   the catch and records it (`RoomPresentation.lua:6060`). Manual input, a
   cancelled cast or leaving the original room stops the helper. Fishing point
   generation is independent.
