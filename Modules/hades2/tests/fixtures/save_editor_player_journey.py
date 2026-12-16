@@ -10,6 +10,7 @@ import json
 import os
 import struct
 import sys
+import time
 from pathlib import Path
 
 from core.adapter import GameAdapterContext
@@ -126,6 +127,12 @@ def main():
         request = json.loads(raw)
         with (base / "commands.jsonl").open("a") as log:
             log.write(json.dumps(request) + "\n")
+        gate = base / (".hold-" + request["command"])
+        deadline = time.monotonic() + 5
+        while gate.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"native fixture did not release {request['command']}")
+            time.sleep(0.005)
         print(router.handle_encoded(request), flush=True)
     adapter.close()
 

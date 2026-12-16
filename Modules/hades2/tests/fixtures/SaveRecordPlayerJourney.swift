@@ -124,6 +124,13 @@ enum SaveRecordPlayerJourney {
             }
         }
 
+        func showReview(in view: NSView) {
+            guard let button = nativeAccessibilityControls(view).first(where: {
+                $0.identifier == "hades2.saveEditor.reviewToggle"
+            }), button.enabled, button.press() else { fatalError("Review did not dispatch") }
+            pump()
+        }
+
         // Physical navigation uses the document owner; text/boolean controls,
         // correction/revision, acknowledgement and Apply use actual controls.
         let reset = row("HecatePostTrueEnding01", "dialogueReset:HecatePostTrueEnding01")
@@ -133,6 +140,7 @@ enum SaveRecordPlayerJourney {
         until("native scene reset did not stage") { !model.busy && model.pendingCount == 1 }
         require(model.pendingEffectCount == 2 && model.pendingActions[0].hostName == "A resettable scene",
                 "direct native reset lost scene identity or companion effects")
+        showReview(in: root)
         guard let remove = nativeAccessibilityControls(root).first(where: {
             $0.identifier == "hades2.saveEditor.remove." + reset.id
         }), remove.press() else { fatalError("native reset could not be removed from Changes") }
@@ -158,6 +166,7 @@ enum SaveRecordPlayerJourney {
         require(stagedTarget == initialTarget,
                 "ordinary record staging wrote before explicit Apply")
         until("ordinary Changes did not load") { !model.busy }
+        showReview(in: root)
         let bounty = model.pendingActions.first { $0.entryID == "history:run:1:ActiveBounty" }!
         let input = fields(root).first { $0.isEditable && $0.accessibilityLabel() == bounty.name }!
         edit(input, "  revised  ")
@@ -209,6 +218,7 @@ enum SaveRecordPlayerJourney {
             pump()
         }
         until("gift/reward Changes review did not finish") { !reopened.busy }
+        showReview(in: installedRoot)
         let giftInChanges = fields(installedRoot).last { $0.isEditable && $0.accessibilityLabel() == gift.displayName }!
         edit(giftInChanges, "10")
         until("gift Changes revision did not acknowledge") { !reopened.busy && reopened.pendingActions.first?.after == AnyHashable(10) }

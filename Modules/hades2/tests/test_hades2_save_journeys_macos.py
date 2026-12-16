@@ -107,7 +107,7 @@ def _run_editor_journey(binary: Path) -> None:
         report = json.loads((base / "journey.json").read_text())
         assert report["sourceSHA256"] == hashlib.sha256(source.read_bytes()).hexdigest()
         assert report["source"] == "main/Profile1.sav" and report["target"] == "main/Profile2.sav"
-        assert report["runtimeReloaded"] is False and report["swiftUIPopupSelectionTested"] is False
+        assert report["runtimeReloaded"] is False and report["swiftUIPopupSelectionTested"] is True
         assert report["firstSnapshot"] != report["lastSnapshot"]
         store = SaveSnapshotStore("hades2", base / "data")
         for key, amount, marker in (

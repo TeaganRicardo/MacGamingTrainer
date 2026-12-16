@@ -12,6 +12,17 @@ enum Hades2SaveWorkbenchSection: String, CaseIterable, Identifiable {
     case advanced
 
     var id: String { rawValue }
+    var icon: TrainerSemanticIcon {
+        switch self {
+        case .all: return .book
+        case .story: return .people
+        case .growth: return .layers
+        case .resources: return TrainerSemanticIcon.Section.inventory
+        case .records: return .chart
+        case .advanced: return .branches
+        }
+    }
+
     var titleKey: String { "hades2.saveEditor.workbench.section." + rawValue }
 }
 
@@ -23,6 +34,8 @@ struct Hades2SaveEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
+    @State private var reviewing = false
+    @State private var selectedEntityID: String?
     @State private var showingRecovery = false
     @State private var advancedEditingEntry: Hades2SaveEditorEntry?
     @State private var retiredDraftsExpanded = false
@@ -69,8 +82,18 @@ struct Hades2SaveEditorView: View {
                 onDone: requestClose
             )
             Divider()
-            documentBar
-            documentContext
+            HStack(spacing: theme.sectionSpacing) {
+                documentPicker(source: true)
+                Button { model.refreshFiles() } label: { TrainerGlyph(.refresh) }
+                    .buttonStyle(.borderless)
+                    .disabled(model.busy)
+                    .help(text("hades2.saveEditor.source.refreshFiles"))
+                    .accessibilityLabel(text("hades2.saveEditor.source.refreshFiles"))
+                Spacer(minLength: 0)
+                documentContext
+            }
+            .padding(.horizontal, theme.rowHorizontalPadding)
+            .padding(.vertical, theme.inlineRowVerticalPadding)
             recoveryAvailability
             Divider()
             TrainerSaveEditorFailureBanner(
@@ -81,35 +104,10 @@ struct Hades2SaveEditorView: View {
                 recoveryPath: model.recoveryPath,
                 unresolved: model.recoveryUnresolved
             )
-            TrainerSaveEditorWorkbenchBar(
-                search: $model.search,
-                searchPlaceholder: text("hades2.saveEditor.workbench.search"),
-                clearLabel: localization.localized("host.search.clear"),
-                searchEnabled: !model.busy && model.documentCurrent,
-                loading: model.querying,
-                onSubmit: model.submitSearch
-            ) {
-                saveScopePicker
-            } trailing: {
-                saveScopeTrailing
-            }
-            TrainerSaveEditorFailureBanner(
-                failures: model.queryFailure.map { [$0] } ?? [],
-                topPadding: 0,
-                bottomPadding: theme.compactControlSpacing
-            )
-            Divider()
-            TrainerSaveEditorWorkspace(
-                identity: model.baselineGeneration.map(AnyHashable.init),
-                hasReview: hasReview,
-                busy: model.busy,
-                showsPaging: model.offset > 0 || model.offset + Hades2SaveEditorModel.pageSize < model.total
-            ) {
-                inlineResults
-            } paging: {
-                pagingControls
-            } review: {
-                reviewDrawer
+            if reviewing && hasReview {
+                reviewList
+            } else {
+                workbench
             }
             if !model.retiredDrafts.isEmpty {
                 Divider()
@@ -149,6 +147,8 @@ struct Hades2SaveEditorView: View {
                 }
             }
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.lastApplyReceipt)
+            Divider()
+            actionBar
         }
         .trainerSaveEditorWindow(protectsDrafts: true)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.operationFailures)
@@ -175,6 +175,7 @@ struct Hades2SaveEditorView: View {
             model.searchChanged()
         }
         .onChange(of: model.pendingCount) { _, count in
+            if count == 0 { reviewing = false }
             if count > 0 || model.lastApplyReceipt == nil {
                 TrainerSaveEditorAccessibility.announce(text("hades2.saveEditor.review") + " (\(count))")
             }
@@ -183,6 +184,8 @@ struct Hades2SaveEditorView: View {
             if receipt != nil { TrainerSaveEditorAccessibility.announce(text("hades2.saveEditor.applyOutcome.title")) }
         }
         .onChange(of: model.baselineGeneration) { _, _ in
+            reviewing = false
+            selectedEntityID = nil
             advancedEditingEntry = nil
             retiredDraftsExpanded = false
         }
@@ -198,21 +201,27 @@ struct Hades2SaveEditorView: View {
         )
     }
 
-    private var documentBar: some View {
-        TrainerSaveEditorDocumentBar(
-            sourceLabel: text("hades2.saveEditor.source.label"),
-            sourcePlaceholder: text("hades2.saveEditor.source.choose"),
-            sourceSelection: Binding(get: { model.selectedSourceID }, set: model.requestSourceChange),
-            sources: sourceOptions,
-            sourceEnabled: !model.busy,
-            sourceRefreshTitle: text("hades2.saveEditor.source.refreshFiles"),
-            onRefreshSources: { model.refreshFiles() },
-            targetLabel: text("hades2.saveEditor.target.label"),
-            targetPlaceholder: text("hades2.saveEditor.target.choose"),
-            targetSelection: targetSelection,
-            targets: targetOptions,
-            targetEnabled: !model.busy && (model.workspaceID == nil || model.documentCurrent)
-        )
+    private func documentPicker(source: Bool) -> some View {
+        let label = text(source ? "hades2.saveEditor.source.label" : "hades2.saveEditor.target.label")
+        let placeholder = text(source ? "hades2.saveEditor.source.choose" : "hades2.saveEditor.target.choose")
+        let role = source ? "source" : "target"
+        let enabled = !model.busy && (source || model.workspaceID == nil || model.documentCurrent)
+        let binding = source
+            ? Binding(get: { model.selectedSourceID }, set: model.requestSourceChange)
+            : targetSelection
+        return HStack(spacing: theme.compactControlSpacing) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Picker(label, selection: binding) {
+                Text(placeholder).tag("")
+                ForEach(source ? sourceOptions : targetOptions) { option in
+                    Text(option.title).tag(option.id)
+                }
+            }
+            .labelsHidden()
+            .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
+            .trainerTextEditingCancelRegion(source)
+            .accessibilityIdentifier("hades2.saveEditor." + role)
+        }
     }
 
     @ViewBuilder
@@ -224,8 +233,11 @@ struct Hades2SaveEditorView: View {
                         ? "host.saveEditor.backupSource"
                         : "host.saveEditor.currentSource"))
                         .font(.caption.weight(.semibold))
-                    Text((model.snapshotID.map { $0 + " · " } ?? "") + loadedSourceID)
+                    let sourceID = (model.snapshotID.map { $0 + " · " } ?? "") + loadedSourceID
+                    Text(sourceID)
                         .font(.caption)
+                        .truncationMode(.middle)
+                        .help(sourceID)
                         .textSelection(.enabled)
                     Spacer()
                 }
@@ -234,15 +246,14 @@ struct Hades2SaveEditorView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            .padding(.horizontal, theme.rowHorizontalPadding)
-            .padding(.bottom, theme.inlineRowVerticalPadding)
+            .lineLimit(1)
         }
     }
 
     @ViewBuilder
     private var recoveryAvailability: some View {
         if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty || model.repairUnconfirmed {
-            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+            HStack(spacing: theme.sectionSpacing) {
                 if !model.sourceIssues.isEmpty {
                     ScrollView {
                         VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
@@ -309,36 +320,102 @@ struct Hades2SaveEditorView: View {
         }
     }
 
-    private var saveScopePicker: some View {
-        TrainerNestedPopupButton(
-            title: TrainerPopupLabel(primary: text((selectedSection ?? .all).titleKey)),
-            entries: Hades2SaveWorkbenchSection.allCases.map { item in
-                .item(
-                    id: item.rawValue,
-                    label: TrainerPopupLabel(primary: text(item.titleKey)),
-                    enabled: model.availableDomains.contains(item == .advanced ? .advanced : .entities),
-                    selected: selectedSection == item
+    private var workbench: some View {
+        HStack(spacing: 0) {
+            scopeRail
+            Divider()
+            VStack(spacing: 0) {
+                TrainerSaveEditorWorkbenchBar(
+                    search: $model.search,
+                    searchPlaceholder: text("hades2.saveEditor.workbench.search"),
+                    clearLabel: localization.localized("host.search.clear"),
+                    searchEnabled: model.canBrowse,
+                    loading: false,
+                    onSubmit: model.submitSearch
+                ) {
+                    EmptyView()
+                } trailing: {
+                    saveScopeTrailing
+                }
+                TrainerSaveEditorFailureBanner(
+                    failures: model.queryFailure.map { [$0] } ?? [],
+                    topPadding: 0,
+                    bottomPadding: theme.compactControlSpacing
                 )
-            },
-            accessibilityLabel: text("hades2.saveEditor.workbench.scope"),
-            accessibilityIdentifier: "hades2.saveEditor.scope"
-        ) { rawValue in
-            guard let item = Hades2SaveWorkbenchSection(rawValue: rawValue), selectedSection != item else { return }
-            if item == .advanced {
-                model.selectDomain(.advanced)
-            } else {
-                model.selectScope(item.rawValue)
+                if model.selectedDomain == .advanced && !model.advancedPath.isEmpty {
+                    Text(advancedLocation)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .textSelection(.enabled)
+                        .help(advancedLocation)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, theme.rowHorizontalPadding)
+                        .padding(.bottom, theme.compactControlSpacing)
+                }
+                Divider()
+                inlineResults
+                if model.offset > 0 || model.offset + Hades2SaveEditorModel.pageSize < model.total {
+                    Divider()
+                    pagingControls
+                        .padding(.horizontal, theme.rowHorizontalPadding)
+                        .padding(.vertical, theme.inlineRowVerticalPadding)
+                }
             }
         }
-        .trainerPicker(.rowValue, state: model.busy || !model.documentCurrent ? .unavailable : .interactive)
+        .frame(maxHeight: .infinity)
+    }
+
+    private var scopeRail: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Hades2SaveWorkbenchSection.allCases) { item in
+                    if item == .advanced {
+                        Divider().padding(.vertical, theme.compactControlSpacing)
+                    }
+                    TrainerSectionButton(title: text(item.titleKey), icon: item.icon, selected: item == selectedSection) {
+                        guard item != selectedSection else { return }
+                        if item == .advanced { model.selectDomain(.advanced) }
+                        else { model.selectScope(item.rawValue) }
+                    }
+                    .accessibilityIdentifier("hades2.saveEditor.scope." + item.rawValue)
+                    .accessibilityLabel(text(item.titleKey))
+                    .disabled(!model.canBrowse
+                        || !model.availableDomains.contains(item == .advanced ? .advanced : .entities))
+                }
+            }
+            .padding(.horizontal, theme.sectionSpacing + 2)
+            .padding(.vertical, theme.compactControlSpacing)
+        }
+        .frame(width: 208)
+        .trainerSurface(.sidebar)
+        .accessibilityLabel(text("hades2.saveEditor.workbench.scope"))
+    }
+
+    private var advancedLocation: String {
+        model.advancedPath.map { component in
+            switch component {
+            case .string(let key), .saveContainer(let key): return key
+            case .integer(let index): return "[\(index)]"
+            case .number(let number): return "[\(number)]"
+            case .boolean(let flag): return "[\(flag)]"
+            case .typed(let key): return key.json
+            }
+        }.joined(separator: "  ›  ")
     }
 
     private var saveScopeTrailing: some View {
         HStack(spacing: theme.compactControlSpacing) {
+            // Keep the query indicator from resizing the active search field.
+            ZStack {
+                if model.querying { TrainerLoadingIndicator() }
+            }
+            .frame(width: 16, height: 16)
             if model.selectedDomain == .advanced && !model.advancedPath.isEmpty {
                 TrainerSecondaryActionButton(
                     title: text("hades2.saveEditor.up"),
-                    enabled: !model.busy && model.documentCurrent,
+                    enabled: model.canBrowse,
                     widthRole: .sheet
                 ) {
                     model.leaveAdvanced()
@@ -350,7 +427,7 @@ struct Hades2SaveEditorView: View {
                 TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
-            .disabled(!model.documentCurrent || model.busy)
+            .disabled(!model.canBrowse)
             .help(text("hades2.saveEditor.refreshRows"))
             .accessibilityLabel(text("hades2.saveEditor.refreshRows"))
         }
@@ -363,46 +440,128 @@ struct Hades2SaveEditorView: View {
                 ? "hades2.saveEditor.source.noneListed" : "hades2.saveEditor.source.choose"),
             emptyPrompt: text("hades2.saveEditor.empty")
         ) {
+            let sections = Hades2SaveEditorEntityGrouping.sections(from: entities)
+            let ordered = sections.flatMap(\.entities)
+            let selected = ordered.first(where: { $0.id == selectedEntityID }) ?? ordered.first
+            HStack(spacing: 0) {
+                catalog(sections, selected: selected?.id)
+                Divider()
+                if let selected {
+                    inspector(selected, in: ordered)
+                }
+            }
+            .id(model.baselineGeneration)
+        }
+    }
+
+    private func catalog(_ sections: [Hades2SaveEditorResultSection], selected: String?) -> some View {
+        let changed = Set(model.pendingActions.map(\.entryID))
+        return ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
-                    ForEach(Hades2SaveEditorEntityGrouping.sections(from: entities)) { resultSection in
-                        TrainerSection(title: text(resultSection.titleKey), icon: resultSection.icon) {
-                            ForEach(resultSection.entities) { entity in
-                                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(sections) { section in
+                        HStack(spacing: theme.compactControlSpacing) {
+                            TrainerGlyph(section.icon)
+                            Text(text(section.titleKey)).accessibilityAddTraits(.isHeader)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(theme.compactControlSpacing)
+                        ForEach(section.entities) { entity in
+                            let active = entity.id == selected
+                            Button {
+                                selectedEntityID = entity.id
+                            } label: {
+                                HStack(spacing: theme.compactControlSpacing) {
                                     Text(entity.title)
-                                        .font(.headline)
-                                        .accessibilityAddTraits(.isHeader)
+                                        .lineLimit(2)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, theme.rowHorizontalPadding)
-                                        .padding(.vertical, theme.sectionSpacing)
-                                        .trainerSurface(.subtle)
-                                    ForEach(Hades2SaveEditorEntityGrouping.fields(in: entity)) { fields in
-                                        if let title = fields.title {
-                                            Text(title)
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.secondary)
-                                                .accessibilityAddTraits(.isHeader)
-                                                .padding(.horizontal, theme.rowHorizontalPadding)
-                                                .padding(.top, theme.sectionSpacing)
-                                        }
-                                        ForEach(fields.entries) { entry in
-                                            if entry.id != fields.entries.first?.id {
-                                                Divider().padding(.horizontal, theme.rowHorizontalPadding)
-                                            }
-                                            inlineEntry(entry, in: entity)
-                                        }
+                                    if entity.entries.contains(where: { changed.contains($0.id) }) {
+                                        TrainerGlyph(.edit).foregroundStyle(theme.accent)
+                                            .accessibilityLabel(text("hades2.saveEditor.review"))
                                     }
                                 }
-                                .trainerSurface(.panel, cornerRadius: theme.panelCornerRadius)
-                                .trainerGroupedRows()
+                                .font(.callout.weight(active ? .semibold : .regular))
+                                .padding(theme.compactControlSpacing)
+                                .trainerSurface(active ? .selected : .canvas, cornerRadius: theme.compactCornerRadius)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .help(entity.title)
+                            .accessibilityLabel(entity.title)
+                            .accessibilityIdentifier("hades2.saveEditor.entity." + entity.id)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
                 }
-                .padding(.horizontal, theme.rowHorizontalPadding)
-                .padding(.vertical, theme.sectionSpacing)
+                .padding(theme.compactControlSpacing)
+            }
+            .onAppear { if let selected { scroll.scrollTo(selected) } }
+            .onChange(of: entities.map(\.id)) { _, ids in
+                if !ids.contains(where: { $0 == selectedEntityID }) {
+                    selectedEntityID = nil
+                }
+                if let selected { scroll.scrollTo(selected) }
             }
         }
+        .frame(width: 238)
+    }
+
+    private func inspector(_ selected: Hades2SaveEditorEntity, in ordered: [Hades2SaveEditorEntity]) -> some View {
+        // Small resource edits stay together. Larger objects get the full pane.
+        let resources = ordered.filter { $0.entries.first?.domain == "resources" }
+        return ScrollViewReader { scroll in
+            ScrollView {
+                if selected.entries.first?.domain == "resources" {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(resources) { entity in
+                            if entity.id != resources.first?.id { Divider() }
+                            entityFields(entity)
+                                .trainerSurface(entity.id == selected.id ? .raised : .panel)
+                        }
+                    }
+                    .onChange(of: selected.id, initial: true) { _, id in scroll.scrollTo(id) }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if selected.entries.first?.domain != "advanced" {
+                            Text(selected.title)
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(theme.rowHorizontalPadding)
+                            Divider()
+                        }
+                        entityFields(selected)
+                    }
+                }
+            }
+            .id(selected.entries.first?.domain == "resources" ? nil : selected.id)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .trainerSurface(.panel)
+    }
+
+    private func entityFields(_ entity: Hades2SaveEditorEntity) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Hades2SaveEditorEntityGrouping.fields(in: entity)) { fields in
+                if let title = fields.title {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, theme.rowHorizontalPadding)
+                        .padding(.top, theme.sectionSpacing)
+                }
+                ForEach(fields.entries) { entry in
+                    if entry.id != fields.entries.first?.id {
+                        Divider().padding(.horizontal, theme.rowHorizontalPadding)
+                    }
+                    inlineEntry(entry, in: entity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -440,6 +599,13 @@ struct Hades2SaveEditorView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .help(reasonHelp ?? "")
+                    if entry.domain == "resources",
+                       let action = model.pendingActions.first(where: { $0.entryID == entry.id }) {
+                        Text(reviewValue(action.before, for: action))
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    }
                     if entry.editable && !entry.mutationKinds.isEmpty {
                         editorControl(entry)
                     } else if entry.valueType != "table" {
@@ -472,6 +638,7 @@ struct Hades2SaveEditorView: View {
     private func fieldTitle(
         _ entry: Hades2SaveEditorEntry, in entity: Hades2SaveEditorEntity
     ) -> String {
+        if entry.domain == "resources" { return entry.displayName }
         if entry.displayName == entity.title {
             return text("hades2.saveEditor.value")
         }
@@ -719,38 +886,61 @@ struct Hades2SaveEditorView: View {
         ])
     }
 
-    private var reviewDrawer: some View {
+    private var actionBar: some View {
         let baseline = model.baselineGeneration
-        return VStack(alignment: .leading, spacing: theme.controlPadding) {
-            TrainerSaveEditorReviewHeader(
-                title: text("hades2.saveEditor.review"),
-                subtitle: text("hades2.saveEditor.basket.summary", arguments: [
-                    String(model.pendingCount),
-                    String(model.pendingEffectCount),
-                ]),
-                discardTitle: text("hades2.saveEditor.cancelChanges"),
-                discardEnabled: !model.busy && model.documentCurrent,
-                applyTitle: text("hades2.saveEditor.apply"),
-                applyEnabled: model.canApply,
-                onDiscard: { model.cancel(baseline: baseline) },
-                onApply: { model.apply(baseline: baseline) }
-            )
-            Text(text("hades2.saveEditor.workbench.target", arguments: [
-                model.hasWriteTarget ? selectedTargetLabel : text("hades2.saveEditor.target.choose")
-            ]))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            ScrollView {
-                VStack(spacing: theme.compactControlSpacing) {
-                    ForEach(model.pendingActions) { action in
-                        stagedAction(action)
+        let summary = text("hades2.saveEditor.basket.summary", arguments: [
+            String(model.pendingCount), String(model.pendingEffectCount)
+        ])
+        let title = text(reviewing ? "hades2.saveEditor.workbench.browse" : "hades2.saveEditor.review")
+        return HStack(spacing: theme.sectionSpacing) {
+            Button { reviewing.toggle() } label: {
+                HStack(spacing: theme.compactControlSpacing) {
+                    TrainerGlyph(reviewing ? .book : .checklist)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.callout.weight(.semibold))
+                        Text(summary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                     }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("hades2.saveEditor.reviewToggle")
+            .accessibilityLabel(title)
+            .accessibilityValue(summary)
+            .disabled(!hasReview || !model.canBrowse)
+            Spacer(minLength: 0)
+            TrainerSecondaryActionButton(
+                title: text("hades2.saveEditor.cancelChanges"),
+                enabled: hasReview && !model.busy && model.documentCurrent,
+                widthRole: .sheet
+            ) { model.cancel(baseline: baseline) }
+            Divider().frame(height: 20)
+            documentPicker(source: false)
+            TrainerPrimaryActionButton(
+                title: text("hades2.saveEditor.apply"),
+                enabled: model.canApply,
+                widthRole: .sheet
+            ) { model.apply(baseline: baseline) }
         }
         .padding(.horizontal, theme.rowHorizontalPadding)
         .padding(.vertical, theme.inlineRowVerticalPadding)
         .trainerSurface(.panel)
+    }
+
+    private var reviewList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                Text(text("hades2.saveEditor.review")).font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(model.pendingActions) { action in
+                    stagedAction(action)
+                }
+            }
+            .padding(theme.rowHorizontalPadding)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -795,40 +985,28 @@ struct Hades2SaveEditorView: View {
                     Text(line).font(.callout).textSelection(.enabled)
                 }
                 editFailure(action.editorEntry)
-                HStack(spacing: theme.compactControlSpacing) {
-                    Text(action.domain == "advanced"
-                         ? typedReviewValue(action.typedBefore, present: action.beforePresent)
-                         : reviewValue(action.before, for: action))
-                    .foregroundStyle(.secondary)
-                    Image(systemName: "arrow.right")
-                        .foregroundStyle(.secondary)
-                    Text(action.domain == "advanced"
-                         ? typedReviewValue(action.typedAfter, present: action.afterPresent)
-                         : reviewValue(action.after, for: action))
-                    Spacer()
-                }
+                SaveReviewDelta(
+                    id: action.entryID, name: nil,
+                    before: action.domain == "advanced"
+                        ? typedReviewValue(action.typedBefore, present: action.beforePresent)
+                        : reviewValue(action.before, for: action),
+                    after: action.domain == "advanced"
+                        ? typedReviewValue(action.typedAfter, present: action.afterPresent)
+                        : reviewValue(action.after, for: action)
+                )
                 .font(.caption.monospacedDigit())
                 if !action.effects.isEmpty {
                     VStack(alignment: .leading, spacing: theme.compactControlSpacing / 2) {
                         ForEach(action.effects) { effect in
-                            HStack(spacing: theme.compactControlSpacing) {
-                                Text(effect.name ?? effect.rawID)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(effect.beforeDisplay ?? reviewValue(
-                                    effect.before,
-                                    operation: effect.operation,
-                                    domain: effect.domain
-                                ))
-                                .foregroundStyle(.secondary)
-                                Image(systemName: "arrow.right")
-                                    .foregroundStyle(.secondary)
-                                Text(effect.afterDisplay ?? reviewValue(
-                                    effect.after,
-                                    operation: effect.operation,
-                                    domain: effect.domain
-                                ))
-                            }
+                            SaveReviewDelta(
+                                id: effect.entryID, name: effect.name ?? effect.rawID,
+                                before: effect.beforeDisplay ?? reviewValue(
+                                    effect.before, operation: effect.operation, domain: effect.domain
+                                ),
+                                after: effect.afterDisplay ?? reviewValue(
+                                    effect.after, operation: effect.operation, domain: effect.domain
+                                )
+                            )
                             .font(.caption2.monospacedDigit())
                         }
                     }
@@ -969,6 +1147,115 @@ struct Hades2SaveEditorView: View {
     }
 
     private func valueText(_ value: AnyHashable?) -> String { Hades2SaveEditorModel.displayText(value) }
+}
+
+private struct SaveReviewDelta: View {
+    let id: String
+    let name: String?
+    let before: String
+    let after: String
+    @State private var expanded = false
+    @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    private func preview(_ value: String) -> String {
+        guard value.count > 80 || value.contains("\n") else { return value }
+        if value.hasPrefix("{") && value.contains("\"luaType\"") {
+            return localization.string("hades2.saveEditor.advanced.typedValue")
+        }
+        return value.prefix(60).replacingOccurrences(of: "\n", with: " ") + "…"
+    }
+
+    var body: some View {
+        let old = preview(before)
+        let new = preview(after)
+        let long = old != before || new != after
+        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+            HStack(spacing: theme.compactControlSpacing) {
+                if let name {
+                    Text(name).lineLimit(2).help(name)
+                    Spacer()
+                }
+                Text(old).foregroundStyle(.secondary)
+                Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                Text(new)
+                if long {
+                    TrainerDisclosureButton(
+                        isExpanded: $expanded,
+                        expandTitle: localization.string("hades2.section.expand"),
+                        collapseTitle: localization.string("hades2.section.collapse")
+                    )
+                    .accessibilityIdentifier("hades2.saveEditor.deltaDisclosure." + id)
+                }
+                if name == nil { Spacer() }
+            }
+            if long {
+                TrainerDisclosure(isExpanded: expanded) {
+                    HStack(alignment: .top, spacing: theme.compactControlSpacing) {
+                        expandedValue(before, preview: old, secondary: true)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        expandedValue(after, preview: new, secondary: false)
+                    }
+                    .font(.caption.monospaced())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func expandedValue(_ value: String, preview: String, secondary: Bool) -> some View {
+        if value != preview {
+            SaveReviewSelectableValue(value: value, secondary: secondary, expanded: expanded)
+        } else {
+            Text(value)
+                .foregroundStyle(secondary ? .secondary : .primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Give expanded raw values AppKit's native selection and copy behavior,
+/// including on OS versions where SwiftUI Text only exposes an AX label.
+private struct SaveReviewSelectableValue: NSViewRepresentable {
+    let value: String
+    let secondary: Bool
+    let expanded: Bool
+
+    func makeNSView(context: Context) -> NSTextView {
+        let view = NSTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isRichText = false
+        view.drawsBackground = false
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer!.lineFragmentPadding = 0
+        return view
+    }
+
+    func updateNSView(_ view: NSTextView, context: Context) {
+        if view.string != value {
+            view.string = value
+            let size = NSFont.preferredFont(forTextStyle: .caption1, options: [:]).pointSize
+            view.font = .monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+        view.textColor = secondary ? .secondaryLabelColor : .labelColor
+        view.isSelectable = expanded
+        view.setAccessibilityElement(expanded)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        let proposedWidth = proposal.width ?? 360
+        let width = proposedWidth.isFinite ? max(150, proposedWidth) : 360
+        let container = nsView.textContainer!
+        let size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        if container.containerSize != size { container.containerSize = size }
+        let layout = nsView.layoutManager!
+        layout.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
+    }
 }
 
 private struct SaveEditorDiscardAlert: ViewModifier {

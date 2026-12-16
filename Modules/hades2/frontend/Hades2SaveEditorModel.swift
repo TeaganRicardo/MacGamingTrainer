@@ -592,6 +592,7 @@ final class Hades2SaveEditorModel: ObservableObject {
     var pendingCount: Int { pendingActions.count }
     var busy: Bool { client.busy }
     var documentCurrent: Bool { client.documentCurrent }
+    var canBrowse: Bool { documentCurrent && !client.hasWorkspaceLock }
     var canApply: Bool {
         documentCurrent && hasWriteTarget && !busy && !pendingActions.isEmpty && !recoveryUnresolved
     }
@@ -642,7 +643,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         )
     }
     private var canPage: Bool {
-        !busy && !querying && documentCurrent && acceptedPageScope == currentPageScope
+        canBrowse && !querying && acceptedPageScope == currentPageScope
     }
     var canPreviousPage: Bool { canPage && offset > 0 }
     var canNextPage: Bool { canPage && offset + Self.pageSize < total }
