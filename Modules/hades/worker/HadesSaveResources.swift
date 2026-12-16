@@ -66,11 +66,14 @@ struct HadesSaveResources: SaveEditorCodec {
     }
 
     func rows(_ document: Document, language: String) throws -> [SaveObject] {
-        try balances(document, language: language)
+        let names = try HadesSaveCatalog.shared.get()
+        var result = try balances(document, language: language)
             + HadesSaveRecords.read(document).map { $0.row(language) }
             + HadesSaveMirror.read(document).map { $0.row(language) }
             + HadesSaveAspects(file: document, catalog: catalog).rows(language)
-            + HadesSaveReward.rows(document).map { try $0.row(HadesSaveCatalog.shared.get(), resources: catalog, language: language) }
+        result += try HadesSaveReward.rows(document).map { $0.row(names, resources: catalog, language: language) }
+        result += HadesSaveProgress.fields(document, catalog: names, includeMissing: true).map { $0.row(names, language) }
+        return result
     }
 
     func balances(_ document: HadesSaveDocument, language: String) throws -> [SaveObject] {
@@ -117,6 +120,12 @@ struct HadesSaveResources: SaveEditorCodec {
             let names = try HadesSaveCatalog.shared.get()
             result += try HadesSaveReward.rows(document, ids: Set(entryIDs)).map {
                 $0.row(names, resources: catalog, language: language)
+            }
+        }
+        if entryIDs.contains(where: HadesSaveProgress.owns) {
+            let catalog = try HadesSaveCatalog.shared.get()
+            result += HadesSaveProgress.fields(document, catalog: catalog, includeMissing: true, ids: Set(entryIDs)).map {
+                $0.row(catalog, language)
             }
         }
         for id in entryIDs where HadesLuaBrowser.headerIDs.contains(id) || id.hasPrefix("p:") {
