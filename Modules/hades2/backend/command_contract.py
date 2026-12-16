@@ -460,7 +460,9 @@ def _save_editor_selection(raw):
 
 
 def _native_save_recovery(_adapter, _params):
-    raise Hades2ValueError("hades2.saveEditor.recovery.nativeRequired", "Update to the Swift Save Editor to recover a slot.")
+    raise Hades2ValueError(
+        "hades2.saveEditor.recovery.nativeRequired", "Update to the Swift Save Editor to recover a slot."
+    )
 
 
 def _save_editor_target(raw):
@@ -972,7 +974,10 @@ class Hades2CommandContract:
             validated = spec.validate(params)
             workspace = None
             if command.startswith("save_editor_") and command not in (
-                "save_editor_inventory", "save_editor_open", "save_editor_preview_recovery", "save_editor_confirm_recovery",
+                "save_editor_inventory",
+                "save_editor_open",
+                "save_editor_preview_recovery",
+                "save_editor_confirm_recovery",
             ):
                 identifier = _params(params).get("workspaceId")
                 if not isinstance(identifier, str) or not identifier or len(identifier) > 128:
