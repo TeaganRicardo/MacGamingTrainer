@@ -87,7 +87,7 @@ jobs:
   app:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
-    runs-on: ${{ needs.scope.outputs.local_mac == 'true' && fromJSON('["self-hosted","macOS","ARM64","mgt-local-xcode-27-3"]') || fromJSON('["xcode-27"]') }}
+    runs-on: ${{ needs.scope.outputs.local_mac == 'true' && fromJSON('["mgt-local-xcode-27-3"]') || fromJSON('["xcode-27"]') }}
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: ${{ needs.scope.outputs.local_mac == 'true' && (vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer') || '/Applications/Xcode_27.2.app/Contents/Developer' }}
@@ -142,7 +142,7 @@ jobs:
   diagnostics:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: ${{ needs.scope.outputs.local_mac == 'true' && fromJSON('["self-hosted","macOS","ARM64","mgt-local-xcode-27-3"]') || fromJSON('["xcode-27"]') }}
+    runs-on: ${{ needs.scope.outputs.local_mac == 'true' && fromJSON('["mgt-local-xcode-27-3"]') || fromJSON('["xcode-27"]') }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -178,7 +178,7 @@ jobs:
   tests:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
-    runs-on: ${{ needs.scope.outputs.local_mac == 'true' && fromJSON('["self-hosted","macOS","ARM64","mgt-local-xcode-27-3"]') || fromJSON('["macos-26"]') }}
+    runs-on: ${{ needs.scope.outputs.local_mac == 'true' && fromJSON('["mgt-local-xcode-27-3"]') || fromJSON('["macos-26"]') }}
     timeout-minutes: 45
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.

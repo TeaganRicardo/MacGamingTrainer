@@ -14,7 +14,7 @@ jobs:
   local-mac-pilot:
     # GitHub evaluates this before assigning a runner. Never check out or run repository code here.
     if: github.repository == 'TeaganRicardo/MacGamingTrainer' && github.ref == 'refs/heads/main' && github.event.repository.private == true && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && inputs.reviewed_sha == github.sha
-    runs-on: [self-hosted, macOS, ARM64, mgt-local-xcode-27-3]
+    runs-on: [mgt-local-xcode-27-3]
     timeout-minutes: 5
     env:
       DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
