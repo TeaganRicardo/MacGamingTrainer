@@ -386,7 +386,8 @@ final class HadesSaveEditorModel: ObservableObject {
         didSet { if oldValue != review { closeRevision &+= 1 } }
     }
     @Published private(set) var applying = false
-    @Published private(set) var queryLoading = false
+    @Published private var pendingPageRequest: PageRequest?
+    var queryLoading: Bool { pendingPageRequest != nil }
     @Published private var readyGeneration: String?
     @Published private var activeEdits: Set<String> = []
     @Published private var failedDrafts: Set<String> = []
@@ -432,6 +433,10 @@ final class HadesSaveEditorModel: ObservableObject {
         let search: String
         let parentID: String?
     }
+    private struct PageRequest {
+        let offset: Int
+        let historyOnSuccess: [Int]?
+    }
     private var acceptedPageScope: PageScope?
     var displayedDomain: HadesSaveEditorDomain { acceptedPageScope?.domain ?? domain }
     private var currentPageScope: PageScope {
@@ -461,7 +466,7 @@ final class HadesSaveEditorModel: ObservableObject {
         client.onLifecycleExpired = { [weak self] in
             guard let self else { return }
             self.searchTask?.cancel()
-            self.queryLoading = false
+            self.pendingPageRequest = nil
             self.applying = false
             self.readyGeneration = nil
             if self.recovery.prepared != nil {
@@ -525,7 +530,7 @@ final class HadesSaveEditorModel: ObservableObject {
         if let target = targets.first(where: { $0.id == (selectedTargetID.isEmpty ? file.id : selectedTargetID) }) { params["target"] = target.identity }
         let oldWorkspace = client.workspaceID
         let oldGeneration = client.documentBackendGeneration
-        searchTask?.cancel(); queryLoading = false
+        searchTask?.cancel(); pendingPageRequest = nil
         perform("open", params: params, scope: "open", workspace: nil,
                 failed: { [weak self] _ in self?.restoreLoadedSourceSelection() }) { [weak self] result in
             guard let self else { return }
@@ -566,7 +571,12 @@ final class HadesSaveEditorModel: ObservableObject {
             self.selectedTargetID = summary.target?.id ?? ""
             self.updateRecovery(summary)
             self.failures.removeValue(forKey: "apply")
-            self.queryLoading = false
+            // Binding the target retires outstanding replies, not the user's
+            // pending source browse request. Reissue only that read; staged
+            // edits and the just-acknowledged target must not be replayed.
+            if let request = self.pendingPageRequest {
+                self.query(offset: request.offset, historyOnSuccess: request.historyOnSuccess)
+            }
         }
     }
     private func updateRecovery(_ summary: Summary) {
@@ -618,10 +628,10 @@ final class HadesSaveEditorModel: ObservableObject {
         var params: [String: Any] = ["domain": domain.rawValue, "language": language.rawValue,
             "query": search, "offset": pageOffset, "limit": Self.pageSize]
         if let parentID { params["parentId"] = parentID }
-        queryLoading = true
+        pendingPageRequest = PageRequest(offset: requestedOffset, historyOnSuccess: historyOnSuccess)
         perform("query", params: params, scope: "query", workspace: workspaceID, lock: .none,
                 lane: .query,
-                finished: { [weak self] in self?.queryLoading = false }) { [weak self] result in
+                finished: { [weak self] in self?.pendingPageRequest = nil }) { [weak self] result in
             guard let self, let query: Query = self.decode(result, scope: "query") else { return }
             guard self.currentPageScope == scope, query.baselineGeneration == baseline,
                   query.rows.allSatisfy({ $0.baselineGeneration == baseline }) else {
@@ -756,7 +766,7 @@ final class HadesSaveEditorModel: ObservableObject {
         let target = selectedTargetID
         applying = true; readyGeneration = nil; receipt = nil; searchTask?.cancel()
         client.invalidate(.query); client.invalidate(.detail)
-        queryLoading = false
+        pendingPageRequest = nil
         let sentDrafts = textDrafts
         perform("apply", params: ["draftEntryIds": Array(sentDrafts.keys).sorted()], scope: "apply", workspace: workspaceID, baseline: baseline,
                 failed: { [weak self] failure in
@@ -812,7 +822,7 @@ final class HadesSaveEditorModel: ObservableObject {
         review = decoded; return true
     }
     func close() {
-        searchTask?.cancel(); started = false; queryLoading = false
+        searchTask?.cancel(); started = false; pendingPageRequest = nil
         readyGeneration = nil; dismissDetail()
         quitAfterSave = nil
         clearExitRequest()?(false)
