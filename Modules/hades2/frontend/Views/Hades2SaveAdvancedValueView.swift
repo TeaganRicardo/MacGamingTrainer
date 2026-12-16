@@ -18,9 +18,28 @@ struct Hades2SaveAdvancedValueView: View {
     @State private var activeLoadID = UUID()
     @State private var valueDraft = ""
     @State private var typedStage = TypedStage.idle
+    @State private var completingTypedField = false
     @State private var nativeSheet = AdvancedValueFooterRegion.Location()
 
     private enum TypedStage { case idle, pending, finishWhenAccepted }
+
+    private func typedDraft(for presentationID: UUID) -> Binding<String> {
+        Binding(get: { valueDraft }, set: { text in
+            // A retired native field may still publish while its sheet closes.
+            guard lifetime.accepts(presentationID) else { return }
+            valueDraft = text
+            if completingTypedField {
+                // The field publishes its normalized display immediately after
+                // onCommit. Keep the raw draft recorded by completeTypedEdit
+                // until the backend accepts it.
+                completingTypedField = false
+                return
+            }
+            let observed = model.pendingActions.first(where: { $0.entryID == entry.id })?.typedAfter
+                ?? entry.typedValue ?? detail?.value
+            model.retainTypedDraft(text, for: entry, observed: observed?.json)
+        })
+    }
 
     private var membershipDraft: Hades2SaveAdvancedMembershipDraft {
         model.membershipDrafts[entry.id] ?? Hades2SaveAdvancedMembershipDraft()
@@ -89,10 +108,11 @@ struct Hades2SaveAdvancedValueView: View {
                 }
                 if loaded {
                     TrainerTextField(
-                        title: text("hades2.saveEditor.advanced.typedValue"), text: $valueDraft,
+                        title: text("hades2.saveEditor.advanced.typedValue"), text: typedDraft(for: presentationID),
                         accessibilityLabel: entry.displayName + " · " + text("hades2.saveEditor.advanced.typedValue"),
                         helpText: typedFieldHelp,
                         onCommit: { edit in
+                            completingTypedField = true
                             guard edit.changed, lifetime.accepts(presentationID) else { return edit.text }
                             let canStart = !model.busy
                             let normalized = model.completeTypedEdit(entry, text: edit.text) { token in

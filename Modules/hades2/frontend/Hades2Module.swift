@@ -93,10 +93,7 @@ struct Hades2GameModule: TrainerGameModule {
 
     @MainActor
     static func makeSaveEditorWindow(model: Hades2TrainerModel, snapshotID: String? = nil) -> TrainerToolWindowContent {
-        let editor = model.makeSaveEditorModel(snapshotID: snapshotID)
-        return TrainerToolWindowContent(canClose: { !editor.busy }, onClose: editor.close) {
-            Hades2SaveEditorView(model: editor)
-        }
+        Hades2SaveEditorView.windowContent(model.makeSaveEditorModel(snapshotID: snapshotID))
     }
 }
 

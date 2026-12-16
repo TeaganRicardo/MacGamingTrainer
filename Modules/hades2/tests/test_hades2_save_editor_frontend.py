@@ -150,6 +150,13 @@ for raw in sys.stdin:
             'defaultSource': None if manual_selection else {key: sources[0][key] for key in ('rootId', 'relativePath')},
         }
     elif command == 'save_editor_open':
+        refusal = worker_path.with_suffix('.refuse-open')
+        if refusal.exists():
+            refusal.unlink()
+            respond({'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+                     'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game,
+                     'ok': False, 'error': {'code': 'not_found', 'presentation': 'hades2.saveEditor.error.invalidResponse'}})
+            continue
         workspace_number += 1
         baseline_generation += 1
         snapshot = req['params'].get('snapshotId')
@@ -390,7 +397,16 @@ for raw in sys.stdin:
                 'constraints': {'min': 0, 'integer': False},
             }]
         elif domain == 'advanced':
-            if req['params']['search'] == 'expiry-fixture':
+            if req['params']['search'] == 'draft-advanced':
+                items = [{
+                    'id': 'advanced:draft-advanced', 'domain': 'advanced',
+                    'rawId': 'DraftTable', 'path': ['DraftTable'],
+                    'name': 'Draft Table', 'englishName': 'Draft Table',
+                    'value': None, 'valueType': 'table', 'childCount': 0,
+                    'typedValue': {'luaType': 'table', 'entries': []},
+                    'editable': True, 'mutationKinds': ['set', 'addMembership', 'removeMembership'],
+                }]
+            elif req['params']['search'] == 'expiry-fixture':
                 items = [{
                     'id': 'advanced:expiry-fixture', 'domain': 'advanced',
                     'rawId': 'ExpiryTable', 'path': ['ExpiryTable'],
@@ -784,6 +800,21 @@ final class SaveUnstageAction: NSObject {
     }
 }
 
+@MainActor
+final class QuitProbeApp: NSApplication {
+    weak var quitDelegate: AppDelegate?
+    var replies: [Bool] = []
+
+    override func terminate(_ sender: Any?) {
+        if let quitDelegate { _ = quitDelegate.applicationShouldTerminate(self) }
+        else { super.terminate(sender) }
+    }
+    override func reply(toApplicationShouldTerminate shouldTerminate: Bool) {
+        if quitDelegate != nil { replies.append(shouldTerminate) }
+        else { super.reply(toApplicationShouldTerminate: shouldTerminate) }
+    }
+}
+
 @main
 struct Main {
     @MainActor
@@ -933,7 +964,7 @@ struct Main {
         localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
-        let app = NSApplication.shared
+        let app = QuitProbeApp.shared
         recordPhase("native window and initial document")
         app.setActivationPolicy(.regular)
         app.finishLaunching()
@@ -2261,7 +2292,9 @@ struct Main {
         pumpUntil(timeout: 1.0) { !model.querying }
 
         model.inspect(raceDetail)
-        model.selectedSourceID = "main/Profile3.sav"
+        model.requestSourceChange("main/Profile3.sav")
+        // Earlier journey phases intentionally leave copyable draft evidence.
+        if model.pendingExit == .read("main/Profile3.sav") { model.discardAndContinue() }
         pump(0.24)
         if model.investigationDetail != nil {
             fail("Old-workspace detail reply was accepted during source transition")
@@ -2269,7 +2302,7 @@ struct Main {
         pumpUntil(timeout: 1.5) {
             model.sourceRelativePath == "Profile3.sav" && !model.busy && !model.querying
         }
-        model.selectedSourceID = "main/Profile1.sav"
+        model.requestSourceChange("main/Profile1.sav")
         pumpUntil(timeout: 1.5) {
             model.sourceRelativePath == "Profile1.sav" && !model.busy && !model.querying
         }
@@ -2278,7 +2311,7 @@ struct Main {
         // no changes are staged. The pinned target remains independent.
         pumpUntil { !model.busy }
         let oldWorkspace = model.workspaceID
-        model.selectedSourceID = "main/Profile3.sav"
+        model.requestSourceChange("main/Profile3.sav")
         pumpUntil(timeout: 2.0) {
             model.workspaceID != oldWorkspace && model.sourceRelativePath == "Profile3.sav"
                 && !model.busy && !model.querying
@@ -2324,7 +2357,7 @@ struct Main {
             fail("No-default inventory issued an unexpected open: \(initialManualCommands)")
         }
 
-        manualModel.selectedSourceID = "main/Profile2_Archive.sav"
+        manualModel.requestSourceChange("main/Profile2_Archive.sav")
         pumpUntil {
             manualModel.workspaceID != nil && !manualModel.busy && !manualModel.querying
                 && manualModel.total == 2 && manualModel.items.count == 2
@@ -2423,13 +2456,16 @@ struct Main {
             fail("inventory refresh changed the captured source/target owner")
         }
         let beforeSourceProposal = commands(at: commandLog).count
-        backupModel.selectedSourceID = "main/Profile2_Archive.sav"
+        backupModel.requestSourceChange("main/Profile2_Archive.sav")
         pump(0.05)
         if commands(at: commandLog).count != beforeSourceProposal
             || backupModel.sourceRelativePath != "Profile2_Temp.sav" || backupModel.pendingCount != 1 {
             fail("choosing a source silently read/rebased the loaded document")
         }
-        backupModel.openSelection()
+        if backupModel.pendingExit != .read("main/Profile2_Archive.sav") {
+            fail("snapshot picker did not request a discard decision")
+        }
+        backupModel.discardAndContinue()
         // Opening the document clears the old rows, then starts an independent,
         // nonblocking query. Wait for its projection before asserting replacement.
         pumpUntil { !backupModel.busy && !backupModel.querying
@@ -2447,9 +2483,8 @@ struct Main {
         }
 
         recordPhase("source switching and close reopen races")
-        // A delayed query and two consecutive source reads race on the same
-        // persistent model. Only the final source may update its projection;
-        // stale first-read workspaces are released rather than adopted.
+        // A pending query must not retain ownership after a confirmed source
+        // switch. While the document is loading, the picker cannot switch again.
         guard let preRaceEntry = backupModel.items.first else { fail("race fixture has no entry") }
         let preRaceBaseline = preRaceEntry.baselineGeneration
         backupModel.retainTextDraft("unfinished source draft", for: preRaceEntry)
@@ -2459,11 +2494,17 @@ struct Main {
         pumpUntil {
             commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count > previousQueryCount
         }
-        backupModel.selectedSourceID = "main/Profile2_Temp.sav"
-        backupModel.openSelection()
-        backupModel.selectedSourceID = "main/Profile2_Archive.sav"
-        backupModel.openSelection()
+        backupModel.requestSourceChange("main/Profile2_Temp.sav")
+        if backupModel.pendingExit != .read("main/Profile2_Temp.sav") {
+            fail("source switch did not protect an unfinished draft")
+        }
+        backupModel.discardAndContinue()
+        backupModel.requestSourceChange("main/Profile2_Archive.sav")
         backupModel.search = ""
+        pumpUntil(timeout: 4.0) {
+            !backupModel.busy && !backupModel.querying && backupModel.sourceRelativePath == "Profile2_Temp.sav"
+        }
+        backupModel.requestSourceChange("main/Profile2_Archive.sav")
         pumpUntil(timeout: 4.0) {
             !backupModel.busy && !backupModel.querying
                 && backupModel.sourceRelativePath == "Profile2_Archive.sav"
@@ -2692,7 +2733,7 @@ struct Main {
         editWindow.close()
         pump(0.05)
         if commands(at: commandLog).count != beforeExpiredRequests { fail("expired entry or close reached a new worker") }
-        firstDocument.openSelection()
+        firstDocument.requestReadCurrentSource()
         pumpUntil { firstDocument.documentCurrent && !firstDocument.busy && !firstDocument.querying }
         firstDocument.stage(entryID: "resource:MetaCurrency", operation: "set", value: 876, baseline: firstDocument.baselineGeneration!)
         pumpUntil { !firstDocument.busy && firstDocument.pendingCount == 1 }
@@ -2712,19 +2753,206 @@ struct Main {
             && sourceFailureModel.sourceRelativePath == "Profile1.sav" }
         let beforeFailedRead = session.lifecycleID
         try "drop".write(to: worker.deletingPathExtension().appendingPathExtension("drop-open"), atomically: true, encoding: .utf8)
-        sourceFailureModel.selectedSourceID = "main/Profile3.sav"
-        sourceFailureModel.openSelection()
+        sourceFailureModel.requestSourceChange("main/Profile3.sav")
         pumpUntil { !sourceFailureModel.busy && session.currentStatus.backendAvailable
             && !session.currentStatus.busy && session.lifecycleID != beforeFailedRead }
         if sourceFailureModel.selectedSourceID != "main/Profile1.sav"
             || sourceFailureModel.sourceRelativePath != "Profile1.sav" {
             fail("source picker kept the failed choice rather than the loaded source after transport interruption")
         }
-        sourceFailureModel.selectedSourceID = "main/Profile3.sav"
-        sourceFailureModel.openSelection()
+        sourceFailureModel.requestSourceChange("main/Profile3.sav")
         pumpUntil { sourceFailureModel.documentCurrent && !sourceFailureModel.busy && !sourceFailureModel.querying
             && sourceFailureModel.sourceRelativePath == "Profile3.sav" }
         sourceFailureModel.close()
+
+        recordPhase("draft loss protection")
+        do {
+            let guardedModel = Hades2SaveEditorModel(session: session, snapshotID: "guarded-backup")
+            let guardedWindow = toolWindows.open(id: "save-editor-loss-protection", title: "Loss protection",
+                                                 localization: localization, theme: .standard) {
+                Hades2SaveEditorView.windowContent(guardedModel)
+            }
+            guard let guardedHost = guardedWindow.contentView else { fail("guarded window did not mount") }
+            pumpUntil {
+                guardedModel.documentCurrent && !guardedModel.busy && !guardedModel.querying && !guardedModel.items.isEmpty
+            }
+            guard let entry = guardedModel.items.first else { fail("guarded document did not load") }
+            let original = guardedModel.workspaceID
+            let source = guardedModel.selectedSourceID
+            let target = "main/Profile1.sav"
+            guardedModel.selectTarget(target)
+            pumpUntil { guardedModel.selectedTargetID == target && !guardedModel.busy }
+            guardedWindow.makeKeyAndOrderFront(nil)
+
+            func press(_ name: String) {
+                pumpUntil { namedNativeControl(guardedHost, role: "AXButton", name: name)?.enabled == true }
+                guard namedNativeControl(guardedHost, role: "AXButton", name: name)?.press() == true else {
+                    fail("could not press Save Editor button: " + name)
+                }
+            }
+            func decision(_ name: String) {
+                func button(in view: NSView) -> NSButton? {
+                    if let candidate = view as? NSButton, candidate.title == name { return candidate }
+                    return view.subviews.lazy.compactMap { button(in: $0) }.first
+                }
+                func button() -> NSButton? {
+                    var front = guardedWindow
+                    while let next = front.attachedSheet { front = next }
+                    guard front !== guardedWindow, let content = front.contentView else { return nil }
+                    return button(in: content)
+                }
+                pumpUntil { button()?.isEnabled == true }
+                guard let choice = button(), choice.isEnabled else { fail("could not find discard choice " + name) }
+                guard let prompt = choice.window else { fail("discard prompt has no native window") }
+                choice.performClick(nil)
+                pumpUntil { prompt.sheetParent == nil && guardedModel.pendingExit == nil }
+            }
+            let keep = localization.string("hades2.saveEditor.discardPrompt.keep")
+            let discard = localization.string("hades2.saveEditor.discardPrompt.discard")
+            let baseline = commands(at: commandLog).count
+            guard let field = fields(guardedHost).first(where: { $0.accessibilityLabel() == entry.displayName }),
+                  guardedWindow.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView
+            else { fail("could not focus original Save Editor field") }
+            editor.selectAll(nil)
+            editor.insertText("not an integer", replacementRange: editor.selectedRange())
+            guard guardedModel.textDrafts[entry.id] == "not an integer" && guardedModel.pendingCount == 0 else {
+                fail("native typing did not retain an uncommitted draft")
+            }
+            let selectedText = NSRange(location: 4, length: 3)
+            editor.setSelectedRange(selectedText)
+            press(localization.localized("host.done"))
+            pumpUntil { guardedModel.pendingExit == .close }
+            guard guardedModel.workspaceID == original && guardedModel.textDrafts[entry.id] == "not an integer" else {
+                fail("Done silently discarded an unstaged invalid draft")
+            }
+            decision(keep)
+            pumpUntil { guardedModel.pendingExit == nil && field.currentEditor() != nil }
+            if field.currentEditor()?.selectedRange != selectedText
+                || guardedModel.selectedSourceID != source || guardedModel.selectedTargetID != target {
+                fail("Keep Editing lost native field focus or source/target")
+            }
+
+            // A valid draft after a previous cancellation must also remain
+            // unsubmitted and keep its exact editor/selection on cancel.
+            guard let current = field.currentEditor() as? NSTextView else { fail("first Keep Editing lost focus") }
+            current.selectAll(nil)
+            current.insertText("1002", replacementRange: current.selectedRange())
+            let validSelection = NSRange(location: 1, length: 2)
+            current.setSelectedRange(validSelection)
+            press(localization.localized("host.done"))
+            pumpUntil { guardedModel.pendingExit == .close }
+            decision(keep)
+            pumpUntil { field.currentEditor()?.selectedRange == validSelection }
+            if guardedModel.pendingCount != 0 || guardedModel.textDrafts[entry.id] != "1002" {
+                fail("second Keep Editing staged or lost a valid draft")
+            }
+            guard let second = field.currentEditor() as? NSTextView else { fail("second Keep Editing lost focus") }
+            second.selectAll(nil)
+            second.insertText("not an integer", replacementRange: second.selectedRange())
+
+            guardedWindow.performClose(nil)
+            pumpUntil { guardedModel.pendingExit == .close }
+            decision(keep)
+            pumpUntil { guardedModel.pendingExit == nil }
+            press(localization.string("hades2.saveEditor.source.read"))
+            pumpUntil { guardedModel.pendingExit == .read(source) }
+            decision(keep)
+            pumpUntil { guardedModel.pendingExit == nil }
+            let alternate = "main/Profile2_Archive.sav"
+            guardedModel.requestSourceChange(alternate)
+            pumpUntil { guardedModel.pendingExit == .read(alternate) }
+            decision(keep)
+            pumpUntil { guardedModel.pendingExit == nil }
+            if commands(at: commandLog).count != baseline || guardedModel.workspaceID != original
+                || guardedModel.selectedSourceID != source || guardedModel.selectedTargetID != target
+                || guardedModel.textDrafts[entry.id] != "not an integer" {
+                fail("cancelling a native close, re-read or snapshot source change altered the workspace")
+            }
+
+            let openFailure = workerStem.appendingPathExtension("refuse-open")
+            try Data().write(to: openFailure)
+            guardedModel.requestReadCurrentSource()
+            pumpUntil { guardedModel.pendingExit == .read(source) }
+            decision(discard)
+            pumpUntil { !guardedModel.busy && guardedModel.operationFailures[.saveEditorOpen] != nil }
+            if guardedModel.workspaceID != original || guardedModel.textDrafts[entry.id] != "not an integer" {
+                fail("failed read discarded the draft before a replacement was available")
+            }
+            try Data().write(to: openFailure)
+            guardedModel.requestSourceChange(alternate)
+            pumpUntil { guardedModel.pendingExit == .read(alternate) }
+            decision(discard)
+            pumpUntil { !guardedModel.busy && guardedModel.pendingExit == nil }
+            if guardedModel.workspaceID != original || guardedModel.selectedSourceID != source
+                || guardedModel.textDrafts[entry.id] != "not an integer" {
+                fail("failed source open replaced the original document or draft")
+            }
+
+            guardedWindow.makeFirstResponder(nil)
+            guardedModel.stage(entryID: entry.id, operation: "set", value: 1001, baseline: entry.baselineGeneration)
+            pumpUntil { !guardedModel.busy && guardedModel.pendingCount == 1 }
+            guardedModel.refreshFiles()
+            pumpUntil { !guardedModel.busy }
+            if guardedModel.pendingExit != nil || guardedModel.pendingCount != 1 || guardedModel.workspaceID != original {
+                fail("rescan prompted or cleared a retained document")
+            }
+            guardedModel.requestSourceChange(alternate)
+            pumpUntil { guardedModel.pendingExit == .read(alternate) }
+            decision(discard)
+            pumpUntil { !guardedModel.busy && !guardedModel.querying && guardedModel.selectedSourceID == alternate }
+            if guardedModel.workspaceID == original || guardedModel.selectedTargetID != target
+                || guardedModel.pendingCount != 0 || !guardedModel.textDrafts.isEmpty {
+                fail("explicit discard did not replace the selected snapshot document while preserving its target")
+            }
+            if commands(at: commandLog).dropFirst(baseline).contains(where: { $0["command"] as? String == "save_editor_apply" }) {
+                fail("discard performed a write")
+            }
+            guardedModel.selectDomain(.advanced)
+            guardedModel.search = "draft-advanced"
+            guardedModel.submitSearch()
+            pumpUntil { !guardedModel.querying && guardedModel.items.first?.id == "advanced:draft-advanced" }
+            guard let table = guardedModel.items.first else { fail("Advanced draft fixture was missing") }
+            press(localization.string("hades2.saveEditor.advanced.editValueNamed", arguments: [table.displayName]))
+            let label = table.displayName + " · " + localization.string("hades2.saveEditor.advanced.typedValue")
+            func advancedInput() -> NSTextField? {
+                app.windows.compactMap(\.contentView).flatMap(fields)
+                    .first { $0.accessibilityLabel() == label && $0.isEditable }
+            }
+            pumpUntil { advancedInput() != nil }
+            guard let typedField = advancedInput(), let sheetWindow = typedField.window,
+                  sheetWindow.makeFirstResponder(typedField), let typedEditor = typedField.currentEditor() as? NSTextView
+            else { fail("could not focus Advanced typed draft") }
+            typedEditor.selectAll(nil)
+            typedEditor.insertText("{unfinished", replacementRange: typedEditor.selectedRange())
+            guard guardedModel.typedDrafts[table.id] == "{unfinished" && guardedModel.pendingCount == 0,
+                  !toolWindows.windowShouldClose(guardedWindow) else { fail("open Advanced JSON did not block document exit") }
+            pumpUntil { guardedModel.pendingExit == .close }
+            decision(keep)
+            pumpUntil { guardedModel.pendingExit == nil && typedField.currentEditor() != nil }
+            if typedField.currentEditor() == nil || guardedModel.typedDrafts[table.id] != "{unfinished" {
+                fail("Keep Editing closed the Advanced draft or lost its focus")
+            }
+            _ = toolWindows.windowShouldClose(guardedWindow)
+            pumpUntil { guardedModel.pendingExit == .close }
+            decision(discard)
+            pumpUntil { guardedModel.workspaceID == nil }
+            if guardedModel.workspaceID != nil || !guardedModel.typedDrafts.isEmpty {
+                fail("explicitly discarding an Advanced draft did not close the editor")
+            }
+            if commands(at: commandLog).dropFirst(baseline).contains(where: { $0["command"] as? String == "save_editor_apply" }) {
+                fail("closing the Advanced draft wrote data")
+            }
+
+            let cleanModel = Hades2SaveEditorModel(session: session)
+            let cleanWindow = toolWindows.open(id: "save-editor-clean-close", title: "Clean",
+                                               localization: localization, theme: .standard) {
+                Hades2SaveEditorView.windowContent(cleanModel)
+            }
+            pumpUntil { cleanModel.workspaceID != nil && !cleanModel.busy && !cleanModel.querying }
+            cleanWindow.performClose(nil)
+            pumpUntil { cleanModel.workspaceID == nil }
+            if cleanModel.workspaceID != nil { fail("clean native close was interrupted") }
+        }
 
         recordPhase("no source files")
         do {
@@ -2764,6 +2992,135 @@ struct Main {
         }
         session.stop()
         pump(0.10)
+        recordPhase("app quit draft preflight")
+        do {
+            let quitSession = TrainerBackendSession(client: BackendClient(
+                process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+            let context = TrainerGameContext<Hades2GameModule>(
+                session: quitSession, backendScriptURL: worker,
+                logSink: TrainerLogSink(url: workerStem.appendingPathExtension("quit.log")),
+                targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) }),
+                makeModel: { Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults()) }
+            )
+            let quitLocalization = TrainerLocalizationStore(defaults: defaults)
+            let coordinator = TrainerApplicationCoordinator(
+                contexts: [AnyTrainerGameContext(context)], localization: quitLocalization)
+
+            let delegate = AppDelegate()
+            delegate.application = coordinator
+            guard let quitApp = NSApp as? QuitProbeApp else { fail("application is not the quit probe") }
+            quitApp.quitDelegate = delegate
+            let main = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 350),
+                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            main.delegate = delegate
+            main.isReleasedWhenClosed = false
+            main.makeKeyAndOrderFront(nil)
+
+            func open(_ id: String) -> (Hades2SaveEditorModel, NSWindow) {
+                let editor = Hades2SaveEditorModel(session: quitSession)
+                let window = context.toolWindows.open(id: id, title: id, localization: quitLocalization, theme: .standard) {
+                    Hades2SaveEditorView.windowContent(editor)
+                }
+                pumpUntil { editor.documentCurrent && !editor.busy && !editor.querying && !editor.items.isEmpty }
+                editor.retainTextDraft("unfinished " + id, for: editor.items[0])
+                return (editor, window)
+            }
+            let (first, firstWindow) = open("quit-1")
+            let (second, secondWindow) = open("quit-2")
+            var ordinaryToolClosed = false
+            let ordinary = context.toolWindows.open(id: "quit-3", title: "Other tool", localization: quitLocalization, theme: .standard) {
+                TrainerToolWindowContent(onClose: { ordinaryToolClosed = true }) { Text("Other tool") }
+            }
+            let lifecycle = quitSession.lifecycleID
+            func stillRunning() {
+                if !quitSession.isStarted || quitSession.lifecycleID != lifecycle
+                    || coordinator.terminationRequested || !context.toolWindows.interactionEnabled
+                    || !firstWindow.isVisible || !secondWindow.isVisible || !ordinary.isVisible || ordinaryToolClosed
+                    || first.textDrafts.values.first != "unfinished quit-1"
+                    || second.textDrafts.values.first != "unfinished quit-2" {
+                    fail("quit affected a tool, draft or backend before every window accepted")
+                }
+            }
+            func choose(_ key: String, in window: NSWindow) {
+                func button(in view: NSView, title: String) -> NSButton? {
+                    if let button = view as? NSButton, button.title == title { return button }
+                    return view.subviews.lazy.compactMap { button(in: $0, title: title) }.first
+                }
+                let label = quitLocalization.string(key)
+                pumpUntil { window.attachedSheet?.contentView.flatMap { button(in: $0, title: label) } != nil }
+                guard let sheet = window.attachedSheet, let content = sheet.contentView,
+                      let choice = button(in: content, title: label) else { fail("quit decision not shown") }
+                choice.performClick(nil)
+                pumpUntil { sheet.sheetParent == nil }
+            }
+            let discard = "hades2.saveEditor.discardPrompt.discard"
+            let keep = "hades2.saveEditor.discardPrompt.keep"
+
+            // The red button enters AppKit's terminate delegate; approving one
+            // window is not permission to close it before its sibling decides.
+            main.performClose(nil)
+            stillRunning()
+            choose(discard, in: firstWindow)
+            stillRunning()
+            choose(keep, in: secondWindow)
+            pumpUntil { quitApp.replies == [false] }
+            stillRunning()
+            if !main.isVisible { fail("cancelled quit closed the main window") }
+
+            let inventoryBefore = commands(at: commandLog).count
+            first.refreshFiles()
+            pumpUntil { !first.busy && commands(at: commandLog).count > inventoryBefore }
+            stillRunning()
+
+            // A second Quit must re-ask the first window, while an already
+            // visible independent close prompt is reused without closing early.
+            firstWindow.performClose(nil)
+            pumpUntil { firstWindow.attachedSheet != nil }
+            let existingPrompt = firstWindow.attachedSheet
+            quitApp.terminate(nil)
+            quitApp.terminate(nil)
+            stillRunning()
+            if firstWindow.attachedSheet !== existingPrompt || secondWindow.attachedSheet != nil {
+                fail("repeated quit duplicated or skipped the current decision")
+            }
+            choose(discard, in: firstWindow)
+            stillRunning()
+            pumpUntil { second.pendingExit == .close && secondWindow.attachedSheet != nil }
+            recordPhase("refresh approvals after native draft and new window")
+            let (third, thirdWindow) = open("quit-4")
+            firstWindow.makeKeyAndOrderFront(nil)
+            guard let entry = first.items.first, let view = firstWindow.contentView,
+                  let field = fields(view).first(where: { $0.accessibilityLabel() == entry.displayName && $0.isEditable }),
+                  firstWindow.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+                fail("could not edit the approved window while its sibling asks for approval")
+            }
+            editor.selectAll(nil)
+            editor.insertText("1007", replacementRange: editor.selectedRange())
+            pumpUntil { first.textDrafts[entry.id] == "1007" }
+            if first.pendingCount != 0 || first.pendingExit != nil || quitApp.replies != [false] {
+                fail("replacement input was not an unstaged draft under the earlier approval")
+            }
+            choose(discard, in: secondWindow)
+            pumpUntil { quitApp.replies.count == 2 || first.pendingExit == .close }
+            if quitApp.replies != [false] || coordinator.terminationRequested || !quitSession.isStarted
+                || first.textDrafts[entry.id] != "1007" || second.pendingExit != nil {
+                fail("quit discarded new native input or repeated an unchanged approval")
+            }
+            choose(discard, in: firstWindow)
+            pumpUntil { quitApp.replies.count == 2 || third.pendingExit == .close }
+            if quitApp.replies != [false] || coordinator.terminationRequested || !quitSession.isStarted
+                || second.pendingExit != nil || first.pendingExit != nil || third.textDrafts.values.first != "unfinished quit-4" {
+                fail("quit skipped the newly opened document or repeated an unchanged approval")
+            }
+            choose(discard, in: thirdWindow)
+            pumpUntil { quitApp.replies == [false, true] && !quitSession.isStarted }
+            if first.workspaceID != nil || second.workspaceID != nil || third.workspaceID != nil
+                || !ordinaryToolClosed || ordinary.isVisible {
+                fail("unanimous quit did not close the tools after shutdown")
+            }
+            main.close()
+        }
+
         recordPhase("complete")
         print("hades2_save_editor_frontend_ok")
     }
@@ -2779,6 +3136,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
     home.mkdir()
     worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
+    app_delegate = td / "AppDelegate.swift"
+    # Compile the production AppKit delegate without the separate @main scene.
+    app_source = (ROOT / "Sources/App.swift").read_text(encoding="utf-8")
+    app_delegate.write_text(app_source.split("private struct WindowCloseBridge", 1)[0], encoding="utf-8")
 
     for language in ("en", "zh-CN"):
         localized = binary.parent / f"{language}.lproj"
@@ -2789,6 +3150,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            app_delegate,
             main_path,
         ],
         output=binary,

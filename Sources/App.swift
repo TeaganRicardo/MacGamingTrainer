@@ -23,10 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let application else { return .terminateNow }
         guard !terminationInFlight else { return .terminateLater }
         terminationInFlight = true
-        application.prepareForTermination { [weak self] in
+        application.prepareForTermination { [weak self] approved in
             DispatchQueue.main.async {
                 self?.terminationInFlight = false
-                NSApp.reply(toApplicationShouldTerminate: true)
+                sender.reply(toApplicationShouldTerminate: approved)
             }
         }
         return .terminateLater

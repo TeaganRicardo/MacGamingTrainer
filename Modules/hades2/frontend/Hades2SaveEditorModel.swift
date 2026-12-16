@@ -409,7 +409,7 @@ struct Hades2SaveEditorFile: Identifiable, Equatable {
     }
 }
 
-struct Hades2SaveRetiredDraft: Identifiable {
+struct Hades2SaveRetiredDraft: Identifiable, Equatable {
     let id: String
     let name: String
     let text: String
@@ -419,12 +419,110 @@ struct Hades2SaveRetiredDraft: Identifiable {
 final class Hades2SaveEditorModel: ObservableObject {
     static let pageSize = 100
 
+    enum DocumentExit: Equatable {
+        case close
+        case read(String)
+    }
+
+    private(set) var closeRevision: UInt64 = 0
+    @Published private(set) var pendingExit: DocumentExit? {
+        didSet { if oldValue != pendingExit { closeRevision &+= 1 } }
+    }
+    private var closeDecision: ((Bool) -> Void)?
+    private var quitAfterSave: AnyCancellable?
+
+    private var hasUnsavedChanges: Bool {
+        !pendingActions.isEmpty || !textDrafts.isEmpty || !typedDrafts.isEmpty
+            || !membershipDrafts.isEmpty || !retiredDrafts.isEmpty
+    }
+
+    func requestClose(_ reason: TrainerToolCloseReason, decide: @escaping (Bool) -> Void) -> Bool {
+        if reason == .application, pendingExit == .close {
+            // Adopt an already visible independent prompt without closing
+            // this document before the other tools have voted.
+            closeDecision = decide
+            return false
+        }
+        guard pendingExit == nil else {
+            if reason == .application { decide(false) }
+            return false
+        }
+        if busy {
+            if reason == .application {
+                // A stage in flight may add the first unsaved operation.
+                // Decide after its reply, without freezing edits or the backend.
+                quitAfterSave = client.$activeLocks.filter(\.isEmpty).first()
+                    .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                        guard let self else { decide(true); return }
+                        self.quitAfterSave = nil
+                        if self.requestClose(.application, decide: decide) { decide(true) }
+                    }
+            }
+            return false
+        }
+        if !hasUnsavedChanges { return true }
+        closeDecision = decide
+        pendingExit = .close
+        return false
+    }
+
+    func requestReadCurrentSource() {
+        requestRead(loadedSourceID)
+    }
+
+    func requestSourceChange(_ id: String) {
+        guard id != loadedSourceID else { return }
+        requestRead(id)
+    }
+
+    private func requestRead(_ id: String) {
+        guard !busy, pendingExit == nil, sourceFiles.contains(where: { $0.id == id }) else { return }
+        if hasUnsavedChanges { pendingExit = .read(id) }
+        else { readSource(id) }
+    }
+
+    func keepEditing() {
+        let decide = clearExitRequest()
+        decide?(false)
+    }
+
+    @discardableResult
+    private func clearExitRequest() -> ((Bool) -> Void)? {
+        let decide = closeDecision
+        pendingExit = nil
+        closeDecision = nil
+        return decide
+    }
+
+    /// Failed reads leave the old document and all edits intact until a
+    /// replacement is actually decoded.
+    func discardAndContinue() {
+        guard let action = pendingExit, !busy else { return }
+        let decide = clearExitRequest()
+        switch action {
+        case .close: decide?(true)
+        case .read(let id): readSource(id)
+        }
+    }
+
+    private func readSource(_ id: String) {
+        guard let source = sourceFiles.first(where: { $0.id == id }) else { return }
+        selectedSourceID = id
+        openSelection(source)
+    }
+
+    var loadedSourceID: String {
+        sourceRelativePath.isEmpty ? "" : sourceRootID + "/" + sourceRelativePath
+    }
+
     @Published private(set) var profile = ""
     @Published private(set) var relativePath = ""
     @Published private(set) var sourceFiles: [Hades2SaveEditorFile] = []
     @Published private(set) var writeTargets: [Hades2SaveEditorFile] = []
-    @Published var selectedSourceID = ""
-    @Published private(set) var selectedTargetID = ""
+    @Published private(set) var selectedSourceID = ""
+    @Published private(set) var selectedTargetID = "" {
+        didSet { if oldValue != selectedTargetID { closeRevision &+= 1 } }
+    }
     @Published private(set) var sourceRelativePath = ""
     @Published private(set) var sourceRootID = ""
     @Published private(set) var sourceSHA256 = ""
@@ -451,18 +549,28 @@ final class Hades2SaveEditorModel: ObservableObject {
     @Published private(set) var selectedInvestigationID: String?
     @Published private(set) var investigationDetail: Hades2SaveInvestigationDetail?
     @Published private(set) var investigationSourceStatus = "missing"
-    @Published private(set) var pendingActions: [Hades2SaveEditorAction] = []
+    @Published private(set) var pendingActions: [Hades2SaveEditorAction] = [] {
+        didSet { if oldValue != pendingActions { closeRevision &+= 1 } }
+    }
     @Published private(set) var pendingEffectCount = 0
     @Published private(set) var pendingPhysicalChangeCount = 0
     @Published private(set) var editRevision = 0
     private(set) var reconciledEntryIDs: Set<String>?
     @Published private(set) var operationFailures: [Hades2Command: TrainerTextToken] = [:]
     @Published private(set) var editFailures: [String: TrainerTextToken] = [:]
-    @Published private(set) var textDrafts: [String: String] = [:]
+    @Published private(set) var textDrafts: [String: String] = [:] {
+        didSet { if oldValue != textDrafts { closeRevision &+= 1 } }
+    }
     private(set) var continuousDraftEntryIDs: Set<String> = []
-    @Published private(set) var typedDrafts: [String: String] = [:]
-    @Published private(set) var membershipDrafts: [String: Hades2SaveAdvancedMembershipDraft] = [:]
-    @Published private(set) var retiredDrafts: [Hades2SaveRetiredDraft] = []
+    @Published private(set) var typedDrafts: [String: String] = [:] {
+        didSet { if oldValue != typedDrafts { closeRevision &+= 1 } }
+    }
+    @Published private(set) var membershipDrafts: [String: Hades2SaveAdvancedMembershipDraft] = [:] {
+        didSet { if oldValue != membershipDrafts { closeRevision &+= 1 } }
+    }
+    @Published private(set) var retiredDrafts: [Hades2SaveRetiredDraft] = [] {
+        didSet { if oldValue != retiredDrafts { closeRevision &+= 1 } }
+    }
     @Published private(set) var lastApplyReceipt: Hades2SaveEditorApplyReceipt?
 
     var pendingCount: Int { pendingActions.count }
@@ -573,15 +681,14 @@ final class Hades2SaveEditorModel: ObservableObject {
                 let target = decodedTargets.first(where: { $0.identity == source })
                 self.selectedTargetID = target?.id ?? ""
                 self.selectedTargetIdentity = target?.identity
-                self.openSelection()
+                self.openSelection(selected)
             }
         }
     }
 
-    func openSelection() {
+    private func openSelection(_ source: Hades2SaveEditorFile) {
         invalidateQuery()
         invalidateDetail()
-        guard let source = sourceFiles.first(where: { $0.id == selectedSourceID }) else { return }
         let previousWorkspace = client.workspaceID
         let previousGeneration = client.documentBackendGeneration
         perform(.saveEditorOpenSelection(snapshotID: snapshotID, source: source.identity, target: selectedTargetIdentity),
@@ -591,7 +698,6 @@ final class Hades2SaveEditorModel: ObservableObject {
                 self.restoreLoadedSourceSelection()
                 return
             }
-            self.continuousDraftEntryIDs = []
             guard self.applySummary(result) else {
                 if let abandoned = result["workspaceId"] as? String,
                    abandoned != previousWorkspace { self.client.releaseWorkspace(abandoned) }
@@ -599,6 +705,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 self.restoreLoadedSourceSelection()
                 return
             }
+            self.continuousDraftEntryIDs = []
             self.lastApplyReceipt = nil
             self.client.releasePreviousWorkspace(previousWorkspace, capturedGeneration: previousGeneration)
             self.pendingActions = []
@@ -629,6 +736,10 @@ final class Hades2SaveEditorModel: ObservableObject {
         invalidateDetail()
         client.retireAndClose()
         lastRequestedSearch = nil
+        clearExitRequest()
+        pendingActions = []
+        pendingEffectCount = 0
+        pendingPhysicalChangeCount = 0
         continuousDraftEntryIDs = []
         retiredDrafts = []
         operationFailures = [:]
@@ -639,8 +750,7 @@ final class Hades2SaveEditorModel: ObservableObject {
     }
 
     private func restoreLoadedSourceSelection() {
-        selectedSourceID = sourceRelativePath.isEmpty
-            ? "" : sourceRootID + "/" + sourceRelativePath
+        selectedSourceID = loadedSourceID
     }
 
     func selectTarget(_ identifier: String) {
@@ -993,7 +1103,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         changed: Bool = true,
         onRejected: ((TrainerTextToken) -> Void)? = nil
     ) -> String {
-        guard changed else { return text }
+        guard changed, pendingExit == nil else { return text }
         guard owns(entry.baselineGeneration) else { return text }
         guard !busy else {
             let token = TrainerTextToken(key: "hades2.saveEditor.unavailableDraft")
@@ -1040,7 +1150,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         changed: Bool = true,
         onRejected: ((TrainerTextToken) -> Void)? = nil
     ) -> String {
-        guard changed else { return text }
+        guard changed, pendingExit == nil else { return text }
         guard owns(entry.baselineGeneration) else { return text }
         typedDrafts[entry.id] = text
         guard !busy else {
@@ -1067,12 +1177,28 @@ final class Hades2SaveEditorModel: ObservableObject {
 
     func retainMembershipDraft(_ draft: Hades2SaveAdvancedMembershipDraft, for entryID: String, baseline: String) {
         guard owns(baseline) else { return }
-        membershipDrafts[entryID] = draft
+        membershipDrafts[entryID] = draft == Hades2SaveAdvancedMembershipDraft() ? nil : draft
+    }
+
+    static func displayText(_ value: AnyHashable?) -> String {
+        guard let value else { return "—" }
+        if let number = value.base as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+            let type = String(cString: number.objCType)
+            return type == "f" || type == "d" ? TrainerJSONNumericInput.numberText(number.doubleValue) : number.stringValue
+        }
+        return String(describing: value.base)
     }
 
     func retainTextDraft(_ text: String, for entry: Hades2SaveEditorEntry) {
         guard owns(entry.baselineGeneration) else { return }
-        textDrafts[entry.id] = text
+        let current = pendingActions.first(where: { $0.entryID == entry.id })?.after ?? entry.value
+        textDrafts[entry.id] = text == Self.displayText(current) ? nil : text
+    }
+
+    func retainTypedDraft(_ text: String, for entry: Hades2SaveEditorEntry, observed: String?) {
+        guard owns(entry.baselineGeneration) else { return }
+        typedDrafts[entry.id] = text == observed ? nil : text
     }
 
     func retireDrafts(_ drafts: [String: String], baseline: String?) {

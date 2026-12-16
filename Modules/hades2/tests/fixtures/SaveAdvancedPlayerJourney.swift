@@ -197,15 +197,26 @@ enum SaveAdvancedPlayerJourney {
                 require(window.attachedSheet === sheetWindow && input.stringValue == malformed.last,
                         "Escape no longer follows Done on a rejected typed draft")
                 typeDraft(input, value)
+                guard let retiredBinding = (input.delegate as? TrainerTextField.Coordinator)?.edit?.text else {
+                    fatalError("Advanced field did not own its editing binding before Cancel")
+                }
                 clickButton("host.cancel", in: sheetWindow)
                 until("Cancel did not close the Advanced sheet") { window.attachedSheet == nil }
                 let cancelled = try mutationCommands()
                 require(cancelled == before && model.typedDrafts[row.id] == nil && model.editFailures[row.id] == nil,
-                        "Cancel staged, applied, or retained a discarded typed edit")
+                        "Cancel staged, applied, or retained a discarded typed edit: mutationDelta=\(Array(cancelled.dropFirst(before.count))) draft=\(String(describing: model.typedDrafts[row.id])) correction=\(String(describing: model.editFailures[row.id]?.key)) busy=\(model.busy)")
+                // Native field retirement and delegate callbacks need not settle
+                // in the same order as the Cancel button's action.
+                retiredBinding.wrappedValue = value
+                require(model.typedDrafts[row.id] == nil,
+                        "The retired Advanced field republished its cancelled draft")
                 sheet = openValue(row)
                 sheetWindow = window.attachedSheet!
                 input = typedInput(sheet)
                 require(input.stringValue != value, "reopening picked up input that Cancel discarded")
+                retiredBinding.wrappedValue = value
+                require(model.typedDrafts[row.id] == nil,
+                        "The retired Advanced field published into a new sheet")
             }
             if probeBackend {
                 // Structurally tagged JSON reaches the real backend, where
