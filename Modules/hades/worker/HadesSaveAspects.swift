@@ -15,6 +15,7 @@ struct HadesSaveCatalog: Decodable {
     let nativeIds: NativeIDs
     let mirrorRows: [[String]]
     let names: [String: [String: String]]
+    let questRewards: [String: HadesSaveReward.Policy]
     let weaponOrder: [String]
     let weapons: [String: [Aspect]]
 

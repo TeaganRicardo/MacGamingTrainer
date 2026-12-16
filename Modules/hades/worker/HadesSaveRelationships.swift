@@ -372,6 +372,12 @@ extension HadesLuaBrowser {
                     if domain == "all" { visitedRoots.insert(id) }
                 }
             }
+            if wants("narrative") {
+                for reward in try HadesSaveReward.rows(document) {
+                    try semantic(reward.row(catalog, resources: codec.catalog, language: language),
+                                 keys: [.string(Data(reward.quest.utf8))])
+                }
+            }
             if wants("resources") { try roots(Self.resourceRoots, under: "GameState") }
             if wants("progression") { try roots(Self.progressionRoots, under: "GameState") }
             if wants("equipment") {
