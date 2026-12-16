@@ -405,8 +405,10 @@ private struct HadesSavePlan {
         }
         // A displayed semantic default may not be stored. Validate its links
         // and conflicts first; only a plain reselection withdraws the intent.
-        // Records already compare against their physical key, so 0 -> absent is an edit.
+        // Records and companion levels already compare physical presence.
+        // A stored zero can show the same default as an absent entry and still be cleared.
         if let id = stagedSet, !id.hasPrefix("p:"), !id.hasPrefix("h:"), !id.hasPrefix(HadesSaveRecords.prefix),
+           progress[id]?.kind != .companion,
             let index = inputs.firstIndex(where: { $0.edit.id.utf8.elementsEqual(id.utf8) }),
             let wire = inputs[index].edit.value as? NSDictionary, wire["encoding"] == nil,
             wire.isEqual(inputs[index].row["value"])

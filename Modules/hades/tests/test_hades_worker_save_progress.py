@@ -102,6 +102,48 @@ precondition((retainedDirect["actions"] as! [SaveObject]).map { $0["id"] as? Str
 let duplicate = try open(2)
 try refuse { try stage(duplicate, zeus, .boolean(true)) }
 print("hades_offline_permanent_collection_and_prophecy_progress_ok")
+
+let gear = try open(4), fury = "companionLevel:FuryAssistTrait", shady = "companionLevel:SisyphusAssistTrait"
+let mort = "companionLevel:ThanatosAssistTrait"
+let equipment = try query(gear, "equipment", "")
+let companions = equipment.filter { ($0["id"] as! String).hasPrefix("companionLevel:") }
+precondition(companions.count == 4, "malformed and duplicate companion owners must be Advanced-only")
+let battieRow = companions.first { $0["id"] as? String == fury }!
+precondition(battieRow["displayValue"] as? String == "5")
+precondition((battieRow["choices"] as! [SaveObject]).map { $0["name"] as! String } == ["1", "2", "3", "4", "5"])
+let search = try query(gear, "equipment", "Shady", "zh-CN")
+precondition(search.first { $0["id"] as? String == shady }?["displayValue"] as? String == "1")
+let detailShady = try request("detail", gear, ["entryId": shady])["row"] as! SaveObject
+precondition(detailShady["displayValue"] as? String == "1")
+try refuse { try stage(gear, fury, count(0)) }
+try refuse { try stage(gear, fury, count(6)) }
+try refuse { try stage(gear, fury, count(2.5)) }
+try refuse { try stage(gear, fury, .boolean(true)) }
+try refuse { try stage(gear, "companionLevel:SkellyAssistTrait", count(3)) }
+try refuse { try stage(gear, "companionLevel:DusaAssistTrait", count(3)) }
+let defaultShady = try stage(gear, shady, count(1))
+precondition(defaultShady["count"] as? Int == 0)
+let storedZero = try request("detail", gear, ["entryId": mort])["row"] as! SaveObject
+precondition(storedZero["displayValue"] as? String == "1")
+let clearZero = try stage(gear, mort, count(1))
+precondition(clearZero["count"] as? Int == 1, "explicit native zero must be removed")
+_ = try stage(gear, fury, count(1))
+let nativePath = "p:\(gear["baselineGeneration"]!):0/1/1/1"
+try refuse { try stage(gear, nativePath, count(2)) }
+let changed = try stage(gear, shady, count(4))
+let actions = changed["actions"] as! [SaveObject]
+precondition(actions.count == 3 && changed["effectCount"] as? Int == 0)
+precondition(actions[0]["id"] as? String == mort)
+precondition(actions[1]["before"] as? String == "5" && actions[1]["after"] as? String == "1")
+precondition(actions[2]["before"] as? String == "1" && actions[2]["after"] as? String == "4")
+let gearSaved = try request("apply", gear)
+precondition(gearSaved["verified"] as? Bool == true && gearSaved["changeCount"] as? Int == 3)
+let openedAgain = try open(4)
+let present = try query(openedAgain, "equipment", "Shady")
+precondition(present.first { $0["id"] as? String == shady }?["displayValue"] as? String == "4")
+let alreadyAbsent = try stage(openedAgain, mort, count(1))
+precondition(alreadyAbsent["count"] as? Int == 0)
+print("hades_offline_native_companion_rank_offsets_and_preservation_ok")
 '''
 
 if __name__ == "__main__":
@@ -130,6 +172,14 @@ if __name__ == "__main__":
             "QuestStatus": {"SwordHammerUpgrades": "Complete"}, "Resources": {"Gems": 7},
         }}))
 
+        (saves / "Profile4.sav").write_bytes(build_save(state={"GameState": {
+            "AssistUnlocks": Entries([("FuryAssistTrait", 4), ("SkellyAssistTrait", False),
+                                     ("DusaAssistTrait", 2), ("DusaAssistTrait", 3), ("FutureTrait", 6),
+                                     ("ThanatosAssistTrait", 0)]),
+            "Resources": {"SuperGiftPoints": 9}, "LastAssistTrait": "FuryAssistTrait",
+            "Gift": {"NPC_Meg_01": {"Value": 7}},
+        }, "CurrentRun": {"Hero": {"Traits": [{"Name": "FuryAssistTrait"}]}}}))
+
         main, binary = base / "main.swift", base / "save-progress"
         main.write_text(HARNESS)
         backend, runtime, worker = ROOT / "Sources/Backend", ROOT / "Sources/Core/Runtime", MODULE / "worker"
@@ -154,3 +204,12 @@ if __name__ == "__main__":
         assert dict(state["LifetimeResourcesGained"].items()) == {"MetaPoints": 13}
         assert saved["CurrentRun"]["Hero"]["Traits"][1]["Name"] == "ZeusWeaponTrait"
         assert saved["CurrentRun"]["Untouched"] == 3
+        equipment = HadesSaveDocument.load(saves / "Profile4.sav").lua_state
+        game = equipment["GameState"]
+        assert list(game["AssistUnlocks"].entries()) == [
+            ("SkellyAssistTrait", False), ("DusaAssistTrait", 2), ("DusaAssistTrait", 3),
+            ("FutureTrait", 6), ("SisyphusAssistTrait", 3),
+        ]
+        assert game["Resources"] == {"SuperGiftPoints": 9} and game["LastAssistTrait"] == "FuryAssistTrait"
+        assert game["Gift"] == {"NPC_Meg_01": {"Value": 7}}
+        assert equipment["CurrentRun"]["Hero"]["Traits"][1]["Name"] == "FuryAssistTrait"
