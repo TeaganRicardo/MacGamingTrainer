@@ -11,7 +11,7 @@ Switching `Modules/hades2/module.json` to `"swiftWorker": true` and removing `"l
 | `hades2` (standalone) | `hades2.zip` | 5.6 MB | `888e8d22fba6d73a3389b6783393aa78f38d2e1e63f379f36d8c6cf49915e4db` | `hades2 (Swift, local slice): extracted worker hello and shutdown verified` | Absent |
 | `all` (unified: `hades2`, `hades`, `deadcells`) | `all.zip` | 38 MB | `67b896c8eb1bdd89664faa5eed06c4a333dcb1a175523d5864953d27dba2ed14` | `hades2 (Swift)`, `hades (Swift)`, `deadcells (arm64)` hello and shutdown verified | Absent |
 
-The local archive probes establish that each selected worker answers `hello` and shuts down after extraction. They do not establish that the unified Host workflow works with another module active. In [#1648’s hosted PR run](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/49531480169), the Hades II diagnostic build passed and the unified App job was skipped.
+The local archive probes establish that each selected worker answers `hello` and shuts down after extraction. The probes did not exercise the Host; the separate offline co-load check below did. In [#1648’s hosted PR run](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/49531480169), the Hades II diagnostic build passed and the unified App job was skipped.
 
 Checked properties on extracted archives:
 
@@ -31,21 +31,23 @@ All measurements below were collected on Apple Silicon (`macOS 27.0.1`, Build `2
 | `test_hades2_worker_connected_settings_macos.py` | Live Lua 5.2 Swift-vs-Python parity for connected preferences, profiles, values, locks, reconciliation, and persisted `desired-state.json` | `41` commands compared + `15` edge-case steps passed |
 | `test_hades2_worker_actions_and_time_warp_macos.py` | Live Lua 5.2 Swift-vs-Python parity for `#1504/#1505` actions + Trait Tray, `outcome_unknown`, and `#1506` Process Time Warp lifecycle | `44` parity commands + `10` lifecycle checks passed |
 
-## Evidence still missing / not verified here
+## Release acceptance evidence and gaps
 
 [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509) calls for more than package and worker startup checks.
 
 | Verification dimension | Status | Notes |
 | --- | --- | --- |
-| Standalone versus unified Host workflow | Unverified | The archive probes do not exercise Hades II through the Host with a sibling module active. |
-| Previous-release rollback between sessions | Unverified | The [offline source round trip](#offline-data-rollback) passed; this is not a previous-release archive check. |
+| Standalone versus unified Host workflow | Partial: offline only | The [relocated diagnostic worker](../../../docs/reference/core/shipped-python-footprint.md#relocated-hades-ii-diagnostic-archive) read disposable Save files without changing them ([#1672](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1672)). A separate [Host harness](../../hades/evidence/management-parity.md#unified-app-offline-co-load-1499-1509) used both packaged Hades workers from the signed unified CI ZIP: same-name profiles and Save writes stayed separate, and reopening Hades I did not reset the Hades II session ([#1673](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1673)). Neither test covers the rendered or connected App workflows. |
+| Previous-release rollback between sessions | Partial: version-specific offline rollback verified | The [source round trip](#offline-data-rollback) ([#1667](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1667)) and a distinct [packaged v0.5.1 round trip](offline-release-rollback.md) ([#1669](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1669)) passed on disposable data. Switching the App alone failed; restoring the verified old preference/profile pair and preserving the newer marker and data made the version-specific round trip work. Save bytes and recovery records stayed identical. This did not verify Save writes or live recovery; it does not establish that v0.5.1 enforces newer receipt semantics. |
 | Performance versus the optimized Python baseline | Unverified | The fixture timings are not a matched comparison of startup, cold and warm connection, first ready, action p50/p95, or peak memory. |
 | Independent runtime Mac without Xcode (`CLT only`) | Unverified | The build host had Xcode. Record CLT, Rosetta where applicable, and other prerequisites separately. |
 | Independent runtime Mac without Xcode or CLT | Unverified | No relocated signed archive was verified in this environment. |
 | Developer ID signed and notarized archive | Not produced by the current workflow | Local archives were signed ad hoc. The [release workflow](../../../.github/workflows/release.yml) verifies a fresh extraction of the ad-hoc signed build and publishes that ZIP unchanged; it does not add Developer ID signing or notarization. |
-| Real installed Hades II Steam game process | Unverified | Unattended smoke tests do not attach to or inject code into a real game process. Real-game first connect, reconnect, actions, Time Warp, and clean shutdown remain for interactive owner acceptance. |
+| Real installed Hades II Steam game process | Preliminary check only | The [earlier owner-approved check](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1488#issuecomment-7729358515) covered one session on a separately built worker, not the shipped Swift selection in a signed unified ZIP. Full workflows and matched Game Mode/performance checks remain under [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509) and [#1725](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1725). |
 
 ## Offline data rollback
+
+This is the source compatibility check from [#1667](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1667). For the separate release-archive check and the later pre-migration backup from [#1687](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1687), see [offline release rollback](offline-release-rollback.md).
 
 On macOS, run [the opt-in fixture](../tests/hades2_offline_rollback.py) with a separate checkout of the parent of #1648:
 
