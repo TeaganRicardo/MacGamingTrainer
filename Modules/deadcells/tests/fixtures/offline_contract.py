@@ -741,6 +741,59 @@ def check_profile_files(exchange, home):
     }
 
 
+def check_corrupt_profile_replacement(exchange, home):
+    profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
+    profiles.mkdir(parents=True)
+
+    def profile_path(name):
+        return profiles / (sha256(name.encode()) + ".json")
+
+    broken = profile_path("Repair")
+    original = b'{"name":"Repair","features":{'
+    broken.write_bytes(original)
+    far_future = profile_path("Future")
+    # A valid JSON object with a schema integer wider than binary64 can
+    # represent. Even when its contents can't load, it is not a repair target.
+    future_bytes = b'{"schemaVersion":' + b'9' * 350 + b',"name":"Future"}'
+    far_future.write_bytes(future_bytes)
+    unreadable = profile_path("Unreadable")
+    unreadable.mkdir()
+    (unreadable / "owned").write_bytes(b"leave in place")
+
+    listed, load, delete, future, unrelated = exchange(
+        request("malformed-list", "list_profiles"),
+        request("malformed-load", "load_profile", name="Repair"),
+        request("malformed-delete", "delete_profile", name="Repair"),
+        request("too-wide-to-load", "save_profile", name="Future"),
+        request("not-a-file", "save_profile", name="Unreadable"),
+    )
+    assert result(listed)["profiles"] == [], listed
+    for reply in (load, delete, future):
+        refusal(reply, "profile_read_failed", "deadcells.error.profileReadFailed")
+    refusal(unrelated, "profile_write_failed", "deadcells.error.profileWriteFailed")
+    assert broken.read_bytes() == original and far_future.read_bytes() == future_bytes
+    assert (unreadable / "owned").read_bytes() == b"leave in place"
+    assert not list(profiles.glob("*.corrupt-*"))
+
+    _, saved, loaded = exchange(
+        request("set-recovery-speed", "set_desired", feature="gameSpeed", value=1.75),
+        request("explicit-replacement", "save_profile", name="Repair"),
+        request("read-replacement", "load_profile", name="Repair"),
+    )
+    receipt = result(saved)
+    assert [item["name"] for item in receipt["profiles"]] == ["Repair"], receipt
+    backup = Path(receipt["profileRecoveryPath"])
+    assert backup.parent == profiles and backup.name.startswith(broken.name + ".corrupt-"), receipt
+    assert backup.read_bytes() == original and stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert result(loaded)["desired"] == {**DEFAULTS, "gameSpeed": 1.75}
+    assert json.loads(broken.read_bytes())["features"]["gameSpeed"] == 1.75
+
+    saved_again, = exchange(request("ordinary-replacement", "save_profile", name="Repair"))
+    assert "profileRecoveryPath" not in result(saved_again)
+    assert set(profiles.glob("*.corrupt-*")) == {backup} and backup.read_bytes() == original
+    assert far_future.read_bytes() == future_bytes
+
+
 def check_workshop_rules(exchange, home):
     data = {"sheets": [
         {"name": "hero", "lines": [{
@@ -840,6 +893,8 @@ def main(root, worker):
     check_workshop_rules(exchange, home)
     exchange, _, home = session("profile-files")
     check_profile_files(exchange, home)
+    exchange, _, home = session("corrupt-profile-replacement")
+    check_corrupt_profile_replacement(exchange, home)
     print(f"Dead Cells independent offline contract: {claimed} Swift Host replies")
 
 
