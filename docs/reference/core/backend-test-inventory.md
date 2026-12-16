@@ -130,6 +130,17 @@ and `test_hades2_live_trait_management` reads catalog source. Preserve identity
 and range expectations instead of deleting comparisons when files move.
 Lua-only drivers can remain. Report gaps before #1509.
 
+**Hades II physical Save codec (#1728).** `hades2_raw_corpus.py` is a stdlib-only fixture. The macOS test copies it
+beside the compiled Swift codec and runs with `-I -S`. Five hand-built
+valid containers cover both header versions, an empty root, 255 roots,
+and the exact decoded-size limit. Twenty-three named refusals cover the
+signature, checksum, size, LZ4, and Lua structure boundaries. The v17/v18
+physical edit changes one number while preserving duplicate keys, binary
+strings, negative zero, NaN payload bytes, other roots and unrelated header
+fields. The separate legacy pass decodes the same generated corpus and
+checks both Swift outputs; Python-authored edit comparisons still run.
+This does not remove the Python adapter import from the outer test.
+
 **Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
 borrow a builder from `test_deadcells_head_selector`, which no longer imports
 runtime fields. Keep independent test data builders. The extra embedded match is
