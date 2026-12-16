@@ -31,9 +31,17 @@ HOST_RESOURCE_ROOTS = {
     'Backend', 'Python', 'Modules', 'en.lproj', 'zh-CN.lproj',
 }
 
+PYTHON_RUNTIME_PATH = re.compile(
+    r'(?:^|/)(?:libpython[^/]*|python(?:[23]\d*(?:\.\d+)*)?(?:\.framework|\.zip)?)(?=/|$)', re.I,
+)
+PYTHON_FILE_SUFFIXES = {'.py', '.pyc', '.pyo', '.pyw', '.pyz', '.pyzw'}
 
-def expected_app_path(game_id, dist_dir, *, swift_worker=None):
+
+def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False):
     manifest = load_selection(game_id, swift_worker=swift_worker)
+    if require_python_free and manifest.python_ids:
+        consumers = ', '.join(manifest.python_ids)
+        raise ValueError(f'{game_id} still requires Python for: {consumers}')
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
 
 
@@ -241,7 +249,27 @@ def _verify_worker_signature(worker, manifest, module):
             raise ValueError(f'Swift worker entitlements mismatch ({arch}): {worker}')
 
 
-def _verify_swift_workers(contents, manifest, linked_sdk):
+def _verify_no_python_payload(app):
+    # A signed bundle can still have nested resources outside the backend inventory.
+    for path in app.rglob('*'):
+        relative = path.relative_to(app)
+        if relative.suffix.lower() in PYTHON_FILE_SUFFIXES or PYTHON_RUNTIME_PATH.search(relative.as_posix()):
+            raise ValueError(f'Unexpected Python payload in Swift-only App: {relative}')
+
+
+def _verify_no_python_linkage(binary):
+    # Inspect the submitted Mach-O, not the builder's libraries or PATH.
+    dependencies = subprocess.run(
+        ['xcrun', 'otool', '-arch', 'all', '-L', str(binary)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    for line in dependencies.splitlines():
+        library, version, _ = line.strip().partition(' (compatibility version ')
+        if version and PYTHON_RUNTIME_PATH.search(library):
+            raise ValueError(f'Unexpected Python linkage in Swift-only App: {binary}: {library}')
+
+
+def _verify_swift_workers(contents, manifest, linked_sdk, *, require_python_free=False):
     helpers = contents / 'Helpers'
     if helpers.is_symlink() or (helpers.exists() and not helpers.is_dir()):
         raise ValueError(f'Unsafe packaged helper directory: {helpers}')
@@ -256,6 +284,8 @@ def _verify_swift_workers(contents, manifest, linked_sdk):
             raise ValueError(f'Expected an executable Swift worker: {worker}')
         _verify_native_library_architectures(worker, manifest.architectures)
         _verify_worker_signature(worker, manifest, module)
+        if require_python_free:
+            _verify_no_python_linkage(worker)
         if linked_sdk is not None:
             _verify_executable_build_version(worker, manifest, linked_sdk, worker.name)
 
@@ -328,8 +358,10 @@ def _verify_python_backend(resources, manifest):
     return verify_startup_bytecode(resources, version, manifest.architectures, backend_sources)
 
 
-def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None):
-    app, manifest = expected_app_path(game_id, dist_dir, swift_worker=swift_worker)
+def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None, require_python_free=False):
+    app, manifest = expected_app_path(
+        game_id, dist_dir, swift_worker=swift_worker, require_python_free=require_python_free,
+    )
     if app.is_symlink() or not app.is_dir():
         raise ValueError(f'Expected built app is missing or not a real app directory: {app}')
     contents = app / 'Contents'
@@ -354,6 +386,9 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
         raise ValueError(f'Expected packaged executable is missing or unsafe: {executable}')
     if not manifest.python_ids:
         _verify_swift_only_host_layout(app, executable)
+    if require_python_free:
+        _verify_no_python_payload(app)
+        _verify_no_python_linkage(executable)
     if linked_sdk is not None:
         _verify_executable_build_version(executable, manifest, linked_sdk)
     if game_marker.read_text(encoding='utf-8').strip() != manifest.selection_id:
@@ -370,7 +405,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     marker = resources / 'GAME_MODULES.json'
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
-    _verify_swift_workers(contents, manifest, linked_sdk)
+    _verify_swift_workers(contents, manifest, linked_sdk, require_python_free=require_python_free)
     caches = _verify_python_backend(resources, manifest)
     time_warp_native = resources / 'Backend/core/native'
     if any(module.requirements.process_time_warp for module in manifest.modules):
@@ -398,6 +433,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
                 raise ValueError(
                     f'Process Time Warp helper failed target-slice verification for {architecture}: {helper}\n{detail}'
                 ) from error
+        if require_python_free:
+            _verify_no_python_linkage(helper)
     elif any((time_warp_native / name).exists() or (time_warp_native / name).is_symlink()
              for name in ('libMGTTimeWarp.dylib', 'LICENSE.fishhook')):
         raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
@@ -412,6 +449,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
                 raise ValueError(f'Declared module native library is missing or unsafe: {native}')
             architectures = library.architectures or ((supported_architecture,) if supported_architecture else ())
             _verify_native_library_architectures(native, architectures)
+            if require_python_free:
+                _verify_no_python_linkage(native)
         for resource in module.app_resources:
             packaged = module_dir / resource.destination
             expected_source = ROOT / resource.source
@@ -469,11 +508,12 @@ def _probe_local_workers(app, selection, *, swift_only=False):
 
 
 def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False,
-                   probe_local_swift_workers=False, swift_worker=None):
+                   probe_local_swift_workers=False, swift_worker=None, require_python_free=False):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
-        app = verify_module_build(game_id, extraction, linked_sdk=linked_sdk, swift_worker=swift_worker)
+        app = verify_module_build(game_id, extraction, linked_sdk=linked_sdk, swift_worker=swift_worker,
+                                  require_python_free=require_python_free)
         signature = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
                                    capture_output=True, text=True)
         if signature.returncode:
@@ -488,6 +528,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Verify the exact module app output.')
     parser.add_argument('game_id')
     parser.add_argument('--swift-worker', metavar='ID', help='require a declared packaged Swift worker for ID')
+    parser.add_argument('--require-python-free', action='store_true',
+                        help='refuse Python selections, nested Python payloads and Python linkages in declared Mach-O files')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '
@@ -509,19 +551,23 @@ def main(argv=None):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
         if args.archive:
-            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker)
+            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker,
+                                               require_python_free=args.require_python_free)
             write_archive(app, args.archive)
             verify_archive(args.game_id, args.archive, linked_sdk=args.linked_sdk,
                            probe_local_workers=args.probe_local_workers,
-                           probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker)
+                           probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
+                           require_python_free=args.require_python_free)
             verified = args.archive
         else:
             verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk,
-                                           swift_worker=args.swift_worker)
+                                           swift_worker=args.swift_worker,
+                                           require_python_free=args.require_python_free)
     except (ModuleInventoryError, ManifestError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(str(error), file=sys.stderr)
         return 2
-    print(f'{args.game_id}: verified {verified}')
+    result = 'verified Python-free' if args.require_python_free else 'verified'
+    print(f'{args.game_id}: {result} {verified}')
     return 0
 
 

@@ -51,3 +51,40 @@ This does not verify a pending receipt, cross-worker live ownership,
 reconnect, same-Host coexistence, clean-Mac operation, or parity against the
 post-#1359 transport. Do not use this evidence to switch the shipping worker,
 retry an uncertain action, or close #1517.
+
+## Package check at 9cdb6150
+
+Two ad-hoc signed arm64 macOS 26.0+ diagnostic ZIPs were built from the same
+source revision with SDK 27.2. Neither was published.
+
+| Selection | Download bytes | SHA-256 |
+| --- | ---: | --- |
+| Declared Dead Cells (Python) | 34,743,728 | `87d561276ac0e8c2acb1269477c438a62f780c41e7d3b96400af02455383c30a` |
+| Isolated offline Swift diagnostic | 4,401,268 | `393fc2b6653df5f00a740d64b5e544f9a7f90e43971c8ae9165ddf27d53037ab` |
+
+Both passed verification after extraction and answered `hello` with the
+expected identities. The Swift diagnostic also passed `--require-python-free`:
+no interpreter, Python adapter sources or bytecode were packaged, and the Host,
+worker and declared native library had no Python Mach-O load dependency. The
+normal package passed without the flag. With the flag, verification refused it
+before overwriting the existing ZIP and the ZIP's SHA-256 was unchanged.
+`all` and both pairs that include Dead Cells also still declare Python.
+
+To reproduce, build the normal package with `./build.sh deadcells`. For the
+positive control, use a separate disposable checkout, declare `swiftWorker:
+true` in the Dead Cells manifest there only, and run
+`./build.sh --swift-worker deadcells deadcells`. Use distinct output directories.
+Run `python3 Tools/verify_module_build.py deadcells --dist-dir DIST --archive ZIP --linked-sdk 27.2 --probe-local-workers`
+with the pinned build interpreter. Add `--require-python-free` to require an
+interpreter-free selection, scan the whole extracted bundle for Python files
+and check the declared Mach-O load dependencies. A re-signed control ZIP
+with a Python script hidden inside a localization folder is refused in this mode.
+The flag does not change selection or package contents.
+
+The 31-request offline rollback above passed again using these workers. The
+Swift worker was extracted to a path with spaces and Chinese characters and
+run in a temporary home, with reads from the checkout and original build
+output denied, network denied, and only that worker executable allowed.
+This is not a live migration, a clean-Mac test or a size prediction for the
+unified release. [#1373](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1373)
+and [#1517](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1517) remain open.

@@ -1,4 +1,6 @@
 """Two independently compiled helpers and a Python sibling in one disposable App."""
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -123,6 +125,19 @@ def exercise_host(project, root, selection, contents):
                           journey="native.packaged_workers", budgets={"native.packaged_workers": 15.0})
 
 
+def assert_python_free_refuses_python_selections(root):
+    archive = root / "refused-selection.zip"
+    archive.write_bytes(b"unchanged")
+    for game in (MODULE_ID, "all", f"alpha,{MODULE_ID}", f"beta,{MODULE_ID}"):
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            assert verify_module_build.main([
+                game, "--dist-dir", str(root), "--archive", str(archive), "--require-python-free",
+            ]) == 2
+        assert f"still requires Python for: {MODULE_ID}" in errors.getvalue()
+        assert archive.read_bytes() == b"unchanged"
+
+
 def test_packaged_workers():
     with tempfile.TemporaryDirectory(prefix="mgt-workers-") as temporary:
         root = Path(temporary).resolve()
@@ -145,6 +160,7 @@ os.execv({compiler!r}, [{compiler!r}, *args])
             compiler = wrapper
         with patch.object(module_support, "ROOT", project), patch.object(product_support, "ROOT", project), \
              patch.object(verify_module_build, "ROOT", project):
+            assert_python_free_refuses_python_selections(root)
             for name, swift, python in (("all", ("alpha", "beta"), (MODULE_ID,)),
                                         ("beta", ("beta",), ()), (MODULE_ID, (), (MODULE_ID,))):
                 selection = product_support.load_selection(name)
@@ -175,9 +191,25 @@ os.execv({compiler!r}, [{compiler!r}, *args])
                                       wraps=verify_module_build.WorkerSession) as sessions:
                         assert verify_module_build.main([
                             name, "--dist-dir", str(dist), "--archive", str(archive), "--probe-local-swift-workers",
+                            *([] if python else ["--require-python-free"]),
                         ]) == 0
                     started = [call.args[0][0].name for call in sessions.call_args_list]
                     assert started == [f"{game}-worker" for game in swift], started
+
+                    if not python:
+                        nested = contents / "Resources/en.lproj/nested"
+                        nested.mkdir(parents=True, exist_ok=True)
+                        (nested / "package_test.py").write_text("# harmless nested Python source\n")
+                        sign(app)
+                        verify_module_build.write_archive(app, archive)
+                        # The exact re-extracted ZIP is still signed and otherwise valid.
+                        verify_module_build.verify_archive(name, archive)
+                        try:
+                            verify_module_build.verify_archive(name, archive, require_python_free=True)
+                        except ValueError as error:
+                            assert "en.lproj/nested/package_test.py" in str(error), error
+                        else:
+                            raise AssertionError("signed ZIP with nested Python source passed strict verification")
                 else:
                     verify_module_build._probe_local_workers(app, selection)
                 if name == "all":
