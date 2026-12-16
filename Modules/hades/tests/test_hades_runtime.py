@@ -136,17 +136,19 @@ function ApplyUnitPropertyChanges(unit, changes)
 end
 -- Native SetupHeroObject clears protection each room and rebinds the native object.
 function SetupHeroObject(run, binding)
-  if binding ~= "rebind" then
+  if binding ~= "rebind" and binding ~= "preserveCombat" then
     MapState = {}
     run.Hero.ObjectId = run.Hero.ObjectId + 1
     things[run.Hero.ObjectId] = {}
   end
   run.Hero.InvulnerableFlags = {}
   run.InvulnerableFlags = {}
+  local oldProperties = run.Hero.properties
   run.Hero.properties = {
     Speed = 540 * (run.Hero.nativeMove or 1), ClipSize = 2 + (run.Hero.nativeDash or 0),
     ChargeTime = 2 * (run.Hero.nativeAttack or 1), Duration = 0.4 * (run.Hero.nativeAttack or 1),
-    DodgeChance = 0.15, ClipRegenInterval = 0.74,
+    DodgeChance = binding == "preserveCombat" and oldProperties.DodgeChance or 0.15,
+    ClipRegenInterval = binding == "preserveCombat" and oldProperties.ClipRegenInterval or 0.74,
   }
   return "room", nil, 7
 end
@@ -756,13 +758,23 @@ do
   near(unit.properties.ClipRegenInterval, 1.48)
   assert(EquipPlayerWeapon() == "equipped")
   near(unit.properties.ClipRegenInterval, 1.48)
-  SetupHeroObject(CurrentRun, "rebind")
+  SetupHeroObject(CurrentRun, "preserveCombat")
   near(unit.properties.DodgeChance, 0.275)
   near(unit.properties.ClipRegenInterval, 1.48)
+  local oldID = unit.ObjectId
+  MapState = {}
+  unit.properties.DodgeChance, unit.properties.ClipRegenInterval = 0.32, 0.55
+  local pending = runtime.status().activeFeatures
+  assert(not pending.dodgeBonus and not pending.dashIntervalMultiplier)
+  SetupHeroObject(CurrentRun, "preserveCombat")
+  assert(CurrentRun.Hero == unit and unit.ObjectId == oldID)
+  near(unit.properties.DodgeChance, 0.445)
+  near(unit.properties.ClipRegenInterval, 1.10)
   runtime.set_feature("dodgeBonus", 0)
   runtime.set_feature("dashIntervalMultiplier", 1)
-  near(unit.properties.DodgeChance, 0.15)
-  near(unit.properties.ClipRegenInterval, 0.74)
+  near(unit.properties.DodgeChance, 0.32)
+  near(unit.properties.ClipRegenInterval, 0.55)
+  unit.properties.DodgeChance, unit.properties.ClipRegenInterval = 0.15, 0.74
   runtime.configure({ dodgeBonus = 10, dashIntervalMultiplier = 0.5 })
   ApplyUnitPropertyChanges(unit, {{ LifeProperty = "DodgeChance", ChangeValue = 0.05, ChangeType = "Add" }})
   local reset = runtime.disable_all()

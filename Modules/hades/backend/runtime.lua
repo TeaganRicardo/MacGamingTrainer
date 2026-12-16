@@ -288,6 +288,11 @@ local function mountForceImmunity(unit, enabled)
   if not enabled then runtime.forceImmunity = nil end
 end
 local function setCombatProperties(unit, mounted, dodge, dashInterval)
+  -- A fresh map can reuse both CurrentRun.Hero and its numeric ObjectId.
+  -- Never subtract modifiers owned by the previous map from the new Thing.
+  if mounted.combatMap ~= MapState then
+    mounted.combatMap, mounted.dodge, mounted.dashInterval = MapState, 0, 1
+  end
   if mounted.dodge ~= dodge then
     nativeChange(unit, { LifeProperty = "DodgeChance", DataValue = false,
       ChangeValue = (dodge - mounted.dodge) / 100, ChangeType = "Add" })
@@ -302,7 +307,8 @@ end
 local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
-    mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0, dodge = 0, dashInterval = 1 }
+    mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0,
+      combatMap = MapState, dodge = 0, dashInterval = 1 }
     runtime.mounted = mounted
   end
   local desired = runtime.features
@@ -1114,8 +1120,10 @@ function runtime.status()
   end
   for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash",
     dodgeBonus = "dodge", dashIntervalMultiplier = "dashInterval" }) do
+    local tracksMap = feature == "dodgeBonus" or feature == "dashIntervalMultiplier"
     activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
-      and mounted.objectId == unit.ObjectId and mounted[property] == runtime.features[feature] or false
+      and mounted.objectId == unit.ObjectId and (not tracksMap or mounted.combatMap == MapState)
+      and mounted[property] == runtime.features[feature] or false
   end
   local movement = ready and runtime.movementOwners[unit]
   if movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition) then
