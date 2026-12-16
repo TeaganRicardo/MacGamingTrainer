@@ -127,7 +127,7 @@ for version in (17, 18):
     assert document.to_bytes() == original
     assert document.lua_state["GameState"]["GameplayTime"] == 7.25
     document.lua_state["GameState"]["GameplayTime"] = 1.25
-    corpus.check_edit(version, document.to_bytes())
+    corpus.check_edit(version, document.to_bytes(), decompress=lz4_block.decompress)
 
 fixture = build_save()
 doc = Hades2SaveDocument.from_bytes(fixture)
