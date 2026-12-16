@@ -187,6 +187,86 @@ def check_saves(exchange, roots, app_id, home):
     }
 
 
+def check_interrupted_target_scope(exchange, roots, app_id, home):
+    # Model disk state left by a lost acknowledgement. The existing new
+    # bytes must not be replayed or rolled back automatically after restart.
+    identities = [
+        {"rootId": "local", "relativePath": "user_0.dat"},
+        *({"rootId": "steam", "relativePath": f"{account}/{app_id}/remote/user_0.dat"}
+          for account in ("003", "12")),
+    ]
+    local, interrupted, sibling = (roots[key["rootId"]] / key["relativePath"] for key in identities)
+    originals = {local: scalar_slot(42), interrupted: scalar_slot(17), sibling: scalar_slot(19)}
+    for file, data in originals.items():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+
+    backup, = exchange(request("claim-baseline", "core.save.backup", name="Before interrupted edit"))
+    snapshot = result(backup)["operation"]
+    save_root = Path(snapshot["path"]).parents[1]
+    assert save_root.resolve().is_relative_to(home.resolve())
+    recovery = save_root / "transactions" / (".rollback-" + "1" * 32)
+    captured = recovery / "files" / "steam" / identities[1]["relativePath"]
+    captured.parent.mkdir(parents=True)
+    captured.write_bytes(originals[interrupted])
+    marker = recovery / "unresolved-targets.json"
+    claim = {
+        "schemaVersion": 1,
+        "targets": [{**identities[1], "path": str(interrupted.resolve()),
+                     "sha256": sha256(originals[interrupted]), "resolved": False}],
+    }
+    marker.write_text(json.dumps(claim))
+    unknown = scalar_slot(55)
+    interrupted.write_bytes(unknown)
+
+    def apply(prefix, index, cells):
+        return (
+            request(prefix + "-open", "save_editor_open", source=identities[index]),
+            request(prefix + "-stage", "save_editor_stage", entryId="progression.deathCells",
+                    operation="set", value=cells),
+            request(prefix + "-apply", "save_editor_apply"),
+        )
+
+    opened, staged, refused, listing = exchange(
+        *apply("claimed", 1, 90), request("blocked-list", "core.save.list"),
+    )
+    assert result(opened)["target"] == identities[1], opened
+    assert result(opened)["recoveryUnresolved"] is True, opened
+    assert result(opened)["recoveryPaths"] == [str(recovery.resolve())], opened
+    assert result(staged)["count"] == 1, staged
+    refusal(refused, "rollback_failed", "host.save.error.rollbackFailed")
+    assert refused["error"]["recoveryPath"] == str(recovery.resolve()), refused
+    assert result(listing)["recoveryPaths"] == [str(recovery.resolve())]
+    assert {row["id"] for row in result(listing)["snapshots"]} == {snapshot["id"]}
+    assert {file: file.read_bytes() for file in originals} == {**originals, interrupted: unknown}
+
+    # Equal basenames in the other Steam account and local root are unrelated.
+    for index, file, cells in ((0, local, 71), (2, sibling, 72)):
+        others = {path: path.read_bytes() for path in originals if path != file}
+        opened, _, applied = exchange(*apply(f"unrelated-{index}", index, cells))
+        assert result(opened)["recoveryUnresolved"] is False, opened
+        assert result(applied)["verified"] is True, applied
+        assert_slot_matches(file.read_bytes(), scalar_slot(cells))
+        assert {path: path.read_bytes() for path in others} == others
+    assert interrupted.read_bytes() == unknown
+    assert json.loads(marker.read_text()) == claim
+
+    # Restoring the captured bytes outside the worker resolves only the claim.
+    # A new Apply may proceed, while the marker and capture remain inspectable.
+    interrupted.write_bytes(captured.read_bytes())
+    other = {file: file.read_bytes() for file in (local, sibling)}
+    opened, _, applied = exchange(*apply("after-repair", 1, 73))
+    assert result(opened)["recoveryUnresolved"] is False, opened
+    assert result(opened)["recoveryPaths"] == [], opened
+    assert result(applied)["verified"] is True, applied
+    assert_slot_matches(interrupted.read_bytes(), scalar_slot(73))
+    assert {file: file.read_bytes() for file in other} == other
+    assert captured.read_bytes() == originals[interrupted]
+    assert json.loads(marker.read_text()) == {
+        **claim, "targets": [{**claim["targets"][0], "resolved": True}],
+    }
+
+
 def pak(content, version):
     stamp = bytes(64) if version else b""
     directory = stamp + bytes.fromhex("00010100000008") + b"data.cdb" + bytes((2 if version else 0,))
@@ -547,6 +627,8 @@ def main(root, worker):
     check_data_descriptions(exchange, home)
     exchange, roots, home = session("members")
     check_backup_members(exchange, roots, manifest["steamAppId"])
+    exchange, roots, home = session("pending-recovery")
+    check_interrupted_target_scope(exchange, roots, manifest["steamAppId"], home)
     exchange, _, home = session("settings")
     check_detached_settings(exchange, home)
     check_workshop_rules(exchange, home)
