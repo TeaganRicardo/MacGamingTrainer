@@ -202,15 +202,17 @@ struct Hades2SaveEditorView: View {
     }
 
     private func documentPicker(source: Bool) -> some View {
-        let key = source ? "hades2.saveEditor.source" : "hades2.saveEditor.target"
+        let label = text(source ? "hades2.saveEditor.source.label" : "hades2.saveEditor.target.label")
+        let placeholder = text(source ? "hades2.saveEditor.source.choose" : "hades2.saveEditor.target.choose")
+        let role = source ? "source" : "target"
         let enabled = !model.busy && (source || model.workspaceID == nil || model.documentCurrent)
         let binding = source
             ? Binding(get: { model.selectedSourceID }, set: model.requestSourceChange)
             : targetSelection
         return HStack(spacing: theme.compactControlSpacing) {
-            Text(text(key + ".label")).font(.caption).foregroundStyle(.secondary)
-            Picker(text(key + ".label"), selection: binding) {
-                Text(text(key + ".choose")).tag("")
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Picker(label, selection: binding) {
+                Text(placeholder).tag("")
                 ForEach(source ? sourceOptions : targetOptions) { option in
                     Text(option.title).tag(option.id)
                 }
@@ -218,7 +220,7 @@ struct Hades2SaveEditorView: View {
             .labelsHidden()
             .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
             .trainerTextEditingCancelRegion(source)
-            .accessibilityIdentifier(key)
+            .accessibilityIdentifier("hades2.saveEditor." + role)
         }
     }
 
