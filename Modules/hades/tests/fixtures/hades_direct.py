@@ -485,7 +485,16 @@ def reload_world(session, binary):
         (session.root / "refuse").unlink()
 
 
-def run(root, target, worker, unavailable, reads=4):
+def alternative_plan(session, worker):
+    """Core's bootstrap also finds an export in an image named by its file and stops the first thread."""
+    with session:
+        row = session.connect_once(worker, "variant")
+        assert row["ok"] and row["result"]["heroReady"] and not session.marker.exists(), row
+        assert session.line().split()[0] == "connected"
+        session.assert_running()
+
+
+def run(root, target, worker, unavailable, reads=4, variant=None):
     report = {"read_ms": []}
     session = Session(root.resolve(), target)
     with session:
@@ -497,6 +506,8 @@ def run(root, target, worker, unavailable, reads=4):
         live_changes(session, worker)
     with session:
         reload_world(session, worker)
+    if variant:
+        alternative_plan(session, variant)
     signalled(session, worker)
     unknown(session, worker)
     setup = root / "setup.lua"
