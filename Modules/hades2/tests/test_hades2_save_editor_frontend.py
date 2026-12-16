@@ -3203,9 +3203,31 @@ struct Main {
             }
             func dismiss(_ window: NSWindow, sheet: NSView) {
                 recordPhase("dismiss recovery sheet in " + window.title)
+                guard let presented = window.attachedSheet, presented.contentView === sheet else {
+                    fail("Recovery Cancel did not belong to the active sheet")
+                }
                 press(localization.localized("host.cancel"), in: sheet)
-                pumpUntil(nativeEvents: true) { window.attachedSheet == nil }
+                pumpUntil(nativeEvents: true) {
+                    window.attachedSheet == nil && presented.sheetParent == nil && !presented.isVisible
+                }
             }
+
+            func reopen(_ window: NSWindow) -> NSView {
+                // Use a new mouse event in the fixture window. The AX node can
+                // outlive the preceding sheet's dismissal animation.
+                guard let button = namedNativeControl(window.contentView!, role: "AXButton", name: text("title")),
+                      button.enabled, window.isVisible else { fail("Recovery opener not available") }
+                let center = window.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY))
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let click = NSEvent.mouseEvent(with: kind, location: center, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    NSApp.postEvent(click, atStart: false)
+                }
+                pumpUntil(nativeEvents: true) { window.attachedSheet?.contentView != nil }
+                return window.attachedSheet!.contentView!
+            }
+
             func noRetry(_ editor: Hades2SaveEditorModel, sheet: NSView) {
                 let before = commands(at: commandLog).count
                 editor.selectRepairSource("main/Profile2_Temp.sav")
@@ -3252,10 +3274,7 @@ struct Main {
                     }
                 }
                 dismiss(window, sheet: initial)
-                // Give AppKit's dismissal completion and accessibility snapshots
-                // a native event cycle before pressing the exact same control.
-                pump(0.10)
-                let sameEditor = present(window)
+                let sameEditor = reopen(window)
                 noRetry(editor, sheet: sameEditor)
                 dismiss(window, sheet: sameEditor)
                 window.performClose(nil)
