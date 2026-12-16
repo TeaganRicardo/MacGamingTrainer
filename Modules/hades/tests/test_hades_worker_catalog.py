@@ -265,6 +265,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     }
     previous = dict(current)
     for version, omitted in [
+        (6, ["autoFishing", "freezeTightDeadline"]),
         (5, ["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier", "resourceMultiplier", "resourceLocks"]),
         (4, ["fishingChance", "chaosGateChance"]),
         (3, ["boonForceLegendary", "boonForceDuo"]),
@@ -295,10 +296,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     symbols.write_text('{"symbols": {}}')
     run(3, read, records["Invalid"], {"schemaVersion": 99})
     run(4, read, records["Future"])
-    for version in range(2, 6):
+    for version in range(2, 7):
         run(version + 3, read, records[str(version)], installed=True)
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
-    run(9, [*read, *detached], records["Current"], installed=True, selected=True)
+    run(11, [*read, *detached], records["Current"], installed=True, selected=True)
     check_recovery_worker(root, manifest, host, invoke, suffix)
     check_profile_worker(root, manifest, host, invoke, records)
     check_legacy_settings_backup(root, host, invoke)

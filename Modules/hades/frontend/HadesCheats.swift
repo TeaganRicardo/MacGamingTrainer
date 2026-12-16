@@ -72,6 +72,24 @@ package enum HadesCheatCatalog {
                 aliases: ["forceRerolls"]
             ),
             TrainerCheatDefinition(
+                id: "autoFishing",
+                kind: .toggle,
+                label: .key("hades.autoFishing"),
+                help: .key("hades.autoFishingHelp"),
+                icon: .fish,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value"),
+                shortcutID: "autoFishing"
+            ),
+            TrainerCheatDefinition(
+                id: "freezeTightDeadline",
+                kind: .toggle,
+                label: .key("hades.freezeTightDeadline"),
+                help: .key("hades.freezeTightDeadlineHelp"),
+                icon: .timerOff,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value"),
+                shortcutID: "freezeTightDeadline"
+            ),
+            TrainerCheatDefinition(
                 id: "boonRarityEnabled",
                 kind: .toggle,
                 label: .key("hades.boonRarityEnabled"),

@@ -103,6 +103,30 @@ HADES_CHEAT_CATALOG = CheatCatalog(
             default_value=False,
         ),
         CheatDefinition(
+            id="autoFishing",
+            kind="toggle",
+            label=CheatLabel(zh_cn="自动钓鱼", en="Auto Fishing"),
+            help_label=CheatLabel(
+                zh_cn="开始钓鱼后，在完美时机自动收竿。不生成钓鱼点。",
+                en="Reels in at the perfect bite after you start fishing. Does not spawn fishing spots.",
+            ),
+            action=CheatBackendAction("set_feature", {"feature": "autoFishing"}, "value"),
+            shortcut_id="autoFishing",
+            default_value=False,
+        ),
+        CheatDefinition(
+            id="freezeTightDeadline",
+            kind="toggle",
+            label=CheatLabel(zh_cn="冻结「进度紧张」倒计时", en="Freeze Tight Deadline"),
+            help_label=CheatLabel(
+                zh_cn="暂停惩罚契约倒计时，不影响本局计时。",
+                en="Pauses the Pact countdown without stopping the run clock.",
+            ),
+            action=CheatBackendAction("set_feature", {"feature": "freezeTightDeadline"}, "value"),
+            shortcut_id="freezeTightDeadline",
+            default_value=False,
+        ),
+        CheatDefinition(
             id="boonRarityEnabled",
             kind="toggle",
             label=CheatLabel(zh_cn="祝福稀有度控制", en="Boon Rarity Control"),

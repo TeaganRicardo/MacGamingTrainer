@@ -121,7 +121,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
 
         // 1. Catalog order, derived defaults, conflict refusal, disableAll lock, and reflow.
         let ordered = HadesWorkbenchCatalog.orderedShortcutActions
-        check(ordered.count == 22 && Set(ordered).count == 22, "expected 22 distinct Hades shortcuts")
+        check(ordered.count == 24 && Set(ordered).count == 24, "expected 24 distinct Hades shortcuts")
         check(ordered.last == .disableAll, "disableAll must stay last in registry")
         let expectedBoons: [HadesShortcutAction] = [
             .boonRarityEnabled, .openSellTraits,
@@ -145,21 +145,23 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
               "disableAll default chord drifted from Control+Option+Backspace")
         check(defaultLayout[.decreaseGameSpeed]?.displayText == "⌃⌥−", "decreaseGameSpeed default chord")
         check(defaultLayout[.increaseGameSpeed]?.displayText == "⌃⌥+", "increaseGameSpeed default chord")
-        check(defaultLayout[.boonRarityEnabled]?.displayText == "⌃⌥8", "boonRarityEnabled default chord")
-        check(defaultLayout[.openSellTraits]?.displayText == "⌃⌥9", "openSellTraits default chord")
+        check(defaultLayout[.autoFishing]?.displayText == "⌃⌥8", "autoFishing default chord")
+        check(defaultLayout[.freezeTightDeadline]?.displayText == "⌃⌥9", "freezeTightDeadline default chord")
+        check(defaultLayout[.boonRarityEnabled]?.displayText == "⌃⌥W", "boonRarityEnabled default chord")
+        check(defaultLayout[.openSellTraits]?.displayText == "⌃⌥E", "openSellTraits default chord")
         check(!defaultLayout.values.contains { ["⌃⌥0", "⌃⌥Q"].contains($0.displayText) },
               "retired acquisition chords were reassigned by default")
-        check(defaultLayout[.moneyMultiplierEnabled]?.displayText == "⌃⌥W", "moneyMultiplierEnabled default chord")
-        check(defaultLayout[.resourceMultiplierEnabled]?.displayText == "⌃⌥E", "resourceMultiplierEnabled default chord")
-        check(defaultLayout[.generateFishing]?.displayText == "⌃⌥R", "generateFishing default chord")
-        check(defaultLayout[.applyWorldExit]?.displayText == "⌃⌥T", "applyWorldExit default chord")
-        check(defaultLayout[.applyWorldOccurrence]?.displayText == "⌃⌥Y", "applyWorldOccurrence default chord")
-        check(defaultLayout[.generateChamberObject]?.displayText == "⌃⌥U", "generateChamberObject default chord")
-        check(defaultLayout[.generateChaosGate]?.displayText == "⌃⌥I", "generateChaosGate default chord")
-        check(defaultLayout[.spawnOlympian]?.displayText == "⌃⌥O", "spawnOlympian default chord")
-        check(defaultLayout[.spawnPickup]?.displayText == "⌃⌥P", "spawnPickup default chord")
-        check(defaultLayout[.spawnSpecial]?.displayText == "⌃⌥A", "spawnSpecial default chord")
-        check(Set(defaultLayout.values.map(TrainerHotkeyLayout.identity)).count == 22,
+        check(defaultLayout[.moneyMultiplierEnabled]?.displayText == "⌃⌥R", "moneyMultiplierEnabled default chord")
+        check(defaultLayout[.resourceMultiplierEnabled]?.displayText == "⌃⌥T", "resourceMultiplierEnabled default chord")
+        check(defaultLayout[.generateFishing]?.displayText == "⌃⌥Y", "generateFishing default chord")
+        check(defaultLayout[.applyWorldExit]?.displayText == "⌃⌥U", "applyWorldExit default chord")
+        check(defaultLayout[.applyWorldOccurrence]?.displayText == "⌃⌥I", "applyWorldOccurrence default chord")
+        check(defaultLayout[.generateChamberObject]?.displayText == "⌃⌥O", "generateChamberObject default chord")
+        check(defaultLayout[.generateChaosGate]?.displayText == "⌃⌥P", "generateChaosGate default chord")
+        check(defaultLayout[.spawnOlympian]?.displayText == "⌃⌥A", "spawnOlympian default chord")
+        check(defaultLayout[.spawnPickup]?.displayText == "⌃⌥S", "spawnPickup default chord")
+        check(defaultLayout[.spawnSpecial]?.displayText == "⌃⌥D", "spawnSpecial default chord")
+        check(Set(defaultLayout.values.map(TrainerHotkeyLayout.identity)).count == 24,
               "default chords collided")
 
         // Stale stored disableAll override or collision with another action is evicted cleanly.
