@@ -3,7 +3,8 @@
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua, HadesSaveValueError
 from games.hades.save_workspace import HadesSaveWorkspace, resource_catalog
-from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
+from hades_save import Entries, RawNumber, build_save
+from hades_save_comparison import compare_stored_rows, environment
 
 
 def check_balances(home, saves, service, request, run):
