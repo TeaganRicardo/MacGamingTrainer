@@ -182,7 +182,8 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
         if name not in {'infiniteHealth', 'infiniteAmmo', 'forceEnableRerolls', 'incomingDamageMultiplier',
                         'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled', 'moneyMultiplier', 'resourceMultiplier',
                         'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     legacy = dict(historical)
     legacy.pop('boonRarityEnabled')
@@ -197,7 +198,8 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
                         'healthLock', 'moneyLock', 'rerollsLock',
                         'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                         'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     previous_before_rarity_target['boonRarityEnabled'] = True
     previous_before_rarity_target['gameSpeed'] = 2.0
@@ -210,7 +212,8 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
         name: value for name, value in DEFAULT_PREFERENCES.items()
         if name not in {'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                         'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     schema_four = {
         name: value for name, value in schema_five.items()
@@ -317,7 +320,8 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
                         'healthLock', 'moneyLock', 'rerollsLock',
                         'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                         'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     previous_current['boonRarityEnabled'] = True
     previous_current['boonRarityTarget'] = 'Rare'
