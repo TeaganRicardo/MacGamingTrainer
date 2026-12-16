@@ -109,6 +109,12 @@ def test_codegen_without_legacy_backend() -> None:
             checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
             shutil.copyfile(manifest, module / "module.json")
             shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
+            locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
+            for asset in raw.get("appResources", ()):
+                if asset["destination"] in locale_files:
+                    locale = Path(asset["source"])
+                    (module / locale).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(manifest.parent / locale, module / locale)
         assert not (bare / "Backend").exists() and not list(modules.rglob("*.py"))
 
         def generate(*args):

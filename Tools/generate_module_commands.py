@@ -107,10 +107,38 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
 
 
 def render_commands(game_id: str, *, worker: bool = False) -> str:
-    path, _, spec = _module(game_id)
+    path, manifest, spec = _module(game_id)
     if spec is None:
         raise CommandMetadataError(f"Game module {game_id!r} does not declare commandContract.")
-    return render_contract(spec, load_command_rows(path), worker=worker)
+    return render_manifest_commands(path, manifest, spec, worker=worker)
+
+
+def render_manifest_commands(path: Path, manifest: dict, spec: CommandContractSpec, *, worker: bool = False) -> str:
+    rows = load_command_rows(path)
+    result = render_contract(spec, rows, worker=worker)
+    # Control labels were previously validated as a side effect of importing
+    # the Python catalog. Verify the declared source tables directly.
+    labels = {item["labelKey"] for row in rows for item in row.get("controls", ()) if item["labelKey"] is not None}
+    if labels:
+        main = path.parent.resolve()
+        resources = {entry["destination"]: entry["source"] for entry in manifest.get("appResources", ())}
+        for language in ("zh-CN", "en"):
+            name = f'{manifest["id"]}.{language}.json'
+            source = resources.get(name)
+            if source is None:
+                raise CommandMetadataError(f"{path}: undeclared control localization {name}.")
+            file = (main / source).resolve()
+            if main not in file.parents:
+                raise CommandMetadataError(f"{path}: control localization must stay inside the module.")
+            table = read_json(file)
+            entries = table.get("entries") if isinstance(table, dict) else None
+            if not isinstance(entries, dict):
+                raise CommandMetadataError(f"{file}: missing control localization entries.")
+            for key in sorted(labels):
+                text = entries.get(key)
+                if not isinstance(text, str) or not text.strip():
+                    raise CommandMetadataError(f"{file}: missing or empty label {key}.")
+    return result
 
 
 def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool = False) -> str:
