@@ -60,7 +60,7 @@ def prepare(root):
     subprocess.run([compiler, "-arch", "x86_64", "-dynamiclib", "-I", ROOT / "Native/CommandMailbox",
                     f"-DMGT_SUPPORTED_GAME_UUID_BYTES={build}", FIXTURES / "direct_consumer.c",
                     *flags, "-o", helper], check=True)
-    (data / "symbols.json").write_text(json.dumps({"symbols": {UPDATE: update_symbol(binary)}}))
+    (root / "backend/symbols.json").write_text(json.dumps({"symbols": {UPDATE: update_symbol(binary)}}))
     expected = runtime_definitions_identity(runtime_definitions())
     (root / "setup.lua").write_text(NATIVE + '\nCurrentDeathAreaRoom={Name="DeathArea"}\n'
                                     f'expectedIdentity="{expected}"\n')
