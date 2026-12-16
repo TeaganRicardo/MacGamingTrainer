@@ -637,6 +637,110 @@ def check_detached_settings(exchange, home):
     assert checks["game_connection"]["detail"] == "deadcells.status.connectionUnavailable", checks
 
 
+def check_profile_files(exchange, home):
+    profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
+    profiles.mkdir(parents=True)
+    updated = "2026-01-01T00:00:00+00:00"
+    shortcuts = {"_layoutVersion": 2, "rapidFire": {"keyCode": 1, "modifiers": 256, "keyLabel": "S"}}
+    future = {"Later": 9, "OverInt": 2**63, "OverUInt": 2**64 + 1}
+
+    def profile_path(name):
+        return profiles / (sha256(name.encode()) + ".json")
+
+    def seed(name, version, features, **extra):
+        raw = {"name": name, "schemaVersion": version, "gameID": "deadcells",
+               "features": features, "updatedAt": updated, **extra}
+        profile_path(name).write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+    seed("Legacy", 1, {"infiniteHealth": True, "gameSpeed": 7.0}, shortcuts=shortcuts)
+    seed("Slow", 1, {"infiniteHealth": False, "gameSpeed": 0})
+    seed("Invalid", 1, {"infiniteHealth": 1, "gameSpeed": 1})
+    for name, version in future.items():
+        seed(name, version, {})
+    original = {path.name: path.read_bytes() for path in profiles.glob("*.json")}
+
+    catalog = {
+        "Legacy": {"name": "Legacy", "updatedAt": updated, "id": profile_path("Legacy").stem, "shortcuts": shortcuts},
+        "Slow": {"name": "Slow", "updatedAt": updated, "id": profile_path("Slow").stem, "shortcuts": {}},
+        **{name: {"name": name, "updatedAt": updated, "id": profile_path(name).stem,
+                  "newerSchemaVersion": str(version)} for name, version in future.items()},
+    }
+    ordered = [catalog[name] for name in ["Later", "Legacy", "OverInt", "OverUInt", "Slow"]]
+
+    listed, older, slower, invalid, unchanged = exchange(
+        request("file-list", "list_profiles"),
+        request("read-legacy", "load_profile", name="Legacy"),
+        request("read-slow", "load_profile", name="Slow"),
+        request("read-invalid", "load_profile", name="Invalid"),
+        request("still-slow", "status"),
+    )
+    fast = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0}
+    slow = {**DEFAULTS, "gameSpeed": 0.25}
+    assert result(listed)["profiles"] == ordered, listed
+    assert result(older) == {"desired": fast, "profiles": ordered, "shortcuts": shortcuts}, older
+    assert result(slower) == {"desired": slow, "profiles": ordered, "shortcuts": {}}, slower
+    refusal(invalid, "profile_read_failed", "deadcells.error.profileReadFailed")
+    assert result(unchanged)["desired"] == slow, unchanged
+
+    probes = [
+        request(f"{name}-{command}", command, name=name)
+        for name in future
+        for command in ("load_profile", "save_profile", "delete_profile")
+    ]
+    seeded, *refused, kept, after_refusals = exchange(
+        request("seed-intent", "restore_desired", **fast),
+        *probes,
+        request("still-fast", "status"),
+        request("profiles-after-refusals", "list_profiles"),
+    )
+    for reply in refused:
+        refusal(reply, "profile_unsupported_schema", "deadcells.error.profileNewerFormat")
+    assert result(kept) == result(seeded) == {"connected": False, "desired": fast}, (kept, seeded)
+    assert result(after_refusals)["profiles"] == ordered, after_refusals
+    assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == original
+
+    # A Unicode name and shortcut survive crossing a real worker restart.
+    # Refusing adjacent malformed saves must not publish another profile.
+    _, saved, unsafe_name, invalid_shortcuts = exchange(
+        request("handoff", "restore_desired", **fast),
+        request("save-chord", "save_profile", name="  试验  ", shortcuts=shortcuts),
+        request("invalid-name", "save_profile", name="../other"),
+        request("invalid-shortcuts", "save_profile", name="Bad shortcuts", shortcuts=[]),
+    )
+    refusal(unsafe_name, "profile_invalid", "deadcells.error.profileInvalid")
+    refusal(invalid_shortcuts, "invalid_value", "deadcells.error.invalidValue")
+    current_path = profile_path("试验")
+    current_bytes = current_path.read_bytes()
+    current = json.loads(current_bytes)
+    updated_current = current.pop("updatedAt")
+    assert isinstance(updated_current, str) and updated_current
+    assert current == {"name": "试验", "schemaVersion": 1, "gameID": "deadcells",
+                       "features": fast, "shortcuts": shortcuts}, current
+    expected_profiles = [*ordered, {"name": "试验", "id": current_path.stem,
+                                   "updatedAt": updated_current, "shortcuts": shortcuts}]
+    assert result(saved)["profiles"] == expected_profiles, saved
+    fresh, reopened, diagnostics = exchange(
+        request("fresh", "status"),
+        request("reopen-chord", "load_profile", name="试验"),
+        request("file-diagnostics", "diagnostics"),
+    )
+    assert result(fresh) == {"connected": False, "desired": DEFAULTS}, fresh
+    assert result(reopened) == {"desired": fast, "profiles": expected_profiles, "shortcuts": shortcuts}, reopened
+    assert diagnostics["targetScope"] == {"kind": "observation"}, diagnostics
+    observed = result(diagnostics)
+    assert observed["connected"] is False and observed["desired"] == fast, diagnostics
+    assert observed["diagnostics"]["state"] == {"connected": False, "desired": fast}, diagnostics
+    checks = observed["diagnostics"]["checks"]
+    assert [(row["id"], row["ok"]) for row in checks] == [
+        ("backend_session", True), ("game_connection", False), ("profile_store", True),
+    ], checks
+    assert checks[1]["status"] == "warning" and checks[1]["detail"] == "deadcells.status.connectionUnavailable", checks
+    assert checks[2]["detailArguments"] == ["6"], checks
+    assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
+        **original, current_path.name: current_bytes,
+    }
+
+
 def check_workshop_rules(exchange, home):
     data = {"sheets": [
         {"name": "hero", "lines": [{
@@ -734,6 +838,8 @@ def main(root, worker):
     exchange, _, home = session("settings")
     check_detached_settings(exchange, home)
     check_workshop_rules(exchange, home)
+    exchange, _, home = session("profile-files")
+    check_profile_files(exchange, home)
     print(f"Dead Cells independent offline contract: {claimed} Swift Host replies")
 
 
