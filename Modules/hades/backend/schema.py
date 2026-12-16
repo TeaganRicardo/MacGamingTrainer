@@ -13,6 +13,8 @@ DEFAULT_FEATURES = {
     'infiniteHealth': False,
     'infiniteAmmo': False,
     'forceEnableRerolls': False,
+    'autoFishing': False,
+    'freezeTightDeadline': False,
     'boonRarityEnabled': False,
     'moneyMultiplierEnabled': False,
     'resourceMultiplierEnabled': False,
@@ -41,7 +43,7 @@ DEFAULT_PREFERENCES = {
     'resourceLocks': {},
 }
 # Persisted feature-set format of HadesPreferenceStore and HadesProfileStore.
-PREFERENCE_SCHEMA_VERSION = 6
+PREFERENCE_SCHEMA_VERSION = 7
 RESOURCE_IDS = frozenset(
     ('MetaPoints', 'Gems', 'SuperGems', 'LockKeys', 'SuperLockKeys', 'GiftPoints', 'SuperGiftPoints')
 )
@@ -211,7 +213,8 @@ _LEGACY_V2_FEATURE_OVERRIDES = {
     'infiniteRerolls': 'rerollsNoDecrease',
     'forceEnableRerolls': 'forceRerolls',
 }
-_SCHEMA_V5_KEYS = frozenset(DEFAULT_PREFERENCES) - {
+_SCHEMA_V6_KEYS = frozenset(DEFAULT_PREFERENCES) - {'autoFishing', 'freezeTightDeadline'}
+_SCHEMA_V5_KEYS = _SCHEMA_V6_KEYS - {
     'moneyMultiplierEnabled',
     'resourceMultiplierEnabled',
     'moneyMultiplier',
@@ -226,7 +229,7 @@ _SCHEMA_V2_KEYS = frozenset(_LEGACY_V2_FEATURE_OVERRIDES.get(key, key) for key i
 def persisted_preference_document(schema_version, values):
     """Interpret a preference or Profile feature document of a supported schema.
 
-    Schema 6 is the current canonical set. Callers refuse a newer schema first.
+    Schema 7 is the current canonical set. Callers refuse a newer schema first.
     """
     if type(schema_version) is not int:
         raise invalid_value()
@@ -240,6 +243,10 @@ def persisted_preference_document(schema_version, values):
         return _migrate_v4_preference_document(values)
     if schema_version == 5:
         return _migrate_v5_preference_document(values)
+    if schema_version == 6:
+        if not isinstance(values, dict) or set(values) != _SCHEMA_V6_KEYS:
+            raise invalid_value()
+        return preference_document({**default_preferences(), **values})
     if schema_version == PREFERENCE_SCHEMA_VERSION:
         return preference_document(values)
     raise invalid_value()

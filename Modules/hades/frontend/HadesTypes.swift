@@ -2,7 +2,7 @@ import Foundation
 import TrainerCore
 
 enum HadesFeature: String, CaseIterable, Identifiable {
-    case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls, boonRarityEnabled, moneyMultiplierEnabled, resourceMultiplierEnabled, gameSpeed
+    case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls, autoFishing, freezeTightDeadline, boonRarityEnabled, moneyMultiplierEnabled, resourceMultiplierEnabled, gameSpeed
     case damageMultiplier, incomingDamageMultiplier, moveSpeedMultiplier, attackSpeedMultiplier, dashBonus, moneyMultiplier, resourceMultiplier
 
     var id: String { rawValue }
@@ -447,7 +447,7 @@ struct HadesNumberDraft {
 }
 
 enum HadesShortcutAction: String, CaseIterable, Identifiable {
-    case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls
+    case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls, autoFishing, freezeTightDeadline
     case decreaseGameSpeed, increaseGameSpeed
     case boonRarityEnabled, openSellTraits
     case moneyMultiplierEnabled, resourceMultiplierEnabled, generateFishing
@@ -477,7 +477,7 @@ enum HadesShortcutAction: String, CaseIterable, Identifiable {
 
 struct HadesShortcutStore {
     private static let retiredAcquisitionIDs = ["acquireChaosPair", "acquireExactBoon"]
-    static let currentLayoutVersion = 5
+    static let currentLayoutVersion = 6
     private static let moduleNamespace = "hades"
     static var layoutVersionKey: String { "\(moduleNamespace).shortcut.layoutVersion" }
 
@@ -498,7 +498,7 @@ struct HadesShortcutStore {
         let actions = HadesWorkbenchCatalog.orderedShortcutActions
         // Keep the retired acquisition slots empty by default, not registered.
         let slotOrder = actions.flatMap { action in
-            action == .openSellTraits ? [action.rawValue] + retiredAcquisitionIDs : [action.rawValue]
+            action == .freezeTightDeadline ? [action.rawValue] + retiredAcquisitionIDs : [action.rawValue]
         }
         let layout = TrainerHotkeyLayout.defaultLayout(
             orderedActions: slotOrder,

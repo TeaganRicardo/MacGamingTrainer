@@ -180,37 +180,46 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         check(v2Migrated.chord(.generateFishing) == customFishing,
               "v2 -> v4 migration dropped custom fishing binding")
         check(v2Migrated.chord(.generateChaosGate) == HadesShortcutStore.defaultLayout()[.generateChaosGate],
-              "v2 -> v5 migration did not reflow uncustomized action onto v5 default")
-        check(v2Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == 5,
-              "v2 -> v5 migration did not persist layoutVersion = 5")
+              "v2 -> current migration did not reflow uncustomized action onto v5 default")
+        check(v2Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == HadesShortcutStore.currentLayoutVersion,
+              "v2 -> current migration did not persist the current layout version")
 
-        // v3 -> v5 migration preserves explicit overrides and assigns v5 defaults including openSellTraits and economy toggles.
+        // v3 -> current migration preserves explicit overrides and assigns v5 defaults including openSellTraits and economy toggles.
         let v3Defaults = InMemoryDefaults()
         v3Defaults.set(3, forKey: HadesShortcutStore.layoutVersionKey)
         v3Defaults.set(customFishing.payload, forKey: "hades.shortcut.generateFishing")
         let v3Migrated = HadesShortcutStore(defaults: v3Defaults)
         check(v3Migrated.chord(.generateFishing) == customFishing,
-              "v3 -> v5 migration dropped custom fishing binding")
+              "v3 -> current migration dropped custom fishing binding")
         check(v3Migrated.chord(.openSellTraits) == HadesShortcutStore.defaultLayout()[.openSellTraits],
-              "v3 -> v5 migration did not assign openSellTraits default")
+              "v3 -> current migration did not assign openSellTraits default")
         check(v3Migrated.chord(.moneyMultiplierEnabled) == HadesShortcutStore.defaultLayout()[.moneyMultiplierEnabled],
-              "v3 -> v5 migration did not assign moneyMultiplierEnabled default")
+              "v3 -> current migration did not assign moneyMultiplierEnabled default")
         check(v3Migrated.chord(.spawnSpecial) == HadesShortcutStore.defaultLayout()[.spawnSpecial],
-              "v3 -> v5 migration did not reflow uncustomized trailing action onto v5 default")
-        check(v3Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == 5,
-              "v3 -> v5 migration did not persist layoutVersion = 5")
+              "v3 -> current migration did not reflow uncustomized trailing action onto v5 default")
+        check(v3Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == HadesShortcutStore.currentLayoutVersion,
+              "v3 -> current migration did not persist the current layout version")
 
-        // v4 -> v5 migration preserves overrides and allocates defaults for moneyMultiplierEnabled/resourceMultiplierEnabled.
+        // v4 -> current migration preserves overrides and allocates defaults for moneyMultiplierEnabled/resourceMultiplierEnabled.
         let v4Defaults = InMemoryDefaults()
         v4Defaults.set(4, forKey: HadesShortcutStore.layoutVersionKey)
         v4Defaults.set(customFishing.payload, forKey: "hades.shortcut.generateFishing")
         let v4Migrated = HadesShortcutStore(defaults: v4Defaults)
         check(v4Migrated.chord(.generateFishing) == customFishing,
-              "v4 -> v5 migration dropped custom fishing binding")
+              "v4 -> current migration dropped custom fishing binding")
         check(v4Migrated.chord(.resourceMultiplierEnabled) == HadesShortcutStore.defaultLayout()[.resourceMultiplierEnabled],
-              "v4 -> v5 migration did not assign resourceMultiplierEnabled default")
-        check(v4Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == 5,
-              "v4 -> v5 migration did not persist layoutVersion = 5")
+              "v4 -> current migration did not assign resourceMultiplierEnabled default")
+        check(v4Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == HadesShortcutStore.currentLayoutVersion,
+              "v4 -> current migration did not persist the current layout version")
+
+        let v5Defaults = InMemoryDefaults()
+        v5Defaults.set(5, forKey: HadesShortcutStore.layoutVersionKey)
+        v5Defaults.set(customFishing.payload, forKey: "hades.shortcut.generateFishing")
+        let v5Migrated = HadesShortcutStore(defaults: v5Defaults)
+        check(v5Migrated.chord(.generateFishing) == customFishing
+              && v5Migrated.chord(.autoFishing) == HadesShortcutAction.autoFishing.defaultChord
+              && v5Defaults.integer(forKey: HadesShortcutStore.layoutVersionKey) == HadesShortcutStore.currentLayoutVersion,
+              "v5 migration confused Generate Fishing with Auto Fishing")
 
         let futureDefaults = InMemoryDefaults()
         futureDefaults.set(99, forKey: HadesShortcutStore.layoutVersionKey)
