@@ -613,7 +613,7 @@ package struct TrainerTextField: NSViewRepresentable {
 
 /// Observe clicks without consuming them or installing a gesture over controls.
 enum TrainerTextEditingDismissal {
-    static func handle(_ event: NSEvent, in window: NSWindow) -> NSEvent {
+    static func handle(_ event: NSEvent, in window: NSWindow, preservingWindowClose: Bool = false) -> NSEvent {
         guard event.window === window, event.type == .leftMouseDown,
               let editor = window.firstResponder as? NSTextView,
               editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return event }
@@ -622,6 +622,13 @@ enum TrainerTextEditingDismissal {
         if TrainerDisclosureClickIntent.contains(event)
             || TrainerPairedTextActionIntent.contains(event, field: field)
             || TrainerTextEditingCancelRegion.contains(event) { return event }
+        // A guarded native close button must reach the window delegate before
+        // ending the editor. Mouse-down alone can be dragged away or cancelled.
+        if preservingWindowClose, let close = window.standardWindowButton(.closeButton),
+           !close.isHiddenOrHasHiddenAncestor,
+           close.bounds.contains(close.convert(event.locationInWindow, from: nil)) {
+            return event
+        }
         let point = field.convert(event.locationInWindow, from: nil)
         if !field.bounds.contains(point) { window.makeFirstResponder(nil) }
         return event
@@ -629,15 +636,18 @@ enum TrainerTextEditingDismissal {
 }
 
 private struct TrainerTextEditingClickObserver: NSViewRepresentable {
+    let preservingWindowClose: Bool
+
     final class Observer: NSView {
+        var preservingWindowClose = false
         private var monitor: Any?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
             guard let window else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak window] event in
-                guard let window else { return event }
-                return TrainerTextEditingDismissal.handle(event, in: window)
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self, weak window] event in
+                guard let self, let window else { return event }
+                return TrainerTextEditingDismissal.handle(event, in: window, preservingWindowClose: self.preservingWindowClose)
             }
         }
         func stop() {
@@ -646,8 +656,14 @@ private struct TrainerTextEditingClickObserver: NSViewRepresentable {
         }
         deinit { stop() }
     }
-    func makeNSView(context: Context) -> Observer { Observer() }
-    func updateNSView(_ view: Observer, context: Context) {}
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.preservingWindowClose = preservingWindowClose
+        return view
+    }
+    func updateNSView(_ view: Observer, context: Context) {
+        view.preservingWindowClose = preservingWindowClose
+    }
     static func dismantleNSView(_ view: Observer, coordinator: ()) { view.stop() }
 }
 
@@ -675,11 +691,15 @@ private struct TrainerTextEditingCancelRegion: NSViewRepresentable {
 }
 
 extension View {
-    package func trainerDismissTextEditingOnClickAway() -> some View {
-        background(TrainerTextEditingClickObserver().allowsHitTesting(false))
+    package func trainerDismissTextEditingOnClickAway(preservingWindowClose: Bool = false) -> some View {
+        background(TrainerTextEditingClickObserver(preservingWindowClose: preservingWindowClose).allowsHitTesting(false))
     }
 
-    package func trainerTextEditingCancelRegion() -> some View {
-        background(TrainerTextEditingCancelRegion().allowsHitTesting(false).accessibilityHidden(true))
+    package func trainerTextEditingCancelRegion(_ active: Bool = true) -> some View {
+        background {
+            if active {
+                TrainerTextEditingCancelRegion().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 }

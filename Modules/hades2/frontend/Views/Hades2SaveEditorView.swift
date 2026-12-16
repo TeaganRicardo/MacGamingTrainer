@@ -150,7 +150,7 @@ struct Hades2SaveEditorView: View {
             }
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.lastApplyReceipt)
         }
-        .trainerSaveEditorWindow()
+        .trainerSaveEditorWindow(protectsDrafts: true)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.operationFailures)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.queryFailure)
         .sheet(item: $advancedEditingEntry) { entry in

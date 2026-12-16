@@ -11,7 +11,19 @@ package struct TrainerSaveEditorDocumentOption: Identifiable, Equatable {
     }
 }
 
+private struct TrainerSaveEditorDraftProtectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var trainerSaveEditorDraftProtection: Bool {
+        get { self[TrainerSaveEditorDraftProtectionKey.self] }
+        set { self[TrainerSaveEditorDraftProtectionKey.self] = newValue }
+    }
+}
+
 package struct TrainerSaveEditorWindowHeader: View {
+    @Environment(\.trainerSaveEditorDraftProtection) private var protectsDrafts
     @Environment(\.trainerTheme) private var theme
 
     let title: String
@@ -59,9 +71,11 @@ package struct TrainerSaveEditorWindowHeader: View {
                 .disabled(!refreshEnabled)
                 .help(refreshTitle)
                 .accessibilityLabel(refreshTitle)
+                .trainerTextEditingCancelRegion(protectsDrafts)
             }
             Button(doneTitle, action: onDone)
                 .disabled(!doneEnabled)
+                .trainerTextEditingCancelRegion(protectsDrafts)
         }
         .padding(.horizontal, theme.rowHorizontalPadding)
         .padding(.vertical, theme.sectionSpacing)
@@ -69,6 +83,7 @@ package struct TrainerSaveEditorWindowHeader: View {
 }
 
 package struct TrainerSaveEditorDocumentBar: View {
+    @Environment(\.trainerSaveEditorDraftProtection) private var protectsDrafts
     @Environment(\.trainerTheme) private var theme
 
     let sourceLabel: String
@@ -113,6 +128,7 @@ package struct TrainerSaveEditorDocumentBar: View {
             }
             .labelsHidden()
             .trainerPicker(.form, state: sourceEnabled ? .interactive : .unavailable)
+            .trainerTextEditingCancelRegion(protectsDrafts)
 
             Button(action: onRefreshSources) {
                 TrainerGlyph(.refresh)
@@ -302,18 +318,21 @@ package struct TrainerSaveEditorPagingBar: View {
 }
 
 private struct TrainerSaveEditorWindowModifier: ViewModifier {
+    let protectsDrafts: Bool
+
     func body(content: Content) -> some View {
         content
             .frame(width: 980)
             .frame(minHeight: 700, idealHeight: 850, maxHeight: .infinity)
             .trainerSurface(.canvas)
-            .trainerDismissTextEditingOnClickAway()
+            .environment(\.trainerSaveEditorDraftProtection, protectsDrafts)
+            .trainerDismissTextEditingOnClickAway(preservingWindowClose: protectsDrafts)
     }
 }
 
 extension View {
-    package func trainerSaveEditorWindow() -> some View {
-        modifier(TrainerSaveEditorWindowModifier())
+    package func trainerSaveEditorWindow(protectsDrafts: Bool = false) -> some View {
+        modifier(TrainerSaveEditorWindowModifier(protectsDrafts: protectsDrafts))
     }
 
 }

@@ -319,6 +319,37 @@ func commands(at url: URL) -> [[String: Any]] {
             }
             check(namedNativeControl(view, role: "AXButton", name: title)?.press() == true, "could not press " + title)
         }
+        func click(_ point: NSPoint, in window: NSWindow) {
+            let now = ProcessInfo.processInfo.systemUptime
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: now,
+                                   windowNumber: window.windowNumber, context: nil,
+                                   eventNumber: 2, clickCount: 1, pressure: 1)!
+            }
+            var downReachedMonitor = false
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                if event.window === window && event.timestamp == now { downReachedMonitor = true }
+                return event
+            }
+            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+            // Native button tracking may take the queued up event during sendEvent.
+            app.postEvent(event(.leftMouseUp), atStart: true)
+            app.sendEvent(event(.leftMouseDown))
+            if let up = app.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                app.sendEvent(up)
+            }
+            check(downReachedMonitor, "native click bypassed the local mouse-down monitors")
+            pump()
+        }
+        func clickButton(_ title: String, in window: NSWindow) {
+            let root = window.contentView!
+            root.layoutSubtreeIfNeeded()
+            guard let button = namedNativeControl(root, role: "AXButton", name: title),
+                  button.enabled, !button.frame.isEmpty else {
+                fail("no mouse target for " + title)
+            }
+            click(window.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY)), in: window)
+        }
         func decide(_ key: String, in window: NSWindow, model: HadesSaveEditorModel) {
             let title = text("host.saveEditor.discardPrompt." + key)
             func button(in view: NSView) -> NSButton? {
@@ -914,12 +945,18 @@ func commands(at url: URL) -> [[String: Any]] {
         fieldEditor.setSelectedRange(scalarSelection)
         check(manualEditor.review.count == 0 && manualEditor.textDrafts["row:child"] == "99",
               "fixture did not make a purely unstaged scalar draft")
-        press(text("host.done"), in: manualRoot)
-        wait("Done did not guard uncommitted text") { manualEditor.pendingExit == .close }
+        clickButton(text("host.done"), in: manualWindow)
+        wait("clicking Done did not guard uncommitted text") { manualEditor.pendingExit == .close }
         decide("keep", in: manualWindow, model: manualEditor)
         wait("Done refusal lost original scalar selection") { field.currentEditor()?.selectedRange == scalarSelection }
-        manualWindow.performClose(nil)
-        wait("window close did not guard uncommitted text") { manualEditor.pendingExit == .close }
+        guard let red = manualWindow.standardWindowButton(.closeButton) else { fail("native close button missing") }
+        click(red.convert(NSPoint(x: red.bounds.midX, y: red.bounds.midY), to: nil), in: manualWindow)
+        wait("clicking native close did not guard uncommitted text") { manualEditor.pendingExit == .close }
+        decide("keep", in: manualWindow, model: manualEditor)
+        clickButton(text("hades.saveEditor.read"), in: manualWindow)
+        wait("clicking re-read did not guard uncommitted text") {
+            manualEditor.pendingExit == .read("main/Profile2_Archive.sav")
+        }
         decide("keep", in: manualWindow, model: manualEditor)
         let target = manualEditor.selectedTargetID
         manualEditor.requestSourceChange("main/Profile1.sav")

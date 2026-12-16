@@ -94,7 +94,7 @@ struct HadesSaveEditorView: View {
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
                        value: model.receipt?.installedSHA256)
         }
-        .trainerSaveEditorWindow()
+        .trainerSaveEditorWindow(protectsDrafts: true)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
                    value: model.failures.keys.sorted())
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
