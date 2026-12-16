@@ -8,13 +8,22 @@ struct HadesSaveEditorView: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trainerCloseToolWindow) private var closeWindow
-    @State private var confirmingRead = false
+    @Environment(\.dismiss) private var dismiss
     @State private var retiredDraftsExpanded = false
 
     init(model: HadesSaveEditorModel) { _model = StateObject(wrappedValue: model) }
     private func text(_ key: String, arguments: [String] = []) -> String {
         localization.string(key, arguments: arguments)
     }
+    static func windowContent(_ model: HadesSaveEditorModel) -> TrainerToolWindowContent {
+        TrainerToolWindowContent(
+            canClose: { !model.busy }, approveClose: model.requestClose,
+            closeRevision: { model.closeRevision }, onClose: model.close
+        ) {
+            HadesSaveEditorView(model: model)
+        }
+    }
+
     private var hasReview: Bool { model.review.count > 0 }
 
     private var resultPhase: TrainerSaveEditorResultPhase {
@@ -85,7 +94,7 @@ struct HadesSaveEditorView: View {
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
                        value: model.receipt?.installedSHA256)
         }
-        .trainerSaveEditorWindow()
+        .trainerSaveEditorWindow(protectsDrafts: true)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
                    value: model.failures.keys.sorted())
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
@@ -104,25 +113,6 @@ struct HadesSaveEditorView: View {
         .onChange(of: model.retiredDrafts.isEmpty) { _, isEmpty in
             if isEmpty { retiredDraftsExpanded = false }
         }
-        .onChange(of: model.selectedSourceID) { _, identifier in
-            guard !identifier.isEmpty, identifier != loadedSourceID else { return }
-            if model.busy {
-                if model.workspaceID != nil { model.selectedSourceID = loadedSourceID }
-                return
-            }
-            guard model.sources.contains(where: { $0.id == identifier }) else {
-                model.selectedSourceID = loadedSourceID
-                return
-            }
-            if model.review.count > 0 { confirmingRead = true }
-            else { model.openSelection() }
-        }
-        .confirmationDialog(text("hades.saveEditor.source.confirmTitle"), isPresented: $confirmingRead) {
-            Button(text("hades.saveEditor.read"), role: .destructive, action: model.openSelection)
-            Button(text("host.cancel"), role: .cancel) { model.selectedSourceID = loadedSourceID }
-        } message: {
-            Text(text("hades.saveEditor.source.confirmBody"))
-        }
         .sheet(item: Binding(
             get: { model.editingRow },
             set: { next in
@@ -131,8 +121,13 @@ struct HadesSaveEditorView: View {
                 }
             }
         )) { row in
-            HadesSaveTypedEditor(model: model, row: row, workspace: model.workspaceID, forceTyped: model.editingTyped)
+            if let detailID = model.detailID {
+                HadesSaveTypedEditor(model: model, row: row, workspace: model.workspaceID,
+                                     forceTyped: model.editingTyped, detailID: detailID)
+                    .modifier(HadesSaveDiscardAlert(model: model, enabled: true))
+            }
         }
+        .modifier(HadesSaveDiscardAlert(model: model, enabled: model.editingRow == nil))
     }
 
     private var loadedSourceID: String { model.source?.id ?? "" }
@@ -145,11 +140,9 @@ struct HadesSaveEditorView: View {
         model.targets.map { .init(id: $0.id, title: $0.label) }
     }
 
-    private func requestCurrentSourceRead() {
-        guard !model.busy, !loadedSourceID.isEmpty else { return }
-        model.selectedSourceID = loadedSourceID
-        if model.review.count > 0 { confirmingRead = true }
-        else { model.openSelection() }
+    private func requestClose() {
+        if let closeWindow { closeWindow() }
+        else if model.requestClose(.window, decide: { if $0 { dismiss() } }) { dismiss() }
     }
 
     private var headerBar: some View {
@@ -162,8 +155,8 @@ struct HadesSaveEditorView: View {
                 && model.sources.contains(where: { $0.id == loadedSourceID }),
             doneTitle: text("host.done"),
             doneEnabled: !model.busy,
-            onRefresh: requestCurrentSourceRead,
-            onDone: { closeWindow?() }
+            onRefresh: model.requestReadCurrentSource,
+            onDone: requestClose
         )
     }
 
@@ -171,7 +164,7 @@ struct HadesSaveEditorView: View {
         TrainerSaveEditorDocumentBar(
             sourceLabel: text("hades.saveEditor.source"),
             sourcePlaceholder: text("hades.saveEditor.selectSource"),
-            sourceSelection: $model.selectedSourceID,
+            sourceSelection: Binding(get: { model.selectedSourceID }, set: model.requestSourceChange),
             sources: sourceOptions,
             sourceEnabled: !model.busy,
             sourceRefreshTitle: text("hades.saveEditor.source.refreshFiles"),
@@ -558,7 +551,7 @@ private struct HadesSaveEditorControlRow: View {
                 text: Binding(
                     get: { model.textDrafts[row.id] ?? scalar },
                     set: { draft in
-                        guard ownsDraft() else { return }
+                        guard ownsDraft(), model.pendingExit == nil else { return }
                         model.updateTextDraft(
                             draft == value?.scalarText ? nil : draft,
                             for: row.id,
@@ -568,11 +561,12 @@ private struct HadesSaveEditorControlRow: View {
                 ),
                 helpText: warningHelp,
                 onEditingChanged: {
+                    guard ownsDraft() else { return }
                     focused = $0
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: $0)
                 },
                 onCommit: { completed in
-                    guard ownsDraft() else { return scalar }
+                    guard ownsDraft(), model.pendingExit == nil else { return completed.text }
                     guard completed.changed else {
                         // A review update can remove this row's staged value
                         // while its native draft remains focused. On unchanged
@@ -698,6 +692,7 @@ private struct HadesSaveTypedEditor: View {
     let row: HadesSaveEditorRow
     let workspace: String?
     let forceTyped: Bool
+    let detailID: UUID
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var json = ""
@@ -714,6 +709,27 @@ private struct HadesSaveTypedEditor: View {
     @State private var editingKey = false
     private func text(_ key: String) -> String { localization.string(key) }
     private var action: HadesSaveEditorReview.Action? { model.review.actions.first { $0.id == row.id } }
+    private var ownsDetail: Bool { !discarding && model.detailID == detailID }
+    private var proposedDraft: HadesSaveEditorModel.TypedDraft {
+        .init(value: json, appendKey: append ? appendKey : nil)
+    }
+    private var originalDraft: HadesSaveEditorModel.TypedDraft {
+        .init(value: initial, appendKey: initialAppend ? initialKey : nil)
+    }
+
+    private func retainDraft() {
+        guard ownsDetail, model.pendingExit == nil else { return }
+        model.retainTypedDraft(proposedDraft == originalDraft ? nil : proposedDraft, openedWith: detailID)
+    }
+
+    private func draftBinding(_ binding: Binding<String>) -> Binding<String> {
+        Binding(get: { binding.wrappedValue }, set: { value in
+            guard ownsDetail, model.pendingExit == nil else { return }
+            binding.wrappedValue = value
+            retainDraft()
+        })
+    }
+
     private var native: Bool {
         if forceTyped { return false }
         if row.choices?.isEmpty == false { return true }
@@ -732,7 +748,7 @@ private struct HadesSaveTypedEditor: View {
         } content: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 if native {
-                    HadesSaveEditorField(model: model, row: row, workspace: workspace, ownsDraft: { !discarding })
+                    HadesSaveEditorField(model: model, row: row, workspace: workspace, ownsDraft: { ownsDetail })
                 } else {
                     if let warning = row.warning {
                         Text(warning).font(.caption).foregroundStyle(theme.warning)
@@ -754,13 +770,14 @@ private struct HadesSaveTypedEditor: View {
                             json = appending ? HadesSaveValue.string("").json
                                 : ((action?.operation == "set" ? action?.typedValue : nil) ?? row.typedValue ?? .null).json
                             initial = json
+                            retainDraft()
                         }
                     }
                     if append {
                         Text(text("hades.saveEditor.key")).font(.caption)
                         TrainerSaveJSONEditorView(
                             title: text("hades.saveEditor.key"),
-                            text: $appendKey,
+                            text: draftBinding($appendKey),
                             focused: $editingKey,
                             helpText: typedEditorHelp,
                             onCancel: finishSheet
@@ -772,7 +789,7 @@ private struct HadesSaveTypedEditor: View {
                     }
                     TrainerSaveJSONEditorView(
                         title: row.name,
-                        text: $json,
+                        text: draftBinding($json),
                         focused: $editing,
                         helpText: typedEditorHelp,
                         onCancel: finishSheet
@@ -782,7 +799,8 @@ private struct HadesSaveTypedEditor: View {
                     .disabled(staging)
                     .help(typedEditorHelp)
                     .onChange(of: editing) { old, current in
-                        if old && !current && !discarding { commit() }
+                        guard ownsDetail else { return }
+                        if old && !current && model.pendingExit == nil { commit() }
                         model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
                     }
                 }
@@ -846,13 +864,8 @@ private struct HadesSaveTypedEditor: View {
             perform: finishSheet
         )
         .onChange(of: editingKey) { _, active in
+            guard ownsDetail else { return }
             model.editingChanged(row.id + ":key", baseline: row.baselineGeneration, active: active)
-        }
-        .onDisappear {
-            editing = false
-            editingKey = false
-            model.editingChanged(row.id, baseline: row.baselineGeneration, active: false)
-            model.editingChanged(row.id + ":key", baseline: row.baselineGeneration, active: false)
         }
         .onAppear {
             append = action?.operation == "append"
@@ -862,7 +875,7 @@ private struct HadesSaveTypedEditor: View {
         }
     }
     private func finishSheet() {
-        guard !model.busy && !staging && model.canEdit(row) else { return }
+        guard ownsDetail, model.pendingExit == nil, !model.busy, !staging, model.canEdit(row) else { return }
         if native {
             if !model.hasFailedDraft(row) { model.dismissDetail() }
         } else {
@@ -881,8 +894,8 @@ private struct HadesSaveTypedEditor: View {
     }
     private func commit(closeWhenAccepted: Bool = false) {
         if closeWhenAccepted { closeAfterStage = true }
-        guard !staging else { return }
-        guard json != initial || appendKey != initialKey || append != initialAppend else {
+        guard ownsDetail, model.pendingExit == nil, !staging else { return }
+        guard proposedDraft != originalDraft else {
             if closeAfterStage { model.discardDraft(row, workspace: workspace) }; return
         }
         let submittedJSON = json, submittedKey = appendKey, submittedAppend = append
@@ -891,6 +904,7 @@ private struct HadesSaveTypedEditor: View {
             staging = false; valid = accepted
             guard accepted else { closeAfterStage = false; return }
             initial = submittedJSON; initialKey = submittedKey; initialAppend = submittedAppend
+            retainDraft()
             if closeAfterStage && json == submittedJSON && appendKey == submittedKey && append == submittedAppend {
                 discarding = true; editing = false; editingKey = false
                 model.editingChanged(row.id, baseline: row.baselineGeneration, active: false)
@@ -900,5 +914,24 @@ private struct HadesSaveTypedEditor: View {
             closeAfterStage = false
         }
         if !enqueued { staging = false; valid = false; closeAfterStage = false }
+    }
+}
+
+
+private struct HadesSaveDiscardAlert: ViewModifier {
+    @ObservedObject var model: HadesSaveEditorModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content.background(TrainerSaveEditorDiscardSheet(
+            presented: enabled && model.pendingExit != nil,
+            title: localization.string("host.saveEditor.discardPrompt.title"),
+            message: localization.string("host.saveEditor.discardPrompt.message"),
+            keep: localization.string("host.saveEditor.discardPrompt.keep"),
+            discard: localization.string("host.saveEditor.discardPrompt.discard"),
+            cancel: model.keepEditing,
+            confirm: model.discardAndContinue
+        ).allowsHitTesting(false).accessibilityHidden(true))
     }
 }

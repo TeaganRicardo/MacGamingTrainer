@@ -11,7 +11,19 @@ package struct TrainerSaveEditorDocumentOption: Identifiable, Equatable {
     }
 }
 
+private struct TrainerSaveEditorDraftProtectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var trainerSaveEditorDraftProtection: Bool {
+        get { self[TrainerSaveEditorDraftProtectionKey.self] }
+        set { self[TrainerSaveEditorDraftProtectionKey.self] = newValue }
+    }
+}
+
 package struct TrainerSaveEditorWindowHeader: View {
+    @Environment(\.trainerSaveEditorDraftProtection) private var protectsDrafts
     @Environment(\.trainerTheme) private var theme
 
     let title: String
@@ -59,9 +71,11 @@ package struct TrainerSaveEditorWindowHeader: View {
                 .disabled(!refreshEnabled)
                 .help(refreshTitle)
                 .accessibilityLabel(refreshTitle)
+                .trainerTextEditingCancelRegion(protectsDrafts)
             }
             Button(doneTitle, action: onDone)
                 .disabled(!doneEnabled)
+                .trainerTextEditingCancelRegion(protectsDrafts)
         }
         .padding(.horizontal, theme.rowHorizontalPadding)
         .padding(.vertical, theme.sectionSpacing)
@@ -69,6 +83,7 @@ package struct TrainerSaveEditorWindowHeader: View {
 }
 
 package struct TrainerSaveEditorDocumentBar: View {
+    @Environment(\.trainerSaveEditorDraftProtection) private var protectsDrafts
     @Environment(\.trainerTheme) private var theme
 
     let sourceLabel: String
@@ -113,6 +128,7 @@ package struct TrainerSaveEditorDocumentBar: View {
             }
             .labelsHidden()
             .trainerPicker(.form, state: sourceEnabled ? .interactive : .unavailable)
+            .trainerTextEditingCancelRegion(protectsDrafts)
 
             Button(action: onRefreshSources) {
                 TrainerGlyph(.refresh)
@@ -302,18 +318,21 @@ package struct TrainerSaveEditorPagingBar: View {
 }
 
 private struct TrainerSaveEditorWindowModifier: ViewModifier {
+    let protectsDrafts: Bool
+
     func body(content: Content) -> some View {
         content
             .frame(width: 980)
             .frame(minHeight: 700, idealHeight: 850, maxHeight: .infinity)
             .trainerSurface(.canvas)
-            .trainerDismissTextEditingOnClickAway()
+            .environment(\.trainerSaveEditorDraftProtection, protectsDrafts)
+            .trainerDismissTextEditingOnClickAway(preservingWindowClose: protectsDrafts)
     }
 }
 
 extension View {
-    package func trainerSaveEditorWindow() -> some View {
-        modifier(TrainerSaveEditorWindowModifier())
+    package func trainerSaveEditorWindow(protectsDrafts: Bool = false) -> some View {
+        modifier(TrainerSaveEditorWindowModifier(protectsDrafts: protectsDrafts))
     }
 
 }
@@ -571,5 +590,73 @@ package struct TrainerSaveEditorReceiptPanel<Details: View>: View {
         .padding(.horizontal, theme.rowHorizontalPadding)
         .padding(.vertical, theme.inlineRowVerticalPadding)
         .trainerSurface(.panel)
+    }
+}
+
+// Attach to the active document or Advanced sheet. AppKit's field editor
+// owns its caret selection; restoring the actual editor avoids committing
+// unsubmitted text as a side effect of keeping the document.
+package struct TrainerSaveEditorDiscardSheet: NSViewRepresentable {
+    let presented: Bool
+    let title: String
+    let message: String
+    let keep: String
+    let discard: String
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    package init(presented: Bool, title: String, message: String, keep: String, discard: String,
+                 cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
+        self.presented = presented
+        self.title = title
+        self.message = message
+        self.keep = keep
+        self.discard = discard
+        self.cancel = cancel
+        self.confirm = confirm
+    }
+
+    package final class Anchor: NSView {
+        var presenting = false
+    }
+
+    package func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    package func updateNSView(_ view: Anchor, context: Context) {
+        guard presented, !view.presenting, let window = view.window else { return }
+        view.presenting = true
+        let editor = window.firstResponder as? NSTextView
+        let field = editor?.isFieldEditor == true ? editor?.delegate as? NSTextField : nil
+        let textView = editor?.isFieldEditor == false ? editor : nil
+        let selection = editor?.selectedRange()
+        DispatchQueue.main.async { [weak view, weak window, weak field, weak textView] in
+            guard let view, let window, view.window === window else { return }
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            alert.addButton(withTitle: keep)
+            alert.addButton(withTitle: discard).hasDestructiveAction = true
+            alert.beginSheetModal(for: window) { [weak view, weak field, weak window, weak textView] result in
+                if result == .alertSecondButtonReturn {
+                    view?.presenting = false
+                    confirm()
+                } else {
+                    // AppKit restores its sheet responder after the callback.
+                    // Restore editing afterwards, while the pending decision
+                    // still prevents an intervening blur from staging the text.
+                    DispatchQueue.main.async {
+                        if let field, let window, field.window === window, window.makeFirstResponder(field),
+                           let selection, let restoredEditor = field.currentEditor() {
+                            restoredEditor.selectedRange = selection
+                        } else if let textView, let window, textView.window === window,
+                                  window.makeFirstResponder(textView), let selection {
+                            textView.setSelectedRange(selection)
+                        }
+                        view?.presenting = false
+                        cancel()
+                    }
+                }
+            }
+        }
     }
 }

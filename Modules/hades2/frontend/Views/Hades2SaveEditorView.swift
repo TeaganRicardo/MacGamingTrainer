@@ -150,7 +150,7 @@ struct Hades2SaveEditorView: View {
             }
             .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.lastApplyReceipt)
         }
-        .trainerSaveEditorWindow()
+        .trainerSaveEditorWindow(protectsDrafts: true)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.operationFailures)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.queryFailure)
         .sheet(item: $advancedEditingEntry) { entry in
@@ -977,67 +977,14 @@ private struct SaveEditorDiscardAlert: ViewModifier {
     let enabled: Bool
 
     func body(content: Content) -> some View {
-        content.background(SaveEditorDiscardSheet(
+        content.background(TrainerSaveEditorDiscardSheet(
             presented: enabled && model.pendingExit != nil,
-            title: localization.string("hades2.saveEditor.discardPrompt.title"),
-            message: localization.string("hades2.saveEditor.discardPrompt.message"),
-            keep: localization.string("hades2.saveEditor.discardPrompt.keep"),
-            discard: localization.string("hades2.saveEditor.discardPrompt.discard"),
+            title: localization.string("host.saveEditor.discardPrompt.title"),
+            message: localization.string("host.saveEditor.discardPrompt.message"),
+            keep: localization.string("host.saveEditor.discardPrompt.keep"),
+            discard: localization.string("host.saveEditor.discardPrompt.discard"),
             cancel: model.keepEditing,
             confirm: model.discardAndContinue
         ).allowsHitTesting(false).accessibilityHidden(true))
-    }
-}
-
-// Attach to the active document or Advanced sheet. AppKit's field editor
-// owns its caret selection; restoring the actual editor avoids committing
-// unsubmitted text as a side effect of keeping the document.
-private struct SaveEditorDiscardSheet: NSViewRepresentable {
-    let presented: Bool
-    let title: String
-    let message: String
-    let keep: String
-    let discard: String
-    let cancel: () -> Void
-    let confirm: () -> Void
-
-    final class Anchor: NSView {
-        var presenting = false
-    }
-
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-
-    func updateNSView(_ view: Anchor, context: Context) {
-        guard presented, !view.presenting, let window = view.window else { return }
-        view.presenting = true
-        let editor = window.firstResponder as? NSTextView
-        let field = editor?.isFieldEditor == true ? editor?.delegate as? NSTextField : nil
-        let selection = editor?.selectedRange()
-        DispatchQueue.main.async { [weak view, weak window, weak field] in
-            guard let view, let window, view.window === window else { return }
-            let alert = NSAlert()
-            alert.messageText = title
-            alert.informativeText = message
-            alert.addButton(withTitle: keep)
-            alert.addButton(withTitle: discard).hasDestructiveAction = true
-            alert.beginSheetModal(for: window) { [weak view, weak field, weak window] result in
-                if result == .alertSecondButtonReturn {
-                    view?.presenting = false
-                    confirm()
-                } else {
-                    // AppKit restores its sheet responder after the callback.
-                    // Restore editing afterwards, while the pending decision
-                    // still prevents an intervening blur from staging the text.
-                    DispatchQueue.main.async {
-                        if let field, let window, field.window === window, window.makeFirstResponder(field),
-                           let selection, let restoredEditor = field.currentEditor() {
-                            restoredEditor.selectedRange = selection
-                        }
-                        view?.presenting = false
-                        cancel()
-                    }
-                }
-            }
-        }
     }
 }
