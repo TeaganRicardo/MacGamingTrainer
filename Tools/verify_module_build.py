@@ -17,12 +17,12 @@ BACKEND = ROOT / 'Backend'
 sys.path.insert(0, str(TOOLS_DIR))
 sys.path.insert(0, str(BACKEND))
 
-from core.module_manifest import ManifestError
 from build_inputs import runtime_source_files
 from build_module_native import process_time_warp_architectures
 from headless_worker import WorkerSession
+from manifest_contract import ManifestError
 from module_inventory import ModuleInventoryError
-from package_app import verify_python_runtime_metadata
+from package_app import MANIFEST_CONTRACT_RUNTIME, MANIFEST_CONTRACT_SOURCE, verify_python_runtime_metadata
 from product_support import load_selection
 from startup_bytecode import verify_startup_bytecode
 
@@ -323,6 +323,10 @@ def _verify_python_backend(resources, manifest):
             if path.is_symlink() or path.relative_to(backend).as_posix() not in allowed:
                 raise ValueError(f'Unexpected Python payload in Swift-only App: {path}')
         return set()
+    contract = resources / MANIFEST_CONTRACT_RUNTIME
+    if (contract.is_symlink() or not contract.is_file()
+            or contract.read_bytes() != (ROOT / MANIFEST_CONTRACT_SOURCE).read_bytes()):
+        raise ValueError(f'Packaged manifest contract is missing or differs from source: {contract}')
     version = verify_python_runtime(resources, manifest)
     layout = resources / 'Backend/MODULE_LAYOUT'
     if layout.is_symlink() or not layout.is_file() or layout.read_bytes() != b'packaged\n':
@@ -340,6 +344,7 @@ def _verify_python_backend(resources, manifest):
         path.relative_to(ROOT.resolve()) for path in runtime_source_files(ROOT, ROOT / 'Backend/core')
         if path.suffix == '.py'
     }
+    backend_sources.add(Path(MANIFEST_CONTRACT_RUNTIME))
     if any(module.requirements.lldb_python for module in manifest.modules):
         source = ROOT / 'Backend/debugger'
         packaged = resources / 'Backend/debugger'

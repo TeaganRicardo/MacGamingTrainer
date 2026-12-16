@@ -65,6 +65,7 @@ real = json.loads(
     ).stdout
 )
 assert "Backend/games/__init__.py" in real["sources"], real["sources"]
+assert "Tools/manifest_contract.py" in real["sources"], real["sources"]
 assert {game_id: entry["target"] for game_id, entry in real["saveProviders"].items()} == declared_providers
 assert all(entry["source"] in real["typed"] for entry in real["saveProviders"].values())
 
@@ -221,7 +222,7 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
     # Scoped static checks isolate Backend, each game module, and unknown scopes cleanly.
     core_list = listing(checkout, "--scope", "core")
     assert core_list["scope"] == "core"
-    assert all(p.startswith("Backend/") for p in core_list["sources"]), core_list["sources"]
+    assert {p for p in core_list["sources"] if not p.startswith("Backend/")} == {"Tools/manifest_contract.py"}
     assert all(p.startswith("Backend/") for p in core_list["typed"]), core_list["typed"]
     assert core_list["saveProviders"] == {}
 

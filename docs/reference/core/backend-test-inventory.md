@@ -103,6 +103,16 @@ cross-game isolation, localization, fixture preference isolation, command,
 native tool path and standard-control checks. Recount these imports before
 removing a helper; none is a reason to delete its legacy assertion now.
 
+### Passive module validation (#1728)
+
+`test_passive_module_validation.py` copies the module declarations and build
+inputs with only the passive validation tools. The validator runs under
+`-I -B -S` with no top-level Backend; an invalid protocol declaration is
+still refused. A separate staged Python adapter answers `hello` after its
+checkout is removed. Both read the same manifest contract; staging copies it
+only for a selection with a Python worker. Command metadata generation and
+other tools can still intentionally use the old backend.
+
 ## Remaining handoffs
 
 **Core/Reference (#1528).** Keep build-validation and Python harness tests.
