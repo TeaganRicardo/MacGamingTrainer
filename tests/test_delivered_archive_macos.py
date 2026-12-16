@@ -6,6 +6,7 @@ import contextlib
 import io
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -120,8 +121,12 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             app = staged_app(project, dist, selection)
             clean_signing_metadata(app, dist)
             sign(app)
+            prior = root / "delivered.zip"
+            prior.write_bytes(b"previous")
+            prior.chmod(0o600)
             with patch.object(verify_module_build, "WorkerSession", wraps=verify_module_build.WorkerSession) as session:
-                assert verify_delivery(dist, root / "delivered.zip") == (0, "")
+                assert verify_delivery(dist, prior) == (0, "")
+                assert stat.S_IMODE(prior.stat().st_mode) == 0o600
                 session.assert_not_called()
                 assert verify_delivery(dist, root / "probed.zip", probe=True) == (0, "")
                 session.assert_called_once()
@@ -163,7 +168,6 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                     "failed strict signature verification",
                 ),
             )
-            prior = root / "delivered.zip"
             prior_bytes = prior.read_bytes()
             for name, damage, resign, reason in defects:
                 delivered = root / name / app.name
@@ -178,6 +182,7 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                 assert status == 2 and reason in diagnostic, (name, status, diagnostic)
                 if archive == prior:
                     assert archive.read_bytes() == prior_bytes
+                    assert stat.S_IMODE(archive.stat().st_mode) == 0o600
                 else:
                     assert not archive.exists()
 

@@ -524,6 +524,16 @@ def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=Fal
             _probe_local_workers(app, selection, swift_only=probe_local_swift_workers)
 
 
+def _archive_destination_permissions(archive):
+    try:
+        mode = archive.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        raise ValueError(f'ZIP destination must be a regular file, not a symlink or special file: {archive}')
+    return mode & 0o777
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Verify the exact module app output.')
     parser.add_argument('game_id')
@@ -555,6 +565,7 @@ def main(argv=None):
                                                require_python_free=args.require_python_free)
             # Keep the previous artifact intact until fresh-extraction verification
             # succeeds. Stage beside it so publishing is a same-filesystem rename.
+            _archive_destination_permissions(args.archive)
             with tempfile.TemporaryDirectory(prefix='.mgt-archive-', dir=args.archive.parent) as staging:
                 candidate = Path(staging) / args.archive.name
                 write_archive(app, candidate)
@@ -562,6 +573,9 @@ def main(argv=None):
                                probe_local_workers=args.probe_local_workers,
                                probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
                                require_python_free=args.require_python_free)
+                permissions = _archive_destination_permissions(args.archive)
+                if permissions is not None:
+                    candidate.chmod(permissions)
                 candidate.replace(args.archive)
             verified = args.archive
         else:

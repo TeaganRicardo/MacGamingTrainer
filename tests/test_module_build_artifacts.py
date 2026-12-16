@@ -4,6 +4,7 @@ import io
 import json
 import os
 import plistlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -226,18 +227,21 @@ def test_archive_cli_only_publishes_verified_bytes():
         def write(source, destination):
             assert source == app
             destination.write_bytes(b"candidate")
+            destination.chmod(0o644)
 
         def verify(_game, candidate, **_options):
             assert candidate.read_bytes() == b"candidate"
             assert archive.read_bytes() == b"previous"
 
         with patch.object(verify_module_build, "expected_app_path", return_value=(app, None)), \
-             patch.object(verify_module_build, "write_archive", side_effect=write), \
+             patch.object(verify_module_build, "write_archive", side_effect=write) as pack, \
              patch.object(verify_module_build, "verify_archive") as check, redirect_stderr(io.StringIO()):
             archive.write_bytes(b"previous")
+            archive.chmod(0o600)
             check.side_effect = ValueError("bad signature")
             assert verify_module_build.main(command) == 2
             assert archive.read_bytes() == b"previous"
+            assert stat.S_IMODE(archive.stat().st_mode) == 0o600
             assert list(root.iterdir()) == [archive]
 
             archive.unlink()
@@ -245,10 +249,31 @@ def test_archive_cli_only_publishes_verified_bytes():
             assert not list(root.iterdir())
 
             archive.write_bytes(b"previous")
+            archive.chmod(0o600)
             check.side_effect = verify
             assert verify_module_build.main(command) == 0
             assert archive.read_bytes() == b"candidate"
+            assert stat.S_IMODE(archive.stat().st_mode) == 0o600
             assert list(root.iterdir()) == [archive]
+
+            archive.unlink()
+            check.side_effect = None
+            assert verify_module_build.main(command) == 0
+            assert stat.S_IMODE(archive.stat().st_mode) == 0o644
+
+            archive.unlink()
+            target = root / "elsewhere.zip"
+            target.write_bytes(b"keep")
+            archive.symlink_to(target)
+            pack.reset_mock()
+            check.reset_mock()
+            assert verify_module_build.main(command) == 2
+            assert archive.readlink() == target and target.read_bytes() == b"keep"
+            target.unlink()
+            assert verify_module_build.main(command) == 2
+            assert archive.readlink() == target and not target.exists()
+            pack.assert_not_called()
+            check.assert_not_called()
 
 
 def test_shipped_module_lua_paths_are_verified_against_source():
