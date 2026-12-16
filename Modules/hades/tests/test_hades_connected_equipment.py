@@ -359,7 +359,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     for shard in range(shard_count):
         phase_file.unlink(missing_ok=True)
         process = launch_worker_fixture(
-            [str(binary), str(root), str(MODULE / "backend"), "normal", str(shard), str(shard_count)],
+            [str(binary), str(root), str(MODULE / "data"), "normal", str(shard), str(shard_count)],
             journey="hades.equipment", wrapper_step=f"normal-{shard + 1}/{shard_count}",
             budgets={"hades.equipment": 15}, phase_file=phase_file, capture_output=True, text=True,
         )
@@ -415,7 +415,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     journey = capture(switching, switching=True)
     (switching / "rows.json").write_text(json.dumps(journey))
     phase_file = switching / "native-phase.txt"
-    result = launch_worker_fixture([str(binary), str(switching), str(MODULE / "backend"), "switching"],
+    result = launch_worker_fixture([str(binary), str(switching), str(MODULE / "data"), "switching"],
                                    journey="hades.equipment", wrapper_step="switching", budgets={"hades.equipment": 15},
                                    phase_file=phase_file, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
