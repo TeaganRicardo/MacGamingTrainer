@@ -209,6 +209,16 @@ even with the same field ID and baseline generation. The fixture sees one
 stage, both workspace closes and no Apply. This is a Host assertion, not a
 codec, runtime connection or real-game check.
 
+### Dead Cells offline picker catalog (#1723, #1530)
+
+`test_deadcells_offline_catalog.py` projects generated CastleDB tables in
+Swift with hand-authored expectations and no legacy imports. It covers
+localized exits and repeat-link order, item, mutation, equipment and affix
+choices, outfit/head compatibility, and the pinned ordinary blueprint
+subset. On macOS it also reads both PAK variants, both MO byte orders, and
+refuses damaged assets. This is a read-only projection; the connected
+adapter still owns its legacy catalog and is not replaced by this check.
+
 ### Remaining Dead Cells legacy imports (#1530)
 
 `test_deadcells_head_selector` and `test_deadcells_equipment_quality` now
