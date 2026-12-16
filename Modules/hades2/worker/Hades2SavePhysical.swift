@@ -160,23 +160,9 @@ extension Hades2SaveAdvanced {
         }
     }
 
-    // Keep linked owners on their semantic controls until the raw editor
-    // can also prove ownership of derived writes (including unchanged ones).
-    private static let linkedOwners = Set([
-        "GiftRecord", "GiftResourceRecord", "Resources", "LifetimeResourcesGained",
-        "QuestStatus", "QuestsCompleted", "UnviewedLastResourceGained",
-        "MetaUpgradeState", "MetaUpgradeCardLayout", "MetaUpgradeLimitLevel", "MaxMetaUpgradeCostCache",
-        "MetaUpgradeCostCache", "MetaUpgradeUnlockedCountCache", "MetaUpgradeMaxLevelCountCache",
-        "WeaponsUnlocked", "LastWeaponUpgradeName", "FamiliarsUnlocked", "FamiliarUpgrades",
-        "EquippedFamiliar", "WorldUpgrades", "WorldUpgradesAdded",
-    ].map(Key.text))
-
+    // Protect the two namespace roots themselves, not the fields within.
     static func independent(_ path: [Key]) -> Bool {
-        if path.first == .text("GameState") { return path.count > 1 && !linkedOwners.contains(path[1]) }
-        if path.first == .text("CurrentRun") {
-            return path.count > 1 && path[1] != .text("ResourcesGained") && path[1] != .text("Hero")
-        }
-        return true
+        path != [.text("GameState")] && path != [.text("CurrentRun")]
     }
 
     /// Discovery walks the original main Lua tree, not the container namespaces.

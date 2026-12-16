@@ -190,6 +190,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     func encode(_ document: Document) throws -> Data {
         var file = document.file
+        let raw = Hades2SaveAdvanced.RawPaths(document.payloadEdits)
         // Equipment inserts owner tables on its first write. Interleave its
         // direct edits with cards and scalars in the same physical ID order.
         let gear = document.equipment.sorted { $0.id < $1.id }
@@ -199,7 +200,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 id.map { edit.id.utf8.lexicographicallyPrecedes($0.utf8) } ?? true
             }
             guard let next = pending.first, precedes(next) else { return }
-            var purchases = try Hades2SaveEquipment.Purchases(state: file.gameState())
+            var purchases = try Hades2SaveEquipment.Purchases(state: file.gameState(), raw: raw)
             do {
                 while let edit = pending.first, precedes(edit) {
                     try purchases.apply(edit)
@@ -214,7 +215,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             try equipment(before: "card:")
             var state = try file.gameState()
             do {
-                let arcana = try Hades2SaveArcana.Plan(state, edits: document.cards)
+                let arcana = try Hades2SaveArcana.Plan(state, edits: document.cards, raw: raw)
                 // Resolve physical linkage while Core can still roll back an
                 // invalid draft. Review describes the same candidate we encode.
                 if let language = review?.language {
@@ -264,9 +265,16 @@ final class Hades2SaveCodec: SaveEditorCodec {
             try file.setNumber(Double(change.amount), path: change.field.path)
         }
         for total in try Hades2SaveGift.totals(sorted) {
+            try total.check(raw)
             try file.setNumber(Double(total.after), path: total.path, createParent: true)
         }
         let edited = Set(document.writes.map(\.id))
+        // A status owns both records even when one remains absent.
+        for id in edited where id.hasPrefix("quest:") {
+            let name = String(id.dropFirst("quest:".count))
+            try raw.check(["GameState", "QuestStatus", name])
+            try raw.check(["GameState", "QuestsCompleted", name])
+        }
         for write in document.writes where write.id.hasPrefix("questObservation:QuestsCompleted:") {
             let name = write.path[2] as! String
             guard edited.contains("quest:" + name) else { continue }
@@ -296,12 +304,20 @@ final class Hades2SaveCodec: SaveEditorCodec {
             || edited.contains("quest:" + claim.name) || edited.contains("questObservation:QuestsCompleted:" + claim.name) {
             throw Hades2SaveReward.conflict
         }
+        for claim in document.claims {
+            try raw.check(claim.completed)
+            if !claim.policy.ignoreLast { try raw.check(Hades2SaveReward.last) }
+            for path in claim.policy.callbackPaths { try raw.check(path) }
+        }
         let afterGifts = file
         _ = try Hades2SaveReward.project(document.claims, in: &file)
         if let plan, !plan.caches.isEmpty {
             let afterClaims = try file.gameState()
             var state = afterClaims
-            for (key, value) in plan.caches { try state.assign(key, value) }
+            for (key, value) in plan.caches {
+                try raw.check(["GameState", key])
+                try state.assign(key, value)
+            }
             if !document.claims.isEmpty, afterClaims.ambiguousChange(to: state) { throw Hades2SaveReward.conflict }
             try file.replaceGameState(state)
         }
@@ -351,6 +367,13 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 }
             }
             try Hades2SaveAdvanced.PayloadEdit.install(slots, source: document.file.values[0], in: &file)
+            // A separate raw selector edit can invalidate a loadout without
+            // touching any purchase bit. Validate what will actually be saved.
+            if !gear.isEmpty, !raw.paths.isEmpty {
+                do {
+                    _ = try Hades2SaveEquipment.validate(file.gameState(), gear, .init(text, review?.language ?? "en"))
+                } catch is LuaValue.Lookup { throw Hades2SaveEquipment.invalid }
+            }
             payloadSource = document.file
             payloadChanges = document.payloadEdits
             if !document.rootLeaves.isEmpty { rootBatch = (document.rootLeaves, file.values[0]) }
@@ -423,7 +446,8 @@ final class Hades2SaveCodec: SaveEditorCodec {
         // no-op. A pending raw set/unset on that same key must not become
         // the semantic readback (or make the selector disappear).
         var document = document
-        if entryIDs.contains(where: { $0.hasPrefix("advanced:") }), let original = payloadSource,
+        if entryIDs.contains(where: { $0.hasPrefix("advanced:") || $0 == Hades2SaveAdvanced.rootID }),
+           let original = payloadSource,
            let semanticProjection, !document.file.sameSource(as: original) {
             document.file = semanticProjection
         }

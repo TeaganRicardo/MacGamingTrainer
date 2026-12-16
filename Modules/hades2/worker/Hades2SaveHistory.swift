@@ -239,7 +239,7 @@ struct Hades2SaveHistory {
             let invalid = SaveFailure("invalid_request", "hades2.saveEditor.error.invalidMutation",
                                       "Expected a writable Hades II record and a matching typed value.")
             let domain = row["domain"] as! String
-            let narrative = domain == "flags" || domain == "dialogue"
+            let narrative = domain == "flags" || domain == "dialogue" || domain == "speechHistory"
             if narrative, let reason = row["blockReasonDiagnostic"] as? String {
                 throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation", reason)
             }
@@ -281,6 +281,7 @@ struct Hades2SaveHistory {
                 guard let number = input as? NSNumber, saveBool(input) == nil, let x = Double(exactly: number),
                       x.isFinite, row["valueType"] as? String == "number" || x.rounded() == x else { throw wrongType }
                 guard x >= 0 || row["rawTyped"] != nil else { throw invalid }
+                if domain == "speechHistory", x > Double(Hades2SaveCodec.maxInteger) { throw invalid }
                 value = .number(bits: x.bitPattern)
             default: throw invalid
             }

@@ -86,7 +86,6 @@ extension Hades2SaveAdvanced {
                     } else if path.first != .text("payload") || path.count < 2 { throw Self.invalid }
                 }
                 // Only an independently editable table can own a new key.
-                // Linked fields remain visible when created by semantic edits.
                 if container || Self.independent(path.isEmpty ? [key] : path) {
                     row["editable"] = true
                     row["mutationKinds"] = ["set", "unset"]
