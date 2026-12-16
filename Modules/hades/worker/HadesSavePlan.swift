@@ -197,6 +197,9 @@ private struct HadesSavePlan {
         var work = [Write]()
         var selections = [HadesSaveAspects.Selection]()
         let catalog = try HadesSaveCatalog.shared.get()
+        let progressIDs = Set(inputs.map(\.edit.id).filter(HadesSaveProgress.owns))
+        let progress = Dictionary(uniqueKeysWithValues: HadesSaveProgress.fields(
+            baseline, catalog: catalog, includeMissing: true, ids: progressIDs).map { ($0.id, $0) })
         var output = baseline
         var header = [String: UInt32]()
         // Several prophecies may award the same resource. Accumulate on the
@@ -283,6 +286,13 @@ private struct HadesSavePlan {
                                   before: String(total.lifetime), after: String(lifetime)),
                         ]
                         rewards[reward.policy.resource] = (total.owner, total.reward, balance, lifetime)
+                    } else if let field = progress[id] {
+                        if let value = try field.mutation(after) { try link(field.path, value) }
+                        else {
+                            let (_, address) = try Self.locate(baseline, field.path)
+                            guard address.missing.isEmpty else { continue }
+                            work.append(Write(owner: n, address: address, op: .unset, keys: nil, changed: true))
+                        }
                     } else if id.hasPrefix("resource:") {
                         guard case .number(let bits) = after else { throw invalid }
                         let number = Double(bitPattern: bits)

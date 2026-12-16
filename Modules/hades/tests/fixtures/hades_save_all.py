@@ -8,6 +8,9 @@ def check_all(home, saves, request, run):
     oracle, service = environment(home / "all")
     state = root_state()
     game = state["GameState"]
+    # Prophecy progress is a new Swift semantic projection, verified through
+    # the native save route in test_hades_worker_save_progress.py.
+    del game["QuestStatus"]
     game["RunHistory"] += [{"GameplayTime": 10, "Cleared": False}] * 30
     game["WeaponUnlocks"] = {"SwordWeapon": {2: 3}}
     game["AssistUnlocks"] = Entries([("FuryAssistTrait", 1), ("FuryAssistTrait", 1), (b"\xff", 3)])
@@ -46,6 +49,18 @@ def check_all(home, saves, request, run):
              page("combined", language="zh-CN", query="rARE 祝福"), page("missing", query="UnknownFutureField")]
     opened, *replies = run(request("open", "save_editor_open", source=source), *batch)
     actual = {r["id"]: r for r in replies}
+    # The broad bilingual query now also matches an unrecorded boon in the
+    # Swift-only permanent collection. Verify it explicitly before comparing
+    # the rest of the page and its pagination with the legacy oracle.
+    combined = actual["combined"]["result"]
+    collection, *legacy = combined["rows"]
+    assert (collection["id"], collection["englishName"], collection["name"], collection["typedValue"]) == (
+        "traitTaken:HarvestBoonTrait", "Rare Crop", "罕见收获", {"luaType": "boolean", "value": False},
+    )
+    actual["combined"] = {**actual["combined"], "result": {
+        **combined, "rows": legacy, "limit": combined["limit"] - 1,
+        "nextOffset": combined["nextOffset"] - 1, "total": combined["total"] - 1,
+    }}
     compare_stored_rows(ws, opened, batch, actual)
     generation = opened["result"]["baselineGeneration"]
     ids = [row["id"].replace(generation, "$open") for q in pages for row in actual[q["id"]]["result"]["rows"]]
