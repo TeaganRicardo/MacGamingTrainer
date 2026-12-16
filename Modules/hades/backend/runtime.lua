@@ -15,6 +15,7 @@ local defaults = {
   attackSpeedMultiplier = 1, dashBonus = 0, dodgeBonus = 0, dashIntervalMultiplier = 1,
   moneyMultiplier = 2, resourceMultiplier = 2,
   criticalBonus = 0, enemyProjectileSpeedMultiplier = 1, enemyHealthMultiplier = 1,
+  attackHitboxMultiplier = 1, specialHitboxMultiplier = 1, castDurationMultiplier = 1,
 }
 local resourceNames = {
   "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
@@ -311,11 +312,91 @@ local function setCombatProperties(unit, mounted, dodge, crit, dashInterval)
     mounted.dashInterval = dashInterval
   end
 end
+-- Do not substitute travel Range, an effect's tick Fuse, or a visual scale
+-- for the native damage radius or total lifetime. Each named target is scoped;
+-- automatically traversing links would multiply some charge stages twice.
+local projectileTuning = {
+  attackHitboxMultiplier = {
+    property = "DamageRadius",
+    routes = {
+      { owner = "ShieldWeapon", weapon = "ShieldWeapon" },
+      { owner = "ShieldWeapon", weapon = "ShieldWeaponDash" },
+      { owner = "SpearWeapon", weapon = "SpearWeaponSpin", excludes = "SpearAutoAttack" },
+      { owner = "SpearWeapon", weapon = "SpearWeaponSpin2", excludes = "SpearAutoAttack" },
+      { owner = "SpearWeapon", weapon = "SpearWeaponSpin3", excludes = "SpearAutoAttack" },
+    },
+  },
+  specialHitboxMultiplier = {
+    property = "DamageRadius",
+    routes = {
+      { owner = "SwordWeapon", weapon = "SwordParry" },
+      { owner = "GunWeapon", weapon = "GunGrenadeToss", excludes = "GunLoadedGrenadeTrait" },
+      { owner = "GunWeapon", weapon = "GunBombWeapon", traits = { "GunLoadedGrenadeTrait" } },
+      { owner = "GunWeapon", weapon = "GunBombImmolation", traits = { "GunLoadedGrenadeTrait" } },
+      { owner = "ShieldWeapon", weapon = "ShieldThrow", traits = { "ShieldThrowExplode" } },
+      { owner = "ShieldWeapon", weapon = "ChaosShieldThrow", traits = { "ShieldThrowExplode" } },
+      { owner = "ShieldWeapon", weapon = "ShieldThrowDash", traits = { "ShieldThrowExplode" } },
+      { owner = "FistWeapon", weapon = "FistWeaponLandAreaAttack", traits = { "FistSpecialLandTrait" } },
+    },
+  },
+  castDurationMultiplier = {
+    property = "TotalFuse",
+    routes = {
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "AresProjectile",
+        traits = { "AresRangedTrait", "ShieldLoadAmmo_AresRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "DionysusField",
+        traits = { "DionysusRangedTrait", "ShieldLoadAmmo_DionysusRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "DemeterProjectile",
+        traits = { "DemeterRangedTrait" } },
+    },
+  },
+}
+local function supportsProjectileRoute(unit, route)
+  if not playable(unit) or not unit.Weapons or not unit.Weapons[route.owner] then return false end
+  if not route.excludes and not route.traits then return true end
+  local traits = unit.TraitDictionary
+  local function has(name)
+    if traits then return traits[name] ~= nil end
+    for _, trait in pairs(unit.Traits or {}) do
+      if trait.Name == name then return true end
+    end
+    return false
+  end
+  if route.excludes and has(route.excludes) then return false end
+  if not route.traits then return true end
+  for _, name in ipairs(route.traits) do
+    if has(name) then return true end
+  end
+  return false
+end
+local function mountProjectileTuning(unit, mounted, desired)
+  if mounted.projectileMap ~= MapState then
+    mounted.projectileMap, mounted.projectiles = MapState, {}
+  end
+  if next(mounted.projectiles) == nil and (not desired or (desired.attackHitboxMultiplier == 1
+        and desired.specialHitboxMultiplier == 1 and desired.castDurationMultiplier == 1)) then return end
+  for feature, control in pairs(projectileTuning) do
+    local requested = desired and desired[feature] or 1
+    for _, route in ipairs(control.routes) do
+      local mountedFactor = mounted.projectiles[route] or 1
+      local factor = requested ~= 1 and supportsProjectileRoute(unit, route) and requested or 1
+      if factor ~= mountedFactor then
+        nativeChange(unit, {
+          WeaponName = route.weapon,
+          ProjectileName = route.projectile or route.weapon,
+          ProjectileProperty = control.property,
+          ExcludeLinked = true, ChangeType = "Multiply", ChangeValue = factor / mountedFactor,
+        })
+        mounted.projectiles[route] = factor ~= 1 and factor or nil
+      end
+    end
+  end
+end
 local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
     mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0,
-      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1 }
+      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1, projectileMap = MapState, projectiles = {} }
     runtime.mounted = mounted
   end
   local desired = runtime.features
@@ -368,6 +449,7 @@ local function mount(unit, rebuilt)
   local readyForCombat = playable(unit)
   setCombatProperties(unit, mounted, readyForCombat and desired.dodgeBonus or 0,
     readyForCombat and desired.criticalBonus or 0, canDash and desired.dashIntervalMultiplier or 1)
+  mountProjectileTuning(unit, mounted, desired)
   if finite(runtime.moneyLock) and finite(CurrentRun.Money) then
     CurrentRun.Money = runtime.moneyLock
     if type(UpdateMoneyUI) == "function" then UpdateMoneyUI(runtime.moneyLock) end
@@ -383,6 +465,7 @@ suspendProperties = function(unit)
   local mounted = runtime.mounted
   if not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then return end
   setCombatProperties(unit, mounted, 0, 0, 1)
+  mountProjectileTuning(unit, mounted)
   if mounted.move ~= 1 then
     nativeChange(unit, { UnitProperty = "Speed", ChangeValue = 1 / mounted.move, ChangeType = "Multiply" })
     mounted.move = 1
@@ -659,6 +742,7 @@ local function installHooks()
         local mounted = runtime.mounted
         if mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId then
           setCombatProperties(unit, mounted, 0, 0, 1)
+          mountProjectileTuning(unit, mounted)
         end
       end
       runtime.propertyDepth = runtime.propertyDepth + 1
@@ -763,10 +847,11 @@ local function installHooks()
       end
     end)
   end
-  for _, name in ipairs({ "AddTraitToHero", "RemoveWeaponTrait", "EquipPlayerWeapon" }) do
+  for _, name in ipairs({ "AddTraitToHero", "RemoveWeaponTrait", "RemoveTraitData", "EquipPlayerWeapon" }) do
     hook(name, function(original)
       return function(...)
         local run, unit = CurrentRun, hero()
+        if name == "RemoveTraitData" and (...) ~= unit then return original(...) end
         if runtime.propertyDepth == 0 and unit then suspendProperties(unit) end
         runtime.propertyDepth = runtime.propertyDepth + 1
         local result = table.pack(original(...))
@@ -1198,6 +1283,20 @@ function runtime.status()
     activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
       and mounted.objectId == unit.ObjectId and (not tracksMap or mounted.combatMap == MapState)
       and mounted[property] == runtime.features[feature] or false
+  end
+  for feature, control in pairs(projectileTuning) do
+    local active = false
+    local requested = features[feature] ~= 1
+    if requested and mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId
+        and mounted.projectileMap == MapState then
+      for _, route in ipairs(control.routes) do
+        if mounted.projectiles[route] == features[feature] and supportsProjectileRoute(unit, route) then
+          active = true
+          break
+        end
+      end
+    end
+    activeFeatures[feature], dormantFeatures[feature] = active, requested and not active
   end
   local movement = ready and runtime.movementOwners[unit]
   if movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition) then

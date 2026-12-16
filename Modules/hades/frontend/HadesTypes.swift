@@ -5,6 +5,7 @@ enum HadesFeature: String, CaseIterable, Identifiable {
     case invincibility, infiniteHealth, infiniteMoney, infiniteRerolls, fullGodGauge, infiniteAmmo, forceEnableRerolls, autoFishing, freezeTightDeadline, boonRarityEnabled, moneyMultiplierEnabled, resourceMultiplierEnabled, gameSpeed
     case damageMultiplier, incomingDamageMultiplier, moveSpeedMultiplier, attackSpeedMultiplier, dashBonus, dodgeBonus, dashIntervalMultiplier, moneyMultiplier, resourceMultiplier
     case criticalBonus, enemyProjectileSpeedMultiplier, enemyHealthMultiplier
+    case attackHitboxMultiplier, specialHitboxMultiplier, castDurationMultiplier
 
     var id: String { rawValue }
     var cheatDefinition: TrainerCheatDefinition { HadesCheatCatalog.definition(id: rawValue)! }

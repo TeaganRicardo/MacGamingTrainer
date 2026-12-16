@@ -208,6 +208,30 @@ package enum HadesCheatCatalog {
                 action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
             ),
             TrainerCheatDefinition(
+                id: "attackHitboxMultiplier",
+                kind: .value,
+                label: .key("hades.attackHitboxMultiplier"),
+                help: .key("hades.attackHitboxMultiplier.help"),
+                icon: .sector,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
+                id: "specialHitboxMultiplier",
+                kind: .value,
+                label: .key("hades.specialHitboxMultiplier"),
+                help: .key("hades.specialHitboxMultiplier.help"),
+                icon: .wideField,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
+                id: "castDurationMultiplier",
+                kind: .value,
+                label: .key("hades.castDurationMultiplier"),
+                help: .key("hades.castDurationMultiplier.help"),
+                icon: .timer,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
                 id: "moneyMultiplier",
                 kind: .value,
                 label: .key("hades.moneyMultiplier"),

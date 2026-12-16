@@ -271,7 +271,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
                        'healthLock', 'moneyLock', 'rerollsLock',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 1, 'features': schema_one_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-1 Profile did not migrate'
@@ -282,7 +283,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         if key not in {'boonForceLegendary', 'boonForceDuo', 'fishingChance', 'chaosGateChance',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     path.write_text(json.dumps({
         **document,
@@ -299,7 +301,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         if key not in {'boonForceLegendary', 'boonForceDuo', 'fishingChance', 'chaosGateChance',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 3, 'features': schema_three_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-3 Profile did not migrate'
@@ -308,7 +311,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         if key not in {'fishingChance', 'chaosGateChance',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 4, 'features': schema_four_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-4 Profile did not migrate'
@@ -316,7 +320,8 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         key: value for key, value in document['features'].items()
         if key not in {'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
                        'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier',
-                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier'}
+                        'criticalBonus', 'enemyProjectileSpeedMultiplier', 'enemyHealthMultiplier',
+                        'attackHitboxMultiplier', 'specialHitboxMultiplier', 'castDurationMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 5, 'features': schema_five_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-5 Profile did not migrate'
