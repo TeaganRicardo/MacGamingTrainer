@@ -49,7 +49,7 @@ def prepare(root):
     metadata["supportedBuild"]["uuid"] = uuid
     (root / "module.json").write_text(json.dumps(metadata))
     for name in RESOURCES:
-        resource = Path("backend") / name
+        resource = Path("data") / name
         (root / resource.parent).mkdir(parents=True, exist_ok=True)
         shutil.copyfile(MODULE / resource, root / resource)
     helper = root / "native/libMGTDeadCellsCommandMailbox.dylib"

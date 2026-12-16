@@ -14,6 +14,8 @@ from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Any, Union, cast
 
+from ..config import MODULE_MANIFEST
+
 _OPTIONS = 'dc_options.json'
 _CUSTOM = re.compile(r'customGameData_[0-9]+(?:_customPreset_[0-9]+)?\.json')
 JsonScalar = Union[bool, int, float]
@@ -44,7 +46,7 @@ class Field:
             raise SettingsFormatError(f'{self.name} must be between {self.minimum} and {self.maximum}.')
 
 
-_FIELDS = json.loads(Path(__file__).with_name('settings_fields.json').read_bytes())
+_FIELDS = json.loads(MODULE_MANIFEST.module_resource_path('data/editor/settings_fields.json').read_bytes())
 _ASSIST = tuple(Field(**row) for row in _FIELDS['assist'])
 _OPTION_FIELDS = tuple(Field(**row) for row in _FIELDS['options'])
 _CUSTOM_FIELDS = tuple(Field(**row) for row in _FIELDS['custom'])
