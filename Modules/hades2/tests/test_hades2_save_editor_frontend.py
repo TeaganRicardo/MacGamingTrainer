@@ -1073,46 +1073,29 @@ struct Main {
             namedNativeControl(window.contentView!, role: "AXStaticText", name: sourceHeading) != nil
                 && namedNativeControl(window.contentView!, role: "AXStaticText", name: shaLine) != nil
         }
-        func popupButton(in view: NSView, identifier: String) -> NSPopUpButton? {
-            if let popup = view as? NSPopUpButton, popup.accessibilityIdentifier() == identifier { return popup }
-            for child in view.subviews {
-                if let match = popupButton(in: child, identifier: identifier) { return match }
+        func scopeControls(_ root: NSView) -> [NativeAccessibilityControl] {
+            nativeAccessibilityControls(root).filter {
+                $0.role == "AXButton" && $0.identifier?.hasPrefix("hades2.saveEditor.scope.") == true
             }
-            return nil
         }
-        guard let scopePopup = popupButton(in: window.contentView!, identifier: "hades2.saveEditor.scope"),
-              let scopeMenu = scopePopup.menu,
-              scopeMenu.items.count == Hades2SaveWorkbenchSection.allCases.count,
-              scopeMenu.items.allSatisfy(\.isEnabled) else {
-            fail("Hades2 saveScopePicker did not use TrainerNestedPopupButton with enabled items")
+        guard scopeControls(window.contentView!).count == Hades2SaveWorkbenchSection.allCases.count,
+              scopeControls(window.contentView!).allSatisfy(\.enabled) else {
+            fail("The Save rail must expose all six enabled scopes")
         }
 
-        func scopeControl() -> NSPopUpButton {
-            guard let popup = popupButton(in: window.contentView!, identifier: "hades2.saveEditor.scope")
-            else { fail("Save scope control missing") }
-            return popup
-        }
         func chooseScope(_ id: String) {
-            let popup = scopeControl()
-            guard popup.isEnabled,
-                  let item = popup.menu?.items.first(where: { $0.representedObject as? String == id }),
-                  item.isEnabled, let action = item.action,
-                  NSApp.sendAction(action, to: item.target, from: item) else {
-                fail("Save scope menu did not dispatch \(id)")
+            guard let control = scopeControls(window.contentView!).first(where: {
+                $0.identifier == "hades2.saveEditor.scope." + id
+            }), control.enabled, control.press() else {
+                fail("Save scope did not dispatch \(id)")
             }
         }
         func assertScope(_ id: String) {
-            let popup = scopeControl()
-            let selected = popup.menu?.items.filter { $0.state == .on }
-                .compactMap { $0.representedObject as? String }
+            let selected = scopeControls(window.contentView!).filter(\.selected)
             let expected = localization.string("hades2.saveEditor.workbench.section." + id)
-            let shown = (popup.cell as? NSPopUpButtonCell)?.menuItem?.title
-            let expectedName = localization.language == .en ? "Scope" : "范围"
-            if popup.accessibilityLabel() != expectedName || popup.accessibilityValue() as? String != expected {
-                fail("Save scope AX name/value was \(String(describing: popup.accessibilityLabel())) / \(String(describing: popup.accessibilityValue())), expected \(expectedName) / \(expected)")
-            }
-            if shown != expected || selected != [id] {
-                fail("Save scope popup shows \(shown ?? "<none>") rather than \(expected); selected \(selected ?? [])")
+            if selected.count != 1 || selected.first?.label != expected
+                || selected.first?.identifier != "hades2.saveEditor.scope." + id {
+                fail("Expected only \(expected) selected, got \(selected.map { $0.label ?? "-" })")
             }
         }
 
@@ -1147,7 +1130,7 @@ struct Main {
             fail("query page contract drifted")
         }
 
-        recordPhase("choose Resources through the real scope menu")
+        recordPhase("choose Resources through the real scope rail")
         let beforeSelectResources = commands(at: commandLog).count
         chooseScope("resources")
         pumpUntil(nativeEvents: true) {
@@ -1211,6 +1194,13 @@ struct Main {
             fail("staging mutated the loaded source row before Apply")
         }
         window.contentView?.layoutSubtreeIfNeeded();pump(0.3)
+        let browseControls = nativeAccessibilityControls(window.contentView!)
+        guard !browseControls.contains(where: { $0.identifier == "hades2.saveEditor.remove." + action.entryID }),
+              let reviewButton = browseControls.first(where: { $0.identifier == "hades2.saveEditor.reviewToggle" }),
+              reviewButton.enabled, reviewButton.press() else {
+            fail("First edit must stay in Browse with a working review button")
+        }
+        pump(0.15)
         guard let remove = nativeAccessibilityControls(window.contentView!).first(where: {
             $0.identifier == "hades2.saveEditor.remove." + action.entryID
         }), remove.label == "Remove change for Ashes" else {
@@ -1251,7 +1241,14 @@ struct Main {
             fail("review did not cross the Save Editor Host command seam")
         }
 
+        let reviewInputs = fields(window.contentView!).filter { $0.isEditable && $0.accessibilityLabel() == "Ashes" }
+        guard reviewInputs.count == 1, let reviewInput = reviewInputs.first, reviewInput.isEnabled else {
+            fail("Review must mount one editable Ashes input, without a hidden duplicate")
+        }
+        try holdReply("save_editor_cancel")
         model.cancel(baseline: model.baselineGeneration)
+        pumpUntil { model.busy && !reviewInput.isEnabled }
+        try releaseReply("save_editor_cancel")
         pumpUntil(nativeEvents: true) {
             !model.busy && model.pendingCount == 0 && inlineField("7")?.window === window
         }
@@ -1421,8 +1418,8 @@ struct Main {
         let affectedFields = fields(window.contentView!).filter {
             $0.isEditable && $0.accessibilityLabel() == "Ashes"
         }
-        guard affectedFields.count == 2 else {
-            fail("entry-lock fixture did not mount both inline and review inputs")
+        guard affectedFields.count == 1 else {
+            fail("Browse must mount one inline input without a hidden Review input")
         }
         let beforeReviewCollapse = commands(at: commandLog).count
         try holdReply("save_editor_unstage")
@@ -1470,9 +1467,9 @@ struct Main {
             FileHandle.standardError.write(Data("save_review_collapse_failure=".utf8) + data + Data("\n".utf8))
             fail("review collapse lost a focused draft or pushed it outside the result viewport")
         }
-        if namedNativeControl(window.contentView!, role: "AXButton", name: applyTitle) != nil
+        if namedNativeControl(window.contentView!, role: "AXButton", name: applyTitle)?.enabled != false
             || commands(at: commandLog).count != beforeReviewCollapse + 1 {
-            fail("collapsed review retained an Apply action or its transition emitted another mutation")
+            fail("An empty batch enabled Apply or its transition emitted another mutation")
         }
         window.makeFirstResponder(nil);pump(0.05)
         if inlineField("3.5") == nil {
@@ -1538,7 +1535,7 @@ struct Main {
         try releaseReply("save_editor_stage")
         pumpUntil {
             let current = liveStageFields()
-            return !model.busy && model.pendingCount == 1 && current.count == 2
+            return !model.busy && model.pendingCount == 1 && current.count == 1
                 && current.filter { $0.enclosingScrollView === resultsScroll }.count == 1
                 && current.allSatisfy { $0.isEnabled }
         }
@@ -1747,7 +1744,19 @@ struct Main {
         }
         model.stage(entryID: "resource:MetaCurrency", operation: "set", value: 777, baseline: model.baselineGeneration!)
         pumpUntil { !model.busy && model.pendingCount == 1 }
+        func inspect(_ entry: Hades2SaveEditorEntry) {
+            guard let owner = model.entityResults.first(where: { $0.entries.contains { $0.id == entry.id } }),
+                  let button = nativeAccessibilityControls(window.contentView!).first(where: {
+                      $0.identifier == "hades2.saveEditor.entity." + owner.id
+                  }), button.enabled, button.press() else {
+                fail("Could not select the entity for " + entry.displayName)
+            }
+            pumpUntil {
+                fields(window.contentView!).contains { $0.isEditable && $0.accessibilityLabel() == entry.displayName }
+            }
+        }
         func enterRetirementDraft(_ entry: Hades2SaveEditorEntry, text: String) {
+            inspect(entry)
             guard let input = fields(window.contentView!).first(where: {
                 $0.isEditable && $0.accessibilityLabel() == entry.displayName
             }), window.makeFirstResponder(input), let editor = input.currentEditor() as? NSTextView else {
@@ -1811,28 +1820,18 @@ struct Main {
             || model.editFailures[retiredTyped.id] != nil || obsoleteDetailWasConsumed {
             fail("old structural draft, error, or captured detail control rebound to the new baseline")
         }
-        let replacementControlDeadline = Date().addingTimeInterval(2)
-        while Date() < replacementControlDeadline {
-            let replacementInput = fields(window.contentView!).first(where: {
-                $0.isEditable && $0.accessibilityLabel() == retiredInline.displayName
-            })
-            let continuedInput = fields(window.contentView!).first(where: {
-                $0.isEditable && $0.accessibilityLabel() == unrelatedDraft.displayName
-            })
-            if replacementInput?.stringValue == "44" && continuedInput?.stringValue == "4.5"
-                && model.textDrafts[unrelatedDraft.id] == "4.5" && model.editFailures[unrelatedDraft.id] != nil {
-                break
-            }
-            pump(0.02)
-        }
+        inspect(retiredInline)
         guard let replacementInput = fields(window.contentView!).first(where: {
                   $0.isEditable && $0.accessibilityLabel() == retiredInline.displayName
-              }), replacementInput.stringValue == "44",
-              let continuedInput = fields(window.contentView!).first(where: {
+              }), replacementInput.stringValue == "44" else {
+            fail("The replacement control inherited an obsolete draft")
+        }
+        inspect(unrelatedDraft)
+        guard let continuedInput = fields(window.contentView!).first(where: {
                   $0.isEditable && $0.accessibilityLabel() == unrelatedDraft.displayName
               }), continuedInput.stringValue == "4.5",
               model.textDrafts[unrelatedDraft.id] == "4.5", model.editFailures[unrelatedDraft.id] != nil else {
-            fail("new controls reused a retired draft or discarded the unrelated editable correction")
+            fail("Navigating to the unrelated control lost its editable correction")
         }
         model.cancel(baseline: model.baselineGeneration)
         pumpUntil { !model.busy }
@@ -2110,6 +2109,9 @@ struct Main {
         }
 
         recordPhase("native pagination and search authority")
+        // Return from the direct, legacy Weapons domain to the public browse scope.
+        chooseScope("all")
+        pumpUntil { !model.querying && model.selectedDomain == .entities }
         model.search = "pagination-fixture"
         model.submitSearch()
         pumpUntil { !model.querying && model.total == 205 }
@@ -2649,11 +2651,10 @@ struct Main {
         let backupLabel = localization.localized("host.saveEditor.backupSource")
         pumpUntil { namedNativeControl(restrictedRoot, role: "AXStaticText", name: backupLabel) != nil }
         let advancedScopeTitle = localization.string("hades2.saveEditor.workbench.section.advanced")
-        guard let restrictedScope = popupButton(in: restrictedRoot, identifier: "hades2.saveEditor.scope"),
-              let restrictedMenu = restrictedScope.menu,
-              let advancedMenuItem = restrictedMenu.items.first(where: { $0.title == advancedScopeTitle }),
-              !advancedMenuItem.isEnabled else {
-            fail("Hades2 saveScopePicker did not disable unavailable Advanced domain item")
+        guard let advanced = scopeControls(restrictedRoot).first(where: {
+            $0.identifier == "hades2.saveEditor.scope.advanced"
+        }), advanced.label == advancedScopeTitle, !advanced.enabled else {
+            fail("Save rail did not disable unavailable Advanced domain item")
         }
         let readOnlyEntry = Hades2SaveEditorEntry(
             id: "advanced:read-only-member", domain: "advanced", rawID: "ReadOnlyMember",
@@ -3191,7 +3192,7 @@ struct Main {
             }
             func present(_ window: NSWindow) -> NSView {
                 press(text("title"), in: window.contentView!)
-                pumpUntil { window.attachedSheet?.contentView != nil }
+                pumpUntil(nativeEvents: true) { window.attachedSheet?.contentView != nil }
                 return window.attachedSheet!.contentView!
             }
             func preview(_ editor: Hades2SaveEditorModel, sheet: NSView) {
@@ -3202,9 +3203,31 @@ struct Main {
             }
             func dismiss(_ window: NSWindow, sheet: NSView) {
                 recordPhase("dismiss recovery sheet in " + window.title)
+                guard let presented = window.attachedSheet, presented.contentView === sheet else {
+                    fail("Recovery Cancel did not belong to the active sheet")
+                }
                 press(localization.localized("host.cancel"), in: sheet)
-                pumpUntil(nativeEvents: true) { window.attachedSheet == nil }
+                pumpUntil(nativeEvents: true) {
+                    window.attachedSheet == nil && presented.sheetParent == nil && !presented.isVisible
+                }
             }
+
+            func reopen(_ window: NSWindow) -> NSView {
+                // Use a new mouse event in the fixture window. The AX node can
+                // outlive the preceding sheet's dismissal animation.
+                guard let button = namedNativeControl(window.contentView!, role: "AXButton", name: text("title")),
+                      button.enabled, window.isVisible else { fail("Recovery opener not available") }
+                let center = window.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY))
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let click = NSEvent.mouseEvent(with: kind, location: center, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    NSApp.postEvent(click, atStart: false)
+                }
+                pumpUntil(nativeEvents: true) { window.attachedSheet?.contentView != nil }
+                return window.attachedSheet!.contentView!
+            }
+
             func noRetry(_ editor: Hades2SaveEditorModel, sheet: NSView) {
                 let before = commands(at: commandLog).count
                 editor.selectRepairSource("main/Profile2_Temp.sav")
@@ -3251,7 +3274,7 @@ struct Main {
                     }
                 }
                 dismiss(window, sheet: initial)
-                let sameEditor = present(window)
+                let sameEditor = reopen(window)
                 noRetry(editor, sheet: sameEditor)
                 dismiss(window, sheet: sameEditor)
                 window.performClose(nil)

@@ -16,22 +16,108 @@ private func until(_ message: String, _ condition: () -> Bool) {
     require(condition(), message)
 }
 
+@MainActor private func pumpNativeEvent() {
+    if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) {
+        NSApp.sendEvent(event)
+    }
+    pump(0.01)
+}
+
+@MainActor private final class MenuSelection {
+    var opened = false
+    var pressedReturn = false
+}
+
 private func fields(_ view: NSView) -> [NSTextField] {
     (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields)
 }
 
-/// SwiftUI's popup menu does not track reliably in a prohibited test app.
-/// Exercise completed enum selection through a real AppKit selector bound to
-/// the same production edit owner; actual SwiftUI menu selection stays manual.
-@MainActor private final class EnumSelection: NSObject {
-    let model: Hades2SaveEditorModel
-    let entry: Hades2SaveEditorEntry
-    init(_ model: Hades2SaveEditorModel, _ entry: Hades2SaveEditorEntry) {
-        self.model = model; self.entry = entry
+/// Use the real SwiftUI popup. AppKit tracks menus in a nested run loop,
+/// so post arrow and Return events there, scoped to this fixture's window.
+@MainActor private func choose(
+    _ title: String, pickerLabel: String, in window: NSWindow, openWithClick: Bool = false
+) {
+    let root = window.contentView!
+    let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
+    func readyPicker() -> NativeAccessibilityControl? {
+        guard let control = namedNativeControl(root, role: "AXPopUpButton", name: pickerLabel),
+              control.enabled, !control.frame.isEmpty, bounds.contains(control.frame) else { return nil }
+        return control
     }
-    @objc func changed(_ sender: NSPopUpButton) {
-        _ = model.completeTextEdit(entry, text: sender.selectedItem!.representedObject as! String)
+    until("picker \(pickerLabel) did not become enabled and visible") { readyPicker() != nil }
+    let picker = readyPicker()!
+    let selection = MenuSelection()
+    let observer = NotificationCenter.default.addObserver(
+        forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+    ) { note in
+        MainActor.assumeIsolated {
+            let menu = note.object as! NSMenu
+            guard menu.items.contains(where: { $0.title == title }) else { return }
+            selection.opened = true
+            let deadline = Date().addingTimeInterval(3)
+            let timer = Timer(timeInterval: 0.08, repeats: true) { timer in
+                MainActor.assumeIsolated {
+                    if Date() >= deadline {
+                        timer.invalidate(); menu.cancelTracking()
+                        return
+                    }
+                    let accept = menu.highlightedItem?.title == title
+                    let key = accept ? "\r" : String(UnicodeScalar(NSDownArrowFunctionKey)!)
+                    let event = NSEvent.keyEvent(
+                        with: .keyDown, location: .zero, modifierFlags: accept ? [] : [.numericPad, .function],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: key, charactersIgnoringModifiers: key,
+                        isARepeat: false, keyCode: accept ? 36 : 125
+                    )!
+                    if accept {
+                        selection.pressedReturn = true
+                        timer.invalidate()
+                    }
+                    NSApp.postEvent(event, atStart: true)
+                }
+            }
+            RunLoop.current.add(timer, forMode: .eventTracking)
+        }
     }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    require(NSApp.isActive && window.isKeyWindow, "fixture lost the native picker window")
+    if openWithClick {
+        let frame = picker.frame
+        let center = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        // On the hosted runner, the bottom target popup refuses AXPress
+        // even in a key window. Its native bezel accepts a fixture-local click.
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let click = NSEvent.mouseEvent(with: kind, location: center, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
+            NSApp.postEvent(click, atStart: false)
+        }
+    } else {
+        // Clicks injected into the inspector can stop at its scroll view.
+        // Focus the picker and open it with Down instead of relying on AXPress.
+        let setFocus = NSSelectorFromString("setAccessibilityFocused:")
+        let isFocused = NSSelectorFromString("isAccessibilityFocused")
+        typealias SetFocus = @convention(c) (AnyObject, Selector, Bool) -> Void
+        typealias IsFocused = @convention(c) (AnyObject, Selector) -> Bool
+        require(picker.object.responds(to: setFocus) && picker.object.responds(to: isFocused),
+                "picker \(pickerLabel) does not expose accessibility focus")
+        unsafeBitCast(picker.object.method(for: setFocus), to: SetFocus.self)(picker.object, setFocus, true)
+        let focused = unsafeBitCast(picker.object.method(for: isFocused), to: IsFocused.self)
+        let deadline = Date().addingTimeInterval(3)
+        while !focused(picker.object, isFocused) && Date() < deadline { pumpNativeEvent() }
+        require(focused(picker.object, isFocused), "picker \(pickerLabel) did not accept focus")
+        let key = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 125)!
+        NSApp.postEvent(event, atStart: true)
+    }
+    let openDeadline = Date().addingTimeInterval(5)
+    while !selection.pressedReturn && Date() < openDeadline { pumpNativeEvent() }
+    require(selection.opened, "picker \(pickerLabel) did not begin tracking its native menu")
+    require(selection.pressedReturn, "keyboard did not reach \(title) in picker \(pickerLabel)")
+    print("native picker selected: \(pickerLabel) · \(title)")
+    pump()
 }
 
 enum SaveEditorPlayerJourney {
@@ -40,7 +126,7 @@ enum SaveEditorPlayerJourney {
         let worker = URL(fileURLWithPath: CommandLine.arguments[2])
         let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]!)
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited); app.finishLaunching(); enableNativeAccessibility()
+        app.setActivationPolicy(.regular); app.finishLaunching(); enableNativeAccessibility()
         let defaults = InMemoryDefaults()
         defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
         let localization = TrainerLocalizationStore(defaults: defaults)
@@ -64,11 +150,22 @@ enum SaveEditorPlayerJourney {
             }
         }
         let window = open(model)
+        window.setContentSize(NSSize(width: 980, height: 700))
+        // Drain AppKit's event queue until this fixture owns its native window.
+        app.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let activationDeadline = Date().addingTimeInterval(5)
+        while (!app.isActive || !window.isKeyWindow) && Date() < activationDeadline {
+            pumpNativeEvent()
+        }
+        require(app.isActive && window.isKeyWindow, "fixture did not own its native window")
         until("real Save source did not open") { model.workspaceID != nil && !model.busy && !model.querying && !model.items.isEmpty }
         let root = window.contentView!
         let originalSHA = model.sourceSHA256
         let originalBytes = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
-        model.selectTarget("main/Profile2.sav")
+        pump()
+        require(root.bounds.size == NSSize(width: 980, height: 700), "unexpected content size: \(root.bounds)")
+        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window, openWithClick: true)
         until("explicit physical write target was not selected") { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
         require(model.sourceRelativePath == "Profile1.sav" && model.sourceSHA256 == originalSHA,
                 "choosing a write target replaced the originally read source")
@@ -92,14 +189,15 @@ enum SaveEditorPlayerJourney {
             guard let entry = model.items.first(where: { $0.id == id }) else { fatalError("searched entity field missing: \(id)") }
             return entry
         }
-        func number(_ id: String, _ value: String, basket: Bool = false) {
+        func numericInput(_ id: String, basket: Bool = false) -> NSTextField {
             let name = basket ? model.pendingActions.first(where: { $0.entryID == id })!.name : entry(id).displayName
-            let candidates = fields(root).filter { $0.isEditable && $0.accessibilityLabel() == name }
-            let field = basket ? candidates.min(by: {
-                $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY
-            }) : candidates.first
-            guard let field else { fatalError("native numeric Save control missing: \(name)") }
-            edit(field, value)
+            guard let field = fields(root).first(where: { $0.isEditable && $0.accessibilityLabel() == name }) else {
+                fatalError("native numeric Save control missing: \(name)")
+            }
+            return field
+        }
+        func number(_ id: String, _ value: String, basket: Bool = false) {
+            edit(numericInput(id, basket: basket), value)
             until("completed numeric edit did not stage: \(id)") {
                 !model.busy && model.pendingActions.contains { $0.entryID == id && String(describing: $0.after!.base) == value }
             }
@@ -117,11 +215,55 @@ enum SaveEditorPlayerJourney {
                 !model.busy && model.pendingCount == remaining && !model.pendingActions.contains { $0.entryID == id }
             }
         }
-        func showChanges() {
-            until("Changes review did not expose explicit Apply") {
-                namedNativeControl(root, role: "AXButton", name: text("hades2.saveEditor.apply")) != nil
+        func toggleChanges(review: Bool) {
+            guard let control = nativeAccessibilityControls(root).first(where: { $0.identifier == "hades2.saveEditor.reviewToggle" }),
+                  control.enabled, control.press() else { fatalError("review toggle missing or disabled") }
+            until("review did not switch views") {
+                let id = review ? "hades2.saveEditor.remove." + model.pendingActions.first!.entryID : "hades2.saveEditor.scope.all"
+                return nativeAccessibilityControls(root).contains { $0.identifier == id }
             }
         }
+        func applyFrame() -> NSRect {
+            guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades2.saveEditor.apply")),
+                  let picker = namedNativeControl(root, role: "AXPopUpButton", name: text("hades2.saveEditor.target.label")) else {
+                fatalError("missing sticky Apply or picker")
+            }
+            let visible = window.convertToScreen(root.convert(root.bounds, to: nil))
+            require(visible.contains(apply.frame) && visible.contains(picker.frame)
+                    && picker.frame.maxX <= apply.frame.minX && abs(picker.frame.midY - apply.frame.midY) < 8,
+                    "write target and Apply no longer fit together at 980×700")
+            return apply.frame
+        }
+
+        func control(_ identifier: String) -> NativeAccessibilityControl {
+            nativeAccessibilityControls(root).first { $0.identifier == identifier }!
+        }
+        func searchNativeInput() -> NSTextField {
+            fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+        }
+        func hold(_ command: String, inspect: () -> Void) throws {
+            let gate = base.appendingPathComponent(".hold-" + command)
+            try Data().write(to: gate)
+            inspect()
+            try FileManager.default.removeItem(at: gate)
+        }
+        func navigationDuringStage() {
+            require(model.busy && searchNativeInput().isEnabled && control("hades2.saveEditor.scope.all").enabled,
+                    "an entry-local request disabled unrelated navigation")
+            require(!control("hades2.saveEditor.source").enabled && !control("hades2.saveEditor.target").enabled,
+                    "an entry-local request failed to keep read-source and write-target changes locked")
+        }
+        let idleSearchFrame = searchNativeInput().frame
+        try hold("save_editor_query") {
+            require(control("hades2.saveEditor.scope.resources").press(), "could not switch to resource scope")
+            until("scope query did not start") { model.querying }
+            pump()
+            require(searchNativeInput().frame == idleSearchFrame,
+                    "query indicator moved the search field while switching scope")
+        }
+        until("resource scope query did not finish") { !model.querying && model.selectedScope == "resources" }
+        require(control("hades2.saveEditor.scope.all").press(), "could not return to all content")
+        until("all content query did not finish") { !model.querying && model.selectedScope == "all" }
 
         // Typeahead must complete while the native field editor keeps focus.
         // A combined owner/action query also works across the other locale.
@@ -131,8 +273,14 @@ enum SaveEditorPlayerJourney {
             !model.querying && model.search == "Hecate Salute" && model.entityResults.contains { $0.id == "person:Hecate" }
         }
         require(searchInput.currentEditor() != nil, "typeahead stole the active search draft")
-        require(namedNativeControl(root, role: "AXStaticText", name: text("hades2.saveEditor.group.characters")) != nil,
+        pump()
+        require(namedNativeControl(root, role: "AXHeading", name: text("hades2.saveEditor.group.characters")) != nil,
                 "results have no visible character section heading")
+        let controls = nativeAccessibilityControls(root)
+        for scope in ["all", "story", "growth", "resources", "records", "advanced"] {
+            require(controls.contains { $0.identifier == "hades2.saveEditor.scope." + scope && $0.enabled },
+                    "missing or unavailable scope: \(scope)")
+        }
         require(!nativeAccessibilityControls(root).contains {
             $0.role == "AXDisclosureTriangle" || $0.label == text("hades2.saveEditor.investigate.details")
                 || $0.label == text("hades2.saveEditor.workbench.technical")
@@ -150,11 +298,53 @@ enum SaveEditorPlayerJourney {
         // A simple resource journey crosses the actual search/inline/Changes/
         // Apply controls and the real codec/filesystem transaction exactly once.
         let initialTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
-        search("Ashes"); number("resource:MetaCurrency", "20")
+        search("Ashes")
+        let initialApplyFrame = applyFrame()
+        let edited = numericInput("resource:MetaCurrency")
+        let editedFrame = edited.convert(edited.bounds, to: nil)
+        func assertEditedValue() {
+            let field = numericInput("resource:MetaCurrency")
+            require(field === edited && field.window === window && field.stringValue == "20",
+                    "edited row remounted, blanked, or showed the stale value")
+            require(field.convert(field.bounds, to: nil) == editedFrame, "edited row moved during stage acknowledgement")
+        }
+        try hold("save_editor_stage") {
+            edit(edited, "20")
+            navigationDuringStage()
+            assertEditedValue()
+            require(control("hades2.saveEditor.scope.resources").press(), "could not navigate during held edit")
+            until("scope navigation did not dispatch before the stage acknowledged") {
+                model.busy && model.querying && model.selectedScope == "resources"
+            }
+            assertEditedValue()
+        }
+        until("held edit did not stage") {
+            assertEditedValue()
+            return !model.busy && model.pendingActions.contains { $0.entryID == "resource:MetaCurrency" && $0.after == AnyHashable(20) }
+        }
+        until("resources scope query did not complete after the edit acknowledged") {
+            assertEditedValue()
+            return !model.querying && model.selectedScope == "resources"
+                && model.items.contains { $0.id == "resource:MetaCurrency" }
+        }
+        for _ in 0..<12 {
+            pump(1.0 / 120)
+            assertEditedValue()
+        }
+        require(control("hades2.saveEditor.scope.all").press(), "could not return to the original scope")
+        until("returning to all content lost the staged resource") {
+            !model.querying && model.items.contains { $0.id == "resource:MetaCurrency" } && model.pendingCount == 1
+        }
+        require(applyFrame() == initialApplyFrame && searchInput.window === window,
+                "staging unexpectedly displaced the action bar or switched to review")
         let stagedTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
         require(stagedTarget == initialTarget,
                 "inline staging wrote the target before explicit Apply")
-        showChanges(); press("hades2.saveEditor.apply")
+        toggleChanges(review: true)
+        require(applyFrame() == initialApplyFrame, "review displaced Apply")
+        toggleChanges(review: false)
+        require(model.search == "Ashes" && model.pendingCount == 1, "returning from review lost editor context")
+        press("hades2.saveEditor.apply")
         until("simple real Save Apply did not complete") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         let firstReceipt = model.lastApplyReceipt!
         require(firstReceipt.source == "main/Profile1.sav" && firstReceipt.target == "main/Profile2.sav" && !firstReceipt.runtimeReloaded,
@@ -162,44 +352,40 @@ enum SaveEditorPlayerJourney {
         try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
             .write(to: base.appendingPathComponent("after-simple.sav"))
 
-        // Inspect the actual inline enum and exercise native completed choice
-        // dispatch through the shared production edit owner, then remove it.
+        // An inline enum uses the same native keyboard path as the target.
         search("QuestHelpDora")
         let selector = entry("quest:QuestHelpDora")
-        require(namedNativeControl(root, role: "AXPopUpButton", name: selector.displayName) != nil,
-                "inline enum requires another entity/edit mode before selection")
-        let enumTarget = EnumSelection(model, selector)
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        for choice in selector.choices {
-            popup.addItem(withTitle: selector.choiceNames[choice] ?? choice)
-            popup.lastItem!.representedObject = choice
-        }
-        popup.target = enumTarget; popup.action = #selector(EnumSelection.changed(_:))
-        popup.selectItem(at: selector.choices.firstIndex(of: "Complete")!)
-        require(popup.sendAction(popup.action, to: enumTarget), "native enum selection did not dispatch")
+        choose(selector.choiceNames["Complete"] ?? text("hades2.saveEditor.quest.complete"),
+               pickerLabel: selector.displayName, in: window)
         until("enum selection did not stage") { !model.busy && model.pendingActions.first?.entryID == selector.id }
         require(model.pendingActions.first?.after == AnyHashable("Complete"), "enum choice lost its semantic value")
-        showChanges(); remove(selector.id, remaining: 0)
+        toggleChanges(review: true); remove(selector.id, remaining: 0)
 
         // Three independent actions, middle removal and revision through the
         // actual Changes field. The Arcana action carries physical effects.
         search("Sorceress")
         let unlock = entry("card:ChanneledCast:Unlocked")
-        require(namedNativeControl(root, role: "AXCheckBox", name: unlock.displayName)?.press() == true,
-                "native inline boolean did not dispatch")
+        try hold("save_editor_stage") {
+            require(namedNativeControl(root, role: "AXCheckBox", name: unlock.displayName)?.press() == true,
+                    "native inline boolean did not dispatch")
+            pump()
+            navigationDuringStage()
+        }
         until("inline boolean did not stage linked effects") { !model.busy && model.pendingCount == 1 && model.pendingEffectCount == 7 }
         search("Hecate"); number("interaction:NPC_Hecate_01", "4")
         search("Ashes"); number("resource:MetaCurrency", "50")
         require(model.pendingActions.map(\.entryID) == [unlock.id, "interaction:NPC_Hecate_01", "resource:MetaCurrency"],
                 "requested actions lost insertion order or independent ownership")
-        showChanges(); remove("interaction:NPC_Hecate_01", remaining: 2)
+        toggleChanges(review: true); remove("interaction:NPC_Hecate_01", remaining: 2)
         number("resource:MetaCurrency", "75", basket: true)
 
         // A requested level and the unlock action's linked reset share one
         // physical field. Removing the direct action restores its linked owner.
+        toggleChanges(review: false)
         search("Sorceress"); number("card:ChanneledCast:Level", "1")
         require(model.pendingCount == 3 && model.pendingEffectCount == 6,
                 "overlapping direct intent duplicated a linked physical effect")
+        toggleChanges(review: true)
         remove("card:ChanneledCast:Level", remaining: 2)
         require(model.pendingEffectCount == 7 && model.pendingPhysicalChangeCount == 9,
                 "removing direct intent did not recompute the surviving linked projection")
@@ -207,6 +393,58 @@ enum SaveEditorPlayerJourney {
             guard let name = effect.name, !name.isEmpty else { fatalError("linked effect has no presentation name") }
             require(nativeAccessibilityControls(root).contains { $0.text == name },
                     "linked physical effect was not directly visible")
+        }
+
+        // Expanding a structured change exposes its full text for native selection and copy.
+        let layout = model.pendingActions.first!.effects.first { $0.rawID == "MetaUpgradeCardLayout" }!
+        let fullLayout = layout.afterDisplay!
+        let disclosureID = "hades2.saveEditor.deltaDisclosure." + layout.entryID
+        let disclosures = nativeAccessibilityControls(root).filter {
+            $0.identifier?.hasPrefix("hades2.saveEditor.deltaDisclosure.") == true
+        }
+        require(disclosures.map(\.identifier) == [disclosureID], "expected one card layout disclosure")
+        func layoutTextNodes() -> [NativeAccessibilityControl] {
+            nativeAccessibilityControls(root).filter {
+                $0.valueText == fullLayout || $0.text == fullLayout
+            }
+        }
+        func exposesFullLayout() -> Bool { !layoutTextNodes().isEmpty }
+        func selectableLayout(in view: NSView) -> NSTextView? {
+            if let field = view as? NSTextView, field.string == fullLayout, field.isSelectable {
+                return field
+            }
+            return view.subviews.lazy.compactMap(selectableLayout).first
+        }
+        let closedDisclosureSize = control(disclosureID).frame.size
+        let closedApplyFrame = applyFrame()
+        require(!exposesFullLayout() && disclosures[0].press(), "structured layout not initially collapsed")
+        until("structured layout did not expand") {
+            control(disclosureID).label == text("hades2.section.collapse")
+        }
+        until("expanded layout did not expose the complete text") { exposesFullLayout() }
+        until("expanded layout did not mount a native selectable text view") { selectableLayout(in: root) != nil }
+        let details = selectableLayout(in: root)!
+        require(details.enclosingScrollView?.enclosingScrollView == nil, "structured details introduced a nested scroller")
+        require(applyFrame() == closedApplyFrame, "structured text moved the sticky Apply action")
+        require(!details.isEditable && window.makeFirstResponder(details),
+                "structured layout must support native focus without being editable")
+        details.selectAll(nil)
+        require(details.selectedRange() == NSRange(location: 0, length: fullLayout.utf16.count),
+                "native selection did not span the complete card layout")
+        let board = NSPasteboard(name: .init("mgt.save.review." + UUID().uuidString))
+        let copyTypes = details.writablePasteboardTypes
+        require(details.writeSelection(to: board, types: copyTypes)
+                && copyTypes.contains { board.string(forType: $0) == fullLayout },
+                "native copy did not preserve the complete card layout")
+        board.releaseGlobally()
+        print("native structured layout copied: \(fullLayout.utf16.count) UTF-16 code units")
+        require(control(disclosureID).press(), "could not collapse the layout")
+        until("collapsed layout still exposed the entire value") {
+            control(disclosureID).label == text("hades2.section.expand") && !exposesFullLayout()
+                && selectableLayout(in: root) == nil
+        }
+        until("collapse did not restore the previous review geometry") {
+            control(disclosureID).frame.size == closedDisclosureSize && applyFrame() == closedApplyFrame
         }
 
         // Updating the chosen slot and active profile leaves the source and destination selected.
@@ -244,7 +482,7 @@ enum SaveEditorPlayerJourney {
             "sourceSHA256": originalSHA, "firstSnapshot": firstReceipt.previousSnapshotID,
             "lastSnapshot": lastReceipt.previousSnapshotID, "source": lastReceipt.source,
             "target": lastReceipt.target, "runtimeReloaded": lastReceipt.runtimeReloaded,
-            "swiftUIPopupSelectionTested": false,
+            "swiftUIPopupSelectionTested": true,
         ]
         try JSONSerialization.data(withJSONObject: report).write(to: base.appendingPathComponent("journey.json"))
         reopenedWindow.performClose(nil); pump()

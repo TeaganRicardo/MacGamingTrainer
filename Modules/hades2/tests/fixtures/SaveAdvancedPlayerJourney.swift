@@ -408,13 +408,22 @@ enum SaveAdvancedPlayerJourney {
         }
 
         membership("hades2.saveEditor.advanced.addMember", key: "Added", value: "{\"luaType\":\"number\",\"value\":42}")
+        func toggleReview() {
+            guard let button = nativeAccessibilityControls(root).first(where: {
+                $0.identifier == "hades2.saveEditor.reviewToggle"
+            }), button.enabled, button.press() else { fatalError("Advanced review did not dispatch") }
+            pump()
+        }
+        toggleReview()
         let initialAdded = model.pendingActions.first!
         guard let removeAdded = nativeAccessibilityControls(root).first(where: { $0.identifier == "hades2.saveEditor.remove." + initialAdded.entryID }),
               removeAdded.press() else { fatalError("new member action has no native per-action removal") }
         until("new member action removal did not finish") { !model.busy && model.pendingCount == 0 }
         membership("hades2.saveEditor.advanced.addMember", key: "Added", value: "{\"luaType\":\"number\",\"value\":42}")
         let added = model.pendingActions.first!
+        toggleReview()
         try typed(added.editorEntry, "{\"luaType\":\"boolean\",\"value\":false}")
+        toggleReview()
         membership("hades2.saveEditor.advanced.removeMember", key: "1")
         try typed(search("Nil"), "{\"luaType\":\"nil\",\"value\":null}")
         apply(3)
