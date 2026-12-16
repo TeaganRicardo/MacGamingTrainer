@@ -68,7 +68,7 @@ struct DeadCellsProfileManagerView: View {
             busy: model.busy,
             enabled: model.hostActionsEnabled && model.canAcceptRuntimeAction,
             loadEnabled: model.unavailableReason(.loadProfile) == nil,
-            warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
+            warning: model.profileWarning.map { localization.string($0) } ?? "",
             error: deadCellsBackendError(model, localization: localization),
             actions: .init(
                 refresh: model.listProfiles,
@@ -78,7 +78,7 @@ struct DeadCellsProfileManagerView: View {
                 dismiss: { model.profilesPresented = false }
             )
         )
-        .onDisappear { model.clearProfileShortcutWarning() }
+        .onDisappear { model.clearProfileWarning() }
     }
 
     private func text(_ key: String) -> String { localization.string(key) }

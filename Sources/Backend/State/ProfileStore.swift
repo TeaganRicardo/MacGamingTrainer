@@ -201,6 +201,11 @@ struct ProfileStore {
     }
 
     func save(_ name: Any?, payload: Fields, shortcuts: Any? = nil) throws -> [Fields] {
+        try save(name, payload: payload, shortcuts: shortcuts, repairingCorruptJSON: false).profiles
+    }
+
+    func save(_ name: Any?, payload: Fields, shortcuts: Any?,
+              repairingCorruptJSON: Bool) throws -> (profiles: [Fields], recovery: URL?) {
         let name = try Self.name(name)
         let url = path(name)
         let payloadSchema = payloadVersion?.current ?? versions.upperBound
@@ -213,16 +218,54 @@ struct ProfileStore {
             guard shortcuts is Fields else { throw ProfileFailure.invalidShortcuts }
             fields["shortcuts"] = ProfileShortcuts.normalize(shortcuts, retired: retiredActions)
         }
-        try BackendFiles.withLock(at: writerLock) {
+        let recovery = try BackendFiles.withLock(at: writerLock) { () -> URL? in
+            if repairingCorruptJSON {
+                do {
+                    let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+                    guard type == .typeRegular else { throw CocoaError(.fileWriteUnknown) }
+                } catch CocoaError.fileReadNoSuchFile {
+                    // A new name has no existing file to inspect.
+                }
+            }
             let previous = try BackendFiles.read(url)
+            var backup: URL?
             var keepOpaqueShortcuts = false
-            if let previous, let existing = try editable(previous)["shortcuts"] as? Fields,
-               existing[ProfileShortcuts.marker] != nil {
-                let incoming = ProfileShortcuts.version(fields["shortcuts"] as? Fields ?? [:])
-                let canReplace = ProfileShortcuts.version(existing).map { $0 <= (incoming ?? 0) } ?? false
-                if !canReplace {
-                    keepOpaqueShortcuts = true
-                    fields["shortcuts"] = NSNull()
+            if let previous {
+                let existing: Fields
+                let envelope: Data
+                do {
+                    existing = try editable(previous)
+                    envelope = previous
+                } catch BackendStorageError.malformed where repairingCorruptJSON {
+                    // Only a missing final object terminator can be proven here.
+                    // Parser limits and arbitrary damaged/future data are not repair candidates.
+                    guard previous.count <= 64 * 1024 else { throw BackendStorageError.malformed }
+                    envelope = previous + [UInt8(ascii: "}")]
+                    existing = try BackendFiles.json(envelope)
+                }
+                if repairingCorruptJSON {
+                    // Reject unknown keys before scanning the source once per envelope field.
+                    _ = try decode(existing, at: url)
+                    guard try OpaqueProfile.hasUniqueEnvelope(existing, in: envelope) else {
+                        throw BackendStorageError.malformed
+                    }
+                }
+                if let existing = existing["shortcuts"] as? Fields, existing[ProfileShortcuts.marker] != nil {
+                    let incoming = ProfileShortcuts.version(fields["shortcuts"] as? Fields ?? [:])
+                    let canReplace = ProfileShortcuts.version(existing).map { $0 <= (incoming ?? 0) } ?? false
+                    if !canReplace {
+                        keepOpaqueShortcuts = true
+                        fields["shortcuts"] = NSNull()
+                    }
+                }
+                if envelope != previous {
+                    guard !keepOpaqueShortcuts else { throw BackendStorageError.malformed }
+                    let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+                    guard type == .typeRegular else { throw CocoaError(.fileWriteUnknown) }
+                    let retained = url.appendingPathExtension("corrupt-" + UUID().uuidString)
+                    try BackendFiles.write(previous, to: retained, exclusive: true)
+                    guard try BackendFiles.read(retained) == previous else { throw BackendStorageError.fileChanged }
+                    backup = retained
                 }
             }
             var bytes = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
@@ -232,8 +275,9 @@ struct ProfileStore {
             try BackendFiles.write(bytes, to: url) {
                 guard try BackendFiles.read(url) == previous else { throw BackendStorageError.fileChanged }
             }
+            return backup
         }
-        return try list()
+        return (try list(), recovery)
     }
 
     func delete(_ name: Any?) throws -> [Fields] {

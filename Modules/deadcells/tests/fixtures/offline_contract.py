@@ -741,6 +741,84 @@ def check_profile_files(exchange, home):
     }
 
 
+def check_corrupt_profile_replacement(exchange, home):
+    profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
+    profiles.mkdir(parents=True)
+
+    def profile_path(name):
+        return profiles / (sha256(name.encode()) + ".json")
+
+    def profile(name, **extra):
+        raw = {"name": name, "schemaVersion": 1, "gameID": "deadcells",
+               "features": {"infiniteHealth": False, "gameSpeed": 1}, "updatedAt": "2026-01-01", **extra}
+        return json.dumps(raw, separators=(",", ":")).encode()
+
+    def at_repair_limit(document, length):
+        prefix = document[:-1]
+        return prefix + b" " * (length - len(prefix))
+
+    broken = profile_path("Repair")
+    original = at_repair_limit(profile("Repair", shortcuts={"_layoutVersion": 2}), 64 * 1024)
+    broken.write_bytes(original)
+    # The deep file is genuinely valid JSON, not a broken truncation.
+    deep = profile("Deep")[:-1] + b',"extra":' + b'[' * 1024 + b'0' + b']' * 1024 + b'}'
+    protected = {
+        "Deep": deep,
+        "TooWide": at_repair_limit(profile("TooWide"), 64 * 1024 + 1),
+        "EarlyEOF": b'{"name":"EarlyEOF","features":{',
+        "WrongGame": profile("WrongGame", gameID="hades"),
+        "UnknownVersionType": profile("UnknownVersionType", schemaVersion="1"),
+        "UnknownField": profile("UnknownField", futureMetadata={"keep": True}),
+        # A broad but small object must not cause a document scan per unknown key under the writer lock.
+        "WideEnvelope": profile("WideEnvelope", **{f"k{i}": 0 for i in range(4096)})[:-1],
+        "WrongName": profile("Other")[:-1],
+        "FutureMissingBrace": profile("FutureMissingBrace", schemaVersion=9)[:-1],
+        "FutureShortcuts": profile("FutureShortcuts", shortcuts={"_layoutVersion": 9})[:-1],
+        "DuplicateSchema": b'{"schemaVersion":1,' + profile("DuplicateSchema")[1:-1],
+        # A valid schema integer wider than binary64 can represent.
+        "FutureWideNumber": b'{"schemaVersion":' + b'9' * 350 + b',"name":"FutureWideNumber"}',
+    }
+    for name, data in protected.items():
+        profile_path(name).write_bytes(data)
+    unreadable = profile_path("Unreadable")
+    unreadable.mkdir()
+    (unreadable / "owned").write_bytes(b"leave in place")
+
+    listed, load, delete, unrelated, *refused = exchange(
+        request("malformed-list", "list_profiles"),
+        request("malformed-load", "load_profile", name="Repair"),
+        request("malformed-delete", "delete_profile", name="Repair"),
+        request("not-a-file", "save_profile", name="Unreadable"),
+        *(request(f"protected-{name}", "save_profile", name=name) for name in protected),
+    )
+    assert result(listed)["profiles"] == [], listed
+    for reply in (load, delete, *refused):
+        refusal(reply, "profile_read_failed", "deadcells.error.profileReadFailed")
+    refusal(unrelated, "profile_write_failed", "deadcells.error.profileWriteFailed")
+    assert broken.read_bytes() == original
+    assert all(profile_path(name).read_bytes() == data for name, data in protected.items())
+    assert (unreadable / "owned").read_bytes() == b"leave in place"
+    assert not list(profiles.glob("*.corrupt-*"))
+
+    _, saved, loaded = exchange(
+        request("set-recovery-speed", "set_desired", feature="gameSpeed", value=1.75),
+        request("explicit-replacement", "save_profile", name="Repair", shortcuts={"_layoutVersion": 2}),
+        request("read-replacement", "load_profile", name="Repair"),
+    )
+    receipt = result(saved)
+    assert [item["name"] for item in receipt["profiles"]] == ["Repair"], receipt
+    backup = Path(receipt["profileRecoveryPath"])
+    assert backup.parent == profiles and backup.name.startswith(broken.name + ".corrupt-"), receipt
+    assert backup.read_bytes() == original and stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert result(loaded)["desired"] == {**DEFAULTS, "gameSpeed": 1.75}
+    assert json.loads(broken.read_bytes())["features"]["gameSpeed"] == 1.75
+
+    saved_again, = exchange(request("ordinary-replacement", "save_profile", name="Repair"))
+    assert "profileRecoveryPath" not in result(saved_again)
+    assert set(profiles.glob("*.corrupt-*")) == {backup} and backup.read_bytes() == original
+    assert all(profile_path(name).read_bytes() == data for name, data in protected.items())
+
+
 def check_workshop_rules(exchange, home):
     data = {"sheets": [
         {"name": "hero", "lines": [{
@@ -840,6 +918,8 @@ def main(root, worker):
     check_workshop_rules(exchange, home)
     exchange, _, home = session("profile-files")
     check_profile_files(exchange, home)
+    exchange, _, home = session("corrupt-profile-replacement")
+    check_corrupt_profile_replacement(exchange, home)
     print(f"Dead Cells independent offline contract: {claimed} Swift Host replies")
 
 
