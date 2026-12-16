@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-from importlib import import_module
 import json
 from pathlib import Path
 import sys
@@ -15,10 +14,10 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+from Tools.command_metadata import load_command_rows, parse_command_contract  # noqa: E402
 from Tools.headless_worker import WorkerSession  # noqa: E402
 from Tools.module_inventory import find_module_manifest  # noqa: E402
 from core.framing import decode_json  # noqa: E402
-from core.module_location import ModuleLocation, use_module_location  # noqa: E402
 from reference_module_project import MODULE_ID, create_project  # noqa: E402
 
 
@@ -34,11 +33,11 @@ def difference(before: dict, after: dict) -> dict:
 
 
 def contract(manifest: Path) -> dict:
-    spec = json.loads(manifest.read_text())["commandContract"]
-    package, function = spec["metadata"].split(":")
-    with use_module_location(ModuleLocation(manifest.parents[1], "source")):
-        rows = getattr(import_module(package), function)()
-    return {"hello": spec["defaultTimeoutSeconds"], **{row["name"]: row["timeoutSeconds"] for row in rows}}
+    spec = parse_command_contract(json.loads(manifest.read_text(encoding="utf-8")))
+    if spec is None:
+        raise ValueError(f"{manifest}: module does not declare commandContract.")
+    return {"hello": spec.default_timeout_seconds,
+            **{row["name"]: row["timeoutSeconds"] for row in load_command_rows(manifest)}}
 
 
 def parse_request(raw: str) -> dict:

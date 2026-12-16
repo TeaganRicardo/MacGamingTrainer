@@ -1,5 +1,6 @@
-"""One module-only edit drives the Host binding and both offline workers."""
+"""Aligned module-local controls drive the Host binding and both offline workers."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -40,20 +41,34 @@ def check(root):
     source = module / "backend/cheats.py"
     original = source.read_text()
     output = module / "frontend/Generated/ReferenceFixtureCommand.generated.swift"
-    for before, after, reason in [
-        ("'set_gold'", "'not_registered'", "unknown commands"),
-        ("id='gold'", "id='sampleFeature'", "Duplicate cheat id"),
-        ("default_value=0", "shortcut_id='toggleFeature', default_value=0", "Duplicate shortcut_id"),
-        ("(0, 9999)", "(4, 3)", "Invalid standard"),
-        ("default_value=0", "default_value=10000", "Invalid standard"),
-        ("default_value=False", "default_value=0", "Invalid standard"),
-        ("'referenceFixture.metric.gold'", "'missing.label'", "missing.label"),
+    contract = module / "commands.json"
+    original_commands = contract.read_text()
+    original_rows = json.loads(original_commands)
+
+    def customize(rows, name, changes):
+        control, = next(row["controls"] for row in rows if row["name"] == name)
+        control.update(changes)
+
+    for name, changes, reason in [
+        ("set_gold", {"id": "sampleFeature"}, "Duplicate generated control ID"),
+        ("set_gold", {"shortcutId": "toggleFeature"}, "Duplicate generated shortcut ID"),
+        ("set_gold", {"bounds": [4, 3]}, "Invalid standard"),
+        ("set_gold", {"default": 10000}, "Invalid standard"),
+        ("set_enabled", {"default": 0}, "Invalid standard"),
+        ("set_gold", {"labelKey": "missing.label"}, "missing.label"),
     ]:
-        source.write_text(original.replace(before, after))
+        rows = deepcopy(original_rows)
+        customize(rows, name, changes)
+        contract.write_text(json.dumps(rows))
         failed = tool(project, "generate_module_commands.py", MODULE_ID, output, check=False)
         assert failed.returncode and reason in failed.stderr, failed
+    rows = deepcopy(original_rows)
+    next(row for row in rows if row["name"] == "set_gold")["name"] = "invalid command"
+    contract.write_text(json.dumps(rows))
+    invalid = tool(project, "generate_module_commands.py", MODULE_ID, output, check=False)
+    assert invalid.returncode and "invalid or duplicate Swift command name" in invalid.stderr, invalid
+    contract.write_text(original_commands)
 
-    source.write_text(original)
     for language in ("en", "zh-CN"):
         path = module / f"frontend/Presentation/Localization/reference_fixture.{language}.json"
         table = path.read_text()
@@ -61,9 +76,13 @@ def check(root):
         data["entries"]["referenceFixture.metric.gold"] = " "
         path.write_text(json.dumps(data))
         failed = tool(project, "generate_module_commands.py", MODULE_ID, output, check=False)
-        assert failed.returncode and "non-empty zh_cn and en" in failed.stderr, failed
+        assert failed.returncode and "missing or empty label referenceFixture.metric.gold" in failed.stderr, failed
         path.write_text(table)
 
+    rows = deepcopy(original_rows)
+    customize(rows, "set_gold", {"default": 17, "bounds": [3, 73]})
+    customize(rows, "set_enabled", {"default": True})
+    contract.write_text(json.dumps(rows))
     source.write_text(original.replace("(0, 9999)", "(3, 73)").replace("default_value=0", "default_value=17")
                       .replace("default_value=False", "default_value=True"))
     tool(project, "generate_module_commands.py", MODULE_ID, output)

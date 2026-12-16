@@ -4,6 +4,7 @@ import json
 import sys
 import unicodedata
 
+from generate_module_commands import render_manifest_commands
 from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest
 from module_support import (
     ROOT, ManifestError, app_spec_from_manifest, load_manifest, load_product_declaration, normalized_manifest,
@@ -61,6 +62,10 @@ def _sibling_product_frontend_identities(selected, product_ids):
 
 def _validate(game_ids, *, strict=True):
     manifests = [load_manifest(game_id) for game_id in game_ids]
+    for manifest in manifests:
+        if manifest.command_contract is not None:
+            path = ROOT / manifest.manifest_relative_path
+            render_manifest_commands(path, manifest.raw, manifest.command_contract)
     selected_ids = {manifest.id for manifest in manifests}
     identities = [(manifest.id, manifest.app) for manifest in manifests]
     executable = manifests[0].app.executable if manifests else None

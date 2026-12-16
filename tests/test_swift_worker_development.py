@@ -144,8 +144,10 @@ def run(project, repeats):
     manifest.write_text(json.dumps(spec))
     assert generated.name in build(project)["compiled"]
     assert "Changed Fixture" in json.dumps(exercise(project)[0])
-    contract = module / "backend/command_contract.py"
-    contract.write_text(contract.read_text().replace("_spec('status',", "_spec('status', timeout=7.5,"))
+    contract = module / "commands.json"
+    rows = json.loads(contract.read_text())
+    next(row for row in rows if row["name"] == "status")["timeoutSeconds"] = 7.5
+    contract.write_text(json.dumps(rows))
     assert generated.name in build(project)["compiled"]
     assert "case .status: return 7.5" in generated.read_text()
 

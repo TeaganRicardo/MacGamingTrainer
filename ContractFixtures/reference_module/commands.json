@@ -1,0 +1,29 @@
+[
+  {"name": "status", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "connect", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "disconnect", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "set_enabled", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true, "controls": [
+    {"id": "sampleFeature", "kind": "toggle", "labelKey": "referenceFixture.feature.sample", "valueParam": "value", "fixedParams": {}, "shortcutId": "toggleFeature", "default": false, "bounds": null}
+  ]},
+  {"name": "set_gold", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "controls": [
+    {"id": "gold", "kind": "value", "labelKey": "referenceFixture.metric.gold", "valueParam": "value", "fixedParams": {}, "shortcutId": null, "default": 0, "bounds": [0, 9999]}
+  ]},
+  {"name": "disable_all", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "list_profiles", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "load_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "delete_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "diagnostics", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "fail", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_inventory", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_open", "timeoutSeconds": 35.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_target", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_query", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_detail", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_stage", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_unstage", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_review", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_cancel", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_apply", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_close", "timeoutSeconds": 10.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false}
+]
