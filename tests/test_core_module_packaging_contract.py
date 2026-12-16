@@ -358,6 +358,7 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
 
         (backend / "games").mkdir(parents=True)
         shutil.copytree(ROOT / "Backend/core", backend / "core")
+        shutil.copy2(ROOT / "Tools/manifest_contract.py", backend / "manifest_contract.py")
         shutil.copy2(ROOT / "Backend/games/__init__.py", backend / "games/__init__.py")
         (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
         shutil.copytree(fixture / "backend", reference / "backend")

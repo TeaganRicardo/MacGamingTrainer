@@ -8,17 +8,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 from module_inventory import ModuleInventoryError, discover_module_ids
 import test_platform
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "Backend"
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
-
-from core.module_manifest import ManifestError, _parse_app_resources  # noqa: E402,I001
+from manifest_contract import ManifestError, _parse_app_resources
 SINGLE_SHARD_THRESHOLD_SECONDS = 360
 SINGLE_SHARD_MAX_TESTS = 4
 

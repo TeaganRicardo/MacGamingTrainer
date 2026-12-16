@@ -126,7 +126,7 @@ Rules are tagged by how they are enforced:
    - Never hardcode or duplicate versions, build IDs, UUIDs, or SHA-256 hashes in Python/Swift code, workflows, or docs — read them from their owner.
    - Verify native images fail-closed against `supportedBuild` using [`Backend/core/macho.py`](../../Backend/core/macho.py) (`AGENTS.md` Hard Rule #4).
 
-2. **Manifest Blocks & Packaged Resources (`Backend/core/module_manifest.py`)** `[CI-enforced]`
+2. **Manifest Blocks & Packaged Resources (`Tools/manifest_contract.py`)** `[CI-enforced]`
    - Validate all manifests with `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py`.
    - Required blocks: `targetApplication` (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`) and `commandContract`.
    - Capability blocks as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` (LLDB Python, debugger entitlement, `processTimeWarp`, build-verified `luaScripts`), and `appResources` (including `SidebarIcon.icns`).
