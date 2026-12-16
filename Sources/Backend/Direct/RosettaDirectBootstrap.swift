@@ -83,11 +83,15 @@ enum RosettaDirectBootstrap {
     }
 
     private static func perform(_ request: Request, _ prepare: () throws -> RosettaDirectPlan) -> [String: Any] {
-        func reply(_ refusal: Refusal?, released: Bool) -> [String: Any] {
+        func reply(_ refusal: Refusal?, released: Bool, boundary: [String: Any]? = nil) -> [String: Any] {
             let state: [String: Any] = ["pid": released ? NSNull() : request.pid, "pendingResumePid": NSNull(),
                                         "cleanupPending": !released, "tainted": refusal?.tainted == true]
-            if let refusal { return ["id": request.id, "state": state, "error": ["code": refusal.code]] }
-            return ["id": request.id, "state": state, "result": true]
+            var answer: [String: Any] = ["id": request.id, "state": state]
+            if let refusal { answer["error"] = ["code": refusal.code] } else { answer["result"] = true }
+            // Which thread stopped at the boundary, for a module's diagnostics.
+            // The outcome is classified from the fields above alone.
+            answer["boundaryThread"] = boundary
+            return answer
         }
         guard request.isCurrent else { return reply(Refusal(code: "not_connected", tainted: false), released: true) }
         guard let debugger = try? RosettaDebugserver(pid: request.pid) else {
@@ -102,7 +106,7 @@ enum RosettaDirectBootstrap {
             do { plan = try prepare() } catch { throw Refusal.incompatible }
             try install(plan, request, through: debugger, until: end)
         } catch { refusal = classify(error) }
-        return reply(refusal, released: debugger.close(within: 5))
+        return reply(refusal, released: debugger.close(within: 5), boundary: debugger.boundary.json)
     }
 
     private static func classify(_ error: Error) -> Refusal {

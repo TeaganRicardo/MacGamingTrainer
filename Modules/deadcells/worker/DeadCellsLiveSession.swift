@@ -17,6 +17,10 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     /// must not stop the same process again; a new process may try. A game
     /// that drew no frame in time may draw one later, so that one is not kept.
     private var refused: (lifetime: ProcessLifetime, failure: WorkerFailure)?
+    /// For the live test path only: the game the last read located, and what
+    /// the last first connection reported about the thread it stopped.
+    private(set) var locatedPID: Int32?
+    private(set) var boundaryThread: [String: Any]?
 
     init(dataDirectory: URL) throws {
         let manifest = WorkerConfiguration.manifestURL
@@ -39,9 +43,14 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
             close()
         }
         guard let target = try locate() else { return .stopped }
+        locatedPID = target.lifetime.pid
         if let refused, refused.lifetime.same(target.lifetime) { throw refused.failure }
+        boundaryThread = nil
         let fresh = try DeadCellsLiveSession(target, game: game, helper: helper, journal: journal) {
-            try DeadCellsDirect.handoff($0, target: target)
+            [weak self] request in
+            let reply = try DeadCellsDirect.handoff(request, target: target)
+            self?.boundaryThread = reply["boundaryThread"] as? [String: Any]
+            return reply
         }
         session = fresh
         do { return try keeping(fresh) { try fresh.connect() } }

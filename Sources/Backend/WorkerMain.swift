@@ -57,13 +57,18 @@ enum WorkerMain {
                 try? FileManager.default.removeItem(at: root)
             }
         }
-        let dataDirectory = URL(fileURLWithPath: home, isDirectory: true)
-            .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-            .appendingPathComponent(identity.gameID, isDirectory: true)
-        let adapter = try SelectedWorkerAdapter(dataDirectory: dataDirectory)
+        let adapter = try SelectedWorkerAdapter(dataDirectory: dataDirectory(home: home))
         defer { adapter.close() }
         let router = try WorkerRouter(adapter: adapter)
         try serve(channel, router)
+    }
+
+    /// The game's own data, shared by every worker for it, so a recovery
+    /// journal fences a game process across workers.
+    static func dataDirectory(home: String) -> URL {
+        URL(fileURLWithPath: home, isDirectory: true)
+            .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
+            .appendingPathComponent(WorkerConfiguration.identity.gameID, isDirectory: true)
     }
 
     private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter) throws {
