@@ -265,6 +265,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     }
     previous = dict(current)
     for version, omitted in [
+        (8, ["criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"]),
+        (7, ["dodgeBonus", "dashIntervalMultiplier"]),
         (6, ["autoFishing", "freezeTightDeadline"]),
         (5, ["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier", "resourceMultiplier", "resourceLocks"]),
         (4, ["fishingChance", "chaosGateChance"]),

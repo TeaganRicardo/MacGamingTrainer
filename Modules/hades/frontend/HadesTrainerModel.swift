@@ -884,7 +884,7 @@ final class HadesTrainerModel: TrainerHostModel {
             current = number(feature)
             if feature == .dashBonus {
                 range = 0...20
-            } else if feature == .dodgeBonus {
+            } else if feature == .dodgeBonus || feature == .criticalBonus {
                 range = 0...100
             } else if feature == .moneyMultiplier || feature == .resourceMultiplier {
                 range = 1...100
