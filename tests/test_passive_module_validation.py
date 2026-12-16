@@ -48,18 +48,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     good = validate(checkout, "--all", "--json")
     assert good.returncode == 0, good.stderr
     manifest = json.loads(good.stdout)
-    assert [module["id"] for module in manifest] == sorted(
-        path.parent.name for path in (checkout / "Modules").glob("*/module.json")
-    )
+    declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
+    assert [module["id"] for module in manifest] == sorted(declarations)
     assert {module["hostProtocolVersion"] for module in manifest} == {6}
     assert all(row["frontend"]["sourceDirectory"] for row in manifest)
-    assert next(row for row in manifest if row["id"] == "hades")["saveManagement"]["supported"]
+    save_modules = {key for key, path in declarations.items() if json.loads(path.read_bytes()).get("saveManagement")}
+    assert save_modules
+    assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
 
-    path = checkout / "Modules/hades/module.json"
+    module_id = min(save_modules)
+    path = declarations[module_id]
     invalid = json.loads(path.read_bytes())
     invalid["protocolVersion"] = True
     path.write_text(json.dumps(invalid))
-    result = validate(checkout, "hades")
+    result = validate(checkout, module_id)
     assert result.returncode == 2 and "protocolVersion must be a positive integer." in result.stderr, result
 
 # The fallback gets the very same declaration; no dependency on a source
