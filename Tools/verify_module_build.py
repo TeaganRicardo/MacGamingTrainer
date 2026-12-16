@@ -31,6 +31,11 @@ HOST_RESOURCE_ROOTS = {
     'Backend', 'Python', 'Modules', 'en.lproj', 'zh-CN.lproj',
 }
 
+PYTHON_RUNTIME_PATH = re.compile(
+    r'(?:^|/)(?:libpython[^/]*|python(?:[23]\d*(?:\.\d+)*)?(?:\.framework|\.zip)?)(?=/|$)', re.I,
+)
+PYTHON_FILE_SUFFIXES = {'.py', '.pyc', '.pyo', '.pyw', '.pyz', '.pyzw'}
+
 
 def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False):
     manifest = load_selection(game_id, swift_worker=swift_worker)
@@ -244,16 +249,23 @@ def _verify_worker_signature(worker, manifest, module):
             raise ValueError(f'Swift worker entitlements mismatch ({arch}): {worker}')
 
 
+def _verify_no_python_payload(app):
+    # A signed bundle can still have nested resources outside the backend inventory.
+    for path in app.rglob('*'):
+        relative = path.relative_to(app)
+        if relative.suffix.lower() in PYTHON_FILE_SUFFIXES or PYTHON_RUNTIME_PATH.search(relative.as_posix()):
+            raise ValueError(f'Unexpected Python payload in Swift-only App: {relative}')
+
+
 def _verify_no_python_linkage(binary):
     # Inspect the submitted Mach-O, not the builder's libraries or PATH.
     dependencies = subprocess.run(
         ['xcrun', 'otool', '-arch', 'all', '-L', str(binary)],
         check=True, capture_output=True, text=True,
     ).stdout
-    python_path = re.compile(r'(?:^|/)(?:libpython[^/]*|python3?(?:\.framework)?)(?=/|$)', re.I)
     for line in dependencies.splitlines():
         library, version, _ = line.strip().partition(' (compatibility version ')
-        if version and python_path.search(library):
+        if version and PYTHON_RUNTIME_PATH.search(library):
             raise ValueError(f'Unexpected Python linkage in Swift-only App: {binary}: {library}')
 
 
@@ -375,6 +387,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     if not manifest.python_ids:
         _verify_swift_only_host_layout(app, executable)
     if require_python_free:
+        _verify_no_python_payload(app)
         _verify_no_python_linkage(executable)
     if linked_sdk is not None:
         _verify_executable_build_version(executable, manifest, linked_sdk)
@@ -516,7 +529,7 @@ def main(argv=None):
     parser.add_argument('game_id')
     parser.add_argument('--swift-worker', metavar='ID', help='require a declared packaged Swift worker for ID')
     parser.add_argument('--require-python-free', action='store_true',
-                        help='refuse selections that need Python and check the shipped Mach-O linkages')
+                        help='refuse Python selections, nested Python payloads and Python linkages in declared Mach-O files')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='write the App to this ZIP, then verify a fresh extraction of the ZIP, '

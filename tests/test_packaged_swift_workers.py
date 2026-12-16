@@ -179,6 +179,21 @@ os.execv({compiler!r}, [{compiler!r}, *args])
                         ]) == 0
                     started = [call.args[0][0].name for call in sessions.call_args_list]
                     assert started == [f"{game}-worker" for game in swift], started
+
+                    if not python:
+                        nested = contents / "Resources/en.lproj/nested"
+                        nested.mkdir(parents=True, exist_ok=True)
+                        (nested / "package_test.py").write_text("# harmless nested Python source\n")
+                        sign(app)
+                        verify_module_build.write_archive(app, archive)
+                        # The exact re-extracted ZIP is still signed and otherwise valid.
+                        verify_module_build.verify_archive(name, archive)
+                        try:
+                            verify_module_build.verify_archive(name, archive, require_python_free=True)
+                        except ValueError as error:
+                            assert "en.lproj/nested/package_test.py" in str(error), error
+                        else:
+                            raise AssertionError("signed ZIP with nested Python source passed strict verification")
                 else:
                     verify_module_build._probe_local_workers(app, selection)
                 if name == "all":

@@ -181,6 +181,29 @@ def test_python_free_check_refuses_dead_cells_without_overwriting_archive():
             assert archive.read_bytes() == b"unchanged"
 
 
+def test_python_free_check_checks_nested_payload():
+    with tempfile.TemporaryDirectory(prefix="mgt-python-free-nested-") as temporary:
+        app = Path(temporary)
+        nested = app / "Contents/Resources/en.lproj/nested"
+        nested.mkdir(parents=True)
+        for filename in ("Localizable.strings", "python-help.txt"):
+            (nested / filename).touch()
+        verify_module_build._verify_no_python_payload(app)
+        for relative in ("__pycache__/fixture.CPYTHON-315.PYC",
+                         "Python.framework/Versions/3.15/Python", "python315.zip"):
+            with tempfile.TemporaryDirectory(dir=nested) as case:
+                stray = Path(case) / relative
+                stray.parent.mkdir(parents=True, exist_ok=True)
+                stray.touch()
+                try:
+                    verify_module_build._verify_no_python_payload(app)
+                except ValueError as error:
+                    assert relative.split("/")[0] in str(error)
+                else:
+                    raise AssertionError(f"Nested Python payload passed verification: {relative}")
+        verify_module_build._verify_no_python_payload(app)
+
+
 def test_python_free_check_inspects_mach_o_linkage_in_all_slices():
     binary = Path("/package/Standalone App.app/Contents/Helpers/worker")
     listing = (
@@ -361,6 +384,7 @@ if __name__ == "__main__":
     test_swift_worker_requires_selected_helper_and_never_falls_back()
     test_swift_only_layout_rejects_python_outside_resources()
     test_python_free_check_refuses_dead_cells_without_overwriting_archive()
+    test_python_free_check_checks_nested_payload()
     test_python_free_check_inspects_mach_o_linkage_in_all_slices()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()

@@ -76,8 +76,10 @@ true` in the Dead Cells manifest there only, and run
 `./build.sh --swift-worker deadcells deadcells`. Use distinct output directories.
 Run `python3 Tools/verify_module_build.py deadcells --dist-dir DIST --archive ZIP --linked-sdk 27.2 --probe-local-workers`
 with the pinned build interpreter. Add `--require-python-free` to require an
-interpreter-free selection and check the extracted Mach-O files. The flag does
-not change selection or package contents.
+interpreter-free selection, scan the whole extracted bundle for Python files
+and check the declared Mach-O load dependencies. A re-signed control ZIP
+with a Python script hidden inside a localization folder is refused in this mode.
+The flag does not change selection or package contents.
 
 The 31-request offline rollback above passed again using these workers. The
 Swift worker was extracted to a path with spaces and Chinese characters and
