@@ -22,7 +22,7 @@ from games.hades.cheats import to_runtime_features
 from games.hades.preferences import HadesPreferenceStore
 from games.hades.profiles import HadesProfileStore
 from games.hades.recovery import HadesRecoveryJournal
-from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES
+from games.hades.schema import DEFAULT_FEATURES, DEFAULT_PREFERENCES, PREFERENCE_SCHEMA_VERSION
 
 
 def patched_environment(root, *, installed=True, lldb_ok=True, python_ok=True, rosetta_ok=True, mailbox_ok=True,
@@ -262,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
 
     path = adapter.profiles.path('战斗')
     document = json.loads(path.read_text())
-    assert document['schemaVersion'] == 7, 'a Profile must identify the current feature set as schema 7'
+    assert document['schemaVersion'] == PREFERENCE_SCHEMA_VERSION, 'a Profile must identify the current feature set'
     schema_one_set = {
         {'infiniteHealth': 'fullHealth', 'infiniteMoney': 'moneyNoDecrease',
          'infiniteRerolls': 'rerollsNoDecrease', 'forceEnableRerolls': 'forceRerolls'}.get(key, key): value
@@ -270,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         if key not in {'boonForceLegendary', 'boonForceDuo', 'fishingChance', 'chaosGateChance',
                        'healthLock', 'moneyLock', 'rerollsLock',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 1, 'features': schema_one_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-1 Profile did not migrate'
@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         for key, value in document['features'].items()
         if key not in {'boonForceLegendary', 'boonForceDuo', 'fishingChance', 'chaosGateChance',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     path.write_text(json.dumps({
         **document,
@@ -296,7 +296,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         key: value for key, value in document['features'].items()
         if key not in {'boonForceLegendary', 'boonForceDuo', 'fishingChance', 'chaosGateChance',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 3, 'features': schema_three_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-3 Profile did not migrate'
@@ -304,14 +304,14 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         key: value for key, value in document['features'].items()
         if key not in {'fishingChance', 'chaosGateChance',
                        'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 4, 'features': schema_four_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-4 Profile did not migrate'
     schema_five_set = {
         key: value for key, value in document['features'].items()
         if key not in {'autoFishing', 'freezeTightDeadline', 'moneyMultiplierEnabled', 'resourceMultiplierEnabled',
-                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks'}
+                       'moneyMultiplier', 'resourceMultiplier', 'resourceLocks', 'dodgeBonus', 'dashIntervalMultiplier'}
     }
     path.write_text(json.dumps({**document, 'schemaVersion': 5, 'features': schema_five_set}))
     assert adapter.profiles.load('战斗') == document['features'], 'a schema-5 Profile did not migrate'
@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
         rejected('profile_read_failed', lambda: adapter.profiles.load('战斗'))
         assert json.loads(path.read_text()) == malformed, 'reading modified an invalid profile'
     # A newer Profile stays visible and can be managed by its stored identity.
-    newer = json.dumps({**document, 'schemaVersion': 8, 'features': {'futureFeature': True}})
+    newer = json.dumps({**document, 'schemaVersion': PREFERENCE_SCHEMA_VERSION + 1, 'features': {'futureFeature': True}})
     path.write_text(newer)
     try:
         adapter.dispatch('load_profile', {'name': '战斗'}, 'load-newer')
@@ -338,7 +338,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-management-') as directory:
     finally:
         logging.disable(logging.NOTSET)
     assert [row['name'] for row in listed] == ['恢复', '战斗'], listed
-    assert listed[1]['newerSchemaVersion'] == '8'
+    assert listed[1]['newerSchemaVersion'] == str(PREFERENCE_SCHEMA_VERSION + 1)
     assert 'shortcuts' not in listed[1]
     assert path.read_text() == newer, 'a Profile from a newer Trainer was modified'
     path.write_text(json.dumps(document))

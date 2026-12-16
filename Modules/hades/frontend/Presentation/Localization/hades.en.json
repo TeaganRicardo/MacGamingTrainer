@@ -437,6 +437,8 @@
     "hades.moveSpeedMultiplier": "Move Speed Multiplier",
     "hades.attackSpeedMultiplier": "Attack Speed Multiplier",
     "hades.dashBonus": "Additional Dashes",
+    "hades.dodgeBonus": "Bonus Dodge Chance",
+    "hades.dashIntervalMultiplier": "Dash Interval Multiplier",
     "hades.rerolls": "Rerolls",
     "hades.godGauge": "God Gauge",
     "hades.acquire": "Acquire",

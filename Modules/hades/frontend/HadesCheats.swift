@@ -173,6 +173,20 @@ package enum HadesCheatCatalog {
                 action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
             ),
             TrainerCheatDefinition(
+                id: "dodgeBonus",
+                kind: .value,
+                label: .key("hades.dodgeBonus"),
+                icon: .dodge,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
+                id: "dashIntervalMultiplier",
+                kind: .value,
+                label: .key("hades.dashIntervalMultiplier"),
+                icon: .dash,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
                 id: "moneyMultiplier",
                 kind: .value,
                 label: .key("hades.moneyMultiplier"),
