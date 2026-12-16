@@ -15,6 +15,7 @@ from games.hades import (  # noqa: E402
     simulation_time_warp as hades_time_warp,
 )
 from games.hades.command_contract import command_metadata as hades_command_metadata  # noqa: E402
+from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_budget_audit,
     check_command_contract_codegen,
@@ -48,6 +49,7 @@ assert module_support.load_manifest("hades").requirements.lua_scripts == ("runti
 
 # 4. Command contract codegen parity, Swift flag check, and watchdog aggregate budgets.
 check_command_contract_codegen("hades")
+check_legacy_command_metadata(ROOT / "Modules/hades/module.json")
 check_command_budget_audit("hades")
 
 hades_timeouts = {row["name"]: float(row["timeoutSeconds"]) for row in hades_command_metadata()}
