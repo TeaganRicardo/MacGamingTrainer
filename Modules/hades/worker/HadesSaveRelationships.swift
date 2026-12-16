@@ -293,6 +293,10 @@ extension HadesLuaBrowser {
                 // addressable. A direct visit to the table shows every occurrence.
                 if keys.count == 3, keys[1].display == "Resources",
                    groups["resource:" + keys[2].display] != nil { return }
+                if keys.count == 3, keys[1].display == "QuestStatus",
+                   groups["prophecy:" + keys[2].display]?.contains(where: {
+                       $0["id"] as? String == "prophecyStatus:" + keys[2].display
+                   }) == true { return }
                 try append(writable(row, keys: keys), keys: keys)
             }
             guard depth > 0 || !query.isEmpty, case .table(_, let entries) = node else { return }
@@ -339,6 +343,11 @@ extension HadesLuaBrowser {
                     }
                     try semantic(row, keys: keys)
                 }
+            }
+
+            for field in HadesSaveProgress.fields(document, catalog: catalog, domain: domain,
+                                                  includeMissing: !words.isEmpty) {
+                try semantic(field.row(catalog, language), keys: [.string(Data(field.key.utf8))])
             }
 
             // Index each root table once. Ambiguous roots have no unique
