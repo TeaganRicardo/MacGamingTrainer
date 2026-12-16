@@ -16,6 +16,18 @@ private func until(_ message: String, _ condition: () -> Bool) {
     require(condition(), message)
 }
 
+@MainActor private func pumpNativeEvent() {
+    if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) {
+        NSApp.sendEvent(event)
+    }
+    pump(0.01)
+}
+
+@MainActor private final class MenuSelection {
+    var opened = false
+    var pressedReturn = false
+}
+
 private func fields(_ view: NSView) -> [NSTextField] {
     (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields)
 }
@@ -23,7 +35,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
 /// Use the real SwiftUI popup. AppKit tracks menus in a nested run loop,
 /// so post arrow and Return events there, scoped to this fixture's window.
 @MainActor private func choose(
-    _ title: String, pickerLabel: String, in window: NSWindow
+    _ title: String, pickerLabel: String, in window: NSWindow, openWithClick: Bool = false
 ) {
     let root = window.contentView!
     let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
@@ -34,11 +46,14 @@ private func fields(_ view: NSView) -> [NSTextField] {
     }
     until("picker \(pickerLabel) did not become enabled and visible") { readyPicker() != nil }
     let picker = readyPicker()!
+    let selection = MenuSelection()
     let observer = NotificationCenter.default.addObserver(
         forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
     ) { note in
         MainActor.assumeIsolated {
             let menu = note.object as! NSMenu
+            guard menu.items.contains(where: { $0.title == title }) else { return }
+            selection.opened = true
             let deadline = Date().addingTimeInterval(3)
             let timer = Timer(timeInterval: 0.08, repeats: true) { timer in
                 MainActor.assumeIsolated {
@@ -54,7 +69,10 @@ private func fields(_ view: NSView) -> [NSTextField] {
                         context: nil, characters: key, charactersIgnoringModifiers: key,
                         isARepeat: false, keyCode: accept ? 36 : 125
                     )!
-                    if accept { timer.invalidate() }
+                    if accept {
+                        selection.pressedReturn = true
+                        timer.invalidate()
+                    }
                     NSApp.postEvent(event, atStart: true)
                 }
             }
@@ -63,7 +81,27 @@ private func fields(_ view: NSView) -> [NSTextField] {
     }
     defer { NotificationCenter.default.removeObserver(observer) }
     require(NSApp.isActive && window.isKeyWindow, "fixture lost the native picker window")
-    require(picker.press(), "could not open picker \(pickerLabel) by accessibility action")
+    if openWithClick {
+        let frame = picker.frame
+        let center = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        // On the hosted runner, the bottom target popup refuses AXPress
+        // even in a key window. Its native bezel accepts a fixture-local click.
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let click = NSEvent.mouseEvent(with: kind, location: center, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
+            NSApp.postEvent(click, atStart: false)
+        }
+    } else {
+        // AppKit routes synthetic clicks in the inspector to its scroll
+        // container; a key-window accessibility action opens the actual popup.
+        require(picker.press(), "picker \(pickerLabel) refused the native accessibility action")
+    }
+    let openDeadline = Date().addingTimeInterval(5)
+    while !selection.pressedReturn && Date() < openDeadline { pumpNativeEvent() }
+    require(selection.opened, "picker \(pickerLabel) did not begin tracking its native menu")
+    require(selection.pressedReturn, "keyboard did not reach \(title) in picker \(pickerLabel)")
+    print("native picker selected: \(pickerLabel) · \(title)")
     pump()
 }
 
@@ -98,17 +136,12 @@ enum SaveEditorPlayerJourney {
         }
         let window = open(model)
         window.setContentSize(NSSize(width: 980, height: 700))
-        // SwiftUI menus inside the inspector's scroll view reject AXPress
-        // in a prohibited or non-key fixture window. Drain AppKit's event
-        // queue until the normal window, rather than another app, owns input.
+        // Drain AppKit's event queue until this fixture owns its native window.
         app.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         let activationDeadline = Date().addingTimeInterval(5)
         while (!app.isActive || !window.isKeyWindow) && Date() < activationDeadline {
-            if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) {
-                app.sendEvent(event)
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            pumpNativeEvent()
         }
         require(app.isActive && window.isKeyWindow, "fixture did not own its native window")
         until("real Save source did not open") { model.workspaceID != nil && !model.busy && !model.querying && !model.items.isEmpty }
@@ -117,7 +150,7 @@ enum SaveEditorPlayerJourney {
         let originalBytes = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         pump()
         require(root.bounds.size == NSSize(width: 980, height: 700), "unexpected content size: \(root.bounds)")
-        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window)
+        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window, openWithClick: true)
         until("explicit physical write target was not selected") { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
         require(model.sourceRelativePath == "Profile1.sav" && model.sourceSHA256 == originalSHA,
                 "choosing a write target replaced the originally read source")
