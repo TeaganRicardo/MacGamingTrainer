@@ -1,0 +1,31 @@
+name: Local Mac Xcode 27.3 pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Exact reviewed HEAD of main (full commit SHA)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  local-mac-pilot:
+    # GitHub evaluates this before assigning a runner. Never check out or run repository code here.
+    if: github.repository == 'TeaganRicardo/MacGamingTrainer' && github.ref == 'refs/heads/main' && github.event.repository.private == true && github.run_attempt == 1 && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && inputs.reviewed_sha == github.sha
+    runs-on: [mgt-local-xcode-27-3]
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
+    steps:
+      - name: Verify local Xcode and macOS SDK
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$(uname -m)" = arm64
+          xcode="$(xcodebuild -version)"
+          sdk="$(xcrun --sdk macosx --show-sdk-version)"
+          printf '%s\nmacOS SDK %s\nMain commit %s\n' "$xcode" "$sdk" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "${xcode%%$'\n'*}" = 'Xcode 27.3'
+          test "$sdk" = '27.3'
