@@ -33,6 +33,7 @@ struct HadesSaveRecords {
     let key: String
     private let column: Column
     private let value: Lua
+    private let stored: Bool
     private let titles: [String: String]
 
     static func read(_ file: HadesSaveDocument, domain: String = "all", ids: Set<String>? = nil) throws -> [Self] {
@@ -58,10 +59,13 @@ struct HadesSaveRecords {
                 if domain == "resources" && column != .held { continue }
                 let id = prefix + column.rawValue + ":" + key
                 if let ids, !ids.contains(id) { continue }
+                let nativeKey = Key.text(Data(key.utf8))
                 guard let table = tables[column],
-                      case .number(let bits) = table.child(.text(Data(key.utf8)), missing: .number(bits: 0)),
+                      case .number(let bits) = table.child(nativeKey, missing: .number(bits: 0)),
                       let count = Int(exactly: Double(bitPattern: bits)), (0...maximum).contains(count) else { continue }
-                records.append(Self(id: id, key: key, column: column, value: .number(bits: bits), titles: names))
+                let stored: Bool
+                if case .number = table.child(nativeKey, missing: .none) { stored = true } else { stored = false }
+                records.append(Self(id: id, key: key, column: column, value: .number(bits: bits), stored: stored, titles: names))
             }
         }
         if hasFish {
@@ -85,7 +89,7 @@ struct HadesSaveRecords {
                 "name": zh ? column.label.zh : column.label.en, "englishName": column.label.en,
                 "owner": titles[language]!, "ownerId": owner, "group": group, "groupId": owner,
                 "valueType": value.kind, "displayValue": value.display, "value": value.typed,
-                "editable": true, "operations": ["set"], "hasChildren": false,
+                "editable": true, "operations": stored ? ["set", "unset"] : ["set"], "hasChildren": false,
                 "constraints": ["min": 0, "max": Self.maximum, "integer": true] as SaveObject]
     }
 

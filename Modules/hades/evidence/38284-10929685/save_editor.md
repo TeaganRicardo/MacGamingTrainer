@@ -87,7 +87,7 @@ Rows carry separate physical `ownerId`/`groupId` and localized labels. A charact
 
 ### Fishing and objective records (Swift)
 
-`FishingScripts.lua:81..88,134..181` distinguishes held (`GameState.CaughtFish`), lifetime (`GameState.TotalCaughtFish`) and this run (`CurrentRun.CaughtFish`) for each of the 18 species in `FishingData.FishValues`. Statistics groups these independent counters; Resources also exposes the same held entry. Setting a count to zero removes its key because `RunManager.lua:4710..4757` tests presence and table emptiness. An edit does not turn in fish or replay rewards.
+`FishingScripts.lua:81..88,134..181` distinguishes held (`GameState.CaughtFish`), lifetime (`GameState.TotalCaughtFish`) and this run (`CurrentRun.CaughtFish`) for each of the 18 species in `FishingData.FishValues`. Statistics groups these independent counters; Resources also exposes the same held entry. Setting a count to zero removes its key because `RunManager.lua:4710..4757` tests presence and table emptiness. A stored zero can also be cleared using the editor’s Remove This Field action. An edit does not turn in fish or replay rewards.
 
 `Objectives.lua:213..235` records completion and failure counts and the last run for each outcome separately. Statistics exposes 70 bilingual entries from `ObjectiveData.lua` and the weapon-generated objectives in `RunData.lua:339,380`. These are objective records, not Fated List quest status. Missing values read as zero (`RunManager.lua:4600..4630`). Each family is available when a native ledger exists, including empty tables initialized by the game. Unknown, duplicate and malformed entries remain physical Advanced edits; a missing run is never created.
 

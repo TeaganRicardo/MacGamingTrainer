@@ -213,6 +213,7 @@ private struct HadesSavePlan {
                 op = .append(try .tree(k), try .tree(v))
             default: throw invalid
             }
+            var afterDisplay = op.display
             var effects = [SaveEditEffect]()
             let start = work.count
             func link(_ keys: [Key], _ value: Lua, _ linkedID: String? = nil, _ title: String = "") throws {
@@ -227,6 +228,24 @@ private struct HadesSavePlan {
                 let node = try browser.resolve(id)
                 if case .set(let value) = op, node.item.same(value) { continue }
                 work.append(Write(owner: n, address: Address(node.tokens), op: op, keys: nil, changed: true))
+            } else if id.hasPrefix(HadesSaveRecords.prefix) {
+                let value: Lua
+                switch op {
+                case .set(let count): value = count
+                case .unset: value = .number(bits: 0)
+                case .append: throw invalid
+                }
+                let change = try HadesSaveRecords.change(id, value)
+                if change.remove {
+                    // Stored zero still passes Lua's presence checks. A missing key is already clear.
+                    let (_, address) = try Self.locate(baseline, change.path)
+                    guard address.missing.isEmpty else { continue }
+                    work.append(Write(owner: n, address: address, op: .unset, keys: nil, changed: true))
+                    afterDisplay = Mutation.unset.display
+                } else {
+                    try link(change.path, value)
+                    if !work.last!.changed { work.removeLast(); continue }
+                }
             } else if case .set(let after) = op {
                 if id.hasPrefix("h:") {
                     if try browser.headerValue(id).same(after) { continue }
@@ -240,16 +259,6 @@ private struct HadesSavePlan {
                             throw invalid
                         }
                         try link(["GameState", "Resources", .text(Data(id.utf8.dropFirst(9)))], after)
-                    } else if id.hasPrefix(HadesSaveRecords.prefix) {
-                        let change = try HadesSaveRecords.change(id, after)
-                        if change.remove {
-                            // Empty ledgers omit zeros. Even a zero-valued fish key passes Lua presence checks.
-                            let (_, address) = try Self.locate(baseline, change.path)
-                            guard address.missing.isEmpty else { continue }
-                            work.append(Write(owner: n, address: address, op: .unset, keys: nil, changed: true))
-                        } else {
-                            try link(change.path, after)
-                        }
                     } else if id.hasPrefix("mirror:") {
                         guard case .boolean = after, let i = Int(id.dropFirst(7)) else { throw invalid }
                         for talent in catalog.mirrorRows[i - 1] {
@@ -272,7 +281,7 @@ private struct HadesSavePlan {
                     }
                 }
             }
-            result[n] = SaveEditResult(edit: intent, after: op.display, effects: effects)
+            result[n] = SaveEditResult(edit: intent, after: afterDisplay, effects: effects)
         }
 
         // Check the entire linked footprint, including an unchanged half
@@ -346,7 +355,8 @@ private struct HadesSavePlan {
         }
         // A displayed semantic default may not be stored. Validate its links
         // and conflicts first; only a plain reselection withdraws the intent.
-        if let id = stagedSet, !id.hasPrefix("p:"), !id.hasPrefix("h:"),
+        // Records already compare against their physical key, so 0 -> absent is an edit.
+        if let id = stagedSet, !id.hasPrefix("p:"), !id.hasPrefix("h:"), !id.hasPrefix(HadesSaveRecords.prefix),
             let index = inputs.firstIndex(where: { $0.edit.id.utf8.elementsEqual(id.utf8) }),
             let wire = inputs[index].edit.value as? NSDictionary, wire["encoding"] == nil,
             wire.isEqual(inputs[index].row["value"])
