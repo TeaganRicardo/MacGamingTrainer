@@ -39,6 +39,53 @@ def transactions(base, run):
         assert record == {"rootId": "main", "relativePath": slot.name, "path": str(slot),
                           "sha256": sha256(original).hexdigest(), "resolved": False}
         assert (marker.parent / "files/main/Slot1.json").read_bytes() == original
+    retention(base, run)
+
+
+def retention(base, run):
+    def value(gold):
+        return f'{{"formatVersion":1,"gold":{gold}}}'.encode()
+
+    def setup(name):
+        home = base / name
+        fixture = home / "fixture"
+        fixture.mkdir(parents=True)
+        (fixture / "Slot1.json").write_bytes(value(1))
+        (fixture / "Slot2.json").write_bytes(value(2))
+        storage = home / "data/reference_fixture/saves"
+        storage.mkdir(parents=True)
+        return home, fixture, storage
+
+    def snapshots(storage):
+        return {
+            path.parent.name: (
+                json.loads(path.read_bytes())["retentionEligible"],
+                (path.parent / "files/main/Slot1.json").read_bytes(),
+            )
+            for path in (storage / "snapshots").glob("*/manifest.json")
+        }
+
+    home, fixture, storage = setup("future-retention")
+    policy = storage / "automatic-backup-policy.json"
+    future = b'{"schemaVersion":2,"maxCount":1,"maxBytes":1,"opaque":18446744073709551617}\r\n'
+    policy.write_bytes(future)
+    run(home, "retention-future")
+    assert policy.read_bytes() == future
+    stored = snapshots(storage)
+    assert len(stored) == 2 and set(stored.values()) == {(True, value(1)), (True, value(11))}
+    assert (fixture / "Slot1.json").read_bytes() == value(12)
+    assert (fixture / "Slot2.json").read_bytes() == value(2)
+
+    home, fixture, storage = setup("pinned-retention")
+    run(home, "retention-pinned")
+    policy = storage / "automatic-backup-policy.json"
+    assert json.loads(policy.read_bytes()) == {"schemaVersion": 1, "maxCount": 1, "maxBytes": 1}
+    retained = snapshots(storage)
+    pinned = json.loads((storage / "staged-restore.json").read_bytes())["snapshotId"]
+    assert retained.pop(pinned) == (True, value(1))
+    assert sorted(retained.values()) == [(False, value(12)), (True, value(12))]
+    assert (fixture / "Slot1.json").read_bytes() == value(13)
+    assert (fixture / "Slot2.json").read_bytes() == value(2)
 
 
 if __name__ == "__main__":

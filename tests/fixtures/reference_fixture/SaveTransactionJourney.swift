@@ -26,6 +26,53 @@ import Foundation
         }
         let action = CommandLine.arguments[2]
         if action == "paired" { return try exercisePairedDraft(service, home: home) }
+        if action == "retention-future" {
+            do {
+                _ = try service.configureRetention(["maxCount": 2, "maxBytes": 4096])
+                fatalError("accepted a newer backup policy")
+            } catch let failure as SaveFailure {
+                precondition(failure.code == "snapshot_invalid")
+            }
+            for gold in [11, 12] {
+                let write = try replace(gold)
+                let retention = write["retention"] as! SaveObject
+                try require(retention["warning"] as? String == "policy_invalid", "future policy warning")
+                try require(retention["deletedIds"] as? [String] == [], "used default policy with newer settings")
+            }
+            return
+        }
+        if action == "retention-pinned" {
+            _ = try service.configureRetention(["maxCount": 1, "maxBytes": 1])
+            let pinned = try replace(11)["previousSnapshotId"] as! String
+            let staged = try service.restore(pinned, preserve: true)
+            try require(staged["staged"] as? Bool == true, "restore must remain staged")
+            let previous = try replace(12)["previousSnapshotId"] as! String
+            let state = try service.listState()
+            let policy = state["retention"] as! SaveObject
+            try require(policy["overBudget"] as? Bool == true && policy["minimumCount"] as? Int == 1,
+                        "keep the verified floor while a restore is staged")
+            try require(state["pendingRestoreSnapshotIds"] as? [String] == [pinned], "lost staged restore pin")
+            try require(Set(service.inventory().map(\.lastPathComponent)) == [pinned, previous],
+                        "pinned or newest checkpoint evicted")
+
+            do {
+                _ = try replace(99) { throw FailedVerification() }
+                fatalError("acknowledged an unverified save")
+            } catch let failure as SaveFailure {
+                precondition(failure.code == "restore_failed")
+            }
+            try require(file.data() == value(12), "failed save did not restore live bytes")
+            let afterFailure = try Set(service.inventory().map(\.lastPathComponent))
+            try require(afterFailure.count == 3 && [pinned, previous].allSatisfy(afterFailure.contains),
+                        "failed verification authorized eviction")
+
+            let successful = try replace(13)
+            let latest = successful["previousSnapshotId"] as! String
+            let retention = successful["retention"] as! SaveObject
+            try require(retention["deletedIds"] as? [String] == [previous], "verified edit pruned the wrong copy")
+            try require(service.read(key, snapshotID: latest) == value(12), "lost verified recovery floor")
+            return
+        }
         if action == "claim" || action == "indeterminate" {
             hot = false
             let result = try service.applyStaged(expected: nil)
