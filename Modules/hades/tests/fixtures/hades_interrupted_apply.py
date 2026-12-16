@@ -13,7 +13,8 @@ from core.save_restore import SaveRestoreError
 from core.save_service import CoreSaveService
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save, compare_stored_rows, lua, sized
+from hades_save import Entries, RawNumber, build_save, lua, sized
+from hades_save_comparison import compare_stored_rows
 from save_transaction_fixture import intercept_save_mutations
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture

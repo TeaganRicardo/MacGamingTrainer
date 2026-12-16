@@ -9,7 +9,8 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 sys.path.insert(0, str(ROOT / 'Modules' / 'hades' / 'tools'))
 
-from hades_save import Entries, build_save, environment, root_state
+from hades_save import Entries, build_save, root_state
+from hades_save_comparison import environment
 from games.hades.save_document import HadesSaveDocument
 from games.hades.save_owners import NATIVE_OWNERS
 from games.hades.save_workspace import HadesSaveWorkspace, logical, physical

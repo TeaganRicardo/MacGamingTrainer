@@ -23,7 +23,8 @@ from games.hades.adapter import HadesAdapter  # noqa: E402
 from games.hades.preferences import HadesPreferenceStore  # noqa: E402
 from games.hades.save_document import HadesSaveDocument  # noqa: E402
 from games.hades.save_workspace import HadesSaveWorkspace  # noqa: E402
-from hades_save import build_save, environment as hades_environment  # noqa: E402
+from hades_save import build_save  # noqa: E402
+from hades_save_comparison import environment as hades_environment  # noqa: E402
 
 assert issubclass(HadesSaveWorkspace, CoreSaveWorkspace)
 

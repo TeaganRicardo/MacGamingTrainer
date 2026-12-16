@@ -1,7 +1,7 @@
 """Compare the Hades Swift provider and SGB1 codec with Python in a single fixture."""
 
 import json
-import struct
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -13,8 +13,9 @@ from core import lz4_block
 from save_conformance import check_bytes
 from core.save_resolution import ResolvedSaveFile, SaveProviderContext
 from games.hades.save_provider import HadesSaveProvider, editor_files
-from games.hades.save_document import HadesSaveDocument, SaveFormatError, encode_lua, MAX_LUA_BYTES
-from hades_save import Entries, RawNumber, build_save, container, lua
+from games.hades.save_document import HadesSaveDocument, SaveFormatError, encode_lua
+from hades_save import container, lua
+from hades_save_provider_contract import APPENDED, CREATED, EXTRA_ROOTS, MARKERS, NAMES, PHYSICAL, PHYSICAL_SAVE, cases
 from macos_fixture_policy import launch_fixture
 from hades_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
@@ -60,44 +61,11 @@ for file in try FileManager.default.contentsOfDirectory(atPath: documents.path).
 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: ["cases": results, "statuses": statuses]))
 '''
 
-names = ["Profile1.sav", "Profile23_Temp.sav", "Profile1.v.sav", "Profile1.v2.sav", "Profile4__.sav",
-         "Profile1.sjson", "Profile1.ctrls", "Profile1_.sav", "Profile2.old.bak.sav", "Profile６.sav", "activeProfile"]
-created = "2026-12-13T03:45:12Z"
-values = [b"Profile23", b"Profile007", b"Profile", b"Profile2.v", b"Xprofile1", b"Profile\x00", b"Profile" + b"4" * 58]
-markers = [b"SGB1" + struct.pack("<I", len(v)) + v + b"trailer" for v in values]
-markers += [b"", b"SGB1\x09\0\0\0Profile", b"bad!", None]
-
-physical = Entries([
-    ("duplicate", 1), ("duplicate", 2), (True, b"\xff\x00"), (1, "numeric"),
-    (1.0, "alias"), (Entries([("opaque", b"\xfe")]), RawNumber("010000000000f07f")),
-    ("negative zero", RawNumber("0000000000000080")), ("array", [1, None, 2]),
-], array=1)
-physical_save = build_save(state=physical, extra=(b"\x81\x00", False, None))
-deep = None
-for _ in range(250):
-    deep = Entries([("deeper", deep)])
-ordinary = build_save()
-reference = HadesSaveDocument.from_bytes(ordinary)
-reference.lua_state["Another"] = "a" * 5000
-compressed = reference.to_bytes()
-empty = b"\x01" + lua({})
-# One literal + an overlapping offset-1 match, then five final literals.
-length = MAX_LUA_BYTES - 1 - 4 - 15 - 5
-oversized = b"\x1fa\x01\x00" + b"\xff" * (length // 255) + bytes([length % 255]) + b"\x50aaaaa"
-inputs = [
-    ordinary, compressed, container(empty), physical_save,
-    container(b"\x01" + lua(deep)), container(b"\x01" + lua({"tooDeep": deep})),
-    container(b"\x01" + lua(Entries([(None, 1)]))),
-    container(b"\x01" + lua(Entries([(RawNumber("010000000000f07f"), 1)]))),
-    container(b"\x01T" + struct.pack("<Ii", 0, -1)), container(b"\x01T" + struct.pack("<Ii", 0xffffffff, 0)),
-    container(empty + b"-"), container(empty, version=17), container(empty, compressed=b"\x00\x00\x00"),
-    container(empty, compressed=oversized), container(empty, location=b"x" * 16384), container(b"\x01N"),
-    container(b"\x00"), container(b"\x01-"), b"", b"SGB1", ordinary[:-1], ordinary + b"\0",
-]
+inputs = [data for data, _ in cases()]
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
     root = Path(folder)
-    cases = root / "cases"
+    slots = root / "cases"
     harness, binary = root / "main.swift", root / "provider"
     harness.write_text(HARNESS)
     compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
@@ -106,39 +74,46 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
     ])
     expected = []
     provider = HadesSaveProvider(SaveProviderContext(ROOT / "Modules/hades"))
-    for index, marker in enumerate(markers):
-        case = cases / f"{index:02}"
+    for index, marker in enumerate(MARKERS):
+        case = slots / f"{index:02}"
         case.mkdir(parents=True)
         if marker is not None:
             (case / "activeProfile").write_bytes(marker)
-        files = tuple(ResolvedSaveFile("main", name, case / name) for name in names)
-        expected.append({"editor": editor_files(files), "snapshot": provider.describe_snapshot(files, created),
+        files = tuple(ResolvedSaveFile("main", name, case / name) for name in NAMES)
+        expected.append({"editor": editor_files(files), "snapshot": provider.describe_snapshot(files, CREATED),
                          "members": [name for _, name in provider.resolve({"main": case}, files)]})
     documents = root / "documents"
     documents.mkdir()
     paths = [documents / f"{index:02}" for index in range(len(inputs))]
     for path, data in zip(paths, inputs):
         path.write_bytes(data)
-    result = launch_fixture([binary, cases, created, *names], journey="hades.save_provider",
+    result = launch_fixture([binary, slots, CREATED, *NAMES], journey="hades.save_provider",
                             budgets=JOURNEY_BUDGETS, capture_output=True, check=True)
+    independent = root / "oracle"
+    independent.mkdir()
+    for name in ("hades_save.py", "hades_save_provider_contract.py"):
+        shutil.copy2(Path(__file__).parent / "fixtures" / name, independent)
+    (root / "results.json").write_bytes(result.stdout)
+    launch_fixture([sys.executable, "-I", "-S", str(independent / "hades_save_provider_contract.py"), root],
+                   cwd=independent, journey="hades.save_provider", budgets=JOURNEY_BUDGETS, check=True)
     output = json.loads(result.stdout)
     assert output["cases"] == expected
-    print(f"Hades Swift Save: {len(markers)} active-profile cases match")
+    print(f"Hades Swift Save: {len(MARKERS)} active-profile cases match")
     for data, path, status in zip(inputs, paths, output["statuses"], strict=True):
         try:
             document = HadesSaveDocument.from_bytes(data)
         except SaveFormatError as error:
-            assert data != physical_save, error
+            assert data != PHYSICAL_SAVE, error
             assert status == f"{error.code} {error.presentation}", (path.name, status, error)
             continue
         assert status == "ok", (path.name, status)
         document.header.completed_runs += 1
         assert path.with_suffix(".header").read_bytes() == document.to_bytes()
-        document.lua_values.append(b"\xff\x81\x00".decode("utf-8", "surrogateescape"))
+        document.lua_values.append(APPENDED.decode("utf-8", "surrogateescape"))
         edited = path.with_suffix(".edited").read_bytes()
-        if data == physical_save:
+        if data == PHYSICAL_SAVE:
             offset = len(container(b"", compressed=b""))
-            roots = (physical, b"\x81\x00", False, None, b"\xff\x81\x00")
+            roots = (PHYSICAL, *EXTRA_ROOTS, APPENDED)
             expected_lua = bytes([len(roots)]) + b"".join(lua(root) for root in roots)
             check_bytes("preserved roots and append", lz4_block.decompress(edited[offset:], 4096), expected_lua)
         actual = HadesSaveDocument.from_bytes(edited)

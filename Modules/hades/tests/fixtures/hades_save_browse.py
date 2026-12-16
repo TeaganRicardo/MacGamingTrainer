@@ -6,7 +6,8 @@ import json
 from games.hades import save_values
 from games.hades.save_workspace import HadesSaveWorkspace
 from games.hades.save_document import HadesSaveDocument, HadesSaveValueError, LuaTable, encode_lua
-from hades_save import Entries, RawNumber, build_save, compare_stored_rows, environment
+from hades_save import Entries, RawNumber, build_save
+from hades_save_comparison import compare_stored_rows, environment
 
 
 def check_browse(home, saves, request, run):

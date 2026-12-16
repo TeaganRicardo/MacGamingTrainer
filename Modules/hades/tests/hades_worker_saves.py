@@ -16,7 +16,8 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
-from hades_save import Entries, RawNumber, build_save, environment, root_state, sized
+from hades_save import Entries, RawNumber, build_save, root_state, sized
+from hades_save_comparison import environment
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
 from hades_save_browse import check_browse

@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from hades_save import build_save, environment
+from hades_save import build_save
+from hades_save_comparison import environment
 from core.save_restore import SaveRestoreTransaction, SaveRestoreError, SaveRollbackError
 from save_transaction_fixture import intercept_save_mutations
 from games.hades.save_document import HadesSaveDocument

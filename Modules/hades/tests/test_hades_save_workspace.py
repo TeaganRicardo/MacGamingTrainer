@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))
 
-from hades_save import Entries, build_save, environment, root_state, sized
+from hades_save import Entries, build_save, root_state, sized
+from hades_save_comparison import environment
 from core.adapter import GameAdapterContext
 from core.errors import PresentableError
 from core.protocol import JsonlRequestRouter

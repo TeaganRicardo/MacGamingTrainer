@@ -1,7 +1,6 @@
 """Independent #1527 replay with prebuilt Host, normal and interruption workers.
 
-Run with -I -S. Only the literal SGB1 writer from hades_save is needed;
-its Python Save service and comparison helpers are deliberately not used.
+Run with -I -S. Only the stdlib literal SGB1 writer from hades_save is needed.
 """
 
 import ctypes
