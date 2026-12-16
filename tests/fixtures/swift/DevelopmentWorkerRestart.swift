@@ -224,6 +224,18 @@ enum DevelopmentWorkerRestart {
         a.stop()
         b.stop()
         while a.isStarted || b.isStarted { try await Task.sleep(for: .milliseconds(5)) }
+        // Stopping the peers releases their process slots before the transport's
+        // write queue removes its files. Keep this Host alive for that cleanup.
+        let scratch = ProcessInfo.processInfo.environment["TMPDIR"]!
+        func pendingTransportFiles() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: scratch).filter { $0.hasPrefix("mgt-ipc-") }
+        }
+        let cleanupDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while try !pendingTransportFiles().isEmpty && ContinuousClock.now < cleanupDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let leftovers = try pendingTransportFiles()
+        precondition(leftovers.isEmpty, "Worker transport cleanup did not finish: \(leftovers)")
         return samples
     }
 }

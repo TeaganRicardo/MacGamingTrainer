@@ -25,7 +25,7 @@ enum WorkerConfiguration {
 }
 
 let base = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-let catalog = try HadesCatalog(directory: base.appendingPathComponent("backend"))
+let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
 let worker = try WorkerSave(dataDirectory: base.appendingPathComponent("trainer"),
                             codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { false })
 func open(_ slot: Int) throws -> SaveObject {
@@ -154,9 +154,9 @@ if __name__ == "__main__":
         (base / "module.json").write_text(json.dumps(manifest))
         saves = base / "saves"
         saves.mkdir()
-        (base / "backend").mkdir()
+        (base / "data").mkdir()
         for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
-            shutil.copyfile(MODULE / "backend" / name, base / "backend" / name)
+            shutil.copyfile(MODULE / "data" / name, base / "data" / name)
         current = {"Hero": {"Traits": [{"Name": "ZeusWeaponTrait"}]}, "Untouched": 3}
         state = {
             "TraitsTaken": {"ZeusWeaponTrait": True, "PoseidonWeaponTrait": 7, "FutureTrait": 9},

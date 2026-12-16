@@ -92,6 +92,10 @@ def test_hades2_declared_resources():
             "source": "frontend/Presentation/SidebarIcon.icns",
             "destination": "SidebarIcon.icns",
         },
+        {
+            "source": "data/SAVE_FORMAT_NOTICE.md",
+            "destination": "data/SAVE_FORMAT_NOTICE.md",
+        },
     ]
     assert resolved_resource_source(
         manifest["appResources"][0]["source"], SUPPORTED_BUILD

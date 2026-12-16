@@ -1,11 +1,12 @@
 """Supported-build Hades I reward identities and official bilingual labels."""
 
 import json
-from pathlib import Path
+
+from .resources import module_resource_path
 
 
-_DATA = json.loads(Path(__file__).with_name('catalog.json').read_text())
-_DATA['resources'] = json.loads(Path(__file__).with_name('resource_catalog.json').read_text())
+_DATA = json.loads(module_resource_path('data/catalog.json').read_text())
+_DATA['resources'] = json.loads(module_resource_path('data/resource_catalog.json').read_text())
 _ENTRIES = {row['id']: row for row in _DATA['entries']}
 _KINDS = frozenset(('all', 'boon', 'hammer', 'chaos', 'curse', 'temporary', 'special', 'keepsake', 'companion'))
 

@@ -335,6 +335,9 @@ for selection in ("hades2", "all"):
         assert (resources / "Modules/hades2/backend/runtime/hades.lua").is_file()
         assert (resources / "Modules/hades2/backend/symbols.json").is_file()
         assert (resources / "Modules/hades2/ui_terminology.json").is_file()
+        notice = "Modules/hades2/data/SAVE_FORMAT_NOTICE.md"
+        assert (resources / notice).read_bytes() == (ROOT / notice).read_bytes()
+        assert not (resources / "Modules/hades2/backend/SAVE_FORMAT_NOTICE.md").exists()
         assert plan["buildRequirements"]["processTimeWarp"] is True
         assert plan["buildRequirements"]["lldbPython"] == any(
             item.requirements.lldb_python for item in default.modules if item.id != "hades2"

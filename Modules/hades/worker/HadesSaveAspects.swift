@@ -22,7 +22,7 @@ struct HadesSaveCatalog: Decodable {
 
     static let shared = Result {
         let url = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-            .appendingPathComponent("backend/save_catalog.json")
+            .appendingPathComponent("data/save_catalog.json")
         let data = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
         guard data.weaponOrder.count == data.weapons.count,
               Set(data.weaponOrder) == Set(data.weapons.keys) else { throw CocoaError(.fileReadCorruptFile) }

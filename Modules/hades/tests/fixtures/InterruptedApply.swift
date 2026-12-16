@@ -37,7 +37,7 @@ final class InterruptedApply: WorkerAdapter {
     init(dataDirectory: URL) throws {
         home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
         let directory = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-        let catalog = try HadesCatalog(directory: directory.appendingPathComponent("backend"))
+        let catalog = try HadesCatalog(directory: directory.appendingPathComponent("data"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
                                provider: fault, running: { true })
         precondition(saves.service.spec.roots.map(\.path) == ["~/saves"])

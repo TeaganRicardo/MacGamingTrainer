@@ -80,7 +80,7 @@ def validate_supported_build(module: Path, *, verify_generated: bool = True) -> 
     build = raw.get("supportedBuild")
     backend = module_backend_directory(module, raw)
     symbols_path = backend / "symbols.json"
-    catalog_path = backend / "catalog.json"
+    catalog_path = module.parent / "data/catalog.json"
     for path in (symbols_path, catalog_path):
         if path.is_symlink():
             raise ValueError(f"{game_id}: supportedBuild input must not use a symlink: {path.name}")

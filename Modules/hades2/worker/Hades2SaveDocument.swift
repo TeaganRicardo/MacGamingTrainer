@@ -2,7 +2,7 @@ import Compression
 import Foundation
 import zlib
 
-// SGB1 / raw LZ4 / luabins format credit: see backend/SAVE_FORMAT_NOTICE.md.
+// SGB1 / raw LZ4 / luabins format credit: see data/SAVE_FORMAT_NOTICE.md.
 private func invalidDocument(_ reason: String) -> SaveFailure {
     SaveFailure("invalid_request", "hades2.saveEditor.error.operationFailed", reason)
 }

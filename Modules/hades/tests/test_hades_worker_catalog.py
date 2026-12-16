@@ -134,8 +134,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     metadata["targetApplication"].update(processName=process, executablePathSuffix=suffix)
     fixture.write_text(json.dumps(metadata))
     (root / "backend").mkdir()
+    (root / "data").mkdir()
     for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
-        shutil.copyfile(manifest.source_path.parent / "backend" / name, root / "backend" / name)
+        shutil.copyfile(manifest.source_path.parent / "data" / name, root / "data" / name)
 
     symbols = root / "backend/symbols.json"
     symbols.write_text(json.dumps({"symbols": {"marker": 1}}))

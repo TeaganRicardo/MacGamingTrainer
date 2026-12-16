@@ -13,7 +13,7 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 from generate_hades_catalog import render_description, render_text, text_records
-OUTPUT = MODULE_ROOT / 'backend/world_catalog.json'
+OUTPUT = MODULE_ROOT / 'data/world_catalog.json'
 OLYMPIANS = ('ZeusUpgrade', 'PoseidonUpgrade', 'AthenaUpgrade', 'AphroditeUpgrade',
              'AresUpgrade', 'ArtemisUpgrade', 'DionysusUpgrade', 'DemeterUpgrade')
 LOOT = (*OLYMPIANS, 'HermesUpgrade', 'WeaponUpgrade', 'StackUpgrade', 'TrialUpgrade')

@@ -71,8 +71,20 @@
   ],
   "appResources": [
     {
-      "source": "backend/resource_catalog.json",
-      "destination": "resource_catalog.json"
+      "source": "data/catalog.json",
+      "destination": "data/catalog.json"
+    },
+    {
+      "source": "data/resource_catalog.json",
+      "destination": "data/resource_catalog.json"
+    },
+    {
+      "source": "data/save_catalog.json",
+      "destination": "data/save_catalog.json"
+    },
+    {
+      "source": "data/world_catalog.json",
+      "destination": "data/world_catalog.json"
     },
     {
       "source": "frontend/Presentation/Localization/hades.zh-CN.json",

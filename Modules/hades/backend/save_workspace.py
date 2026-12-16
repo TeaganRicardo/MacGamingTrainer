@@ -10,6 +10,7 @@ from core.save_resolution import SaveResolutionError
 from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveEligibility
 
 from .catalog import resource_catalog, trait_description, trait_names
+from .resources import module_resource_path
 from .save_document import HadesSaveDocument, HadesSaveValueError, LuaTable, AmbiguousKeyError
 from .save_owners import NATIVE_OWNERS, ENTITY_DEPTHS, ordinary_purpose
 from .save_provider import editor_files, active_profile_bytes, profile_file_identity, resume_source
@@ -38,7 +39,7 @@ _ELIGIBILITY = StructuredSaveEligibility(
 )
 
 
-_CATALOG = json.loads(Path(__file__).with_name('save_catalog.json').read_text())
+_CATALOG = json.loads(module_resource_path('data/save_catalog.json').read_text())
 _ORDINARY_DOMAINS = ('resources', 'progression', 'equipment', 'relationships', 'narrative', 'statistics', 'history')
 DOMAINS = ('all',) + _ORDINARY_DOMAINS + ('advanced',)
 _PAIRS = {

@@ -82,6 +82,10 @@
     {
       "source": "frontend/Presentation/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
+    },
+    {
+      "source": "data/SAVE_FORMAT_NOTICE.md",
+      "destination": "data/SAVE_FORMAT_NOTICE.md"
     }
   ],
   "supportedBuild": {

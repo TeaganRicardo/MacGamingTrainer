@@ -10,7 +10,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE_ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = MODULE_ROOT / 'backend/catalog.json'
+OUTPUT = MODULE_ROOT / 'data/catalog.json'
 SCRIPTS = ('WeaponSets.lua', 'TraitData.lua', 'LootData.lua', 'GiftData.lua', 'StoreData.lua', 'NPCData.lua')
 RESOURCE_TEXT_IDS = {
     'MetaPoints': 'MetaPoint', 'Gems': 'Gem', 'LockKeys': 'LockKey',

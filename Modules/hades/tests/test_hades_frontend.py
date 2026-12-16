@@ -3370,15 +3370,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "traits": [],
         "world": {"roomId": "run:room:1", "doors": [], "canFish": True, "canChaos": True, "objects": []},
     }
-    data = json.loads((ROOT / "Modules/hades/backend/catalog.json").read_text())
+    data = json.loads((ROOT / "Modules/hades/data/catalog.json").read_text())
     selected = next(row for row in data["entries"] if row["id"] == "AmmoBoltTrait")
     picker_entries = [next(row for row in data["entries"] if row["id"] == name) for name in ("ArtemisWeaponTrait", "ArtemisSecondaryTrait")]
     equipment_entries = [next(row for row in data["entries"] if row["id"] == name) for name in ("ReincarnationTrait", "FuryAssistTrait")]
     chaos_entry = next(row for row in data["entries"] if row["id"] == "ChaosBlessingAlphaStrikeTrait")
-    world_catalog = json.loads((ROOT / "Modules/hades/backend/world_catalog.json").read_text())
+    world_catalog = json.loads((ROOT / "Modules/hades/data/world_catalog.json").read_text())
     catalog = {
         "catalog": [selected, *picker_entries, *equipment_entries, chaos_entry],
-        "resourceCatalog": json.loads((ROOT / "Modules/hades/backend/resource_catalog.json").read_text()),
+        "resourceCatalog": json.loads((ROOT / "Modules/hades/data/resource_catalog.json").read_text()),
         "traitNames": data["traitNames"],
         "worldRewards": list(world_catalog["rewards"].values()),
         "worldTerms": world_catalog["terms"],

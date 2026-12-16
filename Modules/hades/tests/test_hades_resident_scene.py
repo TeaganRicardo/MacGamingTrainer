@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     ], check=True, timeout=90)
     # The same binary also accepts independent fixtures, without any legacy Python imports.
     subprocess.run([sys.executable, "-I", "-S", Path(__file__).with_name("hades_scene_contract.py"), binary], check=True)
-    result = launch_worker_fixture([str(binary), str(root), str(MODULE / "backend")], journey="hades.resident_scene",
+    result = launch_worker_fixture([str(binary), str(root), str(MODULE / "data")], journey="hades.resident_scene",
                                    budgets={"hades.resident_scene": 15}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     rows = [json.loads(line) for line in result.stdout.splitlines()]
