@@ -351,17 +351,30 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         MODULE / "worker/HadesTraitEdit.swift", MODULE / "worker/HadesEquipment.swift",
         MODULE / "tests/fixtures/Equipment.swift", "-o", binary,
     ], check=True, timeout=90)
-    process = launch_worker_fixture([str(binary), str(root), str(MODULE / "backend")], journey="hades.equipment",
-                                    wrapper_step="normal", budgets={"hades.equipment": 15}, capture_output=True, text=True)
-    assert process.returncode == 0, process.stderr
-    counts = process.stdout.splitlines()
+    # The fault matrix replays durable writes repeatedly. Bound each process's
+    # workload separately without weakening the watchdog or dropping any cases.
+    counts = []
+    shard_count = 3
+    phase_file = root / "native-phase.txt"
+    for shard in range(shard_count):
+        phase_file.unlink(missing_ok=True)
+        process = launch_worker_fixture(
+            [str(binary), str(root), str(MODULE / "backend"), "normal", str(shard), str(shard_count)],
+            journey="hades.equipment", wrapper_step=f"normal-{shard + 1}/{shard_count}",
+            budgets={"hades.equipment": 15}, phase_file=phase_file, capture_output=True, text=True,
+        )
+        assert process.returncode == 0, process.stderr
+        assert phase_file.read_text() == "complete"
+        counts.extend(process.stdout.splitlines())
     def is_mutation(row):
         return row["request"]["command"] not in ("connect", "status")
 
     # A duplicate request never consumes a second submit or ACK.
     journey = rows + [row["refusal"] for row in rows if "refusal" in row]
     assert counts[0] == f"normal {sum(map(is_mutation, journey))} {sum(len(row['frames']) for row in journey)}"
-    assert {line.split()[0] for line in counts[1:]} == {
+    labels = [line.split()[0] for line in counts[1:]]
+    assert len(labels) == len(set(labels)), labels
+    assert set(labels) == {
         "badPending-1", "dropped-1", "stale-1", "wrongEquipment-1", "duplicate-1", "cancelled-1", "started-1",
         "wrongHero-1", "lostAck-1", "regressed-2", "unchanged-4", "lostAck-4", "regressed-1", "oldRows-9",
         "oldRows-10", "oldRows-11", "lostSibling-12", "oldRows-13", "oldRows-14", "lostAck-14",
@@ -401,10 +414,12 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     switching.mkdir()
     journey = capture(switching, switching=True)
     (switching / "rows.json").write_text(json.dumps(journey))
+    phase_file = switching / "native-phase.txt"
     result = launch_worker_fixture([str(binary), str(switching), str(MODULE / "backend"), "switching"],
                                    journey="hades.equipment", wrapper_step="switching", budgets={"hades.equipment": 15},
-                                   capture_output=True, text=True)
+                                   phase_file=phase_file, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+    assert phase_file.read_text() == "complete"
     lines = result.stdout.splitlines()
     assert lines[0] == "normal 8 21", lines
     assert {line.split()[0] for line in lines[1:]} == {

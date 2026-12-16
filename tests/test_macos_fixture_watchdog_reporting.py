@@ -173,12 +173,29 @@ expired = [line for line in lines if line.startswith("macos_fixture_watchdog_exp
 assert len(expired) == 1 and "wrapper_step=switching" in expired[0] and "budget=2s" in expired[0]
 assert "macos_fixture_watchdog_last_phase=<none> phase_marker=not_configured" in lines
 
-# The portable direct-launch path consumes this diagnostic-only keyword.
-with patch.object(portable.sys, "platform", "linux"):
-    normal = portable.launch_worker_fixture(
-        [sys.executable, "-c", "print('direct child')"], journey=journey, budgets={journey: 2},
-        wrapper_step="normal", capture_output=True, text=True, check=True,
-    )
-    assert normal.stdout == "direct child\n"
+# A timed-out child reports the exact recorded replay phase through the
+# portable launcher; Linux consumes the diagnostic keyword without changing execution.
+with tempfile.TemporaryDirectory(prefix="mgt-worker-phase-") as temporary:
+    phase = Path(temporary) / "native-phase.txt"
+    output = io.StringIO()
+    with patch.object(portable.sys, "platform", "darwin"), redirect_stdout(output), redirect_stderr(output):
+        try:
+            portable.launch_worker_fixture(
+                [sys.executable, "-c", "from pathlib import Path; import sys, time; "
+                 "Path(sys.argv[1]).write_text('replay:lostAck-4'); time.sleep(10)", str(phase)],
+                journey=journey, budgets={journey: 2}, wrapper_step="normal-1/3",
+                phase_file=phase, environ=hosted, capture_output=True, text=True, check=True,
+            )
+        except policy.FixtureWatchdogExpired as error:
+            assert error.phase == "replay:lostAck-4"
+        else:
+            raise AssertionError("child with a replay phase did not time out")
+    assert "macos_fixture_watchdog_last_phase=replay:lostAck-4 phase_marker=recorded" in output.getvalue()
+    with patch.object(portable.sys, "platform", "linux"):
+        normal = portable.launch_worker_fixture(
+            [sys.executable, "-c", "print('direct child')"], journey=journey, budgets={journey: 2},
+            wrapper_step="normal", phase_file=phase, capture_output=True, text=True, check=True,
+        )
+        assert normal.stdout == "direct child\n"
 
 print("macos_fixture_watchdog_reporting_ok")
