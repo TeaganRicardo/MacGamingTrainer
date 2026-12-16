@@ -28,6 +28,9 @@ DEFAULT_FEATURES = {
     'criticalBonus': 0,
     'enemyProjectileSpeedMultiplier': 1,
     'enemyHealthMultiplier': 1,
+    'attackHitboxMultiplier': 1,
+    'specialHitboxMultiplier': 1,
+    'castDurationMultiplier': 1,
     'moneyMultiplier': 2,
     'resourceMultiplier': 2,
 }
@@ -48,7 +51,7 @@ DEFAULT_PREFERENCES = {
     'resourceLocks': {},
 }
 # Persisted feature-set format of HadesPreferenceStore and HadesProfileStore.
-PREFERENCE_SCHEMA_VERSION = 9
+PREFERENCE_SCHEMA_VERSION = 10
 RESOURCE_IDS = frozenset(
     ('MetaPoints', 'Gems', 'SuperGems', 'LockKeys', 'SuperLockKeys', 'GiftPoints', 'SuperGiftPoints')
 )
@@ -220,7 +223,12 @@ _LEGACY_V2_FEATURE_OVERRIDES = {
     'infiniteRerolls': 'rerollsNoDecrease',
     'forceEnableRerolls': 'forceRerolls',
 }
-_SCHEMA_V8_KEYS = frozenset(DEFAULT_PREFERENCES) - {
+_SCHEMA_V9_KEYS = frozenset(DEFAULT_PREFERENCES) - {
+    'attackHitboxMultiplier',
+    'specialHitboxMultiplier',
+    'castDurationMultiplier',
+}
+_SCHEMA_V8_KEYS = _SCHEMA_V9_KEYS - {
     'criticalBonus',
     'enemyProjectileSpeedMultiplier',
     'enemyHealthMultiplier',
@@ -266,6 +274,10 @@ def persisted_preference_document(schema_version, values):
         return preference_document({**default_preferences(), **values})
     if schema_version == 8:
         if not isinstance(values, dict) or set(values) != _SCHEMA_V8_KEYS:
+            raise invalid_value()
+        return preference_document({**default_preferences(), **values})
+    if schema_version == 9:
+        if not isinstance(values, dict) or set(values) != _SCHEMA_V9_KEYS:
             raise invalid_value()
         return preference_document({**default_preferences(), **values})
     if schema_version == PREFERENCE_SCHEMA_VERSION:

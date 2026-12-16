@@ -256,6 +256,27 @@ HADES_CHEAT_CATALOG = CheatCatalog(
             default_value=1,
         ),
         CheatDefinition(
+            id="attackHitboxMultiplier",
+            kind="value",
+            label=CheatLabel(zh_cn="攻击范围判定倍率", en="Attack AoE Hitbox Multiplier"),
+            action=CheatBackendAction("set_feature", {"feature": "attackHitboxMultiplier"}, "value"),
+            default_value=1,
+        ),
+        CheatDefinition(
+            id="specialHitboxMultiplier",
+            kind="value",
+            label=CheatLabel(zh_cn="特殊攻击范围判定倍率", en="Special AoE Hitbox Multiplier"),
+            action=CheatBackendAction("set_feature", {"feature": "specialHitboxMultiplier"}, "value"),
+            default_value=1,
+        ),
+        CheatDefinition(
+            id="castDurationMultiplier",
+            kind="value",
+            label=CheatLabel(zh_cn="投弹效果时长倍率", en="Cast Effect Duration Multiplier"),
+            action=CheatBackendAction("set_feature", {"feature": "castDurationMultiplier"}, "value"),
+            default_value=1,
+        ),
+        CheatDefinition(
             id="moneyMultiplier",
             kind="value",
             label=CheatLabel(zh_cn="金币获取倍率", en="Gold Multiplier"),

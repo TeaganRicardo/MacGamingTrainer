@@ -75,6 +75,7 @@ struct HadesValuesSection: View {
                                 suffix: valueSuffix(for: feature), editable: model.canEditIntent,
                                 onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
                             )
+                            .help(feature.cheatDefinition.help?.resolve(using: localization) ?? "")
                             .environment(\.trainerUnavailableFieldHelp,
                                 model.intentUnavailableReason.map { localization.string($0) })
                         }
