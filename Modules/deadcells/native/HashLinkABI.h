@@ -5,6 +5,7 @@
  * the shipped Dead Cells binary (Steam build 23762174). */
 #ifndef MGT_DEADCELLS_HASHLINK_ABI_H
 #define MGT_DEADCELLS_HASHLINK_ABI_H
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -245,7 +246,30 @@ typedef void (*HLFree)(hl_alloc *a);
 /* Launcher/libhl teardown exports (only used on failed overlay installs). */
 typedef void (*HLCodeFree)(hl_code *c);
 
+/* Minimal LP64 prefix of HashLink's hl_thread_info / hl_trap_ctx (hl.h) so a
+ * failed hl_jit_function that throws can restore temporary live mutations. */
+typedef struct DCHLTrapCtx DCHLTrapCtx;
+struct DCHLTrapCtx {
+    jmp_buf buf;
+    DCHLTrapCtx *prev;
+    void *tcheck;
+};
+typedef struct {
+    int thread_id;
+    volatile int gc_blocking;
+    void *stack_top;
+    void *stack_cur;
+    DCHLTrapCtx *trap_current;
+    DCHLTrapCtx *trap_uncaught;
+    void *exc_handler;
+    void *exc_value;
+} DCHLThreadInfo;
+typedef DCHLThreadInfo *(*HLGetThread)(void);
+typedef void (*HLThrow)(void *exception);
+
 #if UINTPTR_MAX == UINT64_MAX
+_Static_assert(offsetof(DCHLThreadInfo, trap_current) == 24, "HashLink hl_thread_info.trap_current offset");
+_Static_assert(offsetof(DCHLThreadInfo, exc_value) == 48, "HashLink hl_thread_info.exc_value offset");
 _Static_assert(sizeof(hl_type) == 0x20, "HashLink hl_type layout");
 _Static_assert(offsetof(hl_type, obj) == 0x08, "HashLink hl_type.obj offset");
 _Static_assert(sizeof(hl_field_lookup) == 0x10, "HashLink hl_field_lookup layout");

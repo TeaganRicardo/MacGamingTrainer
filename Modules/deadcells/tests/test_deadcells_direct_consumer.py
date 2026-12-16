@@ -182,6 +182,9 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
             29: "hl_jit_code",
             30: "hl_code_free",
             31: "hl_free",
+            32: "hl_get_thread",
+            33: "hl_throw",
+            34: "HashLink exception",
         }
         for what, expected in cases.items():
             with self.subTest(what=what):

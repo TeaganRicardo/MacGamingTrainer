@@ -202,6 +202,9 @@ static int near_mmap_fault;
 static int overlay_break;
 static int jit_function_fault;
 static int jit_code_fault;
+static int throw_on_jit_function;
+static int fake_throws;
+static DCHLThreadInfo fake_thread;
 static const char *hidden_export;
 static int slot_write_fault;
 static int slot_writes;
@@ -377,6 +380,12 @@ static int fakeJitFunction(jit_ctx *ctx, hl_module *m, hl_function *f) {
         ++hl_errors;
         return -1;
     }
+    if (throw_on_jit_function && ctx->compiled == 2) {
+        fake_thread.exc_value = (void *)(uintptr_t)0x1234;
+        if (fake_thread.trap_current != NULL) longjmp(fake_thread.trap_current->buf, 1);
+        ++hl_errors;
+        return -1;
+    }
     ++jit_compare_substituted;
     if (jit_function_fault && ctx->compiled == 3) return -1;
     int pos = ctx->next_pos;
@@ -421,6 +430,12 @@ static void fakeJitFree(jit_ctx *ctx, unsigned char can_reset) {
 
 static void fakeCodeFree(hl_code *c) { free(c); }
 static void fakeFree(hl_alloc *a) { (void)a; }
+static DCHLThreadInfo *fakeGetThread(void) { return &fake_thread; }
+static void fakeThrow(void *exception) {
+    ++fake_throws;
+    fake_thread.exc_value = exception;
+    if (fake_thread.trap_current != NULL) longjmp(fake_thread.trap_current->buf, 1);
+}
 
 /* -------------------- Simulated patched Boot.update -------------------- */
 
@@ -605,6 +620,8 @@ static void *dcPlatformExport(uintptr_t image, const char *symbol) {
         if (strcmp(symbol, "hl_add_root") == 0) return (void *)fakeAddRoot;
         if (strcmp(symbol, "hl_flush_proto") == 0) return (void *)fakeFlushProto;
         if (strcmp(symbol, "hl_free") == 0) return (void *)fakeFree;
+        if (strcmp(symbol, "hl_get_thread") == 0) return (void *)fakeGetThread;
+        if (strcmp(symbol, "hl_throw") == 0) return (void *)fakeThrow;
     }
     if (image == imageBase(LIBSDL2) && strcmp(symbol, "SDL_GL_SwapWindow") == 0) return (void *)fakeSwapWindow;
     return NULL;
@@ -839,6 +856,9 @@ EXPORTED void fixtureBreak(int what) {
     case 29: jit_code_fault = 1; break;
     case 30: hidden_export = "hl_code_free"; break;
     case 31: hidden_export = "hl_free"; break;
+    case 32: hidden_export = "hl_get_thread"; break;
+    case 33: hidden_export = "hl_throw"; break;
+    case 34: throw_on_jit_function = 1; break;
     default: break;
     }
 }

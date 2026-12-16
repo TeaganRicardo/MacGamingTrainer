@@ -177,6 +177,8 @@ typedef struct {
     HLFlushProto flush_proto;
     HLCodeFree code_free;
     HLFree free_alloc;
+    HLGetThread get_thread;
+    HLThrow throw_exc;
     /* Verified Mach-O LC_SYMTAB locals (deadcells). */
     hl_module ***cur_modules;
     int *modules_count;
@@ -712,6 +714,8 @@ static int dcVerify(uintptr_t base, DCRuntime *candidate, uintptr_t *slots, int 
     RESOLVE_LIBHL(add_root, HLAddRoot, "hl_add_root")
     RESOLVE_LIBHL(flush_proto, HLFlushProto, "hl_flush_proto")
     RESOLVE_LIBHL(free_alloc, HLFree, "hl_free")
+    RESOLVE_LIBHL(get_thread, HLGetThread, "hl_get_thread")
+    RESOLVE_LIBHL(throw_exc, HLThrow, "hl_throw")
 #undef RESOLVE_LIBHL
 
     candidate->swap_window = (DCSwapWindowFn)dcPlatformExport(libsdl2.base, "SDL_GL_SwapWindow");
@@ -971,6 +975,14 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     int nf = 0;
     void *old_entries[DC_MAX_PATCHED_FUNCTIONS];
     uint8_t saved_prologues[DC_MAX_PATCHED_FUNCTIONS][DC_PATCH_PROLOGUE_BYTES];
+    void *old_c2hl = *rt->call_jit_c2hl;
+    void *old_hl2c = *rt->call_jit_hl2c;
+    DCHLThreadInfo *thread = rt->get_thread != NULL ? rt->get_thread() : NULL;
+    DCHLTrapCtx *previous_trap = thread != NULL ? thread->trap_current : NULL;
+    DCHLTrapCtx trap;
+    int trap_installed = 0;
+    int trapped = 0;
+    void *trapped_exception = NULL;
 
     char *err = NULL;
     c2 = rt->code_read(overlay_bytes, (int)overlay_size, &err);
@@ -1091,10 +1103,10 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
      * __compare; afterwards it holds the native code pointer. jit.c's op_jump
      * (OJEq/OJNotEq on HOBJ) casts rt->compareFun directly to an int findex!
      * Temporarily substitute the integer findex during hl_jit_function, then
-     * restore the exact runtime pointers immediately afterwards. This assumes
-     * installation runs alone on the main thread at a stopped frame boundary;
-     * cleanup restores on every explicit failure path (a HashLink longjmp out
-     * of hl_jit_function itself would bypass C cleanup). */
+     * restore the exact runtime pointers immediately afterwards. Installation
+     * runs alone on the main thread at a stopped frame boundary; a temporary
+     * HashLink trap below catches an HL exception, restores compareFun and
+     * releases allocations, then rethrows to the caller's previous trap. */
     for (int i = 0; i < c1->ntypes; ++i) {
         hl_type *t = c1->types + i;
         if ((t->kind != HL_HOBJ && t->kind != HL_HSTRUCT) || t->obj == NULL
@@ -1124,6 +1136,22 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
         goto cleanup;
     }
     rt->jit_init(ctx, m2);
+    if (thread != NULL) {
+        trap.prev = previous_trap;
+        trap.tcheck = NULL;
+        thread->trap_current = &trap;
+        trap_installed = 1;
+        if (setjmp(trap.buf) != 0) {
+            trapped = 1;
+            trapped_exception = thread->exc_value;
+            if (thread->trap_current == &trap) thread->trap_current = previous_trap;
+        }
+    }
+    if (trapped) {
+        status = failure(output, capacity, INSTALL_FAILURE,
+                         "HashLink exception during Direct overlay JIT compilation");
+        goto cleanup;
+    }
     for (int k = 0; k < nf; ++k) {
         int fi = findexes[k];
         int idx = m2->functions_indexes[fi];
@@ -1146,12 +1174,14 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     /* Fresh JIT context quirk (HashLink 1.10 jit.c:4161): reset call_jit_c2hl
      * to NULL across hl_jit_code so the new context's static trampolines are
      * rebased to the new code block, then restore both pointers immediately. */
-    void *old_c2hl = *rt->call_jit_c2hl;
-    void *old_hl2c = *rt->call_jit_hl2c;
     *rt->call_jit_c2hl = NULL;
     void *jit_code = rt->jit_code(ctx, m2, &m2->codesize, &m2->jit_debug, m1);
     *rt->call_jit_c2hl = old_c2hl;
     *rt->call_jit_hl2c = old_hl2c;
+    if (trap_installed) {
+        if (thread != NULL && thread->trap_current == &trap) thread->trap_current = previous_trap;
+        trap_installed = 0;
+    }
     rt->jit_free(ctx, 0);
     ctx = NULL;
 
@@ -1216,6 +1246,10 @@ cleanup:
     if (ctx != NULL) rt->jit_free(ctx, 0);
     dcRestoreCompareFuns(saved_cmp, saved_cmp_count);
     free(saved_cmp);
+    *rt->call_jit_c2hl = old_c2hl;
+    *rt->call_jit_hl2c = old_hl2c;
+    if (trap_installed && thread != NULL && thread->trap_current == &trap) thread->trap_current = previous_trap;
+    trap_installed = 0;
     if (block_mapped) munmap(block, map_size);
     free(gidx);
     if (m2 != NULL) {
@@ -1233,6 +1267,13 @@ cleanup:
         hl_alloc c2_alloc = c2->alloc;
         rt->code_free(c2);
         rt->free_alloc(&c2_alloc);
+    }
+    if (trapped && thread != NULL) {
+        if (previous_trap != NULL && trapped_exception != NULL) {
+            thread->trap_current = previous_trap;
+            rt->throw_exc(trapped_exception);
+        }
+        thread->exc_value = NULL;
     }
     return status;
 }

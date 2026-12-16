@@ -62,6 +62,8 @@ extern hl_runtime_obj *hl_get_obj_rt(hl_type *ot);
 extern hl_runtime_obj *hl_get_obj_proto(hl_type *ot);
 extern void hl_init_enum(hl_type *et, hl_module_context *m);
 extern void hl_init_virtual(hl_type *vt, hl_module_context *ctx);
+extern void *hl_get_thread(void);
+extern void hl_throw(void *exception);
 
 /* -------------------- Stand-in Mach-O images -------------------- */
 
@@ -304,6 +306,14 @@ static void wrapped_free(hl_alloc *a) {
     hl_free(a);
 }
 
+static DCHLThreadInfo *wrapped_get_thread(void) {
+    return (DCHLThreadInfo *)hl_get_thread();
+}
+
+static void wrapped_throw_exc(void *exception) {
+    hl_throw(exception);
+}
+
 /* -------------------- Platform shims for CommandMailbox.c -------------------- */
 
 static int dcPlatformImage(const char *file_name, uintptr_t *base) {
@@ -332,6 +342,8 @@ static void *dcPlatformExport(uintptr_t image, const char *symbol) {
         if (strcmp(symbol, "hl_add_root") == 0) return (void *)wrapped_add_root;
         if (strcmp(symbol, "hl_flush_proto") == 0) return (void *)wrapped_flush_proto;
         if (strcmp(symbol, "hl_free") == 0) return (void *)wrapped_free;
+        if (strcmp(symbol, "hl_get_thread") == 0) return (void *)wrapped_get_thread;
+        if (strcmp(symbol, "hl_throw") == 0) return (void *)wrapped_throw_exc;
     }
     if (image == imageBase(LIBSDL2) && strcmp(symbol, "SDL_GL_SwapWindow") == 0)
         return (void *)fakeSwapWindow;
@@ -637,9 +649,15 @@ int main(int argc, char **argv) {
     void *old_c2hl_before = real_trampoline_symbols ? *(void **)real_c2hl_addr : old_c2hl_sentinel;
     void *old_hl2c_before = real_trampoline_symbols ? *(void **)real_hl2c_addr : old_hl2c_sentinel;
 
+    DCHLThreadInfo *thread = (DCHLThreadInfo *)hl_get_thread();
+    DCHLTrapCtx *trap_before = thread != NULL ? thread->trap_current : NULL;
     char diagnostic[512] = {0};
     int status = dcInstall(imageBase(EXECUTABLE), overlay_bytes, (size_t)overlay_size,
                            diagnostic, sizeof(diagnostic));
+    if (thread != NULL && thread->trap_current != trap_before) {
+        printf("{\"ok\":false,\"stage\":\"trapRestore\"}\n");
+        return 1;
+    }
     if (status != 0) {
         printf("{\"ok\":false,\"stage\":\"install\",\"status\":%d,\"diagnostic\":\"%s\",\"fixture\":\"%s\"}\n",
                status, diagnostic, failure_message);
