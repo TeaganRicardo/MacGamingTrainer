@@ -352,7 +352,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         MODULE / "tests/fixtures/Equipment.swift", "-o", binary,
     ], check=True, timeout=90)
     process = launch_worker_fixture([str(binary), str(root), str(MODULE / "backend")], journey="hades.equipment",
-                                    budgets={"hades.equipment": 15}, capture_output=True, text=True)
+                                    wrapper_step="normal", budgets={"hades.equipment": 15}, capture_output=True, text=True)
     assert process.returncode == 0, process.stderr
     counts = process.stdout.splitlines()
     def is_mutation(row):
@@ -402,7 +402,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     journey = capture(switching, switching=True)
     (switching / "rows.json").write_text(json.dumps(journey))
     result = launch_worker_fixture([str(binary), str(switching), str(MODULE / "backend"), "switching"],
-                                   journey="hades.equipment", budgets={"hades.equipment": 15},
+                                   journey="hades.equipment", wrapper_step="switching", budgets={"hades.equipment": 15},
                                    capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()

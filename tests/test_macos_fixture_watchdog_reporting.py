@@ -9,6 +9,7 @@ import tempfile
 from unittest.mock import patch
 
 import macos_fixture_policy as policy
+import portable_worker_fixture as portable
 
 MGT_PLATFORM = "both"
 
@@ -143,5 +144,41 @@ with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as output:
     else:
         raise AssertionError("ordinary completion suppressed a strict decode error")
     assert "watchdog_expired" not in output.getvalue()
+
+# Two invocations can share one journey and budget. The label identifies the
+# wrapper boundary reached, without inventing an internal phase for the child.
+wrapper = io.StringIO()
+journey = "fixture.two-invocations"
+hosted = {"GITHUB_ACTIONS": "true", policy.PROFILE_VARIABLE: policy.HOSTED_PROFILE}
+with patch.object(portable.sys, "platform", "darwin"), redirect_stdout(wrapper), redirect_stderr(wrapper):
+    normal = portable.launch_worker_fixture(
+        [sys.executable, "-c", "print('normal child')"], journey=journey, budgets={journey: 2},
+        wrapper_step="normal", environ=hosted, capture_output=True, text=True, check=True,
+    )
+    assert normal.stdout == "normal child\n"
+    try:
+        portable.launch_worker_fixture(
+            [sys.executable, "-c", "import time; time.sleep(10)"], journey=journey, budgets={journey: 2},
+            wrapper_step="switching", environ=hosted, capture_output=True, text=True, check=True,
+        )
+    except policy.FixtureWatchdogExpired as error:
+        assert error.budget.seconds == 2 and error.phase == ""
+    else:
+        raise AssertionError("switching child did not time out")
+lines = wrapper.getvalue().splitlines()
+starts = [line for line in lines if line.startswith("macos_fixture_watchdog_start ")]
+assert [line.rsplit("wrapper_step=", 1)[-1] for line in starts] == ["normal", "switching"]
+assert any(line.startswith("macos_fixture_watchdog_done ") and "wrapper_step=normal" in line for line in lines)
+expired = [line for line in lines if line.startswith("macos_fixture_watchdog_expired ")]
+assert len(expired) == 1 and "wrapper_step=switching" in expired[0] and "budget=2s" in expired[0]
+assert "macos_fixture_watchdog_last_phase=<none> phase_marker=not_configured" in lines
+
+# The portable direct-launch path consumes this diagnostic-only keyword.
+with patch.object(portable.sys, "platform", "linux"):
+    normal = portable.launch_worker_fixture(
+        [sys.executable, "-c", "print('direct child')"], journey=journey, budgets={journey: 2},
+        wrapper_step="normal", capture_output=True, text=True, check=True,
+    )
+    assert normal.stdout == "direct child\n"
 
 print("macos_fixture_watchdog_reporting_ok")
