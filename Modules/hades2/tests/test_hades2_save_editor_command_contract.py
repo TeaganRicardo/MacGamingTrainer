@@ -195,6 +195,8 @@ for name in (
     "save_editor_cancel",
     "save_editor_apply",
     "save_editor_close",
+    "save_editor_preview_recovery",
+    "save_editor_confirm_recovery",
 ):
     assert name in metadata
 assert metadata["save_editor_apply"] == 30.0
@@ -253,3 +255,11 @@ for command, params, presentation in (
         raise AssertionError("invalid Save Editor command was accepted: {}".format(command))
 
 print("hades2_save_editor_command_contract_ok")
+
+for command in ("save_editor_preview_recovery", "save_editor_confirm_recovery"):
+    try:
+        contract.dispatch(command, {}, "native-only")
+    except Exception as error:
+        assert getattr(error, "presentation", None) == "hades2.saveEditor.recovery.nativeRequired"
+    else:
+        raise AssertionError("legacy recovery request was not refused")

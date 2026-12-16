@@ -58,6 +58,8 @@ enum Hades2Command: String, TrainerCommandContract {
     case saveEditorCancel = "save_editor_cancel"
     case saveEditorApply = "save_editor_apply"
     case saveEditorClose = "save_editor_close"
+    case saveEditorPreviewRecovery = "save_editor_preview_recovery"
+    case saveEditorConfirmRecovery = "save_editor_confirm_recovery"
     case listProfiles = "list_profiles"
     case manageNewerProfile = "manage_newer_profile"
     case saveProfile = "save_profile"
@@ -82,6 +84,8 @@ enum Hades2Command: String, TrainerCommandContract {
         case .saveEditorQuery: return 30.0
         case .saveEditorDetail: return 30.0
         case .saveEditorApply: return 30.0
+        case .saveEditorPreviewRecovery: return 35.0
+        case .saveEditorConfirmRecovery: return 30.0
         case .loadProfile: return 55.0
         case .diagnostics: return 70.0
         case .prepare: return 560.0
@@ -106,7 +110,7 @@ enum Hades2Command: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .scan, .observeStatus, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .diagnostics: return false
+        case .scan, .observeStatus, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .saveEditorPreviewRecovery, .saveEditorConfirmRecovery, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .diagnostics: return false
         default: return true
         }
     }

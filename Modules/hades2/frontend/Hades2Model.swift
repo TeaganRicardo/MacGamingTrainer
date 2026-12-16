@@ -85,6 +85,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
     private var pendingGameSpeedIntents: [PendingGameSpeedIntent] = []
     private let services: TrainerModuleServices
+    private let saveRecovery = Hades2SaveRecoveryState()
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     private let runLogDirectoryURL: URL?
     private var backendSession: TrainerBackendSession { services.session }
@@ -767,7 +768,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func makeSaveEditorModel(snapshotID: String? = nil) -> Hades2SaveEditorModel {
-        Hades2SaveEditorModel(session: backendSession, snapshotID: snapshotID)
+        Hades2SaveEditorModel(session: backendSession, snapshotID: snapshotID, repairState: saveRecovery)
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {

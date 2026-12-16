@@ -52,6 +52,9 @@ retired_fixture_applied = False
 detail_counts = {}
 refused_recovery_review = False
 refused_large_scalar = False
+repair_preview = None
+repair_epoch = 0
+repair_refused = False
 
 def progress(phase):
     with progress_path.open('a', encoding='utf-8') as handle:
@@ -123,7 +126,10 @@ for raw in sys.stdin:
             respond({
                 'type': 'result', 'id': req['id'], 'protocolVersion': 6,
                 'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game,
-                'ok': True, 'result': {'sources': [], 'targets': [], 'defaultSource': None},
+                'ok': True, 'result': {'sources': [], 'targets': [], 'defaultSource': None,
+                       'sourceIssues': [{'rootId': 'main', 'relativePath': 'Profile2.sav',
+                                         'code': 'save_checksum_mismatch',
+                                         'presentation': 'hades2.saveEditor.error.checksumMismatch'}]},
             })
             continue
         backup = req['params'].get('snapshotId') is not None
@@ -139,6 +145,26 @@ for raw in sys.stdin:
                 sources = sources[:1] + [
                     {'rootId': 'main', 'relativePath': 'Profile2_New.sav', 'profile': 'Profile2', 'variant': 'profile'},
                 ]
+        if req['params'].get('snapshotId') == 'fixture-recovery':
+            if worker_path.with_suffix('.repair-target-healthy').exists():
+                result = {'sources': sources, 'targets': [], 'defaultSource': None,
+                          'sourceIssues': [], 'recoveryTargets': []}
+                respond({'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+                         'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game,
+                         'ok': True, 'result': result})
+                continue
+            respond({'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+                     'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': True,
+                     'result': {'sources': sources, 'targets': [], 'defaultSource': None,
+                                'sourceIssues': [
+                                    {'rootId': 'main', 'relativePath': 'Profile9.sav',
+                                     'code': 'save_checksum_mismatch', 'presentation': 'hades2.saveEditor.error.checksumMismatch'},
+                                    {'rootId': 'main', 'relativePath': 'Profile8.sav',
+                                     'code': 'save_unsupported_format', 'presentation': 'hades2.saveEditor.error.unsupportedVersion'},
+                                ],
+                                'recoveryTargets': [{'rootId': 'main', 'relativePath': 'Profile9.sav',
+                                                     'profile': 'Profile9', 'variant': 'profile'}]}})
+            continue
         result = {
             'sources': sources,
             'targets': [
@@ -149,6 +175,47 @@ for raw in sys.stdin:
             ],
             'defaultSource': None if manual_selection else {key: sources[0][key] for key in ('rootId', 'relativePath')},
         }
+    elif command == 'save_editor_preview_recovery':
+        params = req['params']
+        repair_epoch += 1
+        repair_preview = {
+            'confirmationId': 'fixture-repair-' + str(repair_epoch),
+            'source': dict(params['source'], kind='managedBackup', snapshotId=params['snapshotId']),
+            'target': params['target'],
+            'sourceSHA256': 'a' * 64,
+            'targetSHA256': 'b' * 64,
+        }
+        result = repair_preview
+    elif command == 'save_editor_confirm_recovery':
+        assert req['params']['confirmationId'] == repair_preview['confirmationId']
+        outcome_path = worker_path.with_suffix('.repair-outcome')
+        if outcome_path.exists():
+            outcome = outcome_path.read_text(encoding='utf-8')
+            outcome_path.unlink()
+            if outcome == 'lost':
+                worker_path.with_suffix('.repair-target-healthy').touch()
+                raise SystemExit(1)
+            reply = {'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+                     'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game}
+            if outcome == 'explicit':
+                respond(dict(reply, ok=False, error={'code': 'fixture_ambiguous_commit', 'outcomeUnknown': True,
+                                                     'presentation': 'host.save.error.incomplete'}))
+            else:
+                respond(dict(reply, ok=True, result=dict(repair_preview, recovered=True, verified=True,
+                                                          installedSHA256='c' * 64)))
+            repair_preview = None
+            continue
+        if not repair_refused:
+            repair_refused = True
+            repair_preview = None
+            respond({'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+                     'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
+                     'error': {'code': 'save_target_changed', 'presentation': 'host.save.error.recoveryTargetChanged'}})
+            continue
+        result = dict(repair_preview, recovered=True, verified=True, installedSHA256='a' * 64,
+                      previousSnapshotId='fixture-protected-backup',
+                      maintenanceWarning='rollback_cleanup_failed', namingWarning='provider_invalid')
+        repair_preview = None
     elif command == 'save_editor_open':
         refusal = worker_path.with_suffix('.refuse-open')
         if refusal.exists():
@@ -2989,9 +3056,243 @@ struct Main {
             if Array(sent) != ["save_editor_inventory", "save_editor_inventory"] {
                 fail("an empty inventory sent a document or write request: \(sent)")
             }
+            let checksum = localization.string("hades2.saveEditor.error.checksumMismatch")
+            pumpUntil {
+                namedNativeControl(noFilesHost, role: "AXStaticText", name: checksum) != nil
+            }
         }
+        recordPhase("damaged slot recovery review")
+        do {
+            let editor = Hades2SaveEditorModel(session: session, snapshotID: "fixture-recovery")
+            let repairWindow = toolWindows.open(id: "slot-recovery", title: "Save recovery",
+                                                 localization: localization, theme: .standard) {
+                Hades2SaveEditorView.windowContent(editor)
+            }
+            guard let host = repairWindow.contentView else { fail("recovery editor did not mount") }
+            func text(_ key: String, _ arguments: [String] = []) -> String {
+                localization.string("hades2.saveEditor.recovery." + key, arguments: arguments)
+            }
+            func press(_ key: String, in root: NSView) {
+                pumpUntil { namedNativeControl(root, role: "AXButton", name: text(key))?.enabled == true }
+                guard namedNativeControl(root, role: "AXButton", name: text(key))?.press() == true else {
+                    fail("could not press recovery " + key)
+                }
+            }
+            pumpUntil { !editor.busy && editor.repairTargets.count == 1 && editor.sourceFiles.count == 2 }
+            for issue in ["checksumMismatch", "unsupportedVersion"] {
+                let message = localization.string("hades2.saveEditor.error." + issue)
+                pumpUntil { namedNativeControl(host, role: "AXStaticText", name: message) != nil }
+            }
+            if editor.workspaceID != nil || editor.sourceFiles.contains(where: { $0.relativePath == "Profile9.sav" }) {
+                fail("a damaged backup member became a normal or automatic source")
+            }
+            let before = commands(at: commandLog).count
+            press("title", in: host)
+            pumpUntil { repairWindow.attachedSheet?.contentView != nil }
+            guard let sheet = repairWindow.attachedSheet?.contentView else { fail("repair sheet missing") }
+            if !editor.repairSourceID.isEmpty || !editor.repairTargetID.isEmpty || editor.canPreviewRepair {
+                fail("recovery did not require both explicit selections")
+            }
+            editor.selectRepairSource("main/Profile2_Temp.sav")
+            if editor.canPreviewRepair { fail("source allowed recovery without a target") }
+            editor.selectRepairTarget("main/Profile9.sav")
+            editor.confirmRepair()
+            if !editor.canPreviewRepair || commands(at: commandLog).count != before {
+                fail("selecting a recovery target or skipping preview sent a request")
+            }
+            press("preview", in: sheet)
+            pumpUntil { !editor.busy && editor.repairPlan != nil }
+            for (key, argument) in [("sourceLine", "main/Profile2_Temp.sav"), ("targetLine", "main/Profile9.sav"),
+                                    ("snapshot", "fixture-recovery")] {
+                pumpUntil { namedNativeControl(sheet, role: "AXStaticText", name: text(key, [argument])) != nil }
+            }
+            if commands(at: commandLog).dropFirst(before).contains(where: { $0["command"] as? String == "save_editor_confirm_recovery" }) {
+                fail("preview sent a write before explicit confirmation")
+            }
+            press("changeSelection", in: sheet)
+            editor.selectRepairSource("main/Profile2_Archive.sav")
+            let beforeInvalid = commands(at: commandLog).count
+            editor.confirmRepair()
+            if editor.repairPlan != nil || commands(at: commandLog).count != beforeInvalid {
+                fail("changing a selection left the old confirmation usable")
+            }
+            press("preview", in: sheet)
+            pumpUntil { !editor.busy && editor.repairPlan != nil }
+            press("confirm", in: sheet)
+            pumpUntil { !editor.busy && editor.repairFailure?.key == "host.save.error.recoveryTargetChanged" }
+            if editor.repairPlan != nil || editor.repairReceipt != nil {
+                fail("refused recovery retained its confirmation or presented success")
+            }
+            press("preview", in: sheet)
+            pumpUntil { !editor.busy && editor.repairPlan != nil }
+            press("confirm", in: sheet)
+            pumpUntil { !editor.busy && editor.repairReceipt != nil }
+            for receipt in [
+                text("backupReceipt", ["fixture-protected-backup"]), text("wholeSetRestore"),
+                localization.localized("host.save.warning.maintenance"), localization.localized("host.save.warning.providerName")
+            ] {
+                pumpUntil { namedNativeControl(sheet, role: "AXStaticText", name: receipt) != nil }
+            }
+            let sent = Array(commands(at: commandLog).dropFirst(before))
+            let route = sent.compactMap { $0["command"] as? String }
+            if route != ["save_editor_preview_recovery", "save_editor_preview_recovery", "save_editor_confirm_recovery",
+                         "save_editor_preview_recovery", "save_editor_confirm_recovery"] {
+                fail("recovery called the wrong backend entry points: \(route)")
+            }
+            guard let request = sent.first?["params"] as? [String: Any],
+                  let requestedSource = request["source"] as? [String: String],
+                  let requestedTarget = request["target"] as? [String: String],
+                  request["snapshotId"] as? String == "fixture-recovery",
+                  requestedSource["relativePath"] == "Profile2_Temp.sav",
+                  requestedTarget["relativePath"] == "Profile9.sav",
+                  let failed = sent[2]["params"] as? [String: Any],
+                  let succeeded = sent[4]["params"] as? [String: Any],
+                  Set(succeeded.keys) == ["confirmationId", "language"],
+                  failed["confirmationId"] as? String != succeeded["confirmationId"] as? String else {
+                fail("recovery did not pin both identities then confirm only the fresh preview")
+            }
+            let done = localization.localized("host.done")
+            guard namedNativeControl(sheet, role: "AXButton", name: done)?.press() == true else {
+                fail("could not dismiss the verified recovery receipt")
+            }
+            pumpUntil(nativeEvents: true) { repairWindow.attachedSheet == nil && !editor.busy }
+            repairWindow.performClose(nil)
+        }
+
         session.stop()
         pump(0.10)
+        recordPhase("unconfirmed recovery survives closing its tool and worker")
+        do {
+            let recoverySession = TrainerBackendSession(client: BackendClient(
+                process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+            let context = TrainerGameContext<Hades2GameModule>(
+                session: recoverySession, backendScriptURL: worker,
+                logSink: TrainerLogSink(url: workerStem.appendingPathExtension("recovery.log")),
+                targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) }),
+                makeModel: { Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults()) }
+            )
+            let outcomePath = workerStem.appendingPathExtension("repair-outcome")
+            func text(_ key: String, _ arguments: [String] = []) -> String {
+                localization.string("hades2.saveEditor.recovery." + key, arguments: arguments)
+            }
+            func press(_ label: String, in view: NSView) {
+                pumpUntil { namedNativeControl(view, role: "AXButton", name: label)?.enabled == true }
+                guard namedNativeControl(view, role: "AXButton", name: label)?.press() == true else {
+                    fail("could not press " + label)
+                }
+            }
+            func editorWindow(_ id: String) -> (Hades2SaveEditorModel, NSWindow) {
+                let editor = context.model.makeSaveEditorModel(snapshotID: "fixture-recovery")
+                let window = toolWindows.open(id: id, title: id, localization: localization, theme: .standard) {
+                    Hades2SaveEditorView.windowContent(editor)
+                }
+                pumpUntil { !editor.busy && editor.sourceFiles.count == 2 }
+                return (editor, window)
+            }
+            func present(_ window: NSWindow) -> NSView {
+                press(text("title"), in: window.contentView!)
+                pumpUntil { window.attachedSheet?.contentView != nil }
+                return window.attachedSheet!.contentView!
+            }
+            func preview(_ editor: Hades2SaveEditorModel, sheet: NSView) {
+                editor.selectRepairSource("main/Profile2_Temp.sav")
+                editor.selectRepairTarget("main/Profile9.sav")
+                press(text("preview"), in: sheet)
+                pumpUntil { !editor.busy && editor.repairPlan != nil }
+            }
+            func dismiss(_ window: NSWindow, sheet: NSView) {
+                recordPhase("dismiss recovery sheet in " + window.title)
+                press(localization.localized("host.cancel"), in: sheet)
+                pumpUntil(nativeEvents: true) { window.attachedSheet == nil }
+            }
+            func noRetry(_ editor: Hades2SaveEditorModel, sheet: NSView) {
+                let before = commands(at: commandLog).count
+                editor.selectRepairSource("main/Profile2_Temp.sav")
+                editor.selectRepairTarget("main/Profile9.sav")
+                editor.previewRepair()
+                editor.confirmRepair()
+                if !editor.repairUnconfirmed || editor.repairPlan != nil || editor.repairReceipt != nil
+                    || editor.canPreviewRepair || commands(at: commandLog).count != before {
+                    fail("unconfirmed recovery was cleared or could send another write")
+                }
+                for key in ["preview", "confirm", "verified"] {
+                    if namedNativeControl(sheet, role: "AXButton", name: text(key))?.enabled == true
+                        || namedNativeControl(sheet, role: "AXStaticText", name: text(key)) != nil {
+                        fail("unconfirmed recovery offered " + key)
+                    }
+                }
+            }
+
+            for outcome in ["malformed", "explicit", "lost"] {
+                recordPhase("unconfirmed " + outcome)
+                let earlier: (Hades2SaveEditorModel, NSWindow)?
+                if outcome == "malformed" {
+                    let (older, olderWindow) = editorWindow("earlier-recovery-preview")
+                    older.beginRepair()
+                    older.selectRepairSource("main/Profile2_Temp.sav")
+                    older.selectRepairTarget("main/Profile9.sav")
+                    older.previewRepair()
+                    pumpUntil { !older.busy && older.repairPlan != nil }
+                    earlier = (older, olderWindow)
+                } else {
+                    earlier = nil
+                }
+                let (editor, window) = editorWindow("recovery-" + outcome)
+                let initial = present(window)
+                preview(editor, sheet: initial)
+                let lifecycle = recoverySession.lifecycleID
+                try outcome.write(to: outcomePath, atomically: true, encoding: .utf8)
+                press(text("confirm"), in: initial)
+                pumpUntil { !editor.busy && editor.repairUnconfirmed }
+                if outcome == "lost" {
+                    pumpUntil(timeout: 4.0) {
+                        recoverySession.lifecycleID != lifecycle && recoverySession.currentStatus.backendAvailable
+                            && !recoverySession.currentStatus.busy
+                    }
+                }
+                dismiss(window, sheet: initial)
+                let sameEditor = present(window)
+                noRetry(editor, sheet: sameEditor)
+                dismiss(window, sheet: sameEditor)
+                window.performClose(nil)
+                pumpUntil { !window.isVisible }
+
+                let (reopened, reopenedWindow) = editorWindow("recovery-" + outcome + "-reopened")
+                if !reopened.repairUnconfirmed || (outcome == "lost" && !reopened.repairTargets.isEmpty) {
+                    fail("fresh editor lost the unconfirmed outcome after " + outcome)
+                }
+                let latest = present(reopenedWindow)
+                noRetry(reopened, sheet: latest)
+                for evidence in [text("unconfirmed"), text("targetLine", ["main/Profile9.sav"]),
+                                 text("expectedDigest", [String(repeating: "a", count: 64)])] {
+                    pumpUntil { namedNativeControl(latest, role: "AXStaticText", name: evidence) != nil }
+                }
+                press(text("acknowledgeReview"), in: latest)
+                pumpUntil { !reopened.busy && !reopened.repairUnconfirmed }
+                if reopened.repairReceipt != nil || reopened.repairPlan != nil || reopened.canPreviewRepair
+                    || !reopened.repairSourceID.isEmpty || !reopened.repairTargetID.isEmpty {
+                    fail("manual check claimed verification or reused a past selection")
+                }
+                if let (older, olderWindow) = earlier {
+                    let before = commands(at: commandLog).count
+                    older.confirmRepair()
+                    if older.repairUnconfirmed || older.repairPlan != nil || older.busy
+                        || commands(at: commandLog).count != before {
+                        fail("manual review re-enabled another window's earlier confirmation")
+                    }
+                    olderWindow.performClose(nil)
+                    pumpUntil { !olderWindow.isVisible }
+                }
+                if outcome != "lost" {
+                    preview(reopened, sheet: latest)
+                }
+                dismiss(reopenedWindow, sheet: latest)
+                reopenedWindow.performClose(nil)
+                pumpUntil { !reopenedWindow.isVisible }
+            }
+            recoverySession.stop()
+        }
+
         recordPhase("app quit draft preflight")
         do {
             let quitSession = TrainerBackendSession(client: BackendClient(
