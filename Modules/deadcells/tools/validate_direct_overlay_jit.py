@@ -156,7 +156,7 @@ def build_smoke_binary(hl_src: Path, output: Path) -> Path:
 
 
 def build_hotpatch_fixture(hl_src: Path, output: Path, *, synthetic: bool = False,
-                           boot_findex: int = 1) -> Path:
+                           boot_findex: int = 2) -> Path:
     """Build the real HashLink 1.10 + production CommandMailbox.c fixture."""
     fixture_c = TOOLS_DIR / "hl110_hotpatch_fixture.c"
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -176,6 +176,7 @@ def build_hotpatch_fixture(hl_src: Path, output: Path, *, synthetic: bool = Fals
     ]
     if synthetic:
         cmd.extend([
+            "-DMGT_HOTPATCH_SYNTHETIC=1",
             "-DDC_SKIP_PINNED_STOCK_COUNTS=1",
             f"-DDC_EXPECTED_BOOT_UPDATE_FINDEX={boot_findex}",
         ])
@@ -191,7 +192,7 @@ def build_hotpatch_fixture(hl_src: Path, output: Path, *, synthetic: bool = Fals
 
 
 def ensure_hotpatch_fixture(hl_src: Path, cache: Path, *, synthetic: bool = False,
-                            boot_findex: int = 1) -> Path:
+                            boot_findex: int = 2) -> Path:
     binary = cache / ("hl110_hotpatch_fixture_synthetic" if synthetic else "hl110_hotpatch_fixture")
     deps = [
         TOOLS_DIR / "hl110_hotpatch_fixture.c",

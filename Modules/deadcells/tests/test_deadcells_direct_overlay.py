@@ -236,7 +236,7 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
     t_cmp_fun = len(code.types)
     code.types.append(Type(HFUN, Fun([tIndex(t_string), tIndex(3)], tIndex(1))))
     t_boot_fun = len(code.types)
-    code.types.append(Type(HFUN, Fun([], tIndex(1))))
+    code.types.append(Type(HFUN, Fun([tIndex(t_string), tIndex(t_string)], tIndex(1))))
 
     def add_fn(findex: int, type_index: int, regs: list[int], ops: list[Opcode]) -> None:
         dbg = DebugInfo(encode_debug_pairs([(0, i + 1) for i in range(len(ops))]), len(ops))
@@ -250,7 +250,9 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
     add_fn(1, t_cmp_fun, [t_string, 3, 1], [Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
                                              Opcode("Ret", {"ret": Reg(2)})])
     add_fn(2, t_boot_fun, [t_string, t_string, 1], [
-        Opcode("JEq", {"a": Reg(0), "b": Reg(1), "offset": VarInt(0)}),
+        Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
+        Opcode("JEq", {"a": Reg(0), "b": Reg(1), "offset": VarInt(1)}),
+        Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
         Opcode("Ret", {"ret": Reg(2)}),
     ])
     code.global_types = [tIndex(1)]
@@ -621,6 +623,7 @@ class DirectOverlayTests(unittest.TestCase):
         self.assertGreater(result["flushProtos"], 0)
         self.assertGreaterEqual(result["unprotoType"], 0)
         self.assertTrue(result["sawNullC2hl"])
+        self.assertTrue(result.get("executedBoot"))
         if platform.system() == "Darwin":
             self.assertTrue(result["realTrampolines"])
 

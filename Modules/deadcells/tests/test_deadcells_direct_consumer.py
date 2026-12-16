@@ -127,7 +127,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         sequence = self.submit(operation, value, run, payload=payload)
         outcome, status, text = self.read(sequence)
         self.assertEqual((outcome, status), (SUCCESS, 0), text)
-        tokens = text.split(" ")
+        tokens = text.split("\x1f")
         self.assertEqual(len(tokens), TOKENS)
         self.assertEqual(int(tokens[0]), sequence)
         return tokens

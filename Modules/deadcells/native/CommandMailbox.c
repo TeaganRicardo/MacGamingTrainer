@@ -1253,16 +1253,50 @@ static void dcFenceUnknown(MailboxLease *lease, const MGTMailboxRequest *request
     finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, DC_EXECUTION_ABORTED, message, strlen(message), started);
 }
 
-/* Decode HashLink String (UTF-16LE hl_uchar*) into ASCII receipt bytes. */
-static int dcDecodeReceiptString(const hl_string *str, char *out, size_t capacity, size_t *out_length) {
-    if (str == NULL || str->bytes == NULL || str->length <= 0 || (size_t)str->length > capacity) return 0;
-    int32_t len = str->length;
-    for (int32_t i = 0; i < len; ++i) {
-        hl_uchar ch = str->bytes[i];
-        if (ch < 0x20 || ch > 0x7e) return 0;
-        out[i] = (char)ch;
+static int dcEncodeUtf8(uint32_t cp, char *out, size_t capacity, size_t *used) {
+    size_t need = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (*used > capacity || capacity - *used < need) return 0;
+    char *p = out + *used;
+    if (need == 1) {
+        p[0] = (char)cp;
+    } else if (need == 2) {
+        p[0] = (char)(0xc0 | (cp >> 6));
+        p[1] = (char)(0x80 | (cp & 0x3f));
+    } else if (need == 3) {
+        p[0] = (char)(0xe0 | (cp >> 12));
+        p[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
+        p[2] = (char)(0x80 | (cp & 0x3f));
+    } else {
+        p[0] = (char)(0xf0 | (cp >> 18));
+        p[1] = (char)(0x80 | ((cp >> 12) & 0x3f));
+        p[2] = (char)(0x80 | ((cp >> 6) & 0x3f));
+        p[3] = (char)(0x80 | (cp & 0x3f));
     }
-    *out_length = (size_t)len;
+    *used += need;
+    return 1;
+}
+
+/* Decode a HashLink UTF-16LE String into UTF-8 receipt bytes. Tokens are
+ * separated by DC_RECEIPT_SEPARATOR; printable Unicode, including spaces, is
+ * preserved. Other control characters, DEL, and unpaired surrogates fail. */
+static int dcDecodeReceiptString(const hl_string *str, char *out, size_t capacity, size_t *out_length) {
+    if (str == NULL || str->bytes == NULL || str->length <= 0) return 0;
+    int32_t len = str->length;
+    size_t used = 0;
+    for (int32_t i = 0; i < len; ++i) {
+        uint32_t cp = str->bytes[i];
+        if (cp >= 0xd800 && cp <= 0xdbff) {
+            if (i + 1 >= len) return 0;
+            uint32_t low = str->bytes[++i];
+            if (low < 0xdc00 || low > 0xdfff) return 0;
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+        } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+            return 0;
+        }
+        if ((cp < 0x20 && cp != DC_RECEIPT_SEPARATOR) || cp == 0x7f) return 0;
+        if (!dcEncodeUtf8(cp, out, capacity, &used)) return 0;
+    }
+    *out_length = used;
     return 1;
 }
 

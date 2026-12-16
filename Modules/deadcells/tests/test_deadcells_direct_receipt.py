@@ -185,8 +185,10 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         api.fixtureReconnect.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_char_p,
                                          ctypes.c_size_t]
         for name in ("fixtureSetup", "fixtureInRun", "fixtureSetRun", "fixtureNewProfile", "fixtureFrame",
-                     "fixtureSetGameTime", "fixtureSetStopGameTime", "fixtureSetMapRevealed", "fixtureAbortNext"):
+                     "fixtureSetGameTime", "fixtureSetStopGameTime", "fixtureSetMapRevealed", "fixtureAbortNext",
+                     "fixtureSetLevelId"):
             getattr(api, name).restype = None
+        api.fixtureSetLevelId.argtypes = [ctypes.c_char_p]
         api.fixtureSetGameTime.argtypes = [ctypes.c_double]
         api.fixtureGameTime.restype = ctypes.c_double
         api.fixtureSetup()
@@ -218,7 +220,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertEqual(
             self.api.MGTMailboxRead(*self.lease, self.sequence, ctypes.byref(receipt), output, len(output)), OK)
         self.assertEqual(self.api.MGTMailboxAck(*self.lease, self.sequence), OK)
-        return receipt.outcome, receipt.status, output.raw[:receipt.length].decode("ascii")
+        return receipt.outcome, receipt.status, output.raw[:receipt.length].decode("utf-8")
 
     def write(self, field, value):
         token = str(value).lower() if type(value) is bool else str(value)
@@ -306,6 +308,14 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertNotIn("gameTimeS", self.values(live))
         self.assertEqual(len(live["rows"]), len(READ) - 1)
 
+        # Tokens may contain spaces and non-ASCII UTF-8 without ambiguity.
+        self.api.fixtureSetGameTime(321.25)
+        self.api.fixtureSetLevelId("Prison Start Caf\u00e9".encode("utf-8"))
+        live, text = self.read()
+        self.assertEqual(live["encounter"]["levelId"], "Prison Start Caf\u00e9")
+        self.assertEqual(self.decoded(text)["tokenCount"], 82)
+        self.api.fixtureSetLevelId(b"PrisonStart")
+
     def test_worker_builds_value_and_toggle_writes_in_range(self):
         self.assertEqual(self.write("money", 173), (MONEY, 173))
         self.assertEqual(self.write("gameTimeS", 123.45), (GAME_TIME, 12345))
@@ -363,19 +373,19 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
 
     def test_decoder_rejects_malformed_82_token_receipts(self):
         _, text = self.read()
-        tokens = text.split(" ")
+        tokens = text.split("\x1f")
         self.assertIsNone(self.live(text, sequence=self.sequence + 1))
         trailing = 2 + len(FIELDS)
 
         def changed(index, token):
             altered = list(tokens)
             altered[index] = token
-            return " ".join(altered)
+            return "\x1f".join(altered)
 
         cases = {
-            "short": " ".join(tokens[:-1]),
-            "long": text + " -",
-            "double space": text.replace(" ", "  ", 1),
+            "short": "\x1f".join(tokens[:-1]),
+            "long": text + "\x1f-",
+            "double separator": text.replace("\x1f", "\x1f\x1f", 1),
             "run": changed(1, "x"),
             "money": changed(2 + INDEX["money"], "-"),
             "cells": changed(2 + INDEX["cells"], "1.5"),
@@ -399,6 +409,8 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
                 self.assertIsNone(self.live(altered), altered)
         unobserved = self.live(changed(trailing + 4, "-"))
         self.assertEqual(unobserved["encounter"], {"sceneId": 35, "mapRevealed": False})
+        spaced = self.live(changed(trailing + 4, "Prison Start"))
+        self.assertEqual(spaced["encounter"]["levelId"], "Prison Start")
 
 
 if __name__ == "__main__":

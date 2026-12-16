@@ -119,20 +119,21 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         }
     }
     char receipt[768];
-    int used = snprintf(receipt, sizeof(receipt), "%d %d %d 1 40 90 100", header[0], run, money);
+    int used = snprintf(receipt, sizeof(receipt), "%d\037%d\037%d\0371\03740\03790\037100",
+                        header[0], run, money);
     for (int index = 5; index < 60; ++index) {
         char *end = receipt + used;
         size_t left = sizeof(receipt) - (size_t)used;
-        if (index == 9) used += snprintf(end, left, " 3");
-        else if (index == 11) used += snprintf(end, left, " %.17g", game_time);
-        else if (index == 12) used += snprintf(end, left, " %s", stopped ? "true" : "false");
-        else if (index == 17) used += snprintf(end, left, " %s", invincible ? "true" : "false");
-        else if (index == 24) used += snprintf(end, left, " %s", infinite_gold ? "true" : "false");
-        else if (index == 33) used += snprintf(end, left, " %d", generation);
-        else used += snprintf(end, left, " -");
+        if (index == 9) used += snprintf(end, left, "\0373");
+        else if (index == 11) used += snprintf(end, left, "\037%.17g", game_time);
+        else if (index == 12) used += snprintf(end, left, "\037%s", stopped ? "true" : "false");
+        else if (index == 17) used += snprintf(end, left, "\037%s", invincible ? "true" : "false");
+        else if (index == 24) used += snprintf(end, left, "\037%s", infinite_gold ? "true" : "false");
+        else if (index == 33) used += snprintf(end, left, "\037%d", generation);
+        else used += snprintf(end, left, "\037-");
     }
     used += snprintf(receipt + used, sizeof(receipt) - (size_t)used,
-                     " - - blocked - PrisonStart 35 - - false - - - - - - - - - - -");
+                     "\037-\037-\037blocked\037-\037PrisonStart\03735\037-\037-\037false\037-\037-\037-\037-\037-\037-\037-\037-\037-\037-\037-");
     printf("delivered %u\n", ++delivered);
     if (present("garble"))
         finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, (size_t)used - 2, started);

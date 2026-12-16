@@ -278,7 +278,7 @@ static hl_code *fakeCodeRead(const unsigned char *data, int size, char **error_m
     c2->version = fake_c1.version;
     c2->nints = fake_c1.nints + 4;
     c2->nfloats = fake_c1.nfloats;
-    c2->nstrings = fake_c1.nstrings + 16;
+    c2->nstrings = fake_c1.nstrings + 17;
     c2->ntypes = fake_c1.ntypes;
     c2->nglobals = fake_c1.nglobals + FAKE_APPENDED_GLOBALS;
     c2->nnatives = fake_c1.nnatives;
@@ -436,15 +436,43 @@ static void formatDecimal(double value, char *out, size_t cap) {
     snprintf(out, cap, "-");
 }
 
-static void setUtf16Receipt(const char *ascii) {
-    size_t len = strlen(ascii);
-    if (len >= sizeof(sim_receipt_utf16) / sizeof(sim_receipt_utf16[0]))
-        len = sizeof(sim_receipt_utf16) / sizeof(sim_receipt_utf16[0]) - 1;
-    for (size_t i = 0; i < len; ++i) sim_receipt_utf16[i] = (hl_uchar)(unsigned char)ascii[i];
-    sim_receipt_utf16[len] = 0;
+static void setUtf16Receipt(const char *text) {
+    size_t limit = sizeof(sim_receipt_utf16) / sizeof(sim_receipt_utf16[0]) - 2;
+    size_t used = 0;
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p != 0 && used < limit) {
+        uint32_t cp;
+        size_t extra;
+        if (*p < 0x80) {
+            cp = *p;
+            extra = 0;
+        } else if ((*p & 0xe0) == 0xc0 && p[1] != 0) {
+            cp = ((uint32_t)(*p & 0x1f) << 6) | (p[1] & 0x3f);
+            extra = 1;
+        } else if ((*p & 0xf0) == 0xe0 && p[1] != 0 && p[2] != 0) {
+            cp = ((uint32_t)(*p & 0x0f) << 12) | ((uint32_t)(p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+            extra = 2;
+        } else if ((*p & 0xf8) == 0xf0 && p[1] != 0 && p[2] != 0 && p[3] != 0) {
+            cp = ((uint32_t)(*p & 0x07) << 18) | ((uint32_t)(p[1] & 0x3f) << 12)
+               | ((uint32_t)(p[2] & 0x3f) << 6) | (p[3] & 0x3f);
+            extra = 3;
+        } else {
+            ++p;
+            continue;
+        }
+        if (cp <= 0xffff) {
+            sim_receipt_utf16[used++] = (hl_uchar)cp;
+        } else if (used + 2 <= limit) {
+            cp -= 0x10000;
+            sim_receipt_utf16[used++] = (hl_uchar)(0xd800 + (cp >> 10));
+            sim_receipt_utf16[used++] = (hl_uchar)(0xdc00 + (cp & 0x3ff));
+        }
+        p += 1 + extra;
+    }
+    sim_receipt_utf16[used] = 0;
     sim_receipt_str.t = c1_types + T_STRING;
     sim_receipt_str.bytes = sim_receipt_utf16;
-    sim_receipt_str.length = (int32_t)len;
+    sim_receipt_str.length = (int32_t)used;
 }
 
 /* Simulates one tick of patched Boot.update (fn 6130) on the game main thread,
@@ -522,25 +550,25 @@ static void runSimulatedBootUpdate(void) {
     char game_time_buf[48];
     formatDecimal(sim_game_time, game_time_buf, sizeof(game_time_buf));
     char receipt[2048];
-    int used = snprintf(receipt, sizeof(receipt), "%d %d %d %d %d %d %d",
+    int used = snprintf(receipt, sizeof(receipt), "%d\037%d\037%d\037%d\037%d\037%d\037%d",
                         seq, sim_run_id, sim_money, sim_cells, sim_debt, sim_life, sim_max_life);
     for (int i = 5; i < 60; ++i) {
         char *end = receipt + used;
         size_t left = sizeof(receipt) - (size_t)used;
-        if (i == 5) used += snprintf(end, left, " 4");                      /* healings */
-        else if (i >= 6 && i <= 8) used += snprintf(end, left, " 1");       /* tiers */
-        else if (i == 9) used += snprintf(end, left, " %d", sim_curse);
-        else if (i == 10) used += snprintf(end, left, " -");                /* heroInfection */
-        else if (i == 11) used += snprintf(end, left, " %s", game_time_buf);
-        else if (i == 12) used += snprintf(end, left, " %s", sim_stop_game_time ? "true" : "false");
-        else if (i == 14) used += snprintf(end, left, " 1");                /* gameSpeed */
-        else if (i == 17) used += snprintf(end, left, " %s", sim_invincible ? "true" : "false");
-        else if (i == 24) used += snprintf(end, left, " %s", sim_infinite_gold ? "true" : "false");
-        else if (i == 33) used += snprintf(end, left, " %d", sim_profile_generation);
-        else used += snprintf(end, left, " false");
+        if (i == 5) used += snprintf(end, left, "\0374");                      /* healings */
+        else if (i >= 6 && i <= 8) used += snprintf(end, left, "\0371");       /* tiers */
+        else if (i == 9) used += snprintf(end, left, "\037%d", sim_curse);
+        else if (i == 10) used += snprintf(end, left, "\037-");                /* heroInfection */
+        else if (i == 11) used += snprintf(end, left, "\037%s", game_time_buf);
+        else if (i == 12) used += snprintf(end, left, "\037%s", sim_stop_game_time ? "true" : "false");
+        else if (i == 14) used += snprintf(end, left, "\0371");                /* gameSpeed */
+        else if (i == 17) used += snprintf(end, left, "\037%s", sim_invincible ? "true" : "false");
+        else if (i == 24) used += snprintf(end, left, "\037%s", sim_infinite_gold ? "true" : "false");
+        else if (i == 33) used += snprintf(end, left, "\037%d", sim_profile_generation);
+        else used += snprintf(end, left, "\037false");
     }
     used += snprintf(receipt + used, sizeof(receipt) - (size_t)used,
-                     " - - %s - %s %d 10 20 %s - - - - - - - - false - -",
+                     "\037-\037-\037%s\037-\037%s\037%d\03710\03720\037%s\037-\037-\037-\037-\037-\037-\037-\037-\037false\037-\037-",
                      outcome, sim_level_id, sim_scene_id, sim_map_revealed ? "true" : "false");
     setUtf16Receipt(receipt);
     *bridge.resp_text = &sim_receipt_str;

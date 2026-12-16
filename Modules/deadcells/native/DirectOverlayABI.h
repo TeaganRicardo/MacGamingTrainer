@@ -57,6 +57,9 @@
 
 #define DC_DIRECT_OVERLAY_ABI_VERSION 1
 #define DC_DIRECT_BRIDGE_GLOBAL_COUNT 8
+/* Receipt tokens are UTF-8 and separated by ASCII Unit Separator (0x1f), so
+ * dynamic game strings may safely contain spaces or non-ASCII characters. */
+#define DC_RECEIPT_SEPARATOR 0x1f
 
 /* Pinned Steam build 23762174 (hlboot.dat SHA-256 3d0b4b5b...dd84e). */
 #define DC_STOCK_HL_VERSION 4

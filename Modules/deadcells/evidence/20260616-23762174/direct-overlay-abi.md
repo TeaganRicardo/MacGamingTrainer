@@ -20,7 +20,7 @@ The legacy launch-time overlay mutated `SHOP_RECEIPT_CAPTURE` (enum `10506`) and
 `build_direct_overlay(source)` applies all 60 patched functions (`Boot.update` `fn 6130` plus all 59 R-class behavior hooks), stubs all 37,388 unchanged functions (`nregs = 0`, `nops = 0`, empty debug/assigns), and enforces:
 
 - Exact parity with stock `hlboot.dat`: `version` (`4`), `flags` (`1`), `nfloats` (`1939`), `ntypes` (`25079`), `nnatives` (`503`), `nfunctions` (`37448`), `nconstants` (`16574`), `entrypoint` (`37937`), stock `types` / `natives` / `constants` byte spans, stock global types (`0..20404`), and every function's order, `findex`, and signature type index.
-- Only `ints` (`+4`), `strings` (`+16`), and `globals` (`+76`, of which `33` are pointer-typed GC roots requiring `hl_add_root`) grow.
+- Only `ints` (`+4`), `strings` (`+17`), and `globals` (`+76`, of which `33` are pointer-typed GC roots requiring `hl_add_root`) grow.
 - `Boot.update` (`fn 6130`) contains zero disk file I/O calls (`FileSystem.exists` `6411`, `File.getBytes` `8336`, `File.saveContent` `34723`) and zero `SESSION_PLACEHOLDER` paths, while keeping all 31 M-class actions (including native `Hero.addMoney`/`removeMoney` `1976`/`1977` for immediate HUD parity), 2 F-class pumps (`keep_hero_healed`, `maintain_invisibility`), and the 82-token receipt format.
 
 ## 3. C ↔ HL globals-block bridge contract (for #1722)
@@ -38,7 +38,7 @@ The first 8 appended globals (`index = stock_nglobals + offset`, `20405..20412`)
 | `+6` | `20411` | `responseText` | `13` (`String`, `HOBJ`) | `hl_string *` | Yes | HL (`Boot.update`) |
 | `+7` | `20412` | `frameCount` | `3` (`HI32`) | `int32_t` | No | HL (`Boot.update`) |
 
-`responseStatus` codes: `0` = `DC_RESP_NONE`, `1` = `DC_RESP_READY` (82-token ASCII receipt in `responseText`), `2` = `DC_RESP_WAITING` (outside active run; zero mutations), `3` = `DC_RESP_MALFORMED` (`requestBytes == NULL` or `requestLength < 20`; zero mutations).
+`responseStatus` codes: `0` = `DC_RESP_NONE`, `1` = `DC_RESP_READY` (82-token UTF-8 receipt in `responseText`, tokens separated by ASCII Unit Separator `0x1f` so dynamic tokens may contain spaces or non-ASCII text), `2` = `DC_RESP_WAITING` (outside active run; zero mutations), `3` = `DC_RESP_MALFORMED` (`requestBytes == NULL` or `requestLength < 20`; zero mutations).
 
 Handshake (both `SDL_GL_SwapWindow` and `Boot.update` run on the game's main thread):
 1. C allocates the appended globals block within `±2 GiB` of `m1->globals_data` (zero-initialized) and registers every pointer-typed appended global (`kind >= HL_HBYTES`, 33 total) with `hl_add_root`.
@@ -51,8 +51,8 @@ Handshake (both `SDL_GL_SwapWindow` and `Boot.update` run on the game's main thr
 
 Verified offline against the local installed `hlboot.dat` (`3d0b4b5b…dd84e`) using upstream HashLink 1.10 (`bcbaaddc7433341b1e4813e2c6b8d913db2a02b1`, x86_64 under Rosetta 2):
 
-- **Size reduction:** `17,724,464` bytes → `2,465,130` bytes (`13.9%` of stock; 9 byte-patch spans from stock `hlboot.dat`).
-- **Slim overlay SHA-256:** `0686df2ca2e7d64e6d6d3e9da0f084b7b9d672348adb887f5aaac63acc2733a4`.
+- **Size reduction:** `17,724,464` bytes → `2,465,133` bytes (`13.9%` of stock; 9 byte-patch spans from stock `hlboot.dat`).
+- **Slim overlay SHA-256:** `6d3b6a0bd0c41f39770eefeb84969fd33ce14f5379b077ef8948ed122ec7818e`.
 - **`hl_code_read` + stock parity check:** PASS (`43.66 ms`, `stockVerified: true`, all 25,079 types, 20,405 stock globals, 37,448 function signatures, and 8 bridge globals verified).
 - **`hl_jit_function` (all 60 modified functions) + `hl_jit_code` (stubbed natives):** PASS (`7.71 ms`, `790,528` bytes x86_64 machine code, **zero `hl_fatal`**).
 - **Negative check:** mutating enum `10506` (`construct 0 nparams 2 → 3`) is rejected fail-closed by `hl110_jit_smoke`.

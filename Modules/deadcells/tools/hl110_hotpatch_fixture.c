@@ -687,6 +687,19 @@ int main(int argc, char **argv) {
                patched_entries, overlay.count);
         return 1;
     }
+    int executed_boot = 0;
+#if defined(MGT_HOTPATCH_SYNTHETIC)
+    {
+        typedef int (*SyntheticBootFn)(void *, void *);
+        SyntheticBootFn boot = (SyntheticBootFn)real_m1->functions_ptrs[DC_EXPECTED_BOOT_UPDATE_FINDEX];
+        static int dummy_a, dummy_b;
+        if (boot == NULL || boot(NULL, NULL) != 0 || boot(&dummy_a, &dummy_b) != 0) {
+            printf("{\"ok\":false,\"stage\":\"executeBoot\"}\n");
+            return 1;
+        }
+        executed_boot = 1;
+    }
+#endif
     int reverted = dcRevertOverlay(&runtime);
     if (reverted != overlay.count) {
         printf("{\"ok\":false,\"stage\":\"revert\",\"reverted\":%d}\n", reverted);
@@ -746,10 +759,10 @@ int main(int argc, char **argv) {
     }
     printf("{\"ok\":true,\"patchedCount\":%d,\"roots\":%d,\"jitFunctions\":%d,\"jitCode\":%d,"
            "\"flushProtos\":%d,\"compareTypes\":%d,\"realTrampolines\":%s,"
-           "\"sawNullC2hl\":%s,\"unprotoType\":%d,\"badOverlayRefused\":%s}\n",
+           "\"sawNullC2hl\":%s,\"unprotoType\":%d,\"badOverlayRefused\":%s,\"executedBoot\":%s}\n",
            overlay.count, telemetry_add_root, telemetry_jit_function, telemetry_jit_code,
            telemetry_flush_proto, compare_type_count, real_trampoline_symbols ? "true" : "false",
            telemetry_saw_null_c2hl ? "true" : "false", unproto_type_index,
-           bad_overlay_refused ? "true" : "false");
+           bad_overlay_refused ? "true" : "false", executed_boot ? "true" : "false");
     return 0;
 }

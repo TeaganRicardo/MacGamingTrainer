@@ -169,15 +169,21 @@ struct DeadCellsLiveReceipt: Equatable {
         return rawTokens[2 + index]
     }
 
+    /// ASCII Unit Separator used between receipt tokens so dynamic tokens may
+    /// contain spaces or non-ASCII text without ambiguity.
+    static let separator: Character = "\u{1f}"
+
+    static func validToken(_ token: String) -> Bool {
+        !token.isEmpty && token.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f }
+    }
+
     /// Nil for anything but a valid 82-token receipt for this command sequence.
     init?(_ text: String, sequence: UInt64) {
-        let tokens = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let tokens = text.split(separator: Self.separator, omittingEmptySubsequences: false).map(String.init)
         guard tokens.count == Self.tokenCount, tokens[0] == String(sequence), let run = Int32(tokens[1]) else {
             return nil
         }
-        guard tokens.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (0x21...0x7e).contains($0) } }) else {
-            return nil
-        }
+        guard tokens.allSatisfy(Self.validToken) else { return nil }
         let fields = Array(tokens[2..<(2 + Self.fieldCount)])
         let trailing = Array(tokens[(2 + Self.fieldCount)...])
         var values = [String: DeadCellsLiveValue]()
