@@ -18,7 +18,8 @@ typedef struct {
 
 enum { NOT_IN_RUN = -1100, UNSUPPORTED = -1101, MALFORMED = -1102, INVALID_VALUE = -1103,
        LAYOUT_MISMATCH = -1104, WRITE_UNCONFIRMED = -1105 };
-static int32_t money = 606, generation;
+static int32_t money = 606, stopped, generation;
+static double game_time = 321.25;
 static unsigned delivered;
 static int installed;
 
@@ -54,8 +55,10 @@ static void refuse(MailboxLease *lease, const MGTMailboxRequest *request, int st
 static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const int32_t *header, uint64_t started) {
     int status = 0;
     if (header[0] <= 0 || (uint64_t)header[0] != request->sequence || header[4]) status = MALFORMED;
-    else if (header[1] != 0 && header[1] != 1) status = UNSUPPORTED;
+    else if (header[1] != 0 && header[1] != 1 && header[1] != 12 && header[1] != 13) status = UNSUPPORTED;
     else if (header[1] == 1 && (header[2] < 0 || header[2] > 99999999)) status = INVALID_VALUE;
+    else if (header[1] == 12 && (header[2] < 0 || header[2] > 60480000)) status = INVALID_VALUE;
+    else if (header[1] == 13 && (header[2] < 0 || header[2] > 1)) status = INVALID_VALUE;
     else if (present("menu")) status = NOT_IN_RUN;
     else if (present("layout")) status = LAYOUT_MISMATCH;
     if (status) refuse(lease, request, status, started);
@@ -72,21 +75,37 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (refused(lease, request, header, started)) return;
     if (!generation) generation = header[0];
     int32_t run = present("newrun") ? 13 : 12;
-    if (header[1] == 1 && header[3] == run) {
-        if (!present("ignore")) money = header[2];
-        if (money != header[2]) {
+    if (header[1] != 0 && header[3] == run) {
+        int confirmed;
+        if (header[1] == 1) {
+            if (!present("ignore")) money = header[2];
+            confirmed = money == header[2];
+        } else if (header[1] == 12) {
+            if (!present("ignore")) game_time = (double)header[2] / 100;
+            confirmed = game_time == (double)header[2] / 100;
+        } else {
+            if (!present("ignore")) stopped = header[2];
+            confirmed = stopped == header[2];
+        }
+        if (!confirmed) {
             printf("delivered %u\n", ++delivered);
             finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, WRITE_UNCONFIRMED, "readback", 8, started);
             return;
         }
     }
-    char receipt[512];
-    int used = snprintf(receipt, sizeof(receipt), "%d %d %d 1 - 90 100", header[0], run, money);
-    for (int index = 5; index < 60; ++index)
-        used += index == 33 ? snprintf(receipt + used, sizeof(receipt) - (size_t)used, " %d", generation)
-                            : snprintf(receipt + used, sizeof(receipt) - (size_t)used, " -");
+    char receipt[640];
+    int used = snprintf(receipt, sizeof(receipt), "%d %d %d 1 40 90 100", header[0], run, money);
+    for (int index = 5; index < 60; ++index) {
+        char *end = receipt + used;
+        size_t left = sizeof(receipt) - (size_t)used;
+        if (index == 9) used += snprintf(end, left, " 3");
+        else if (index == 11) used += snprintf(end, left, " %.17g", game_time);
+        else if (index == 12) used += snprintf(end, left, " %s", stopped ? "true" : "false");
+        else if (index == 33) used += snprintf(end, left, " %d", generation);
+        else used += snprintf(end, left, " -");
+    }
     used += snprintf(receipt + used, sizeof(receipt) - (size_t)used,
-                     " - - blocked - PrisonStart 35 - - - - - - - - - - - - - -");
+                     " - - blocked - PrisonStart 35 - - false - - - - - - - - - - -");
     printf("delivered %u\n", ++delivered);
     if (present("garble"))
         finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, (size_t)used - 2, started);
