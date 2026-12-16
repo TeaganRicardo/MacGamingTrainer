@@ -15,9 +15,10 @@ sys.path.insert(0, str(ROOT / "Backend"))
 LINUX_FLAGS = ["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []
 
 
-def launch_worker_fixture(argv, *, journey, budgets, wrapper_step=None, **kwargs):
+def launch_worker_fixture(argv, *, journey, budgets, wrapper_step=None, phase_file=None, **kwargs):
     if sys.platform == "darwin":
-        return launch_fixture(argv, journey=journey, budgets=budgets, wrapper_step=wrapper_step, **kwargs)
+        return launch_fixture(argv, journey=journey, budgets=budgets, wrapper_step=wrapper_step,
+                              phase_file=phase_file, **kwargs)
     return subprocess.run(argv, timeout=90, **kwargs)
 
 
