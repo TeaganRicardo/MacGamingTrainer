@@ -433,17 +433,32 @@ func commands(at url: URL) -> [[String: Any]] {
             check(identified(id)?.press() == true, "could not press " + id)
             pump()
         }
-        func actionBounds() -> NSRect {
+        func actionBounds() -> (apply: NSRect, target: NSRect) {
+            root.layoutSubtreeIfNeeded()
             let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
             guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
                   let target = identified("hades.saveEditor.target") else { fail("write controls missing") }
             check(bounds.contains(apply.frame) && bounds.contains(target.frame)
                   && target.frame.maxX <= apply.frame.minX && abs(target.frame.midY - apply.frame.midY) < 8,
                   "target and Apply must fit alongside one another at 980 × 700")
-            return apply.frame
+            // AX reports screen coordinates. AppKit can move the whole tool
+            // window, especially while positioning attached sheets on the runner.
+            // Measure the row's actual position inside the editor instead.
+            return (apply.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY),
+                    target.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY))
         }
         check(root.bounds.size == NSSize(width: 980, height: 700), "fixture is not at the minimum window size")
         let initialActionBounds = actionBounds()
+        func assertActionBounds(_ phase: String) {
+            let current = actionBounds()
+            check(current == initialActionBounds,
+                  "\(phase) moved the write controls within the editor: \(initialActionBounds) → \(current)")
+        }
+        let windowOrigin = window.frame.origin
+        window.setFrameOrigin(NSPoint(x: windowOrigin.x + 20, y: windowOrigin.y - 10))
+        check(window.frame.origin != windowOrigin, "fixture window did not relocate")
+        assertActionBounds("Relocating the entire window")
+        window.setFrameOrigin(windowOrigin)
 
         // 1. Header subtitle, section header, paging bar, workbench refresh, toggle, overflow menu.
         check(namedNativeControl(root, role: "AXStaticText", name: "Profile1.sav") != nil,
@@ -816,6 +831,7 @@ func commands(at url: URL) -> [[String: Any]] {
         guard let switchAgainForRemove = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
               switchAgainForRemove.press() else { fail("switch missing before trash remove") }
         wait("stage did not wait for its acknowledgment") { editor.busy }
+        assertActionBounds("Pending stage")
         let displayed = editor.displayedDomain
         let nextScope: HadesSaveEditorDomain = displayed == .equipment ? .resources : .equipment
         choose("hades.saveEditor.scope." + nextScope.rawValue)
@@ -846,9 +862,9 @@ func commands(at url: URL) -> [[String: Any]] {
         let basketSummary = localization.string("hades.saveEditor.basket.summary", arguments: ["1", "1"])
         check(identified("hades.saveEditor.reviewToggle")?.valueText == basketSummary,
               "Review button omitted the live requested/linked counts")
-        check(actionBounds() == initialActionBounds, "staging moved the Apply row")
+        assertActionBounds("Staging")
         choose("hades.saveEditor.reviewToggle")
-        check(actionBounds() == initialActionBounds, "Review moved the Apply row")
+        assertActionBounds("Opening Review")
         let booleanSwitches = nativeAccessibilityControls(root).filter { $0.role == "AXCheckBox" && $0.label == "Boolean Switch" }
         check(booleanSwitches.count == 1, "Review must keep one inline control without a hidden Browse duplicate")
         check(namedNativeControl(root, role: "AXStaticText", name: "Linked Effect") != nil,
