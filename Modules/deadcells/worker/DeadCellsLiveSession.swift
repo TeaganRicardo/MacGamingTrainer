@@ -60,9 +60,9 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
     }
 
-    func setGold(_ value: Int) throws -> DeadCellsLiveRead {
+    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
         guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
-        return try keeping(session) { try session.setGold(value) }
+        return try keeping(session) { try session.set(write) }
     }
 
     /// A definite refusal keeps a healthy lease. Anything else ends the session;
@@ -206,7 +206,7 @@ final class DeadCellsLiveSession {
                 DeadCellsLivePacket.encode(sequence: $0, operation: DeadCellsLivePacket.status)
             }, verdict: { _ in .accepted })
         } catch let refused as Refused where refused.refusal == .notInRun {
-            // Neither the last run nor its gold may be written now.
+            // Nothing may be written to the last run now.
             if let owner = session.binding, let previous = session.observed {
                 try? session.observe(previous, for: owner, verifiedReady: false)
             }
@@ -216,23 +216,20 @@ final class DeadCellsLiveSession {
         }
     }
 
-    /// Gold is written only in the run the last read observed. The consumer
-    /// reads it back; a mismatch there is an unknown outcome.
-    func setGold(_ value: Int) throws -> DeadCellsLiveRead {
+    /// A value is written only in the run the last read observed. The
+    /// consumer reads it back; a mismatch there is an unknown outcome.
+    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
         let deadline = ContinuousClock.now.advanced(by: .seconds(Self.exchangeSeconds))
         guard let run = session.observed?.runID, session.ready else {
             throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         }
-        guard DeadCellsLivePacket.moneyRange.contains(value), let gold = Int32(exactly: value) else {
-            throw WorkerFailure("invalid_value", "deadcells.error.invalidValue")
-        }
         do {
             return try exchange("live_set", deadline: deadline, packet: {
-                DeadCellsLivePacket.encode(sequence: $0, operation: DeadCellsLivePacket.money, value: gold, run: run)
+                DeadCellsLivePacket.encode(sequence: $0, operation: write.operation, value: write.argument, run: run)
             }, verdict: { receipt in
                 // Another run lowers the request to a read.
                 guard receipt.runID == run else { return .stale }
-                return receipt.money == gold ? .accepted : .contradicted
+                return write.confirmed(by: receipt) ? .accepted : .contradicted
             })
         } catch let refused as Refused {
             throw refused.refusal.failure
