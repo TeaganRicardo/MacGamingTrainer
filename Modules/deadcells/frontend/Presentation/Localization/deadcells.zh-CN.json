@@ -22,6 +22,7 @@
     "deadcells.profile.namePlaceholder": "新配置名称",
     "deadcells.profile.picker": "配置",
     "deadcells.profile.saveCurrent": "保存当前状态",
+    "deadcells.profile.corruptCopySaved": "已将损坏的预设原件保留在：{0}。",
     "deadcells.profile.load": "载入",
     "deadcells.profile.empty": "暂无自定义配置。保存后会出现在这里。",
     "deadcells.diagnostics.explanation": "检查后端会话、游戏连接和配置存储，或导出诊断包。",

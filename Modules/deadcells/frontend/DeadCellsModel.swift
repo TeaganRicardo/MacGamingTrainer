@@ -67,7 +67,7 @@ final class DeadCellsModel: TrainerHostModel {
     private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
-    private(set) var profileShortcutWarning: TrainerTextToken?
+    private(set) var profileWarning: TrainerTextToken?
     /// The session's status for views that show busy state or errors.
     private(set) var backendStatus: TrainerBackendStatus
     /// The admission part of the status, which controls read so that request
@@ -767,6 +767,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
+        profileWarning = nil
         send(
             .saveProfile(name: name, shortcuts: shortcuts.payload()),
             operation: "deadcells.profile.saveCurrent",
@@ -776,7 +777,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     func loadProfile(_ name: String) {
         guard unavailableReason(.loadProfile) == nil else { return }
-        profileShortcutWarning = nil
+        profileWarning = nil
         send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
             guard success, let self else { return }
             self.profileGeneration &+= 1
@@ -788,8 +789,8 @@ final class DeadCellsModel: TrainerHostModel {
         send(.deleteProfile(name: name), operation: "host.delete")
     }
 
-    func clearProfileShortcutWarning() {
-        profileShortcutWarning = nil
+    func clearProfileWarning() {
+        profileWarning = nil
     }
 
     func runDiagnostics() {
@@ -921,18 +922,21 @@ final class DeadCellsModel: TrainerHostModel {
         if let profileShortcuts = payload["shortcuts"] as? [String: Any] {
             switch shortcuts.applyProfile(profileShortcuts) {
             case .applied:
-                profileShortcutWarning = nil
+                profileWarning = nil
                 installShortcuts()
             case .unsupportedLayoutVersion(let version):
-                profileShortcutWarning = TrainerTextToken(
+                profileWarning = TrainerTextToken(
                     key: "deadcells.error.profileShortcutLayoutUnsupported",
                     arguments: [String(version)]
                 )
             case .invalidLayoutVersion:
-                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
+                profileWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
             case .storageUnavailable:
-                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
+                profileWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
             }
+        }
+        if let path = payload["profileRecoveryPath"] as? String {
+            profileWarning = TrainerTextToken(key: "deadcells.profile.corruptCopySaved", arguments: [path])
         }
     }
 

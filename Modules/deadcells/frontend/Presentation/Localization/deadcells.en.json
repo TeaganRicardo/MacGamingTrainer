@@ -22,6 +22,7 @@
     "deadcells.profile.namePlaceholder": "Profile Name",
     "deadcells.profile.picker": "Profile",
     "deadcells.profile.saveCurrent": "Save Current State",
+    "deadcells.profile.corruptCopySaved": "A copy of the damaged profile was kept at {0}.",
     "deadcells.profile.load": "Load",
     "deadcells.profile.empty": "No custom profiles yet. Saved profiles appear here.",
     "deadcells.diagnostics.explanation": "Check the backend session, game connection and profile store, or export a diagnostic bundle.",
