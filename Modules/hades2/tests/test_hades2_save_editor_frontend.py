@@ -3192,12 +3192,7 @@ struct Main {
             }
             func present(_ window: NSWindow) -> NSView {
                 press(text("title"), in: window.contentView!)
-                // AppKit publishes the sheet before making it key. An AX
-                // Cancel during that transition can be swallowed on reopen.
-                pumpUntil(nativeEvents: true) {
-                    guard let sheet = window.attachedSheet else { return false }
-                    return sheet.isKeyWindow && sheet.contentView != nil
-                }
+                pumpUntil(nativeEvents: true) { window.attachedSheet?.contentView != nil }
                 return window.attachedSheet!.contentView!
             }
             func preview(_ editor: Hades2SaveEditorModel, sheet: NSView) {
@@ -3257,6 +3252,9 @@ struct Main {
                     }
                 }
                 dismiss(window, sheet: initial)
+                // Give AppKit's dismissal completion and accessibility snapshots
+                // a native event cycle before pressing the exact same control.
+                pump(0.10)
                 let sameEditor = present(window)
                 noRetry(editor, sheet: sameEditor)
                 dismiss(window, sheet: sameEditor)
