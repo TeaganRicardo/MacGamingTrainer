@@ -27,6 +27,7 @@ from hades_save_narrative import check_narrative
 from hades_save_runs import check_runs
 from hades_save_balances import check_balances
 from hades_save_all import check_all
+from hades_save_records import check_records
 
 
 def check_save_worker(root, manifest, host, binary, fixture, suffix):
@@ -153,6 +154,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_runs(home, saves, router.save_service, request, run)
     check_balances(home, saves, router.save_service, request, run)
     check_all(home, saves, request, run)
+    check_records(saves, router.save_service, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)
     (backup_path / "files/main/activeProfile").write_bytes(b"SGB1" + sized("Profile2"))

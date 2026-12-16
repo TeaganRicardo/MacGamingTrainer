@@ -144,6 +144,47 @@ def native_identities(content, files):
     return {**identities, 'codex': codex, 'diagnostics': sorted(diagnostics)}, text_ids
 
 
+def record_ids(content, localized, names):
+    def table(script, name):
+        path = content / 'Scripts' / script
+        return next(t for t in native_tables(path.read_text(encoding='utf-8-sig')) if t['key'] == name)['children']
+
+    fishing = table('FishingData.lua', 'FishingData')
+    values = next(field for field in fishing if field['key'] == 'FishValues')
+    fish = [row['key'] for row in values['children'] if row['key'].startswith('Fish_')]
+    # RunData.lua:339,380 generates additional objectives named for their weapons.
+    text_ids = {item['key']: item['fields']['Description'] for item in table('ObjectiveData.lua', 'ObjectiveData')}
+    for weapon in table('WeaponData.lua', 'WeaponData'):
+        key = weapon['key']
+        if key:
+            text_ids[key] = 'Objective_' + key
+    controls = {'A1': 'Attack1', 'A2': 'Attack2', 'A3': 'Attack3', 'I': 'Use', 'AT': 'AdvancedTooltip',
+                'RL': 'Reload', 'RU': 'Rush'}
+    objectives = []
+    for key, text_id in text_ids.items():
+        labels = {}
+        for lang, records in localized.items():
+            text = records.get(text_id, {}).get('DisplayName', '')
+            if not text:
+                break
+            # Resolve native prompts to localized actions rather than specific keys.
+            text = re.sub(r'\{(A[123]|I|AT|RL|RU|!Icons\.\w+)\}', lambda m: render_text(
+                records, controls.get(m[1], m[1].removeprefix('!Icons.')), 'DisplayName'), text)
+            title = render_text({**records, text_id: {'DisplayName': text}}, text_id, 'DisplayName')
+            if not title or title == '…':
+                break
+            # Separate otherwise identical prompts for different weapons.
+            weapon = next((name + 'Weapon' for name in ('Sword', 'Shield', 'Spear', 'Fist', 'Bow', 'Gun')
+                           if key.startswith(name)), None)
+            if weapon:
+                title = render_text(records, weapon, 'DisplayName') + ' · ' + title
+            labels[lang] = title
+        if len(labels) == 2:
+            objectives.append(key)
+            names['Objective_' + key] = labels
+    return fish, objectives
+
+
 def block(source, start):
     start = source.index('{', start)
     depth, quote, escaped, position = 0, None, False, start
@@ -230,6 +271,10 @@ def generate(content):
         path.read_text(encoding='utf-8-sig') for path in files)))
     identifiers.update(identifier for group in identities.values() if isinstance(group, list) for identifier in group)
     identifiers.update(identifier for entries in identities['codex'].values() for identifier in entries)
+    for source in ('FishingData.lua', 'FishingScripts.lua', 'ObjectiveData.lua', 'Objectives.lua', 'WeaponData.lua', 'RunData.lua'):
+        path = content / 'Scripts' / source
+        if path not in files:
+            files.append(path)
     names = {}
     aliases = {}
     for name in ('HelpText', 'MiscText'):
@@ -259,7 +304,10 @@ def generate(content):
             files.append(path)
             records.update(text_records(path))
         localized[language] = records
+    identities['fish'], identities['objectives'] = record_ids(content, localized, names)
     names = {key: value for key, value in names.items() if len(value) == 2}
+    if not all(key in names for key in identities['fish']):
+        raise ValueError('Missing native fish name')
     scenes = extract_scenes(scene_paths, localized)
     return {'schemaVersion': 1, 'mirrorRows': mirror, 'weaponOrder': list(weapons), 'weapons': weapons,
             'names': names, 'questRewards': extract_quest_rewards(content), 'scenes': scenes, 'nativeIds': identities,

@@ -6752,6 +6752,286 @@
     "_PlayerUnit": {
       "zh-CN": "你自己",
       "en": "Yourself"
+    },
+    "Objective_KillRequiredEnemies": {
+      "zh-CN": "消灭敌人",
+      "en": "Slay Your Foes"
+    },
+    "Objective_PickUpLoot": {
+      "zh-CN": "接受祝福",
+      "en": "Accept the Boon"
+    },
+    "Objective_GiftPrompt": {
+      "zh-CN": "将 蜜露 送给朋友",
+      "en": "Give Nectar to a Friend"
+    },
+    "Objective_FishPrompt": {
+      "zh-CN": "把鱼交给大厨",
+      "en": "Give Fish to the Head Chef"
+    },
+    "Objective_MetaPrompt": {
+      "zh-CN": "用圣镜变得更强大",
+      "en": "Use the Mirror to Grow Stronger"
+    },
+    "Objective_ShopPrompt": {
+      "zh-CN": "浏览卡戎的商品",
+      "en": "Browse Charon's Wares"
+    },
+    "Objective_BedPrompt": {
+      "zh-CN": "去床上躺下",
+      "en": "Go Lie Down"
+    },
+    "Objective_EasyModePrompt": {
+      "zh-CN": "在设置菜单里可以启用神力模式",
+      "en": "God Mode Available in Settings Menu"
+    },
+    "Objective_UnlockWeapon": {
+      "zh-CN": "使用 冥府钥匙 解锁武器",
+      "en": "Use Chthonic Key to Unlock a Weapon"
+    },
+    "Objective_UnlockMetaUpgrade": {
+      "zh-CN": "使用 冥府钥匙 解锁升级",
+      "en": "Use Chthonic Key to Unlock an Upgrade"
+    },
+    "Objective_GiftRackPrompt": {
+      "zh-CN": "查看展示柜",
+      "en": "Check the Display Case"
+    },
+    "Objective_AdvancedTooltipPrompt": {
+      "zh-CN": "按 祝福界面 查看祝福信息",
+      "en": "Press Boon Info for Boon Info"
+    },
+    "Objective_AchillesBedroomPrompt": {
+      "zh-CN": "设法进入哈迪斯的私人房间",
+      "en": "Find a Way Into Hades' Private Quarters"
+    },
+    "Objective_AspectsRevealPrompt": {
+      "zh-CN": "检视冥府兵器…",
+      "en": "Investigate the Infernal Arms..."
+    },
+    "Objective_Fishing": {
+      "zh-CN": "咬钩时按 互动",
+      "en": "Press Interact When You Get a Bite"
+    },
+    "Objective_TimeChallenge": {
+      "zh-CN": "尽快杀敌！",
+      "en": "Slay Foes Quickly!"
+    },
+    "Objective_TimeChallengeValue": {
+      "zh-CN": "…卡戎金币",
+      "en": "…Charon's Obol"
+    },
+    "Objective_TimeChallengeReward": {
+      "zh-CN": "收集奖励",
+      "en": "Collect Reward"
+    },
+    "Objective_ThanatosKills": {
+      "zh-CN": "塔纳托斯消灭的敌人：…",
+      "en": "Foes Slain by Thanatos: …"
+    },
+    "Objective_PlayerKills": {
+      "zh-CN": "扎格列欧斯消灭的敌人：…",
+      "en": "Foes Slain by Zagreus: …"
+    },
+    "Objective_SurvivalChallenge": {
+      "zh-CN": "坚持存活：…秒",
+      "en": "Survive for :… Sec."
+    },
+    "Objective_PerfectClear": {
+      "zh-CN": "无伤杀敌！",
+      "en": "Slay Foes Without Getting Hit!"
+    },
+    "Objective_PerfectClearCleanup": {
+      "zh-CN": "消灭剩余敌人",
+      "en": "Slay Remaining Foes"
+    },
+    "Objective_SpearThrowRegularRetrieve": {
+      "zh-CN": "永恒之矛 · 投枪之后，按 普通攻击 可以收回",
+      "en": "Eternal Spear · After Throwing, Press Attack to Recall"
+    },
+    "Objective_SpearWeaponThrowTeleport": {
+      "zh-CN": "永恒之矛 · 长按 特殊攻击 可投枪，再按可以冲锋陷阵",
+      "en": "Eternal Spear · Hold Special to Skewer & Raging Rush"
+    },
+    "Objective_SpearWeaponThrowSingle": {
+      "zh-CN": "永恒之矛 · 按 特殊攻击 投出爆裂飞矛",
+      "en": "Eternal Spear · Press Special for Crackling Skewer"
+    },
+    "Objective_SpearWeaponSpinRanged": {
+      "zh-CN": "永恒之矛 · 按住 普通攻击 再放开，即可使出青龙偃月",
+      "en": "Eternal Spear · Hold then Release Attack for Serpent Slash"
+    },
+    "Objective_ShieldGrind": {
+      "zh-CN": "混沌之盾 · 按 特殊攻击 扔出盾牌攻击，再按可以收回",
+      "en": "Shield of Chaos · Press Special to Throw & Recall"
+    },
+    "Objective_ShieldRushAndThrow": {
+      "zh-CN": "混沌之盾 · 奔牛冲撞之后按 特殊攻击 投出多个盾牌",
+      "en": "Shield of Chaos · Bull Rush, then Special to Multi-Throw"
+    },
+    "Objective_ManualReload": {
+      "zh-CN": "按 装弹 装填子弹，强化下一发子弹",
+      "en": "Press Reload to Reload & Empower Next Shot"
+    },
+    "Objective_GunEmpower": {
+      "zh-CN": "狮鹫坚炮 · 特殊攻击 轰炸命中自己可获得伤害加成",
+      "en": "Adamant Rail · Stand in Special Bombard to Become Empowered"
+    },
+    "Objective_PerfectCharge": {
+      "zh-CN": "蓄力至身体闪光时放开 普通攻击 可以强力攻击",
+      "en": "Release Attack while Flashing to Power Shot"
+    },
+    "Objective_GunWeaponManualReload": {
+      "zh-CN": "狮鹫坚炮 · 按 装弹 装填子弹",
+      "en": "Adamant Rail · Press Reload to Reload"
+    },
+    "Objective_FistWeaponFistWeave": {
+      "zh-CN": "双子之拳 · 普通攻击命中 … 次之后，按 特殊攻击 打出勾拳连击",
+      "en": "Twin Fists · Land … Strikes then Press Special for Giga Cutter"
+    },
+    "Objective_FistSpecialVacuum": {
+      "zh-CN": "双子之拳 · 按 特殊攻击 打出磁力升龙拳",
+      "en": "Twin Fists · Press Special for Magnetic Cutter"
+    },
+    "Objective_FistWeaponGilgamesh": {
+      "zh-CN": "双子之拳 · 按住 普通攻击 可横扫攻击",
+      "en": "Twin Fists · Hold Attack to Swipe"
+    },
+    "Objective_RushWeaponGilgamesh": {
+      "zh-CN": "按住冲刺连续冲刺",
+      "en": "Hold Dash to Dash Rapidly"
+    },
+    "Objective_BeowulfAttack": {
+      "zh-CN": "按 普通攻击 使出猛击",
+      "en": "Press Attack for Heavy Bash"
+    },
+    "Objective_BeowulfSpecial": {
+      "zh-CN": "按 特殊攻击 使出猛掷",
+      "en": "Press Special for Heavy Throw"
+    },
+    "Objective_BeowulfTackle": {
+      "zh-CN": "按 投弹 装填，之后按住 普通攻击 即可使出巨龙怒袭",
+      "en": "Press Cast to Load, then Hold Attack for Dragon Rush"
+    },
+    "Objective_SwordWeaponArthur": {
+      "zh-CN": "冥界之刃 · 按 普通攻击 使出重斩",
+      "en": "Stygian Blade · Press Attack for Heavy Slash"
+    },
+    "Objective_ConsecrationField": {
+      "zh-CN": "按 特殊攻击 召唤 神圣结界",
+      "en": "Press Special to Create Hallowed Ground"
+    },
+    "Objective_GunGrenadeLucifer": {
+      "zh-CN": "狮鹫坚炮 · 按住 特殊攻击 之后松开，即可使用地狱烈焰",
+      "en": "Adamant Rail · Hold then Release Special for Hellfire"
+    },
+    "Objective_GunGrenadeLuciferBlast": {
+      "zh-CN": "狮鹫坚炮 · 朝地狱烈焰开火即可将其引爆",
+      "en": "Adamant Rail · Fire at Hellfire to Detonate"
+    },
+    "Objective_RangedWeapon": {
+      "zh-CN": "按 投弹 远程攻击",
+      "en": "Ranged Attack with Cast"
+    },
+    "Objective_GunWeapon": {
+      "zh-CN": "狮鹫坚炮 · 按住 普通攻击 开火",
+      "en": "Adamant Rail · Hold Attack to Fire"
+    },
+    "Objective_GunWeaponDash": {
+      "zh-CN": "狮鹫坚炮 · 冲刺时按 普通攻击 可以冲刺攻击",
+      "en": "Adamant Rail · Press Attack while Dashing to Dash-Strike"
+    },
+    "Objective_LoadAmmoApplicator": {
+      "zh-CN": "按 投弹 为下一次攻击附着 血石",
+      "en": "Press Cast To Load Bloodstone into Next Attack"
+    },
+    "Objective_GunGrenadeToss": {
+      "zh-CN": "狮鹫坚炮 · 按住 特殊攻击 再放开，使用轰炸攻击",
+      "en": "Adamant Rail · Hold then Release Special to Bombard"
+    },
+    "Objective_BowWeapon": {
+      "zh-CN": "索心弓 · 按住 普通攻击 蓄力，再放开可以射箭",
+      "en": "Heart-Seeking Bow · Hold Attack to Fire"
+    },
+    "Objective_BowSplitShot": {
+      "zh-CN": "索心弓 · 按 特殊攻击 射出排箭",
+      "en": "Heart-Seeking Bow · Press Special to Volley Fire"
+    },
+    "Objective_BowWeaponDash": {
+      "zh-CN": "索心弓 · 冲刺时按 普通攻击 可以冲刺攻击",
+      "en": "Heart-Seeking Bow · Press Attack while Dashing to Dash-Strike"
+    },
+    "Objective_ShieldWeapon": {
+      "zh-CN": "混沌之盾 · 按 普通攻击 拍击",
+      "en": "Shield of Chaos · Press Attack to Bash"
+    },
+    "Objective_ShieldWeaponDash": {
+      "zh-CN": "混沌之盾 · 冲刺时按 普通攻击 可以冲刺攻击",
+      "en": "Shield of Chaos · Press Attack while Dashing to Dash-Strike"
+    },
+    "Objective_ShieldWeaponRush": {
+      "zh-CN": "混沌之盾 · 按住 普通攻击 可以防御，松开时奔牛冲撞",
+      "en": "Shield of Chaos · Hold Attack to Defend (Release to Bull Rush)"
+    },
+    "Objective_ShieldThrow": {
+      "zh-CN": "混沌之盾 · 按 特殊攻击 扔出盾牌攻击",
+      "en": "Shield of Chaos · Press Special to Throw"
+    },
+    "Objective_SpearWeapon": {
+      "zh-CN": "永恒之矛 · 按 普通攻击 攻击",
+      "en": "Eternal Spear · Press Attack to Strike"
+    },
+    "Objective_SpearWeaponDash": {
+      "zh-CN": "永恒之矛 · 冲刺时按 普通攻击 可以冲刺攻击",
+      "en": "Eternal Spear · Press Attack while Dashing to Dash-Strike"
+    },
+    "Objective_SpearWeaponThrow": {
+      "zh-CN": "永恒之矛 · 按 特殊攻击 可投枪，再按可以收回",
+      "en": "Eternal Spear · Press Special to Skewer & Recall"
+    },
+    "Objective_SpearWeaponSpin": {
+      "zh-CN": "永恒之矛 · 按住 普通攻击 再放开，可以横扫攻击",
+      "en": "Eternal Spear · Hold then Release Attack to Spin Attack"
+    },
+    "Objective_RushWeapon": {
+      "zh-CN": "按 冲刺 冲刺",
+      "en": "Dash with Dash"
+    },
+    "Objective_SwordWeapon": {
+      "zh-CN": "冥界之刃 · 按 普通攻击 攻击",
+      "en": "Stygian Blade · Press Attack to Strike"
+    },
+    "Objective_SwordWeapon3": {
+      "zh-CN": "冥界之刃 · 按 普通攻击 普通攻击 普通攻击 打出连击",
+      "en": "Stygian Blade · Press Attack Attack Attack for Combo"
+    },
+    "Objective_SwordWeaponDash": {
+      "zh-CN": "冥界之刃 · 冲刺时按 普通攻击 可以冲刺攻击",
+      "en": "Stygian Blade · Press Attack while Dashing to Dash-Strike"
+    },
+    "Objective_SwordParry": {
+      "zh-CN": "冥界之刃 · 按 特殊攻击 震地",
+      "en": "Stygian Blade · Press Special to Nova Smash"
+    },
+    "Objective_FistWeapon": {
+      "zh-CN": "双子之拳 · 按住 普通攻击 打出连拳",
+      "en": "Twin Fists · Hold Attack to Pummel"
+    },
+    "Objective_FistWeaponDash": {
+      "zh-CN": "双子之拳 · 冲刺时按 普通攻击 可以冲刺攻击",
+      "en": "Twin Fists · Press Attack while Dashing to Dash-Strike"
+    },
+    "Objective_FistWeaponSpecial": {
+      "zh-CN": "双子之拳 · 按 特殊攻击 打出升龙拳",
+      "en": "Twin Fists · Press Special for Rising Cutter"
+    },
+    "Objective_FistWeaponSpecialDash": {
+      "zh-CN": "双子之拳 · 冲刺时按 特殊攻击 可以打出冲刺上勾拳",
+      "en": "Twin Fists · Press Special while Dashing to Dash-Upper"
+    },
+    "Objective_FistDetonationWeapon": {
+      "zh-CN": "双子之拳 · 冲刺时按 特殊攻击 可使敌人致残",
+      "en": "Twin Fists · Press Special while Dashing to Maim Foes"
     }
   },
   "questRewards": {
@@ -106968,6 +107248,98 @@
       "DefaultQuestItem",
       "RandomizeTrapTypes",
       "RandomizeTrapTypesAll"
+    ],
+    "fish": [
+      "Fish_Tartarus_Common_01",
+      "Fish_Tartarus_Rare_01",
+      "Fish_Tartarus_Legendary_01",
+      "Fish_Asphodel_Common_01",
+      "Fish_Asphodel_Rare_01",
+      "Fish_Asphodel_Legendary_01",
+      "Fish_Elysium_Common_01",
+      "Fish_Elysium_Rare_01",
+      "Fish_Elysium_Legendary_01",
+      "Fish_Styx_Common_01",
+      "Fish_Styx_Rare_01",
+      "Fish_Styx_Legendary_01",
+      "Fish_Chaos_Common_01",
+      "Fish_Chaos_Rare_01",
+      "Fish_Chaos_Legendary_01",
+      "Fish_Surface_Common_01",
+      "Fish_Surface_Rare_01",
+      "Fish_Surface_Legendary_01"
+    ],
+    "objectives": [
+      "KillRequiredEnemies",
+      "PickUpLoot",
+      "GiftPrompt",
+      "FishPrompt",
+      "MetaPrompt",
+      "ShopPrompt",
+      "BedPrompt",
+      "EasyModePrompt",
+      "UnlockWeapon",
+      "UnlockMetaUpgrade",
+      "GiftRackPrompt",
+      "AdvancedTooltipPrompt",
+      "AchillesBedroomPrompt",
+      "AspectsRevealPrompt",
+      "Fishing",
+      "TimeChallenge",
+      "TimeChallengeValue",
+      "TimeChallengeReward",
+      "ThanatosKills",
+      "PlayerKills",
+      "SurvivalChallenge",
+      "PerfectClear",
+      "PerfectClearCleanup",
+      "SpearThrowRegularRetrieve",
+      "SpearWeaponThrowTeleport",
+      "SpearWeaponThrowSingle",
+      "SpearWeaponSpinRanged",
+      "ShieldGrind",
+      "ShieldRushAndThrow",
+      "ManualReload",
+      "GunEmpower",
+      "PerfectCharge",
+      "GunWeaponManualReload",
+      "FistWeaponFistWeave",
+      "FistSpecialVacuum",
+      "FistWeaponGilgamesh",
+      "RushWeaponGilgamesh",
+      "BeowulfAttack",
+      "BeowulfSpecial",
+      "BeowulfTackle",
+      "SwordWeaponArthur",
+      "ConsecrationField",
+      "GunGrenadeLucifer",
+      "GunGrenadeLuciferBlast",
+      "RangedWeapon",
+      "GunWeapon",
+      "GunWeaponDash",
+      "LoadAmmoApplicator",
+      "GunGrenadeToss",
+      "BowWeapon",
+      "BowSplitShot",
+      "BowWeaponDash",
+      "ShieldWeapon",
+      "ShieldWeaponDash",
+      "ShieldWeaponRush",
+      "ShieldThrow",
+      "SpearWeapon",
+      "SpearWeaponDash",
+      "SpearWeaponThrow",
+      "SpearWeaponSpin",
+      "RushWeapon",
+      "SwordWeapon",
+      "SwordWeapon3",
+      "SwordWeaponDash",
+      "SwordParry",
+      "FistWeapon",
+      "FistWeaponDash",
+      "FistWeaponSpecial",
+      "FistWeaponSpecialDash",
+      "FistDetonationWeapon"
     ]
   },
   "sourceEvidence": {
@@ -107006,6 +107378,12 @@
       "Scripts/QuestData.lua": "b4701d8f307aa1885978742a86f00279b1d5afb28223102c9240c055ba5d086e",
       "Scripts/ConditionalItemData.lua": "479e64bd25f786f88ea4602a972780296feea6dd0eb8f69aff97a1632fb6b720",
       "Scripts/EncounterData.lua": "4fafd05c105cae9e92172813a0dae070599359d2efa4636d19851c9ffe96291e",
+      "Scripts/FishingData.lua": "7ac70a238bb389308e9b5e67a0f9dace60114dacb3e12572a65fccd8dedc8592",
+      "Scripts/FishingScripts.lua": "a0a52b09dea9e974471e6116101357bb30f0cd34c5c70a3903f3698b9c8f6d0d",
+      "Scripts/ObjectiveData.lua": "eeb00b797081409c0446ec6d2c7d820f751eb85d50043dad31f4d7f5bf508df6",
+      "Scripts/Objectives.lua": "0b0f3d8b62df0a68b33a36b22410e5bc44152d9886e0d59bffbf6a6754bd8a66",
+      "Scripts/WeaponData.lua": "c419bc2f609a8a7beb6248a175c60ee9f0839a2ce41e4ffc09282e186f4dae25",
+      "Scripts/RunData.lua": "8421c4bde3b34dee0d47ed3cb04ef30ea2e93f7bff763b3eb4ba06100343b1f2",
       "Game/Text/zh-CN/HelpText.zh-CN.sjson": "0dc218bc3b8fc2e564dfbcc915d54fbfbf4059bc2767a72e909c462a9aec5417",
       "Game/Text/zh-CN/MiscText.zh-CN.sjson": "b022346ffe7c79377f795ed207da44110bfcb5a2d03f05ab5b1e7462df724101",
       "Game/Text/zh-CN/_DeathLoopData.zh-CN.sjson": "9d2cee33fc798afd7d5639f4086adc7e9807ae5f5c0f36ec551d7c96736e94b5",
