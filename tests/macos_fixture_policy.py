@@ -366,11 +366,13 @@ def _report_tail(label: str, text: str | bytes | None) -> None:
 
 def _report_expiry(budget: FixtureBudget, elapsed: float, phase: str,
                    phase_file: Path | None, stdout: str | bytes | None, stderr: str | bytes | None,
-                   diagnostics: Sequence[Path], environ: Mapping[str, str]) -> None:
+                   diagnostics: Sequence[Path], environ: Mapping[str, str], wrapper_step: str | None) -> None:
     context = ''.join(f" {key}={environ[var]}" for key, var in (
         ("job", "GITHUB_JOB"), ("scope", "MGT_MACOS_TEST_SCOPE"),
         ("shard", "MGT_MACOS_TEST_SHARD"), ("test", "MGT_MACOS_TEST_PATH"),
     ) if environ.get(var))
+    if wrapper_step is not None:
+        context += f" wrapper_step={wrapper_step}"
     print(
         "macos_fixture_watchdog_expired "
         f"{budget.describe()} elapsed={elapsed:.1f}s source={_source_identity(environ)}{context}",
@@ -521,7 +523,7 @@ def _drain(process: subprocess.Popen,
 
 def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                  environ: Mapping[str, str] | None = None,
-                 phase_file: Path | None = None,
+                 phase_file: Path | None = None, wrapper_step: str | None = None,
                  diagnostics: Iterable[Path] = (), check: bool = False, **kwargs) -> subprocess.CompletedProcess:
     """Run one fixture under an explicit budget and classify the outcome.
 
@@ -566,7 +568,8 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                     finally:
                         stdout = _capture_output(stdout, text_capture, expired=True)
                         stderr = _capture_output(stderr, text_capture, expired=True)
-                        _report_expiry(budget, elapsed, phase, phase_file, stdout, stderr, tuple(diagnostics), env)
+                        _report_expiry(budget, elapsed, phase, phase_file, stdout, stderr,
+                                       tuple(diagnostics), env, wrapper_step)
                         _record_timing(budget, elapsed, "watchdog_expired", env)
                     raise FixtureWatchdogExpired(budget, elapsed, phase, stdout, stderr) from None
         except BaseException as error:
@@ -581,8 +584,9 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
     stdout = _capture_output(stdout, text_capture)
     stderr = _capture_output(stderr, text_capture)
     elapsed = time.monotonic() - started
+    step = f" wrapper_step={wrapper_step}" if wrapper_step is not None else ""
     print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
-          f"returncode={process.returncode}", flush=True)
+          f"returncode={process.returncode}{step}", flush=True)
     _record_timing(budget, elapsed, "completed", env)
     result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:
@@ -594,10 +598,13 @@ def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
                    budgets: Mapping[str, float] | None = None,
                    provisional: bool = False,
                    environ: Mapping[str, str] | None = None,
-                   phase_file: Path | None = None,
+                   phase_file: Path | None = None, wrapper_step: str | None = None,
                    diagnostics: Iterable[Path] = (), **kwargs) -> subprocess.CompletedProcess:
     """Resolve, announce and enforce one journey's watchdog."""
     budget = resolve_budget(journey, environ, budgets=budgets, provisional=provisional)
-    print(f"macos_fixture_watchdog_start {budget.describe()}", flush=True)
+    # A caller may name an existing wrapper boundary, independent of the
+    # driver's own progress marker. It does not establish what ran inside the child.
+    step = f" wrapper_step={wrapper_step}" if wrapper_step is not None else ""
+    print(f"macos_fixture_watchdog_start {budget.describe()}{step}", flush=True)
     return run_watchdog(argv, budget=budget, environ=environ, phase_file=phase_file,
-                        diagnostics=diagnostics, **kwargs)
+                        wrapper_step=wrapper_step, diagnostics=diagnostics, **kwargs)
