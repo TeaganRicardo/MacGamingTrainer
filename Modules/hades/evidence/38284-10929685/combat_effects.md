@@ -54,3 +54,20 @@ Executed automation evidence belongs to each exact-source PR. Native gameplay, r
 ## Run-only toggles in the House and Courtyard
 
 `moneyNoDecrease`, `rerollsNoDecrease`, `forceRerolls`, `boonRarityEnabled` and `moneyMultiplierEnabled` act on a run room's loot, shops, money and rerolls. Their hooks act only while `activeRunRoom()` returns a room, so in the House and the Courtyard status reports them dormant, not active (hard rule 6), and they resume in the next run. Hero-owned controls follow the playable Hero there, and `resourceMultiplierEnabled` stays active because it multiplies `GameState.Resources`.
+
+### Fishing and Tight Deadline
+
+- Auto Fishing waits for the player's cast. In `FishingScripts.lua:1–58`, the
+  native input listener starts before the fake dunks; only the real bite sets
+  `FishingState` to `Perfect`. The Trainer wakes the existing listener at that
+  point (`Main.lua:498`), without queuing input. The native ending still chooses
+  the catch and records it (`RoomPresentation.lua:6060`). Manual input, a
+  cancelled cast or leaving the original room stops the helper. Fishing point
+  generation is independent.
+- Freeze Tight Deadline uses the native `IsBiomeTimerPaused` condition shared
+  by the countdown and its penalty loop (`RunManager.lua:5614–5622`,
+  `MetaUpgrades.lua:2001–2034`). It does not pause gameplay time, change the
+  Pact or replace the added time at a region transition. With no active
+  deadline the toggle is dormant; turning it off restores native room pauses.
+- Both toggles default off for older settings and profiles (schema 7).
+  `test_hades_fishing_deadline.py` exercises both controls offline.
