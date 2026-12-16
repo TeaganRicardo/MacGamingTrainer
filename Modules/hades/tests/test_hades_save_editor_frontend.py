@@ -312,8 +312,28 @@ func commands(at url: URL) -> [[String: Any]] {
         localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
             HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
-        func text(_ key: String) -> String {
-            localization.string(key)
+        func text(_ key: String) -> String { localization.string(key) }
+        func press(_ title: String, in view: NSView) {
+            wait("missing native button: " + title) {
+                namedNativeControl(view, role: "AXButton", name: title)?.enabled == true
+            }
+            check(namedNativeControl(view, role: "AXButton", name: title)?.press() == true, "could not press " + title)
+        }
+        func decide(_ key: String, in window: NSWindow, model: HadesSaveEditorModel) {
+            let title = text("host.saveEditor.discardPrompt." + key)
+            func button(in view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.title == title { return button }
+                return view.subviews.lazy.compactMap { button(in: $0) }.first
+            }
+            func decision() -> NSButton? {
+                var front = window
+                while let next = front.attachedSheet { front = next }
+                guard front !== window else { return nil }
+                return front.contentView.flatMap { button(in: $0) }
+            }
+            wait("discard prompt missing " + key) { decision()?.isEnabled == true }
+            decision()!.performClick(nil)
+            wait("discard decision did not settle") { model.pendingExit == nil }
         }
 
         let python = URL(fileURLWithPath: args[1])
@@ -332,9 +352,7 @@ func commands(at url: URL) -> [[String: Any]] {
         let editor = HadesSaveEditorModel(session: session)
         let windows = TrainerToolWindowStore()
         let window = windows.open(id: "hades-save-ui-parity", title: "Hades Save UI Parity", localization: localization, theme: .standard) {
-            TrainerToolWindowContent(canClose: { !editor.busy }, onClose: editor.close) {
-                HadesSaveEditorView(model: editor)
-            }
+            HadesSaveEditorView.windowContent(editor)
         }
         wait("initial save editor rows loaded (failures=\(editor.failures), ws=\(String(describing: editor.workspaceID)), rows=\(editor.rows.count))") {
             editor.workspaceID != nil && !editor.busy && !editor.queryLoading && !editor.rows.isEmpty
@@ -357,7 +375,7 @@ func commands(at url: URL) -> [[String: Any]] {
               "Refresh Files button copy did not match Hades II parity")
         check(HadesPresentation.text("hades.saveEditor.domain.all", language: .zhCN) == "全部内容"
               && HadesPresentation.text("hades.saveEditor.domain.all", language: .en) == "All Content"
-              && HadesPresentation.text("hades.saveEditor.source.confirmTitle", language: .en) == "Read another source?",
+              && text("host.saveEditor.discardPrompt.title") == "Discard unsaved changes?",
               "All category or source-switch confirmation copy missing")
         guard let prevBtn = namedNativeControl(root, role: "AXButton", name: prevTitle),
               let nextBtn = namedNativeControl(root, role: "AXButton", name: nextTitle),
@@ -435,7 +453,13 @@ func commands(at url: URL) -> [[String: Any]] {
               switchCtrl.press() else {
             fail("TrainerToggleControl AXCheckBox missing in HadesSaveEditorField")
         }
-        wait("boolean switch staged into review") { !editor.busy && editor.review.count == 1 }
+        wait("boolean switch staged into review") { !editor.busy && !editor.queryLoading && editor.review.count == 1 }
+        let beforeRead = commands(at: commandLog).count
+        press(text("hades.saveEditor.read"), in: root)
+        wait("staged edit did not request re-read approval") { editor.pendingExit == .read("main/Profile1.sav") }
+        decide("keep", in: window, model: editor)
+        check(editor.review.count == 1 && commands(at: commandLog).count == beforeRead,
+              "declining a re-read discarded or submitted staged changes")
 
         // Overflow menu (TrainerOverflowMenu -> host.more) present on unsettable row.
         check(nativeAccessibilityControls(root).contains {
@@ -573,7 +597,18 @@ func commands(at url: URL) -> [[String: Any]] {
         check(sheetWindow.makeFirstResponder(jsonEditor), "failed to focus HadesSaveJSONEditor")
         jsonEditor.selectAll(nil)
         jsonEditor.insertText("invalid json draft", replacementRange: jsonEditor.selectedRange())
-        pump()
+        let selection = NSRange(location: 3, length: 4)
+        jsonEditor.setSelectedRange(selection)
+        let beforeQuit = commands(at: commandLog).count
+        var quitApproved: Bool?
+        windows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
+        wait("typed draft did not request quit approval") { editor.pendingExit == .close }
+        decide("keep", in: window, model: editor)
+        wait("typed quit refusal did not restore focus and caret") {
+            quitApproved == false && sheetWindow.firstResponder === jsonEditor && jsonEditor.selectedRange() == selection
+        }
+        check(jsonEditor.string == "invalid json draft" && commands(at: commandLog).count == beforeQuit,
+              "cancelled quit rewrote or staged unfinished typed JSON")
         guard let doneBtn = namedNativeControl(sheet, role: "AXButton", name: text("host.done")),
               doneBtn.enabled, doneBtn.press() else {
             fail("HadesSaveTypedEditor Done button missing")
@@ -649,7 +684,8 @@ func commands(at url: URL) -> [[String: Any]] {
         }
         check(editor.recoveryUnresolved && !editor.canApply,
               "unstaging typed draft cleared unresolved recovery Apply lock")
-        editor.openSelection()
+        editor.requestReadCurrentSource()
+        if editor.pendingExit != nil { editor.discardAndContinue() }
         wait("reopened clean save document after recovery check") { !editor.busy && !editor.queryLoading && editor.canEditRows }
         // Done is now an actual staged typed edit; restore the empty review state
         // before checking the independent basket-remove path below.
@@ -784,6 +820,8 @@ func commands(at url: URL) -> [[String: Any]] {
         }.count == beforeRejectedPaging, "failed search allowed a stale page request")
 
         window.performClose(nil); pump()
+        if editor.pendingExit == .close { decide("discard", in: window, model: editor) }
+        wait("first editor did not close") { !window.isVisible && editor.workspaceID == nil }
 
         // Follow the inventory on initial open, not the first file. A later
         // inventory change cannot silently switch a loaded document or target.
@@ -810,9 +848,7 @@ func commands(at url: URL) -> [[String: Any]] {
         let beforeManual = commands(at: commandLog).count
         let manualEditor = HadesSaveEditorModel(session: session)
         let manualWindow = windows.open(id: "manual-hades-save", title: "Manual Save", localization: localization, theme: .standard) {
-            TrainerToolWindowContent(canClose: { !manualEditor.busy }, onClose: manualEditor.close) {
-                HadesSaveEditorView(model: manualEditor)
-            }
+            HadesSaveEditorView.windowContent(manualEditor)
         }
         wait("two selectable sources loaded") { !manualEditor.busy && manualEditor.sources.count == 2 }
         pump()
@@ -820,20 +856,109 @@ func commands(at url: URL) -> [[String: Any]] {
               "inventory without an active default opened a source")
         check(commands(at: commandLog).dropFirst(beforeManual).compactMap { $0["command"] as? String }
               == ["save_editor_inventory"], "no-default inventory sent an unexpected source read")
-        manualEditor.selectedSourceID = "main/Profile1.sav"
+        manualEditor.requestSourceChange("main/Profile1.sav")
         wait("selected source A opened") { !manualEditor.busy && manualEditor.source?.relativePath == "Profile1.sav" }
         let refusal = worker.deletingPathExtension().appendingPathExtension("reject-read")
         FileManager.default.createFile(atPath: refusal.path, contents: Data())
-        manualEditor.selectedSourceID = "main/Profile2_Archive.sav"
+        manualEditor.updateTextDraft("unfinished before refused read", for: "row:child")
+        manualEditor.requestSourceChange("main/Profile2_Archive.sav")
+        wait("source B read requires approval") { manualEditor.pendingExit == .read("main/Profile2_Archive.sav") }
+        decide("discard", in: manualWindow, model: manualEditor)
         wait("source B refusal settled") { !manualEditor.busy && manualEditor.failures["open"] != nil }
-        check(manualEditor.selectedSourceID == "main/Profile1.sav" && manualEditor.source?.relativePath == "Profile1.sav",
-              "failed read left source selector and loaded document disagreeing")
+        check(manualEditor.selectedSourceID == "main/Profile1.sav" && manualEditor.source?.relativePath == "Profile1.sav"
+              && manualEditor.textDrafts["row:child"] == "unfinished before refused read",
+              "failed read lost the loaded source or its draft")
         try FileManager.default.removeItem(at: refusal)
-        manualEditor.selectedSourceID = "main/Profile2_Archive.sav"
+        manualEditor.requestSourceChange("main/Profile2_Archive.sav")
+        wait("retry still requires approval") { manualEditor.pendingExit == .read("main/Profile2_Archive.sav") }
+        decide("discard", in: manualWindow, model: manualEditor)
         wait("source B retry opened") { !manualEditor.busy && manualEditor.source?.relativePath == "Profile2_Archive.sav" }
         check(commands(at: commandLog).dropFirst(beforeManual).filter { $0["command"] as? String == "save_editor_open" }.count == 3,
               "source reads were lost or duplicated")
-        manualWindow.performClose(nil); pump()
+
+        wait("manual editor is ready") { manualEditor.canEditRows && !manualEditor.busy && !manualEditor.queryLoading }
+        check(!manualEditor.hasUnsavedWork, "successful re-read carried the old draft to a new source")
+        manualEditor.detail("row:container", typed: true)
+        wait("typed editor did not open") { manualWindow.attachedSheet != nil && !manualEditor.busy }
+        let appendWindow = manualWindow.attachedSheet!
+        let appendView = appendWindow.contentView!
+        appendView.layoutSubtreeIfNeeded(); pump()
+        let beforeAppend = commands(at: commandLog).count
+        guard let appendToggle = namedNativeControl(appendView, role: "AXCheckBox", name: text("hades.saveEditor.append")),
+              appendToggle.press() else { fail("cannot choose an unfinished table append") }
+        wait("append with unsubmitted key/value was not counted") {
+            manualEditor.hasUnsavedWork && manualEditor.review.count == 0
+        }
+        var appendQuitApproved: Bool?
+        windows.approveApplicationClose(keeping: [:]) { appendQuitApproved = $0 != nil }
+        wait("unsubmitted append did not request quit approval") { manualEditor.pendingExit == .close }
+        decide("keep", in: manualWindow, model: manualEditor)
+        check(appendQuitApproved == false && manualEditor.hasUnsavedWork, "Keep Editing discarded the append")
+        press(text("host.cancel"), in: appendView)
+        wait("explicit sheet Cancel left a hidden typed draft") {
+            manualWindow.attachedSheet == nil && !manualEditor.hasUnsavedWork
+        }
+        pump()
+        check(!manualEditor.hasUnsavedWork && commands(at: commandLog).count == beforeAppend,
+              "late native editor binding resurrected a discarded append")
+        manualEditor.browse("row:container", baseline: manualEditor.baselineGeneration)
+        wait("manual editor showed the editable child row") { !manualEditor.queryLoading && manualEditor.rows.first?.id == "row:child" }
+        let manualRoot = manualWindow.contentView!
+        manualRoot.layoutSubtreeIfNeeded(); pump()
+        let start = commands(at: commandLog).count
+        guard let field = findChildField(in: manualRoot), manualWindow.makeFirstResponder(field),
+              let fieldEditor = field.currentEditor() as? NSTextView else { fail("could not focus unstaged scalar") }
+        fieldEditor.selectAll(nil)
+        fieldEditor.insertText("99", replacementRange: fieldEditor.selectedRange())
+        let scalarSelection = NSRange(location: 1, length: 1)
+        fieldEditor.setSelectedRange(scalarSelection)
+        check(manualEditor.review.count == 0 && manualEditor.textDrafts["row:child"] == "99",
+              "fixture did not make a purely unstaged scalar draft")
+        press(text("host.done"), in: manualRoot)
+        wait("Done did not guard uncommitted text") { manualEditor.pendingExit == .close }
+        decide("keep", in: manualWindow, model: manualEditor)
+        wait("Done refusal lost original scalar selection") { field.currentEditor()?.selectedRange == scalarSelection }
+        manualWindow.performClose(nil)
+        wait("window close did not guard uncommitted text") { manualEditor.pendingExit == .close }
+        decide("keep", in: manualWindow, model: manualEditor)
+        let target = manualEditor.selectedTargetID
+        manualEditor.requestSourceChange("main/Profile1.sav")
+        wait("source change did not guard uncommitted text") { manualEditor.pendingExit == .read("main/Profile1.sav") }
+        decide("keep", in: manualWindow, model: manualEditor)
+        check(manualEditor.selectedSourceID == "main/Profile2_Archive.sav"
+              && manualEditor.selectedTargetID == target && manualEditor.textDrafts["row:child"] == "99"
+              && manualEditor.review.count == 0 && commands(at: commandLog).count == start,
+              "Keep Editing changed the source, target, draft, or command log")
+
+        // Reuse a native close prompt as the first application vote. A later
+        // veto must leave both documents open and must not write anything.
+        let veto = HadesSaveEditorModel(session: session)
+        let vetoWindow = windows.open(id: "z-veto", title: "Veto", localization: localization, theme: .standard) {
+            HadesSaveEditorView.windowContent(veto)
+        }
+        wait("second editor inventory did not arrive") { !veto.busy && !veto.sources.isEmpty }
+        veto.requestSourceChange("main/Profile1.sav")
+        wait("second editor could not open") { veto.canEditRows && !veto.busy && !veto.queryLoading }
+        veto.updateTextDraft("unfinished", for: "row:child")
+        manualWindow.performClose(nil)
+        wait("close did not start before app quit") { manualEditor.pendingExit == .close }
+        var unanimous: Bool?
+        windows.approveApplicationClose(keeping: [:]) { unanimous = $0 != nil }
+        decide("discard", in: manualWindow, model: manualEditor)
+        decide("keep", in: vetoWindow, model: veto)
+        check(unanimous == false && manualWindow.isVisible && vetoWindow.isVisible
+              && manualEditor.textDrafts["row:child"] == "99" && veto.textDrafts["row:child"] == "unfinished",
+              "a veto discarded a draft or closed an approved window")
+        let beforeDiscard = commands(at: commandLog).count
+        manualWindow.performClose(nil)
+        wait("close did not re-ask after cancelled quit") { manualEditor.pendingExit == .close }
+        decide("discard", in: manualWindow, model: manualEditor)
+        wait("confirmed discard did not close native window") { !manualWindow.isVisible && manualEditor.workspaceID == nil }
+        vetoWindow.performClose(nil)
+        decide("discard", in: vetoWindow, model: veto)
+        check(!commands(at: commandLog).dropFirst(beforeDiscard).contains {
+            ["save_editor_stage", "save_editor_apply"].contains($0["command"] as? String ?? "")
+        }, "document discard sent an edit or disk write")
         session.stop(); pump()
         print("hades_save_editor_frontend_ok")
     }
