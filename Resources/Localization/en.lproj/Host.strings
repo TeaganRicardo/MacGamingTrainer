@@ -47,6 +47,9 @@
 "host.backend.error.targetRestartRequired" = "A previous game operation's outcome is unknown, so this request was not sent. Restart the game, then reconnect.";
 "host.backend.admission.targetRestartRequired" = "A previous game operation's outcome is unknown. Restart the game, then reconnect.";
 "host.save.error.workspaceExpired" = "The backend that opened this document has stopped. Your source, target and drafts are retained. Read the source again and check the target before applying changes.";
+"host.save.error.recoverySourceChanged" = "The recovery source changed. Select the source and target again before recovering.";
+"host.save.error.recoveryTargetChanged" = "The recovery target changed. Check the selected slot and preview the recovery again.";
+"host.save.error.recoveryConfirmationRequired" = "Preview the source and target before confirming recovery.";
 "host.save.error.applyUnconfirmed" = "The Apply outcome is unconfirmed. Check the target and any recovery copies, then read the source again before making further changes.";
 "host.save.warning.workerChanged" = "The backend has restarted. Refresh this list before choosing a save operation.";
 "host.save.warning.maintenance" = "The edit was verified. Temporary-file cleanup is incomplete; inspect the recovery files before removing them.";

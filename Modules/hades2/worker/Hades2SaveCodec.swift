@@ -79,21 +79,86 @@ final class Hades2SaveCodec: SaveEditorCodec {
         return (String(match.1), match.2 == nil ? "profile" : match.2 == "_Temp" ? "temp" : "variant")
     }
 
-    // A damaged target can still receive a valid draft. Only sources must decode.
+    private func inventoryRow(_ key: SaveKey) -> SaveObject? {
+        guard let id = Self.identity(key.relativePath) else { return nil }
+        var row = key.identity
+        row["profile"] = id.profile
+        row["variant"] = id.variant
+        return row
+    }
+
+    // Preserve the existing normal editor target policy. Recovery advertises
+    // its narrower target list separately and never makes a damaged file readable.
     private func inventory(_ files: [SaveFile], sources: Bool) -> [SaveObject] {
         files.compactMap { file in
-            guard let id = Self.identity(file.key.relativePath) else { return nil }
-            if sources, (try? decode(file.data())) == nil { return nil }
-            var row = file.key.identity
-            row["profile"] = id.profile
-            row["variant"] = id.variant
-            return row
+            guard let row = inventoryRow(file.key) else { return nil }
+            return !sources || (try? decode(file.data())) != nil ? row : nil
         }
     }
 
     func sources(_ files: [SaveFile]) -> [SaveObject] { inventory(files, sources: true) }
     func targets(_ files: [SaveFile]) -> [SaveObject] { inventory(files, sources: false) }
     func defaultSource(_ files: [SaveFile]) -> SaveKey? { Hades2SaveProvider.defaultSource(files) }
+
+    func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? {
+        guard let key, Self.identity(key.relativePath) != nil,
+              let root = spec.roots.first(where: { $0.id == key.rootID }),
+              root.include.contains(where: { fnmatch($0, key.relativePath, FNM_PATHNAME) == 0 }) else { return nil }
+        let missing = SaveFailure("save_not_found", "hades2.saveEditor.error.sourceMissing",
+                                  "The selected Hades II save file was not found.")
+        guard let file else { return missing }
+        do {
+            _ = try decode(file.data())
+            return nil
+        } catch let failure as SaveFailure {
+            return failure
+        } catch POSIXError.ENOENT {
+            return missing
+        } catch {
+            return SaveFailure("save_unreadable", "hades2.saveEditor.error.sourceUnreadable", String(describing: error))
+        }
+    }
+
+    func inventoryAnnotations(
+        sourceFiles: [SaveFile], readableKeys: Set<SaveKey>, liveFiles: [SaveFile], snapshotID: String?, spec: SaveManagement
+    ) -> SaveObject {
+        let missing = Hades2SaveProvider.missingActiveSources(sourceFiles)
+        let unreadable = sourceFiles.filter { !readableKeys.contains($0.key) }.map { ($0.key, Optional($0)) }
+        let issueCandidates = unreadable + missing.map { ($0, nil) }
+        let issues: [SaveObject] = issueCandidates.sorted {
+            ($0.0.rootID, $0.0.relativePath) < ($1.0.rootID, $1.0.relativePath)
+        }.compactMap { key, file in
+            guard let failure = sourceSelectionFailure(key, file: file, in: spec) else { return nil }
+            var row = key.identity
+            row["code"] = failure.code
+            row["presentation"] = failure.presentation
+            return row
+        }
+        let recoveryTargets = liveFiles.compactMap { file -> SaveObject? in
+            guard snapshotID != nil || !readableKeys.contains(file.key),
+                  let row = inventoryRow(file.key), let bytes = try? file.data(),
+                  (try? validateRecoveryTarget(bytes)) != nil else { return nil }
+            return row
+        }
+        return ["sourceIssues": issues, "recoveryTargets": recoveryTargets]
+    }
+
+    func validateRecoveryTarget(_ bytes: Data) throws {
+        // Even when its checksum is also stale, never replace a file declaring a newer format.
+        if let version = Hades2SaveHeader.declaredVersion(bytes), !Hades2SaveHeader.versions.contains(version) {
+            throw Self.unsupportedVersion
+        }
+        do { _ = try decode(bytes) }
+        catch let failure as SaveFailure
+            where failure.code == "save_checksum_mismatch" || failure.code == "save_invalid_format" { return }
+        throw SaveFailure("save_target_not_damaged", "hades2.saveEditor.error.recoveryTargetHealthy",
+                          "Slot recovery requires a damaged target.")
+    }
+
+    private static var unsupportedVersion: SaveFailure {
+        SaveFailure("save_unsupported_format", "hades2.saveEditor.error.unsupportedVersion",
+                    "Only Hades II save versions 17 and 18 are supported.")
+    }
 
     // Only a transient candidate holds pending writes. Normalization decodes
     // a fresh baseline, so a later Apply cannot apply the same deltas twice.
@@ -111,7 +176,17 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var cards = [Hades2SaveArcana.Edit]()
     }
 
-    func decode(_ bytes: Data) throws -> Document { try Document(file: Hades2SaveDocument(bytes)) }
+    func decode(_ bytes: Data) throws -> Document {
+        do { return try Document(file: Hades2SaveDocument(bytes)) }
+        catch Hades2SaveHeader.Failure.checksum {
+            throw SaveFailure("save_checksum_mismatch", "hades2.saveEditor.error.checksumMismatch",
+                              "Hades II save checksum does not match.")
+        } catch Hades2SaveHeader.Failure.unsupportedVersion {
+            throw Self.unsupportedVersion
+        } catch {
+            throw SaveFailure("save_invalid_format", "hades2.saveEditor.error.invalidFormat", String(describing: error))
+        }
+    }
 
     func encode(_ document: Document) throws -> Data {
         var file = document.file

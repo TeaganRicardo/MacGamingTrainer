@@ -47,6 +47,9 @@
 "host.backend.error.targetRestartRequired" = "此前的游戏操作结果不明，本次请求未发送。请重启游戏后再连接。";
 "host.backend.admission.targetRestartRequired" = "此前的游戏操作结果不明。请重启游戏后再连接。";
 "host.save.error.workspaceExpired" = "打开此文档的后端已停止。原来源、目标和草稿已保留；请重新读取来源并核对目标后再应用修改。";
+"host.save.error.recoverySourceChanged" = "恢复来源已变化。请重新选择来源和目标后再恢复。";
+"host.save.error.recoveryTargetChanged" = "恢复目标已变化。请检查所选存档槽并重新预览。";
+"host.save.error.recoveryConfirmationRequired" = "请先核对恢复来源和目标，再确认恢复。";
 "host.save.error.applyUnconfirmed" = "应用结果尚未确认。请检查目标和恢复副本，重新读取来源后再继续修改。";
 "host.save.warning.workerChanged" = "后端已重启。选择存档操作前，请先刷新此列表。";
 "host.save.warning.maintenance" = "修改已通过校验。临时文件清理尚未完成；请先检查恢复文件再决定是否移除。";

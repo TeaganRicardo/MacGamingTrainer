@@ -721,7 +721,8 @@ final class Hades2Worker: WorkerAdapter {
             return try dispatchConnectedValueCommand(action, params: params, requestID: requestID)
         case .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery,
              .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview,
-             .saveEditorCancel, .saveEditorApply, .saveEditorClose:
+             .saveEditorCancel, .saveEditorApply, .saveEditorClose,
+             .saveEditorPreviewRecovery, .saveEditorConfirmRecovery:
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Save Editor service is unavailable in this diagnostic fixture.")
         }

@@ -141,8 +141,15 @@ extension CoreSaveService {
         return result
     }
 
+    func recoverSlot(_ key: SaveKey, bytes: Data, expectedPath: String, expectedSHA256: String,
+                     verify: () throws -> Void) throws -> SaveObject {
+        try transact(edits: [key: bytes], expectedPaths: [key: expectedPath],
+                     confirmedSlot: (key, expectedSHA256), hot: false, verify: verify)
+    }
+
     func transact(snapshot: SaveSnapshot? = nil, preserve: Bool = true, record: (String) throws -> Void = { _ in },
                   edits: [SaveKey: Data] = [:], expectedPaths: [SaveKey: String] = [:],
+                  confirmedSlot: (key: SaveKey, hash: String)? = nil,
                   hot: Bool, verify: () throws -> Void = {}) throws -> SaveObject {
         let owned: Set<SaveKey>? = snapshot == nil ? Set(edits.keys) : nil
         let desired = snapshot?.hashes ?? edits.mapValues(saveHash)
@@ -161,6 +168,16 @@ extension CoreSaveService {
             for (key, path) in expectedPaths where try live(key).physicalPath != path {
                 throw SaveFailure.changed("The selected destination changed.")
             }
+        }
+        if let confirmedSlot {
+            guard let file = files.first(where: { $0.key == confirmedSlot.key }) else {
+                throw SaveFailure.changed("The confirmed save is no longer present.")
+            }
+            do {
+                guard try file.digest() == confirmedSlot.hash else {
+                    throw SaveFailure.changed("The confirmed save changed.")
+                }
+            } catch POSIXError.ENOENT { throw SaveFailure.changed("The confirmed save is no longer present.") }
         }
         try verifyRunning()
         try verifyTargets()
@@ -182,6 +199,9 @@ extension CoreSaveService {
         do {
             let capture = try SaveCapture(at: root, files: files, owned: owned) { try self.resolve(owned: owned) }
             baseline = capture.hashes
+            if let confirmedSlot, baseline[confirmedSlot.key] != confirmedSlot.hash {
+                throw SaveFailure.changed("The confirmed save changed during capture.")
+            }
             if let owned, !owned.isSubset(of: baseline.keys) {
                 throw SaveFailure.changed("The selected save is no longer present.")
             }
@@ -190,7 +210,8 @@ extension CoreSaveService {
                 changes.append(try SaveChange(file: live(key), baseline: baseline[key], desired: desired[key]))
             }
             if preserve, !capture.files.isEmpty {
-                let origin = owned == nil ? "preRestore" : "automaticPreEdit"
+                // A repair may be the only remaining copy of the corrupt bytes.
+                let origin = owned == nil || confirmedSlot != nil ? "preRestore" : "automaticPreEdit"
                 let backup = try createSnapshot(hot: hot, origin: origin) { capture.files }
                 guard backup.hashes == baseline else { throw SaveFailure.restore("Checkpoint differs from captured data.") }
                 checkpoint = backup

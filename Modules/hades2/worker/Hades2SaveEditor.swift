@@ -12,7 +12,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
         }
         switch command {
-        case "save_editor_inventory", "save_editor_close":
+        case "save_editor_inventory", "save_editor_close",
+             "save_editor_preview_recovery", "save_editor_confirm_recovery":
             return try dispatch(command, params: input)
         case "save_editor_open", "save_editor_target":
             if command == "save_editor_target", input["source"] != nil || input["snapshotId"] != nil {

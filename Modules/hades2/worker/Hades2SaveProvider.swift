@@ -33,6 +33,15 @@ struct Hades2SaveProvider: SaveProvider {
         return (a.tv_sec, a.tv_nsec) > (b.tv_sec, b.tv_nsec) ? temp : main
     }
 
+    static func missingActiveSources(_ files: [SaveFile]) -> [SaveKey] {
+        Dictionary(grouping: files, by: { $0.key.rootID }).values.compactMap { root in
+            guard let marker = root.first(where: { $0.key.relativePath == "activeProfile" }),
+                  let name = try? profile(marker) else { return nil }
+            let key = SaveKey(rootID: marker.key.rootID, relativePath: name + ".sav")
+            return root.contains(where: { $0.key == key }) ? nil : key
+        }
+    }
+
     static func defaultSource(_ files: [SaveFile]) -> SaveKey? {
         let candidates = Dictionary(grouping: files, by: { $0.key.rootID }).values.compactMap(activeFile)
         return candidates.count == 1 ? candidates[0].key : nil

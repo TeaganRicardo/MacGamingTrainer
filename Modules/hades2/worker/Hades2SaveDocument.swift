@@ -199,8 +199,7 @@ struct Hades2SaveDocument {
     private(set) var values: [LuaValue]
 
     init(_ bytes: Data) throws {
-        do { header = try Hades2SaveHeader(bytes) }
-        catch { throw invalidDocument("Invalid Hades II header: \(error).") }
+        header = try Hades2SaveHeader(bytes)
         let offset = header.payloadOffset
         guard bytes.count - offset > 4 else { throw invalidDocument("Missing compressed luabins.") }
         let length = bytes.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))) }

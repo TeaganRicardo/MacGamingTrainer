@@ -137,7 +137,8 @@ assert names == [
     "expire_trait", "remove_trait", "advance_trait_lifecycle",
     "open_special_choice", "save_editor_inventory", "save_editor_open", "save_editor_target", "save_editor_query",
     "save_editor_detail", "save_editor_stage", "save_editor_unstage", "save_editor_review", "save_editor_cancel",
-    "save_editor_apply", "save_editor_close", "list_profiles", "manage_newer_profile", "save_profile", "load_profile",
+    "save_editor_apply", "save_editor_close", "save_editor_preview_recovery", "save_editor_confirm_recovery",
+    "list_profiles", "manage_newer_profile", "save_profile", "load_profile",
     "delete_profile", "diagnostics", "prepare", "restore",
 ]
 # Each command's Host watchdog must outlast its declared worst-case inner

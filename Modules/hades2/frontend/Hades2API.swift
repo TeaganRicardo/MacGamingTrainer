@@ -47,6 +47,8 @@ enum Hades2Request {
     case saveEditorInventory(snapshotID: String?)
     case saveEditorOpenSelection(snapshotID: String?, source: [String: String], target: [String: String]?)
     case saveEditorTarget([String: String])
+    case saveEditorPreviewRecovery(snapshotID: String?, source: [String: String], target: [String: String], language: String)
+    case saveEditorConfirmRecovery(confirmationID: String, language: String)
     case saveEditorQuery(domain: String, scope: String, search: String, offset: Int, limit: Int, path: [Any], language: String, stateFilter: String)
     case saveEditorDetail(entryID: String, language: String)
     case saveEditorStage(entryID: String, operation: String, value: Any?, language: String)
@@ -112,6 +114,8 @@ enum Hades2Request {
         case .saveEditorInventory: return .saveEditorInventory
         case .saveEditorOpenSelection: return .saveEditorOpen
         case .saveEditorTarget: return .saveEditorTarget
+        case .saveEditorPreviewRecovery: return .saveEditorPreviewRecovery
+        case .saveEditorConfirmRecovery: return .saveEditorConfirmRecovery
         case .saveEditorQuery: return .saveEditorQuery
         case .saveEditorDetail: return .saveEditorDetail
         case .saveEditorStage: return .saveEditorStage
@@ -250,6 +254,12 @@ enum Hades2Request {
             return params
         case .saveEditorTarget(let target):
             return ["target": target]
+        case .saveEditorPreviewRecovery(let snapshotID, let source, let target, let language):
+            var params: [String: Any] = ["source": source, "target": target, "language": language]
+            if let snapshotID { params["snapshotId"] = snapshotID }
+            return params
+        case .saveEditorConfirmRecovery(let confirmationID, let language):
+            return ["confirmationId": confirmationID, "language": language]
         case .saveEditorQuery(let domain, let scope, let search, let offset, let limit, let path, let language, let stateFilter):
             return [
                 "domain": domain,
