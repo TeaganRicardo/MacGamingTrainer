@@ -1,7 +1,8 @@
 """Reach an owned Rosetta process through the Dead Cells Direct route, without the overlay or an installed game.
 
 The shipping worker has no live route yet (#1359, #1513). This test builds the
-same worker sources with DeadCellsDirectRoute supplied, as the switch will."""
+same worker sources with DeadCellsDirectRoute supplied, as the switch will. It
+also runs the owner's hand-run test path (--direct-live-test), which needs no wiring."""
 
 import json
 from pathlib import Path

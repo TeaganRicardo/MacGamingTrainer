@@ -141,7 +141,12 @@ final class DeadCellsWorker: WorkerAdapter {
     }
 
     #if canImport(Darwin)
-    static func helper(_ mode: String) -> Int32 { mode == DeadCellsDirect.mode ? DeadCellsDirect.serve() : 64 }
+    static func helper(_ mode: String) -> Int32 {
+        if mode == DeadCellsDirect.mode { return DeadCellsDirect.serve() }
+        // The owner's hand-run Direct test (evidence/direct-live-test.md). Not a product route.
+        if mode.hasPrefix(DeadCellsLiveTest.prefix) { return DeadCellsLiveTest.run(mode) }
+        return 64
+    }
     #endif
 
     private func diagnostics(profileCount: Int) -> WorkerReply {

@@ -252,6 +252,80 @@ def journey(session, worker, report):
     session.remove("refuse", "newrun", "done")
 
 
+def live_test(session, worker, report):
+    """The owner's hand-run test path (evidence/direct-live-test.md) on the same stand-in.
+
+    Status attaches, gold is written, read back and undone, a game outside a run
+    is not written, and an unknown outcome is never replayed."""
+    line = session.line
+
+    def test(argument):
+        done = subprocess.run([worker, session.root / "module.json", argument], capture_output=True,
+                              cwd=session.root, env=session.env, timeout=150, check=False)
+        rows = [json.loads(row) for row in done.stdout.decode().splitlines()]
+        return done.returncode, rows
+
+    code, rows = test("--direct-live-test=status")
+    assert code == 0 and [row["step"] for row in rows] == ["status"], (code, rows)
+    status = rows[0]
+    assert status["ok"] and status["gold"] == 606 and status["elapsedMs"] >= 0, status
+    check_live(status, session.peer.pid, money=606)
+    # Evidence for the thread choice: the first listed thread stopped at the
+    # boundary, and no other thread did. The queue name depends on what
+    # debugserver reports, so it is recorded rather than required.
+    boundary = status["boundaryThread"]
+    assert boundary["choice"] == "first" and boundary["otherStops"] == 0, boundary
+    assert int(boundary["chosen"]["thread"], 16) == int(boundary["firstListed"], 16), boundary
+    assert boundary["listedCount"] >= 2 and status["mainThread"] in (True, None), status
+    report["live_test_boundary"] = boundary
+    report["live_test_main_thread"] = status["mainThread"]
+    assert line() == "bootstrapped"
+    assert line().split()[0] == "connected" and line() == "delivered 1"
+    session.assert_running()
+
+    code, rows = test("--direct-live-test=gold:173")
+    assert code == 0 and [row["step"] for row in rows] == ["status", "set_gold", "verify", "result"], (code, rows)
+    status, written, verify, result = rows
+    # The mailbox already in the game is reused: nothing attaches again.
+    assert status["boundaryThread"] is None and status["mainThread"] is None and status["gold"] == 606, status
+    assert written["ok"] and written["gold"] == 173 and written["goldBefore"] == 606, written
+    assert verify["ok"] and verify["gold"] == 173, verify
+    assert result == {"step": "result", "ok": True, "requested": 173, "reported": 173, "goldBefore": 606,
+                      "undo": "--direct-live-test=gold:606"}, result
+    assert [line(), line(), line()] == ["delivered 2", "delivered 3", "delivered 4"]
+    code, rows = test(result["undo"])
+    assert code == 0 and rows[-1]["reported"] == 606, (code, rows)
+    assert [line(), line(), line()] == ["delivered 5", "delivered 6", "delivered 7"]
+    assert not session.marker.exists()
+
+    for invalid in ("gold:-1", "gold:100000000", "gold:", "gold", "status:1"):
+        code, rows = test("--direct-live-test=" + invalid)
+        assert code == 64 and rows == [], (invalid, code, rows)
+
+    # Outside a run: status reports waiting and nothing is written.
+    session.touch("menu")
+    code, rows = test("--direct-live-test=gold:5")
+    assert code == 1 and [row["step"] for row in rows] == ["status", "set_gold"], (code, rows)
+    assert rows[0]["ok"] and rows[0]["phase"] == "waiting", rows
+    assert not rows[1]["ok"] and rows[1]["skipped"], rows
+    assert line() == "declined -1100"
+    session.remove("menu")
+
+    # A lost receipt is unknown, and the next run is refused rather than replayed.
+    session.touch("garble")
+    code, rows = test("--direct-live-test=status")
+    assert code == 2 and rows[0]["error"]["code"] == "outcome_unknown", (code, rows)
+    assert rows[0]["pid"] == session.peer.pid, rows
+    assert line() == "delivered 8"
+    pending = session.pending("status")
+    session.remove("garble")
+    code, rows = test("--direct-live-test=gold:1")
+    assert code == 2 and [row["step"] for row in rows] == ["status"], (code, rows)
+    assert rows[0]["error"]["code"] == "restart_required", rows
+    assert session.marker.read_bytes() == pending
+    session.assert_running()
+
+
 def unknown(session, worker):
     """An install or a write that may have happened fences the process until the game restarts.
 
@@ -288,5 +362,7 @@ def run(root, target, worker):
         refusals(session, worker)
     with session:
         journey(session, worker, report)
+    with session:
+        live_test(session, worker, report)
     unknown(session, worker)
     return report
