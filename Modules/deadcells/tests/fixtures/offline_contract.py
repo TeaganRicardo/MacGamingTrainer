@@ -356,13 +356,15 @@ def check_composed_workshop_export(exchange, home):
     clear = {"openDifficultyExits": True, "removeCarriedMalaise": True}
     masks = {"runeGates": True, "bossGates": True}
     changes = {"weaponDamage": 2, "startingLootLevel": 1, **clear, **masks}
-    offered, malformed, failed, exported = exchange(
+    offered, malformed, failed = exchange(
         catalog("composed-catalog", source), catalog("nested-null-catalog", invalid),
-        export("composed-malformed", invalid, changes), export("composed-export", source, changes),
+        export("composed-malformed", invalid, changes),
     )
     assert {row["id"] for row in result(offered)["rules"]} == changes.keys()
     refusal(malformed, "workshop_read_failed", "deadcells.workshop.readFailed")
     refusal(failed, "workshop_export_failed", "deadcells.workshop.exportFailed")
+    assert not list(destination.iterdir()) and invalid.read_bytes() == invalid_bytes
+    exported, = exchange(export("composed-export", source, changes))
     receipt = result(exported)
     assert receipt["changed"] == {"weaponDamage": 1, "startingLootLevel": 1, "runeGates": 3, "bossGates": 2,
                                   "openDifficultyExits": 2, "removeCarriedMalaise": 1}, exported
@@ -376,6 +378,49 @@ def check_composed_workshop_export(exchange, home):
     assert set(destination.iterdir()) == {folder}
     assert source.read_bytes() == pak(original, 1) and invalid.read_bytes() == invalid_bytes
     assert output.read_bytes() == pak(expected + b"\n", 0)
+
+
+def check_workshop_numeric_operands(exchange, home):
+    # Put the wide leaf first this time. Integer multiplication retains the low
+    # bits, whereas a fractional factor promotes the operand to binary64.
+    document = (
+        b'{"sheets":[{"name":"weapon","lines":[{"strikeChain":[{"power":[%d,%d,%d,%d,0,-1,-0.0]}]}]},'
+        b'{"name":"level","lines":[{"baseLootLevel":%d}]}]}'
+    )
+    original = pak(document % (2**150 + 9, 25, 27, 1, 2**63 - 2), 1)
+    source = home / "wide-first.pak"
+    source.write_bytes(original)
+    destination = home / "numeric-exports"
+    destination.mkdir()
+
+    def export(name, scale, offset):
+        reply, = exchange(request(name, "export_workshop", source=str(source), destination=str(destination),
+                                  changes={"weaponDamage": scale, "startingLootLevel": offset}))
+        assert source.read_bytes() == original
+        return reply
+
+    offered, = exchange(request("wide-first-catalog", "workshop_catalog", source=str(source)))
+    assert {row["id"] for row in result(offered)["rules"]} == {"weaponDamage", "startingLootLevel"}
+
+    # A valid sibling rule must not turn an invalid operand into a partial export.
+    for name, scale, offset in (("boolean-scale", True, 1), ("fractional-add", 2, 1.5)):
+        refusal(export(name, scale, offset), "workshop_export_failed", "deadcells.workshop.exportFailed")
+        assert not list(destination.iterdir())
+
+    # Halfway cases round to even in both directions; positive power stays at least one.
+    outputs = {}
+    for name, scale, offset, expected in (
+        ("double", 2, 12, (2**151 + 18, 50, 54, 2, 2**63 + 10)),
+        ("halve", 0.5, 1, (2**149, 12, 14, 1, 2**63 - 1)),
+    ):
+        receipt = result(export(name, scale, offset))
+        assert receipt["changed"] == {"weaponDamage": 1, "startingLootLevel": 1}, receipt
+        folder = Path(receipt["folder"])
+        assert folder.parent == destination and folder not in outputs
+        outputs[folder] = pak(document % expected + b"\n", 0)
+        assert set(destination.iterdir()) == outputs.keys()
+        for published, archive in outputs.items():
+            assert (published / "res.pak").read_bytes() == archive
 
 
 def translations_mo(messages, byte_order):
@@ -680,6 +725,7 @@ def main(root, worker):
     check_saves(exchange, roots, manifest["steamAppId"], home)
     check_workshop(exchange, home)
     check_composed_workshop_export(exchange, home)
+    check_workshop_numeric_operands(exchange, home)
     check_data_descriptions(exchange, home)
     exchange, roots, home = session("members")
     check_backup_members(exchange, roots, manifest["steamAppId"])
