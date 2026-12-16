@@ -23,7 +23,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
 /// Use the real SwiftUI popup. AppKit tracks menus in a nested run loop,
 /// so post arrow and Return events there, scoped to this fixture's window.
 @MainActor private func choose(
-    _ title: String, pickerLabel: String, in window: NSWindow, clickToOpen: Bool = false
+    _ title: String, pickerLabel: String, in window: NSWindow
 ) {
     let root = window.contentView!
     let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
@@ -62,23 +62,8 @@ private func fields(_ view: NSView) -> [NSTextField] {
         }
     }
     defer { NotificationCenter.default.removeObserver(observer) }
-    if clickToOpen {
-        // SwiftUI can refuse AXPress on this popup in a prohibited fixture
-        // app. Send an actual click directly to the test window instead.
-        let frame = picker.frame
-        let center = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
-        let timestamp = ProcessInfo.processInfo.systemUptime
-        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: center, modifierFlags: [],
-            timestamp: timestamp, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1)!
-        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: center, modifierFlags: [],
-            timestamp: timestamp, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 1, clickCount: 1, pressure: 0)!
-        NSApp.postEvent(up, atStart: true)
-        window.sendEvent(down)
-    } else {
-        require(picker.press(), "could not open picker \(pickerLabel) by accessibility action")
-    }
+    require(NSApp.isActive && window.isKeyWindow, "fixture lost the native picker window")
+    require(picker.press(), "could not open picker \(pickerLabel) by accessibility action")
     pump()
 }
 
@@ -88,7 +73,7 @@ enum SaveEditorPlayerJourney {
         let worker = URL(fileURLWithPath: CommandLine.arguments[2])
         let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]!)
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited); app.finishLaunching(); enableNativeAccessibility()
+        app.setActivationPolicy(.regular); app.finishLaunching(); enableNativeAccessibility()
         let defaults = InMemoryDefaults()
         defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
         let localization = TrainerLocalizationStore(defaults: defaults)
@@ -113,13 +98,26 @@ enum SaveEditorPlayerJourney {
         }
         let window = open(model)
         window.setContentSize(NSSize(width: 980, height: 700))
+        // SwiftUI menus inside the inspector's scroll view reject AXPress
+        // in a prohibited or non-key fixture window. Drain AppKit's event
+        // queue until the normal window, rather than another app, owns input.
+        app.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let activationDeadline = Date().addingTimeInterval(5)
+        while (!app.isActive || !window.isKeyWindow) && Date() < activationDeadline {
+            if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        require(app.isActive && window.isKeyWindow, "fixture did not own its native window")
         until("real Save source did not open") { model.workspaceID != nil && !model.busy && !model.querying && !model.items.isEmpty }
         let root = window.contentView!
         let originalSHA = model.sourceSHA256
         let originalBytes = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         pump()
         require(root.bounds.size == NSSize(width: 980, height: 700), "unexpected content size: \(root.bounds)")
-        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window, clickToOpen: true)
+        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window)
         until("explicit physical write target was not selected") { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
         require(model.sourceRelativePath == "Profile1.sav" && model.sourceSHA256 == originalSHA,
                 "choosing a write target replaced the originally read source")
