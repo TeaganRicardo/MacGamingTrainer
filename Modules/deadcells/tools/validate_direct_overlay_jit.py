@@ -104,7 +104,8 @@ def resolve_hashlink_110_source(cache_dir: Path, *, allow_download: bool = True)
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     archive = cache_dir / f"hashlink-{HASHLINK_110_COMMIT[:12]}.tar.gz"
-    urllib.request.urlretrieve(HASHLINK_110_URL, archive)
+    with urllib.request.urlopen(HASHLINK_110_URL, timeout=30) as response, archive.open("wb") as handle:
+        shutil.copyfileobj(response, handle)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if digest != HASHLINK_110_SHA256:
         archive.unlink(missing_ok=True)
