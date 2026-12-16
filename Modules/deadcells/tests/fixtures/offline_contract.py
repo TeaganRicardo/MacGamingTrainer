@@ -323,6 +323,61 @@ def check_workshop(exchange, home):
     assert source.read_bytes() == before and sentinel.read_bytes() == b"untouched"
 
 
+def check_composed_workshop_export(exchange, home):
+    # Independent bytes for the mixed wide-array, loot carry, masks and clear
+    # cases still compared against the legacy exporter in the outer journey.
+    document = (
+        b'{"sheets":[{"name":"weapon","lines":[{"strikeChain":[{"power":[%d,%d,-1,-0.0]}]}]},'
+        b'{"name":"level","lines":[{"baseLootLevel":%d,"nextLevels":'
+        b'[{"gates":%d},{"gates":%d},{"gates":%d},{"gates":%d},{"gates":0}]}]},'
+        b'{"name":"difficulty","lines":[{"exitsLocked":%s,"carriedInfection":%s},'
+        b'{"exitsLocked":%s},{"opaque":null}]}]}'
+    )
+    wide = 1427247692705959881058285969449495136382746624  # 2**150
+    # Clear only bits 0–8, preserving bit 9, signed wide values and opaque fields.
+    original = document % (25, 9223372036854775809, 9223372036854775807,
+                           wide + 1023, -wide + 1023, wide + 15, wide + 512, b"true", b"null", b"null")
+    expected = document % (50, 18446744073709551618, 9223372036854775808,
+                           wide + 512, -wide + 512, wide, wide + 512, b"false", b"0", b"0")
+    source = home / "composed.pak"
+    source.write_bytes(pak(original, 1))
+    invalid = home / "nested-null.pak"
+    invalid_bytes = pak(original.replace(b'"exitsLocked":null', b'"exitsLocked":[null]'), 1)
+    invalid.write_bytes(invalid_bytes)
+    destination = home / "composed-exports"
+    destination.mkdir()
+
+    def catalog(name, path):
+        return request(name, "workshop_catalog", source=str(path))
+
+    def export(name, path, changes):
+        return request(name, "export_workshop", source=str(path), destination=str(destination), changes=changes)
+
+    clear = {"openDifficultyExits": True, "removeCarriedMalaise": True}
+    masks = {"runeGates": True, "bossGates": True}
+    changes = {"weaponDamage": 2, "startingLootLevel": 1, **clear, **masks}
+    offered, malformed, failed, exported = exchange(
+        catalog("composed-catalog", source), catalog("nested-null-catalog", invalid),
+        export("composed-malformed", invalid, changes), export("composed-export", source, changes),
+    )
+    assert {row["id"] for row in result(offered)["rules"]} == changes.keys()
+    refusal(malformed, "workshop_read_failed", "deadcells.workshop.readFailed")
+    refusal(failed, "workshop_export_failed", "deadcells.workshop.exportFailed")
+    receipt = result(exported)
+    assert receipt["changed"] == {"weaponDamage": 1, "startingLootLevel": 1, "runeGates": 3, "bossGates": 2,
+                                  "openDifficultyExits": 2, "removeCarriedMalaise": 1}, exported
+    folder = Path(receipt["folder"])
+    output = folder / "res.pak"
+    assert output.read_bytes() == pak(expected + b"\n", 0)
+    readback, no_effect = exchange(catalog("composed-readback", output),
+                                   export("composed-no-effect", output, {**clear, **masks}))
+    assert {row["id"] for row in result(readback)["rules"]} == {"weaponDamage", "startingLootLevel"}
+    refusal(no_effect, "workshop_export_failed", "deadcells.workshop.exportFailed")
+    assert set(destination.iterdir()) == {folder}
+    assert source.read_bytes() == pak(original, 1) and invalid.read_bytes() == invalid_bytes
+    assert output.read_bytes() == pak(expected + b"\n", 0)
+
+
 def translations_mo(messages, byte_order):
     strings = bytearray()
     sources, translations = [], []
@@ -624,6 +679,7 @@ def main(root, worker):
     exchange, roots, home = session("home")
     check_saves(exchange, roots, manifest["steamAppId"], home)
     check_workshop(exchange, home)
+    check_composed_workshop_export(exchange, home)
     check_data_descriptions(exchange, home)
     exchange, roots, home = session("members")
     check_backup_members(exchange, roots, manifest["steamAppId"])
