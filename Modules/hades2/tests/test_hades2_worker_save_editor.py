@@ -3062,7 +3062,21 @@ def exercise(root):
     assert answers["context-undeclared"]["presentation"] == "hades2.saveEditor.error.evidenceUnavailable"
     assert answers["context-removed"]["presentation"] == "hades2.saveEditor.error.invalidQuery"
     assert answers["context-stale"]["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
-    assert answers["inventory"] == live_inventory and answers["managed"] == managed_inventory
+    # The Swift worker implements recovery; compare the legacy fields as
+    # before and assert the exact extra metadata for the damaged Profile5.
+    damaged_slot = {"rootId": "main", "relativePath": "Profile5.sav"}
+    recovery = {
+        "sourceIssues": [dict(damaged_slot, code="save_invalid_format",
+                              presentation="hades2.saveEditor.error.invalidFormat")],
+        "recoveryTargets": [dict(damaged_slot, profile="Profile5", variant="profile")],
+    }
+    for key, legacy_inventory in (("inventory", live_inventory), ("managed", managed_inventory)):
+        expected_inventory = dict(legacy_inventory, **recovery)
+        assert answers[key] == expected_inventory, (key, {
+            field: (answers[key].get(field), expected_inventory.get(field))
+            for field in answers[key].keys() | expected_inventory.keys()
+            if answers[key].get(field) != expected_inventory.get(field)
+        })
     for key in ("source", "target", "profile", "relativePath", "sourceSHA256"):
         assert answers["a"][key] == expected.summary()[key]
     assert answers["b"]["target"] is None and answers["noop"]["actions"] == []
