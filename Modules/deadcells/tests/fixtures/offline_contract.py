@@ -769,6 +769,9 @@ def check_corrupt_profile_replacement(exchange, home):
         "WrongGame": profile("WrongGame", gameID="hades"),
         "UnknownVersionType": profile("UnknownVersionType", schemaVersion="1"),
         "UnknownField": profile("UnknownField", futureMetadata={"keep": True}),
+        # A broad but small object must not cause a document scan per unknown key under the writer lock.
+        "WideEnvelope": profile("WideEnvelope", **{f"k{i}": 0 for i in range(4096)})[:-1],
+        "WrongName": profile("Other")[:-1],
         "FutureMissingBrace": profile("FutureMissingBrace", schemaVersion=9)[:-1],
         "FutureShortcuts": profile("FutureShortcuts", shortcuts={"_layoutVersion": 9})[:-1],
         "DuplicateSchema": b'{"schemaVersion":1,' + profile("DuplicateSchema")[1:-1],

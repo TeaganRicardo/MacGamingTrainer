@@ -244,10 +244,11 @@ struct ProfileStore {
                     existing = try BackendFiles.json(envelope)
                 }
                 if repairingCorruptJSON {
+                    // Reject unknown keys before scanning the source once per envelope field.
+                    _ = try decode(existing, at: url)
                     guard try OpaqueProfile.hasUniqueEnvelope(existing, in: envelope) else {
                         throw BackendStorageError.malformed
                     }
-                    _ = try decode(existing, at: url)
                 }
                 if let existing = existing["shortcuts"] as? Fields, existing[ProfileShortcuts.marker] != nil {
                     let incoming = ProfileShortcuts.version(fields["shortcuts"] as? Fields ?? [:])
