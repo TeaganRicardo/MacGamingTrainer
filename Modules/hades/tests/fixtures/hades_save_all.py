@@ -8,6 +8,9 @@ def check_all(home, saves, request, run):
     oracle, service = environment(home / "all")
     state = root_state()
     game = state["GameState"]
+    # Prophecy progress is a new Swift semantic projection, verified through
+    # the native save route in test_hades_worker_save_progress.py.
+    del game["QuestStatus"]
     game["RunHistory"] += [{"GameplayTime": 10, "Cleared": False}] * 30
     game["WeaponUnlocks"] = {"SwordWeapon": {2: 3}}
     game["AssistUnlocks"] = Entries([("FuryAssistTrait", 1), ("FuryAssistTrait", 1), (b"\xff", 3)])
