@@ -72,7 +72,7 @@ struct HadesValuesSection: View {
                             TrainerCheatMultiplierCard(
                                 definition: feature.cheatDefinition,
                                 text: draft(.feature(feature)), focus: $focusedField, focusValue: .feature(feature),
-                                suffix: feature == .dashBonus ? "" : feature == .dodgeBonus ? "%" : "×", editable: model.canEditIntent,
+                                suffix: valueSuffix(for: feature), editable: model.canEditIntent,
                                 onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
                             )
                             .environment(\.trainerUnavailableFieldHelp,
@@ -95,6 +95,14 @@ struct HadesValuesSection: View {
             $drafts, focus: $focusedField, on: model.profileDraftGeneration,
             to: observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature }
         )
+    }
+
+    private func valueSuffix(for feature: HadesFeature) -> String {
+        switch feature {
+        case .dashBonus: ""
+        case .dodgeBonus, .criticalBonus: "%"
+        default: "×"
+        }
     }
 
     private var observedRuntimeDrafts: [EditField: String] {

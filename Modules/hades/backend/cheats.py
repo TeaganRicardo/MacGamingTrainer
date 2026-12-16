@@ -235,6 +235,27 @@ HADES_CHEAT_CATALOG = CheatCatalog(
             default_value=1,
         ),
         CheatDefinition(
+            id="criticalBonus",
+            kind="value",
+            label=CheatLabel(zh_cn="额外暴击率", en="Bonus Critical Chance"),
+            action=CheatBackendAction("set_feature", {"feature": "criticalBonus"}, "value"),
+            default_value=0,
+        ),
+        CheatDefinition(
+            id="enemyProjectileSpeedMultiplier",
+            kind="value",
+            label=CheatLabel(zh_cn="敌方弹速倍率", en="Enemy Projectile Speed Multiplier"),
+            action=CheatBackendAction("set_feature", {"feature": "enemyProjectileSpeedMultiplier"}, "value"),
+            default_value=1,
+        ),
+        CheatDefinition(
+            id="enemyHealthMultiplier",
+            kind="value",
+            label=CheatLabel(zh_cn="敌方生命倍率", en="Enemy Health Multiplier"),
+            action=CheatBackendAction("set_feature", {"feature": "enemyHealthMultiplier"}, "value"),
+            default_value=1,
+        ),
+        CheatDefinition(
             id="moneyMultiplier",
             kind="value",
             label=CheatLabel(zh_cn="金币获取倍率", en="Gold Multiplier"),

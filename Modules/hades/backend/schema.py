@@ -25,6 +25,9 @@ DEFAULT_FEATURES = {
     'dashBonus': 0,
     'dodgeBonus': 0,
     'dashIntervalMultiplier': 1,
+    'criticalBonus': 0,
+    'enemyProjectileSpeedMultiplier': 1,
+    'enemyHealthMultiplier': 1,
     'moneyMultiplier': 2,
     'resourceMultiplier': 2,
 }
@@ -45,7 +48,7 @@ DEFAULT_PREFERENCES = {
     'resourceLocks': {},
 }
 # Persisted feature-set format of HadesPreferenceStore and HadesProfileStore.
-PREFERENCE_SCHEMA_VERSION = 8
+PREFERENCE_SCHEMA_VERSION = 9
 RESOURCE_IDS = frozenset(
     ('MetaPoints', 'Gems', 'SuperGems', 'LockKeys', 'SuperLockKeys', 'GiftPoints', 'SuperGiftPoints')
 )
@@ -134,7 +137,7 @@ def feature_value(name, value):
         return value
     if name == 'dashBonus':
         return number(value, 0, 20, integer=True)
-    if name == 'dodgeBonus':
+    if name in ('dodgeBonus', 'criticalBonus'):
         return number(value, 0, 100)
     if name in ('moneyMultiplier', 'resourceMultiplier'):
         return number(value, 1, 100)
@@ -217,7 +220,12 @@ _LEGACY_V2_FEATURE_OVERRIDES = {
     'infiniteRerolls': 'rerollsNoDecrease',
     'forceEnableRerolls': 'forceRerolls',
 }
-_SCHEMA_V7_KEYS = frozenset(DEFAULT_PREFERENCES) - {'dodgeBonus', 'dashIntervalMultiplier'}
+_SCHEMA_V8_KEYS = frozenset(DEFAULT_PREFERENCES) - {
+    'criticalBonus',
+    'enemyProjectileSpeedMultiplier',
+    'enemyHealthMultiplier',
+}
+_SCHEMA_V7_KEYS = _SCHEMA_V8_KEYS - {'dodgeBonus', 'dashIntervalMultiplier'}
 _SCHEMA_V6_KEYS = _SCHEMA_V7_KEYS - {'autoFishing', 'freezeTightDeadline'}
 _SCHEMA_V5_KEYS = _SCHEMA_V6_KEYS - {
     'moneyMultiplierEnabled',
@@ -254,6 +262,10 @@ def persisted_preference_document(schema_version, values):
         return preference_document({**default_preferences(), **values})
     if schema_version == 7:
         if not isinstance(values, dict) or set(values) != _SCHEMA_V7_KEYS:
+            raise invalid_value()
+        return preference_document({**default_preferences(), **values})
+    if schema_version == 8:
+        if not isinstance(values, dict) or set(values) != _SCHEMA_V8_KEYS:
             raise invalid_value()
         return preference_document({**default_preferences(), **values})
     if schema_version == PREFERENCE_SCHEMA_VERSION:

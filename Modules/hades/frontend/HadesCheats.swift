@@ -187,6 +187,27 @@ package enum HadesCheatCatalog {
                 action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
             ),
             TrainerCheatDefinition(
+                id: "criticalBonus",
+                kind: .value,
+                label: .key("hades.criticalBonus"),
+                icon: .sharpStar,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
+                id: "enemyProjectileSpeedMultiplier",
+                kind: .value,
+                label: .key("hades.enemyProjectileSpeedMultiplier"),
+                icon: .comet,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
+                id: "enemyHealthMultiplier",
+                kind: .value,
+                label: .key("hades.enemyHealthMultiplier"),
+                icon: .enemyHeart,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
+            ),
+            TrainerCheatDefinition(
                 id: "moneyMultiplier",
                 kind: .value,
                 label: .key("hades.moneyMultiplier"),

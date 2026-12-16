@@ -79,8 +79,9 @@ def profiles(home, host, worker, manifest):
     v6 = dict(v5, moneyMultiplierEnabled=False, resourceMultiplierEnabled=False,
               moneyMultiplier=2, resourceMultiplier=2, resourceLocks={})
     v7 = dict(v6, autoFishing=True, freezeTightDeadline=False)
+    v8 = dict(v7, dodgeBonus=2.5, dashIntervalMultiplier=0.5)
     intermediate = [dict(older, name=f"v{i}", schemaVersion=i, features=fields)
-                    for i, fields in enumerate((v2, v3, v4, v5, v6, v7), start=2)]
+                    for i, fields in enumerate((v2, v3, v4, v5, v6, v7, v8), start=2)]
     records = {folder / (sha256(record["name"].encode()).hexdigest() + ".json"): json.dumps(record).encode()
                for record in (older, newer, *intermediate)}
     for path, content in records.items():
@@ -94,8 +95,11 @@ def profiles(home, host, worker, manifest):
         assert result["rerollsLock"] == 0 and result["boonRarityTarget"] == "Rare"
         assert result["boonForceLegendary"] is (version >= 4) and result["resourceLocks"] == {}
         assert (result["fishingChance"], result["chaosGateChance"]) == ((0, 12.5) if version >= 5 else (None, None))
-        assert result["features"]["autoFishing"] is (version == 7) and result["features"]["freezeTightDeadline"] is False
-        assert result["features"]["dodgeBonus"] == 0 and result["features"]["dashIntervalMultiplier"] == 1
+        assert result["features"]["autoFishing"] is (version >= 7) and result["features"]["freezeTightDeadline"] is False
+        assert result["features"]["dodgeBonus"] == (2.5 if version == 8 else 0)
+        assert result["features"]["dashIntervalMultiplier"] == (0.5 if version == 8 else 1)
+        assert result["features"]["criticalBonus"] == 0
+        assert result["features"]["enemyProjectileSpeedMultiplier"] == result["features"]["enemyHealthMultiplier"] == 1
 
     loaded, saved, off, *refused = exchange(
         home, host, worker, manifest,
@@ -115,7 +119,7 @@ def profiles(home, host, worker, manifest):
     copied, = exchange(home, host, worker, manifest, request("load", "load_profile", name="副本"))
     assert copied["result"]["shortcuts"] == {"infiniteMoney": chord}
     current = json.loads(prefs.read_bytes())
-    assert current["schemaVersion"] == 8
+    assert current["schemaVersion"] == 9
     assert current["features"]["infiniteMoney"] is True and "moneyNoDecrease" not in current["features"]
     assert current["features"]["dashBonus"] == 5 and current["features"]["resourceLocks"] == {}
     current["features"]["gameSpeed"] = 2.5
