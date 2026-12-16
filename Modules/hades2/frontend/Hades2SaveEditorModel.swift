@@ -552,7 +552,8 @@ final class Hades2SaveEditorModel: ObservableObject {
     @Published var selectedDomain: Hades2SaveEditorDomain = .entities
     @Published private(set) var selectedScope = "all"
     @Published private(set) var entityResults: [Hades2SaveEditorEntity] = []
-    @Published private(set) var querying = false
+    @Published private var pendingQueryOffset: Int?
+    var querying: Bool { pendingQueryOffset != nil }
     @Published private(set) var queryFailure: TrainerTextToken?
     @Published private(set) var detailFailure: TrainerTextToken?
     @Published var search = ""
@@ -670,7 +671,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             guard let self else { return }
             self.scheduledSearch?.cancel()
             self.scheduledSearch = nil
-            self.querying = false
+            self.pendingQueryOffset = nil
             self.operationFailures[.saveEditorOpen] = TrainerTextToken(key: "host.save.error.workspaceExpired")
             if self.preparedRepair != nil {
                 self.preparedRepair = nil
@@ -911,7 +912,6 @@ final class Hades2SaveEditorModel: ObservableObject {
             selectedTargetIdentity = file.identity
             return
         }
-        invalidateQuery()
         invalidateDetail()
         perform(.saveEditorTarget(file.identity), operation: "hades2.saveEditor.operation.target",
                 announceSuccess: false) { [weak self] reply in
@@ -925,6 +925,12 @@ final class Hades2SaveEditorModel: ObservableObject {
             self.operationFailures.removeValue(forKey: .saveEditorTarget)
             if reselectingAfterConflict {
                 self.operationFailures.removeValue(forKey: .saveEditorApply)
+            }
+            // The target acknowledgement rebinds the document and retires
+            // old query replies. Keep the source browse intent, including a
+            // search that was still waiting for the debounce.
+            if let offset = self.pendingQueryOffset {
+                self.query(offset: offset)
             }
         }
     }
@@ -950,7 +956,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         scheduledSearch?.cancel()
         scheduledSearch = nil
         client.invalidate(.query)
-        querying = false
+        pendingQueryOffset = nil
         queryFailure = nil
     }
 
@@ -962,7 +968,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         guard lastRequestedSearch != search else { return }
         guard !profile.isEmpty, workspaceID != nil else { return }
         invalidateQuery()
-        querying = true
+        pendingQueryOffset = 0
         let work = DispatchWorkItem { [weak self] in self?.query(offset: 0) }
         scheduledSearch = work
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(280), execute: work)
@@ -987,7 +993,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         // Refresh may race the search debounce. Only the accepted query scope
         // can supply its old page offset; every changed scope starts at zero.
         let boundedOffset = acceptedPageScope == scope ? max(0, requestedOffset) : 0
-        querying = true
+        pendingQueryOffset = boundedOffset
         queryFailure = nil
         perform(
             .saveEditorQuery(
@@ -1008,7 +1014,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         ) { [weak self] reply in
             guard let self, self.currentPageScope == scope,
                   self.baselineGeneration == requestedBaseline else { return }
-            self.querying = false
+            self.pendingQueryOffset = nil
             guard reply.success, let result = reply.result else {
                 if let error = reply.failure {
                     self.queryFailure = TrainerTextToken(
@@ -1795,7 +1801,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             invalidatesReview: [.saveEditorTarget, .saveEditorStage, .saveEditorUnstage, .saveEditorCancel, .saveEditorApply].contains(request.command),
             onExpired: { [weak self] in
                 self?.operationFailures[.saveEditorOpen] = TrainerTextToken(key: "host.save.error.workspaceExpired")
-                self?.querying = false
+                self?.pendingQueryOffset = nil
             },
             onReply: { [weak self] backendReply in
                 guard let self else { return }
@@ -1813,7 +1819,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 guard let self else { return }
                 if request.command == .saveEditorQuery {
                     self.queryFailure = transport.token
-                    self.querying = false
+                    self.pendingQueryOffset = nil
                 } else {
                     self.operationFailures[request.command] = transport.token
                     if request.command == .saveEditorOpen { self.restoreLoadedSourceSelection() }
