@@ -1,0 +1,292 @@
+"""Connect a Swift worker with the Direct live route to an owned Intel process, then read and set gold.
+
+The process stands in for Dead Cells at the points Direct touches (its main
+executable UUID, libSDL2's SDL_GL_SwapWindow on the first thread) and the
+packaged library stands in for CommandMailbox.c on Core's real rendezvous."""
+
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from uuid import UUID
+
+MODULE = Path(__file__).resolve().parents[2]
+ROOT = MODULE.parents[1]
+FIXTURES = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
+from core.macho import macho_slice_uuid  # noqa: E402
+from macos_fixture_policy import read_fixture_line  # noqa: E402
+
+CPU_TYPE_X86_64 = 0x01000007
+RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
+             "editor/binary/enum_layouts.json")
+
+
+def prepare(root):
+    """Build the owned game, its libSDL2 and the packaged library under a disposable module."""
+    compiler = shutil.which("cc")
+    assert compiler, "A C compiler is required to build the Dead Cells Direct fixture"
+    metadata = json.loads((MODULE / "module.json").read_bytes())
+    process = "mgt" + root.name[-8:]
+    suffix = f"Dead Cells/{process}"
+    metadata["targetApplication"].update(processName=process, executablePathSuffix=suffix)
+    binary = root / suffix
+    binary.parent.mkdir(parents=True)
+    sdl = binary.parent / "libSDL2-2.0.0.dylib"
+    subprocess.run([compiler, "-arch", "x86_64", "-dynamiclib", "-install_name", "@executable_path/" + sdl.name,
+                    FIXTURES / "direct_session_sdl.c", "-o", sdl], check=True)
+    subprocess.run([compiler, "-arch", "x86_64", FIXTURES / "direct_session_target.c", sdl, "-o", binary], check=True)
+    # Without this entitlement macOS asks the person at the Mac to approve each attach.
+    entitlements = root / "entitlements.plist"
+    entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
+    subprocess.run(["codesign", "--sign", "-", "--entitlements", entitlements, binary], check=True, capture_output=True)
+    uuid = macho_slice_uuid(binary, target_cputype=CPU_TYPE_X86_64)
+    metadata["supportedBuild"]["uuid"] = uuid
+    (root / "module.json").write_text(json.dumps(metadata))
+    for name in RESOURCES:
+        resource = Path("backend") / name
+        (root / resource.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(MODULE / resource, root / resource)
+    helper = root / "native/libMGTDeadCellsCommandMailbox.dylib"
+    helper.parent.mkdir()
+    build = ",".join(str(n) for n in UUID(uuid).bytes)
+    subprocess.run([compiler, "-arch", "x86_64", "-dynamiclib", "-Wall", "-I", ROOT / "Native/CommandMailbox",
+                    f"-DMGT_SUPPORTED_GAME_UUID_BYTES={build}", FIXTURES / "direct_session_consumer.c",
+                    "-o", helper], check=True)
+    return binary
+
+
+class Session:
+    """One owned Intel process and the workers that reach it."""
+
+    def __init__(self, root, target):
+        self.root, self.target = root, target
+        self.env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+                        MGT_MAILBOX_RENDEZVOUS_DIR=str(root), MGT_JSONL_SESSION_V1=str(root))
+        (root / "session.json").write_text(json.dumps({"hostPID": os.getpid(), "version": 1, "inlineBytes": 1048576}))
+        self.marker = root / "Library/Application Support/MacGamingTrainer/deadcells/direct-request.json"
+        self.requests = 0
+
+    def __enter__(self):
+        self.peer = subprocess.Popen([self.target], stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
+        assert self.line() == "started"
+        return self
+
+    def __exit__(self, *_):
+        # While attached, the process is debugserver's child, and Popen would take it for exited.
+        if self.peer.returncode is None:
+            os.kill(self.peer.pid, signal.SIGKILL)
+        self.peer.wait()
+        self.peer.stdout.close()
+
+    def line(self):
+        return read_fixture_line(self.peer.stdout, deadline=time.monotonic() + 5, description="Dead Cells Intel peer")
+
+    def traced(self):
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(self.peer.pid)], capture_output=True, text=True)
+        return "X" in state.stdout
+
+    def assert_running(self):
+        """The game was let go and its threads make progress again."""
+        assert not self.traced() and self.peer.poll() is None
+        beat = self.root / "beat"
+        before = beat.stat().st_mtime_ns
+        deadline = time.monotonic() + 10
+        while beat.stat().st_mtime_ns <= before:
+            assert time.monotonic() < deadline, "the released process does not run"
+            time.sleep(0.005)
+
+    def start(self, binary):
+        return subprocess.Popen([binary, self.root / "module.json", "--game", "deadcells"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
+
+    def request(self, worker, command, **params):
+        self.requests += 1
+        name = f"{command}-{self.requests}"
+        worker.stdin.write(json.dumps(dict(command=command, id=name, params=params)).encode() + b"\n")
+        row = json.loads(worker.stdout.readline())
+        assert row["id"] == name, row
+        return row
+
+    def read(self, worker, *, money=None, run=12):
+        """A status read that reached the game; only observed values are shown."""
+        row = self.request(worker, "live_state")
+        assert row["ok"] and row["targetScope"] == {"kind": "process", "pid": self.peer.pid}, row
+        state = row["result"]
+        assert state["connected"] and not self.marker.exists(), state
+        return check_live(state["live"], self.peer.pid, money=money, run=run)
+
+    def failure(self, worker, command, code, **params):
+        row = self.request(worker, command, **params)
+        assert not row["ok"] and row["error"]["code"] == code, row
+        return row
+
+    def pending(self, method):
+        record = json.loads(self.marker.read_bytes())
+        assert record["pid"] == self.peer.pid and record["method"] == method, record
+        assert record.get("outcome", "unknown") == "unknown", record
+        return self.marker.read_bytes()
+
+    def touch(self, *names):
+        for name in names:
+            (self.root / name).touch()
+
+    def remove(self, *names):
+        for name in names:
+            (self.root / name).unlink()
+
+
+def check_live(live, pid, *, money=None, run=12):
+    assert live["phase"] == "ready" and live["pid"] == pid and live["runId"] == run, live
+    values = {row["id"]: row["value"] for row in live["rows"]}
+    assert {row["id"] for row in live["rows"] if row["editable"]} == {"money"}, live
+    assert values["cells"] == 1 and values["life"] == 90 and values["maxLife"] == 100, live
+    assert money is None or values["money"] == money, live
+    assert live["encounter"] == {"sceneId": 35, "levelId": "PrisonStart"}, live
+    return values["money"]
+
+
+def refusals(session, worker):
+    """A definite refusal releases the game without a mailbox; only a missed frame is tried again."""
+    with session.start(worker) as first:
+        session.touch("refuse")
+        refused = session.failure(first, "live_state", "incompatible")
+        assert refused["error"]["presentation"] == "deadcells.live.unsupportedBuild", refused
+        assert not session.marker.exists()
+        session.assert_running()
+        session.remove("refuse")
+        # The same game is not stopped again for the same answer.
+        session.failure(first, "live_state", "incompatible")
+        assert not session.traced()
+    with session.start(worker) as second:
+        session.touch("loading")
+        waiting = session.failure(second, "live_state", "runtime_not_ready")
+        assert waiting["error"]["presentation"] == "deadcells.live.waitingForRun", waiting
+        assert not session.marker.exists()
+        session.remove("loading")
+        session.assert_running()
+        # The first worker's refusal did not reach this one, and a missed frame is tried again.
+        session.read(second, money=606)
+        assert session.line() == "bootstrapped"
+        assert session.line().split()[0] == "connected"
+        assert session.line() == "delivered 1"
+        session.assert_running()
+
+
+def journey(session, worker, report):
+    """Reads, gold, a run change, the menu, layout drift, a warm worker and a lost receipt."""
+    line = session.line
+    with session.start(worker) as first:
+        stamp = time.monotonic()
+        session.read(first, money=606)
+        report["cold_ms"] = round((time.monotonic() - stamp) * 1000, 3)
+        assert line() == "bootstrapped"
+        state, nanoseconds = line().split()
+        assert state == "connected" and line() == "delivered 1"
+        report["paused_ms"] = round(int(nanoseconds) / 1e6, 3)
+        session.assert_running()
+        stamp = time.monotonic()
+        session.read(first, money=606)
+        report["read_ms"] = round((time.monotonic() - stamp) * 1000, 3)
+        assert line() == "delivered 2"
+        written = session.request(first, "live_set", field="money", value=173)
+        assert written["ok"], written
+        check_live(written["result"]["live"], session.peer.pid, money=173)
+        assert line() == "delivered 3" and not session.marker.exists()
+        # Checked before anything is sent.
+        session.failure(first, "live_set", "invalid_value", field="money", value=100_000_000)
+        session.failure(first, "live_set", "invalid_value", field="cells", value=5)
+        # The run ended: the consumer reads the new run instead of writing.
+        session.touch("newrun")
+        stale = session.failure(first, "live_set", "stale_run", field="money", value=50)
+        check_live(stale["state"]["live"], session.peer.pid, money=173, run=13)
+        assert line() == "delivered 4" and not session.marker.exists()
+        written = session.request(first, "live_set", field="money", value=50)
+        check_live(written["result"]["live"], session.peer.pid, money=50, run=13)
+        assert line() == "delivered 5"
+        # Outside a run: waiting, and nothing may be written to the last run.
+        session.touch("menu")
+        waiting = session.request(first, "live_state")
+        assert waiting["ok"] and not waiting["result"]["connected"], waiting
+        assert waiting["result"]["live"] == {"phase": "waiting", "pid": session.peer.pid, "rows": []}, waiting
+        assert line() == "declined -1100"
+        session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
+        session.remove("menu")
+        session.read(first, money=50, run=13)
+        assert line() == "delivered 6"
+        # A layout the consumer does not recognize refuses, and keeps the lease.
+        session.touch("layout")
+        session.failure(first, "live_state", "incompatible")
+        assert line() == "declined -1104" and not session.marker.exists()
+        session.remove("layout")
+        session.read(first, money=50, run=13)
+        assert line() == "delivered 7"
+        # A second bootstrap would fail: the next worker must not attach again.
+        session.touch("refuse")
+    with session.start(worker) as warm:
+        stamp = time.monotonic()
+        session.read(warm, money=50, run=13)
+        report["warm_ms"] = round((time.monotonic() - stamp) * 1000, 3)
+        assert line() == "delivered 8"
+        session.assert_running()
+        session.touch("garble")
+        lost = session.failure(warm, "live_state", "outcome_unknown")
+        assert lost["error"]["presentation"] == "deadcells.live.unknownOutcome", lost
+        assert line() == "delivered 9"
+        pending = session.pending("status")
+        session.remove("garble")
+        # Never replayed, and nothing else is sent to this process.
+        session.failure(warm, "live_state", "restart_required")
+        assert session.marker.read_bytes() == pending
+    with session.start(worker) as later:
+        session.failure(later, "live_state", "restart_required")
+        session.failure(later, "live_set", "not_connected", field="money", value=1)
+        assert session.marker.read_bytes() == pending
+    session.touch("done")
+    assert line() == "done 9 50" and session.peer.wait(5) == 0
+    session.remove("refuse", "newrun", "done")
+
+
+def unknown(session, worker):
+    """An install or a write that may have happened fences the process until the game restarts.
+
+    Each case starts a new process behind the previous one's unresolved record,
+    as restarting the game does. That record must not block the new process."""
+    for mode, method in (("restart", "connect"), ("nochannel", "connect"), ("ignore", "live_set")):
+        with session, session.start(worker) as worker_process:
+            if mode == "ignore":
+                session.read(worker_process, money=606)
+                assert session.line() == "bootstrapped"
+                assert session.line().split()[0] == "connected" and session.line() == "delivered 1"
+            session.touch(mode)
+            if method == "connect":
+                session.failure(worker_process, "live_state", "outcome_unknown")
+                if mode == "nochannel":
+                    assert session.line() == "bootstrapped"
+            else:
+                session.failure(worker_process, "live_set", "outcome_unknown", field="money", value=7)
+                assert session.line() == "delivered 2"
+            session.assert_running()
+            pending = session.pending(method)
+            session.remove(mode)
+            session.failure(worker_process, "live_state", "restart_required")
+            assert session.marker.read_bytes() == pending
+    with session, session.start(worker) as restarted:
+        session.read(restarted, money=606)
+        assert session.line() == "bootstrapped"
+
+
+def run(root, target, worker):
+    report = {}
+    session = Session(root.resolve(), target)
+    with session:
+        refusals(session, worker)
+    with session:
+        journey(session, worker, report)
+    unknown(session, worker)
+    return report

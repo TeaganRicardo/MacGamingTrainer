@@ -10,8 +10,17 @@ final class DeadCellsWorker: WorkerAdapter {
     private let archive: URL
     private var preferences = DeadCellsPreferences()
     private var hasPolledLiveState = false
+    private let live: (any DeadCellsLiveRoute)?
+    private var errorState: WorkerReply?
 
-    init(dataDirectory: URL) throws {
+    // No live route until the Direct switch (#1359, #1513): the product keeps
+    // the launch-time overlay. A Direct session build supplies one here.
+    convenience init(dataDirectory: URL) throws {
+        try self.init(dataDirectory: dataDirectory, live: nil)
+    }
+
+    init(dataDirectory: URL, live: (any DeadCellsLiveRoute)?) throws {
+        self.live = live
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
         archive = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -50,7 +59,17 @@ final class DeadCellsWorker: WorkerAdapter {
                 }
             }
             hasPolledLiveState = true
-            return preferences.observation(live: ["phase": "stopped", "rows": []])
+            guard let live else { return preferences.observation(live: ["phase": "stopped", "rows": []]) }
+            return reply(try live.observe())
+        case .liveSet where live != nil:
+            // Gold is the only value the Direct consumer writes.
+            guard params.count == 2, params["field"] as? String == "money",
+                  let value = BackendFiles.integer(params["value"]) else { throw DeadCellsPreferences.invalid }
+            do { return reply(try live!.setGold(value)) }
+            catch let stale as DeadCellsLiveStale {
+                errorState = reply(.ready(pid: stale.pid, receipt: stale.receipt))
+                throw WorkerFailure("stale_run", "deadcells.live.staleRun")
+            }
         case .restoreDesired:
             // Only a fresh worker can be seeded. Even a stopped observation starts the session.
             guard !hasPolledLiveState else { throw DeadCellsPreferences.invalid }
@@ -105,6 +124,26 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
+    /// Only what the game reported. A run is the only connected state.
+    private func reply(_ read: DeadCellsLiveRead) -> WorkerReply {
+        switch read {
+        case .stopped: return preferences.observation(live: ["phase": "stopped", "rows": []])
+        case .waiting(let pid): return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []])
+        case .ready(let pid, let receipt):
+            return WorkerReply(["live": receipt.live(pid: pid), "connected": true, "desired": preferences.desired],
+                               target: ["kind": "process", "pid": Int(pid)])
+        }
+    }
+
+    func stateForError() -> WorkerReply? {
+        defer { errorState = nil }
+        return errorState
+    }
+
+    #if canImport(Darwin)
+    static func helper(_ mode: String) -> Int32 { mode == DeadCellsDirect.mode ? DeadCellsDirect.serve() : 64 }
+    #endif
+
     private func diagnostics(profileCount: Int) -> WorkerReply {
         let observation = preferences.observation()
         let checks: [[String: Any]] = [
@@ -120,5 +159,8 @@ final class DeadCellsWorker: WorkerAdapter {
         return WorkerReply(payload, target: observation.target)
     }
 
-    func close() { saves.editor.close() }
+    func close() {
+        live?.close()
+        saves.editor.close()
+    }
 }

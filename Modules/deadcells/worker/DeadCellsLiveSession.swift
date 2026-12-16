@@ -1,0 +1,360 @@
+#if canImport(Darwin)
+import Darwin
+import Foundation
+import MGTMailboxClient
+
+/// The Direct route: the one running Dead Cells that module.json describes,
+/// and at most one session bound to it. Nothing here launches the game.
+final class DeadCellsDirectRoute: DeadCellsLiveRoute {
+    private struct Unsupported: Error {}
+
+    private let probe: BackendTargetProbe
+    private let game: UUID
+    private let helper: URL
+    private let journal: RuntimeRecoveryJournal
+    private var session: DeadCellsLiveSession?
+    /// A bootstrap that the game refused without a mailbox. Reading again
+    /// must not stop the same process again; a new process may try. A game
+    /// that drew no frame in time may draw one later, so that one is not kept.
+    private var refused: (lifetime: ProcessLifetime, failure: WorkerFailure)?
+
+    init(dataDirectory: URL) throws {
+        let manifest = WorkerConfiguration.manifestURL
+        let fields = try BackendFiles.json(Data(contentsOf: manifest))
+        guard let target = fields["targetApplication"] as? [String: Any],
+              let build = fields["supportedBuild"] as? [String: Any],
+              let uuid = (build["uuid"] as? String).flatMap(UUID.init(uuidString:)) else {
+            throw BackendTargetError.invalidManifest
+        }
+        probe = try BackendTargetProbe(targetApplication: target)
+        game = uuid
+        helper = manifest.deletingLastPathComponent().appendingPathComponent(DeadCellsDirect.helper)
+        journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("direct-request.json"),
+                                         codec: JournalFormat.singleRequest(version: 1))
+    }
+
+    func observe() throws -> DeadCellsLiveRead {
+        if let session {
+            if session.isCurrent { return try keeping(session) { try session.status() } }
+            close()
+        }
+        guard let target = try locate() else { return .stopped }
+        if let refused, refused.lifetime.same(target.lifetime) { throw refused.failure }
+        let fresh = try DeadCellsLiveSession(target, game: game, helper: helper, journal: journal) {
+            try DeadCellsDirect.handoff($0, target: target)
+        }
+        session = fresh
+        do { return try keeping(fresh) { try fresh.connect() } }
+        catch let failure as WorkerFailure where fresh.refusedBootstrap && failure.code != "runtime_not_ready" {
+            refused = (target.lifetime, failure)
+            throw failure
+        }
+    }
+
+    func setGold(_ value: Int) throws -> DeadCellsLiveRead {
+        guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
+        return try keeping(session) { try session.setGold(value) }
+    }
+
+    /// A definite refusal keeps a healthy lease. Anything else ends the session;
+    /// its journal record, not this object, keeps the process fenced.
+    private func keeping<T>(_ owner: DeadCellsLiveSession, _ body: () throws -> T) throws -> T {
+        do { return try body() }
+        catch {
+            if !owner.usable, session === owner { close() }
+            throw error
+        }
+    }
+
+    /// The running supported build, nil when none runs, or a definite failure.
+    private func locate() throws -> BackendTarget? {
+        let game = self.game
+        do {
+            return try probe.locate { candidate in
+                var uuid = UUID().uuid
+                let read = withUnsafeMutableBytes(of: &uuid) {
+                    mgtRdvReadFileUuid(candidate.executable.url.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_EXECUTE),
+                                       $0.bindMemory(to: UInt8.self).baseAddress)
+                }
+                guard read != 0, UUID(uuid: uuid) == game else { throw Unsupported() }
+            }
+        } catch is Unsupported {
+            throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
+        } catch BackendTargetError.ambiguous {
+            throw WorkerFailure("ambiguous_target", "deadcells.live.ioError")
+        } catch {
+            throw WorkerFailure("not_connected", "deadcells.live.ioError", diagnostic: String(describing: error))
+        }
+    }
+
+    func close() {
+        session?.close()
+        session = nil
+    }
+}
+
+/// One bound game process: its rendezvous endpoint, the Core lease, and a
+/// journal record around every exchange. A record that is not resolved keeps
+/// the process fenced across worker restarts until the game restarts.
+final class DeadCellsLiveSession {
+    typealias Handoff = (MailboxBootstrapRequest) throws -> [String: Any]
+    private typealias Session = RuntimeTargetSession<Void, DeadCellsLiveReceipt>
+
+    /// The only bootstrap answers that prove the game was let go without a mailbox.
+    private static let refusals = [
+        "incompatible": "deadcells.live.unsupportedBuild", "attach_denied": "deadcells.live.ioError",
+        "debugger_start": "deadcells.live.ioError", "debugger_lost": "deadcells.live.ioError",
+        "not_connected": "deadcells.live.ioError", "runtime_not_ready": "deadcells.live.waitingForRun",
+    ]
+    /// One first connection may wait for the player to approve the attach.
+    static let connectSeconds: Int64 = 90
+    static let exchangeSeconds: Int64 = 5
+
+    private static let disconnected = WorkerFailure("not_connected", "deadcells.live.ioError")
+    private static let restartRequired = WorkerFailure("restart_required", "deadcells.live.unknownOutcome")
+
+    private struct Refused: Error { let refusal: DeadCellsLiveRefusal }
+    private enum Verdict { case accepted, stale, contradicted }
+
+    let target: BackendTarget
+    private let endpoint: MailboxEndpoint
+    private let journal: RuntimeRecoveryJournal
+    private let session: Session
+    private let handoff: Handoff
+    private var lease: CommandMailbox?
+    /// The game answered the first connection with a definite refusal.
+    private(set) var refusedBootstrap = false
+
+    var isCurrent: Bool { endpoint.isCurrent() }
+    var usable: Bool { lease != nil && lease?.tainted == false && session.binding != nil }
+
+    init(_ target: BackendTarget, game: UUID, helper: URL, journal: RuntimeRecoveryJournal,
+         handoff: @escaping Handoff) throws {
+        guard FileManager.default.fileExists(atPath: helper.path) else {
+            throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild",
+                                diagnostic: "Missing packaged Dead Cells mailbox library.")
+        }
+        let owner = target.lifetime, executable = target.executable.url
+        do {
+            endpoint = try MailboxEndpoint(tag: "dc", pid: owner.pid, game: game, helperFile: helper,
+                                           cpu: CPU_TYPE_X86_64) {
+                guard ProcessLifetime.identify(owner.pid)?.same(owner) == true,
+                      let path = TrainerTargetExecutable.path(for: owner.pid) else { return false }
+                return TrainerTargetExecutable(path).url == executable
+            }
+        } catch { throw DeadCellsLiveSession.transport(error) }
+        self.target = target
+        self.journal = journal
+        self.handoff = handoff
+        session = Session(journal: journal, desired: ())
+    }
+
+    /// Reuse a mailbox already in the game, even one a previous worker
+    /// installed. Only a verified absence may attach, and only once.
+    func connect() throws -> DeadCellsLiveRead {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(Self.connectSeconds))
+        guard session.binding == nil, endpoint.isCurrent() else { throw Self.disconnected }
+        let owner = try recovering {
+            let binding = try session.bind(target)
+            try journal.requireClear(binding.lifetime)
+            return binding
+        }
+        if try !acquireLease(owner, deadline) {
+            let socket = endpoint.path
+            let result = try recovering {
+                try session.bootstrapMailbox(
+                    owner, method: "connect", socketPath: socket, deadline: deadline,
+                    definiteRefusals: Set(Self.refusals.keys),
+                    current: { ProcessLifetime.identify(owner.lifetime.pid) }
+                ) { request in
+                    guard request.lifetime.same(owner.lifetime), request.socketPath == socket,
+                          endpoint.isCurrent(), lease == nil else { throw MailboxBootstrapPipes.NotSent(request) }
+                    return try handoff(request)
+                }
+            }
+            switch result {
+            case .notSent:
+                throw Self.disconnected
+            case .refused(let code):
+                refusedBootstrap = true
+                throw WorkerFailure(code, Self.refusals[code] ?? "deadcells.live.ioError")
+            case .unknown:
+                throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+            case .released:
+                guard try acquireLease(owner, deadline) else { throw Self.disconnected }
+            }
+        }
+        return try status(deadline: deadline)
+    }
+
+    func status() throws -> DeadCellsLiveRead {
+        try status(deadline: ContinuousClock.now.advanced(by: .seconds(Self.exchangeSeconds)))
+    }
+
+    private func status(deadline: ContinuousClock.Instant) throws -> DeadCellsLiveRead {
+        do {
+            return try exchange("status", deadline: deadline, packet: {
+                DeadCellsLivePacket.encode(sequence: $0, operation: DeadCellsLivePacket.status)
+            }, verdict: { _ in .accepted })
+        } catch let refused as Refused where refused.refusal == .notInRun {
+            // Neither the last run nor its gold may be written now.
+            if let owner = session.binding, let previous = session.observed {
+                try? session.observe(previous, for: owner, verifiedReady: false)
+            }
+            return .waiting(pid: target.lifetime.pid)
+        } catch let refused as Refused {
+            throw refused.refusal.failure
+        }
+    }
+
+    /// Gold is written only in the run the last read observed. The consumer
+    /// reads it back; a mismatch there is an unknown outcome.
+    func setGold(_ value: Int) throws -> DeadCellsLiveRead {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(Self.exchangeSeconds))
+        guard let run = session.observed?.runID, session.ready else {
+            throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
+        }
+        guard DeadCellsLivePacket.moneyRange.contains(value), let gold = Int32(exactly: value) else {
+            throw WorkerFailure("invalid_value", "deadcells.error.invalidValue")
+        }
+        do {
+            return try exchange("live_set", deadline: deadline, packet: {
+                DeadCellsLivePacket.encode(sequence: $0, operation: DeadCellsLivePacket.money, value: gold, run: run)
+            }, verdict: { receipt in
+                // Another run lowers the request to a read.
+                guard receipt.runID == run else { return .stale }
+                return receipt.money == gold ? .accepted : .contradicted
+            })
+        } catch let refused as Refused {
+            throw refused.refusal.failure
+        }
+    }
+
+    /// True once a ready mailbox is leased; false only for a verified absence.
+    private func acquireLease(_ owner: Session.Binding, _ deadline: ContinuousClock.Instant) throws -> Bool {
+        guard valid(owner, deadline) else { throw Self.disconnected }
+        do {
+            guard let peer = try endpoint.ping() else { return false }
+            guard !peer.tainted else { throw MailboxFailure.restartRequired }
+            guard peer.ready else { throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun") }
+            guard valid(owner, deadline), lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
+            lease = try CommandMailbox(endpoint)
+            return true
+        } catch { throw Self.transport(error) }
+    }
+
+    /// One journaled command. The record is written before the packet and
+    /// stays unknown unless the consumer proves that nothing ran or a decoded
+    /// receipt confirms it. Nothing is ever sent again for an unknown one.
+    private func exchange(_ method: String, deadline: ContinuousClock.Instant, packet: (UInt64) -> Data?,
+                          verdict: (DeadCellsLiveReceipt) -> Verdict) throws -> DeadCellsLiveRead {
+        guard let owner = session.binding, let lease, valid(owner, deadline) else { throw Self.disconnected }
+        let pending: RecoveryRequest
+        do { pending = try journal.begin(owner.lifetime, method: method) }
+        catch is RecoveryFailure { throw Self.restartRequired }
+        catch { throw WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)) }
+        // Nothing reached the game: withdraw this reservation, and only this one.
+        func withdraw(_ error: Error) -> Error {
+            if (try? journal.finish(pending)) == true { return error }
+            return unknown("Cannot withdraw the \(method) record")
+        }
+        guard valid(owner, deadline) else { throw withdraw(Self.disconnected) }
+        let (seconds, fraction) = min(Duration.seconds(8), ContinuousClock.now.duration(to: deadline)).components
+        let reply: MailboxCommandReply
+        do {
+            reply = try lease.execute(timeout: Double(seconds) + Double(fraction) / 1e18, classifyError: { status, detail in
+                guard let refusal = DeadCellsLiveRefusal(rawValue: status) else { return .unknown(detail) }
+                return .refusal(Refused(refusal: refusal))
+            }, packet: { sequence in
+                guard let data = packet(sequence) else { throw MailboxFailure.invalidRequest }
+                return data
+            })
+        } catch let refused as Refused {
+            // The consumer proved that nothing ran, and Core acknowledged it.
+            throw withdraw(refused)
+        } catch MailboxFailure.notStarted(let lost) {
+            throw withdraw(lost ? Self.disconnected : WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun"))
+        } catch MailboxFailure.rejected, MailboxFailure.invalidRequest, MailboxFailure.notSent {
+            let failure = withdraw(Self.disconnected)
+            if self.lease != nil {
+                try? self.lease?.close()
+                self.lease = nil
+            }
+            throw failure
+        } catch MailboxFailure.restartRequired, MailboxFailure.unacknowledged {
+            let failure = withdraw(Self.restartRequired)
+            if self.lease != nil {
+                self.lease?.poison()
+                self.lease = nil
+            }
+            throw failure
+        } catch {
+            throw unknown(String(describing: error))
+        }
+        guard valid(owner, deadline), reply.sequence > 0,
+              let receipt = DeadCellsLiveReceipt(reply.text, sequence: reply.sequence) else {
+            throw unknown("Unrecognized Dead Cells \(method) receipt")
+        }
+        let outcome = verdict(receipt)
+        guard outcome != .contradicted else { throw unknown("The \(method) receipt contradicts its readback") }
+        let confirmation: [String: Any] = ["method": method, "ackSequence": reply.sequence, "runId": Int(receipt.runID)]
+        guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else {
+            throw unknown("Cannot record the \(method) receipt")
+        }
+        // The receipt is recorded; a lost acknowledgement leaves it confirmed.
+        guard valid(owner, deadline) else { throw retire(Self.restartRequired) }
+        do { try lease.acknowledge(reply.ticket) } catch { throw retire(Self.restartRequired) }
+        guard (try? journal.finish(pending)) == true else { throw retire(Self.restartRequired) }
+        do { try session.observe(receipt, for: owner, verifiedReady: true) }
+        catch {
+            throw retire(WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)))
+        }
+        let pid = owner.lifetime.pid
+        if outcome == .stale { throw DeadCellsLiveStale(pid: pid, receipt: receipt) }
+        return .ready(pid: pid, receipt: receipt)
+    }
+
+    private func valid(_ owner: Session.Binding, _ deadline: ContinuousClock.Instant) -> Bool {
+        ContinuousClock.now < deadline && session.binding == owner && endpoint.isCurrent()
+    }
+
+    private func recovering<T>(_ body: () throws -> T) throws -> T {
+        do { return try body() }
+        catch let failure as WorkerFailure { throw failure }
+        catch is RecoveryFailure { throw Self.restartRequired }
+        catch { throw WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)) }
+    }
+
+    /// Poison the lease, so the consumer refuses every later one, and drop it.
+    private func retire(_ failure: WorkerFailure) -> WorkerFailure {
+        lease?.poison()
+        lease = nil
+        return failure
+    }
+
+    private func unknown(_ detail: String) -> WorkerFailure {
+        retire(WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome", diagnostic: detail))
+    }
+
+    static func transport(_ error: Error) -> WorkerFailure {
+        if let failure = error as? WorkerFailure { return failure }
+        guard let mailbox = error as? MailboxFailure else {
+            return WorkerFailure("not_connected", "deadcells.live.ioError", diagnostic: String(describing: error))
+        }
+        switch mailbox {
+        case .restartRequired: return restartRequired
+        case .unknown(let detail):
+            return WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome", diagnostic: detail)
+        case .incompatible: return WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
+        default: return WorkerFailure("not_connected", "deadcells.live.ioError", diagnostic: String(describing: error))
+        }
+    }
+
+    func close() {
+        // Closing a lease with an unacknowledged receipt poisons it.
+        try? lease?.close()
+        lease = nil
+        session.detach()
+    }
+}
+#endif
