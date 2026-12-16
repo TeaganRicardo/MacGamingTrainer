@@ -109,11 +109,15 @@ typedef struct {
     hl_code *code;
 } hl_module;
 
-/* libhl exports used through their own field-by-hash API. */
+/* libhl exports used through their own field-by-hash API. On a class data
+ * field (src/std/obj.c), hl_dyn_geti and hl_dyn_seti read and write HI32 and
+ * HBOOL in place, and hl_dyn_getd and hl_dyn_setd read and write HF64. */
 typedef int (*HLHashUTF8)(const char *name);
 typedef hl_runtime_obj *(*HLGetObjRT)(hl_type *type);
 typedef int (*HLDynGetI)(void *object, int hfield, hl_type *type);
 typedef void (*HLDynSetI)(void *object, int hfield, hl_type *type, int value);
+typedef double (*HLDynGetD)(void *object, int hfield);
+typedef void (*HLDynSetD)(void *object, int hfield, double value);
 typedef void *(*HLDynGetP)(void *object, int hfield, hl_type *type);
 typedef void (*HLAddRoot)(void *pointer);
 
