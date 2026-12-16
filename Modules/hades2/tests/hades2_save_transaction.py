@@ -29,7 +29,7 @@ def payload(seconds, added=False):
     game = table((b"GameplayTime", b"N" + struct.pack("<d", seconds)),
                  (b"TotalTime", b"N" + struct.pack("<d", 91.0)),
                  (b"Opaque", text(b"\xff\0")))
-    current_run = table((b"Unrelated", text(b"\xfdkeep")), (b"Sentinel", text(b"managed")))
+    current_run = table((b"Unrelated", text(b"\xfdkeep")), (b"Sentinel", text(b"edited" if added else b"managed")))
     batch = table((b"First", text(b"leaf-final" if added else b"leaf-first")),
                   (b"Keep", text(b"preserved")), (b"Other", text(b"other-final" if added else b"other-first")),
                   (b"Repeated", text(b"duplicate-a")), (b"Repeated", text(b"duplicate-b")))
@@ -103,7 +103,7 @@ def replay(host, worker, manifest):
         assert (review["actionCount"], review["effectCount"], review["physicalChangeCount"]) == (4, 1, 5)
         assert answers["main-undo"]["actionCount"] == 3 and answers["unwound"] == answers["prefill"]
         assert answers["main-revise"] == answers["main-redo"] == review
-        for key in ("managed", "duplicate", "rekey", "collision"):
+        for key in ("overlap", "duplicate", "rekey", "collision"):
             assert answers[key]["code"] == "invalid_request"
         batch, = [row for row in review["actions"] if row["entryId"] == 'save-container:["main"]:2']
         assert batch["typedAfter"] == answers["proposed-root"]["typedValue"] == answers["installed-root"]["typedValue"]

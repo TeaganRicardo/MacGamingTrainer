@@ -1,6 +1,25 @@
 import Foundation
 
 extension Hades2SaveAdvanced {
+    /// Projected byte differences cannot detect an unchanged linked write
+    /// or a dependency read by a semantic action. Reserve those exact paths
+    /// in the same candidate, including ancestor replacement in either order.
+    struct RawPaths {
+        let paths: [[Key]]
+
+        init(_ edits: [PayloadEdit] = []) {
+            paths = edits.compactMap(\.mainPath)
+        }
+
+        func check(_ path: [String]) throws {
+            guard !paths.isEmpty else { return }
+            let keys = path.map(Key.text)
+            if paths.contains(where: { $0.starts(with: keys) || keys.starts(with: $0) }) {
+                throw PayloadEdit.conflict
+            }
+        }
+    }
+
     struct PayloadEdit {
         // The first index selects a serialized value (zero is the main
         // Lua root). Remaining indices are physical table positions.
@@ -87,7 +106,7 @@ extension Hades2SaveAdvanced {
                     guard entry.key.sameEncoding(as: next.key) else { throw Self.invalidValue }
                     if entry.value.sameEncoding(as: next.value) { continue }
                     let key = Key(entry.key)
-                    guard !duplicates.contains(key), !path.isEmpty || independent([key]),
+                    guard !duplicates.contains(key),
                           let matches = positions[key], matches.count == 1 else { throw Self.invalidValue }
                     let i = matches[0], child = indices + [i], keys = path + [key]
                     let old = original[i].value
@@ -96,6 +115,7 @@ extension Hades2SaveAdvanced {
                         try visit(old, entry.value, next.value, path: keys, indices: child)
                     case (.table, _), (_, .table): throw Self.invalidValue
                     default:
+                        guard independent(keys) else { throw Self.invalidValue }
                         guard edits[child] != nil || old.sameEncoding(as: entry.value) else { throw Self.conflict }
                         edits[child] = old.sameEncoding(as: next.value) ? nil
                             : Self(indices: child, path: keys, before: old, after: next.value)

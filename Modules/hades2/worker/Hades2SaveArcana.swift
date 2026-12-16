@@ -215,7 +215,7 @@ enum Hades2SaveArcana {
         var records: LuaValue
         var caches = [(String, LuaValue)]()
 
-        init(_ state: LuaValue, edits: [Edit]) throws {
+        init(_ state: LuaValue, edits: [Edit], raw: Hades2SaveAdvanced.RawPaths = .init()) throws {
             records = try table(state, "MetaUpgradeState")
             for edit in edits.sorted(by: { $0.id.utf8.lexicographicallyPrecedes($1.id.utf8) }) {
                 try edit.apply(to: &records)
@@ -228,6 +228,7 @@ enum Hades2SaveArcana {
                 return try integer(edit.value, minimum: 1) > 1 && !truth(table(before, edit.name).child("Unlocked"))
             }
             if changed {
+                try raw.check(["GameState", "MetaUpgradeCardLayout"])
                 let arrangement = try layout(state)
                 guard let equipped = try Loadout(records, layout: arrangement, edits: known).choose() else {
                     throw Conflict(edits: edits)
@@ -245,6 +246,7 @@ enum Hades2SaveArcana {
                     var update = record
                     try update.assign("Equipped", equipped.contains(name) ? .boolean(true) : nil)
                     if var bonuses = try record.child("AdjacencyBonuses"), case .table = bonuses {
+                        try raw.check(["GameState", "MetaUpgradeState", name, "AdjacencyBonuses", "CustomMultiplier"])
                         try bonuses.assign("CustomMultiplier", nil)
                         try update.assign("AdjacencyBonuses", bonuses)
                     }
@@ -259,11 +261,16 @@ enum Hades2SaveArcana {
             }
             var cost = 0, unlocked = 0, maximum = 0
             for card in cards {
+                // Every known card contributes to the recomputed caches.
+                for key in ["Unlocked", "Equipped", "Level"] {
+                    try raw.check(["GameState", "MetaUpgradeState", card.name, key])
+                }
                 guard let value = try records.child(card.name), case .table = value else { continue }
                 if try truth(value.child("Unlocked")) { unlocked += 1 }
                 if try truth(value.child("Equipped")) { cost += card.cost }
                 if try integer(value.child("Level"), minimum: 1) >= 3 { maximum += 1 }
             }
+            try raw.check(["GameState", "MetaUpgradeLimitLevel"])
             let stored = try state.child("MetaUpgradeLimitLevel")
             var level = integer(stored, minimum: 0)
             func capacity() -> Double { 10 + min(level, 5) * 2 + max(0, min(level, 15) - 5) }

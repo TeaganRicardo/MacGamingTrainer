@@ -97,7 +97,7 @@ struct Hades2SaveGift {
         let title = names[person] ?? person
         return [
             "id": id, "domain": "relationships", "rawId": person + " / " + resource,
-            "entityId": "person:" + person, "entityName": title,
+            "entityId": "person:" + person, "entityName": title, "path": path,
             "name": title + " · " + (names[resource] ?? resource),
             "englishName": (english[person] ?? person) + " · " + (english[resource] ?? resource),
             "valueType": "integer", "value": before, "displayValue": String(before),
@@ -171,6 +171,15 @@ struct Hades2SaveGift {
         let owner: Hades2SaveGift
         let after: Int
         var path: [String] { ["GameState", "GiftResourceRecord", owner.resource] }
+
+        func check(_ raw: Hades2SaveAdvanced.RawPaths) throws {
+            try raw.check(path)
+            // A missing total is reconstructed from every person's count.
+            guard owner.storedTotal == nil else { return }
+            for keys in raw.paths where keys.starts(with: [.text("GameState"), .text("GiftRecord")]) {
+                if keys.count <= 3 || keys[3] == .text(owner.resource) { throw Hades2SaveAdvanced.PayloadEdit.conflict }
+            }
+        }
 
         func effect() -> SaveObject? {
             guard owner.storedTotal != after else { return nil }
