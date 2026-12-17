@@ -32,3 +32,27 @@ Keep job authorization and result acceptance in trusted code outside the PR. Sam
 Reuse the claim-then-GO handshake for each exact job; do not let an ordinary PR enqueue self-hosted work directly. Reserve a bounded pickup window on an idle slot. If the Mac has not claimed, cancel the offer and execute that job hosted. After a claim but before authorization, no checkout or build may start; ambiguous authorization must not start two copies. After a confirmed GO, a local failure, cancellation or missing receipt stays a failed required check, not a hidden hosted retry. A manual rerun may explicitly send failed jobs to hosted, just as the existing attempt-1 route does. Reject stale attempts, mismatched job inventories, skipped planned jobs and unverifiable artifacts; surface actual execution on the final gate.
 
 Promote one lane only after successful measured local and hosted controls plus dry comparisons of busy/missing runner, wrong SHA, superseded attempt, and failed build/test. Do not change the required job names. Track capacity savings and semantic coverage separately from the reduced test-entry count.
+
+### Optional second runner for shards that open no windows
+
+Tests that open windows or need focus clash when two run on one Mac, so a second runner instance on the same Mac takes only shards that open none. A test declares that with a top-level literal `MGT_MACOS_WINDOWS = 'none'`: the test and every process it starts open no window, panel or menu, activate no app and need no focus. An undeclared test may use windows. `Tools/test_platform.py --windowless-jobs` returns the planned shards whose every test (same discovery and sharding as `run_macos_checks.sh`) declares it; an empty shard or any undeclared test makes the shard ineligible. **No current shard qualifies**: every scope has AppKit/window tests and no test declares the marker yet, so today the second runner receives nothing until tests are declared (or split into their own shard).
+
+When the repository variable `MGT_LOCAL_RUNNER_2_ID` holds the second runner's id, `claim_tests` offers, in the same 60-second window, one windowless shard to `mgt-mac-ci-2` (label `mgt-local-xcode-27-3-nowindow`) and the preferred remaining shard to `mgt-mac-ci` as before. Each offer has its own child run, nonce, GO artifact and result job (`local_tests_result_2`). The child on slot 2 checks the runner name and rechecks the shard at the exact commit before running anything. `build` requires each claimed shard's real outcome, proves the second runner's shard was windowless, and checks that local and hosted shards together are the plan, each exactly once. A local failure stays failed; attempt 2 is never offered. With the variable unset or empty, nothing changes: one offer to `mgt-mac-ci`.
+
+Register the second runner on the Mac, under the same dedicated build account as `mgt-mac-ci`:
+
+1. In **Settings > Actions > Runners > New self-hosted runner**, choose macOS ARM64 and copy the download commands and the registration token (valid for one hour).
+2. In a new folder, separate from the first runner's:
+   ```sh
+   mkdir ~/actions-runner-2 && cd ~/actions-runner-2
+   # download and verify the runner archive exactly as the page shows, then:
+   ./config.sh --url https://github.com/TeaganRicardo/MacGamingTrainer --token <TOKEN> \
+     --name mgt-mac-ci-2 --labels mgt-local-xcode-27-3-nowindow --no-default-labels \
+     --work _work --unattended
+   ./svc.sh install && ./svc.sh start
+   ```
+   `--no-default-labels` leaves out `self-hosted`, `macOS` and `ARM64`, so a job asking for those generic labels never lands on it. Its exact label means a job for `mgt-local-xcode-27-3` (which may open windows) never lands on it either.
+3. Find its id: `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | [.id, .name, .status, ([.labels[].name] | join(","))] | @tsv'`. Check that `mgt-mac-ci-2` shows only `mgt-local-xcode-27-3-nowindow`.
+4. Set the variable: `gh variable set MGT_LOCAL_RUNNER_2_ID --repo TeaganRicardo/MacGamingTrainer --body <ID>` (or **Settings > Secrets and variables > Actions > Variables**). To turn the second runner off, delete the variable; routing is then exactly the one-runner flow.
+
+Runner groups, and restricting a group to selected workflows, exist only for organizations and enterprises ([manage access](https://github.com/github/docs/blob/main/content/actions/how-tos/manage-runners/self-hosted-runners/manage-access.md)). A runner registered to a personal account's repository has no such setting, so its label remains the only routing control; see the security note above. For a personal repository, any collaborator can create variables ([variables](https://github.com/github/docs/blob/main/data/reusables/actions/permissions-statement-secrets-variables-repository.md)); a wrong id only makes the second runner's claims fail into hosted.
