@@ -61,7 +61,7 @@ jobs:
             curl --fail --silent --show-error --max-time 4 --max-filesize 8000000 \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
-              --header 'X-GitHub-Api-Version: 2026-03-10' \
+              --header "X-GitHub-Api-Version: ${2:-2026-03-10}" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
           }
           # Active means "queued" or "in_progress": a run reads "queued" whenever any of
@@ -76,7 +76,8 @@ jobs:
             (all(.pull_requests[]?; (.number | tostring) == $pr))' <<< "$parent" >/dev/null
           head="$(jq -er '.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$parent")"
           branch="$(jq -er '.head_branch | select(type == "string" and length > 0)' <<< "$parent")"
-          pr="$(api "pulls/$PR")"
+          # The PR identity check needs merge_commit_sha, omitted in newer API versions.
+          pr="$(api "pulls/$PR" 2022-11-28)"
           jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$head" --arg branch "$branch" \
             --arg base "$BASE" --arg merge "$MERGE_SHA" '
             .state == "open" and .user.id == 38710244 and
