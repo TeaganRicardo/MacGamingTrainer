@@ -174,12 +174,13 @@ Workshop output ownership and exact large integers into #1517's evidence.
 
 ### Dead Cells independent offline contract (#1530)
 
-The existing macOS offline test builds the Swift Host and Worker once, then
-runs a copied stdlib-only driver with isolated Python. Its input is generated;
-the driver needs no legacy imports, game install or real saves. The production
-resource stager supplies the four editor and Workshop JSON inputs from
-`appResources`; the Swift fixture receives no `backend/` tree. The Python
-fallback reads those same declared resources.
+`test_deadcells_worker_offline_contract.py` is a separate macOS entry. It
+builds the Swift Host and Worker without top-level `Backend/`, stages declared
+`appResources` instead of the Python runtime, and runs the unchanged
+`fixtures/offline_contract.py` with `-I -S`, the binaries, manifest and data.
+The build still inventories `Modules/deadcells/backend/` but the driver
+receives no backend tree. `test_deadcells_worker_offline.py` uses the same
+build helper and keeps the Python differential and runtime packaging checks.
 
 | Legacy-backed coverage kept | Independent Swift Host assertion |
 | --- | --- |
