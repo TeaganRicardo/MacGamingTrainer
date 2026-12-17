@@ -24,10 +24,10 @@ from swift_test_compiler import compile_swift_test  # noqa: E402
 HARNESS = r'''
 import Foundation
 let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-struct Manifest: Decodable { let id: String; let saveManagement: SaveManagement }
+struct Manifest: Decodable { let id, steamAppId: String; let saveManagement: SaveManagement }
 let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: home.appendingPathComponent("module.json")))
 let service = try CoreSaveService(gameID: manifest.id, spec: manifest.saveManagement, dataDirectory: home,
-                                  home: home, provider: DeadCellsSaveProvider(), running: { false })
+                                  home: home, provider: DeadCellsSaveProvider(), running: { true })
 let members = try service.resolve().map { $0.key.identity }
 let fixture = home.appendingPathComponent("fixture")
 let spec = SaveManagement(roots: [.init(id: "local", path: fixture.path, include: ["*.dat", "*.json"])],
@@ -49,6 +49,56 @@ func expect(_ code: String, _ operation: () throws -> SaveObject) throws {
 }
 func stage(_ doc: SaveObject, _ id: String, _ value: Any) throws -> SaveObject {
     try run("stage", doc, ["entryId": id, "operation": "set", "value": value])
+}
+// A Steam destination can disappear after staging. Its return must not
+// silently authorize a write, even when the path and bytes match again.
+do {
+    let presets = CoreSaveEditor(service: service, codec: codec)
+    let name = "customGameData_3.json"
+    let local = SaveKey(rootID: "local", relativePath: name)
+    let source = SaveKey(rootID: "steam", relativePath: "003/\(manifest.steamAppId)/remote/\(name)")
+    let target = SaveKey(rootID: "steam", relativePath: "12/\(manifest.steamAppId)/remote/\(name)")
+    let originals = [
+        local: Data(#"{"startingMoney":42}"#.utf8),
+        source: Data(#"{"startingMoney":17,"opaque":18446744073709551617}"#.utf8),
+        target: Data(#"{"startingMoney":19}"#.utf8),
+    ]
+    for (key, bytes) in originals { try bytes.write(to: service.live(key).url) }
+    let doc = try presets.dispatch("save_editor_open", params: ["source": source.identity, "target": target.identity])
+    let context = doc.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+    func command(_ action: String, _ params: SaveObject = [:]) throws -> SaveObject {
+        try presets.dispatch("save_editor_" + action, params: context.merging(params) { _, new in new })
+    }
+    let staged = try command("stage", ["entryId": "custom.startingMoney", "operation": "set", "value": 321])
+    precondition(staged["count"] as? Int == 1)
+
+    let account = service.roots["steam"]!.appendingPathComponent("12")
+    let parked = home.appendingPathComponent("parked")
+    try FileManager.default.moveItem(at: account, to: parked)
+    try expect("save_target_changed") { try command("apply") }
+    precondition(!FileManager.default.fileExists(atPath: account.path))
+    try FileManager.default.moveItem(at: parked, to: account)
+    try expect("invalid_request") { try command("apply") }
+    let snapshots = try service.inventory()
+    precondition(snapshots.isEmpty)
+    func checkFiles(targetBytes: Data) throws {
+        for (key, bytes) in originals {
+            let current = try service.live(key).data()
+            precondition(current == (key == target ? targetBytes : bytes))
+        }
+    }
+    try checkFiles(targetBytes: originals[target]!)
+
+    let selected = try command("target", ["target": target.identity])
+    precondition((selected["review"] as! NSDictionary).isEqual(to: staged))
+    let receipt = try command("apply")
+    precondition(receipt["verified"] as? Bool == true && receipt["target"] as? [String:String] == target.identity)
+    precondition(receipt["hot"] as? Bool == true && receipt["runtimeReloaded"] as? Bool == false)
+    let checkpoint = receipt["previousSnapshotId"] as! String
+    let saved = try service.read(target, snapshotID: checkpoint)
+    precondition(saved == originals[target])
+    let expected = Data(#"{"startingMoney":321,"opaque":18446744073709551617}"#.utf8)
+    try checkFiles(targetBytes: expected)
 }
 let inventory = try run("inventory")
 precondition(inventory["defaultSource"] as? [String:String] == slot)
@@ -216,4 +266,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-member-") as temporary:
     assert json.loads((fixture / "customGameData_1_customPreset_3.json").read_bytes()) == {
         "startingMoney": 42, "legendary": True, "unknown": 99,
     }
-    print("Dead Cells Swift Save: 15 members, 6 bilingual queries, 3 hot applies, failed-verify rollback, target rules and mixed MRU")
+    print("Dead Cells Swift Save: 15 members, 6 bilingual queries, 4 hot applies, missing account, rollback and mixed MRU")

@@ -223,6 +223,7 @@ accompany the driver. No expected label or owner comes from those resources.
 | Python provider selection and defaults | Exact 15 local and Steam identities, including leading zeros, and four default-source decisions. |
 | Slot, options and preset queries in English and Simplified Chinese | Six complete pages, 52 rows: names, owners, values, bounds, operations, order and generation. Also test paging within a blueprint owner and searching a translated name or English alias in one domain. |
 | Hot Apply, rollback and draft ownership | Check both checkpoint copies and all other slot bytes after decompression, options and retargeted preset contents. The same probe exercises failed verification recovery, target refusals and mixed-document eviction. |
+| Staged Steam preset when the destination disappears | Extend the missing-source and settings-retarget cases to Apply. A missing destination clears the selection, not the draft. Returning the account alone cannot authorize a write. After reselection, Apply checkpoints the original target and preserves the draft’s wide integer without touching the source or same-named local preset. |
 
 ### Dead Cells Host ownership (#1518, #1530)
 
