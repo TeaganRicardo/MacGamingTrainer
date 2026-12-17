@@ -98,7 +98,6 @@ final class ValuePeer: WorkerAdapter {
     }
 }
 
-@main
 enum HeroValues {
     static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])

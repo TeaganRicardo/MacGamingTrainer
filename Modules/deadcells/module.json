@@ -20,8 +20,9 @@
   },
   "steamAppId": "588650",
   "buildRequirements": {
-    "lldbPython": false,
-    "debuggerEntitlement": false
+    "swiftWorker": true,
+    "debuggerEntitlement": true,
+    "entitlements": "backend/trainer-entitlements.plist"
   },
   "targetApplication": {
     "processName": "deadcells",

@@ -1,4 +1,4 @@
-"""Hades I headless frontend model, interlock, workbench control, and Save Editor tests."""
+"""Hades I frontend model, workbench control, and native Save Editor journeys."""
 
 MGT_PLATFORM = "macos"
 
@@ -10,10 +10,11 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[3] / "tests"), str(Path(__file__).parent / "fixtures")]
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test
+from hades_save_editor_ui import HARNESS as SAVE_EDITOR_UI, WORKER as SAVE_EDITOR_WORKER
 
 if sys.platform != "darwin":
     print("hades_frontend_macos_only")
@@ -580,10 +581,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
+private func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
     if !condition() { fatalError(message, file: file, line: line) }
 }
-func pump(_ seconds: TimeInterval = 0.05) {
+private func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
@@ -593,6 +594,10 @@ func pump(_ seconds: TimeInterval = 0.05) {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
+        if let native = HadesSaveEditorJourney(rawValue: journey) {
+            try runHadesSaveEditorUI(native, folder: folder, python: python)
+            return
+        }
         guard ["interlock", "automatic_connect", "model_controls", "model_workbench", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
@@ -3341,6 +3346,8 @@ func pump(_ seconds: TimeInterval = 0.05) {
 with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     folder = Path(directory)
     (folder / "main.swift").write_text(HARNESS, encoding="utf-8")
+    save_editor_source = folder / "HadesSaveEditorUI.swift"
+    save_editor_source.write_text(SAVE_EDITOR_UI, encoding="utf-8")
     for language in ("en", "zh-CN"):
         destination = folder / f"{language}.lproj"
         destination.mkdir()
@@ -3391,6 +3398,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             folder / "main.swift",
+            save_editor_source,
         ],
         output=binary,
         cwd=ROOT,
@@ -3406,7 +3414,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "probability_generate": "hades.probability_generate",
         "speed_transition": "hades.speed_transition",
         "save_editor": "hades.save_editor",
+        "native_save_editor": "hades.save_editor_frontend",
+        "native_save_inventory": "hades.save_inventory_frontend",
     }
+    failures = []
     for journey, completion_marker in (
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("automatic_connect", "hades_automatic_connect_ok"),
@@ -3417,20 +3428,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         ("probability_generate", "hades_probability_generate_click_ok"),
         ("speed_transition", "hades_speed_drag_transition_ok"),
         ("save_editor", "hades_save_editor_native_control_journeys_ok"),
+        ("native_save_editor", "hades_native_save_editor_ok"),
+        ("native_save_inventory", "hades_native_save_inventory_ok"),
     ):
         case_folder = folder / "journeys" / journey
         case_folder.mkdir(parents=True)
-        (case_folder / "worker.py").write_text(worker_source, encoding="utf-8")
-        (case_folder / "state.json").write_text(json.dumps(initial_state), encoding="utf-8")
-        fixture_catalog = catalog
-        if journey == "selection_filter":
-            variants = [row for row in data["entries"] if row["id"].startswith("BouldyBlessing_")]
-            curse = next(row for row in data["entries"] if row["id"] == "ChaosCurseAmmoUseDelayTrait")
-            fixture_catalog = {**catalog, "catalog": [*catalog["catalog"], *variants, curse]}
-        (case_folder / "catalog.json").write_text(json.dumps(fixture_catalog), encoding="utf-8")
-        if journey == "model_controls":
-            reply = create_sparse_recovery_error(case_folder)
-            (case_folder / "sparse-recovery-error.json").write_text(json.dumps(reply), encoding="utf-8")
+        if journey in ("native_save_editor", "native_save_inventory"):
+            (case_folder / ".fixture-owned").touch()
+            (case_folder / "worker.py").write_text(
+                f"MODULE_VERSION = {MODULE_PROTOCOL_VERSION}\n" + SAVE_EDITOR_WORKER, encoding="utf-8")
+        else:
+            (case_folder / "worker.py").write_text(worker_source, encoding="utf-8")
+            (case_folder / "state.json").write_text(json.dumps(initial_state), encoding="utf-8")
+            fixture_catalog = catalog
+            if journey == "selection_filter":
+                variants = [row for row in data["entries"] if row["id"].startswith("BouldyBlessing_")]
+                curse = next(row for row in data["entries"] if row["id"] == "ChaosCurseAmmoUseDelayTrait")
+                fixture_catalog = {**catalog, "catalog": [*catalog["catalog"], *variants, curse]}
+            (case_folder / "catalog.json").write_text(json.dumps(fixture_catalog), encoding="utf-8")
+            if journey == "model_controls":
+                reply = create_sparse_recovery_error(case_folder)
+                (case_folder / "sparse-recovery-error.json").write_text(json.dumps(reply), encoding="utf-8")
         home = case_folder / "home"
         home.mkdir()
         env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
@@ -3447,13 +3465,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
                 env=env,
             )
         except FixtureWatchdogExpired:
-            raise SystemExit(1)
-        if proc.returncode:
+            failures.append(journey)
+            continue
+        if proc.returncode or completion_marker not in proc.stdout.splitlines():
             print(proc.stdout)
             print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        if completion_marker not in proc.stdout.splitlines():
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(f"{journey} fixture exited without its completion marker")
+            failures.append(journey)
+            continue
         print(proc.stdout.strip())
+
+    if not {"native_save_editor", "native_save_inventory"}.intersection(failures):
+        print("hades_save_editor_frontend_ok")
+    if failures:
+        raise SystemExit("Failed Hades frontend journeys: " + ", ".join(failures))

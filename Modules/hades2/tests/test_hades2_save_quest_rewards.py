@@ -2,10 +2,15 @@
 
 import hashlib
 import json
+from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
-from test_hades2_save_relationship_transactions import SaveTransactionFixture, table
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS.parents[2] / "Backend"), str(TESTS / "fixtures")]
+
+from save_offline_relationship_transactions import SaveTransactionFixture, table
 from games.hades2.save_document import Hades2SaveDocument
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_native_ids import QUEST_IDS
