@@ -17,7 +17,8 @@ def _verify_signature(app):
 
 
 def _copy_app(source, destination):
-    subprocess.run(['/bin/cp', '-R', str(source), str(destination)], check=True)
+    # Keep the verified bundle's modes rather than applying the publisher's umask.
+    subprocess.run(['/bin/cp', '-pR', str(source), str(destination)], check=True)
     clean_signing_metadata(destination, destination.parent)
 
 
