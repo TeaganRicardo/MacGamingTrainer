@@ -48,6 +48,13 @@ and numeric bits, depth and size bounds, bad headers and checksums. Malformed
 documents must emit their exact refusal and produce no edited copy. The old
 Python comparison runs separately over the same outputs.
 
+The Swift editor tests `test_hades_worker_save_reward.py` and
+`test_hades_worker_save_progress.py` now check the written SGB1 header, checksum
+and complete decompressed Lua bytes without the Python backend (#1728).
+The synthetic writer supplies the expected quest status, reward balances,
+lifetime totals, permanent traits and companion ranks. The comparison preserves
+duplicate and unknown entries and checks the current run stays untouched.
+
 Shared Hades consumers for #1528 (names under `tests/` and
 `Modules/hades/tests/`, suffix `.py` omitted):
 

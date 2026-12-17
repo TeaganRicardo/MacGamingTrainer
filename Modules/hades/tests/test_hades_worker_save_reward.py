@@ -10,9 +10,8 @@ from pathlib import Path
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades"
-sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Backend"), str(Path(__file__).parent / "fixtures")]
-from games.hades.save_document import HadesSaveDocument  # noqa: E402
-from hades_save import Entries, build_save  # noqa: E402
+sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
+from hades_save import Entries, build_save, check_edited_save, roots  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
 
@@ -144,11 +143,14 @@ if __name__ == "__main__":
             main,
         ])
         launch_fixture([binary, base], journey="hades.save_reward", provisional=True, env=dict(os.environ, HOME=str(base)), check=True)
-        saved = HadesSaveDocument.load(saves / "Profile2.sav").lua_state
-        state = saved["GameState"]
-        assert dict(state["Resources"].items()) == {"Gems": 411, "SuperGems": 6}
-        assert dict(state["LifetimeResourcesGained"].items()) == {"Gems": 419, "SuperGems": 6}
-        assert dict(state["QuestStatus"].items()) == {
+        claimed = {
             **quests, "SwordHammerUpgrades": "CashedOut", "BowHammerUpgrades": "CashedOut", "WeaponAspects": "CashedOut",
         }
-        assert dict(saved["CurrentRun"].items()) == {"Untouched": 3}
+        check_edited_save(saves / "Profile2.sav", roots({
+            "GameState": {
+                "QuestStatus": claimed,
+                "Resources": {"Gems": 411, "SuperGems": 6},
+                "LifetimeResourcesGained": {"Gems": 419, "SuperGems": 6},
+            },
+            "CurrentRun": {"Untouched": 3},
+        }))
