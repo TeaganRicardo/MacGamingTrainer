@@ -256,6 +256,17 @@ subset. On macOS it also reads both PAK variants, both MO byte orders, and
 refuses damaged assets. This is a read-only projection; the connected
 adapter still owns its legacy catalog and is not replaced by this check.
 
+### Dead Cells full live observation and catalog payload (#1723, #1530)
+
+`test_deadcells_live_observation.py` decodes a complete 82-token Direct
+receipt in Swift from hand-transcribed field bounds, kinds and editable
+control metadata, then projects the catalog-backed observation with
+localized exits, mutations, decorated equipment, compatible affixes, rune
+and blueprint choices, spawn choices and wardrobe selections. It checks
+the wardrobe owner cache, omitted Malaise and area counters, rejects
+incomplete and malformed records, and does not publish an unknown outcome as ready. On macOS it also reads the catalog from
+both PAK variants. No legacy backend module or live route is involved.
+
 ### Remaining Dead Cells legacy imports (#1530)
 
 `test_deadcells_head_selector` and `test_deadcells_equipment_quality` now
