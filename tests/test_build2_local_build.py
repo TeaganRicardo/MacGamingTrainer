@@ -123,6 +123,12 @@ for claim in ({"claim": "success", "child": ""}, {"claim": "skipped"}):
     assert not evaluate(DIAGNOSTICS_JOB, context(**claim))
     single = context(app="false", diagnostics='["gamma"]', **claim)
     assert evaluate(DIAGNOSTICS_JOB, single) and not evaluate(APP_JOB, single)
+# A failed-only rerun reads the kept claim as skipped but keeps its child: no hosted copy.
+rerun = context(claim="skipped", child="123456")
+rerun["github"]["run_attempt"] = 2
+assert not evaluate(APP_JOB, rerun) and not evaluate(CLAIM_TESTS, rerun) and not evaluate(CLAIM_LOCAL, rerun)
+assert not evaluate(DIAGNOSTICS_JOB, {**rerun, "needs": {**rerun["needs"], "scope": {"result": "success", "outputs": {
+    "run": "true", "app": "false", "diagnostics": '["gamma"]', "macos_jobs": "[]"}}}})
 # An ambiguous claim starts no hosted copy (and the gate fails).
 assert not evaluate(APP_JOB, context(claim="failure"))
 assert not evaluate(CLAIM_TESTS, context(claim="failure"))
@@ -138,7 +144,7 @@ BASE = {
     "CLAIM": "skipped", "LOCAL_CHILD": "", "LOCAL_DIAGNOSTIC": "skipped",
     "LOCAL_BUILD_ROW": "", "LOCAL_BUILD_DIAGNOSTICS": "",
     "CLAIM_TESTS": "skipped", "LOCAL_TEST_CHILD": "", "LOCAL_TEST_JOB": "", "HOSTED_JOBS": "",
-    "LOCAL_TESTS": "skipped", "MGT_CI_FULL": "0",
+    "LOCAL_TESTS": "skipped", "MGT_CI_FULL": "0", "GITHUB_RUN_ATTEMPT": "1",
 }
 LOCAL_APP = {
     "CLAIM": "success", "LOCAL_CHILD": "123456", "LOCAL_DIAGNOSTIC": "success", "APP": "skipped",
@@ -347,6 +353,7 @@ assert child_text.index("run: bash Tools/ci_prerequisites/lua52.sh") < child_tex
 # The parent waits for exactly these names.
 workflow = WORKFLOW.read_text(encoding="utf-8")
 assert "name: Claim native build\n" in child_text and workflow.count('.name == "Claim native build"') == 2
+assert '"Claim native build"' in step_script(WORKFLOW, "Require every macOS job")
 assert '.name == "Build and verify planned Apps"' in workflow
 assert '.name == "Verify Xcode and macOS SDK 27.3"' in workflow
 assert '"Native build $ROW for Build 2 run $GITHUB_RUN_ID"' in workflow
