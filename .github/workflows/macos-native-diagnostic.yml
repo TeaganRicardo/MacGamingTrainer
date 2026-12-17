@@ -98,15 +98,18 @@ jobs:
           # Build only product modules that the exact merge commit declares, read
           # as data: "app" builds the unified App plus every product diagnostic
           # (the plan for any App build), otherwise exactly one product module.
+          # Each "as" binding sits in its own parentheses: jq 1.8 changed how a
+          # binding parses after "and" (jqlang/jq#3053), and this must read the
+          # same on every jq.
           api "contents/app.json?ref=$MERGE_SHA" | jq -e --arg row "$ROW" --arg diagnostics "$DIAGNOSTICS" '
             (.type == "file" and .encoding == "base64" and (.content | type == "string")) and
-            (.content | gsub("\\s"; "") | @base64d | fromjson | .modules) as $modules |
-            ($modules | type == "array" and length > 0 and length <= 8 and
-              all(.[]; type == "string" and test("^[a-z][a-z0-9_]{0,39}$") and . != "app") and
-              (unique | length) == length) and
-            ($diagnostics | split(",")) as $planned |
-            if $row == "app" then $planned == $modules
-            else $planned == [$row] and ($modules | index([$row])) != null end' >/dev/null
+            ((.content | gsub("\\s"; "") | @base64d | fromjson | .modules) as $modules |
+              ($modules | type == "array" and length > 0 and length <= 8 and
+                all(.[]; type == "string" and test("^[a-z][a-z0-9_]{0,39}$") and . != "app") and
+                (unique | length) == length) and
+              (($diagnostics | split(",")) as $planned |
+                if $row == "app" then $planned == $modules
+                else $planned == [$row] and ($modules | index([$row])) != null end))' >/dev/null
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
   build:
