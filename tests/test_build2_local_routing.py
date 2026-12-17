@@ -346,6 +346,11 @@ if isinstance(answer, list):
     assert sys.argv[sys.argv.index("--write-out") + 1] == "%{{http_code}}"
     with open(sys.argv[sys.argv.index("--output") + 1], "w") as output:
         json.dump(body, output)
+    if clock := os.environ.get("FAKE_GO_CLOCK"):
+        with open(clock) as source:
+            now = int(source.read())
+        with open(clock, "w") as destination:
+            destination.write(str(now + 1))
     sys.stdout.write(str(status))
 else:
     sys.stdout.write(json.dumps(answer))
@@ -354,6 +359,11 @@ TOOLS = Path(tempfile.mkdtemp(prefix="mgt-route-test-"))
 atexit.register(shutil.rmtree, TOOLS, ignore_errors=True)
 (TOOLS / "curl").write_text(FAKE_CURL.format(python=sys.executable), encoding="utf-8")
 (TOOLS / "curl").chmod(stat.S_IRWXU)
+(TOOLS / "date").write_text(
+    '#!/bin/sh\nif [ -n "$FAKE_GO_CLOCK" ]; then cat "$FAKE_GO_CLOCK"; else exec /bin/date "$@"; fi\n',
+    encoding="utf-8",
+)
+(TOOLS / "date").chmod(stat.S_IRWXU)
 
 # GitHub lists at most 300 files on the first page and none on later pages.
 # This listing has more than GitHub can show and edits workflows, composite
@@ -488,13 +498,18 @@ artifact_endpoint = f"actions/artifacts/{artifact_id}"
 artifact_url = f"https://api.example.test/repos/{REPO}/{artifact_endpoint}"
 
 
-def confirm_go(responses, go_name, *, time_left=4):
+def confirm_go(responses, go_name, *, time_left=4, advance_clock=False):
     work = Path(tempfile.mkdtemp(prefix="mgt-go-receipt-", dir=TOOLS))
     go = work / "go.json"
-    go.write_text(json.dumps({"deadline": str(int(time.time()) + time_left - 30)}), encoding="utf-8")
+    now = int(time.time())
+    clock = work / "clock"
+    if advance_clock:
+        clock.write_text(str(now), encoding="utf-8")
+    go.write_text(json.dumps({"deadline": str(now + time_left - 30)}), encoding="utf-8")
     return run_step(VERIFY_GO, {
         "ARTIFACT": str(artifact_id), "CHILD": str(child_id), "GO_NAME": go_name, "GO_PAYLOAD": str(go),
         "CLAIM_SUMMARY": "Claim accepted", "RUNNER_TEMP": str(work), "GITHUB_SERVER_URL": "https://github.example.test",
+        "FAKE_GO_CLOCK": str(clock) if advance_clock else "",
     }, {artifact_endpoint: responses})
 
 
@@ -510,5 +525,9 @@ assert not ok and not output and 1 <= len(calls) <= 3 and set(calls) == {artifac
 for invalid in (dict(receipt, id=artifact_id + 1), dict(receipt, name="wrong"), dict(receipt, expired=True), None):
     ok, output, calls = confirm_go([(200, invalid)], go_name)
     assert not ok and not output and calls == [artifact_url], invalid
+
+# A matching 200 returned exactly at the child's strict handoff cutoff is late.
+ok, output, calls = confirm_go([(200, receipt)], go_name, time_left=1, advance_clock=True)
+assert not ok and not output and calls == [artifact_url], (output, calls)
 
 print("build2_local_routing_ok")

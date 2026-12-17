@@ -209,9 +209,20 @@ jobs:
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
               --output "$receipt" --write-out '%{http_code}' "$url")"
+            observed_at="$(date +%s)"
+            if (( observed_at >= until_at )); then
+              echo 'GO artifact metadata was not visible before the confirmation deadline.' >&2
+              exit 1
+            fi
             case "$status" in
               200) break ;;
-              404) sleep 1 ;;
+              404)
+                if (( observed_at + 1 >= until_at )); then
+                  echo 'GO artifact metadata was not visible before the confirmation deadline.' >&2
+                  exit 1
+                fi
+                sleep 1
+                ;;
               *) echo "GO artifact metadata lookup failed (HTTP $status)." >&2; exit 1 ;;
             esac
           done
