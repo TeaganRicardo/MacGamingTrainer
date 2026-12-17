@@ -66,7 +66,7 @@ Shared Hades consumers for #1528 (names under `tests/` and
   `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
   Retain durable unknown after restart, explicit clears and no resend.
 - `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
-  `save_transaction_fixture` → `test_hades_save_editor_recovery`.
+  `save_transaction_fixture` → `test_hades_save_workspace` / `check_recovery`.
   Exercise older/newer schemas, interruption, recovery copies and exact disk state.
 - `module_contract_helpers` keeps the static layout, localization and isolation
   checks separate from `legacy_module_contract_helpers`. Module contract tests
@@ -85,8 +85,8 @@ their children. Tooling can still build the executables before this boundary.
 
 | Behavior retained | Independent check |
 | --- | --- |
-| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_client_reliability.py`, `test_backend_reply_callbacks.py` and `test_backend_session_recovery.py` with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. These use `portable_runtime_core_module`, not the product layout subprocess. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
-| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and `test_backend_large_message_lifecycle.py` independently of Python's file session. |
+| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_host_lifecycle.py` (client reliability, reply callbacks and session recovery) with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. Named cases share one build from `portable_runtime_core_module`, not the product layout subprocess, and launch separate processes with independent temporary roots. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
+| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and the large-message case in `test_backend_host_lifecycle.py` independently of Python's file session. |
 | Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | `test_development_worker_restart.py` → `worker_recovery.py` checks exact replies, journal bytes and synthetic effect counts across fresh workers; it also covers a late receipt in the original worker, a normal refusal without a disk write, and an independent live peer root. Keep `reference_replay.py` and the headless runner as differential tooling, not as the oracle. |
 | Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
 | Automatic backup retention | The same portable Save probe checks future-policy refusal and unchanged policy bytes, the verified floor with a staged restore pin, and a failed edit that must not evict older backups. The next verified edit prunes only the eligible older copy. The Python retention and fault-injection cases remain. |
@@ -133,7 +133,7 @@ Headless/replay tooling still depends on shared framing:
 longer has either dependency; the build and comparison paths are separate. Preserve raw exchanges and state changes via
 the headless and replay paths (#1388, #1389, #1391); compare independent roots,
 never simultaneous writers. Embedded-only matches are
-`test_backend_large_message_lifecycle`, `test_core_generic_save_editor_macos`,
+the large-message case in `test_backend_host_lifecycle`, `test_core_generic_save_editor_macos`,
 `test_core_module_packaging_contract`, `test_core_save_manager_macos`,
 `test_python_static_checks` and `test_source_module_import`. The static-check
 case generates provider source; don't count it as a live worker. Preserve the

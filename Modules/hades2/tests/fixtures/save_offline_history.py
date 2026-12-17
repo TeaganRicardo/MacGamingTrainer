@@ -1,12 +1,9 @@
 """Player history projection and typed edits share the real entity/stage seam."""
 
-import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
 from games.hades2.save_document import LuaTable
 from games.hades2.save_workspace import Hades2SaveWorkspace
 

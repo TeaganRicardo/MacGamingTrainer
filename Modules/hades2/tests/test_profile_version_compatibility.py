@@ -88,16 +88,18 @@ for profile_name in ("profile-v4-desired-v3", "profile-v4-desired-v4", "profile-
     assert "nextRoomRewardToken" not in desired
     assert "nextOccurrenceTarget" not in desired
     assert "nextOccurrenceToken" not in desired
-assert loaded_by_name["profile-v5-desired-v4"]["desired"]["invincibility"] is True
-assert "godMode" not in loaded_by_name["profile-v5-desired-v4"]["desired"]
-assert loaded_by_name["profile-v5-desired-v4"]["shortcuts"]["invincibility"]["keyLabel"] == "X"
-assert "godMode" not in loaded_by_name["profile-v5-desired-v4"]["shortcuts"]
-assert loaded_by_name["profile-v6-desired-v13"]["shortcuts"]["applyWorldExit"] == {
-    "keyCode": 13,
-    "modifiers": 6144,
-    "keyLabel": "W",
+v5 = loaded_by_name["profile-v5-desired-v4"]
+assert v5["desired"]["invincibility"] is True
+assert not {"godMode", "gardenQoL"} & v5["desired"].keys()
+legacy_chord = {"keyCode": 7, "modifiers": 768, "keyLabel": "X"}
+assert v5["shortcuts"] == {
+    "invincibility": legacy_chord,
+    "disableAll": {"keyCode": 38, "modifiers": 6144, "keyLabel": "J"},
 }
-assert "applyNextRoomReward" not in loaded_by_name["profile-v6-desired-v13"]["shortcuts"]
+assert loaded_by_name["profile-v6-desired-v13"]["shortcuts"] == {
+    "_layoutVersion": 1,
+    "applyWorldExit": {"keyCode": 13, "modifiers": 6144, "keyLabel": "W"},
+}
 
 v3_desired = loaded_by_name["release-0.1-v3"]["desired"]
 assert v3_desired["damageMultiplier"] == 2.0
@@ -105,11 +107,19 @@ assert "damageEnabled" not in v3_desired
 assert "damageEnabled" not in v3_shortcuts
 assert "gardenQoL" not in v3_desired
 
-service.save("current-v7", {"invincibility": True}, {})
+# A retired desired identity may migrate from an old payload but must
+# not acquire authority in a current payload.
+for current in ({"godMode": True}, {"godMode": True, "invincibility": False}):
+    canonical = canonical_desired(current, DESIRED_STATE_SCHEMA_VERSION, base)
+    assert canonical["invincibility"] is False and "godMode" not in canonical
+
+service.save("current-v7", {"invincibility": True}, {"invincibility": legacy_chord})
 current_path = service.path("current-v7")
 current_doc = json.loads(current_path.read_text(encoding="utf-8"))
 assert current_doc["schemaVersion"] == PROFILE_SCHEMA_VERSION
 assert current_doc["desiredSchemaVersion"] == DESIRED_STATE_SCHEMA_VERSION
+assert current_doc["desired"]["invincibility"] is True and "godMode" not in current_doc["desired"]
+assert current_doc["shortcuts"] == {"invincibility": legacy_chord}
 assert set(current_doc) == {
     "schemaVersion", "desiredSchemaVersion", "name", "updatedAt", "desired", "shortcuts"
 }
@@ -184,6 +194,7 @@ for envelope_version in range(PROFILE_COMPATIBILITY_FLOOR, PROFILE_SCHEMA_VERSIO
 future_path = service.path("future-profile")
 future_doc = {
     "schemaVersion": PROFILE_SCHEMA_VERSION + 1,
+    "desiredSchemaVersion": DESIRED_STATE_SCHEMA_VERSION - 1,
     "name": "future-profile",
     "updatedAt": "2026-09-23T00:00:00+0000",
     "desired": {"future": True},

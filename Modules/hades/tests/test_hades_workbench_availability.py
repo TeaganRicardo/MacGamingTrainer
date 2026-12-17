@@ -1,4 +1,9 @@
-"""Hades I discovery, live ownership affordances and navigation-only search."""
+"""Hades I discovery, ownership affordances and navigation-only search.
+
+Pass --compare-edit-timing to benchmark the three historical presentation
+variants instead of running the functional workbench cases. This comparison
+prints timings; it does not gate AppKit behavior or test a latency threshold.
+"""
 
 MGT_PLATFORM = "macos"
 
@@ -14,6 +19,11 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test
 
 from hades_journey_budgets import JOURNEY_BUDGETS
+
+arguments = sys.argv[1:]
+if arguments not in ([], ["--compare-edit-timing"]):
+    raise SystemExit(f"Usage: {Path(__file__).name} [--compare-edit-timing]")
+compare_edit_timing = bool(arguments)
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -1428,10 +1438,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
     # Native paints in either connection state can take substantially longer
     # on CI. Keep each held edit through its reply in the same window, but
     # give each connection state its own watchdog, even with Reduce Motion.
-    cases = ("owner", "nonowner", "observation-offline", "observation-toggle",
-             "observation-rarity", "observation-values", "reduced-offline", "reduced-toggle",
-             "reduced-rarity", "reduced-values", "timing-invincibility",
-             "timing-damageMultiplier", "timing-gameSpeed")
+    cases = (
+        ("timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed")
+        if compare_edit_timing else
+        ("owner", "nonowner", "observation-offline", "observation-toggle",
+         "observation-rarity", "observation-values", "reduced-offline", "reduced-toggle",
+         "reduced-rarity", "reduced-values")
+    )
     for case in cases:
         folder = root / case
         folder.mkdir()

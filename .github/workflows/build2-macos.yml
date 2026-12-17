@@ -8,7 +8,7 @@ on:
   # Run on main to seed shared caches for subsequent PRs.
   workflow_dispatch:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize, labeled]
 
 env:
   MGT_PACKAGING_SDK: "27.2"
@@ -293,6 +293,7 @@ jobs:
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.MGT_CI_FULL == '1'
         with:
           name: MacGamingTrainer-${{ github.sha }}
           path: ${{ runner.temp }}/MacGamingTrainer.zip

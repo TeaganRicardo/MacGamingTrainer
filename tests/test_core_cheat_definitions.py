@@ -245,6 +245,7 @@ struct CoreCheatDefinitionHarness {
         check(store.chord(.infiniteMoney) == custom3, "canonical key did not beat legacy alias on profile import")
         check(store.applyProfile(["_layoutVersion": 99]) == .unsupportedLayoutVersion(99), "unsupported layout accepted")
         print("core_cheat_definitions_ok")
+        checkCoreShortcutSemantics()
     }
 }
 """
@@ -263,11 +264,15 @@ struct CoreCheatDefinitionHarness {
                 ],
             ),
         ],
-        harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", main_swift],
+        harness_sources=[
+            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "tests/fixtures/swift/CoreShortcutContract.swift",
+            main_swift,
+        ],
         output=binary,
         cwd=ROOT,
     )
     proc = subprocess.run([str(binary)], cwd=ROOT, text=True, capture_output=True)
     assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
-    assert "core_cheat_definitions_ok" in proc.stdout, proc.stdout
+    assert {"core_cheat_definitions_ok", "core_shortcut_semantics_ok"} <= set(proc.stdout.splitlines()), proc.stdout
     print(proc.stdout.strip())

@@ -2,13 +2,10 @@
 
 from contextlib import contextmanager
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'Backend'))
 from games.hades2 import save_advanced, save_history
 from games.hades2.save_document import LuaTable
 from games.hades2.save_workspace import Hades2SaveWorkspace
@@ -217,7 +214,3 @@ class HistoryScalingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             save_history.descriptor(root, 'history:trait:Trait0:UseCount', game_path=self.game)
         self.assertEqual(save_history.descriptor(root, 'history:trait:Trait1:UseCount')['before'], 1)
-
-
-if __name__ == '__main__':
-    unittest.main()

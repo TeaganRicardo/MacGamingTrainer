@@ -17,20 +17,86 @@ from build_inputs import runtime_source_files
 MGT_PLATFORM = "both"
 
 
-def validate(checkout, *arguments):
+def validate(checkout, *arguments, save_contract=False):
     # -I disables the script path and environment; add only our copied tools.
-    code = """
+    setup = """
 from pathlib import Path
 import sys
 assert not Path("Backend").exists()
 sys.path.insert(0, str(Path("Tools").resolve()))
 import validate_game_module
-result = validate_game_module.main(sys.argv[1:])
-assert not any(name.partition(".")[0] in {"core", "games", "debugger"} for name in sys.modules)
-raise SystemExit(result)
+status = validate_game_module.main(sys.argv[1:])
 """
+    check_imports = """
+assert not any(name.partition(".")[0] in {"core", "games", "debugger"} for name in sys.modules)
+raise SystemExit(status)
+"""
+    code = setup + (SAVE_CONTRACT if save_contract else "") + check_imports
     return subprocess.run([sys.executable, "-I", "-B", "-S", "-c", code, *arguments],
                           cwd=checkout, capture_output=True, text=True, timeout=20)
+
+
+SAVE_CONTRACT = """
+import json
+from manifest_contract import GameModuleManifest, ManifestError
+
+source = Path("save-contract-input.json")
+root = {
+    "id": "main",
+    "path": "~/Library/Application Support/Example Game",
+    "include": ["Profile*.sav", "activeProfile", "saveinfo"],
+}
+provider = "games.example.save_provider:ExampleProvider"
+base = {
+    "id": "example",
+    "displayName": "Example Game",
+    "protocolVersion": 1,
+    "backend": {"adapter": "games.example.adapter:ExampleAdapter"},
+    "targetApplication": {"processName": "Example Game", "bundleIdentifier": "com.example.game"},
+}
+save = {"roots": [root], "provider": None, "hotBackup": True,
+        "restorePolicy": "hotPreferred", "stagedRestore": True}
+
+
+def load(raw):
+    source.write_text(json.dumps(raw), encoding="utf-8")
+    return GameModuleManifest.load(source)
+
+
+manifest = load(dict(base, saveManagement=save))
+spec = manifest.save_management
+assert spec.hot_backup is True and spec.restore_policy == "hotPreferred" and spec.staged_restore is True
+assert len(spec.roots) == 1
+assert (spec.roots[0].id, spec.roots[0].path, spec.roots[0].include) == (
+    root["id"], root["path"], tuple(root["include"]))
+public = {"supported": True, "hotBackup": True, "restorePolicy": "hotPreferred", "stagedRestore": True}
+assert manifest.public_metadata()["saveManagement"] == public
+defaults = load(dict(base, saveManagement={"roots": [root], "stagedRestore": True}))
+assert defaults.public_metadata()["saveManagement"] == public
+manifest = load(base)
+assert manifest.save_management is None and "saveManagement" not in manifest.public_metadata()
+manifest = load(dict(base, saveManagement=dict(save, provider=provider)))
+assert manifest.save_management.provider == provider
+assert manifest.public_metadata()["saveManagement"] == public
+
+for label, overrides, reason in (
+    ("invalid root ID", {"roots": [dict(root, id="Bad-ID")]}, "root id must be a lowercase safe identifier"),
+    ("duplicate root", {"roots": [root, root]}, "root ids must be unique"),
+    ("empty includes", {"roots": [dict(root, include=[])]}, "root include must be a non-empty array"),
+    ("parent include", {"roots": [dict(root, include=["../Profile1.sav"])]}, "patterns must stay inside"),
+    ("absolute include", {"roots": [dict(root, include=["/tmp/Profile1.sav"])]}, "patterns must stay inside"),
+    ("foreign provider", {"provider": "other.pkg:Provider"}, "provider must stay inside"),
+    ("integer hotBackup", {"hotBackup": 1}, "hotBackup must be boolean"),
+    ("string stagedRestore", {"stagedRestore": "yes"}, "stagedRestore must be boolean"),
+    ("unknown restorePolicy", {"restorePolicy": "alwaysHot"}, "restorePolicy must be hotPreferred"),
+):
+    try:
+        load(dict(base, saveManagement=dict(save, **overrides)))
+    except ManifestError as error:
+        assert reason in str(error), (label, str(error))
+    else:
+        raise AssertionError(f"{label}: accepted invalid saveManagement")
+"""
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
@@ -43,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             destination.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(source, destination)
 
-    good = validate(checkout, "--all", "--json")
+    good = validate(checkout, "--all", "--json", save_contract=True)
     assert good.returncode == 0, good.stderr
     manifest = json.loads(good.stdout)
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}

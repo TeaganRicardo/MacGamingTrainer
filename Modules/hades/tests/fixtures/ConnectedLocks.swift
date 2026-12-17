@@ -1,6 +1,5 @@
 import Foundation
 
-@main
 enum ConnectedLocks {
     typealias Fields = HadesPreferences.Fields
 

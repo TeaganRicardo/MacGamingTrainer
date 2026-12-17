@@ -1,12 +1,9 @@
 """Resource browsing exposes reliable observed fields and creates absent owners."""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'Backend'))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from games.hades2 import save_advanced
@@ -123,7 +120,3 @@ class ResourceMutationTests(unittest.TestCase):
         resources = Hades2SaveDocument.load(self.path).lua_state['GameState']['Resources']
         self.assertEqual([value for key, value in resources.entries() if key == 'FutureCount'], [1, 2])
         self.assertEqual(resources['OtherCount'], 9)
-
-
-if __name__ == '__main__':
-    unittest.main()

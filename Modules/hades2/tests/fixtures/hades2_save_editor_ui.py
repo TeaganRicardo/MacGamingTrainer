@@ -1,37 +1,13 @@
-MGT_PLATFORM = "macos"
+"""Native Hades II Save Editor with a simulated worker."""
 
-import json
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import textwrap
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from macos_fixture_policy import launch_fixture, FixtureWorker
 from hades2_save_journey_budgets import JOURNEY_BUDGETS
-from swift_test_compiler import compile_swift_test
+from macos_fixture_policy import FixtureWorker, launch_fixture
 
-if sys.platform != "darwin":
-    raise SystemExit("macOS-only Hades2 Save Editor frontend test")
-
-ROOT = Path(__file__).resolve().parents[3]
-SWIFTC = shutil.which("swiftc")
-PYTHON = sys.executable
-if not SWIFTC:
-    raise SystemExit("swiftc required")
-
-view_source = (ROOT / "Modules/hades2/frontend/Views/Hades2SaveEditorView.swift").read_text(encoding="utf-8")
-if "coldApplyNotice" in view_source:
-    raise SystemExit("Save Editor still exposes the stopped-only apply notice")
-for locale in ("hades2.en.json", "hades2.zh-CN.json"):
-    localization = (ROOT / "Modules/hades2/frontend/Presentation/Localization" / locale).read_text(encoding="utf-8")
-    if '"hades2.saveEditor.applyOutcome.title"' not in localization:
-        raise SystemExit(f"missing Save Editor apply outcome localization: {locale}")
-
-worker = r'''
+WORKER = r'''
 import argparse, json, pathlib, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--game', required=True); args = p.parse_args()
 worker_path = pathlib.Path(__file__)
@@ -781,7 +757,7 @@ for raw in sys.stdin:
     })
 '''
 
-harness = r'''
+HARNESS = r'''
 import Foundation
 import SwiftUI
 import AppKit
@@ -794,12 +770,12 @@ func recordPhase(_ name: String, line: UInt = #line) {
     FileHandle.standardError.write(Data("save_editor_frontend_phase: \(phase)\n".utf8))
 }
 
-func fail(_ message: String) -> Never {
+private func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\\n", stderr)
     exit(1)
 }
 
-func pump(_ seconds: TimeInterval, line: UInt = #line) {
+private func pump(_ seconds: TimeInterval, line: UInt = #line) {
     recordPhase("pump \(seconds)s start", line: line)
     defer { recordPhase("pump complete", line: line) }
     let deadline = Date().addingTimeInterval(seconds)
@@ -839,7 +815,7 @@ func pumpUntil(
     recordPhase("wait complete", line: line)
 }
 
-func commands(at url: URL) -> [[String: Any]] {
+private func commands(at url: URL) -> [[String: Any]] {
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return text.split(separator: "\\n").compactMap {
         try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
@@ -882,11 +858,9 @@ final class QuitProbeApp: NSApplication {
     }
 }
 
-@main
-struct Main {
+enum Hades2SaveEditorUI {
     @MainActor
-    static func main() throws {
-        let args = CommandLine.arguments
+    static func run(_ args: [String]) throws {
         guard args.count == 3 else { fail("expected python + worker") }
         recordPhase("typed values and entity grouping")
         for input in [#"{"luaType":"number","value":9007199254740993}"#,
@@ -3489,51 +3463,43 @@ struct Main {
 }
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-hades-save-editor-frontend-") as td:
-    td = Path(td)
-    worker_path = td / "worker.py"
-    main_path = td / "main.swift"
-    binary = td / "save_editor_frontend"
-    home = td / "home"
-    home.mkdir()
-    worker_path.write_text(textwrap.dedent(worker.replace("__MGT_MODULE_PROTOCOL__", str(json.loads((ROOT / "Modules/hades2/module.json").read_text())["protocolVersion"]))), encoding="utf-8")
-    main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
-    app_delegate = td / "AppDelegate.swift"
-    # Compile the production AppKit delegate without the separate @main scene.
-    app_source = (ROOT / "Sources/App.swift").read_text(encoding="utf-8")
-    app_delegate.write_text(app_source.split("private struct WindowCloseBridge", 1)[0], encoding="utf-8")
 
-    for language in ("en", "zh-CN"):
-        localized = binary.parent / f"{language}.lproj"
-        localized.mkdir()
-        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", localized / "Host.strings")
-    compile_swift_test(
-        games=("hades2",),
-        harness_sources=[
-            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            app_delegate,
-            main_path,
-        ],
-        output=binary,
-        swiftc=SWIFTC,
-        cwd=ROOT,
-    )
-    env = dict(os.environ)
-    env["HOME"] = str(home)
+def stage_save_editor_sources(folder, root):
+    source = folder / "Hades2SaveEditorUI.swift"
+    source.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
+    app_delegate = folder / "AppDelegate.swift"
+    # Compile the production AppKit delegate without the separate @main scene.
+    app_source = (root / "Sources/App.swift").read_text(encoding="utf-8")
+    app_delegate.write_text(app_source.split("private struct WindowCloseBridge", 1)[0], encoding="utf-8")
+    return [app_delegate, source]
+
+
+def run_save_editor_ui(binary, folder, root, protocol):
+    view_source = (root / "Modules/hades2/frontend/Views/Hades2SaveEditorView.swift").read_text(encoding="utf-8")
+    if "coldApplyNotice" in view_source:
+        raise SystemExit("Save Editor still exposes the stopped-only apply notice")
+    for locale in ("hades2.en.json", "hades2.zh-CN.json"):
+        localization = (root / "Modules/hades2/frontend/Presentation/Localization" / locale).read_text(encoding="utf-8")
+        if '"hades2.saveEditor.applyOutcome.title"' not in localization:
+            raise SystemExit(f"missing Save Editor apply outcome localization: {locale}")
+    folder.mkdir()
+    worker = folder / "worker.py"
+    home = folder / "home"
+    home.mkdir()
+    worker.write_text(textwrap.dedent(WORKER.replace("__MGT_MODULE_PROTOCOL__", protocol)), encoding="utf-8")
     proc = launch_fixture(
-        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
+        [str(binary), FixtureWorker(sys.executable), str(worker), "native_save_editor"],
         journey="hades2.save_editor", budgets=JOURNEY_BUDGETS,
-        phase_file=worker_path.with_suffix(".phase"),
-        diagnostics=(worker_path.with_suffix(".progress.jsonl"),),
-        cwd=ROOT,
-        env=env,
+        phase_file=worker.with_suffix(".phase"),
+        diagnostics=(worker.with_suffix(".progress.jsonl"),),
+        cwd=root,
+        env={**os.environ, "HOME": str(home)},
         text=True,
         capture_output=True,
     )
-    if proc.returncode != 0:
+    if proc.returncode or "hades2_save_editor_frontend_ok" not in proc.stdout.splitlines():
         print(proc.stdout)
         print(proc.stderr)
-        raise SystemExit(proc.returncode)
+        raise RuntimeError(f"native Save Editor missing completion (status {proc.returncode})")
     print(proc.stderr, end="")
     print(proc.stdout.strip())

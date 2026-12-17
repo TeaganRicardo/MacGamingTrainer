@@ -1,4 +1,4 @@
-"""Hades typed values retain native bits through actual Swift JSON wire output."""
+"""Hades typed wire values and deep v16 details through portable Swift fixtures."""
 
 import json
 from pathlib import Path
@@ -7,13 +7,17 @@ import struct
 import subprocess
 import sys
 import tempfile
+from textwrap import indent
+import traceback
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
 
 from games.hades.save_document import encode_lua
 from games.hades.save_values import from_typed
+from hades_save_deep_details import HARNESS as DEEP_DETAILS, run_deep_details
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 SWIFTC = shutil.which('swiftc')
@@ -104,53 +108,71 @@ let wire = try JSONSerialization.data(withJSONObject: samples, options: [.sorted
 print(String(data: wire, encoding: .utf8)!)
 '''
 
+
+def run_wire(binary):
+    wire = subprocess.check_output([str(binary)], text=True)
+    samples = {item['name']: item['value'] for item in json.loads(wire)}
+    large_bytes = struct.pack('<d', float(2 ** 100))
+    for name in ('direct', 'scalar-prefill', 'typed-input', 'typed-prefill'):
+        assert struct.pack('<d', from_typed(samples[name])) == large_bytes, name
+    for name in ('negative-zero', 'typed-negative-zero', 'null-negative-zero'):
+        assert struct.pack('<d', from_typed(samples[name])) == bytes.fromhex('0000000000000080'), name
+    assert from_typed(samples['null-nil']) is None
+    assert from_typed(samples['null-boolean']) is False
+    assert from_typed(samples['null-number']) == 1
+    assert from_typed(samples['null-string']) == 'abc'
+    assert from_typed(samples['null-table']).entries() == (('key', None),)
+    assert from_typed(samples['tag-base64']).encode('utf-8', errors='surrogateescape') == b'\xff\x00'
+    assert from_typed(samples['tag-ieee754']).raw == bytes.fromhex('010000000000f07f')
+    assert from_typed(samples['node-extra']) == 1
+
+    table = from_typed(samples['table'])
+    assert table.array_size == 0 and table.hash_size == 6
+    assert [key for key, _ in table.entries()] == ['big', 'zero', 'raw', '\udcff\x00', float(2 ** 100), 'other']
+    assert struct.pack('<d', table['big']) == large_bytes
+    assert table['zero'].raw == bytes.fromhex('0000000000000080')
+    assert table['raw'].raw == bytes.fromhex('010000000000f07f')
+    assert table['\udcff\x00'].encode('utf-8', errors='surrogateescape') == b'\xfe\x00'
+    assert table[float(2 ** 100)] == 'large numeric key'
+    assert table['other'] is True
+    assert encode_lua([from_typed(samples['table-prefill'])]) == encode_lua([table])
+    changed = from_typed(samples['table-edited'])
+    assert [key for key, _ in changed.entries()[:-1]] == [key for key, _ in table.entries()[:-1]]
+    assert encode_lua([value for _, value in changed.entries()[:-1]]) == encode_lua([value for _, value in table.entries()[:-1]])
+    assert changed.entries()[-1] == ('changed', True)
+    assert changed.array_size == table.array_size and changed.hash_size == table.hash_size
+    print('hades_save_value_wire_precision_and_prefill_ok')
+
+
 with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as temporary:
     base = Path(temporary)
-    # Compile the owning representation unchanged, without the unrelated
-    # AppKit/Combine editor model on portable runners.
+    # Compile the product's value and row types without the AppKit/Combine
+    # editor model; the same executable runs the wire and depth cases.
     source = (ROOT / 'Modules/hades/frontend/HadesSaveEditorModel.swift').read_text()
     value_source = source.split('\nenum HadesSaveEditorDomain', 1)[0].replace('import Combine\n', '')
-    values_file, main, binary = base / 'HadesSaveValue.swift', base / 'main.swift', base / 'wire'
-    values_file.write_text(value_source)
-    main.write_text(HARNESS)
-    # Portable: the Linux lane has no SwiftUI/AppKit, so this compiles only these
-    # Foundation-level files; the extracted Hades section keeps its own module.
+    row_source = source.split('struct HadesSaveEditorRow:', 1)[1].split('\nstruct HadesSaveEditorReview:', 1)[0]
+    values_file, main, binary = base / 'HadesSaveValue.swift', base / 'main.swift', base / 'save-values'
+    values_file.write_text(value_source + '\nstruct HadesSaveEditorRow:' + row_source)
+    main.write_text(
+        'import Foundation\nif CommandLine.arguments.count == 1 {\n'
+        + indent(HARNESS.removeprefix('\nimport Foundation\n'), '    ')
+        + '} else {\n'
+        + indent(DEEP_DETAILS.removeprefix('\nimport Foundation\n'), '    ')
+        + '}\n'
+    )
     compile_swift_test(
         modules=[SwiftModule(SWIFT_CORE_MODULE, [ROOT / 'Sources/Core/Runtime/TrainerJSON.swift',
                                                  ROOT / 'Sources/Core/Input/TrainerJSONNumericInput.swift']),
                  SwiftModule('Hades', [values_file], (SWIFT_CORE_MODULE,))],
         harness_sources=[main], output=binary, flags=(), swiftc=SWIFTC, cwd=ROOT,
     )
-    wire = subprocess.check_output([str(binary)], text=True)
 
-samples = {item['name']: item['value'] for item in json.loads(wire)}
-large_bytes = struct.pack('<d', float(2 ** 100))
-for name in ('direct', 'scalar-prefill', 'typed-input', 'typed-prefill'):
-    assert struct.pack('<d', from_typed(samples[name])) == large_bytes, name
-for name in ('negative-zero', 'typed-negative-zero', 'null-negative-zero'):
-    assert struct.pack('<d', from_typed(samples[name])) == bytes.fromhex('0000000000000080'), name
-assert from_typed(samples['null-nil']) is None
-assert from_typed(samples['null-boolean']) is False
-assert from_typed(samples['null-number']) == 1
-assert from_typed(samples['null-string']) == 'abc'
-assert from_typed(samples['null-table']).entries() == (('key', None),)
-assert from_typed(samples['tag-base64']).encode('utf-8', errors='surrogateescape') == b'\xff\x00'
-assert from_typed(samples['tag-ieee754']).raw == bytes.fromhex('010000000000f07f')
-assert from_typed(samples['node-extra']) == 1
-
-table = from_typed(samples['table'])
-assert table.array_size == 0 and table.hash_size == 6
-assert [key for key, _ in table.entries()] == ['big', 'zero', 'raw', '\udcff\x00', float(2 ** 100), 'other']
-assert struct.pack('<d', table['big']) == large_bytes
-assert table['zero'].raw == bytes.fromhex('0000000000000080')
-assert table['raw'].raw == bytes.fromhex('010000000000f07f')
-assert table['\udcff\x00'].encode('utf-8', errors='surrogateescape') == b'\xfe\x00'
-assert table[float(2 ** 100)] == 'large numeric key'
-assert table['other'] is True
-assert encode_lua([from_typed(samples['table-prefill'])]) == encode_lua([table])
-changed = from_typed(samples['table-edited'])
-assert [key for key, _ in changed.entries()[:-1]] == [key for key, _ in table.entries()[:-1]]
-assert encode_lua([value for _, value in changed.entries()[:-1]]) == encode_lua([value for _, value in table.entries()[:-1]])
-assert changed.entries()[-1] == ('changed', True)
-assert changed.array_size == table.array_size and changed.hash_size == table.hash_size
-print('hades_save_value_wire_precision_and_prefill_ok')
+    failures = []
+    for name, run in (('wire precision', run_wire), ('deep details', run_deep_details)):
+        try:
+            run(binary)
+        except Exception:
+            traceback.print_exc()
+            failures.append(name)
+    if failures:
+        raise SystemExit('Failed Hades portable Save cases: ' + ', '.join(failures))

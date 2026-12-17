@@ -1,4 +1,4 @@
-"""Hades II declarative cheat catalog, bilingual labels, v6->v7 profile migration, and Swift parity."""
+"""Hades II declarative cheat catalog, bilingual labels, shortcut identity, and Swift parity."""
 
 from __future__ import annotations
 
@@ -13,15 +13,12 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
 
 from games.hades2.cheats import HADES2_CHEAT_CATALOG  # noqa: E402
 from games.hades2.command_contract import COMMAND_SPECS as HADES2_COMMAND_SPECS  # noqa: E402
-from games.hades2.persistence import UnsupportedSchemaVersionError  # noqa: E402
-from games.hades2.profile_service import PROFILE_SCHEMA_VERSION as HADES2_PROFILE_SCHEMA_VERSION, Hades2ProfileService  # noqa: E402
 from games.hades2.schema import MULTIPLIER_RULES, STAT_RULES, TOGGLES  # noqa: E402
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test  # noqa: E402
 
 HADES2_CHEAT_CATALOG.validate_commands(HADES2_COMMAND_SPECS)
 hades2_protocol = json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"]
 assert hades2_protocol == 25
-assert HADES2_PROFILE_SCHEMA_VERSION == 7
 
 for hades2_def in HADES2_CHEAT_CATALOG.definitions:
     assert hades2_def.label.zh_cn and "{term:" not in hades2_def.label.zh_cn, hades2_def.id
@@ -48,56 +45,12 @@ assert HADES2_CHEAT_CATALOG.migrate_shortcut_payload(
         "_layoutVersion": 1,
         "applyNextRoomReward": {"keyCode": 13, "modifiers": 6144, "keyLabel": "W"},
         "applyWorldExit": {"keyCode": 14, "modifiers": 6144, "keyLabel": "E"},
+        "damageEnabled": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"},
     }
 ) == {
     "_layoutVersion": 1,
     "applyWorldExit": {"keyCode": 14, "modifiers": 6144, "keyLabel": "E"},
 }
-
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-defs-") as td2:
-    hades2_service = Hades2ProfileService(Path(td2))
-    v6_profile_path = hades2_service.path("LegacyWorldExit")
-    v6_profile_path.write_text(
-        json.dumps(
-            {
-                "schemaVersion": 6,
-                "desiredSchemaVersion": 13,
-                "name": "LegacyWorldExit",
-                "updatedAt": "2026-11-24T12:00:00+0000",
-                "desired": {"invincibility": True},
-                "shortcuts": {
-                    "_layoutVersion": 1,
-                    "applyNextRoomReward": {"keyCode": 13, "modifiers": 6144, "keyLabel": "W"},
-                    "damageEnabled": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    migrated_hades2 = hades2_service.load("LegacyWorldExit")
-    assert migrated_hades2["shortcuts"] == {
-        "_layoutVersion": 1,
-        "applyWorldExit": {"keyCode": 13, "modifiers": 6144, "keyLabel": "W"},
-    }
-    future_v8_path = hades2_service.path("FutureV8")
-    future_v8_payload = json.dumps(
-        {
-            "schemaVersion": HADES2_PROFILE_SCHEMA_VERSION + 1,
-            "desiredSchemaVersion": 13,
-            "name": "FutureV8",
-            "updatedAt": "2026-11-24T12:00:00+0000",
-            "desired": {"invincibility": False},
-        },
-        sort_keys=True,
-    ).encode("utf-8")
-    future_v8_path.write_bytes(future_v8_payload)
-    try:
-        hades2_service.load("FutureV8")
-    except UnsupportedSchemaVersionError as error:
-        assert error.kind == "Profile"
-    else:
-        raise AssertionError("future Hades II v8 profile was loaded")
-    assert future_v8_path.read_bytes() == future_v8_payload
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-swift-") as td:
     root = Path(td)

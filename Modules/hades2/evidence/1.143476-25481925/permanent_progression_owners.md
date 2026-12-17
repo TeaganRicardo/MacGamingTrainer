@@ -162,7 +162,7 @@ being omitted/refused, and Pickaxe rank 2 → 1 erasing ever-purchased history.
 The expanded typed-card RED also caught synthetic absent fields and incorrect
 assumed value types on unknown metadata.
 
-`test_hades2_save_arcana_equipment.py` exercises actual temporary Core Save
+`fixtures/save_offline_arcana_equipment.py` in `test_hades2_offline_save_contracts.py` exercises actual temporary Core Save
 query → Stage → review → Apply → reopen journeys: all six automatic rules,
 two-pass automatic dependencies, custom layouts, deterministic prerequisites,
 capacity, explicit-intent conflicts and retained baskets, missing table

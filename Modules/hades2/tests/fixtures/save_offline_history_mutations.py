@@ -1,12 +1,9 @@
 """Stored statistics are editable without replaying runs or unrelated totals."""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'Backend'))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_resolution import SaveProviderContext
 from core.save_service import CoreSaveService
@@ -14,6 +11,8 @@ from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, Lua
 from games.hades2.save_workspace import Hades2SaveWorkspace
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2 import save_advanced
+
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def table(values):
@@ -217,7 +216,3 @@ class HistoryMutationTests(unittest.TestCase):
         self.editor.document.lua_state['GameState']['FishingFails'] = 0
         with self.assertRaises(ValueError):
             self.editor.review()
-
-
-if __name__ == '__main__':
-    unittest.main()
