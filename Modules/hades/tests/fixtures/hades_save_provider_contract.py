@@ -1,6 +1,5 @@
 """Independent expected bytes and provider rows for a prebuilt Hades Save probe."""
 
-import ctypes
 import json
 from pathlib import Path
 import struct
@@ -8,7 +7,7 @@ import sys
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hades_save import Entries, RawNumber, build_save, container, lua, root_state, sized
+from hades_save import Entries, RawNumber, build_save, check_edited_save, container, root_state, roots, sized
 
 NAMES = ["Profile1.sav", "Profile23_Temp.sav", "Profile1.v.sav", "Profile1.v2.sav", "Profile4__.sav",
          "Profile1.sjson", "Profile1.ctrls", "Profile1_.sav", "Profile2.old.bak.sav", "Profile６.sav", "activeProfile"]
@@ -26,10 +25,6 @@ PHYSICAL = Entries([
 EXTRA_ROOTS = (b"\x81\x00", False, None)
 APPENDED = b"\xff\x81\x00"
 PHYSICAL_SAVE = build_save(state=PHYSICAL, extra=EXTRA_ROOTS)
-
-
-def roots(*nodes):
-    return bytes([len(nodes)]) + b"".join(lua(node) for node in nodes)
 
 
 def lz4_length(extra):
@@ -101,9 +96,6 @@ def check(root):
     assert output["cases"] == [
         {"editor": expected_editor, "members": NAMES, "snapshot": snapshot(slot)} for slot in SLOTS
     ], output["cases"]
-    decode = ctypes.CDLL("/usr/lib/libcompression.dylib").compression_decode_buffer
-    decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
-    decode.restype = ctypes.c_size_t
     runs_offset = struct.calcsize("<IQ") + len(sized(b"RoomPreRun\xff"))
     header_end = len(container(b"", compressed=b"")) - 4
     documents = cases()
@@ -119,14 +111,7 @@ def check(root):
         body = bytearray(original[8:])
         struct.pack_into("<I", body, runs_offset, 3)
         assert header.read_bytes() == b"SGB1" + struct.pack("<I", zlib.adler32(body)) + body, index
-        data = edited.read_bytes()
-        assert data[:4] == b"SGB1" and data[8:header_end] == body[:header_end - 8], index
-        assert struct.unpack_from("<I", data, 4)[0] == zlib.adler32(data[8:]), index
-        block = data[header_end + 4:]
-        assert struct.unpack_from("<I", data, header_end)[0] == len(block), index
-        result = ctypes.create_string_buffer(len(expected) + 1)
-        actual_count = decode(result, len(result), block, len(block), None, 0x101)  # LZ4_RAW
-        assert actual_count == len(expected) and result.raw[:actual_count] == expected, index
+        check_edited_save(edited, expected, header=body[:header_end - 8])
     print(f"Hades independent Save provider/codec: {len(SLOTS)} markers, {len(documents)} documents")
 
 

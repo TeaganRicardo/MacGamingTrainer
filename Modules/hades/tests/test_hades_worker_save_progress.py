@@ -10,9 +10,8 @@ from pathlib import Path
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades"
-sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Backend"), str(Path(__file__).parent / "fixtures")]
-from games.hades.save_document import HadesSaveDocument  # noqa: E402
-from hades_save import Entries, build_save  # noqa: E402
+sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
+from hades_save import Entries, build_save, check_edited_save, roots  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
 
@@ -195,21 +194,24 @@ if __name__ == "__main__":
             main,
         ])
         launch_fixture([binary, base], journey="hades.save_progress", provisional=True, env=dict(os.environ, HOME=str(base)), check=True)
-        saved = HadesSaveDocument.load(saves / "Profile1.sav").lua_state
-        state = saved["GameState"]
-        assert dict(state["TraitsTaken"].items()) == {"AthenaWeaponTrait": True, "PoseidonWeaponTrait": 7, "FutureTrait": 9}
-        assert dict(state["QuestStatus"].items()) == {"MeetOlympians": "CashedOut", "UnknownProphecy": "Future"}
-        assert dict(state["QuestsViewed"].items()) == {"MeetOlympians": True}
-        assert dict(state["Resources"].items()) == {"MetaPoints": 12}
-        assert dict(state["LifetimeResourcesGained"].items()) == {"MetaPoints": 13}
-        assert saved["CurrentRun"]["Hero"]["Traits"][1]["Name"] == "ZeusWeaponTrait"
-        assert saved["CurrentRun"]["Untouched"] == 3
-        equipment = HadesSaveDocument.load(saves / "Profile4.sav").lua_state
-        game = equipment["GameState"]
-        assert list(game["AssistUnlocks"].entries()) == [
-            ("SkellyAssistTrait", False), ("DusaAssistTrait", 2), ("DusaAssistTrait", 3),
-            ("FutureTrait", 6), ("SisyphusAssistTrait", 3),
-        ]
-        assert game["Resources"] == {"SuperGiftPoints": 9} and game["LastAssistTrait"] == "FuryAssistTrait"
-        assert game["Gift"] == {"NPC_Meg_01": {"Value": 7}}
-        assert equipment["CurrentRun"]["Hero"]["Traits"][1]["Name"] == "FuryAssistTrait"
+        check_edited_save(saves / "Profile1.sav", roots({
+            "GameState": {
+                "TraitsTaken": {"PoseidonWeaponTrait": 7, "FutureTrait": 9, "AthenaWeaponTrait": True},
+                "QuestStatus": {"UnknownProphecy": "Future", "MeetOlympians": "CashedOut"},
+                "QuestsViewed": {"MeetOlympians": True},
+                "Resources": {"MetaPoints": 12},
+                "LifetimeResourcesGained": {"MetaPoints": 13},
+            },
+            "CurrentRun": current,
+        }))
+        check_edited_save(saves / "Profile4.sav", roots({
+            "GameState": {
+                "AssistUnlocks": Entries([
+                    ("SkellyAssistTrait", False), ("DusaAssistTrait", 2), ("DusaAssistTrait", 3),
+                    ("FutureTrait", 6), ("SisyphusAssistTrait", 3),
+                ]),
+                "Resources": {"SuperGiftPoints": 9}, "LastAssistTrait": "FuryAssistTrait",
+                "Gift": {"NPC_Meg_01": {"Value": 7}},
+            },
+            "CurrentRun": {"Hero": {"Traits": [{"Name": "FuryAssistTrait"}]}},
+        }))

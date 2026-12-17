@@ -3,6 +3,7 @@
 Independent literal-only LZ4 and luabins writer follows the exact supported
 native writer layout documented in Modules/hades/evidence/save_editor.md.
 """
+import ctypes
 import struct
 import zlib
 
@@ -96,7 +97,29 @@ def root_state(amount=12, marker='fixed-source'):
     }
 
 
+def roots(*nodes):
+    return bytes([len(nodes)]) + b"".join(lua(node) for node in nodes)
+
+
 def build_save(amount=12, marker='fixed-source', *, state=None, extra=()):
     state = root_state(amount, marker) if state is None else state
-    nodes = (state, *extra)
-    return container(bytes([len(nodes)]) + b''.join(lua(node) for node in nodes))
+    return container(roots(state, *extra))
+
+
+def check_edited_save(path, expected, *, header=None):
+    """Check a synthetic SGB1 save without requiring the same compression choices."""
+    data = path.read_bytes()
+    if header is None:
+        header = container(b"", compressed=b"")[8:-4]
+    header_end = 8 + len(header)
+    assert data[:4] == b"SGB1" and data[8:header_end] == header, path
+    assert struct.unpack_from("<I", data, 4)[0] == zlib.adler32(data[8:]), path
+    block = data[header_end + 4:]
+    assert struct.unpack_from("<I", data, header_end)[0] == len(block), path
+    decode = ctypes.CDLL("/usr/lib/libcompression.dylib").compression_decode_buffer
+    decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
+    decode.restype = ctypes.c_size_t
+    # One extra byte distinguishes an exact match from truncated output.
+    result = ctypes.create_string_buffer(len(expected) + 1)
+    actual_count = decode(result, len(result), block, len(block), None, 0x101)  # LZ4_RAW
+    assert actual_count == len(expected) and result.raw[:actual_count] == expected, path
