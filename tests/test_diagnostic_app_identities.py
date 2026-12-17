@@ -12,9 +12,7 @@ def retag_module(raw, game_id):
     previous = raw["id"]
     raw["id"] = game_id
     raw["backend"]["adapter"] = raw["backend"]["adapter"].replace(f"games.{previous}.", f"games.{game_id}.", 1)
-    raw["commandContract"]["metadata"] = raw["commandContract"]["metadata"].replace(
-        f"games.{previous}.", f"games.{game_id}.", 1
-    )
+    raw["commandContract"]["metadata"] = f"games.{game_id}.command_contract:command_metadata"
     for resource in raw["appResources"]:
         name = resource["destination"]
         if name in (f"{previous}.zh-CN.json", f"{previous}.en.json"):

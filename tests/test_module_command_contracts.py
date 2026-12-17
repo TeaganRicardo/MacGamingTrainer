@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 from pathlib import Path
 import re
@@ -15,37 +16,66 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend")]
 
-from command_metadata import CommandContractSpec  # noqa: E402
+from command_metadata import CommandContractSpec, load_command_rows  # noqa: E402
+from core.command_contract import command_metadata, command_spec  # noqa: E402
 from core.module_location import ModuleLocation, use_module_location  # noqa: E402
+from core.registry import create_adapter  # noqa: E402
 from core.save_editor import CatalogSaveWorkspace  # noqa: E402
-from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
-from legacy_module_contract_helpers import check_command_budget_audit  # noqa: E402
+from core.structured_save_edit import SaveEditorWorkspaceRegistry  # noqa: E402
 from module_contract_helpers import verify_command_swift_flags  # noqa: E402
 from reference_module_project import MODULE_ID, create_project  # noqa: E402
 
 
 def check_reference_editor_budgets(project: Path) -> None:
+    module = project / "Modules" / MODULE_ID
+    rows = load_command_rows(module / "module.json")
     with use_module_location(ModuleLocation(project / "Modules", "source")):
-        from games.reference_fixture import command_contract as contract
+        from games.reference_fixture import cheats
 
-    for row in contract.command_metadata():
-        name = row["name"]
-        if name.startswith("save_editor_"):
+    def audit(commands):
+        with tempfile.TemporaryDirectory(prefix="mgt-reference-command-budgets-") as home:
+            with closing(create_adapter(MODULE_ID, project / "Modules", home=Path(home))) as adapter:
+                if adapter.save_workspaces is None:
+                    return
+        required = {name for name in SaveEditorWorkspaceRegistry.STANDARD_COMMANDS if name.startswith("save_editor_")}
+        metadata = {row["name"]: row for row in commands}
+        assert required <= metadata.keys(), sorted(required - metadata.keys())
+        for name in required:
+            row = metadata[name]
             assert row["timeoutSeconds"] == {"save_editor_open": 35, "save_editor_close": 10}.get(name, 30), name
+            assert row["requiresTrustedTarget"] is False and row["requiresTargetOwnership"] is False, name
 
-    # Removing an operation from both tables must still fail for a workspace
-    # editor. A backup-only adapter has no such obligation.
-    specs = contract._COMMAND_SPECS
-    without_close = tuple(spec for spec in specs if spec.name != "save_editor_close")
-    with patch.object(contract, "_COMMAND_SPECS", without_close), TestCase().assertRaisesRegex(
-        AssertionError, "save_editor_close"
-    ):
-        check_command_budget_audit(MODULE_ID, root=project)
-    without_editor = tuple(spec for spec in specs if not spec.name.startswith("save_editor_"))
-    with patch.object(contract, "_COMMAND_SPECS", without_editor), patch.object(
-        CatalogSaveWorkspace, "registry", return_value=None
-    ):
-        check_command_budget_audit(MODULE_ID, root=project)
+    audit(rows)
+    # Matching generated files alone wouldn't catch a missing workspace operation.
+    with TestCase().assertRaisesRegex(AssertionError, "save_editor_close"):
+        audit([row for row in rows if row["name"] != "save_editor_close"])
+    with patch.object(CatalogSaveWorkspace, "registry", return_value=None):
+        audit([row for row in rows if not row["name"].startswith("save_editor_")])
+
+    # Compare the passive controls to the independent synthetic Python catalog.
+    observed_controls = {row["name"]: row["controls"] for row in rows if "controls" in row}
+    expected_rows = command_metadata(
+        [command_spec(name, timeout=6) for name in observed_controls],
+        standard_controls=cheats.REFERENCE_FIXTURE_CHEAT_CATALOG,
+    )
+    expected_controls = {row["name"]: row["controls"] for row in expected_rows if "controls" in row}
+    assert observed_controls == json.loads(json.dumps(expected_controls))
+    assert set(cheats._command_names()) == {row["name"] for row in rows}
+
+    resource = module / "commands.json"
+    original = resource.read_bytes()
+    try:
+        resource.unlink()
+        with TestCase().assertRaises(FileNotFoundError):
+            cheats._command_names()
+        resource.write_text('{"name":"not-an-array"}')
+        with TestCase().assertRaisesRegex(ValueError, "expected a nonempty list of named commands"):
+            cheats._command_names()
+        resource.write_text(json.dumps([row for row in rows if row["name"] != next(iter(observed_controls))]))
+        with TestCase().assertRaisesRegex(ValueError, "Cheat catalog references unknown commands"):
+            cheats.REFERENCE_FIXTURE_CHEAT_CATALOG.validate_commands(cheats._command_names())
+    finally:
+        resource.write_bytes(original)
 
 
 def test_reference_module_command_contract_codegen_parity() -> None:
@@ -55,7 +85,6 @@ def test_reference_module_command_contract_codegen_parity() -> None:
         project = Path(tmp) / "project"
         module = create_project(project)
         check_reference_editor_budgets(project)
-        check_legacy_command_metadata(module / "module.json")
         checked_in = module / "frontend/Generated/ReferenceFixtureCommand.generated.swift"
         out = Path(tmp) / "ReferenceFixtureCommand.generated.swift"
         subprocess.run(
@@ -64,7 +93,6 @@ def test_reference_module_command_contract_codegen_parity() -> None:
             check=True,
         )
         assert out.read_bytes() == checked_in.read_bytes(), "reference_fixture command contract drifted"
-        check_command_budget_audit(MODULE_ID, root=project)
         verify_command_swift_flags(
             "ReferenceFixture",
             [checked_in],
@@ -126,6 +154,16 @@ def test_codegen_without_legacy_backend() -> None:
         assert result.returncode == 0, result.stderr
         assert {path: path.read_bytes() for path in checked_in} == checked_in
         assert generate("--check").returncode == 0
+
+        # The synthetic Reference sentinel does not relax other module manifests.
+        other = next(path for path in modules.glob("*/module.json") if path.parent.name != MODULE_ID)
+        original = other.read_bytes()
+        raw = json.loads(original)
+        raw["commandContract"]["metadata"] = "commands.json"
+        other.write_text(json.dumps(raw), encoding="utf-8")
+        rejected = generate("--check")
+        assert rejected.returncode == 2 and "metadata must look like" in rejected.stderr, rejected
+        other.write_bytes(original)
 
         metadata = modules / MODULE_ID / "commands.json"
         rows = json.loads(metadata.read_text())

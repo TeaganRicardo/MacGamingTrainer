@@ -70,7 +70,7 @@ Start with the existing cheat catalog, not another list of controls.
 | Owner | What to change |
 | --- | --- |
 | `backend/cheats.py` | Stable control and shortcut IDs, label key, action and its parameter, initial value and closed integer bounds. Keep aliases here. Label text comes from both manifest-declared module translation tables. |
-| `backend/command_contract.py` | Own the command and its budget, trust and offline policy. Pass only ordinary integer values and Boolean toggles to `command_metadata(..., standard_controls=...)`. The existing manifest selects this projection for both builds. |
+| `commands.json` | Own the command, timeout, and admission declarations. The Reference manifest names this passive input. Both Swift builders read it, and the legacy fixture checks its catalog's command names against the same resource. |
 | `frontend/ReferenceFixtureCheats.swift` and Views | Choose icons, grouping and the shared metric or toggle renderer. Use the generated label, ID, payload and bounds for the row, search, shortcut and send path. Preset choices remain explicit module policy. |
 | Model and adapters | Keep admission, pending intent, observed state and persistence explicit. Gold is not a profile setting and has no visible value before connection. The toggle keeps profile key `enabled` and shortcut `toggleFeature`; Disable All always turns it off, regardless of its initial value. |
 

@@ -6,7 +6,15 @@ import json
 from core.cheats import CheatBackendAction, CheatCatalog, CheatDefinition, CheatLabel
 from core.module_manifest import GameModuleManifest, module_manifest_path
 
-from .command_contract import COMMAND_SPECS
+def _command_names():
+    manifest = GameModuleManifest.load(module_manifest_path(__package__))
+    path = manifest.module_resource_path('commands.json')
+    rows = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(rows, list) or not rows or any(
+        not isinstance(row, dict) or not isinstance(row.get('name'), str) or not row['name'] for row in rows
+    ):
+        raise ValueError(f'{path}: expected a nonempty list of named commands')
+    return tuple(row['name'] for row in rows)
 
 
 @lru_cache(maxsize=2)
@@ -39,4 +47,4 @@ SAMPLE_FEATURE = CheatDefinition(
 )
 
 REFERENCE_FIXTURE_CHEAT_CATALOG = CheatCatalog((SAMPLE_FEATURE, GOLD))
-REFERENCE_FIXTURE_CHEAT_CATALOG.validate_commands(COMMAND_SPECS)
+REFERENCE_FIXTURE_CHEAT_CATALOG.validate_commands(_command_names())

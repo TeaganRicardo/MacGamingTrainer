@@ -62,9 +62,13 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
                 "source": "Modules/reference_fixture/frontend/Presentation/Localization/reference_fixture.en.json",
                 "destination": "reference_fixture.en.json",
             },
+            {
+                "source": "Modules/reference_fixture/commands.json",
+                "destination": "commands.json",
+            },
         ]
         assert normalized["commandContract"] == {
-            "metadata": "games.reference_fixture.command_contract:command_metadata",
+            "metadata": "commands.json",
             "enumName": "ReferenceFixtureCommand",
             "defaultTimeoutSeconds": 6.0,
         }
@@ -103,7 +107,10 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         assert "saveManagement" not in minimal_normalized
         manifest_path.write_text(json.dumps(base_manifest), encoding="utf-8")
 
-        runtime = stage_project(project, Path(td) / "Reference.app/Contents/Resources")
+        resources = Path(td) / "Reference.app/Contents/Resources"
+        runtime = stage_project(project, resources)
+        assert (resources / "Modules" / MODULE_ID / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
+        assert not (resources / "Modules" / MODULE_ID / "backend/command_contract.py").exists()
         subprocess.run(
             [
                 sys.executable,
