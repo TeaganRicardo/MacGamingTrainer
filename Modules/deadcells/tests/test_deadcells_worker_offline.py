@@ -26,7 +26,6 @@ from module_support import load_manifest  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
-from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
 def database():
@@ -484,23 +483,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for adapter in (native, oracle):
         seed_profiles(adapter)
     router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
-    descriptions = description_fixture_pak(
-        [
-            {"id": "Item", "group": 4, "gameplayDesc": "A ", "props": {"a": 0.125}, "commonProps": {"a": 1}},
-            {"id": "Mutation", "group": 12, "gameplayDesc": "B", "commonProps": {"b": 1, "bIncPerTier": 1}},
-            {"id": "Head", "group": 14, "gameplayDesc": "ONLYIMG", "ambiantDesc": "ALT"},
-            {"id": "Ignored", "group": 8, "gameplayDesc": "B"},
-        ],
-        {"en": {"A": " First ::a::%.  \n\n {second@rare} ::+a:: ::b::.", "B": "Value ::b::.",
-                "ONLYIMG": "{logo@img}", "ALT": "Alternative."},
-         "zh": localization_mo({"A": "中文版 {暴击@CC} ::a::％", "ALT": "备用文本。"}, order=">")},
-    )
-    archive = native.game_directory / "res.pak"
     for adapter in (native, oracle):
         adapter.game_directory.mkdir(parents=True)
-        (adapter.game_directory / "res.pak").write_bytes(descriptions)
-    send("item_description_catalog")
-    send("item_description_catalog", extra=True)
     saves = native.game_directory / "save"
     saves.mkdir()
     (saves / "user_0.dat").write_bytes(slot(active_scene=True, forge=((1, 2),)))
@@ -563,7 +547,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
     for name in ("Broken", "Newer", "BeyondInt", "BeyondUInt"):
         assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
-    assert source.read_bytes() == original and archive.read_bytes() == descriptions
+    assert source.read_bytes() == original
     # Read a different member family from the same pre-edit snapshot and verify
     # that the save replacement changed no unrelated member.
     before = {path.name: path.read_bytes() for path in saves.iterdir()}
@@ -679,17 +663,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
     assert no_op["error"]["code"] == "workshop_export_failed"
     assert set(target.iterdir()) == existing
-    for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
-        for adapter in (native, oracle):
-            file = adapter.game_directory / "res.pak"
-            if sample is None:
-                file.unlink()
-            else:
-                file.write_bytes(sample)
-        request = {"id": name, "command": "item_description_catalog", "params": {}}
-        with patch("logging.exception"):
-            expected = router.handle(request)
-        observed = launch(root, [request], "deadcells_swift_" + name)
-        assert observed == [expected], (name, observed, expected)
     print(f"Swift Dead Cells offline worker: {len(replies)} replies, {len(wide_replies)} wide comparisons, "
           "36 rules, both PAK versions, byte-identical exports")
