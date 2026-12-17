@@ -81,7 +81,7 @@ def exercise(args, base: Path, report: dict) -> None:
             {"id": "mutation", "command": "set_gold", "params": {"value": 42}},
         ]
     if args.scenario == "reference-save":
-        from test_reference_module_save_editor import ORIGINAL
+        from reference_save_vectors import ORIGINAL
 
         slot = home / "ReferenceFixture/Saves/Slot1.json"
         slot.parent.mkdir(parents=True)

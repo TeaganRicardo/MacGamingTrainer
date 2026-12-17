@@ -8,6 +8,14 @@ import Foundation
 
     static func main() throws {
         let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let action = CommandLine.arguments[2]
+        if action == "reference-editor" {
+            return try exerciseReferenceSave(
+                home: home,
+                manifest: URL(fileURLWithPath: CommandLine.arguments[3]),
+                expected: URL(fileURLWithPath: CommandLine.arguments[4])
+            )
+        }
         let root = home.appendingPathComponent("fixture")
         let spec = SaveManagement(roots: [.init(id: "main", path: root.path, include: ["*.json", "extras/*.json"])],
                                   hotBackup: true, restorePolicy: "stoppedOnly", stagedRestore: true)
@@ -24,7 +32,6 @@ import Foundation
         func replace(_ number: Int, verify: () throws -> Void = {}) throws -> SaveObject {
             try service.replace([key: value(number)], expectedPaths: [key: file.physicalPath], verify: verify)
         }
-        let action = CommandLine.arguments[2]
         if action == "paired" { return try exercisePairedDraft(service, home: home) }
         if action == "retention-future" {
             do {

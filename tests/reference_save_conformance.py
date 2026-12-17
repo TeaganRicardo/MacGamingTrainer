@@ -9,7 +9,7 @@ from reference_module_project import MODULE_ID
 from reference_replay import receipt
 from save_conformance import check_bytes, check_reply, require_mismatch
 from Tools.headless_worker import WorkerSession
-from test_reference_module_save_editor import ORIGINAL, UPDATED
+from reference_save_vectors import ORIGINAL, UPDATED
 
 SOURCE = {"rootId": "main", "relativePath": "Slot1.json"}
 INDEPENDENT = {"ok": True, "targetScope": {"kind": "independent"}}

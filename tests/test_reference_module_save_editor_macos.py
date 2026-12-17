@@ -10,7 +10,7 @@ from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from reference_module_project import MODULE_ID, create_project, stage_project
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
-from test_reference_module_save_editor import ORIGINAL, UPDATED
+from reference_save_vectors import ORIGINAL, UPDATED
 
 MGT_PLATFORM = "macos"
 

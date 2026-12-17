@@ -281,7 +281,7 @@ def exercise_host(root, checkout, worker, manifest, env):
 
     # Opposite directions on disjoint disposable trees. Each worker reads
     # checkpoints made by its peer, then migrates back to the initial worker.
-    from test_reference_module_save_editor import ORIGINAL
+    from reference_save_vectors import ORIGINAL
     spec = json.loads(manifest.read_text())
     spec["saveManagement"]["roots"].append(
         {"id": "mirror", "path": "~/ReferenceFixture/Mirror", "include": ["Slot1.json"]}
