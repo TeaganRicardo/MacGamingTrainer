@@ -1,0 +1,874 @@
+{
+  "history": {
+    "outcomes": {
+      "1": [
+        "冥界 · 通关",
+        "Underworld · Cleared"
+      ],
+      "2": [
+        "冥界 · 未通关",
+        "Underworld · Failed"
+      ],
+      "3": [
+        "地表 · 通关",
+        "Surface · Cleared"
+      ],
+      "4": [
+        "地表 · 未通关",
+        "Surface · Failed"
+      ],
+      "5": [
+        "试炼 · 完成",
+        "Bounty · Cleared"
+      ],
+      "6": [
+        "试炼 · 未完成",
+        "Bounty · Failed"
+      ],
+      "7": [
+        "冥界试炼 · 完成",
+        "Underworld bounty · Cleared"
+      ],
+      "8": [
+        "地表试炼 · 完成",
+        "Surface bounty · Cleared"
+      ],
+      "9": [
+        "梦境 · 完成",
+        "Dream · Cleared"
+      ],
+      "10": [
+        "梦境 · 未完成",
+        "Dream · Failed"
+      ]
+    },
+    "lifetime": {
+      "UseCount": [
+        "使用次数",
+        "Runs used"
+      ],
+      "ClearCount": [
+        "通关次数",
+        "Clears"
+      ],
+      "ClearCountUnderworld": [
+        "冥界通关次数",
+        "Underworld clears"
+      ],
+      "ClearCountSurface": [
+        "地表通关次数",
+        "Surface clears"
+      ],
+      "FastestTimeUnderworld": [
+        "冥界最快时间（秒）",
+        "Fastest Underworld time (seconds)"
+      ],
+      "FastestTimeSurface": [
+        "地表最快时间（秒）",
+        "Fastest Surface time (seconds)"
+      ],
+      "HighestShrinePointsUnderworld": [
+        "冥界最高恐惧值",
+        "Highest Underworld Fear"
+      ],
+      "HighestShrinePointsSurface": [
+        "地表最高恐惧值",
+        "Highest Surface Fear"
+      ]
+    },
+    "gathering": {
+      "fishing": [
+        [
+          "垂钓记录",
+          "Fishing history"
+        ],
+        {
+          "FishingSuccesses": [
+            "成功次数",
+            "Successes"
+          ],
+          "FishingSuccessesManual": [
+            "亲自成功次数",
+            "Manual successes"
+          ],
+          "FishingSuccessesFamiliar": [
+            "魔宠成功次数",
+            "Familiar successes"
+          ],
+          "FishingFails": [
+            "失败次数",
+            "Failures"
+          ]
+        }
+      ],
+      "exorcism": [
+        [
+          "引魂记录",
+          "Shade pacification history"
+        ],
+        {
+          "ExorcismSuccesses": [
+            "成功次数",
+            "Successes"
+          ],
+          "ExorcismSuccessesManual": [
+            "亲自成功次数",
+            "Manual successes"
+          ],
+          "ExorcismSuccessesFamiliar": [
+            "魔宠成功次数",
+            "Familiar successes"
+          ],
+          "ExorcismFails": [
+            "失败次数",
+            "Failures"
+          ]
+        }
+      ],
+      "harvest": [
+        [
+          "采集记录",
+          "Harvest history"
+        ],
+        {
+          "HarvestSuccesses": [
+            "成功次数",
+            "Successes"
+          ],
+          "HarvestSuccessesManual": [
+            "亲自成功次数",
+            "Manual successes"
+          ],
+          "HarvestSuccessesFamiliar": [
+            "魔宠成功次数",
+            "Familiar successes"
+          ]
+        }
+      ]
+    }
+  },
+  "arcana": {
+    "layout": [
+      [
+        "ChanneledCast",
+        "HealthRegen",
+        "LowManaDamageBonus",
+        "CastCount",
+        "SorceryRegenUpgrade"
+      ],
+      [
+        "CastBuff",
+        "BonusHealth",
+        "BonusDodge",
+        "ManaOverTime",
+        "MagicCrit"
+      ],
+      [
+        "SprintShield",
+        "LastStand",
+        "MaxHealthPerRoom",
+        "StatusVulnerability",
+        "ChanneledBlock"
+      ],
+      [
+        "DoorReroll",
+        "StartingGold",
+        "MetaToRunUpgrade",
+        "RarityBoost",
+        "BonusRarity"
+      ],
+      [
+        "TradeOff",
+        "ScreenReroll",
+        "LowHealthBonus",
+        "EpicRarityBoost",
+        "CardDraw"
+      ]
+    ],
+    "cards": {
+      "ChanneledCast": [
+        1,
+        null
+      ],
+      "HealthRegen": [
+        1,
+        null
+      ],
+      "LowManaDamageBonus": [
+        2,
+        null
+      ],
+      "CastCount": [
+        3,
+        null
+      ],
+      "SorceryRegenUpgrade": [
+        0,
+        "neighbor"
+      ],
+      "CastBuff": [
+        2,
+        null
+      ],
+      "BonusHealth": [
+        2,
+        null
+      ],
+      "BonusDodge": [
+        1,
+        null
+      ],
+      "ManaOverTime": [
+        5,
+        null
+      ],
+      "MagicCrit": [
+        2,
+        null
+      ],
+      "SprintShield": [
+        1,
+        null
+      ],
+      "LastStand": [
+        4,
+        null
+      ],
+      "MaxHealthPerRoom": [
+        0,
+        "costs1to5"
+      ],
+      "StatusVulnerability": [
+        5,
+        null
+      ],
+      "ChanneledBlock": [
+        3,
+        null
+      ],
+      "DoorReroll": [
+        3,
+        null
+      ],
+      "StartingGold": [
+        5,
+        null
+      ],
+      "MetaToRunUpgrade": [
+        3,
+        null
+      ],
+      "RarityBoost": [
+        5,
+        null
+      ],
+      "BonusRarity": [
+        0,
+        "duplicates2"
+      ],
+      "TradeOff": [
+        0,
+        "allNeighbors"
+      ],
+      "ScreenReroll": [
+        4,
+        null
+      ],
+      "LowHealthBonus": [
+        4,
+        null
+      ],
+      "EpicRarityBoost": [
+        0,
+        "otherRowOrColumn"
+      ],
+      "CardDraw": [
+        0,
+        "oneToThree"
+      ]
+    },
+    "caches": {
+      "MetaUpgradeUnlockedCountCache": [
+        "Arcana unlocked count",
+        "阿卡那牌已解锁数量"
+      ],
+      "MetaUpgradeMaxLevelCountCache": [
+        "Arcana maximum-level count",
+        "阿卡那牌满级数量"
+      ],
+      "MetaUpgradeCostCache": [
+        "Arcana equipped cost",
+        "阿卡那牌已装备消耗"
+      ],
+      "MetaUpgradeLimitLevel": [
+        "Grasp purchased level",
+        "悟性已购等级"
+      ],
+      "MaxMetaUpgradeCostCache": [
+        "Grasp capacity",
+        "悟性容量"
+      ],
+      "MetaUpgradeCardLayout": [
+        "Arcana card layout",
+        "阿卡那牌布局"
+      ]
+    }
+  },
+  "equipment": {
+    "weapons": {
+      "WeaponStaffSwing": [
+        "BaseStaffAspect",
+        "StaffClearCastAspect",
+        "StaffSelfHitAspect",
+        "StaffRaiseDeadAspect"
+      ],
+      "WeaponDagger": [
+        "DaggerBackstabAspect",
+        "DaggerBlockAspect",
+        "DaggerHomingThrowAspect",
+        "DaggerTripleAspect"
+      ],
+      "WeaponTorch": [
+        "TorchSpecialDurationAspect",
+        "TorchDetonateAspect",
+        "TorchSprintRecallAspect",
+        "TorchAutofireAspect"
+      ],
+      "WeaponAxe": [
+        "AxeRecoveryAspect",
+        "AxeArmCastAspect",
+        "AxePerfectCriticalAspect",
+        "AxeRallyAspect"
+      ],
+      "WeaponLob": [
+        "LobAmmoBoostAspect",
+        "LobCloseAttackAspect",
+        "LobImpulseAspect",
+        "LobGunAspect"
+      ],
+      "WeaponSuit": [
+        "BaseSuitAspect",
+        "SuitHexAspect",
+        "SuitMarkCritAspect",
+        "SuitComboAspect"
+      ]
+    },
+    "tools": [
+      "ToolExorcismBook",
+      "ToolFishingRod",
+      "ToolPickaxe",
+      "ToolShovel"
+    ],
+    "familiars": [
+      "CatFamiliar",
+      "FrogFamiliar",
+      "RavenFamiliar",
+      "HoundFamiliar",
+      "PolecatFamiliar"
+    ],
+    "familiarUpgrades": {
+      "CatFamiliar": [
+        "CatLastStandHeal",
+        "CatUses",
+        "CatAttack"
+      ],
+      "FrogFamiliar": [
+        "FrogHealthBonus",
+        "FrogUses",
+        "FrogDamage"
+      ],
+      "RavenFamiliar": [
+        "RavenCritChanceBonus",
+        "RavenUses",
+        "RavenAttack"
+      ],
+      "HoundFamiliar": [
+        "HoundManaBonus",
+        "HoundUses",
+        "HoundAttack"
+      ],
+      "PolecatFamiliar": [
+        "PolecatDodgeBonus",
+        "PolecatUses",
+        "PolecatDamage"
+      ]
+    },
+    "familiarTools": {
+      "FrogFamiliar": "ToolExorcismBook",
+      "CatFamiliar": "ToolFishingRod",
+      "RavenFamiliar": "ToolPickaxe",
+      "HoundFamiliar": "ToolShovel",
+      "PolecatFamiliar": "ToolHarvest"
+    },
+    "familiarDescriptions": {
+      "FrogFamiliar": "HealthFamiliar",
+      "CatFamiliar": "LastStandFamiliar",
+      "RavenFamiliar": "CritFamiliar",
+      "HoundFamiliar": "DigFamiliar",
+      "PolecatFamiliar": "DodgeFamiliar"
+    }
+  },
+  "relationships": {
+    "actionLabels": {
+      "SpecialInteractSalute": [
+        "NPCUseTextSpecial",
+        "致意",
+        "Salute"
+      ],
+      "SpecialInteractSaluteInterrupt": [
+        "NPCUseTextSpecial",
+        "致意",
+        "Salute"
+      ],
+      "SpecialInteractSaluteBroker": [
+        "SpecialInteractShade",
+        "致意",
+        "Salute"
+      ],
+      "SpecialInteractShade": [
+        "SpecialInteractShade",
+        "致意",
+        "Salute"
+      ],
+      "SpecialInteractThreatenChronos": [
+        "ChronosUseTextSpecial",
+        "警告",
+        "Warn"
+      ],
+      "HugPersephone": [
+        "PersephoneUseTextSpecial",
+        "问候",
+        "Greet"
+      ],
+      "HugZagreus": [
+        "ZagreusUseTextSpecial",
+        "问候",
+        "Greet"
+      ],
+      "AttemptPetCerberusThread": [
+        "UseCerberusSpecial_True",
+        "爱抚",
+        "Pet"
+      ],
+      "UseArtemisJoinSong": [
+        "ArtemisSingingUseTextSpecial",
+        "合唱",
+        "Join In"
+      ],
+      "UseCosmeticsShop": [
+        "DoraUseTextSpecial",
+        "装饰",
+        "Decorate"
+      ],
+      "PlantAdmirePresentation": [
+        "GardenPlotSpecial",
+        "欣赏",
+        "Admire"
+      ],
+      "UseGhostEavesdropper": [
+        "UseGhostEavesdropper",
+        "致意",
+        "Salute"
+      ],
+      "UseExorcisedGhostsPreRun": [
+        "UseExorcisedGhostsPreRun",
+        "致意",
+        "Salute"
+      ],
+      "UseGhostInspectPoint": [
+        "UseGhostInspectPoint",
+        "致意",
+        "Salute"
+      ],
+      "SpecialInteractChangeNextRunRNG": [
+        "WorldUpgradeChangeNextRunRNG",
+        "命运无常",
+        "Acceptance of Another Fate"
+      ],
+      "UseHadesFountain": [
+        null,
+        "饮用喷泉",
+        "Drink from the fountain"
+      ],
+      "SpecialInteractDieHardFanShade": [
+        "SpecialInteractShade",
+        "致意",
+        "Salute"
+      ],
+      "SpecialInteractDieHardFanShadeSendToElysium": [
+        null,
+        "送别",
+        "Send-off"
+      ],
+      "PetFamiliarFrog": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "FrogFamiliarSpecialInteractUnlockedInHub": [
+        "FamiliarUseTextSpecial",
+        "倾诉",
+        "Confide"
+      ],
+      "CatFamiliarSpecialInteractLockedInRun": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "CatFamiliarSpecialInteractUnlockedInHub": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "RavenFamiliarSpecialInteractLockedInRun": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "RavenFamiliarSpecialInteractUnlockedInHub": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "HoundFamiliarSpecialInteractLockedInRun": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "HoundFamiliarSpecialInteractUnlockedInHub": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "PolecatFamiliarSpecialInteractLockedInRun": [
+        null,
+        "爱抚",
+        "Pet"
+      ],
+      "PolecatFamiliarSpecialInteractUnlockedInHub": [
+        null,
+        "爱抚",
+        "Pet"
+      ]
+    },
+    "ownerLabels": {
+      "BartenderShade01": [
+        "Bartender",
+        "灵魂调配师",
+        "Spirit Mixer"
+      ],
+      "CrossroadsFountainWall01": [
+        "Fountain",
+        "泉水",
+        "Fountain"
+      ],
+      "DieHardFanShade": [
+        null,
+        "忠实观众阴魂",
+        "Devoted fan shade"
+      ],
+      "GameStatsScreen": [
+        "GameStatsScreen_Title",
+        "归档轶事",
+        "Archived Trivia"
+      ],
+      "GhostInspectPoint": [
+        null,
+        "阴魂",
+        "Shades"
+      ],
+      "HubGardenPlot": [
+        "GardenPlots",
+        "土壤",
+        "Soil Plots"
+      ],
+      "Market": [
+        "Broker",
+        "残魂商人",
+        "Wretched Broker"
+      ],
+      "MusicPlayerScreen": [
+        null,
+        "乐师阴魂",
+        "Musician shade"
+      ],
+      "RunHistoryScreen": [
+        "RunHistoryScreen_Title",
+        "过往成果",
+        "Past Deeds"
+      ],
+      "NPC_Cerberus_Story_01": [
+        "NPC_Cerberus_Field_01",
+        "刻耳柏洛斯",
+        "Cerberus"
+      ],
+      "NPC_Melinoe_Story_01": [
+        "PlayerUnit",
+        "墨利诺厄",
+        "Melinoë"
+      ]
+    },
+    "contextLabels": {
+      "NPC_Arachne_01": [
+        "BiomeF",
+        "厄瑞玻斯",
+        "Erebus"
+      ],
+      "NPC_Arachne_Home_01": [
+        "Crossroads",
+        "三岔路口",
+        "Crossroads"
+      ],
+      "NPC_Artemis_01": [
+        "Crossroads",
+        "三岔路口",
+        "Crossroads"
+      ],
+      "NPC_Artemis_Field_01": [
+        null,
+        "途中授予祝福",
+        "Boon encounter"
+      ],
+      "NPC_Cerberus_Field_01": [
+        "BiomeI",
+        "塔耳塔罗斯",
+        "Tartarus"
+      ],
+      "NPC_Cerberus_Story_01": [
+        null,
+        "冥府重逢",
+        "House reunion"
+      ],
+      "NPC_Chronos_01": [
+        null,
+        "早期邂逅与时间异象",
+        "Earlier encounters & time anomalies"
+      ],
+      "NPC_Chronos_Story_01": [
+        null,
+        "往事与终局",
+        "Memories & finale"
+      ],
+      "NPC_Chronos_02": [
+        null,
+        "结局后的邂逅",
+        "Encounters after the ending"
+      ],
+      "NPC_Hades_Field_01": [
+        "BiomeI",
+        "塔耳塔罗斯",
+        "Tartarus"
+      ],
+      "NPC_Hades_Story_01": [
+        null,
+        "终局剧情",
+        "Finale scene"
+      ],
+      "NPC_Hades_02": [
+        null,
+        "回忆与重逢",
+        "Memories & reunion"
+      ],
+      "NPC_Hecate_01": [
+        null,
+        "三岔路口与往事",
+        "Crossroads & memories"
+      ],
+      "NPC_Hecate_Story_01": [
+        null,
+        "捉迷藏与终局",
+        "Hide-and-seek & finale"
+      ],
+      "HermesUpgrade": [
+        null,
+        "祝福选择",
+        "Boon selection"
+      ],
+      "NPC_Hermes_01": [
+        null,
+        "当面会面",
+        "In-person encounter"
+      ],
+      "NPC_Hypnos_01": [
+        "Crossroads",
+        "三岔路口",
+        "Crossroads"
+      ],
+      "NPC_Hypnos_02": [
+        null,
+        "梦境第一层",
+        "First dream layer"
+      ],
+      "NPC_Hypnos_03": [
+        null,
+        "梦境第二层",
+        "Second dream layer"
+      ],
+      "NPC_Hypnos_04": [
+        null,
+        "最终梦境与苏醒",
+        "Final dream & awakening"
+      ],
+      "NPC_Hypnos_DreamRun": [
+        null,
+        "梦境挑战",
+        "Dream runs"
+      ],
+      "NPC_Narcissus_01": [
+        "BiomeG",
+        "俄刻阿诺斯",
+        "Oceanus"
+      ],
+      "NPC_Narcissus_Field_01": [
+        null,
+        "与回声相会",
+        "Visiting Echo"
+      ],
+      "NPC_Melinoe_Story_01": [
+        null,
+        "童年",
+        "Childhood"
+      ],
+      "NPC_Nyx_01": [
+        null,
+        "往事中的噩梦",
+        "Nightmare memory"
+      ],
+      "NPC_Nyx_Story_01": [
+        null,
+        "重逢与混沌邂逅",
+        "Reunion & Chaos visits"
+      ],
+      "SpellDrop": [
+        "SpellScreenMenu_Title",
+        "月之礼赠",
+        "Gifts of the Moon"
+      ],
+      "NPC_Selene_01": [
+        null,
+        "当面会面",
+        "In-person encounter"
+      ],
+      "NPC_Zagreus_Past_01": [
+        null,
+        "跨越时间的梦中会面",
+        "Dreams across time"
+      ],
+      "NPC_Zagreus_01": [
+        null,
+        "终局重逢",
+        "Reunion in the ending"
+      ],
+      "NPC_Zeus_01": [
+        null,
+        "对战堤丰",
+        "Typhon battle"
+      ],
+      "NPC_Zeus_Story_01": [
+        "BiomePalace",
+        "宙斯圣殿",
+        "The Palace of Zeus"
+      ]
+    },
+    "nonConversationHosts": [
+      "NPC_HorseAndChariot_01",
+      "NPC_LeopardGuest"
+    ]
+  },
+  "narrative": {
+    "flagDescriptors": {
+      "AcquiredMixerForCirceQuest": [
+        "story",
+        "已为喀耳刻任务取得材料",
+        "Acquired material for Circe's request"
+      ],
+      "AcquiredMixerForMedeaQuest": [
+        "story",
+        "已为美狄亚任务取得材料",
+        "Acquired material for Medea's request"
+      ],
+      "HasMultiPlanted": [
+        "progress",
+        "曾同时种植多株植物",
+        "Has planted multiple plants together"
+      ],
+      "HasPinnedAnyBoon": [
+        "interface",
+        "曾标记祝福",
+        "Has pinned a boon"
+      ],
+      "HasShuffledMusicPlayer": [
+        "interface",
+        "曾随机播放音乐",
+        "Has shuffled the music player"
+      ],
+      "HasUpgradedCards": [
+        "progress",
+        "曾升级塔罗牌",
+        "Has upgraded an Arcana card"
+      ],
+      "HasUsedSaveFirstSystem": [
+        "progress",
+        "曾使用纪念品保留功能",
+        "Has used the Keepsake save-first feature"
+      ],
+      "HasUsedWeaponShopNavigation": [
+        "interface",
+        "已使用武器商店导航",
+        "Has used weapon-shop navigation"
+      ],
+      "InspectedMetaUpgrade": [
+        "interface",
+        "曾查看塔罗牌升级",
+        "Has inspected an Arcana upgrade"
+      ],
+      "MetaUpgradeExpandPsycheHint": [
+        "interface",
+        "已显示塔罗牌扩容提示",
+        "Arcana capacity hint displayed"
+      ],
+      "SecondUpgradeReminder": [
+        "interface",
+        "已显示第二次升级提醒",
+        "Second card-upgrade reminder shown"
+      ],
+      "SeenElementalIcons": [
+        "interface",
+        "曾看到元素标识",
+        "Has seen elemental icons"
+      ],
+      "SeenUnityBoons": [
+        "story",
+        "曾见过联动祝福提示",
+        "Has seen unity boon presentation"
+      ],
+      "UsedSlowAgainstChronos": [
+        "story",
+        "曾对克洛诺斯使用减速",
+        "Has used slowdown against Chronos"
+      ]
+    },
+    "groupLabels": {
+      "story": [
+        "剧情记录",
+        "Story records"
+      ],
+      "progress": [
+        "成长记录",
+        "Progression records"
+      ],
+      "interface": [
+        "提示与界面记录",
+        "Tutorial and presentation records"
+      ],
+      "quest": [
+        "命运清单",
+        "Fated List quests"
+      ],
+      "dialogue": [
+        "对话历史",
+        "Dialogue history"
+      ]
+    }
+  }
+}

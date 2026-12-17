@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
-from build_swift_worker import build_worker  # noqa: E402
 from core.adapter import GameAdapterContext  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
@@ -27,7 +26,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
+from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
 from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
@@ -136,43 +135,6 @@ def normalize_generated_dates(reply):
             assert row.pop("updatedAt")
 
 
-HOST = r"""
-let args = CommandLine.arguments
-let root = URL(fileURLWithPath: args[2])
-let input = try Data(contentsOf: root.appendingPathComponent("requests.json"))
-let requests = try TrainerJSON.request(with: input) as! [[String: Any]]
-let worker = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [],
-                            maxStdoutBufferBytes: 4096)
-var replies = [[String: Any]]()
-var stopped = false
-try worker.start(scriptURL: root.appendingPathComponent("module.json"), gameID: "deadcells",
-    onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
-    onStderr: { fputs($0, stderr) }, onTermination: { _ in stopped = true })
-let deadline = Date().addingTimeInterval(20)
-var document = [String: Any]()
-for (index, input) in requests.enumerated() {
-    var request = input
-    let command = request["command"] as! String
-    if ["save_editor_stage", "save_editor_apply", "save_editor_target"].contains(command) {
-        var params = request["params"] as! [String: Any]
-        params["workspaceId"] = document["workspaceId"]!
-        params["baselineGeneration"] = document["baselineGeneration"]!
-        request["params"] = params
-    }
-    worker.send(request) { error in precondition(error == nil) }
-    while replies.count <= index && !stopped && Date() < deadline {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
-    }
-    precondition(replies.count == index + 1)
-    if command == "save_editor_open" { document = replies[index]["result"] as? [String: Any] ?? [:] }
-}
-worker.stop()
-while !stopped && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-precondition(stopped)
-try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("replies.json"))
-"""
-
-
 def stage(root):
     # Give the Swift worker only the packaged metadata and shared data, never the Python package.
     with tempfile.TemporaryDirectory(dir=root, prefix="package-") as package:
@@ -181,10 +143,7 @@ def stage(root):
         module = resources / "Modules/deadcells"
         shutil.copyfile(module / "module.json", root / "module.json")
         shutil.copytree(module / "data", root / "data")
-    build_worker("deadcells", root / "worker", optimize=False)
-    main = root / "main.swift"
-    main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    build_offline_fixture(root)
 
 
 def launch(root, requests, name, *, home=None):
@@ -499,15 +458,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     send("diagnostics")
     manifest = load_manifest("deadcells").runtime
     stage(root)
-    # Run with only the staged Swift artifacts, metadata and a stdlib-only driver.
-    # The legacy-backed build and differential tests below stay available.
-    isolated = root / "isolated"
-    shutil.copytree(root / "data", isolated / "data")
-    for name in ("host", "worker", "module.json"):
-        shutil.copy2(root / name, isolated / name)
-    driver = shutil.copy2(Path(__file__).with_name("fixtures") / "offline_contract.py", isolated)
-    launch_fixture([sys.executable, "-I", "-S", driver, FixtureWorker(str(isolated / "worker"))],
-                   journey="deadcells_swift_offline_contract", provisional=True, cwd=isolated, check=True)
     check_steam_slots(root, manifest)
     check_account_settings(root, manifest)
     check_interrupted_members(root, manifest)
