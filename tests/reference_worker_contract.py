@@ -1,4 +1,4 @@
-"""Drive the real Reference worker on both platforms and both production Host pipes on macOS."""
+"""Drive the shared optimized Reference worker and both production Host pipes on macOS."""
 
 import json
 import os
@@ -7,7 +7,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
@@ -16,9 +15,6 @@ from reference_module_project import MODULE_ID, create_project, tool
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
-
-MGT_PLATFORM = "both"
-
 
 # Exercise unusual receipts and abrupt exits without adding test commands to
 # either module contract. Only the disposable fixture copies receive probes.
@@ -312,8 +308,8 @@ def exercise_host(root, checkout, worker, manifest, env):
     assert replies[0] == replies[1], [(a, b) for a, b in zip(*replies) if a != b]
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
-    root = Path(directory)
+def build_optimized_reference(root: Path):
+    """Build the optimized worker once for both ordinary replies and probe journeys."""
     checkout = root / "project"
     module = create_project(checkout)
     with (module / "backend/adapter.py").open("a") as adapter:
@@ -341,10 +337,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
 """)
     worker = root / "SwiftWorker"
     tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
+    manifest = module / "module.json"
+    return checkout, worker, manifest
+
+
+def check_reference_worker(root: Path, checkout: Path, worker: Path, manifest: Path):
     home = root / "home"
     home.mkdir()
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    manifest = module / "module.json"
     if sys.platform == "darwin":
         exercise_host(root, checkout, worker, manifest, env)
 

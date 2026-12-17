@@ -12,7 +12,7 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 
 ## Switching workers and checking recovery
 
-Use disposable trees. Run `python3 tests/test_reference_swift_worker.py` to exercise the Host pipes in both worker orders. It edits a different destination, reopens the pre-edit backup in the other worker, restores it and switches back. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss.
+Use disposable trees. Run `python3 tests/test_swift_worker_development.py` to exercise the Host pipes in both worker orders. It edits a different destination, reopens the pre-edit backup in the other worker, restores it and switches back. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss.
 
 After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. Both workers leave unresolved copies in place. Neither startup nor switching workers authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
 

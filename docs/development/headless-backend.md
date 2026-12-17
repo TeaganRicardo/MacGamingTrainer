@@ -106,7 +106,7 @@ the duration. A divergence stops the case at the first request and reports the
 expected and observed values. Expected refusals count as a match, not a CLI error.
 
 - Reference builds a temporary binding around the real Swift adapter, router,
-  target session and recovery journal. A synthetic target keeps its own values
+  target session and recovery journal using a development build. A synthetic target keeps its own values
   and send history across worker restarts. The lost one-shot changes gold once.
   A read, a late receipt from an old binding and a new worker cannot clear the
   unknown outcome. The second context remains independent. A replacement with

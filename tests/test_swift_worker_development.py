@@ -15,6 +15,7 @@ from portable_worker_fixture import worker_exchange
 from reference_module_project import MODULE_ID, create_project, tool
 from test_headless_backend import journeys as headless_journeys
 from reference_save_conformance import check_migrations
+from reference_worker_contract import build_optimized_reference, check_reference_worker
 
 MGT_PLATFORM = "both"
 BUILDER = "build_swift_worker.py"
@@ -104,10 +105,15 @@ def run(project, repeats):
     # Exercise the CLI with the existing clean Reference artifact, before any edits.
     headless_journeys(project.parent, "--implementation", "swift", "--worker", str(output))
     check_migrations(project, output)
+    # Reuse the optimized Reference probe build for ordinary behavior parity.
+    # These requests carry no probe parameter and use exercise()'s own home,
+    # before the Host migration journey changes the disposable manifest.
+    reference_root = project.parent / "reference-worker-contract"
     start = perf_counter()
-    tool(project, BUILDER, MODULE_ID, "--output", project / "optimized")
-    print(f"clean optimized build: {perf_counter() - start:.3f}s")
-    assert exercise(project, "optimized") == expected
+    reference, optimized, manifest = build_optimized_reference(reference_root)
+    print(f"shared optimized Reference build and staging: {perf_counter() - start:.3f}s", flush=True)
+    assert exercise(reference, optimized) == expected
+    check_reference_worker(reference_root, reference, optimized, manifest)
 
     # Neither an App edit nor an unrelated worker should enter this build.
     (project / "Sources/App.swift").write_text("#error(\"Host compiled\")")
