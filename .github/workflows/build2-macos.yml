@@ -446,10 +446,12 @@ jobs:
   app:
     needs: [scope, claim_local]
     # Hosted unless the trusted Mac claimed this build (then it runs only there).
+    # A failed-only rerun keeps the claim's outputs but reads its result as
+    # skipped, so the recorded child, not the result, keeps a claimed build local.
     if: >-
       ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true' &&
-          (needs.claim_local.result == 'skipped' ||
-            (needs.claim_local.result == 'success' && needs.claim_local.outputs.child == '')) }}
+          needs.claim_local.outputs.child == '' &&
+          (needs.claim_local.result == 'skipped' || needs.claim_local.result == 'success') }}
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -507,8 +509,8 @@ jobs:
     needs: [scope, claim_local]
     if: >-
       ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' &&
-          (needs.claim_local.result == 'skipped' ||
-            (needs.claim_local.result == 'success' && needs.claim_local.outputs.child == '')) &&
+          needs.claim_local.outputs.child == '' &&
+          (needs.claim_local.result == 'skipped' || needs.claim_local.result == 'success') &&
           needs.scope.outputs.diagnostics != '[]' }}
     runs-on: xcode-27
     timeout-minutes: 45

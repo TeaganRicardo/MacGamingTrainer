@@ -123,6 +123,12 @@ for claim in ({"claim": "success", "child": ""}, {"claim": "skipped"}):
     assert not evaluate(DIAGNOSTICS_JOB, context(**claim))
     single = context(app="false", diagnostics='["gamma"]', **claim)
     assert evaluate(DIAGNOSTICS_JOB, single) and not evaluate(APP_JOB, single)
+# A failed-only rerun reads the kept claim as skipped but keeps its child: no hosted copy.
+rerun = context(claim="skipped", child="123456")
+rerun["github"]["run_attempt"] = 2
+assert not evaluate(APP_JOB, rerun) and not evaluate(CLAIM_TESTS, rerun) and not evaluate(CLAIM_LOCAL, rerun)
+assert not evaluate(DIAGNOSTICS_JOB, {**rerun, "needs": {**rerun["needs"], "scope": {"result": "success", "outputs": {
+    "run": "true", "app": "false", "diagnostics": '["gamma"]', "macos_jobs": "[]"}}}})
 # An ambiguous claim starts no hosted copy (and the gate fails).
 assert not evaluate(APP_JOB, context(claim="failure"))
 assert not evaluate(CLAIM_TESTS, context(claim="failure"))
