@@ -51,7 +51,7 @@ do {
             continue
         }
         let tokens = (step["receipt"] as! String)
-            .split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            .split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
         let sequence = UInt64(step["sequence"] as! Int)
         guard var observation = DeadCellsLiveObservation(tokens: tokens, sequence: sequence) else {
             steps.append(["observation": NSNull(), "payload": NSNull()])
@@ -311,7 +311,7 @@ def tokens(sequence=7, run=12, values=None, trailing=None):
 
 
 def wire(sequence=7, run=12, values=None, trailing=None):
-    return " ".join(tokens(sequence, run, values, trailing))
+    return "\x1f".join(tokens(sequence, run, values, trailing))
 
 
 def trailing_with(index, token):
@@ -498,8 +498,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         # The backward-compatible missing spawn level and six-component slot also decode.
         {"sequence": 16, "receipt": wire(sequence=16, trailing=[
             "-", "-", *TRAILING[2:15], "9:Amulet1:1:-:-:-", *TRAILING[16:]])},
+        # A token may contain spaces; only the unit separator divides the 82 tokens.
+        {"sequence": 17, "receipt": wire(sequence=17, trailing=[
+            *TRAILING[:3], "shop, 1 2", *TRAILING[4:]])},
         # Invalid receipts: one bad token or shape each.
-        {"sequence": 12, "receipt": " ".join(tokens(sequence=12)[:-1])},
+        {"sequence": 12, "receipt": "\x1f".join(tokens(sequence=12)[:-1])},
         {"sequence": 14, "receipt": wire(sequence=13)},
         {"sequence": 13, "receipt": wire(sequence=13, values={"stopGameTime": "yes"})},
         {"sequence": 13, "receipt": wire(sequence=13, values={"gameTimeS": "nan"})},
@@ -561,7 +564,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     assert "blueprintDiscovery" not in empty["payload"]
     assert "outfitSelection" not in empty["payload"] and "headSelection" not in empty["payload"]
     assert "collectorSelection" in empty["payload"] and empty["payload"]["collectorSelection"] is None
-    previous, unknown, future, resumed, older = result["steps"][8:13]
+    previous, unknown, future, resumed, older, spaced = result["steps"][8:14]
     assert previous["payload"] == expected_payload()
     assert unknown == {
         "outcome": "outcome_unknown", "detail": "-", "observation": None, "payload": None,
@@ -573,7 +576,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     assert resumed["payload"] == expected_payload()
     assert older["observation"] == expected_observation(spawnedItem=None, spawnedLevel=None)
     assert older["payload"]["loadout"] == expected_loadout()
-    for invalid in result["steps"][13:]:
+    assert spaced["outcome"] == "blocked"
+    assert spaced["outcome"] == "blocked"
+    assert spaced["payload"] == {key: value for key, value in expected_payload(wardrobe=False).items()
+                                 if key != "blueprintDiscovery"}
+    for invalid in result["steps"][14:]:
         assert invalid == {"observation": None, "payload": None}, invalid
 
     if sys.platform == "darwin":

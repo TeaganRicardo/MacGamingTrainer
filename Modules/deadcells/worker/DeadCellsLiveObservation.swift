@@ -99,9 +99,7 @@ struct DeadCellsLiveObservation: Equatable {
     init?(tokens: [String], sequence: UInt64) {
         guard tokens.count == Self.tokenCount, tokens[0] == String(sequence),
               let run = Int32(tokens[1]) else { return nil }
-        guard tokens.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (0x21...0x7e).contains($0) } }) else {
-            return nil
-        }
+        guard tokens.allSatisfy(DeadCellsLiveReceipt.validToken) else { return nil }
         let fieldTokens = Array(tokens[2..<(2 + Self.fieldCount)])
         let trailing = Array(tokens[(2 + Self.fieldCount)...])
         var rows = [Row]()
