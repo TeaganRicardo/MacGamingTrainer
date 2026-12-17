@@ -304,25 +304,17 @@ outputs, go, calls = offer("true", json.dumps(ALL), claims="no")
 assert outputs == {} and go is None and calls[-1].startswith("https://api.invalid/repos/o/r/actions/runs/777/cancel")
 
 # ---------------------------------------------------------------- the child
-# The child re-verifies the change set and the planned modules on its own, from main.
+# The child re-verifies the planned modules on its own, from main. Since #1805
+# it no longer limits the change set (size, .github); test_build2_local_routing.py
+# runs the whole authorize step, including that, against fake API answers.
 authorize = step_script(CHILD, "Verify the exact trusted parent without checking out PR code")
-paths_program = authorize[authorize.index("def ordinary_path"):]
-paths_program = paths_program[:paths_program.index("' >/dev/null")]
+assert "ordinary_path" not in authorize and "length < 300" not in authorize
+assert 'compare/$BASE...$MERGE_SHA?per_page=1&page=2' in authorize
 modules_program = authorize[authorize.index('(.type == "file"'):]
 modules_program = modules_program[:modules_program.index("' >/dev/null")]
-
-
-def paths_ok(*files: dict) -> bool:
-    compare = {"merge_base_commit": {"sha": "b" * 40}, "files": list(files)}
-    return subprocess.run(["jq", "-e", "--arg", "base", "b" * 40, paths_program], input=json.dumps(compare),
-                          text=True, capture_output=True).returncode == 0
-
-
-assert paths_ok({"filename": "Modules/gamma/x.swift"}, {"filename": "Sources/Core/y.swift"})
-assert not paths_ok({"filename": ".github/workflows/build2-macos.yml"})
-assert not paths_ok({"filename": ".GitHub/actions/x.yml"})
-assert not paths_ok({"filename": "Modules/a", "previous_filename": ".github/a"})
-assert not paths_ok()
+# The module check runs after the PR identity and merge-base checks, before the deadline recheck.
+assert authorize.index(".merge_commit_sha == $merge") < authorize.index("merge_base_commit") < \
+    authorize.index('contents/app.json?ref=$MERGE_SHA') < authorize.rindex('[ "$(date +%s)" -lt "$DEADLINE" ]')
 
 
 def modules_ok(row: str, diagnostics: str, modules: object = ALL) -> bool:

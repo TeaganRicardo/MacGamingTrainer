@@ -1,6 +1,7 @@
 """The required `build` gate counts every planned macOS shard exactly once, local or hosted."""
 
 import atexit
+import base64
 import json
 import os
 from pathlib import Path
@@ -219,11 +220,22 @@ def evaluate(expression: str, context: dict) -> bool:
     def lookup(path: str) -> object:
         value: object = context
         for part in path.split("."):
-            value = value.get(part) if isinstance(value, dict) else None
+            if part == "*":
+                value = list(value) if isinstance(value, list) else []
+            elif isinstance(value, list):
+                # After `*`, each later part maps over the list (labels.*.name).
+                value = [item.get(part) if isinstance(item, dict) else None for item in value]
+            else:
+                value = value.get(part) if isinstance(value, dict) else None
         return value
 
+    def contains(haystack: V, needle: V) -> V:
+        if isinstance(haystack.value, list):
+            return V(any(V(item) == needle for item in haystack.value))
+        return V(str(needle.value).lower() in str(haystack.value or "").lower())
+
     functions = {"cancelled": lambda: V(False), "always": lambda: V(True),
-                 "success": lambda: V(True)}
+                 "success": lambda: V(True), "contains": contains}
     python, pos, tokens = [], 0, []
     while pos < len(expression):
         match = TOKEN.match(expression, pos)
@@ -252,12 +264,12 @@ def evaluate(expression: str, context: dict) -> bool:
     return bool(eval("".join(python), {"V": V, "L": lookup, "F": functions}))
 
 
-# The one standalone diagnostic Build 2 may hand to the Mac, read from the
-# workflows themselves (Core tests name no real module).
-LOCAL_DIAGNOSTICS = re.search(r"needs\.scope\.outputs\.diagnostics == '(\[[^']*\])'",
-                              job_if(WORKFLOW, "claim_local")).group(1)
-NATIVE_ROW = re.search(r"inputs\.row == '([a-z0-9_]+)'", job_if(NATIVE, "authorize")).group(1)
-assert json.loads(LOCAL_DIAGNOSTICS) == [NATIVE_ROW]
+# Synthetic product modules (Core tests name no real module). Since #1792 the
+# planned build may be the unified App or any one diagnostic App; neither the
+# parent's claim nor the child's own `if:` names a module.
+PRODUCT = ["beta", "alpha"]
+assert "needs.scope.outputs.diagnostics ==" not in job_if(WORKFLOW, "claim_local")
+assert "inputs.row" not in job_if(NATIVE, "authorize")
 
 
 def parent_context(**changes: object) -> dict:
@@ -277,8 +289,10 @@ def parent_context(**changes: object) -> dict:
         "needs": {
             "route": {"result": "success", "outputs": {"local_mac": "true"}},
             "scope": {"result": "success", "outputs": {
-                "run": "true", "app": "false", "diagnostics": LOCAL_DIAGNOSTICS,
+                "run": "true", "app": "true", "diagnostics": json.dumps(PRODUCT),
                 "macos_jobs": json.dumps([A])}},
+            # claim_tests waits for claim_local; by default no build was claimed.
+            "claim_local": {"result": "success", "outputs": {"child": ""}},
         },
     }
     for path, value in changes.items():
@@ -294,18 +308,43 @@ def parent_context(**changes: object) -> dict:
 
 
 ROUTE_IF = job_if(WORKFLOW, "route")
-CLAIM_IFS = [job_if(WORKFLOW, "claim_tests"), job_if(WORKFLOW, "claim_local")]
+CLAIM_BUILD_IF = job_if(WORKFLOW, "claim_local")
+CLAIM_TESTS_IF = job_if(WORKFLOW, "claim_tests")
+CLAIM_IFS = [CLAIM_TESTS_IF, CLAIM_BUILD_IF]
+
+
+def build_reaches_mac(**changes: object) -> bool:
+    """Route, then claim_local, would pass for this event."""
+    context = parent_context(**changes)
+    return evaluate(ROUTE_IF, context) and evaluate(CLAIM_BUILD_IF, context)
+
+
+def tests_reach_mac(**changes: object) -> bool:
+    """Route, then claim_tests (after an unclaimed claim_local), would pass for this event."""
+    context = parent_context(**changes)
+    return evaluate(ROUTE_IF, context) and evaluate(CLAIM_TESTS_IF, context)
 
 
 def reaches_mac(**changes: object) -> bool:
     """Route, then each claim job, would all pass for this event."""
-    context = parent_context(**changes)
-    return evaluate(ROUTE_IF, context) and all(evaluate(check, context) for check in CLAIM_IFS)
+    return build_reaches_mac(**changes) and tests_reach_mac(**changes)
 
 
 FORK = {"github__event__pull_request__head__repo__full_name": "someone/MacGamingTrainer"}
 assert reaches_mac()
-assert reaches_mac(github__event__pull_request__labels=[{"name": "full-ci"}])
+# Any planned build may be offered: the unified App or one standalone diagnostic App.
+assert reaches_mac(needs__scope__outputs__app="false", needs__scope__outputs__diagnostics='["alpha"]')
+# Nothing to build: only the test shard is offered (claim_local is then skipped).
+assert not build_reaches_mac(needs__scope__outputs__app="false", needs__scope__outputs__diagnostics="[]")
+assert tests_reach_mac(needs__scope__outputs__app="false", needs__scope__outputs__diagnostics="[]",
+                       needs__claim_local__result="skipped", needs__claim_local__outputs={})
+# full-ci uploads the App, so its build stays hosted; a test shard may still go local.
+assert not build_reaches_mac(github__event__pull_request__labels=[{"name": "full-ci"}])
+assert tests_reach_mac(github__event__pull_request__labels=[{"name": "full-ci"}])
+assert build_reaches_mac(github__event__pull_request__labels=[{"name": "documentation"}])
+# The build has priority: a claimed (or ambiguous) build offers no test shard.
+assert not tests_reach_mac(needs__claim_local__outputs={"child": "123456"})
+assert not tests_reach_mac(needs__claim_local__result="failure")
 assert not reaches_mac(**FORK)
 assert not reaches_mac(github__event__pull_request__user__login="someone",
                        github__event__pull_request__user__id=1)
@@ -316,6 +355,13 @@ assert not reaches_mac(github__run_attempt="2")
 assert not reaches_mac(github__event__pull_request__base__ref="release")
 assert not reaches_mac(github__repository="someone/MacGamingTrainer", github__repository_id="1")
 assert not reaches_mac(vars__MGT_TRUSTED_MAC_RUNNER="0")
+# Each of those alone keeps both the build and the test shard hosted.
+for hosted in (FORK, {"github__event__pull_request__user__id": 1}, {"github__actor_id": "1"},
+               {"github__triggering_actor": "someone"}, {"github__run_attempt": "2"},
+               {"github__event__pull_request__base__ref": "release"},
+               {"github__repository_id": "1"}, {"vars__MGT_TRUSTED_MAC_RUNNER": "0"}):
+    context = parent_context(**hosted)
+    assert not any(evaluate(check, context) for check in CLAIM_IFS), hosted
 # A main push or manual dispatch never offers work to the Mac (it uploads artifacts).
 for event in ("push", "workflow_dispatch"):
     main = {"github__event_name": event, "github__ref": "refs/heads/main",
@@ -399,7 +445,7 @@ CHILD_CONTEXT = {
     "github": {"repository_id": "1375794280", "ref": "refs/heads/main", "run_attempt": "1",
                "actor": "github-actions[bot]", "triggering_actor": "github-actions[bot]"},
     "vars": {"MGT_TRUSTED_MAC_RUNNER": "1"},
-    "inputs": {"attempt": "1", "row": NATIVE_ROW},
+    "inputs": {"attempt": "1", "row": "app"},
 }
 for path in (CHILD, NATIVE):
     check = job_if(path, "authorize")
@@ -422,17 +468,28 @@ PULL = {
 }
 
 
+def app_json(modules: object) -> dict:
+    """GitHub's contents API answer for app.json, wrapped like the real base64."""
+    content = base64.b64encode(json.dumps({"modules": modules}).encode()).decode()
+    return {"type": "file", "encoding": "base64", "content": content[:30] + "\n" + content[30:]}
+
+
+APP_JSON = {f"contents/app.json?ref={MERGE_SHA}": app_json(PRODUCT)}
+
+
 def authorized(path: Path, parent: dict | None = None, pull: dict | None = None,
-               compare: dict | None = None) -> bool:
+               compare: dict | None = None, product: dict | None = None,
+               row: str = "app", diagnostics: str = ",".join(PRODUCT)) -> bool:
     script = step_script(path, "Verify the exact trusted parent without checking out PR code")
     work = Path(tempfile.mkdtemp(prefix="mgt-event-", dir=TOOLS))
     (work / "event.json").write_text(json.dumps({"inputs": {"nonce": "a" * 64}}), encoding="utf-8")
     fixtures = {"actions/runs/42/attempts/1": parent or PARENT_RUN, "pulls/7": pull or PULL,
-                **(compare if compare is not None else BOTH_PAGES)}
+                **(compare if compare is not None else BOTH_PAGES),
+                **(product if product is not None else APP_JSON)}
     env = {"PARENT": "42", "PARENT_ATTEMPT": "1", "PR": "7", "BASE": BASE_SHA,
            "MERGE_SHA": MERGE_SHA, "DEADLINE": str(int(time.time()) + 40),
-           "TEST_SCOPE": "alpha", "TEST_SHARD": "1/1", "GITHUB_RUN_ID": "99",
-           "GITHUB_EVENT_PATH": str(work / "event.json")}
+           "TEST_SCOPE": "alpha", "TEST_SHARD": "1/1", "ROW": row, "DIAGNOSTICS": diagnostics,
+           "GITHUB_RUN_ID": "99", "GITHUB_EVENT_PATH": str(work / "event.json")}
     ok, _, log = run_step(script, env, fixtures)
     assert all(url.endswith("?per_page=1&page=2") for url in log if "/compare/" in url), log
     return ok
@@ -460,6 +517,17 @@ for path in (CHILD, NATIVE):
     assert not authorized(path, pull={**PULL, "base": {**PULL["base"], "ref": "release"}}), path
     assert not authorized(path, compare={f"{COMPARE}?per_page=1&page=2": {"merge_base_commit": {"sha": "e" * 40}}}), path
     assert not authorized(path, compare={}), path
+
+# The native build child also checks the planned build against the merge
+# commit's own app.json (details in test_build2_local_build.py).
+assert authorized(NATIVE, row="alpha", diagnostics="alpha")
+assert authorized(NATIVE, compare={f"{COMPARE}?per_page=1&page=2": COMPARE_PAGE_1}, row="beta", diagnostics="beta")
+assert not authorized(NATIVE, row="gamma", diagnostics="gamma")
+assert not authorized(NATIVE, row="app", diagnostics="beta")
+assert not authorized(NATIVE, row="alpha", diagnostics="alpha,beta")
+assert not authorized(NATIVE, product={})
+assert not authorized(NATIVE, product={f"contents/app.json?ref={MERGE_SHA}": app_json(["gamma"])}, row="app",
+                      diagnostics="beta,alpha")
 
 # The parent dispatches each child from main, so a PR's edits to a child never
 # run before merge, and nothing in a child pins the parent to main's file.

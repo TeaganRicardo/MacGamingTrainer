@@ -2,7 +2,7 @@ name: Local macOS tests
 run-name: Local macOS tests ${{ inputs.scope }} ${{ inputs.shard }} for Build 2 run ${{ inputs.parent }}
 
 # Build 2 offers one planned macOS test shard of an owner PR to the trusted Mac.
-# Like the native Hades diagnostic, this workflow only ever runs from main: it
+# Like the native build, this workflow only ever runs from main: it
 # re-verifies the parent run and PR, claims, waits for the parent's exact GO,
 # and only then checks out and runs the PR's merge commit.
 on:
