@@ -338,8 +338,14 @@ with tempfile.TemporaryDirectory(prefix='hades-commands-') as directory:
     assert store.load()['moneyLock'] is None and store.load()['rerollsLock'] is None
     assert runtime.events == []
 
-    offline = adapter.dispatch('catalog', {'language': 'en', 'query': 'Zeus'}, 'catalog')
-    assert offline['catalog'] and 'connected' not in offline and runtime.events == []
+    # Catalog queries belong to the Swift worker. The old adapter never
+    # forwards a retired presentation-only request to the runtime.
+    try:
+        adapter.dispatch('catalog', {'language': 'en', 'query': 'Zeus'}, 'catalog')
+    except AdapterError as error:
+        assert error.code == 'unknown_command' and runtime.events == []
+    else:
+        raise AssertionError('Retired Python catalog command was accepted.')
 
     # Durable desired state is editable while detached. No runtime command is
     # issued until connect, where the complete preference document is replayed.

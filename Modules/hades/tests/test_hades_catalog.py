@@ -1,4 +1,4 @@
-"""Hades native reward identity, bilingual search and generated pool boundaries."""
+"""Hades native reward identities, bilingual catalog data and generated pools."""
 
 import json
 from pathlib import Path
@@ -10,7 +10,8 @@ sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'Modules' / 'hades' / 'tools'))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from games.hades.catalog import catalog, get_entry, resource_catalog, data, trait_names, trait_description
+from games.hades.resources import catalog_data as data
+from games.hades.resources import get_entry, resource_catalog, trait_names, trait_description
 from generate_hades_catalog import generate, render_description, RESOURCE_TEXT_IDS, EVIDENCE_SCRIPTS
 from lua_runtime_support import require_lua52
 
@@ -26,15 +27,9 @@ assert get_entry('ChaosBlessingMeleeTrait')['kind'] == 'chaos'
 assert get_entry('MaxHealthKeepsakeTrait')['kind'] == 'keepsake'
 assert get_entry('FuryAssistTrait')['kind'] == 'companion'
 assert get_entry('ShopTier1Trait') is None
-assert catalog(language='en', query='宙斯 闪电攻击')[0]['name'] == 'Lightning Strike'
 ammo_duo = get_entry('AmmoBoltTrait')
 assert ammo_duo['sourceNames'] == {'zh-CN': '阿尔忒弥斯 / 宙斯', 'en': 'Artemis / Zeus'}
 assert ammo_duo['sourceGroupNames'] == {'zh-CN': '双重祝福', 'en': 'Duo'}
-assert any(row['id'] == 'AmmoBoltTrait' for row in catalog(query='Zeus 闪电'))
-assert any(row['id'] == 'ZeusWeaponTrait' and row['name'] == '闪电攻击'
-           for row in catalog(language='zh-CN', query='zeus lightning strike'))
-assert all(row['kind'] == 'hammer' for row in catalog(kind='hammer'))
-assert not catalog(query='nonexistent trait name')
 resources = {row['id']: row for row in resource_catalog('en')}
 assert resources['MetaPoints']['name'] == 'Darkness'
 assert resources['SuperLockKeys']['names']['zh-CN'] == '泰坦之血'
@@ -66,11 +61,10 @@ for identifier in patroclus_traits:
     assert entry['kind'] == 'special' and entry['sources'] == ['NPC_Patroclus_01']
     assert entry['sourceNames'] == {'zh-CN': '普特洛克勒斯', 'en': 'Patroclus'}
     assert entry['rarities'] == ['Common'] and entry['supportsLevel'] is False
-    assert identifier in {row['id'] for row in catalog(query='普特洛克勒斯 patroclus')}
     assert trait_names()[identifier] == entry['names']
 assert 'Scripts/NPCData.lua' in data()['sourceEvidence']['files']
 assert all(len(value) == 64 for value in data()['sourceEvidence']['files'].values())
-assert all('{' not in row['name'] and '{' not in row['description'] for row in catalog())
+assert all('{' not in row[field]['zh-CN'] for row in data()['entries'] for field in ('names', 'descriptions'))
 assert trait_names()['GodModeTrait'] == {'zh-CN': '天外飞仙', 'en': 'Deus Ex Machina'}
 assert all(all(row['descriptions'].get(language) for language in ('en', 'zh-CN'))
            for row in data()['entries'] + data()['resources'])

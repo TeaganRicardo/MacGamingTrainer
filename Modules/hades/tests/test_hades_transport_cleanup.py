@@ -315,7 +315,7 @@ from games.hades.client import HadesRuntimeClient
 from games.hades.lldb_worker import error_payload
 from games.hades.lldb_worker import HadesLLDBWorker
 from games.hades.schema import DEFAULT_FEATURES
-from games.hades.catalog import data as catalog_data
+from games.hades.resources import catalog_data
 from games.hades.world import reward_catalog
 from games.hades.recovery import HadesRecoveryJournal
 

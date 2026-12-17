@@ -28,6 +28,7 @@ from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+from hades_catalog_contract import HadesCatalogContract, SEARCH_IDS
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
 from hades_interrupted_apply import check_interrupted_apply
@@ -43,8 +44,8 @@ def queries():
     yield {"language": "en"}
     for kind in ("boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"):
         yield {"kind": kind}
-    for query in ("  ZEUS\tLightning Strike", "普特洛克勒斯 patroclus", "AmmoBoltTrait", "not-in-the-catalog"):
-        yield {"query": query}
+    for query in SEARCH_IDS:
+        yield {"query": query, **({"language": "en"} if query == "宙斯 闪电攻击" else {})}
     for key in ("kind", "language", "query"):
         yield {key: None}
 
@@ -54,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     binary = root / "worker"
     build_worker("hades", binary, optimize=False)
     manifest = load_manifest("hades").runtime
+    catalog_contract = HadesCatalogContract(manifest.source_path.parent / "data")
     requests = [{"id": "hi", "command": "hello", "params": {}}]
     requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
     requests.append(requests[1])  # A replay gets a distinct consumable frame.
@@ -200,6 +202,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             adapter.locate_process = lambda: (host_result["pid"], str(launcher))
             # Replay the same in-place version change in the Python oracle.
             text.write_text("synthetic-build")
+        catalog_requests = {}
         for request, actual in zip(batch, host_result["replies"], strict=True):
             if request["id"] == "refresh-diagnose":
                 text.write_text("changed-build")
@@ -210,7 +213,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                 probe_lldb_python=lambda: (False, "hades.diagnostics.detail.notAvailable"),
                 probe_rosetta=lambda: (False, "hades.diagnostics.detail.notAvailable"),
             ):
-                expected = router.handle(request)
+                if request["command"] == "catalog":
+                    rid, params = request["id"], request["params"]
+                    previous = catalog_requests.setdefault(rid, request)
+                    if request != previous:
+                        expected = router.core_error_reply(
+                            rid, "duplicate_conflict", "request id was reused with different content"
+                        )
+                    elif any(value is None for value in params.values()):
+                        expected = router.error_reply(
+                            rid, "invalid_value", "hades.error.invalidValue", router._state_for_error()
+                        )
+                    else:
+                        expected = {
+                            **router._envelope(rid, True),
+                            "targetScope": {"kind": "independent"},
+                            "result": catalog_contract.result(params),
+                        }
+                else:
+                    expected = router.handle(request)
             if request["id"].endswith("diagnose"):
                 assert actual["ok"], actual
                 report = actual["result"]["diagnostics"]
@@ -250,7 +271,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     hello, catalog = invoke(home, host, requests[:2], worker=moved / "Contents/Helpers/hades-worker",
                             module=packaged / "Modules/hades/module.json")["replies"]
     assert hello["ok"] and hello["result"]["game"] == manifest.public_metadata()
-    assert catalog["ok"] and catalog["result"]
+    assert catalog["ok"] and catalog["result"] == catalog_contract.result({})
 
     run(0, requests)
     current = default_preferences()
