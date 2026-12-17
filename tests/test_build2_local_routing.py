@@ -46,7 +46,7 @@ BASE = {
     "MACOS_JOBS_PLANNED": json.dumps(PLANNED), "APP": "skipped", "DIAGNOSTICS": "skipped",
     "CLAIM": "skipped", "LOCAL_CHILD": "", "LOCAL_DIAGNOSTIC": "skipped",
     "CLAIM_TESTS": "skipped", "LOCAL_TEST_CHILD": "", "LOCAL_TEST_JOB": "", "HOSTED_JOBS": "",
-    "TESTS": "success", "LOCAL_TESTS": "skipped",
+    "TESTS": "success", "LOCAL_TESTS": "skipped", "GITHUB_RUN_ATTEMPT": "1",
 }
 LOCAL = {
     "CLAIM_TESTS": "success", "LOCAL_TEST_CHILD": "123456", "LOCAL_TEST_JOB": json.dumps(A),
@@ -537,4 +537,148 @@ for path in (CHILD, NATIVE):
     text = path.read_text(encoding="utf-8")
     assert "length < 300" not in text and "startswith(\".github/\")" not in text, path
 assert "length < 300" not in workflow
+# ---------------------------------------------------------------- re-runs
+# "Re-run failed jobs" keeps attempt 1's successful claim jobs and their outputs
+# but reports them to `needs` as skipped (their `if:` needs run_attempt == 1),
+# as on PR #1792's run 50125440029 attempt 2. The gate then reads attempt 1 and
+# the child from the API and accepts only a verified local success.
+def parent_jobs(**conclusions: str) -> dict:
+    names = ("route", "scope", "claim_local", "claim_tests", "local_tests_result",
+             "local_diagnostic_result", "app", "diagnostics", "build")
+    defaults = {"claim_local": "success", "claim_tests": "success", "local_tests_result": "success",
+                "local_diagnostic_result": "skipped", "diagnostics": "skipped", "build": "failure"}
+    jobs = [{"name": name, "run_attempt": 1, "status": "completed",
+             "conclusion": conclusions.get(name, defaults.get(name, "success"))} for name in names]
+    return {"total_count": len(jobs), "jobs": jobs}
+
+
+def child_run(child: int, workflow: str, title: str, **changes) -> dict:
+    return {"id": child, "run_attempt": 1, "event": "workflow_dispatch", "path": f".github/workflows/{workflow}",
+            "head_branch": "main", "status": "completed", "conclusion": "success", "display_title": title, **changes}
+
+
+def child_jobs(name: str, steps: list[str], **changes) -> dict:
+    return {"jobs": [{"name": name, "runner_id": 22, "runner_name": "mgt-mac-ci", "conclusion": "success",
+                      "steps": [{"name": "Ready before checkout", "conclusion": "success"}] +
+                               [{"name": step, "conclusion": "success"} for step in steps], **changes}]}
+
+
+TEST_CHILD = 123456
+TEST_TITLE = "Local macOS tests alpha 1/1 for Build 2 run 42"
+
+
+def test_fixtures(parent: dict | None = None, run: dict | None = None, jobs: dict | None = None) -> dict:
+    return {"actions/runs/42/attempts/1/jobs?per_page=100": parent or parent_jobs(),
+            f"actions/runs/{TEST_CHILD}/attempts/1": run or child_run(TEST_CHILD, "macos-local-tests.yml", TEST_TITLE),
+            f"actions/runs/{TEST_CHILD}/attempts/1/jobs?per_page=20":
+                jobs or child_jobs("Claim local macOS tests", ["Run macOS tests"])}
+
+
+# Attempt 2 of a failed-only rerun: the claim and its result read skipped, outputs stay.
+CARRIED = {**LOCAL, "CLAIM_TESTS": "skipped", "LOCAL_TESTS": "skipped", "GITHUB_RUN_ATTEMPT": "2",
+           "GITHUB_RUN_ID": "42"}
+
+
+def rerun_gate(env: dict, fixtures: dict) -> tuple[bool, list[str]]:
+    ok, _, log = run_step(GATE, {**BASE, **env}, fixtures)
+    return ok, log
+
+
+ok, log = rerun_gate(CARRIED, test_fixtures())
+assert ok, log
+assert any(url.endswith("/actions/runs/42/attempts/1/jobs?per_page=100") for url in log), log
+# The same holds if GitHub ever reports the carried jobs as success.
+assert rerun_gate({**CARRIED, "CLAIM_TESTS": "success", "LOCAL_TESTS": "success"}, test_fixtures())[0]
+# The hosted remainder must still pass in this attempt.
+assert not rerun_gate({**CARRIED, "TESTS": "failure"}, test_fixtures())[0]
+assert not rerun_gate({**CARRIED, "TESTS": "cancelled"}, test_fixtures())[0]
+assert not rerun_gate({**CARRIED, "LOCAL_TESTS": "failure"}, test_fixtures())[0]
+assert not rerun_gate({**CARRIED, "CLAIM_TESTS": "failure"}, test_fixtures())[0]
+# A local unit that failed, or anything unknown about it, fails closed.
+for broken in (
+    test_fixtures(parent=parent_jobs(local_tests_result="failure")),
+    test_fixtures(parent=parent_jobs(local_tests_result="cancelled")),
+    test_fixtures(parent=parent_jobs(claim_tests="failure")),
+    test_fixtures(parent={"total_count": 0, "jobs": []}),
+    test_fixtures(parent={**parent_jobs(), "total_count": 150}),
+    test_fixtures(parent={"total_count": 9, "jobs": [{**job, "run_attempt": 2} for job in parent_jobs()["jobs"]]}),
+    test_fixtures(run=child_run(TEST_CHILD, "macos-local-tests.yml", TEST_TITLE, conclusion="failure")),
+    test_fixtures(run=child_run(TEST_CHILD, "macos-local-tests.yml", TEST_TITLE, status="in_progress")),
+    test_fixtures(run=child_run(TEST_CHILD, "macos-local-tests.yml", "Local macOS tests alpha 1/1 for Build 2 run 41")),
+    test_fixtures(run=child_run(TEST_CHILD, "macos-local-tests.yml", "Local macOS tests core 1/2 for Build 2 run 42")),
+    test_fixtures(run=child_run(TEST_CHILD, "other.yml", TEST_TITLE)),
+    test_fixtures(run=child_run(TEST_CHILD, "macos-local-tests.yml", TEST_TITLE, head_branch="topic")),
+    test_fixtures(run=child_run(TEST_CHILD, "macos-local-tests.yml", TEST_TITLE, event="push")),
+    test_fixtures(run=child_run(TEST_CHILD + 1, "macos-local-tests.yml", TEST_TITLE)),
+    test_fixtures(jobs=child_jobs("Claim local macOS tests", ["Run macOS tests"], runner_id=23)),
+    test_fixtures(jobs=child_jobs("Claim local macOS tests", ["Run macOS tests"], conclusion="failure")),
+    test_fixtures(jobs=child_jobs("Claim local macOS tests", [])),
+    test_fixtures(jobs=child_jobs("Something else", ["Run macOS tests"])),
+    {},
+):
+    assert not rerun_gate(CARRIED, broken)[0], broken
+# Malformed or self-referencing child ids never reach the API.
+for child_id in ("42", "0", "12a", "-1"):
+    ok, log = rerun_gate({**CARRIED, "LOCAL_TEST_CHILD": child_id}, test_fixtures())
+    assert not ok and log == [], child_id
+# "Re-run all jobs": the claim re-runs as skipped without outputs and the whole
+# plan runs hosted, as in attempt 1 without a claim; no API read is needed.
+ok, log = rerun_gate({"GITHUB_RUN_ATTEMPT": "3", "GITHUB_RUN_ID": "42"}, {})
+assert ok and log == []
+assert not rerun_gate({"GITHUB_RUN_ATTEMPT": "3", "GITHUB_RUN_ID": "42", "TESTS": "failure"}, {})[0]
+# A planned unit nobody ran (no claim recorded, not in the hosted matrix) fails.
+assert not rerun_gate({**CARRIED, "HOSTED_JOBS": json.dumps([B])}, test_fixtures())[0]
+assert not rerun_gate({**CARRIED, "LOCAL_TEST_CHILD": ""}, test_fixtures())[0]
+assert not rerun_gate({"GITHUB_RUN_ATTEMPT": "2", "HOSTED_JOBS": json.dumps([B, C])}, {})[0]
+# A malformed attempt number fails closed.
+assert not gate_passes(GITHUB_RUN_ATTEMPT="")
+assert not gate_passes(GITHUB_RUN_ATTEMPT="0")
+
+# A carried local build is verified the same way, from the native build child.
+BUILD_CHILD = 654321
+BUILD_TITLE = "Native build app for Build 2 run 42"
+CARRIED_BUILD = {
+    "GITHUB_RUN_ATTEMPT": "2", "GITHUB_RUN_ID": "42", "APP_PLANNED": "true",
+    "DIAGNOSTICS_PLANNED": '["beta","alpha"]', "CLAIM": "skipped", "LOCAL_CHILD": str(BUILD_CHILD),
+    "LOCAL_DIAGNOSTIC": "skipped", "LOCAL_BUILD_ROW": "app", "LOCAL_BUILD_DIAGNOSTICS": "beta,alpha",
+    "APP": "skipped", "MGT_CI_FULL": "0",
+}
+BUILD_STEPS = ["Verify Xcode and macOS SDK 27.3", "Build and verify planned Apps"]
+
+
+def build_fixtures(parent: dict | None = None, run: dict | None = None, jobs: dict | None = None) -> dict:
+    return {"actions/runs/42/attempts/1/jobs?per_page=100":
+                parent or parent_jobs(claim_tests="skipped", local_tests_result="skipped",
+                                      local_diagnostic_result="success", app="skipped"),
+            f"actions/runs/{BUILD_CHILD}/attempts/1": run or child_run(BUILD_CHILD, "macos-native-diagnostic.yml", BUILD_TITLE),
+            f"actions/runs/{BUILD_CHILD}/attempts/1/jobs?per_page=20": jobs or child_jobs("Claim native build", BUILD_STEPS)}
+
+
+ok, log = rerun_gate(CARRIED_BUILD, build_fixtures())
+assert ok, log
+# If the rerun also re-evaluated `app` and built hosted, that copy must have passed.
+assert rerun_gate({**CARRIED_BUILD, "APP": "success"}, build_fixtures())[0]
+assert not rerun_gate({**CARRIED_BUILD, "APP": "failure"}, build_fixtures())[0]
+assert not rerun_gate({**CARRIED_BUILD, "LOCAL_DIAGNOSTIC": "failure"}, build_fixtures())[0]
+assert not rerun_gate({**CARRIED_BUILD, "MGT_CI_FULL": "1"}, build_fixtures())[0]
+for broken in (
+    build_fixtures(parent=parent_jobs(local_diagnostic_result="failure")),
+    build_fixtures(parent=parent_jobs(local_diagnostic_result="skipped")),
+    build_fixtures(run=child_run(BUILD_CHILD, "macos-native-diagnostic.yml", BUILD_TITLE, conclusion="failure")),
+    build_fixtures(run=child_run(BUILD_CHILD, "macos-native-diagnostic.yml", "Native build beta for Build 2 run 42")),
+    build_fixtures(run=child_run(BUILD_CHILD, "macos-local-tests.yml", BUILD_TITLE)),
+    build_fixtures(jobs=child_jobs("Claim native build", BUILD_STEPS[1:])),
+    build_fixtures(jobs=child_jobs("Claim native build", BUILD_STEPS, runner_name="other")),
+    {},
+):
+    assert not rerun_gate(CARRIED_BUILD, broken)[0], broken
+# Attempt 1 still requires the claim jobs themselves to succeed, with no API read.
+assert not rerun_gate({**CARRIED_BUILD, "GITHUB_RUN_ATTEMPT": "1"}, build_fixtures())[0]
+assert not rerun_gate({**CARRIED, "GITHUB_RUN_ATTEMPT": "1"}, test_fixtures())[0]
+# Claims are never re-offered: every claim job admits only attempt 1.
+for job in ("route", "claim_local", "claim_tests"):
+    text = WORKFLOW.read_text(encoding="utf-8")
+    block = text[text.index(f"\n  {job}:\n"):]
+    assert "github.run_attempt == 1" in block[:block.index("runs-on:")], job
+
 print("build2_local_routing_ok")
