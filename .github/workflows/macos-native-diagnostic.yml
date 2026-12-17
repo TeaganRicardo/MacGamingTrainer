@@ -143,18 +143,46 @@ jobs:
           echo 'No matching, timely authorization for this child.' >&2
           exit 1
 
+      # Recheck the exact parent between bootstrap phases. The bounded phase
+      # already in progress can finish or time out before a stale job yields.
+      - &require_active_parent
+        name: Require the exact parent attempt to remain active
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          parent="$(curl --fail --silent --show-error --max-time 4 --retry 2 --max-filesize 500000 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/$PARENT_ATTEMPT")"
+          if ! jq -e --arg id "$PARENT" --arg attempt "$PARENT_ATTEMPT" '
+            (.id | tostring) == $id and (.run_attempt | tostring) == $attempt and
+            .workflow_id == 361592077 and .path == ".github/workflows/build2-macos.yml" and
+            .status == "in_progress"' <<< "$parent" >/dev/null; then
+            echo 'Parent attempt is no longer confirmed active; skipping native preparation.' >&2
+            exit 1
+          fi
+
       - name: Verify Xcode and macOS SDK 27.3
+        timeout-minutes: 2
         shell: bash
         run: |
           xcodebuild -version | grep -Fx 'Xcode 27.3'
           test "$(xcrun --sdk macosx --show-sdk-version)" = '27.3'
 
+      - *require_active_parent
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 4
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
 
+      - *require_active_parent
+
       - uses: ./.github/actions/macos-python
+        timeout-minutes: 5
 
       - name: Build and verify diagnostic App
         env:
