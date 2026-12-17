@@ -123,8 +123,56 @@ def test_declared_lua_is_in_packaging_inventory():
         assert invalid.returncode == 2 and "packaging inventory" in invalid.stderr, invalid.stderr
 
 
+def test_swift_build_data_does_not_require_a_python_package():
+    with TemporaryDirectory(prefix="mgt-input-swift-data-") as temporary:
+        base = Path(temporary).resolve()
+        checkout = base / "checkout"
+        module = create_project(checkout)
+        backend = module / "backend"
+        payload = backend / "fixture.json"
+        payload.write_bytes(b'{"fixture": true}\n')
+        lua = backend / "resident.lua"
+        lua.write_bytes(b"-- inert fixture\n")
+        manifest_path = module / "module.json"
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw["buildRequirements"]["luaScripts"] = [lua.name]
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        index_project(checkout)
+        (backend / "__init__.py").unlink()
+        (backend / "adapter.py").unlink()
+        legacy = tool(checkout, "product_support.py", MODULE_ID, check=False)
+        assert legacy.returncode == 2 and "must be a Python package" in legacy.stderr, legacy.stderr
+
+        raw["buildRequirements"]["swiftWorker"] = True
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        plan = json.loads(tool(checkout, "product_support.py", MODULE_ID).stdout)
+        assert plan["pythonModuleIDs"] == [] and plan["swiftWorkerIDs"] == [MODULE_ID]
+        assert plan["modules"][0]["backend"]["files"] == [payload.name, lua.name]
+        resources = base / "Swift.app/Contents/Resources"
+        assert not stage_project(checkout, resources).exists()
+        shipped = resources / "Modules" / MODULE_ID / "backend"
+        assert (shipped / payload.name).read_bytes() == payload.read_bytes()
+        assert (shipped / lua.name).read_bytes() == lua.read_bytes()
+
+        # Marking a module Swift-only does not relax the actual Python importer.
+        importer = subprocess.run([
+            sys.executable, "-I", "-B", "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); import games.reference_fixture",
+            str(checkout / "Backend"),
+        ], cwd=checkout, text=True, capture_output=True)
+        assert importer.returncode != 0 and "must be a Python package" in importer.stderr, importer.stderr
+
+        payload.unlink()
+        invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
+        assert payload.name in invalid.stderr
+
+
 if __name__ == "__main__":
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()
+    test_swift_build_data_does_not_require_a_python_package()
     print("build_input_contract_ok")
