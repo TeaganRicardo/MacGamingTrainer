@@ -14,7 +14,7 @@ from .localization import official_display_names
 from .save_document import clone_lua_value, LuaTable
 from .save_investigation import _parse_lua_table, _scalar, supported_source_hashes
 from .save_mutation_utils import add, effect, integer, owner, read
-from .save_native_ids import QUEST_IDS, RESOURCE_IDS
+from .save_id_catalog import QUEST_IDS, RESOURCE_IDS
 
 
 def _fields(definitions, name, active=()):
