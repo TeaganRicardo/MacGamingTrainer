@@ -1,4 +1,4 @@
-"""Verify the Swift Workshop exporter refuses an exact destination collision."""
+"""Verify the offline Swift Workshop exporter refuses a collision or a nonfinite value."""
 
 import json
 from pathlib import Path
@@ -22,6 +22,7 @@ import Foundation
 // Fix only the staging suffix. File preparation, verification, exclusive
 // publication and cleanup all run through the unmodified Swift implementation.
 func mkdtemp(_ template: UnsafeMutablePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    precondition(CommandLine.arguments.last != "--nonfinite", "Nonfinite input reached the staging boundary")
     let pattern = String(cString: template)
     precondition(pattern.hasSuffix("XXXXXX"))
     let name = pattern.dropLast(6) + "Pinned"
@@ -31,12 +32,16 @@ func mkdtemp(_ template: UnsafeMutablePointer<CChar>) -> UnsafeMutablePointer<CC
 
 let args = CommandLine.arguments
 let workshop = try DeadCellsWorkshop(rulesURL: URL(fileURLWithPath: args[1]))
+let nonfinite = args.last == "--nonfinite"
+let changes: [String: Any] = nonfinite ? ["weaponDamage": Double.nan] : ["health": 2]
 let response: [String: Any]
 do {
-    let result = try workshop.export(["source": args[2], "destination": args[3], "changes": ["health": 2]])
+    let result = try workshop.export(["source": args[2], "destination": args[3], "changes": changes])
+    precondition(!nonfinite, "Accepted a nonfinite Workshop multiplier")
     response = ["result": result.payload]
 } catch let failure as WorkerFailure {
-    let expected = String(describing: POSIXError(.EEXIST) as NSError)
+    let expected = nonfinite ? "Invalid value for Workshop rule weaponDamage."
+        : String(describing: POSIXError(.EEXIST) as NSError)
     guard failure.diagnostic == expected else {
         fatalError("Expected \(expected), got \(String(describing: failure.diagnostic))")
     }
@@ -70,8 +75,11 @@ def main():
         source.write_bytes(original)
         rules = MODULE / "data/workshop/rules.json"
 
-        def export(destination):
-            completed = subprocess.run([binary, rules, source, destination], capture_output=True, timeout=10)
+        def export(destination, fixture=source, *, nonfinite=False):
+            command = [binary, rules, fixture, destination]
+            if nonfinite:
+                command.append("--nonfinite")
+            completed = subprocess.run(command, capture_output=True, timeout=10)
             assert completed.returncode == 0, completed.stderr.decode(errors="replace")
             return json.loads(completed.stdout)
 
@@ -104,6 +112,21 @@ def main():
         assert occupied.stat().st_ino == inode and not list(occupied.iterdir())
         assert sentinel.read_bytes() == b"keep"
         assert source.read_bytes() == original
+
+        # NaN has no JSON representation. Pass it to the same exporter in
+        # memory, with a valid authored weapon field and a writable destination.
+        nonfinite_source = root / "weapon-source.pak"
+        weapon = b'{"sheets":[{"name":"weapon","lines":[{"strikeChain":[{"power":[25,35]}]}]}]}'
+        before = pak(weapon, 0)
+        nonfinite_source.write_bytes(before)
+        empty = root / "nonfinite"
+        empty.mkdir()
+        reply = export(empty, nonfinite_source, nonfinite=True)
+        assert set(reply) == {"error"}, reply
+        assert reply["error"]["code"] == "workshop_export_failed", reply
+        assert reply["error"]["presentation"] == "deadcells.workshop.exportFailed", reply
+        assert not list(empty.iterdir()), "A refused multiplier left an output or staging directory"
+        assert nonfinite_source.read_bytes() == before
 
 
 if __name__ == "__main__":
