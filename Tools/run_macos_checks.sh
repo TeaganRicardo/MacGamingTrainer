@@ -26,6 +26,18 @@ while (($#)); do
   shift
 done
 
+# On the shared self-hosted Mac several runner instances run jobs at once.
+# Tests that may open windows (undeclared MGT_MACOS_WINDOWS) take the
+# machine-wide window lock one test at a time; builds and declared windowless
+# tests run in parallel. Hosted runners and developer machines skip it.
+# Decide before HOME/TMPDIR are replaced below; see Tools/ci_runner/window_lock.py.
+window_lock=()
+if [ "${MGT_MAC_WINDOW_LOCK:-1}" != 0 ] &&
+   { [ -n "${MGT_MAC_LOCK_DIR:-}" ] ||
+     { [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ "$(uname -s)" = Darwin ]; }; }; then
+  window_lock=(python3 Tools/ci_runner/window_lock.py run)
+fi
+
 LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
@@ -91,7 +103,9 @@ run() {
 if [ -n "$tests" ]; then
   while IFS= read -r test; do
     printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests"
-    if run "$test" python3 "$test"; then status=pass; else status=fail; fi
+    if ((${#window_lock[@]})); then
+      if run "$test" "${window_lock[@]}" --test "$test" -- python3 "$test"; then status=pass; else status=fail; fi
+    elif run "$test" python3 "$test"; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
 fi

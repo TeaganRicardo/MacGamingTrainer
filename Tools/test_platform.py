@@ -61,6 +61,28 @@ def platform_for_test(path):
     return platforms[0].value if platforms else 'linux'
 
 
+def windows_for_test(path):
+    """Read a test's literal window declaration; undeclared means it may use windows.
+
+    ``MGT_MACOS_WINDOWS = 'none'`` states that the test and every process it
+    starts open no window, panel or menu, activate no app, need no focus, and
+    start no fixture game process that the Host finds system-wide by name.
+    Only such tests may run beside another job on the shared self-hosted Mac
+    without the machine-wide window lock (Tools/ci_runner/window_lock.py).
+    """
+    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    values = [
+        node.value
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name) and target.id == 'MGT_MACOS_WINDOWS'
+    ]
+    if values and (len(values) != 1 or not isinstance(values[0], ast.Constant) or values[0].value != 'none'):
+        raise ValueError(f"{path}: expected one literal MGT_MACOS_WINDOWS = 'none' declaration")
+    return 'none' if values else 'may-use'
+
+
 def shard(paths, part, parts):
     """Return part ``part`` (1-based) of ``parts`` with similar hosted seconds, in input order."""
     loads = [0] * parts
