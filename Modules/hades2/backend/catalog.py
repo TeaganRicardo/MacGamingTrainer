@@ -54,8 +54,16 @@ _OFFICIAL_CATEGORY_TITLE_IDS = {
 # Only these Trainer-owned terms are accepted as catalog labels. Their
 # bilingual values come from the same reference as the native titles.
 _PRODUCT_GROUP_KEYS = (
-    'characterRewards', 'rewardChoiceScreen', 'olympianGroup', 'pickupRewards',
-    'metaRewards', 'elementRewards', 'otherRoomRewards', 'shopItems', 'resources', 'invincibility',
+    'characterRewards',
+    'rewardChoiceScreen',
+    'olympianGroup',
+    'pickupRewards',
+    'metaRewards',
+    'elementRewards',
+    'otherRoomRewards',
+    'shopItems',
+    'resources',
+    'invincibility',
 )
 _RESOURCE_SECTION_KEYS = {
     'resources': 'resources',
@@ -443,10 +451,9 @@ def localize_catalog(decoded, game_path=None):
             _project_official_description(item, identifier, descriptions)
     terminology = load_hades2_terminology()
     reference_terms = {
-        term.localization_id: term
-        for term in terminology.by_class(TermClass.NATIVE_GAME)
-        if term.localization_id
+        term.localization_id: term for term in terminology.by_class(TermClass.NATIVE_GAME) if term.localization_id
     }
+
     def product_term(key):
         return terminology.get(f'productTerms.{key}')
 
