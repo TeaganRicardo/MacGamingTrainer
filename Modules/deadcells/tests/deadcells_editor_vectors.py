@@ -141,7 +141,7 @@ def replay(probe, module, home):
     assert json.loads((fixture / "customGameData_1_customPreset_3.json").read_bytes()) == {
         "startingMoney": 42, "legendary": True, "unknown": 99,
     }
-    print("Independent Dead Cells Save: 15 members, 6 localized pages, 52 rows and 3 applied files")
+    print("Independent Dead Cells Save: 15 members, 6 localized pages, 52 rows, 4 applied files and explicit Steam reselection")
 
 
 if __name__ == "__main__":
