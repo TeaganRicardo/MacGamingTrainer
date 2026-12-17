@@ -1,4 +1,8 @@
 """Build publication keeps the last verified product across failed swaps."""
+from contextlib import nullcontext
+import os
+import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -105,6 +109,58 @@ def test_successful_publication_replaces_previous_app():
         assert list(dist.iterdir()) == [published]
 
 
+def test_publication_preserves_verified_bundle_permissions():
+    for mask in (0o022, 0o077):
+        with tempfile.TemporaryDirectory(prefix="mgt-publish-modes-") as temporary:
+            root = Path(temporary)
+            source = app(root / "source.app", "sample_game", "new")
+            resources = source / "Contents/Resources"
+            icon = resources / "Modules/sample_game/SidebarIcon.icns"
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b"test icon")
+            icon.chmod(0o644)
+            private = resources / "payload.txt"
+            private.chmod(0o600)
+            link = resources / "icon-alias"
+            link.symlink_to(icon.relative_to(resources))
+            dist = root / "dist"
+            dist.mkdir(mode=0o700)
+            macos = sys.platform == "darwin"
+            attribute = "org.macgamingtrainer.publication-test"
+            if macos:
+                subprocess.run(["/usr/bin/xattr", "-w", attribute, "keep", icon], check=True)
+                finder_info = "544553544d475420" + "00" * 24
+                subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.FinderInfo", finder_info, icon], check=True)
+            # The signature check is mocked, but copy, publication and Mac
+            # signing-metadata cleanup run as in a real build.
+            cleanup = nullcontext() if macos else patch("Tools.publish_module_build.clean_signing_metadata")
+            previous_mask = os.umask(mask)
+            try:
+                with patch("Tools.publish_module_build._verify_signature"), cleanup:
+                    published = publish_app(source, dist, "Mac Gaming Trainer")
+            finally:
+                os.umask(previous_mask)
+            for original in (icon, private):
+                copied = published / original.relative_to(source)
+                assert copied.read_bytes() == original.read_bytes()
+                expected = original.stat()
+                actual = copied.stat()
+                assert stat.S_IMODE(actual.st_mode) == stat.S_IMODE(expected.st_mode), (
+                    f"{copied.name}, umask {mask:03o}: expected {stat.S_IMODE(expected.st_mode):04o}, "
+                    f"got {stat.S_IMODE(actual.st_mode):04o}"
+                )
+                assert (actual.st_uid, actual.st_gid) == (expected.st_uid, expected.st_gid)
+            copied_link = published / link.relative_to(source)
+            assert copied_link.is_symlink() and copied_link.readlink() == link.readlink()
+            assert stat.S_IMODE(dist.stat().st_mode) == 0o700
+            assert list(dist.iterdir()) == [published]
+            if macos:
+                copied_icon = published / icon.relative_to(source)
+                assert subprocess.check_output(["/usr/bin/xattr", "-p", attribute, copied_icon]).strip() == b"keep"
+                assert b"com.apple.FinderInfo" not in subprocess.check_output(["/usr/bin/xattr", copied_icon]).splitlines()
+                assert b"com.apple.FinderInfo" in subprocess.check_output(["/usr/bin/xattr", icon]).splitlines()
+
+
 def test_failed_recovery_preserves_previous_app_outside_temporary_cleanup():
     import Tools.publish_module_build as publisher
 
@@ -153,5 +209,6 @@ if __name__ == "__main__":
     test_failed_candidate_rename_restores_previous_app()
     test_failed_post_publish_verification_restores_previous_app()
     test_successful_publication_replaces_previous_app()
+    test_publication_preserves_verified_bundle_permissions()
     test_failed_recovery_preserves_previous_app_outside_temporary_cleanup()
     print("build_publication_ok")
