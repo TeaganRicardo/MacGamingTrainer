@@ -84,6 +84,7 @@ jobs:
       HEAD_SHA: ${{ needs.authorize.outputs.sha }}
       MGT_MACOS_RUNNER_LABEL: mgt-local-xcode-27-3
       MGT_PACKAGING_SDK: '27.3'
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Record the exact runner and toolchain before checkout
         shell: bash
@@ -129,6 +130,10 @@ jobs:
           mkdir -p "$HOME"
           python3 tests/test_reference_swift_worker.py
 
+      - name: Install Lua 5.2
+        if: inputs.lane == 'package'
+        run: bash Tools/ci_prerequisites/lua52.sh
+
       - name: Build and verify unified archive
         if: inputs.lane == 'package'
         shell: bash
@@ -138,9 +143,10 @@ jobs:
           trap 'printf "Unified package: %ss\n" "$((SECONDS-started))" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
           export HOME="$isolated/home" CFFIXED_USER_HOME="$isolated/home" TMPDIR="$isolated"
           export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
+          export MGT_BUILD_OUTPUT_DIR="$isolated/dist"
           mkdir -p "$HOME"
-          bash Tools/ci_prerequisites/lua52.sh
           ./build.sh --all
           archive="$isolated/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          python3 Tools/verify_module_build.py all --dist-dir "$MGT_BUILD_OUTPUT_DIR" --archive "$archive" \
+            --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
