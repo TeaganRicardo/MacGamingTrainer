@@ -448,12 +448,14 @@ jobs:
           ./build.sh --all | tee -a "$build_log"
           # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
             ./build.sh "$game" | tee -a "$build_log"
-            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+            diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+            python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+            shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -501,7 +503,7 @@ jobs:
           started=$SECONDS
           trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           ./build.sh "$MGT_DIAGNOSTIC_GAME"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
+          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
 
   tests:
     needs: [scope, claim_tests]
