@@ -188,6 +188,16 @@ jobs:
       - uses: ./.github/actions/macos-python
         timeout-minutes: 5
 
+      - *require_active_parent
+
+      # lua52.sh publishes MGT_LUA52 through GITHUB_ENV for later steps.
+      - name: Install Lua 5.2
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+          bash Tools/ci_prerequisites/lua52.sh
+
       - name: Build and verify diagnostic App
         env:
           MGT_PARENT_STATUS_TOKEN: ${{ github.token }}
@@ -251,7 +261,6 @@ jobs:
 
           signal.signal(signal.SIGTERM, terminate)
           work = subprocess.Popen(["/bin/bash", "-ec", """
-          bash Tools/ci_prerequisites/lua52.sh
           ./build.sh hades
           python3 Tools/verify_module_build.py hades --linked-sdk "$MGT_PACKAGING_SDK"
           """], start_new_session=True)
