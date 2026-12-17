@@ -71,3 +71,30 @@ Use only disposable, owned fixtures and isolated data. For each available cell:
 3. Keep interrupted runs separate. End the session before returning to the known-good version. Verify unresolved outcomes remain unresolved for the same owner and that no command is replayed or retried through another route. Record the prior release identity and recovery result.
 
 Unavailable environments remain unverified. No real-game acceptance or default switch is implied.
+
+## Unified Signed App Real-Game Qualification (#1725) · 2026-12-17 — **PASS (Windowed / Game Mode Off)**
+
+- **Date:** 2026-12-17
+- **Host:** `Gaos-MacBook-Pro.local`, Apple Silicon (`arm64`), `macOS 27.0.1` (`BuildVersion 26A434`), `DevToolsSecurity -status`: `Developer mode is currently disabled` (build host with Xcode installed; separate clean runtime Mac without Xcode/CLT remains unverified).
+- **Commit & Artifact Under Test:**
+  - Commit: `d26893a5` (`main`)
+  - Unified App: `Mac Gaming Trainer.app` (`hades2`, `hades`, `deadcells` — all Swift workers, verified Python-free via `Tools/verify_module_build.py all --probe-local-workers --require-python-free`)
+  - Unified App ZIP SHA-256: `ea98a4096554a82a051d19bef21926ce385fc19c1c6ca312984c2c306ef682c6`
+- **Target Process:** Hades I launched independently via Steam (`steam://rungameid/1145360`), `pid=77624`, `version=38284`, `x86_64` UUID `BA8CE510-EB7F-3E65-96B6-574608EA4550`. Tested first on `main_menu` and then in-run (`scene="run"`, `room="B_Wrapping01"`, `heroReady=true`, `resourcesReady=true`, `hp=50/50`, `money=269`, `rerolls=15`).
+
+| Check | Result | Measured Timing / Details |
+| --- | --- | --- |
+| Main-menu cold `connect` | PASS | `628.94 ms` (`ok=true`, `scene="main_menu"`, zero macOS debugging approval prompt) |
+| Main-menu warm reconnect (Worker 2) | PASS | `28.13 ms` (`ok=true`, `connected=true`, no second attach) |
+| Main-menu Time Warp (`gameSpeed` `1.25` → `1.0`) | PASS | `8.56 ms` (`actual=1.25, active=true`) / `4.38 ms` (`actual=1, active=false`) |
+| In-run `hello` + `connect` (`room=B_Wrapping01`) | PASS | `22.24 ms` / `34.92 ms` (`heroReady=true`, `resourcesReady=true`) |
+| Sustained in-run `status` reads (`n=10`) | PASS | median `12.69 ms` (min `11.95 ms`, max `14.49 ms`) |
+| In-run `set_feature` (`moveSpeedMultiplier=1.25`, `damageMultiplier=1.5`, `gameSpeed=1.25`) | PASS | `11.13 ms` / `9.19 ms` / `5.77 ms` (all verified on read-back) |
+| In-run `set_value money` (`269 → 369 → 269`) | PASS | `22.54 ms` / `14.85 ms` (`ok=true`, cleanly restored) |
+| In-run `lock_vital health` (lock → unlock) | PASS | `12.48 ms` (`locked=true`) / `11.77 ms` (`locked=false`) |
+| `disable_all` (Time Warp + feature reset) | PASS | `11.48 ms` (`ok=true`, `gameSpeed` reset to `desired=1, actual=1, active=false`) |
+| Connected `diagnostics` | PASS | `13.77 ms` (`ok=true`) |
+| Save Editor inventory (read-only) | PASS | `83.84–85.23 ms` (`6` sources, default `Profile1.sav`) |
+| `disconnect` + post-disconnect warm reconnect (Worker 2) | PASS | `2.98 ms` / `28.22 ms` (`connected=true`, `scene="run"`, `money=269`) |
+
+- **Scope & Remaining Gaps:** Tested windowed/borderless with Game Mode Off on the owner's build Mac. Game Mode On, destructive Save Editor write/reload, and an independent clean runtime Mac without Xcode/CLT remain unverified.
