@@ -8,6 +8,7 @@ import sys
 import tempfile
 import zlib
 
+MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
