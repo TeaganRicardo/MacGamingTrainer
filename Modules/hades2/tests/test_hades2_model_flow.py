@@ -1,19 +1,20 @@
-"""Hades II model/typed API/real Host-session behavior without foreground activation."""
+"""Hades II model, native panels and Save Editor with simulated workers."""
 
 MGT_PLATFORM = "macos"
 
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import textwrap
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[3] / "tests"), str(Path(__file__).parent / "fixtures")]
 from macos_fixture_policy import launch_fixture, FixtureWorker
 from hades2_flow_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
+from hades2_panels_ui import run_panel_journeys, stage_panel_sources
+from hades2_save_editor_ui import run_save_editor_ui, stage_save_editor_sources
 
 if sys.platform != "darwin":
     raise SystemExit("macOS-only Hades2 live-trait model flow test")
@@ -443,6 +444,16 @@ struct Main {
     @MainActor
     static func main() throws {
         let args = CommandLine.arguments
+        switch args.last {
+        case "native_panels":
+            try Hades2PanelsRunner.run(Array(args.dropLast()))
+            return
+        case "native_save_editor":
+            try Hades2SaveEditorUI.run(Array(args.dropLast()))
+            return
+        default:
+            break
+        }
         guard args.count == 3 else { fail("expected python + worker") }
         let python = URL(fileURLWithPath: args[1])
         let worker = URL(fileURLWithPath: args[2])
@@ -2066,6 +2077,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             main_path,
+            *stage_panel_sources(td),
+            *stage_save_editor_sources(td, ROOT),
         ],
         output=binary,
         swiftc=SWIFTC,
@@ -2074,17 +2087,28 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
     env = dict(os.environ)
     env["HOME"] = str(home)
     env["CFFIXED_USER_HOME"] = str(home)
-    proc = launch_fixture(
-        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
-        journey="hades2.live_trait_flow", budgets=JOURNEY_BUDGETS,
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
-    if proc.returncode != 0:
-        print(proc.stdout)
-        print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    assert "hades2_live_trait_model_flow_ok" in proc.stdout, proc.stdout
-    print(proc.stdout.strip())
+    failures = []
+    try:
+        proc = launch_fixture(
+            [str(binary), FixtureWorker(PYTHON), str(worker_path)],
+            journey="hades2.live_trait_flow", budgets=JOURNEY_BUDGETS,
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            print(proc.stdout)
+            print(proc.stderr)
+            raise RuntimeError(f"model flow exited with status {proc.returncode}")
+        assert "hades2_live_trait_model_flow_ok" in proc.stdout, proc.stdout
+        print(proc.stdout.strip())
+    except (Exception, SystemExit) as exc:
+        failures.append(f"hades2.live_trait_flow: {exc}")
+    failures.extend(run_panel_journeys(binary, PYTHON))
+    try:
+        run_save_editor_ui(binary, td / "native-save-editor", ROOT, proto)
+    except (Exception, SystemExit) as exc:
+        failures.append(f"hades2.save_editor: {exc}")
+    if failures:
+        raise SystemExit("Failed Hades II frontend journeys: " + "; ".join(failures))
