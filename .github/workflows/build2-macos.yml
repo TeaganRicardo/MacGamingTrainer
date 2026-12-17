@@ -70,6 +70,7 @@ jobs:
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
+      hades2_partition: ${{ steps.scope.outputs.hades2_partition }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -94,6 +95,16 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
           echo "macos_jobs=$macos_jobs" >> "$GITHUB_OUTPUT"
+          partition=null
+          if jq -e 'index({"scope":"hades2","shard":"1/1"}) != null' <<< "$macos_jobs" >/dev/null; then
+            partition="$(PYTHONPATH=Tools python3 -c '
+          import json
+          from ci_macos_overflow import hades2_partition
+          from test_platform import select_tests
+          print(json.dumps(hades2_partition(select_tests("macos", scope="hades2")), separators=(",", ":")))
+          ')" || partition=null
+          fi
+          echo "hades2_partition=$partition" >> "$GITHUB_OUTPUT"
 
   # Only a planned standalone Hades diagnostic may borrow the Mac.
   claim_local:
@@ -267,6 +278,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           BASE: ${{ github.event.pull_request.base.sha }}
           MACOS_JOBS: ${{ needs.scope.outputs.macos_jobs }}
+          HADES2_PARTITION: ${{ needs.scope.outputs.hades2_partition }}
         shell: bash
         run: |
           api() {
@@ -286,13 +298,25 @@ jobs:
             echo 'Planned shard is not eligible; using hosted.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          exact='[]'
+          hosted_exact='[]'
+          if [ "$scope" = hades2 ]; then
+            if [ "$shard" != 1/1 ] ||
+               ! exact="$(jq -ce '.local | select(type == "array" and length == 3)' <<< "${HADES2_PARTITION:-null}")" ||
+               ! hosted_exact="$(jq -ce '.hosted | select(type == "array" and length > 0)' <<< "$HADES2_PARTITION")"; then
+              echo 'No qualified offline Hades II slice; using the full hosted plan.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           nonce="$(openssl rand -hex 32)"
           started="$SECONDS"
           deadline="$(( $(date +%s) + 60 ))"
           request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg pr "$PR" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" --arg base "$BASE" --arg sha "$GITHUB_SHA" \
             --arg deadline "$deadline" --arg nonce "$nonce" --arg scope "$scope" --arg shard "$shard" \
-            '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}}')"
+            --arg exact "$exact" \
+            '{ref:"main",inputs:({$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard} +
+              (if $exact == "[]" then {} else {$exact} end))}')"
           if ! response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches")" ||
              ! child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" ||
@@ -314,11 +338,13 @@ jobs:
               jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
                 --arg pr "$PR" --arg sha "$GITHUB_SHA" --arg child "$child" \
                 --arg deadline "$deadline" --arg nonce "$nonce" --argjson claimed_at "$claimed_at" \
-                --arg scope "$scope" --arg shard "$shard" \
-                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,$claimed_at,$scope,$shard}' > "$RUNNER_TEMP/local-tests-go.json"
+                --arg scope "$scope" --arg shard "$shard" --argjson exact "$exact" \
+                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,$claimed_at,$scope,$shard} +
+                   (if $exact == [] then {} else {$exact} end)' > "$RUNNER_TEMP/local-tests-go.json"
               echo "child=$child" >> "$GITHUB_OUTPUT"
-              echo "local_job=$job" >> "$GITHUB_OUTPUT"
-              echo "hosted_jobs=$(jq -c --argjson job "$job" 'map(select(. != $job))' <<< "$MACOS_JOBS")" >> "$GITHUB_OUTPUT"
+              echo "local_job=$(jq -c --argjson exact "$exact" '. + (if $exact == [] then {} else {$exact} end)' <<< "$job")" >> "$GITHUB_OUTPUT"
+              echo "hosted_jobs=$(jq -c --argjson job "$job" --argjson exact "$hosted_exact" '
+                map(if . != $job then . elif $exact == [] then empty else . + {$exact} end)' <<< "$MACOS_JOBS")" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep 1
@@ -499,8 +525,8 @@ jobs:
 
   tests:
     needs: [scope, claim_tests]
-    # A shard claimed by the Mac is removed here; claim_tests is skipped (empty
-    # output) whenever the PR is not eligible, so the full plan runs hosted.
+    # A whole claimed shard is removed; a claimed Hades II slice leaves its
+    # complement in the same hosted row. Unclaimed work uses the full plan.
     if: >-
       ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
           (needs.claim_tests.result == 'skipped' || needs.claim_tests.result == 'success') &&
@@ -578,10 +604,18 @@ jobs:
         run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Run macOS tests (${{ matrix.job.scope }} ${{ matrix.job.shard }})
+        env:
+          TEST_EXACT: ${{ toJSON(matrix.job.exact) }}
         run: |
           started=$SECONDS
           trap 'echo "macOS test (${{ matrix.job.scope }} ${{ matrix.job.shard }}) duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          bash Tools/run_macos_checks.sh --scope "${{ matrix.job.scope }}" --shard "${{ matrix.job.shard }}"
+          extra=()
+          if [[ -n "$TEST_EXACT" && "$TEST_EXACT" != null ]]; then
+            manifest="$(mktemp "$RUNNER_TEMP/hosted-tests.XXXXXXXX")"
+            jq -er '.[]' <<< "$TEST_EXACT" > "$manifest"
+            extra=(--exact "$manifest")
+          fi
+          bash Tools/run_macos_checks.sh --scope "${{ matrix.job.scope }}" --shard "${{ matrix.job.shard }}" "${extra[@]}"
 
       - name: Report test cache restores
         if: always()
@@ -607,6 +641,7 @@ jobs:
           APP_PLANNED: ${{ needs.scope.outputs.app }}
           DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
           MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
+          HADES2_PARTITION: ${{ needs.scope.outputs.hades2_partition }}
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
           DIAGNOSTICS: ${{ needs.diagnostics.result }}
@@ -624,11 +659,22 @@ jobs:
           [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
           [ "$CLAIM_TESTS" = skipped ] || [ "$CLAIM_TESTS" = success ] || exit 1
           if [ -n "$LOCAL_TEST_CHILD" ]; then
-            # Every planned shard ran exactly once: the claimed one locally, the rest hosted.
             [ "$LOCAL_TESTS" = success ] || exit 1
-            jq -en --argjson planned "$MACOS_JOBS_PLANNED" --argjson local "$LOCAL_TEST_JOB" --argjson hosted "$HOSTED_JOBS" \
-              '($planned | index([$local])) != null and ($hosted + [$local] | sort) == ($planned | sort) and
-               ($hosted | length) == ($planned | length) - 1' >/dev/null || exit 1
+            jq -en --argjson planned "$MACOS_JOBS_PLANNED" --argjson local "$LOCAL_TEST_JOB" \
+              --argjson hosted "$HOSTED_JOBS" --argjson split "${HADES2_PARTITION:-null}" '
+              if $local | has("exact") then
+                {scope:"hades2",shard:"1/1"} as $row |
+                ($planned | index([$row])) != null and $split != null and
+                $local == ($row + {exact:$split.local}) and
+                $hosted == ($planned | map(if . == $row then . + {exact:$split.hosted} else . end)) and
+                ($split.local | length) == 3 and ($split.hosted | length) > 0 and
+                ($split.local + $split.hosted | sort) == ($split.full | sort) and
+                ($split.local + $split.hosted | unique | length) == ($split.full | length)
+              else
+                $local.scope != "hades2" and ($planned | index([$local])) != null and
+                ($hosted + [$local] | sort) == ($planned | sort) and
+                ($hosted | length) == ($planned | length) - 1
+              end' >/dev/null || exit 1
             echo "Local Mac ran macOS tests: $LOCAL_TEST_JOB"
             if [ "$HOSTED_JOBS" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
           elif [ "$MACOS_JOBS_PLANNED" != '[]' ]; then

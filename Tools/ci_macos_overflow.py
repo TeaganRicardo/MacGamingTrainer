@@ -18,14 +18,18 @@ import sys
 
 NATIVE_DIAGNOSTICS = frozenset({("hades",)})
 
+HADES2_OFFLINE_SAVES = frozenset({
+    "Modules/hades2/tests/test_hades2_worker_save_document.py",
+    "Modules/hades2/tests/test_hades2_worker_save_provider.py",
+    "Modules/hades2/tests/test_hades2_worker_save_selection.py",
+})
+
 ROUTINE_FIXTURES = frozenset({
     "tests/test_reference_swift_worker.py",
     "Modules/hades/tests/test_hades_worker_save_progress.py",
     "Modules/hades/tests/test_hades_worker_save_provider.py",
     "Modules/hades/tests/test_hades_worker_save_reward.py",
-    "Modules/hades2/tests/test_hades2_worker_save_document.py",
-    "Modules/hades2/tests/test_hades2_worker_save_provider.py",
-    "Modules/hades2/tests/test_hades2_worker_save_selection.py",
+    *HADES2_OFFLINE_SAVES,
     "Modules/deadcells/tests/test_deadcells_worker_save_provider.py",
 })
 
@@ -110,6 +114,18 @@ def assignments(jobs: tuple[Job, ...], offered: Job | None, state: str) -> tuple
                 remainder = Job(f"{job.key}:hosted", "test", tests=remaining)
                 return jobs[:i] + (remainder,) + jobs[i + 1:], offered
     raise ValueError("Local work authorization is unknown or does not match the plan")
+
+
+def hades2_partition(tests: list[str]) -> dict | None:
+    """Split only a complete, previously approved Hades II single shard."""
+    full = Job("test:hades2:1/1", "test", tests=tuple(tests))
+    if len(set(tests)) != len(tests) or not HADES2_OFFLINE_SAVES < set(tests):
+        return None
+    local = routine_slice(full)
+    if local is None or set(local.tests) != HADES2_OFFLINE_SAVES:
+        return None
+    (hosted,), _ = assignments((full,), local, "committed")
+    return {"full": tests, "local": list(local.tests), "hosted": list(hosted.tests)}
 
 
 def require_results(

@@ -19,7 +19,7 @@ Record exact SHA, runner, OS, Xcode, SDK, per-lane execution time and GitHub job
 | PR package | Verify strict signature, layout and worker hello on a fresh extraction; attach the same verified ZIP bytes when the workflow requires an artifact | Keep package verification and artifact obligation identical |
 | Release and explicit minimum-OS check | Not eligible | Preserve existing release and minimum-OS verification |
 
-The offline contract in `Tools/ci_macos_overflow.py` models `offer`, `assign` and `require`. No production workflow calls it yet. The manual pilot does not dispatch overflow jobs or replace required checks.
+The offline contract in `Tools/ci_macos_overflow.py` models `offer`, `assign` and `require`. Build 2 uses its exact partition only for the three approved offline Hades II Save fixtures in a single planned shard; the existing hosted job keeps the disjoint remainder. A missing or unaccepted local offer keeps the full hosted shard. The manual pilot does not dispatch overflow jobs or replace required checks.
 
 ### First lane in normal routing: one test shard per owner PR
 

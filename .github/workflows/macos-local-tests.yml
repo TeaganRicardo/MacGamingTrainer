@@ -17,6 +17,7 @@ on:
       nonce: {type: string, required: true}
       scope: {type: string, required: true}
       shard: {type: string, required: true}
+      exact: {type: string, required: false, default: '[]'}
 
 permissions: {}
 
@@ -29,6 +30,7 @@ env:
   DEADLINE: ${{ inputs.deadline }}
   TEST_SCOPE: ${{ inputs.scope }}
   TEST_SHARD: ${{ inputs.shard }}
+  TEST_EXACT: ${{ inputs.exact }}
 
 jobs:
   authorize:
@@ -53,6 +55,15 @@ jobs:
              "$PR" =~ ^[1-9][0-9]{0,9}$ && "$BASE" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ &&
              "$DEADLINE" =~ ^[1-9][0-9]{9}$ &&
              "$TEST_SCOPE" =~ ^[a-z][a-z0-9_]{0,39}$ && "$TEST_SHARD" =~ ^[1-9]/[1-9]$ ]]
+          if [ "$TEST_SCOPE" = hades2 ]; then
+            [ "$TEST_SHARD" = 1/1 ]
+            # Main independently restricts the owner offer to the three approved offline files.
+            jq -e 'type == "array" and length == 3 and (unique | length) == 3 and all(.[];
+              type == "string" and test("^Modules/hades2/tests/test_hades2_worker_save_(document|provider|selection)[.]py$"))' \
+              <<< "${TEST_EXACT:-[]}" >/dev/null
+          else
+            [ "${TEST_EXACT:-[]}" = '[]' ]
+          fi
           now="$(date +%s)"
           (( now < DEADLINE && DEADLINE - now <= 60 ))
           # Read the nonce from the event file only, never from logged step env.
@@ -144,9 +155,11 @@ jobs:
                  jq -e --arg parent "$PARENT" --arg attempt "$PARENT_ATTEMPT" --arg pr "$PR" \
                    --arg sha "$MERGE_SHA" --arg child "$GITHUB_RUN_ID" --arg deadline "$DEADLINE" \
                    --arg nonce "$nonce" --arg scope "$TEST_SCOPE" --arg shard "$TEST_SHARD" \
+                   --argjson exact "${TEST_EXACT:-[]}" \
                    '(.claimed_at | type == "number" and . == floor and
                      . >= (($deadline | tonumber) - 60) and . < ($deadline | tonumber)) and
-                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$scope,$shard}' >/dev/null &&
+                    . == ({$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$scope,$shard} +
+                      (if $exact == [] then {} else {$exact} end))' >/dev/null &&
                parent="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/1" 2>/dev/null)" &&
                jq -e --arg id "$PARENT" '(.id | tostring) == $id and .run_attempt == 1 and
                  (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null &&
@@ -274,9 +287,16 @@ jobs:
               raise SystemExit(128 + signum)
 
           signal.signal(signal.SIGTERM, terminate)
-          # Same command as the hosted tests job; scope and shard come from env only.
+          # Same exact-work wrapper as hosted; the manifest was bound into GO.
           work = subprocess.Popen(["/bin/bash", "-ec", """
-          bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"
+          extra=()
+          if [ "${TEST_EXACT:-[]}" != '[]' ]; then
+            manifest="$(mktemp "$RUNNER_TEMP/local-tests.XXXXXXXX")"
+            trap 'rm -f "$manifest"' EXIT
+            jq -er '.[]' <<< "$TEST_EXACT" > "$manifest"
+            extra=(--exact "$manifest")
+          fi
+          bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD" "${extra[@]}"
           """], start_new_session=True)
           try:
               while True:

@@ -15,6 +15,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/build2-macos.yml"
 CHILD = ROOT / ".github/workflows/macos-local-tests.yml"
+sys.path.insert(0, str(ROOT / "Tools"))
+
+from ci_macos_overflow import HADES2_OFFLINE_SAVES, hades2_partition  # noqa: E402
 
 if not shutil.which("jq"):
     raise SystemExit("jq required")
@@ -100,7 +103,37 @@ def picked(jobs: list[dict]) -> dict:
 
 
 assert picked(PLANNED) == A
+
 assert picked([B, C]) == B
+
+OFFLINE = sorted(HADES2_OFFLINE_SAVES)
+SLICE = {"scope": Path(OFFLINE[0]).parts[1], "shard": "1/1"}
+REMAINDER = ["Modules/fixture/tests/test_browser.py", "Modules/fixture/tests/test_view.py"]
+FULL = [REMAINDER[0], *OFFLINE, REMAINDER[1]]
+PARTITION = {"full": FULL, "local": OFFLINE, "hosted": REMAINDER}
+assert hades2_partition(FULL) == PARTITION
+assert hades2_partition(OFFLINE) is None
+assert hades2_partition(FULL[:-1] + OFFLINE) is None
+assert hades2_partition(FULL[2:]) is None
+SPLIT_GATE = {
+    **LOCAL, "MACOS_JOBS_PLANNED": json.dumps([SLICE, B, C]),
+    "LOCAL_TEST_JOB": json.dumps({**SLICE, "exact": OFFLINE}),
+    "HOSTED_JOBS": json.dumps([{**SLICE, "exact": REMAINDER}, B, C]),
+    "HADES2_PARTITION": json.dumps(PARTITION),
+}
+assert gate_passes(**SPLIT_GATE)
+for fields in (
+    {"LOCAL_TESTS": "failure"}, {"TESTS": "failure"}, {"TESTS": "skipped"}, {"CLAIM_TESTS": "failure"},
+    {"LOCAL_TEST_JOB": json.dumps(SLICE)},
+    {"LOCAL_TEST_JOB": json.dumps({**SLICE, "exact": OFFLINE[:-1]})},
+    {"HOSTED_JOBS": json.dumps([B, C])},
+    {"HOSTED_JOBS": json.dumps([{**SLICE, "exact": FULL}, B, C])},
+    {"HOSTED_JOBS": json.dumps([{**SLICE, "exact": REMAINDER[:-1]}, B, C])},
+    {"HOSTED_JOBS": json.dumps([{**SLICE, "exact": REMAINDER + OFFLINE[:1]}, B, C]),
+     "HADES2_PARTITION": json.dumps({**PARTITION, "hosted": REMAINDER + OFFLINE[:1]})},
+):
+    assert not gate_passes(**{**SPLIT_GATE, **fields}), fields
+assert gate_passes(MACOS_JOBS_PLANNED=json.dumps([SLICE]), CLAIM_TESTS="success", HOSTED_JOBS=json.dumps([SLICE]))
 
 # The child's gates are trusted code from main, dispatched by Build 2 itself;
 # only the owner's PR reaches the Mac (behavior is checked further below).
@@ -114,7 +147,7 @@ assert child.index("run: bash Tools/ci_prerequisites/lua52.sh") < child.index("-
 assert "xcodebuild -version | grep -Fx 'Xcode 27.3'" in child
 workflow = WORKFLOW.read_text(encoding="utf-8")
 assert "actions/workflows/macos-local-tests.yml/dispatches" in workflow
-assert '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}}' in workflow
+assert '{ref:"main",inputs:({$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}' in workflow
 
 # GitHub reports a run as "queued" while any of its jobs waits for a runner, so
 # both children must treat a queued, unfinished parent as active (#1786).
@@ -336,6 +369,9 @@ with open(os.environ["FAKE_GH_LOG"], "a") as log:
 prefix = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/"
 fixtures = json.loads(os.environ["FAKE_GH"])
 answer = fixtures.get(url[len(prefix):]) if url.startswith(prefix) else None
+if "--data" in sys.argv and os.environ.get("FAKE_GH_BODY"):
+    with open(os.environ["FAKE_GH_BODY"], "w") as body:
+        body.write(sys.argv[sys.argv.index("--data") + 1])
 if answer is None:
     sys.exit(22)
 sys.stdout.write(json.dumps(answer))
@@ -423,7 +459,7 @@ PULL = {
 
 
 def authorized(path: Path, parent: dict | None = None, pull: dict | None = None,
-               compare: dict | None = None) -> bool:
+               compare: dict | None = None, **exact_inputs: str) -> bool:
     script = step_script(path, "Verify the exact trusted parent without checking out PR code")
     work = Path(tempfile.mkdtemp(prefix="mgt-event-", dir=TOOLS))
     (work / "event.json").write_text(json.dumps({"inputs": {"nonce": "a" * 64}}), encoding="utf-8")
@@ -432,7 +468,7 @@ def authorized(path: Path, parent: dict | None = None, pull: dict | None = None,
     env = {"PARENT": "42", "PARENT_ATTEMPT": "1", "PR": "7", "BASE": BASE_SHA,
            "MERGE_SHA": MERGE_SHA, "DEADLINE": str(int(time.time()) + 40),
            "TEST_SCOPE": "alpha", "TEST_SHARD": "1/1", "GITHUB_RUN_ID": "99",
-           "GITHUB_EVENT_PATH": str(work / "event.json")}
+           "GITHUB_EVENT_PATH": str(work / "event.json"), **exact_inputs}
     ok, _, log = run_step(script, env, fixtures)
     assert all(url.endswith("?per_page=1&page=2") for url in log if "/compare/" in url), log
     return ok
@@ -469,4 +505,53 @@ for path in (CHILD, NATIVE):
     text = path.read_text(encoding="utf-8")
     assert "length < 300" not in text and "startswith(\".github/\")" not in text, path
 assert "length < 300" not in workflow
+# Old parents cannot offer a whole mixed shard to the upgraded child. The
+# exact allowlist is enforced by protected main before the local Ready step.
+exact_inputs = {"TEST_SCOPE": SLICE["scope"], "TEST_EXACT": json.dumps(OFFLINE)}
+assert authorized(CHILD, **exact_inputs)
+for fields in (
+    {"TEST_EXACT": "[]"}, {"TEST_EXACT": json.dumps(OFFLINE[:2] + OFFLINE[:1])},
+    {"TEST_EXACT": json.dumps(OFFLINE[:2] + REMAINDER[:1])}, {"TEST_SHARD": "1/2"}, {"TEST_SCOPE": "alpha"},
+):
+    assert not authorized(CHILD, **{**exact_inputs, **fields}), fields
+
+with tempfile.TemporaryDirectory(prefix="mgt-offline-claim-", dir=TOOLS) as tmp:
+    tmp = Path(tmp)
+    body, receipt = tmp / "request.json", tmp / "local-tests-go.json"
+    dispatch = "actions/workflows/macos-local-tests.yml/dispatches"
+    fixtures = {dispatch: {"workflow_run_id": 99}, "actions/runs/99/attempts/1/jobs?per_page=20": {
+        "jobs": [{"name": "Claim local macOS tests", "status": "in_progress", "runner_id": 22,
+                  "runner_name": "mgt-mac-ci", "labels": ["mgt-local-xcode-27-3"],
+                  "steps": [{"name": "Ready before checkout", "conclusion": "success"}]}],
+    }}
+    env = {"PR": "7", "BASE": BASE_SHA, "GITHUB_SHA": MERGE_SHA, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+           "RUNNER_TEMP": str(tmp), "FAKE_GH_BODY": str(body), "MACOS_JOBS": json.dumps([SLICE, B, C])}
+    for partition, answers in (({}, fixtures), ({"HADES2_PARTITION": json.dumps(PARTITION)}, {})):
+        # Missing admission inventory or an older child rejecting the new input: never emit GO.
+        ok, output, _ = run_step(offer, {**env, **partition}, answers)
+        assert ok and not receipt.exists() and "child=" not in output
+        assert json.loads(output.split("hosted_jobs=", 1)[1]) == [SLICE, B, C]
+    ok, output, _ = run_step(offer, {**env, "HADES2_PARTITION": json.dumps(PARTITION)}, fixtures)
+    assert ok and json.loads(body.read_text())["inputs"]["exact"] == json.dumps(OFFLINE, separators=(",", ":"))
+    fields = dict(line.split("=", 1) for line in output.splitlines())
+    assert json.loads(fields["local_job"]) == {**SLICE, "exact": OFFLINE}
+    assert json.loads(fields["hosted_jobs"]) == [{**SLICE, "exact": REMAINDER}, B, C]
+    assert receipt.stat().st_size < 1024
+    ticket = json.loads(receipt.read_text())
+    assert ticket["exact"] == OFFLINE and ticket["sha"] == MERGE_SHA
+    wait = step_script(CHILD, "Wait for authenticated GO before checking out or running PR code")
+    receipt_program = re.search(r"'(\(\.claimed_at .*?)' >/dev/null", wait, flags=re.S)[1]
+    args = ["jq", "-e"]
+    for key in ("parent", "attempt", "pr", "sha", "child", "deadline", "nonce", "scope", "shard"):
+        args += ["--arg", key, ticket[key]]
+    args += ["--argjson", "exact", json.dumps(OFFLINE), receipt_program]
+
+    def receipt_ok(value):
+        return subprocess.run(args, text=True, input=json.dumps(value), capture_output=True).returncode == 0
+
+    assert receipt_ok(ticket)
+    assert not receipt_ok(dict(ticket, exact=[]))
+    assert not receipt_ok(dict(ticket, exact=OFFLINE[::-1]))
+    assert not receipt_ok(dict(ticket, sha="e" * 40))
+
 print("build2_local_routing_ok")
