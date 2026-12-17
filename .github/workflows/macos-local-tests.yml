@@ -4,7 +4,9 @@ run-name: Local macOS tests ${{ inputs.scope }} ${{ inputs.shard }} for Build 2 
 # Build 2 offers one planned macOS test shard of an owner PR to the trusted Mac.
 # Like the native Hades diagnostic, this workflow only ever runs from main: it
 # re-verifies the parent run and PR, claims, waits for the parent's exact GO,
-# and only then checks out and runs the PR's merge commit.
+# and only then checks out and runs the PR's merge commit. Slot 2 is an optional
+# second runner on the same Mac with its own label; it only takes a shard whose
+# every test declares it opens no windows, so it never competes for focus.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +19,8 @@ on:
       nonce: {type: string, required: true}
       scope: {type: string, required: true}
       shard: {type: string, required: true}
+      # Older parents send no slot: they always mean the main runner.
+      slot: {type: string, required: false, default: '1'}
 
 permissions: {}
 
@@ -29,6 +33,7 @@ env:
   DEADLINE: ${{ inputs.deadline }}
   TEST_SCOPE: ${{ inputs.scope }}
   TEST_SHARD: ${{ inputs.shard }}
+  SLOT: ${{ inputs.slot }}
 
 jobs:
   authorize:
@@ -52,7 +57,7 @@ jobs:
           [[ "$PARENT" =~ ^[1-9][0-9]{0,18}$ && "$PARENT" != "$GITHUB_RUN_ID" &&
              "$PR" =~ ^[1-9][0-9]{0,9}$ && "$BASE" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ &&
              "$DEADLINE" =~ ^[1-9][0-9]{9}$ &&
-             "$TEST_SCOPE" =~ ^[a-z][a-z0-9_]{0,39}$ && "$TEST_SHARD" =~ ^[1-9]/[1-9]$ ]]
+             "$TEST_SCOPE" =~ ^[a-z][a-z0-9_]{0,39}$ && "$TEST_SHARD" =~ ^[1-9]/[1-9]$ && "$SLOT" =~ ^[12]$ ]]
           now="$(date +%s)"
           (( now < DEADLINE && DEADLINE - now <= 60 ))
           # Read the nonce from the event file only, never from logged step env.
@@ -94,7 +99,9 @@ jobs:
   tests:
     needs: authorize
     name: Claim local macOS tests
-    runs-on: mgt-local-xcode-27-3
+    # Exact labels: a slot-1 job (which may open windows) can never land on the
+    # second runner, and a slot-2 job never on the main one.
+    runs-on: ${{ inputs.slot == '2' && 'mgt-local-xcode-27-3-nowindow' || 'mgt-local-xcode-27-3' }}
     timeout-minutes: 45
     permissions:
       actions: read
@@ -102,6 +109,7 @@ jobs:
     env:
       DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
       # tests/macos_fixture_policy.py resolves the self-hosted watchdog profile from this.
+      # Both runners share the Mac and Xcode 27.3, so both use this one profile.
       MGT_MACOS_RUNNER_LABEL: mgt-local-xcode-27-3
       HEAD_SHA: ${{ inputs.sha }}
       PYTHONDONTWRITEBYTECODE: '1'
@@ -112,7 +120,9 @@ jobs:
           RUNNER_NAME_EXACT: ${{ runner.name }}
         shell: bash
         run: |
-          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" == mgt-mac-ci &&
+          expected=mgt-mac-ci
+          [ "$SLOT" != 2 ] || expected=mgt-mac-ci-2
+          [[ "$SLOT" =~ ^[12]$ && "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" == "$expected" &&
              "$(uname -m)" == arm64 && "$(date +%s)" -lt "$DEADLINE" ]]
 
       - name: Wait for authenticated GO before checking out or running PR code
@@ -143,10 +153,11 @@ jobs:
                unzip -p "$zip" local-tests-go.json | head -c 1024 |
                  jq -e --arg parent "$PARENT" --arg attempt "$PARENT_ATTEMPT" --arg pr "$PR" \
                    --arg sha "$MERGE_SHA" --arg child "$GITHUB_RUN_ID" --arg deadline "$DEADLINE" \
-                   --arg nonce "$nonce" --arg scope "$TEST_SCOPE" --arg shard "$TEST_SHARD" \
+                   --arg nonce "$nonce" --arg scope "$TEST_SCOPE" --arg shard "$TEST_SHARD" --arg slot "$SLOT" \
                    '(.claimed_at | type == "number" and . == floor and
                      . >= (($deadline | tonumber) - 60) and . < ($deadline | tonumber)) and
-                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$scope,$shard}' >/dev/null &&
+                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$scope,$shard} +
+                      (if $slot == "2" then {$slot} else {} end)' >/dev/null &&
                parent="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/1" 2>/dev/null)" &&
                jq -e --arg id "$PARENT" '(.id | tostring) == $id and .run_attempt == 1 and
                  .status == "in_progress"' <<< "$parent" >/dev/null &&
@@ -203,6 +214,17 @@ jobs:
 
       - uses: ./.github/actions/macos-python
         timeout-minutes: 5
+
+      # The parent offered slot 2 only a shard it found windowless; recheck that
+      # at the exact commit before any test runs, and fail rather than run it.
+      - name: Require a shard that opens no windows on the second runner
+        if: inputs.slot == '2'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          job="$(jq -cn --arg scope "$TEST_SCOPE" --arg shard "$TEST_SHARD" '[{$scope,$shard}]')"
+          windowless="$(python3 Tools/test_platform.py macos --windowless-jobs "$job")"
+          jq -en --argjson job "$job" --argjson windowless "$windowless" '$windowless == $job' >/dev/null
 
       # Its own step: lua52.sh publishes MGT_LUA52 through GITHUB_ENV for later steps.
       - name: Install Lua 5.2

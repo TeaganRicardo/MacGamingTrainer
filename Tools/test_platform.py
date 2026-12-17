@@ -2,6 +2,7 @@
 """Select tracked test entrypoints by their top-level platform declaration."""
 import argparse
 import ast
+import json
 import os
 import re
 import subprocess
@@ -59,6 +60,44 @@ def platform_for_test(path):
     ):
         raise ValueError(f"{path}: expected one literal MGT_PLATFORM = 'macos' or 'both' declaration")
     return platforms[0].value if platforms else 'linux'
+
+
+def windows_for_test(path):
+    """Read a test's literal window declaration; undeclared means it may use windows.
+
+    ``MGT_MACOS_WINDOWS = 'none'`` states that the test and every process it
+    starts open no window, panel or menu, activate no app and need no focus.
+    Only such tests may share the Mac with a test that does.
+    """
+    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    values = [
+        node.value
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name) and target.id == 'MGT_MACOS_WINDOWS'
+    ]
+    if values and (len(values) != 1 or not isinstance(values[0], ast.Constant) or values[0].value != 'none'):
+        raise ValueError(f"{path}: expected one literal MGT_MACOS_WINDOWS = 'none' declaration")
+    return 'none' if values else 'may-use'
+
+
+def windowless_jobs(jobs, root=ROOT):
+    """Return the planned macOS shards whose every test declares it opens no windows.
+
+    Uses the same discovery and sharding as run_macos_checks.sh for a module or
+    core scope. An empty shard, an `all` scope or any undeclared test is not
+    windowless.
+    """
+    eligible = []
+    for job in jobs:
+        scope, (part, parts) = job['scope'], shard_argument(job['shard'])
+        if scope == 'all':
+            continue
+        tests = shard(select_tests('macos', root, scope=scope), part, parts)
+        if tests and all(windows_for_test(Path(root) / path) == 'none' for path in tests):
+            eligible.append(job)
+    return eligible
 
 
 def shard(paths, part, parts):
@@ -123,7 +162,24 @@ def main():
                         help='select part K of N parts with similar hosted run time')
     parser.add_argument('--only', type=Path, metavar='FILE',
                         help='keep only the discovered tests listed in FILE, before sharding')
+    parser.add_argument('--windowless-jobs', metavar='JSON',
+                        help='print the JSON list of these planned macOS shards that open no windows')
     args = parser.parse_args()
+    if args.windowless_jobs is not None:
+        try:
+            jobs = json.loads(args.windowless_jobs)
+            if not isinstance(jobs, list) or not all(
+                    isinstance(job, dict) and set(job) == {'scope', 'shard'} for job in jobs):
+                raise ValueError('expected a JSON list of {"scope", "shard"} objects')
+            for job in jobs:
+                if job['scope'] != 'core' and not (ROOT / 'Modules' / str(job['scope']) / 'module.json').is_file():
+                    raise ValueError(f"unknown test scope: {job['scope']!r}")
+            print(json.dumps(windowless_jobs(jobs), separators=(',', ':')))
+        except (OSError, SyntaxError, ValueError, TypeError, argparse.ArgumentTypeError,
+                subprocess.CalledProcessError) as error:
+            print(f'Windowless shard selection failed: {error}', file=sys.stderr)
+            return 2
+        return 0
     scope = args.scope or os.environ.get('MGT_CI_SCOPE') or 'all'
     if scope not in ('all', 'core') and not (ROOT / 'Modules' / scope / 'module.json').is_file():
         print(f'Unknown test scope: {scope!r}', file=sys.stderr)
