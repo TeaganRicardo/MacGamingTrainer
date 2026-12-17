@@ -152,6 +152,25 @@ import Foundation
             catch let failure as SaveFailure { precondition(failure.code == "rollback_failed") }
             return
         }
+        if action == "retention-after-interruption" {
+            let failed = try service.snapshotRows()
+            try require(failed.count == 1 && failed[0]["retentionEligible"] as? Bool == false,
+                        "an interrupted edit qualified its checkpoint for eviction")
+            let recovery = try service.recoveryFolders()
+            try require(recovery.count == 1, "interrupted edit lost its original recovery")
+            let baseline = recovery[0].appendingPathComponent("files/main/Slot1.json")
+            let original = try Data(contentsOf: baseline)
+            try original.write(to: file.url)
+            _ = try service.configureRetention(["maxCount": 1, "maxBytes": 1_048_576])
+            for gold in 91...93 { _ = try replace(gold) }
+            let retained = try service.snapshotRows()
+            try require(retained.count == 2 && retained.contains {
+                $0["id"] as? String == failed[0]["id"] as? String && $0["retentionEligible"] as? Bool == false
+            }, "later verified edits evicted an interrupted checkpoint")
+            try require(service.recoveryFolders() == recovery && Data(contentsOf: baseline) == original,
+                        "later retention changed the original recovery")
+            return
+        }
         if action == "measure" {
             let started = DispatchTime.now().uptimeNanoseconds
             let item = try service.backup()
@@ -243,13 +262,19 @@ import Foundation
 }
 
 private extension SaveTransactionJourney {
+    struct LocalizedBackupName: SaveProvider {
+        func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? {
+            ["defaultName": "Before edit", "localizedPresentation": ["en": ["name": "Before edit", "details": []]]]
+        }
+    }
+
     struct RetentionFixture {
         let home: URL
         let service: CoreSaveService
         let key = SaveKey(rootID: "main", relativePath: "Slot1.json")
         let peer = SaveKey(rootID: "main", relativePath: "Slot2.json")
 
-        init(_ base: URL, _ name: String, hot: Bool = false) throws {
+        init(_ base: URL, _ name: String, hot: Bool = false, provider: any SaveProvider = DefaultSaveProvider()) throws {
             home = base.appendingPathComponent(name, isDirectory: true)
             let root = home.appendingPathComponent("fixture", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -257,7 +282,7 @@ private extension SaveTransactionJourney {
                                       hotBackup: true, restorePolicy: "stoppedOnly", stagedRestore: true)
             service = try CoreSaveService(gameID: "reference_fixture", spec: spec,
                                           dataDirectory: home.appendingPathComponent("data/reference_fixture"),
-                                          home: home, running: { hot })
+                                          home: home, provider: provider, running: { hot })
             try value(1).write(to: service.live(key).url)
             try value(2).write(to: service.live(peer).url)
         }
@@ -352,13 +377,9 @@ private extension SaveTransactionJourney {
             }
         }
         do {
-            let f = try RetentionFixture(home, "snapshot-protection")
+            let f = try RetentionFixture(home, "snapshot-protection", provider: LocalizedBackupName())
             let manual = try f.service.backup()
-            _ = try f.service.updateSnapshot(manual.id) {
-                $0["displayName"] = "Before edit"
-                $0["automaticName"] = true
-                $0["localizedPresentation"] = ["en": ["name": "Before edit", "details": []]]
-            }
+            try require(manual.row["automaticName"] as? Bool == true, "provider did not supply an automatic name")
             let legacy = try f.service.backup()
             _ = try f.service.updateSnapshot(legacy.id) {
                 for field in ["origin", "protected", "retentionEligible", "createdAtNs"] { $0.removeValue(forKey: field) }
