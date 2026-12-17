@@ -25,16 +25,15 @@ fixture-owned expectations; the macOS module tests also exercise the native code
 These are generated inputs, not player data. No comparison needs two workers attached
 to a game. A codec passing a case is not a product switch.
 
-- **Core (#1367).** `tests/test_swift_worker_development.py` reuses its clean Reference
-  executable for `reference_save_conformance.py`. Starting with identical JSON in
-  separate homes, Python → Swift → Python and the reverse each stage one top-level
-  Gold edit, repeat Apply, reject an old generation, restore the other worker's
-  checkpoint and reopen. Compare the exact file including the nested Gold, escape,
-  decimal spelling and whitespace. Truncated, duplicate and future input must be
-  refused unchanged. Compare scopes, explicit nulls, editability, warning, typed
-  errors and repeated results. IDs and generations are local: compare their identity
-  within a journey, not their spelling across roots. Diagnostics may describe the
-  parser differently; error code and presentation must agree.
+- **Core (#1367).** The portable `tests/test_swift_backend_save.py --offline-editor-only`
+  probe restores unmodified historical Python checkpoints containing both the
+  original bytes and the edited bytes. That includes a checkpoint produced when
+  Python restored a Swift-authored backup. Swift reads, restores, reopens and edits
+  both forms without a Python backend, preserving nested Gold, escapes, decimals
+  and whitespace; malformed saves refuse unchanged. The historical fixture records
+  the outcome of Python's same-request Apply replay, but the portable probe is not
+  an executable Python handoff or wire replay. The separate macOS Reference worker
+  contract still runs both real cross-language orders.
 - **State and recovery.** `tests/test_swift_backend_state.py` covers previous-version
   preferences, future refusal and desired versus observed state.
   `tests/test_swift_backend_save.py` and `tests/test_reference_offline_replay.py`

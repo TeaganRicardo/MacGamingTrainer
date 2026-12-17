@@ -14,7 +14,6 @@ from time import perf_counter
 from portable_worker_fixture import worker_exchange
 from reference_module_project import MODULE_ID, create_project, tool
 from test_headless_backend import journeys as headless_journeys
-from reference_save_conformance import check_migrations
 from reference_worker_contract import build_optimized_reference, check_reference_worker
 
 MGT_PLATFORM = "both"
@@ -104,7 +103,6 @@ def run(project, repeats):
     assert expected[-1]["result"]["gold"] == 17
     # Exercise the CLI with the existing clean Reference artifact, before any edits.
     headless_journeys(project.parent, "--implementation", "swift", "--worker", str(output))
-    check_migrations(project, output)
     # Reuse the optimized Reference probe build for ordinary behavior parity.
     # These requests carry no probe parameter and use exercise()'s own home,
     # before the Host migration journey changes the disposable manifest.
