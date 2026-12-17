@@ -110,7 +110,7 @@ or legacy positive sum needs `GetProcessedTraitData`, `PropertyChanges` and
 That specific grant reports the unresolved processed-health-trait owner.
 Typed Advanced and direct quest/resource editing remain available.
 
-`test_hades2_save_relationship_transactions.py` and
+The relationship cases in `test_hades2_offline_save_contracts.py` and
 `test_hades2_save_quest_rewards.py` use temporary Core/codec documents to cover
 Stage → review → revise/remove → Apply → reopen, exact pre-write backups,
 nonmatching gift event counts, aggregate reconstruction, combined deltas,

@@ -2,19 +2,18 @@
 
 import copy
 import struct
-import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_resolution import SaveProviderContext
 from core.save_service import CoreSaveService
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2.save_workspace import Hades2SaveWorkspace
+
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def table(values):

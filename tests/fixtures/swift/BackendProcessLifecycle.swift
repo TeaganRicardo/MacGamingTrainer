@@ -109,21 +109,3 @@ func checkStdoutOrdering(python: String, worker: String) throws {
     }
     print("backend_stdout_ordering_ok")
 }
-
-@main
-struct BackendProcessLifecycle {
-    @MainActor
-    static func main() throws {
-        let mode = CommandLine.arguments[1]
-        let python = CommandLine.arguments[2]
-        let worker = CommandLine.arguments[3]
-        switch mode {
-        case "pipe":
-            try checkPipeLifetime(python: python, worker: worker)
-        case "stdout":
-            try checkStdoutOrdering(python: python, worker: worker)
-        default:
-            preconditionFailure("Unknown lifecycle case: \(mode)")
-        }
-    }
-}

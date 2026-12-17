@@ -55,7 +55,8 @@ class ProbeAdapter:
         return self._record("execute", command, dict(params))
 
     def set_desired(self, feature, value):
-        return self._record("set_desired", feature, value)
+        self._record("set_desired", feature, value)
+        return {"feature": feature, "value": value}
 
     def set_boon_rarity_desired(self, config):
         return self._record("set_boon_rarity_desired", dict(config))
@@ -440,6 +441,11 @@ contract.dispatch(
     "desired-id",
 )
 assert probe.calls == [("set_desired", "gameSpeed", 2.0)]
+probe.calls.clear()
+receipt = contract.dispatch("set_desired", {"feature": "invincibility", "value": True}, "canonical-feature")
+assert receipt == {"feature": "invincibility", "value": True}
+assert probe.calls == [("set_desired", "invincibility", True)]
+expect_error("set_desired", {"feature": "godMode", "value": True}, "未知功能。")
 expect_error(
     "set_desired",
     {"feature": "resourceMultiplier", "value": 0},

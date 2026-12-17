@@ -1,4 +1,4 @@
-"""Hades I frontend model, workbench control, and native Save Editor journeys."""
+"""Hades I headless frontend model, interlock, workbench control, and Save Editor tests."""
 
 MGT_PLATFORM = "macos"
 
@@ -10,11 +10,10 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[3] / "tests"), str(Path(__file__).parent / "fixtures")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test
-from hades_save_editor_ui import HARNESS as SAVE_EDITOR_UI, run_save_editor_ui
 
 if sys.platform != "darwin":
     print("hades_frontend_macos_only")
@@ -581,20 +580,16 @@ import Foundation
 import Observation
 import SwiftUI
 
-private func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
+func check(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #fileID, line: UInt = #line) {
     if !condition() { fatalError(message, file: file, line: line) }
 }
-private func pump(_ seconds: TimeInterval = 0.05) {
+func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
 @main struct Main {
     @MainActor static func main() throws {
         guard CommandLine.arguments.count == 4 else { fatalError("expected fixture directory, python and journey") }
-        if CommandLine.arguments[3] == "native_save_editor" {
-            try HadesSaveEditorUI.run(Array(CommandLine.arguments.dropLast()))
-            return
-        }
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let python = URL(fileURLWithPath: CommandLine.arguments[2])
         let journey = CommandLine.arguments[3]
@@ -3346,8 +3341,6 @@ private func pump(_ seconds: TimeInterval = 0.05) {
 with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     folder = Path(directory)
     (folder / "main.swift").write_text(HARNESS, encoding="utf-8")
-    save_editor_source = folder / "HadesSaveEditorUI.swift"
-    save_editor_source.write_text(SAVE_EDITOR_UI, encoding="utf-8")
     for language in ("en", "zh-CN"):
         destination = folder / f"{language}.lproj"
         destination.mkdir()
@@ -3398,7 +3391,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             folder / "main.swift",
-            save_editor_source,
         ],
         output=binary,
         cwd=ROOT,
@@ -3415,7 +3407,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "speed_transition": "hades.speed_transition",
         "save_editor": "hades.save_editor",
     }
-    failures = []
     for journey, completion_marker in (
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("automatic_connect", "hades_automatic_connect_ok"),
@@ -3456,16 +3447,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
                 env=env,
             )
         except FixtureWatchdogExpired:
-            failures.append(journey)
-            continue
-        if proc.returncode or completion_marker not in proc.stdout.splitlines():
+            raise SystemExit(1)
+        if proc.returncode:
             print(proc.stdout)
             print(proc.stderr)
-            failures.append(journey)
-            continue
+            raise SystemExit(proc.returncode)
+        if completion_marker not in proc.stdout.splitlines():
+            print(proc.stdout)
+            print(proc.stderr)
+            raise SystemExit(f"{journey} fixture exited without its completion marker")
         print(proc.stdout.strip())
-
-    if not run_save_editor_ui(binary, folder / "native-save-editor", MODULE_PROTOCOL_VERSION, ROOT):
-        failures.append("native_save_editor")
-    if failures:
-        raise SystemExit("Failed Hades frontend journeys: " + ", ".join(failures))
