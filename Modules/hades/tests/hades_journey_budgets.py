@@ -14,5 +14,6 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "hades.save_editor": 45.0,
     "hades.workbench_availability": 30.0,
     "hades.save_editor_frontend": 30.0,
+    "hades.save_inventory_frontend": 30.0,
     "native.hades_run_log_watcher": 45.0,
 }

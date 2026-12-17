@@ -1,28 +1,4 @@
-"""Native AppKit UI checks for Hades I Save Editor and typed modal sheet parity (#751)."""
-
-MGT_PLATFORM = "macos"
-
-import json
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades_journey_budgets import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture, FixtureWorker
-from swift_test_compiler import compile_swift_test
-
-if sys.platform != "darwin":
-    raise SystemExit("macOS-only Hades I Save Editor frontend test")
-
-ROOT = Path(__file__).resolve().parents[3]
-SWIFTC = shutil.which("swiftc")
-PYTHON = sys.executable
-if not SWIFTC:
-    raise SystemExit("swiftc required")
+"""Native AppKit Save Editor case for the Hades frontend suite (#751)."""
 
 WORKER = r'''
 import json, pathlib, sys, time
@@ -303,118 +279,135 @@ import AppKit
 import Foundation
 import SwiftUI
 
-func fail(_ message: String) -> Never {
+private func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
     exit(1)
 }
 
-func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fail(message) }
 }
 
-func pump(_ seconds: TimeInterval = 0.05) {
+private func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func wait(_ message: String, timeout: TimeInterval = 5, _ condition: () -> Bool) {
-    let deadline = Date().addingTimeInterval(timeout)
-    while !condition() && Date() < deadline { pump(0.02) }
-    check(condition(), message)
-}
-
-func commands(at url: URL) -> [[String: Any]] {
+private func commands(at url: URL) -> [[String: Any]] {
     guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return raw.split(separator: "\n").compactMap {
         try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
     }
 }
 
+enum HadesSaveEditorJourney: String {
+    case editing = "native_save_editor"
+    case inventory = "native_save_inventory"
+}
+
 @MainActor
-@main struct HadesSaveEditorFrontendMain {
-    static func main() throws {
-        let args = CommandLine.arguments
-        guard args.count == 3 else { fail("expected python + worker") }
-        let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
-        app.finishLaunching()
-        enableNativeAccessibility()
+func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python: URL) throws {
+    func recordPhase(_ stage: String) {
+        try? stage.write(to: folder.appendingPathComponent("native-phase.txt"), atomically: true, encoding: .utf8)
+    }
+    func wait(_ message: String, timeout: TimeInterval = 5, _ condition: () -> Bool) {
+        recordPhase("wait: " + message)
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline { pump(0.02) }
+        check(condition(), message)
+        recordPhase("passed: " + message)
+    }
 
-        let defaults = InMemoryDefaults()
-        defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
-        let localization = TrainerLocalizationStore(defaults: defaults)
-        localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
-            HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
-        }
-        func text(_ key: String) -> String { localization.string(key) }
-        func press(_ title: String, in view: NSView) {
-            wait("missing native button: " + title) {
-                namedNativeControl(view, role: "AXButton", name: title)?.enabled == true
-            }
-            check(namedNativeControl(view, role: "AXButton", name: title)?.press() == true, "could not press " + title)
-        }
-        func click(_ point: NSPoint, in window: NSWindow) {
-            let now = ProcessInfo.processInfo.systemUptime
-            func event(_ type: NSEvent.EventType) -> NSEvent {
-                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: now,
-                                   windowNumber: window.windowNumber, context: nil,
-                                   eventNumber: 2, clickCount: 1, pressure: 1)!
-            }
-            var downReachedMonitor = false
-            let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-                if event.window === window && event.timestamp == now { downReachedMonitor = true }
-                return event
-            }
-            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-            // Native button tracking may take the queued up event during sendEvent.
-            app.postEvent(event(.leftMouseUp), atStart: true)
-            app.sendEvent(event(.leftMouseDown))
-            if let up = app.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
-                app.sendEvent(up)
-            }
-            check(downReachedMonitor, "native click bypassed the local mouse-down monitors")
-            pump()
-        }
-        func clickButton(_ title: String, in window: NSWindow) {
-            let root = window.contentView!
-            root.layoutSubtreeIfNeeded()
-            guard let button = namedNativeControl(root, role: "AXButton", name: title),
-                  button.enabled, !button.frame.isEmpty else {
-                fail("no mouse target for " + title)
-            }
-            click(window.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY)), in: window)
-        }
-        func decide(_ key: String, in window: NSWindow, model: HadesSaveEditorModel) {
-            let title = text("host.saveEditor.discardPrompt." + key)
-            func button(in view: NSView) -> NSButton? {
-                if let button = view as? NSButton, button.title == title { return button }
-                return view.subviews.lazy.compactMap { button(in: $0) }.first
-            }
-            func decision() -> NSButton? {
-                var front = window
-                while let next = front.attachedSheet { front = next }
-                guard front !== window else { return nil }
-                return front.contentView.flatMap { button(in: $0) }
-            }
-            wait("discard prompt missing " + key) { decision()?.isEnabled == true }
-            decision()!.performClick(nil)
-            wait("discard decision did not settle") { model.pendingExit == nil }
-        }
+    recordPhase("start AppKit")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    app.finishLaunching()
+    enableNativeAccessibility()
 
-        let python = URL(fileURLWithPath: args[1])
-        let worker = URL(fileURLWithPath: args[2])
-        let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
-        let process = BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1)
-        let session = TrainerBackendSession(client: BackendClient(process: process))
-        try session.start(
-            descriptor: HadesGameModule.descriptor,
-            backendScriptURL: worker,
-            applyPayload: { _ in },
-            resetGameState: {},
-            log: { _ in }
-        )
+    let defaults = InMemoryDefaults()
+    defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
+    let localization = TrainerLocalizationStore(defaults: defaults)
+    localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
+        HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
+    }
+    func text(_ key: String) -> String { localization.string(key) }
+    func press(_ title: String, in view: NSView) {
+        wait("missing native button: " + title) {
+            namedNativeControl(view, role: "AXButton", name: title)?.enabled == true
+        }
+        check(namedNativeControl(view, role: "AXButton", name: title)?.press() == true, "could not press " + title)
+    }
+    func click(_ point: NSPoint, in window: NSWindow) {
+        let now = ProcessInfo.processInfo.systemUptime
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: now,
+                               windowNumber: window.windowNumber, context: nil,
+                               eventNumber: 2, clickCount: 1, pressure: 1)!
+        }
+        var downReachedMonitor = false
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if event.window === window && event.timestamp == now { downReachedMonitor = true }
+            return event
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        // Native button tracking may take the queued up event during sendEvent.
+        app.postEvent(event(.leftMouseUp), atStart: true)
+        app.sendEvent(event(.leftMouseDown))
+        if let up = app.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+            app.sendEvent(up)
+        }
+        check(downReachedMonitor, "native click bypassed the local mouse-down monitors")
+        pump()
+    }
+    func clickButton(_ title: String, in window: NSWindow) {
+        let root = window.contentView!
+        root.layoutSubtreeIfNeeded()
+        guard let button = namedNativeControl(root, role: "AXButton", name: title),
+              button.enabled, !button.frame.isEmpty else {
+            fail("no mouse target for " + title)
+        }
+        click(window.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY)), in: window)
+    }
+    func decide(_ key: String, in window: NSWindow, model: HadesSaveEditorModel) {
+        let title = text("host.saveEditor.discardPrompt." + key)
+        func button(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == title { return button }
+            return view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        func decision() -> NSButton? {
+            var front = window
+            while let next = front.attachedSheet { front = next }
+            guard front !== window else { return nil }
+            return front.contentView.flatMap { button(in: $0) }
+        }
+        wait("discard prompt missing " + key) { decision()?.isEnabled == true }
+        decision()!.performClick(nil)
+        wait("discard decision did not settle") { model.pendingExit == nil }
+    }
 
+    func findChildField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable, field.accessibilityLabel() == "Child Count" {
+            return field
+        }
+        return view.subviews.lazy.compactMap { findChildField(in: $0) }.first
+    }
+
+    let windows = TrainerToolWindowStore()
+    let worker = folder.appendingPathComponent("worker.py")
+    recordPhase("start fixture worker")
+    let commandLog = worker.deletingPathExtension().appendingPathExtension("commands.jsonl")
+    let process = BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1)
+    let session = TrainerBackendSession(client: BackendClient(process: process))
+    try session.start(
+        descriptor: HadesGameModule.descriptor,
+        backendScriptURL: worker,
+        applyPayload: { _ in },
+        resetGameState: {},
+        log: { _ in }
+    )
+
+    switch journey {
+    case .editing:
         let editor = HadesSaveEditorModel(session: session)
-        let windows = TrainerToolWindowStore()
         let window = windows.open(id: "hades-save-ui-parity", title: "Hades Save UI Parity", localization: localization, theme: .standard) {
             HadesSaveEditorView.windowContent(editor)
         }
@@ -608,12 +601,6 @@ func commands(at url: URL) -> [[String: Any]] {
         }
         wait("entered Container Row child view") { !editor.queryLoading && editor.parentID == "row:container" }
         root.layoutSubtreeIfNeeded(); pump()
-        func findChildField(in view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.isEditable, field.accessibilityLabel() == "Child Count" {
-                return field
-            }
-            return view.subviews.lazy.compactMap { findChildField(in: $0) }.first
-        }
         guard let childField = findChildField(in: root),
               window.makeFirstResponder(childField), childField.currentEditor() != nil,
               window.makeFirstResponder(nil) else { fail("could not focus and leave the child scalar field") }
@@ -1060,6 +1047,7 @@ func commands(at url: URL) -> [[String: Any]] {
         if editor.pendingExit == .close { decide("discard", in: window, model: editor) }
         wait("first editor did not close") { !window.isVisible && editor.workspaceID == nil }
 
+    case .inventory:
         // Follow the inventory on initial open, not the first file. A later
         // inventory change cannot silently switch a loaded document or target.
         let checkpoint = worker.deletingPathExtension().appendingPathExtension("checkpoint")
@@ -1277,49 +1265,10 @@ func commands(at url: URL) -> [[String: Any]] {
             wait("recovery dismissed") { reopenedWindow.attachedSheet == nil }
             reopenedWindow.performClose(nil); pump()
         }
-        session.stop(); pump()
-        print("hades_save_editor_frontend_ok")
     }
+
+    recordPhase("stop fixture worker")
+    session.stop(); pump()
+    print("hades_\(journey.rawValue)_ok")
 }
 '''
-
-with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
-    base = Path(temporary)
-    (base / ".fixture-owned").touch()
-    home = base / "home"
-    home.mkdir()
-    module_version = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
-    worker_path = base / "worker.py"
-    worker_path.write_text(f"MODULE_VERSION = {module_version}\n" + WORKER, encoding="utf-8")
-    harness_path = base / "main.swift"
-    harness_path.write_text(HARNESS, encoding="utf-8")
-    binary = base / "hades-save-editor-frontend"
-    for language in ("en", "zh-CN"):
-        localized = binary.parent / f"{language}.lproj"
-        localized.mkdir()
-        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", localized / "Host.strings")
-    compile_swift_test(
-        games=("hades",),
-        harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                         harness_path],
-        output=binary,
-        swiftc=SWIFTC,
-        cwd=ROOT,
-    )
-    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    run = launch_fixture(
-        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
-        journey="hades.save_editor_frontend",
-        budgets=JOURNEY_BUDGETS,
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
-    if run.returncode != 0 or "hades_save_editor_frontend_ok" not in run.stdout:
-        print(run.stdout)
-        print(run.stderr)
-        raise SystemExit(run.returncode or 1)
-    print(run.stderr, end="")
-    print("hades_save_editor_frontend_ok")

@@ -6,9 +6,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--shard K/N]" >&2; exit 2; }
+usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--shard K/N] [--exact MANIFEST]" >&2; exit 2; }
 scope="${MGT_CI_SCOPE:-all}"
 shard=
+exact=
 while (($#)); do
   case "$1" in
     --scope)
@@ -17,6 +18,9 @@ while (($#)); do
     --shard)
       [ $# -ge 2 ] || usage
       shard="$2"; shift ;;
+    --exact)
+      [ $# -ge 2 ] && [ -n "$2" ] || usage
+      exact="$2"; shift ;;
     *) usage ;;
   esac
   shift
@@ -47,6 +51,23 @@ if [ -n "$shard" ]; then
   printf '%s\n' "$tests" > "$LANE_TMP/selected-tests"
   tests="$(python3 Tools/test_platform.py macos --scope "$scope" --only "$LANE_TMP/selected-tests" --shard "$shard")" ||
     { echo "ERROR: could not shard the selected macOS tests" >&2; exit 2; }
+fi
+
+if [ -n "$exact" ]; then
+  # This file is the immutable work assigned by trusted routing. Never let
+  # a typo, excluded test or repeated row shrink the required inventory.
+  printf '%s\n' "$tests" > "$LANE_TMP/shard-tests"
+  tests="$(python3 - "$exact" "$LANE_TMP/shard-tests" <<'PYTHON'
+from pathlib import Path
+import sys
+
+selected, original = [Path(path).read_text(encoding="utf-8").splitlines() for path in sys.argv[1:]]
+selected_set = set(selected)
+if not selected_set or "" in selected_set or len(selected_set) != len(selected) or not selected_set <= set(original):
+    raise SystemExit("ERROR: exact manifest must name distinct tests in the planned shard")
+print("\n".join(path for path in original if path in selected_set))
+PYTHON
+  )" || exit 2
 fi
 
 shard_label="${shard:-1/1}"
