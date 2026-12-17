@@ -2,7 +2,6 @@
 
 import json
 import math
-from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
