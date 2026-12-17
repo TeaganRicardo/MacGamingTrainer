@@ -29,7 +29,7 @@ from games.hades2.save_document import (
     AmbiguousLuaKeyError, Hades2SaveDocument, LuaTable, _MAX_DECOMPRESSED_BYTES, _encode_luabins,
 )
 from games.hades2.save_investigation import NativeDialogueInvestigation
-from games.hades2.save_native_ids import RESOURCE_IDS
+from games.hades2.save_id_catalog import RESOURCE_IDS
 from games.hades2.save_provider import Hades2SaveProvider
 from games.hades2.save_workspace import Hades2SaveWorkspace
 from hades2_save import document, table

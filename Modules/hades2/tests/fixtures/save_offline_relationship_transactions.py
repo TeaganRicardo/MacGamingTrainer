@@ -7,6 +7,8 @@ import unittest
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_service import CoreSaveService
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
+from games.hades2.save_id_catalog import SPECIAL_INTERACTION_FUNCTIONS
+from games.hades2.save_long_term import _SPECIAL_ACTIONS
 from games.hades2.save_workspace import Hades2SaveWorkspace
 
 
@@ -48,6 +50,10 @@ class SaveTransactionFixture(unittest.TestCase):
 
 
 class GiftTransactionTests(SaveTransactionFixture):
+    def test_native_interaction_handlers_have_legacy_event_owners(self):
+        handlers = {handler for group in SPECIAL_INTERACTION_FUNCTIONS.values() for handler in group}
+        self.assertLessEqual(handlers, _SPECIAL_ACTIONS.keys())
+
     def test_existing_quantity_is_editable_despite_nonmatching_event_order(self):
         row = next(row for row in self.work.query(domain="relationships", language="en", search="Hecate")["items"]
                    if row["id"] == "gift:Hecate:GiftPoints")
