@@ -68,16 +68,6 @@ jobs:
           cache: pip
           cache-dependency-path: Tools/python_static_requirements.txt
 
-      - name: Restore LLDB-version Python
-        id: lldb-python-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/lldb-python
-          key: mgt-lldb-python-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lldb_python.sh') }}
-
-      - name: Install LLDB-version Python
-        run: bash Tools/ci_prerequisites/lldb_python.sh
-
       - name: Lint and type-check (${{ matrix.scope }})
         run: |
           python3 -m pip install --disable-pip-version-check -r Tools/python_static_requirements.txt
