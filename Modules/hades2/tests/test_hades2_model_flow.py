@@ -301,20 +301,20 @@ import Combine
 import Foundation
 import SwiftUI
 
-func fail(_ message: String) -> Never {
+private func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
     exit(1)
 }
 
-func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fail(message) }
 }
 
-func pump(_ seconds: TimeInterval) {
+private func pump(_ seconds: TimeInterval) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func commands(at url: URL) -> [[String: Any]] {
+private func commands(at url: URL) -> [[String: Any]] {
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return text.split(separator: "\n").compactMap {
         try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
