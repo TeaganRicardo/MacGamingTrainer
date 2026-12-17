@@ -87,3 +87,5 @@ if __name__ == "__main__":
     else:
         raise AssertionError("Changed jump gate accepted.")
     print("deadcells_air_jump_ok")
+
+# CI probe: confirms the local Mac route claims this shard. Not for merge.
