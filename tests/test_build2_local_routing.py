@@ -24,7 +24,7 @@ def step_script(path: Path, step_name: str) -> str:
     """Return the literal `run: |` block of the named step."""
     lines = path.read_text(encoding="utf-8").splitlines()
     start = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {step_name}")
-    run = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |")
+    run = next(i for i in range(start + 1, len(lines)) if re.fullmatch(r"run: (?:&\w+ )?\|", lines[i].strip()))
     indent = len(lines[run]) - len(lines[run].lstrip()) + 2
     body = []
     for line in lines[run + 1:]:
@@ -338,7 +338,17 @@ fixtures = json.loads(os.environ["FAKE_GH"])
 answer = fixtures.get(url[len(prefix):]) if url.startswith(prefix) else None
 if answer is None:
     sys.exit(22)
-sys.stdout.write(json.dumps(answer))
+if isinstance(answer, list):
+    assert "-X" not in sys.argv and "--request" not in sys.argv
+    with open(os.environ["FAKE_GH_LOG"]) as log:
+        request_number = log.read().splitlines().count(url)
+    status, body = answer[min(request_number, len(answer)) - 1]
+    assert sys.argv[sys.argv.index("--write-out") + 1] == "%{{http_code}}"
+    with open(sys.argv[sys.argv.index("--output") + 1], "w") as output:
+        json.dump(body, output)
+    sys.stdout.write(str(status))
+else:
+    sys.stdout.write(json.dumps(answer))
 """
 TOOLS = Path(tempfile.mkdtemp(prefix="mgt-route-test-"))
 atexit.register(shutil.rmtree, TOOLS, ignore_errors=True)
@@ -469,4 +479,36 @@ for path in (CHILD, NATIVE):
     text = path.read_text(encoding="utf-8")
     assert "length < 300" not in text and "startswith(\".github/\")" not in text, path
 assert "length < 300" not in workflow
+# The upload may succeed before its metadata becomes visible. Retry only the
+# exact GET; a terminal 404 or mismatched 200 must never report a claim.
+VERIFY_GO = step_script(WORKFLOW, "Verify the authorization artifact exists")
+assert workflow.count("run: *confirm_go_receipt") == 1
+artifact_id, child_id = 1234, 777
+artifact_endpoint = f"actions/artifacts/{artifact_id}"
+artifact_url = f"https://api.example.test/repos/{REPO}/{artifact_endpoint}"
+
+
+def confirm_go(responses, go_name, *, time_left=4):
+    work = Path(tempfile.mkdtemp(prefix="mgt-go-receipt-", dir=TOOLS))
+    go = work / "go.json"
+    go.write_text(json.dumps({"deadline": str(int(time.time()) + time_left - 30)}), encoding="utf-8")
+    return run_step(VERIFY_GO, {
+        "ARTIFACT": str(artifact_id), "CHILD": str(child_id), "GO_NAME": go_name, "GO_PAYLOAD": str(go),
+        "CLAIM_SUMMARY": "Claim accepted", "RUNNER_TEMP": str(work), "GITHUB_SERVER_URL": "https://github.example.test",
+    }, {artifact_endpoint: responses})
+
+
+not_visible = (404, {"message": "Not Found"})
+for prefix in ("local-tests-go", "native-hades-go"):
+    go_name = f"{prefix}-1-{child_id}"
+    receipt = {"id": artifact_id, "name": go_name, "expired": False}
+    ok, output, calls = confirm_go([not_visible, (200, receipt)], go_name)
+    assert ok and output == f"child={child_id}\n" and calls == [artifact_url] * 2, (prefix, output, calls)
+
+ok, output, calls = confirm_go([not_visible], go_name, time_left=3)
+assert not ok and not output and 1 <= len(calls) <= 3 and set(calls) == {artifact_url}, calls
+for invalid in (dict(receipt, id=artifact_id + 1), dict(receipt, name="wrong"), dict(receipt, expired=True), None):
+    ok, output, calls = confirm_go([(200, invalid)], go_name)
+    assert not ok and not output and calls == [artifact_url], invalid
+
 print("build2_local_routing_ok")

@@ -183,20 +183,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHILD: ${{ steps.offer.outputs.child }}
           ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
+          GO_NAME: native-hades-go-${{ github.run_attempt }}-${{ steps.offer.outputs.child }}
+          GO_PAYLOAD: ${{ runner.temp }}/native-diagnostic-go.json
+          CLAIM_SUMMARY: Native Hades diagnostic claimed
         shell: bash
-        run: |
-          # An ambiguous upload must fail the check, never start a second build.
+        run: &confirm_go_receipt |
+          # Finalization can precede visibility of the artifact's REST metadata.
+          # Read only the already-uploaded ID, before the child's handoff cutoff.
           [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
-          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
-          jq -e --arg expected "native-hades-go-$GITHUB_RUN_ATTEMPT-$CHILD" --arg id "$ARTIFACT" \
-            '.name == $expected and (.id | tostring) == $id and .expired == false' <<< "$auth" >/dev/null
-          # A real pickup never switches to hosted. The child independently
-          # enforces the GO handshake deadline, then reports the actual outcome.
+          deadline="$(jq -er '.deadline | select(test("^[1-9][0-9]{9}$"))' "$GO_PAYLOAD")"
+          until_at="$(( $(date +%s) + 8 ))"
+          if (( deadline + 30 < until_at )); then until_at="$(( deadline + 30 ))"; fi
+          receipt="$(mktemp "$RUNNER_TEMP/go-receipt.XXXXXX")"
+          trap 'rm -f -- "$receipt"' EXIT
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT"
+          while :; do
+            remaining="$(( until_at - $(date +%s) ))"
+            if (( remaining <= 0 )); then
+              echo 'GO artifact metadata was not visible before the confirmation deadline.' >&2
+              exit 1
+            fi
+            if (( remaining > 5 )); then remaining=5; fi
+            status="$(timeout "$remaining" curl --silent --show-error --max-time "$remaining" \
+              --retry 2 --max-filesize 16000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --output "$receipt" --write-out '%{http_code}' "$url")"
+            case "$status" in
+              200) break ;;
+              404) sleep 1 ;;
+              *) echo "GO artifact metadata lookup failed (HTTP $status)." >&2; exit 1 ;;
+            esac
+          done
+          jq -es --arg expected "$GO_NAME" --arg id "$ARTIFACT" '
+            length == 1 and (.[0] | type == "object" and .name == $expected and
+              (.id | type == "number" and tostring == $id) and .expired == false)
+          ' "$receipt" >/dev/null
+          # After a GO there is never a second run, even if receipt confirmation fails.
           echo "child=$CHILD" >> "$GITHUB_OUTPUT"
-          echo "Native Hades diagnostic claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
+          echo "$CLAIM_SUMMARY: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
 
   local_diagnostic_result:
     needs: claim_local
@@ -343,19 +368,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHILD: ${{ steps.offer.outputs.child }}
           ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
-          LOCAL_JOB: ${{ steps.offer.outputs.local_job }}
+          GO_NAME: local-tests-go-${{ github.run_attempt }}-${{ steps.offer.outputs.child }}
+          GO_PAYLOAD: ${{ runner.temp }}/local-tests-go.json
+          CLAIM_SUMMARY: Local macOS tests ${{ steps.offer.outputs.local_job }} claimed
         shell: bash
-        run: |
-          # An ambiguous upload must fail the check, never start a second run.
-          [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
-          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
-          jq -e --arg expected "local-tests-go-$GITHUB_RUN_ATTEMPT-$CHILD" --arg id "$ARTIFACT" \
-            '.name == $expected and (.id | tostring) == $id and .expired == false' <<< "$auth" >/dev/null
-          echo "child=$CHILD" >> "$GITHUB_OUTPUT"
-          echo "Local macOS tests $LOCAL_JOB claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
+        run: *confirm_go_receipt
 
   local_tests_result:
     needs: claim_tests
