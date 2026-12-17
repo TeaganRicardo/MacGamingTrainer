@@ -249,6 +249,42 @@ private func checkProvider() throws {
     }
     let replaced = try store.read(optionKey, snapshotID: previousID)
     precondition(afterRestore == wanted && replaced == changed)
+    // Replay the old four-edit binary hot Apply as one transaction, after the
+    // other fixture cases so its extra slot does not alter their inventories.
+    editor.close()
+    let batch = identity("user_1.dat")
+    let batchInput = home.appendingPathComponent("batch-original.dat")
+    let batchFile = fixture.appendingPathComponent(batch["relativePath"]!)
+    try FileManager.default.copyItem(at: batchInput, to: batchFile)
+    let batchOriginal = try Data(contentsOf: batchInput)
+    let batchDoc = try run("open", [:], ["source": batch])
+    precondition((batchDoc["source"] as! [String:String])["relativePath"] == batchFile.lastPathComponent)
+    let progression = try run("query", batchDoc, ["domain": "progression", "language": "zh-CN"])
+    let progressionRows = progression["rows"] as! [SaveObject]
+    let rows = Dictionary(uniqueKeysWithValues: progressionRows.map { ($0["id"] as! String, $0) })
+    precondition(rows["progression.rune.LadderKey"]?["name"] as? String == "藤蔓符文")
+    precondition(rows["progression.forge.1"]?["owner"] as? String == "+")
+    precondition(rows["progression.forge.2"] == nil)
+    precondition(rows["progression.forge.3"]?["owner"] as? String == "S")
+    precondition(rows["progression.blueprint.0.unlocked"]?["owner"] as? String == "FixtureSword")
+    let checkpointRows = try run("query", batchDoc, ["domain": "checkpoint"])["rows"] as! [SaveObject]
+    let moneyID = checkpointRows.first { $0["id"] as? String == "checkpoint.money" }!["id"] as! String
+    let edits: [(String, Any)] = [(moneyID, 4321), ("progression.rune.LadderKey", true),
+                                  ("progression.blueprint.0.investedCells", 17), ("progression.forge.1", 333)]
+    for (index, edit) in edits.enumerated() {
+        let staged = try stage(batchDoc, edit.0, edit.1)
+        precondition(staged["count"] as? Int == index + 1)
+    }
+    let review = try run("review", batchDoc)
+    let beforeApply = try Data(contentsOf: batchFile)
+    precondition(beforeApply == batchOriginal && review["count"] as? Int == edits.count)
+    let applied = try run("apply", batchDoc)
+    precondition(applied["applied"] as? Bool == true && applied["verified"] as? Bool == true)
+    precondition(applied["hot"] as? Bool == true && applied["changeCount"] as? Int == edits.count)
+    let batchKey = SaveKey(rootID: "local", relativePath: batchFile.lastPathComponent)
+    let batchSnapshotID = applied["previousSnapshotId"] as! String
+    let recovery = try store.read(batchKey, snapshotID: batchSnapshotID)
+    precondition(recovery == batchOriginal)
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: [members, localized, defaults]))
 }
 

@@ -121,6 +121,9 @@ def check_queries(replies):
 def replay(probe, module, home):
     fixture = prepare(home, module)
     original = (fixture / "user_0.dat").read_bytes()
+    batch_forge = ((1, 125), (3, 53))
+    batch_original = slot(active_scene=True, forge=batch_forge)
+    (home / "batch-original.dat").write_bytes(batch_original)
     output = subprocess.check_output([probe, home, module / "data/editor"])
     members, replies, defaults = json.loads(output)
     names = ["customGameData_0_customPreset_09.json", "customGameData_3.json", "dc_options.json",
@@ -141,7 +144,15 @@ def replay(probe, module, home):
     assert json.loads((fixture / "customGameData_1_customPreset_3.json").read_bytes()) == {
         "startingMoney": 42, "legendary": True, "unknown": 99,
     }
-    print("Independent Dead Cells Save: 15 members, 6 localized pages, 52 rows, 4 applied files and explicit Steam reselection")
+    # The two checkpoint copies change, but only the primary profile gets
+    # the three progression edits. Verify the installed bytes independently.
+    batch_expected = slot_chunks(active_scene=True, forge=batch_forge,
+                                 run=(50, 100, 4321, 9), scene=(70, 100, 4321, 11))
+    batch_expected[1] = slot_chunks(checkpoint=False, forge=((1, 333), (3, 53)),
+                                   invested=17, permanent=("TeleportKey", "LadderKey"))[1]
+    check_slot((fixture / "user_1.dat").read_bytes(), batch_original, batch_expected)
+    print("Independent Dead Cells Save: 15 members, 6 localized pages, 52 rows, 5 applied files, "
+          "explicit Steam reselection and four-edit hot Apply")
 
 
 if __name__ == "__main__":
