@@ -1,7 +1,8 @@
 name: Build 2 macOS
 
-# Hosted App and test jobs run independently. One Hades diagnostic may be
-# handed to the trusted Mac after a bounded pickup.
+# Hosted App and test jobs run independently. On an owner PR, one planned macOS
+# test shard and one standalone Hades diagnostic may each be handed to the
+# trusted Mac after a bounded pickup; anything not claimed runs hosted.
 on:
   push:
     branches: [main]
@@ -242,6 +243,169 @@ jobs:
             sleep 10
           done
 
+  # Offer one planned macOS test shard to the Mac. The rest start hosted once
+  # this settles (at most ~60 seconds); an unclaimed shard stays hosted.
+  claim_tests:
+    needs: [scope, route]
+    if: >-
+      ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
+          needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
+          needs.scope.outputs.macos_jobs != '[]' &&
+          github.event_name == 'pull_request' && github.run_attempt == 1 &&
+          vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.repository_id == '1375794280' &&
+          github.actor_id == '38710244' && github.triggering_actor == github.repository_owner &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.id == 38710244 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      actions: write
+    outputs:
+      child: ${{ steps.commit.outputs.child }}
+      local_job: ${{ steps.offer.outputs.local_job }}
+      hosted_jobs: ${{ steps.offer.outputs.hosted_jobs }}
+    steps:
+      - name: Offer the Mac one test shard for 60 seconds
+        id: offer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          MACOS_JOBS: ${{ needs.scope.outputs.macos_jobs }}
+        shell: bash
+        run: |
+          api() {
+            curl --fail --silent --show-error --max-time 3 --max-filesize 2000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
+          }
+          # Default: every planned shard runs hosted.
+          jq -ce 'type == "array" and length > 0' <<< "$MACOS_JOBS" >/dev/null
+          echo "hosted_jobs=$(jq -c . <<< "$MACOS_JOBS")" >> "$GITHUB_OUTPUT"
+          # Prefer a module shard; core carries window-focus fixtures best kept hosted.
+          job="$(jq -c '(map(select(.scope != "core")) + map(select(.scope == "core"))) | first' <<< "$MACOS_JOBS")"
+          scope="$(jq -r '.scope' <<< "$job")"
+          shard="$(jq -r '.shard' <<< "$job")"
+          if [[ ! "$scope" =~ ^[a-z][a-z0-9_]{0,39}$ || ! "$shard" =~ ^[1-9]/[1-9]$ ]]; then
+            echo 'Planned shard is not eligible; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          nonce="$(openssl rand -hex 32)"
+          started="$SECONDS"
+          deadline="$(( $(date +%s) + 60 ))"
+          request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg pr "$PR" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" --arg base "$BASE" --arg sha "$GITHUB_SHA" \
+            --arg deadline "$deadline" --arg nonce "$nonce" --arg scope "$scope" --arg shard "$shard" \
+            '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}}')"
+          if ! response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches")" ||
+             ! child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" ||
+             [[ ! "$child" =~ ^[1-9][0-9]{0,18}$ || "$child" == "$GITHUB_RUN_ID" ]]; then
+            # A lost dispatch response may leave a child, but never an exact GO.
+            echo 'Local test dispatch not confirmed; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          while (( SECONDS - started < 60 )) && [ "$(date +%s)" -lt "$deadline" ]; do
+            if jobs="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/attempts/1/jobs?per_page=20" 2>/dev/null)" &&
+               jq -e 'any(.jobs[]; .name == "Claim local macOS tests" and
+                 .status == "in_progress" and .runner_id == 22 and .runner_name == "mgt-mac-ci" and
+                 (.labels | index("mgt-local-xcode-27-3") != null) and
+                 any(.steps[]; .name == "Ready before checkout" and .conclusion == "success"))' <<< "$jobs" >/dev/null &&
+               claimed_at="$(date +%s)" &&
+               (( SECONDS - started < 60 && claimed_at >= deadline - 60 && claimed_at < deadline )); then
+              # Only this in-window observation can authorize work. From here the
+              # claimed shard is local only: a failed handoff fails the check.
+              jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+                --arg pr "$PR" --arg sha "$GITHUB_SHA" --arg child "$child" \
+                --arg deadline "$deadline" --arg nonce "$nonce" --argjson claimed_at "$claimed_at" \
+                --arg scope "$scope" --arg shard "$shard" \
+                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,$claimed_at,$scope,$shard}' > "$RUNNER_TEMP/local-tests-go.json"
+              echo "child=$child" >> "$GITHUB_OUTPUT"
+              echo "local_job=$job" >> "$GITHUB_OUTPUT"
+              echo "hosted_jobs=$(jq -c --argjson job "$job" 'map(select(. != $job))' <<< "$MACOS_JOBS")" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          api -X POST "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/cancel" >/dev/null 2>&1 || true
+          echo 'The Mac did not claim the test shard within 60 seconds; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Authorize exactly the child that claimed the shard
+        id: grant
+        if: steps.offer.outputs.child != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: local-tests-go-${{ github.run_attempt }}-${{ steps.offer.outputs.child }}
+          path: ${{ runner.temp }}/local-tests-go.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Verify the authorization artifact exists
+        id: commit
+        if: steps.offer.outputs.child != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHILD: ${{ steps.offer.outputs.child }}
+          ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
+          LOCAL_JOB: ${{ steps.offer.outputs.local_job }}
+        shell: bash
+        run: |
+          # An ambiguous upload must fail the check, never start a second run.
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
+          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
+          jq -e --arg expected "local-tests-go-$GITHUB_RUN_ATTEMPT-$CHILD" --arg id "$ARTIFACT" \
+            '.name == $expected and (.id | tostring) == $id and .expired == false' <<< "$auth" >/dev/null
+          echo "child=$CHILD" >> "$GITHUB_OUTPUT"
+          echo "Local macOS tests $LOCAL_JOB claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
+
+  local_tests_result:
+    needs: claim_tests
+    if: ${{ !cancelled() && needs.claim_tests.result == 'success' && needs.claim_tests.outputs.child != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: read
+    steps:
+      - name: Require the claimed shard's real outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHILD: ${{ needs.claim_tests.outputs.child }}
+          LOCAL_JOB: ${{ needs.claim_tests.outputs.local_job }}
+        shell: bash
+        run: |
+          [[ "$CHILD" =~ ^[1-9][0-9]{0,18}$ && "$CHILD" != "$GITHUB_RUN_ID" ]]
+          scope="$(jq -er '.scope' <<< "$LOCAL_JOB")"
+          shard="$(jq -er '.shard' <<< "$LOCAL_JOB")"
+          echo "Local macOS tests ($scope $shard): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
+          while :; do
+            if run="$(curl --fail --silent --show-error --max-time 5 --max-filesize 500000 \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header 'Accept: application/vnd.github+json' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1" 2>/dev/null)" &&
+               jq -e --arg id "$CHILD" '(.id | tostring) == $id and .run_attempt == 1 and
+                 .event == "workflow_dispatch" and .path == ".github/workflows/macos-local-tests.yml" and
+                 .head_branch == "main" and .status == "completed"' <<< "$run" >/dev/null; then
+              jq -r '"Local test outcome: " + (.conclusion // "missing")' <<< "$run" >> "$GITHUB_STEP_SUMMARY"
+              jq -e --arg title "Local macOS tests $scope $shard for Build 2 run $GITHUB_RUN_ID" \
+                '.conclusion == "success" and .display_title == $title' <<< "$run" >/dev/null
+              jobs="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 500000 \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header 'Accept: application/vnd.github+json' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1/jobs?per_page=20")"
+              jq -e 'any(.jobs[]; .name == "Claim local macOS tests" and
+                .runner_id == 22 and .runner_name == "mgt-mac-ci" and .conclusion == "success" and
+                any(.steps[]; .name == "Run macOS tests" and .conclusion == "success"))' \
+                <<< "$jobs" >/dev/null
+              exit 0
+            fi
+            sleep 10
+          done
+
   app:
     needs: scope
     if: >-
@@ -339,9 +503,13 @@ jobs:
           python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
 
   tests:
-    needs: scope
+    needs: [scope, claim_tests]
+    # A shard claimed by the Mac is removed here; claim_tests is skipped (empty
+    # output) whenever the PR is not eligible, so the full plan runs hosted.
     if: >-
-      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]' }}
+      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
+          (needs.claim_tests.result == 'skipped' || needs.claim_tests.result == 'success') &&
+          (needs.claim_tests.outputs.hosted_jobs || needs.scope.outputs.macos_jobs) != '[]' }}
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -349,7 +517,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
+        job: ${{ fromJSON(needs.claim_tests.outputs.hosted_jobs || needs.scope.outputs.macos_jobs) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       # tests/macos_fixture_policy.py checks this against its hosted profile.
@@ -432,7 +600,7 @@ jobs:
   # The required check. It passes only when every planned test and App build passes,
   # or for documentation-only changes.
   build:
-    needs: [scope, app, diagnostics, tests, claim_local, local_diagnostic_result]
+    needs: [scope, app, diagnostics, tests, claim_local, local_diagnostic_result, claim_tests, local_tests_result]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -450,11 +618,29 @@ jobs:
           CLAIM: ${{ needs.claim_local.result }}
           LOCAL_CHILD: ${{ needs.claim_local.outputs.child }}
           LOCAL_DIAGNOSTIC: ${{ needs.local_diagnostic_result.result }}
+          CLAIM_TESTS: ${{ needs.claim_tests.result }}
+          LOCAL_TEST_CHILD: ${{ needs.claim_tests.outputs.child }}
+          LOCAL_TEST_JOB: ${{ needs.claim_tests.outputs.local_job }}
+          HOSTED_JOBS: ${{ needs.claim_tests.outputs.hosted_jobs }}
+          LOCAL_TESTS: ${{ needs.local_tests_result.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS claim=$CLAIM local_diagnostic=$LOCAL_DIAGNOSTIC"
+          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS claim=$CLAIM local_diagnostic=$LOCAL_DIAGNOSTIC claim_tests=$CLAIM_TESTS local_tests=$LOCAL_TESTS"
           [ "$SCOPE" = success ] || exit 1
           [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
-          if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
+          [ "$CLAIM_TESTS" = skipped ] || [ "$CLAIM_TESTS" = success ] || exit 1
+          if [ -n "$LOCAL_TEST_CHILD" ]; then
+            # Every planned shard ran exactly once: the claimed one locally, the rest hosted.
+            [ "$LOCAL_TESTS" = success ] || exit 1
+            jq -en --argjson planned "$MACOS_JOBS_PLANNED" --argjson local "$LOCAL_TEST_JOB" --argjson hosted "$HOSTED_JOBS" \
+              '($planned | index([$local])) != null and ($hosted + [$local] | sort) == ($planned | sort) and
+               ($hosted | length) == ($planned | length) - 1' >/dev/null || exit 1
+            echo "Local Mac ran macOS tests: $LOCAL_TEST_JOB"
+            if [ "$HOSTED_JOBS" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
+          elif [ "$MACOS_JOBS_PLANNED" != '[]' ]; then
+            [ "$LOCAL_TESTS" = skipped ] && [ "$TESTS" = success ] || exit 1
+          else
+            [ "$TESTS" = skipped ] || exit 1
+          fi
           [ "$CLAIM" = skipped ] || [ "$CLAIM" = success ] || exit 1
           if [ -n "$LOCAL_CHILD" ]; then
             [ "$APP_PLANNED" != true ] && [ "$DIAGNOSTICS_PLANNED" = '["hades"]' ] &&
