@@ -40,3 +40,42 @@ Keep job authorization and result acceptance in trusted code outside the PR. Sam
 Reuse the claim-then-GO handshake for each exact job; do not let an ordinary PR enqueue self-hosted work directly. Reserve a bounded pickup window on an idle slot. If the Mac has not claimed, cancel the offer and execute that job hosted. After a claim but before authorization, no checkout or build may start; ambiguous authorization must not start two copies. After a confirmed GO, a local failure, cancellation or missing receipt stays a failed required check, not a hidden hosted retry. A manual rerun may explicitly send failed jobs to hosted, just as the existing attempt-1 route does. Reject stale attempts, mismatched job inventories, skipped planned jobs and unverifiable artifacts; surface actual execution on the final gate.
 
 Promote one lane only after successful measured local and hosted controls plus dry comparisons of busy/missing runner, wrong SHA, superseded attempt, and failed build/test. Do not change the required job names. Track capacity savings and semantic coverage separately from the reduced test-entry count.
+
+## More runners on the same Mac
+
+The Mac can run two or three runner instances under the one label `mgt-local-xcode-27-3`, so the trusted routing above can hand it several jobs at once (see the race design in this document for which jobs go there). This section covers only the Mac side.
+
+### What the instances share, and the window lock
+
+All instances run as the hidden user `_mgtci` from LaunchDaemons in the system domain, with no login (Aqua) session: windows that tests create never appear on the owner's screen. They share one window server connection policy, accessibility and focus state, and one process table, in which the Host finds game processes system-wide by name (`Sources/Backend/State/BackendTargetProbe.swift`), so two fixture "games" with the same name at once would make discovery ambiguous. Builds and caches are safe to share: `Tools/run_macos_checks.sh` gives every lane a private `HOME` and `TMPDIR`, the Swift library cache lives under each runner's `RUNNER_TEMP` and locks entries with `flock`, the pinned Python runtime download is written atomically, and nothing uses Xcode DerivedData or simulators.
+
+So `Tools/run_macos_checks.sh` runs each macOS test that may open windows under a machine-wide lock, `Tools/ci_runner/window_lock.py`, one test at a time across all instances; checkout, setup, builds and tests that declare `MGT_MACOS_WINDOWS = 'none'` run in parallel. A test may declare that only if it, and everything it starts, opens no window, panel or menu, activates no app, needs no focus and starts no fixture game process that the Host discovers by name. Undeclared tests take the lock, so today every test does; declaring tests is how parallel test time is gained.
+
+- Lock file: `/private/var/mgt-ci/locks/macos-window.lock` (directory mode 700, owned by `_mgtci`; every instance runs as that user). Override with `MGT_MAC_LOCK_DIR`; `MGT_MAC_WINDOW_LOCK=0` turns it off. It is active only on a self-hosted macOS runner (or when `MGT_MAC_LOCK_DIR` is set); hosted runners and developer machines skip it.
+- It is a kernel `flock`: a holder that exits or is killed (job cancelled, runner restarted) releases it at once, so it never goes stale. A holder that is alive but stuck stops its own test after `MGT_MAC_LOCK_MAX_HOLD_SECONDS` (default 2400, below the 45-minute job timeout) and fails it.
+- A waiter logs who holds it every minute and gives up after `MGT_MAC_LOCK_WAIT_SECONDS` (default 1800), failing that test with exit 75. If the lock directory cannot be used, the test runs without it and the job shows a warning annotation.
+- `python3 Tools/ci_runner/window_lock.py status` (as `_mgtci`) shows the holder.
+
+### Add or remove instances (owner, with sudo)
+
+On the Mac, in a checkout of this repository that includes the script, with a registration token from **Settings > Actions > Runners > New self-hosted runner** (valid one hour, enough for both):
+
+```sh
+sudo bash Tools/ci_runner/add_mac_runner.sh 2 3
+```
+
+It prompts for the token without echoing it (or reads `MGT_RUNNER_TOKEN` if already exported), never puts it on a command line or on disk, and for each instance N: refuses if `/private/var/mgt-ci/runner-N`, `/Library/LaunchDaemons/com.mgt.actions.macos.N.plist` or `/private/var/log/mgt-ci-service-N` exists or the job is loaded; copies the runner binaries from `runner-live` (no credentials, `_work` or `_diag`); registers `mgt-mac-ci-N` with only the label `mgt-local-xcode-27-3`; writes the LaunchDaemon from the existing `com.mgt.actions.macos.plist`, changing only its label, paths and `TMPDIR`; and starts it. It never changes `runner-live` or `com.mgt.actions.macos`.
+
+Undo, for one or both:
+
+```sh
+sudo bash Tools/ci_runner/add_mac_runner.sh --remove 2 3
+```
+
+This stops and deletes the LaunchDaemon, unregisters the runner with a removal token from the runner's page on GitHub (leave the prompt empty to delete it there by hand instead), and deletes `runner-N` and its log folder.
+
+Before the routing uses the new instances, the workflows must accept them: today the local children and the parent's checks pin `runner.name == mgt-mac-ci` and runner id 22 (`build2-macos.yml`, `macos-local-tests.yml`, `macos-native-diagnostic.yml`, `local-macos-pilot.yml`). Until then a job that lands on `mgt-mac-ci-2` or `-3` fails its runner check. Find the new ids with `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | [.id, .name, .status] | @tsv'` (needs repository admin).
+
+### How many
+
+The Mac is an M1 Max with 10 cores (8 performance, 2 efficiency), 32 GB of memory and about 1.2 TB free. Swift builds use most performance cores, and today every test takes the window lock, so a second instance mostly overlaps one job's build and setup with another's tests. Start with two (`mgt-mac-ci` and `mgt-mac-ci-2`); add a third once tests declare `MGT_MACOS_WINDOWS = 'none'` and the measured wait on the lock is low.
