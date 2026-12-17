@@ -1,28 +1,17 @@
-"""Consolidated macOS frontend suites for Hades II Chaos Gate, Force Enable Rerolls, and Gathering/Garden panels."""
+"""Synthetic worker and native Chaos Gate, reroll and Gathering journeys."""
 
-MGT_PLATFORM = "macos"
-
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_panels_journey_budgets import JOURNEY_BUDGETS
-from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import SWIFT_CORE_MODULE, compile_swift_test
 import json
 import os
-import shutil
+import sys
 import tempfile
+from pathlib import Path
 
-if sys.platform != "darwin":
-    raise SystemExit("macOS-only Hades II panels model/view seam")
+from hades2_panels_journey_budgets import JOURNEY_BUDGETS
+from macos_fixture_policy import FixtureWorker, launch_fixture
+from swift_test_compiler import SWIFT_CORE_MODULE
 
-ROOT = Path(__file__).resolve().parents[3]
-PYTHON, SWIFTC = shutil.which("python3"), shutil.which("swiftc")
-if not PYTHON or not SWIFTC:
-    raise SystemExit("python3/swiftc required for Hades II panels tests")
-
-MODULE_PROTOCOL = str(json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"])
+MODULE = Path(__file__).resolve().parents[2]
+MODULE_PROTOCOL = str(json.loads((MODULE / "module.json").read_text(encoding="utf-8"))["protocolVersion"])
 
 CHAOS_GATE_WORKER = r'''
 import argparse, json, pathlib, sys
@@ -607,13 +596,11 @@ enum GatheringJourney {
 }
 '''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
 
-MAIN_SWIFT = """import Foundation
+PANEL_RUNNER_SWIFT = """import Foundation
 
-@main
-struct Hades2PanelsRunner {
+enum Hades2PanelsRunner {
     @MainActor
-    static func main() throws {
-        let raw = CommandLine.arguments
+    static func run(_ raw: [String]) throws {
         guard raw.count >= 2 else {
             fputs("expected subcommand\\n", stderr)
             exit(2)
@@ -634,32 +621,22 @@ struct Hades2PanelsRunner {
 }
 """
 
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
-    build_root = Path(build_dir)
+
+def stage_panel_sources(folder):
     sources = []
     for name, body in (
         ("ChaosGateJourney.swift", CHAOS_GATE_SWIFT),
         ("ForceEnableRerollsJourney.swift", FORCE_REROLLS_SWIFT),
         ("GatheringJourney.swift", GATHERING_SWIFT),
-        ("Main.swift", MAIN_SWIFT),
+        ("Hades2PanelsRunner.swift", PANEL_RUNNER_SWIFT),
     ):
-        path = build_root / name
+        path = folder / name
         path.write_text(body, encoding="utf-8")
         sources.append(path)
+    return sources
 
-    binary = build_root / "hades2_panels"
-    compile_swift_test(
-        games=("hades2",),
-        harness_sources=[
-            ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
-            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            *sources,
-        ],
-        output=binary,
-        swiftc=SWIFTC,
-    )
 
+def run_panel_journeys(binary, python):
     failures: list[str] = []
     for subcommand, worker_body, journey in (
         ("chaos-gate", CHAOS_GATE_WORKER, "native.hades2_chaos_gate_frontend"),
@@ -674,7 +651,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
             worker.write_text(worker_body, encoding="utf-8")
             try:
                 proc = launch_fixture(
-                    [str(binary), subcommand, FixtureWorker(PYTHON), str(worker)],
+                    [str(binary), subcommand, FixtureWorker(python), str(worker), "native_panels"],
                     env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
                     capture_output=True,
                     text=True,
@@ -690,7 +667,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-panels-") as build_dir:
             except (Exception, SystemExit) as exc:
                 print(f"FAILED {journey}: {exc}", file=sys.stderr, flush=True)
                 failures.append(f"{journey}: {exc}")
-    if failures:
-        raise SystemExit(
-            f"{len(failures)} hades2 panel journey(s) failed: " + "; ".join(failures)
-        )
+    return failures

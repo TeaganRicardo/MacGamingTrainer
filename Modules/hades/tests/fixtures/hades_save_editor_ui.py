@@ -1,28 +1,10 @@
-"""Native AppKit UI checks for Hades I Save Editor and typed modal sheet parity (#751)."""
+"""Native AppKit Save Editor case for the Hades frontend suite (#751)."""
 
-MGT_PLATFORM = "macos"
-
-import json
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from hades_journey_budgets import JOURNEY_BUDGETS
-from macos_fixture_policy import launch_fixture, FixtureWorker
-from swift_test_compiler import compile_swift_test
-
-if sys.platform != "darwin":
-    raise SystemExit("macOS-only Hades I Save Editor frontend test")
-
-ROOT = Path(__file__).resolve().parents[3]
-SWIFTC = shutil.which("swiftc")
-PYTHON = sys.executable
-if not SWIFTC:
-    raise SystemExit("swiftc required")
+from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture
 
 WORKER = r'''
 import json, pathlib, sys, time
@@ -303,26 +285,26 @@ import AppKit
 import Foundation
 import SwiftUI
 
-func fail(_ message: String) -> Never {
+private func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
     exit(1)
 }
 
-func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fail(message) }
 }
 
-func pump(_ seconds: TimeInterval = 0.05) {
+private func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func wait(_ message: String, timeout: TimeInterval = 5, _ condition: () -> Bool) {
+private func wait(_ message: String, timeout: TimeInterval = 5, _ condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline { pump(0.02) }
     check(condition(), message)
 }
 
-func commands(at url: URL) -> [[String: Any]] {
+private func commands(at url: URL) -> [[String: Any]] {
     guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return raw.split(separator: "\n").compactMap {
         try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
@@ -330,9 +312,8 @@ func commands(at url: URL) -> [[String: Any]] {
 }
 
 @MainActor
-@main struct HadesSaveEditorFrontendMain {
-    static func main() throws {
-        let args = CommandLine.arguments
+enum HadesSaveEditorUI {
+    static func run(_ args: [String]) throws {
         guard args.count == 3 else { fail("expected python + worker") }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
@@ -1283,43 +1264,30 @@ func commands(at url: URL) -> [[String: Any]] {
 }
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-hades-save-ui-") as temporary:
-    base = Path(temporary)
+def run_save_editor_ui(binary, base, module_version, root):
+    base.mkdir()
     (base / ".fixture-owned").touch()
     home = base / "home"
     home.mkdir()
-    module_version = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
-    worker_path = base / "worker.py"
-    worker_path.write_text(f"MODULE_VERSION = {module_version}\n" + WORKER, encoding="utf-8")
-    harness_path = base / "main.swift"
-    harness_path.write_text(HARNESS, encoding="utf-8")
-    binary = base / "hades-save-editor-frontend"
-    for language in ("en", "zh-CN"):
-        localized = binary.parent / f"{language}.lproj"
-        localized.mkdir()
-        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", localized / "Host.strings")
-    compile_swift_test(
-        games=("hades",),
-        harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                         harness_path],
-        output=binary,
-        swiftc=SWIFTC,
-        cwd=ROOT,
-    )
-    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    run = launch_fixture(
-        [str(binary), FixtureWorker(PYTHON), str(worker_path)],
-        journey="hades.save_editor_frontend",
-        budgets=JOURNEY_BUDGETS,
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
-    if run.returncode != 0 or "hades_save_editor_frontend_ok" not in run.stdout:
-        print(run.stdout)
-        print(run.stderr)
-        raise SystemExit(run.returncode or 1)
-    print(run.stderr, end="")
+    worker = base / "worker.py"
+    worker.write_text(f"MODULE_VERSION = {module_version}\n" + WORKER, encoding="utf-8")
+    print("hades_frontend_launch:native_save_editor", flush=True)
+    try:
+        result = launch_fixture(
+            [str(binary), FixtureWorker(sys.executable), str(worker), "native_save_editor"],
+            journey="hades.save_editor_frontend",
+            budgets=JOURNEY_BUDGETS,
+            cwd=root,
+            env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)},
+            text=True,
+            capture_output=True,
+        )
+    except FixtureWatchdogExpired:
+        return False
+    if result.returncode or "hades_save_editor_frontend_ok" not in result.stdout.splitlines():
+        print(result.stdout)
+        print(result.stderr)
+        return False
+    print(result.stderr, end="")
     print("hades_save_editor_frontend_ok")
+    return True
