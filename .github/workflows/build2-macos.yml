@@ -215,7 +215,10 @@ jobs:
         run: |
           # An ambiguous upload must fail the check, never start a second build.
           [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
-          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
+          # GitHub can answer 404 for a few seconds after an upload finalizes, so
+          # retry every error briefly; the result must still match exactly.
+          auth="$(curl --fail --silent --show-error --max-time 5 --retry 6 --retry-delay 2 --retry-all-errors \
+            --max-filesize 16000 \
             --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/vnd.github+json' \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
@@ -385,7 +388,10 @@ jobs:
         run: |
           # An ambiguous upload must fail the check, never start a second run.
           [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
-          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
+          # GitHub can answer 404 for a few seconds after an upload finalizes, so
+          # retry every error briefly; the result must still match exactly.
+          auth="$(curl --fail --silent --show-error --max-time 5 --retry 6 --retry-delay 2 --retry-all-errors \
+            --max-filesize 16000 \
             --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/vnd.github+json' \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
