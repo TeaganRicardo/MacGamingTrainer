@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 import hashlib
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import re
@@ -23,7 +24,6 @@ from .save_id_catalog import STORY_RESET_TEXT_IDS
 
 _SOURCE_HASHES = "installed_source_hashes.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_ASSIGN = re.compile(r"(?m)^[ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?(\{)")
 _REWARD_MEMBER = re.compile(r"(?m)(?:^|(?<=[{,;]))[ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*=[ \t]*(?:\r?\n[ \t]*)?(\{)")
 _TEXT_FIELD = re.compile(r'\b(Id|Event|Speaker|DisplayName)\s*=\s*"((?:\\.|[^"\\])*)"')
 _CUE = re.compile(r'\bCue\s*=\s*"/VO/((?:\\.|[^"\\])*)"')
@@ -33,6 +33,17 @@ _LUA_TOKENS = re.compile(
 )
 _NATIVE_CACHE = OrderedDict()
 _SOURCE_SIGNATURES = ContextVar("hades2_native_source_signatures", default=None)
+
+
+@lru_cache(maxsize=1)
+def _source_tables():
+    path = Path(__file__).resolve().parents[1] / "data_tools/source_tables.py"
+    spec = spec_from_file_location("hades2_source_tables", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load Hades II source table reader: {path}")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @contextmanager
@@ -99,63 +110,6 @@ def supported_source_hashes(owner):
         ) from error
 
 
-def _masked(text, *, lua):
-    """Keep braces and identifiers, mask comments and literals at fixed offsets."""
-    chars = list(text)
-    i, end = 0, len(text)
-    while i < end:
-        start = i
-        if text[i] in ('"', "'"):
-            quote = text[i]
-            i += 1
-            while i < end:
-                if text[i] == "\\":
-                    i += 2
-                elif text[i] == quote:
-                    i += 1
-                    break
-                else:
-                    i += 1
-        elif lua and text.startswith('--', i):
-            opening = re.match(r'--\[(=*)\[', text[i : i + 30])
-            if opening:
-                close = ']' + opening.group(1) + ']'
-                found = text.find(close, i + len(opening.group()))
-                i = end if found < 0 else found + len(close)
-            else:
-                found = text.find('\n', i)
-                i = end if found < 0 else found
-        elif not lua and text.startswith('//', i):
-            found = text.find('\n', i)
-            i = end if found < 0 else found
-        elif not lua and text.startswith('/*', i):
-            found = text.find('*/', i + 2)
-            i = end if found < 0 else found + 2
-        elif lua and text[i] == '[' and (opening := re.match(r'\[(=*)\[', text[i : i + 30])):
-            close = ']' + opening.group(1) + ']'
-            found = text.find(close, i + len(opening.group()))
-            i = end if found < 0 else found + len(close)
-        else:
-            i += 1
-            continue
-        for j in range(start, min(i, end)):
-            if chars[j] not in '\r\n':
-                chars[j] = ' '
-    return ''.join(chars)
-
-
-def _braces(masked, parents=None):
-    stack, pairs = [], {}
-    for i, character in enumerate(masked):
-        if character == '{':
-            if parents is not None:
-                parents[i] = stack[-1] if stack else None
-            stack.append(i)
-        elif character == '}' and stack:
-            pairs[stack.pop()] = i
-    return pairs
-
-
 def _lua_without_comments(text):
     """Strip Lua comments without losing quoted path/requirement literals."""
     out = list(text)
@@ -194,7 +148,7 @@ def _lua_without_comments(text):
 def _parse_lua_table(source, *, reject_duplicate_fields=()):
     """Conservative literal-only table reader for presenting authored requirements."""
     tokens = _LUA_TOKENS.findall(_lua_without_comments(source))
-    table_ends = _braces(tokens) if reject_duplicate_fields else {}
+    table_ends = _source_tables().brace_pairs(tokens) if reject_duplicate_fields else {}
     pos = 0
 
     def value(*, owner=False):
@@ -517,8 +471,8 @@ def _load_native(source, expected_hash):
             if owner != language or raw is None:
                 continue
             # Per-record Id positions, bounded by the enclosing Texts item.
-            masked = _masked(raw, lua=False)
-            table_ends = _braces(masked)
+            masked = _source_tables().mask_source(raw, lua=False)
+            table_ends = _source_tables().brace_pairs(masked)
             for opening, closing in table_ends.items():
                 if closing - opening > 50000:
                     continue
@@ -562,10 +516,10 @@ def _load_native(source, expected_hash):
     for owner, filename, digest, raw in source['inputs']:
         if owner != 'Scripts' or raw is None:
             continue
-        masked = _masked(raw, lua=True)
+        masked = _source_tables().mask_source(raw, lua=True)
         parents = {}
-        pairs = _braces(masked, parents)
-        assignments = list(_ASSIGN.finditer(masked))
+        pairs = _source_tables().brace_pairs(masked, parents)
+        assignments = list(_source_tables().ASSIGN.finditer(masked))
         # Quest definitions are immediate members of the named native owner.
         # Nested progress/voice tables with a matching key are not definitions.
         quest_owners = {
@@ -1163,8 +1117,8 @@ class NativeDialogueInvestigation:
         definitions = []
         for definition in self.native['scenes'].get(scene, ()):
             body = definition['script']
-            mask = _masked(body, lua=True)
-            pairs = _braces(mask)
+            mask = _source_tables().mask_source(body, lua=True)
+            pairs = _source_tables().brace_pairs(mask)
             authored = []
             for hit in re.finditer(r'\b(?:GameStateRequirements|LineRequirements|Requirements)\s*=\s*(\{)', mask):
                 end = pairs.get(hit.start(1))

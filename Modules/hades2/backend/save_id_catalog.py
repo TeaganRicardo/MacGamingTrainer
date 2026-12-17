@@ -1,9 +1,11 @@
-"""Load the passive Save identity catalog for the retained Python comparison."""
+"""Load the passive Save catalogs for the retained Python comparison."""
 
 import json
 from pathlib import Path
 
-_catalog = json.loads((Path(__file__).resolve().parents[1] / "data/save_native_ids.json").read_text(encoding="utf-8"))
+_DATA = Path(__file__).resolve().parents[1] / "data"
+_catalog = json.loads((_DATA / "save_native_ids.json").read_text(encoding="utf-8"))
+EDITOR_METADATA = json.loads((_DATA / "save_editor_metadata.json").read_text(encoding="utf-8"))
 
 QUEST_IDS = frozenset(_catalog["questIDs"])
 RESOURCE_IDS = frozenset(_catalog["resourceIDs"])

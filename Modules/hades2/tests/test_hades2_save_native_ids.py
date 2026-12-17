@@ -7,33 +7,25 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
-
-from games.hades2.save_id_catalog import (
-    QUEST_IDS, RESOURCE_IDS, NPC_INTERACTION_IDS, OBJECTIVE_IDS,
-    STORY_RESET_TEXT_IDS, SPECIAL_INTERACTION_FUNCTIONS, OBJECTIVE_LOCALIZATION_IDS,
-)
-from games.hades2.save_long_term import _SPECIAL_ACTIONS
-
-MODULE = ROOT / "Modules/hades2"
+MODULE = Path(__file__).resolve().parents[1]
 GENERATOR = MODULE / "tools/generate_hades2_save_ids.py"
-resources = subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, "--swift-resources"])
-assert resources == (MODULE / "worker/Hades2SaveResources.generated.swift").read_bytes()
+for family in ("Resources", "History", "Arcana", "Equipment", "Relationships", "Narrative"):
+    generated = subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, f"--swift-{family.lower()}"])
+    assert generated == (MODULE / f"worker/Hades2Save{family}.generated.swift").read_bytes(), family
 
-assert "QuestHelpOdysseus" in QUEST_IDS
-assert "DreamPoints" in RESOURCE_IDS
-assert "NPC_Hecate_01" in NPC_INTERACTION_IDS
-assert "NPC_Nemesis_01" in NPC_INTERACTION_IDS
-assert "WeaponCast" in OBJECTIVE_IDS
-assert "GiftPrompt" in OBJECTIVE_IDS
-assert not ({"FutureUnit", "NPC_Giftable"} & NPC_INTERACTION_IDS)
-assert "UnknownObjective" not in OBJECTIVE_IDS
-assert "HecatePostTrueEnding01" in STORY_RESET_TEXT_IDS
-assert "UnverifiedScene" not in STORY_RESET_TEXT_IDS
-assert set(handler for handlers in SPECIAL_INTERACTION_FUNCTIONS.values() for handler in handlers) <= _SPECIAL_ACTIONS.keys()
-assert SPECIAL_INTERACTION_FUNCTIONS["FrogFamiliar"] == ("FrogFamiliarSpecialInteractUnlockedInHub", "PetFamiliarFrog")
-assert OBJECTIVE_LOCALIZATION_IDS["GiftPrompt"] == "Objective_GiveGift"
+catalog = json.loads((MODULE / "data/save_native_ids.json").read_bytes())
+assert "QuestHelpOdysseus" in catalog["questIDs"]
+assert "DreamPoints" in catalog["resourceIDs"]
+assert {"NPC_Hecate_01", "NPC_Nemesis_01"} <= set(catalog["npcInteractionIDs"])
+assert {"WeaponCast", "GiftPrompt"} <= set(catalog["objectiveIDs"])
+assert not ({"FutureUnit", "NPC_Giftable"} & set(catalog["npcInteractionIDs"]))
+assert "UnknownObjective" not in catalog["objectiveIDs"]
+assert "HecatePostTrueEnding01" in catalog["storyResetTextIDs"]
+assert "UnverifiedScene" not in catalog["storyResetTextIDs"]
+assert catalog["specialInteractionFunctions"]["FrogFamiliar"] == [
+    "FrogFamiliarSpecialInteractUnlockedInHub", "PetFamiliarFrog",
+]
+assert catalog["objectiveLocalizationIDs"]["GiftPrompt"] == "Objective_GiveGift"
 
 with tempfile.TemporaryDirectory(prefix="mgt-native-save-ids-") as temp:
     scripts = Path(temp)
@@ -77,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-native-save-ids-") as temp:
     for newline in (b"\n", b"\r\n", b"\r"):
         for path, original in native_sources.items():
             path.write_bytes(original.replace(b"\n", newline))
-        generated = subprocess.check_output([sys.executable, GENERATOR, scripts], text=True)
+        generated = subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, scripts], text=True)
         catalog = json.loads(generated)
         for name, ids in expected.items():
             assert catalog[name] == ids, (name, newline)

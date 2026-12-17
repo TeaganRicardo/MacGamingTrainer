@@ -11,6 +11,7 @@ from .save_mutation_utils import owner as lua_owner
 from .localization import official_display_names
 from .save_document import AmbiguousLuaKeyError, LuaTable
 from .save_id_catalog import (
+    EDITOR_METADATA,
     NPC_INTERACTION_IDS,
     OBJECTIVE_IDS,
     SPECIAL_INTERACTION_FUNCTIONS,
@@ -19,86 +20,15 @@ from .save_id_catalog import (
 
 _MAX = 9_007_199_254_740_991
 
-# Labels describe the handlers reached after GiftLogic records the action.
-# Several actions can share a counter (Dora's salute/decorating, for example).
-_SPECIAL_ACTIONS = {
-    "SpecialInteractSalute": ("NPCUseTextSpecial", "致意", "Salute"),
-    "SpecialInteractSaluteInterrupt": ("NPCUseTextSpecial", "致意", "Salute"),
-    "SpecialInteractSaluteBroker": ("SpecialInteractShade", "致意", "Salute"),
-    "SpecialInteractShade": ("SpecialInteractShade", "致意", "Salute"),
-    "SpecialInteractThreatenChronos": ("ChronosUseTextSpecial", "警告", "Warn"),
-    "HugPersephone": ("PersephoneUseTextSpecial", "问候", "Greet"),
-    "HugZagreus": ("ZagreusUseTextSpecial", "问候", "Greet"),
-    "AttemptPetCerberusThread": ("UseCerberusSpecial_True", "爱抚", "Pet"),
-    "UseArtemisJoinSong": ("ArtemisSingingUseTextSpecial", "合唱", "Join In"),
-    "UseCosmeticsShop": ("DoraUseTextSpecial", "装饰", "Decorate"),
-    "PlantAdmirePresentation": ("GardenPlotSpecial", "欣赏", "Admire"),
-    "UseGhostEavesdropper": ("UseGhostEavesdropper", "致意", "Salute"),
-    "UseExorcisedGhostsPreRun": ("UseExorcisedGhostsPreRun", "致意", "Salute"),
-    "UseGhostInspectPoint": ("UseGhostInspectPoint", "致意", "Salute"),
-    "SpecialInteractChangeNextRunRNG": ("WorldUpgradeChangeNextRunRNG", "命运无常", "Acceptance of Another Fate"),
-    "UseHadesFountain": (None, "饮用喷泉", "Drink from the fountain"),
-    "SpecialInteractDieHardFanShade": ("SpecialInteractShade", "致意", "Salute"),
-    "SpecialInteractDieHardFanShadeSendToElysium": (None, "送别", "Send-off"),
-    "PetFamiliarFrog": (None, "爱抚", "Pet"),
-    "FrogFamiliarSpecialInteractUnlockedInHub": ("FamiliarUseTextSpecial", "倾诉", "Confide"),
-}
-
-_INTERACTION_OWNERS = {
-    "BartenderShade01": ("Bartender", "灵魂调配师", "Spirit Mixer"),
-    "CrossroadsFountainWall01": ("Fountain", "泉水", "Fountain"),
-    "DieHardFanShade": (None, "忠实观众阴魂", "Devoted fan shade"),
-    "GameStatsScreen": ("GameStatsScreen_Title", "归档轶事", "Archived Trivia"),
-    "GhostInspectPoint": (None, "阴魂", "Shades"),
-    "HubGardenPlot": ("GardenPlots", "土壤", "Soil Plots"),
-    "Market": ("Broker", "残魂商人", "Wretched Broker"),
-    "MusicPlayerScreen": (None, "乐师阴魂", "Musician shade"),
-    "RunHistoryScreen": ("RunHistoryScreen_Title", "过往成果", "Past Deeds"),
-    "NPC_Cerberus_Story_01": ("NPC_Cerberus_Field_01", "刻耳柏洛斯", "Cerberus"),
-    "NPC_Melinoe_Story_01": ("PlayerUnit", "墨利诺厄", "Melinoë"),
-}
-# These neutral scenery actors have no native dialogue sets. Existing physical
-# values stay typed-editable in Advanced rather than gaining invented counters.
-_CONVERSATION_HOSTS = NPC_INTERACTION_IDS - {"NPC_HorseAndChariot_01", "NPC_LeopardGuest"}
-# These native hosts share a person but own different saved counters. Contexts
-# cover every use of the host, including actors reused in memories and endings.
-_INTERACTION_CONTEXTS = {
-    "NPC_Arachne_01": ("BiomeF", "厄瑞玻斯", "Erebus"),
-    "NPC_Arachne_Home_01": ("Crossroads", "三岔路口", "Crossroads"),
-    "NPC_Artemis_01": ("Crossroads", "三岔路口", "Crossroads"),
-    "NPC_Artemis_Field_01": (None, "途中授予祝福", "Boon encounter"),
-    "NPC_Cerberus_Field_01": ("BiomeI", "塔耳塔罗斯", "Tartarus"),
-    "NPC_Cerberus_Story_01": (None, "冥府重逢", "House reunion"),
-    "NPC_Chronos_01": (None, "早期邂逅与时间异象", "Earlier encounters & time anomalies"),
-    "NPC_Chronos_Story_01": (None, "往事与终局", "Memories & finale"),
-    "NPC_Chronos_02": (None, "结局后的邂逅", "Encounters after the ending"),
-    "NPC_Hades_Field_01": ("BiomeI", "塔耳塔罗斯", "Tartarus"),
-    "NPC_Hades_Story_01": (None, "终局剧情", "Finale scene"),
-    "NPC_Hades_02": (None, "回忆与重逢", "Memories & reunion"),
-    "NPC_Hecate_01": (None, "三岔路口与往事", "Crossroads & memories"),
-    "NPC_Hecate_Story_01": (None, "捉迷藏与终局", "Hide-and-seek & finale"),
-    "HermesUpgrade": (None, "祝福选择", "Boon selection"),
-    "NPC_Hermes_01": (None, "当面会面", "In-person encounter"),
-    "NPC_Hypnos_01": ("Crossroads", "三岔路口", "Crossroads"),
-    "NPC_Hypnos_02": (None, "梦境第一层", "First dream layer"),
-    "NPC_Hypnos_03": (None, "梦境第二层", "Second dream layer"),
-    "NPC_Hypnos_04": (None, "最终梦境与苏醒", "Final dream & awakening"),
-    "NPC_Hypnos_DreamRun": (None, "梦境挑战", "Dream runs"),
-    "NPC_Narcissus_01": ("BiomeG", "俄刻阿诺斯", "Oceanus"),
-    "NPC_Narcissus_Field_01": (None, "与回声相会", "Visiting Echo"),
-    "NPC_Melinoe_Story_01": (None, "童年", "Childhood"),
-    "NPC_Nyx_01": (None, "往事中的噩梦", "Nightmare memory"),
-    "NPC_Nyx_Story_01": (None, "重逢与混沌邂逅", "Reunion & Chaos visits"),
-    "SpellDrop": ("SpellScreenMenu_Title", "月之礼赠", "Gifts of the Moon"),
-    "NPC_Selene_01": (None, "当面会面", "In-person encounter"),
-    "NPC_Zagreus_Past_01": (None, "跨越时间的梦中会面", "Dreams across time"),
-    "NPC_Zagreus_01": (None, "终局重逢", "Reunion in the ending"),
-    "NPC_Zeus_01": (None, "对战堤丰", "Typhon battle"),
-    "NPC_Zeus_Story_01": ("BiomePalace", "宙斯圣殿", "The Palace of Zeus"),
-}
-for _familiar in ("Cat", "Raven", "Hound", "Polecat"):
-    for _context in ("LockedInRun", "UnlockedInHub"):
-        _SPECIAL_ACTIONS[_familiar + "FamiliarSpecialInteract" + _context] = (None, "爱抚", "Pet")
+_relationships = EDITOR_METADATA["relationships"]
+# Several GiftLogic actions can share a counter. Contexts describe native hosts
+# that share a person but own different saved counters.
+_SPECIAL_ACTIONS = {key: tuple(labels) for key, labels in _relationships["actionLabels"].items()}
+_INTERACTION_OWNERS = {key: tuple(labels) for key, labels in _relationships["ownerLabels"].items()}
+_INTERACTION_CONTEXTS = {key: tuple(labels) for key, labels in _relationships["contextLabels"].items()}
+# Neutral scenery actors have no native dialogue sets. Keep their physical
+# values typed-editable in Advanced rather than inventing counters.
+_CONVERSATION_HOSTS = NPC_INTERACTION_IDS - set(_relationships["nonConversationHosts"])
 
 
 def _special_label(name, language, game_path):
