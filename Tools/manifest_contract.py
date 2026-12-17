@@ -70,8 +70,8 @@ def module_manifest_path(package_name: str) -> Path:
     return manifest
 
 
-def module_backend_directory(manifest: Path, raw: dict) -> Path:
-    """Resolve the source Python package relative to its manifest."""
+def _module_backend_source(manifest: Path, raw: dict) -> Path:
+    """Resolve the declared data directory without following symlinks."""
     module_dir = manifest.parent.resolve()
     backend = raw.get('backend')
     source = backend.get('sourceDirectory', 'backend') if isinstance(backend, dict) else None
@@ -89,10 +89,26 @@ def module_backend_directory(manifest: Path, raw: dict) -> Path:
         directory /= part
         if directory.is_symlink():
             raise ManifestError('backend.sourceDirectory must not use symlinks.')
+    if not directory.is_dir():
+        raise ManifestError('backend.sourceDirectory must name a directory inside the module.')
+    return directory
+
+
+def module_backend_directory(manifest: Path, raw: dict) -> Path:
+    """Resolve an actual Python adapter package for the legacy importer."""
+    directory = _module_backend_source(manifest, raw)
     initializer = directory / '__init__.py'
     if not initializer.is_file() or initializer.is_symlink():
         raise ManifestError('backend.sourceDirectory must be a Python package inside the module.')
     return directory
+
+
+def module_build_data_directory(manifest: Path, raw: dict) -> Path:
+    """Swift build inputs are data; other selections still stage Python packages."""
+    requirements = raw.get('buildRequirements')
+    if isinstance(requirements, dict) and requirements.get('swiftWorker') is True:
+        return _module_backend_source(manifest, raw)
+    return module_backend_directory(manifest, raw)
 
 
 @dataclass(frozen=True)
