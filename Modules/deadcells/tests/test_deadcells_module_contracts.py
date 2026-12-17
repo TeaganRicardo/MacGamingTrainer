@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -10,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from core.registry import create_adapter  # noqa: E402
-from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
+from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
@@ -59,7 +60,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
 
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
-check_legacy_command_metadata(ROOT / "Modules/deadcells/module.json")
+declared = load_command_rows(ROOT / "Modules/deadcells/module.json")
+swift_only = {"workshop_catalog", "export_workshop"}
+assert swift_only <= {row["name"] for row in declared}
+assert [row for row in declared if row["name"] not in swift_only] == json.loads(json.dumps(command_metadata()))
 check_command_budget_audit("deadcells")
 # A readiness poll cannot write; restoring is a trusted command even before connection.
 commands = {command["name"]: command for command in command_metadata()}

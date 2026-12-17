@@ -33,8 +33,6 @@ _COMMAND_SPECS = (
     _spec('load_profile', offline=True),
     _spec('delete_profile', trusted=False),
     _spec('diagnostics', trusted=False),
-    _spec('export_workshop', timeout=30.0, trusted=False),
-    _spec('workshop_catalog', timeout=15.0, trusted=False),
     _spec('item_description_catalog', trusted=False),
     _spec('live_launch', timeout=35.0, trusted=False, owner=True, inner=10.0),
     _spec('live_state', timeout=120.0, trusted=False, inner=95.0),
