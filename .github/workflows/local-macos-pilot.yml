@@ -1,31 +1,146 @@
-name: Local Mac Xcode 27.3 pilot
+name: Local Mac CI pilot
 
 on:
   workflow_dispatch:
     inputs:
       reviewed_sha:
-        description: Exact reviewed HEAD of main (full commit SHA)
+        description: Exact reviewed main SHA or the current merge SHA of an owner PR
         required: true
         type: string
+      pr:
+        description: Owner PR number (blank for main)
+        type: string
+      lane:
+        description: Work to measure
+        type: choice
+        options: [toolchain, reference-worker, package]
+        default: toolchain
 
 permissions: {}
 
 jobs:
-  local-mac-pilot:
-    # GitHub evaluates this before assigning a runner. Never check out or run repository code here.
-    if: github.repository == 'TeaganRicardo/MacGamingTrainer' && github.ref == 'refs/heads/main' && github.event.repository.private == true && github.run_attempt == 1 && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && inputs.reviewed_sha == github.sha
-    runs-on: [mgt-local-xcode-27-3]
-    timeout-minutes: 5
-    env:
-      DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
+  authorize:
+    # This job runs only from the default branch. Never check out candidate code here.
+    if: >-
+      github.repository_id == '1375794280' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && github.actor_id == '38710244' &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event.repository.private == true || vars.MGT_TRUSTED_MAC_RUNNER == '1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
     steps:
-      - name: Verify local Xcode and macOS SDK
+      - name: Pin the reviewed source before assigning the Mac
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          PR: ${{ inputs.pr }}
+          LANE: ${{ inputs.lane }}
         shell: bash
         run: |
-          test "$RUNNER_ENVIRONMENT" = self-hosted
-          test "$(uname -m)" = arm64
+          case "$LANE" in toolchain|reference-worker|package) ;; *) exit 1 ;; esac
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [ -z "$PR" ]; then
+            [ "$REVIEWED_SHA" = "$GITHUB_SHA" ]
+          else
+            [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]]
+            api() {
+              curl --fail --silent --show-error --max-time 5 --max-filesize 8000000 \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header 'Accept: application/vnd.github+json' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+            }
+            pr="$(api "pulls/$PR")"
+            jq -e --arg base "$GITHUB_SHA" --arg sha "$REVIEWED_SHA" '
+              .state == "open" and .user.id == 38710244 and
+              .head.repo.id == 1375794280 and .base.repo.id == 1375794280 and
+              .base.ref == "main" and .base.sha == $base and .merge_commit_sha == $sha
+            ' <<< "$pr" >/dev/null
+            # Start with the same PR change set class as the current native handoff.
+            api "compare/$GITHUB_SHA...$REVIEWED_SHA?per_page=1&page=1" |
+              jq -e --arg base "$GITHUB_SHA" '
+                def hades_path: type == "string" and startswith("Modules/hades/");
+                .merge_base_commit.sha == $base and
+                (.files | type == "array" and length > 0 and length < 300 and all(.[];
+                  (.filename | hades_path) and
+                  (.previous_filename == null or (.previous_filename | hades_path))))
+              ' >/dev/null
+          fi
+          echo "sha=$REVIEWED_SHA" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: authorize
+    runs-on: mgt-local-xcode-27-3
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
+      HEAD_SHA: ${{ needs.authorize.outputs.sha }}
+      MGT_MACOS_RUNNER_LABEL: mgt-local-xcode-27-3
+      MGT_PACKAGING_SDK: '27.3'
+    steps:
+      - name: Record the exact runner and toolchain before checkout
+        shell: bash
+        env:
+          LOCAL_RUNNER: ${{ runner.name }}
+          LANE: ${{ inputs.lane }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == self-hosted && "$LOCAL_RUNNER" == mgt-mac-ci &&
+             "$(uname -m)" == arm64 && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
           xcode="$(xcodebuild -version)"
           sdk="$(xcrun --sdk macosx --show-sdk-version)"
-          printf '%s\nmacOS SDK %s\nMain commit %s\n' "$xcode" "$sdk" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
           test "${xcode%%$'\n'*}" = 'Xcode 27.3'
-          test "$sdk" = '27.3'
+          test "$sdk" = "$MGT_PACKAGING_SDK"
+          {
+            printf 'Lane: %s\nCommit: %s\nRunner: %s (arm64)\n%s\nSDK: %s\n' "$LANE" "$HEAD_SHA" "$LOCAL_RUNNER" "$xcode" "$sdk"
+            sw_vers
+            xcrun swiftc --version
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: inputs.lane != 'toolchain'
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+
+      - name: Confirm checkout
+        if: inputs.lane != 'toolchain'
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+
+      - uses: ./.github/actions/macos-python
+        if: inputs.lane != 'toolchain'
+
+      - name: Run regular Reference worker checks
+        if: inputs.lane == 'reference-worker'
+        shell: bash
+        run: |
+          started=$SECONDS
+          isolated="$(mktemp -d "$RUNNER_TEMP/offline-pilot.XXXXXXXX")"
+          trap 'printf "Reference worker: %ss\n" "$((SECONDS-started))" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
+          export HOME="$isolated/home" CFFIXED_USER_HOME="$isolated/home" TMPDIR="$isolated"
+          export MGT_SWIFT_TEST_CACHE_DIR="$RUNNER_TEMP/swift-test-cache"
+          mkdir -p "$HOME"
+          python3 tests/test_reference_swift_worker.py
+
+      - name: Build and verify unified archive
+        if: inputs.lane == 'package'
+        shell: bash
+        run: |
+          started=$SECONDS
+          isolated="$(mktemp -d "$RUNNER_TEMP/package-pilot.XXXXXXXX")"
+          trap 'printf "Unified package: %ss\n" "$((SECONDS-started))" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
+          export HOME="$isolated/home" CFFIXED_USER_HOME="$isolated/home" TMPDIR="$isolated"
+          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
+          mkdir -p "$HOME"
+          bash Tools/ci_prerequisites/lua52.sh
+          ./build.sh --all
+          archive="$isolated/MacGamingTrainer.zip"
+          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
