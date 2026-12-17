@@ -64,7 +64,12 @@ On the Mac, in a checkout of this repository that includes the script, with a re
 sudo bash Tools/ci_runner/add_mac_runner.sh 2 3
 ```
 
-It prompts for the token without echoing it (or reads `MGT_RUNNER_TOKEN` if already exported), never puts it on a command line or on disk, and for each instance N: refuses if `/private/var/mgt-ci/runner-N`, `/Library/LaunchDaemons/com.mgt.actions.macos.N.plist` or `/private/var/log/mgt-ci-service-N` exists or the job is loaded; copies the runner binaries from `runner-live` (no credentials, `_work` or `_diag`); registers `mgt-mac-ci-N` with only the label `mgt-local-xcode-27-3`; writes the LaunchDaemon from the existing `com.mgt.actions.macos.plist`, changing only its label, paths and `TMPDIR`; and starts it. It never changes `runner-live` or `com.mgt.actions.macos`.
+It prompts for the token without echoing it (or reads `MGT_RUNNER_TOKEN` if already exported), never puts it on a command line or on disk, and for each instance N: refuses if `/private/var/mgt-ci/runner-N`, `/Library/LaunchDaemons/com.mgt.actions.macos.N.plist` or `/private/var/log/mgt-ci-service-N` exists or the job is loaded; copies the runner binaries from `runner-live` (no credentials, `_work` or `_diag`); registers `mgt-mac-ci-N` with only the label `mgt-local-xcode-27-3`; writes the LaunchDaemon from the existing `com.mgt.actions.macos.plist`, changing only its label, paths and `TMPDIR`; and leaves it **stopped** (launchd job disabled, also across reboots). It never changes `runner-live` or `com.mgt.actions.macos`. Start the instances once the workflows accept them (below), and stop them again the same way:
+
+```sh
+sudo bash Tools/ci_runner/add_mac_runner.sh --start 2 3
+sudo bash Tools/ci_runner/add_mac_runner.sh --stop 2 3
+```
 
 Undo, for one or both:
 
@@ -74,7 +79,7 @@ sudo bash Tools/ci_runner/add_mac_runner.sh --remove 2 3
 
 This stops and deletes the LaunchDaemon, unregisters the runner with a removal token from the runner's page on GitHub (leave the prompt empty to delete it there by hand instead), and deletes `runner-N` and its log folder.
 
-Before the routing uses the new instances, the workflows must accept them: today the local children and the parent's checks pin `runner.name == mgt-mac-ci` and runner id 22 (`build2-macos.yml`, `macos-local-tests.yml`, `macos-native-diagnostic.yml`, `local-macos-pilot.yml`). Until then a job that lands on `mgt-mac-ci-2` or `-3` fails its runner check. Find the new ids with `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | [.id, .name, .status] | @tsv'` (needs repository admin).
+Before the routing uses the new instances, the workflows must accept them: today the local children and the parent's checks pin `runner.name == mgt-mac-ci` and runner id 22 (`build2-macos.yml`, `macos-local-tests.yml`, `macos-native-diagnostic.yml`, `local-macos-pilot.yml`). A running extra instance would pick up jobs meant for `mgt-mac-ci` and fail their runner check, so the instances stay stopped until then. Find the new ids with `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | [.id, .name, .status] | @tsv'` (needs repository admin).
 
 ### How many
 

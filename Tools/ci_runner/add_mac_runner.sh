@@ -13,8 +13,13 @@
 #
 # The owner runs it with sudo on the Mac:
 #
-#   sudo bash Tools/ci_runner/add_mac_runner.sh 2 3     # add mgt-mac-ci-2 and -3
+#   sudo bash Tools/ci_runner/add_mac_runner.sh 2 3     # add mgt-mac-ci-2 and -3, stopped
+#   sudo bash Tools/ci_runner/add_mac_runner.sh --start 2 3
 #   sudo bash Tools/ci_runner/add_mac_runner.sh --remove 3
+#
+# Added instances stay stopped (launchd job disabled, also across reboots)
+# until --start, because the routing workflows accept only mgt-mac-ci today:
+# a running extra instance would pick up jobs and fail their runner check.
 #
 # The registration token (Settings > Actions > Runners > New self-hosted
 # runner; valid one hour, usable for several runners) is read from a hidden
@@ -39,7 +44,9 @@ SELF="Tools/ci_runner/add_mac_runner.sh"
 
 usage() {
   cat >&2 <<EOF
-usage: sudo bash $SELF N [N...]          add mgt-mac-ci-N for each N in 2..4
+usage: sudo bash $SELF N [N...]          add mgt-mac-ci-N (stopped) for each N in 2..4
+       sudo bash $SELF --start N [N...]   start added instances, now and after reboots
+       sudo bash $SELF --stop N [N...]    stop them, now and after reboots
        sudo bash $SELF --remove N [N...]  remove mgt-mac-ci-N
 EOF
   exit 2
@@ -53,6 +60,8 @@ indices=()
 while (($#)); do
   case "$1" in
     --remove) mode=remove ;;
+    --start) mode=start ;;
+    --stop) mode=stop ;;
     -h|--help) usage ;;
     [2-4]) indices+=("$1") ;;
     *) echo "ERROR: unknown argument or runner number '$1' (use 2, 3 or 4)" >&2; usage ;;
@@ -68,7 +77,7 @@ done
 indices=("${unique[@]}")
 
 [ "$(uname -s)" = Darwin ] || die "run this on the CI Mac (macOS), not $(uname -s)"
-if [ "$mode" = remove ]; then again="--remove ${indices[*]}"; else again="${indices[*]}"; fi
+if [ "$mode" = add ]; then again="${indices[*]}"; else again="--$mode ${indices[*]}"; fi
 [ "$(id -u)" -eq 0 ] || die "run with sudo: sudo bash $SELF $again"
 id "$RUNNER_USER" >/dev/null 2>&1 || die "user $RUNNER_USER does not exist; the first runner is not set up as expected"
 
@@ -174,13 +183,34 @@ add_one() {
   install -d -o "$(stat -f %Su "$SOURCE_LOG_DIR")" -g "$(stat -f %Sg "$SOURCE_LOG_DIR")" \
     -m "$(stat -f %Lp "$SOURCE_LOG_DIR")" "$logs"
 
-  say "Starting $job"
-  launchctl bootstrap system "$plist"
+  # Installed but stopped; RunAtLoad would otherwise start it at the next boot.
+  launchctl disable "system/$job"
+  partial=
+  echo "Added $name, stopped. Start it with: sudo bash $SELF --start $n"
+  echo "Its launchd job: $job; logs: $logs; runner diagnostics: $dir/_diag"
+  print_undo "$name"
+}
+
+start_one() {
+  paths_for "$1"
+  [ -f "$plist" ] && [ -f "$dir/.runner" ] || die "$name is not installed; add it first: sudo bash $SELF $1"
+  launchctl enable "system/$job"
+  if ! loaded "$job"; then
+    launchctl bootstrap system "$plist"
+  fi
   sleep 3
   launchctl print "system/$job" | grep -E '^[[:space:]]*(state|pid) =' || true
-  partial=
-  echo "Added $name. Its launchd job: $job; logs: $logs; runner diagnostics: $dir/_diag"
-  print_undo "$name"
+  echo "Started $name. Stop it with: sudo bash $SELF --stop $1"
+}
+
+stop_one() {
+  paths_for "$1"
+  [ -f "$plist" ] || die "$plist not found"
+  if loaded "$job"; then
+    launchctl bootout "system/$job"
+  fi
+  launchctl disable "system/$job"
+  echo "Stopped $name; it stays stopped after reboots. Start it with: sudo bash $SELF --start $1"
 }
 
 remove_one() {
@@ -203,6 +233,7 @@ remove_one() {
     fi
   fi
   rm -f "$plist"
+  launchctl enable "system/$job" 2>/dev/null || true
   # Only these exact, validated paths; never runner-live or the first plist.
   case "$dir" in "$CI_ROOT"/runner-[2-4]) rm -rf -- "$dir" ;; *) die "refusing to delete $dir" ;; esac
   case "$logs" in /private/var/log/mgt-ci-service-[2-4]) rm -rf -- "$logs" ;; *) die "refusing to delete $logs" ;; esac
@@ -245,12 +276,17 @@ if [ "$mode" = add ]; then
   cat <<EOF
 
 Next:
-  1. Check the runners: Settings > Actions > Runners shows each mgt-mac-ci-N Idle with
-     only the label $LABEL.
-  2. Tell the CI workflows about them (the routing checks pin runner names and ids;
-     see docs/development/local-macos-ci.md, "More runners on the same Mac").
+  1. Check the runners: Settings > Actions > Runners shows each mgt-mac-ci-N (Offline
+     until started) with only the label $LABEL. Note their ids.
+  2. Start them only after the CI workflows accept them (the routing checks pin runner
+     names and ids; see docs/development/local-macos-ci.md, "More runners on the same Mac"):
+     sudo bash $SELF --start ${indices[*]}
 To undo everything: sudo bash $SELF --remove ${indices[*]}
 EOF
+elif [ "$mode" = start ]; then
+  for n in "${indices[@]}"; do start_one "$n"; done
+elif [ "$mode" = stop ]; then
+  for n in "${indices[@]}"; do stop_one "$n"; done
 else
   for n in "${indices[@]}"; do remove_one "$n"; done
   unset token

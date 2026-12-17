@@ -28,7 +28,7 @@ subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
 if shutil.which("shellcheck"):
     subprocess.run(["shellcheck", "-S", "warning", str(SCRIPT)], check=True)
 
-for bad in ([], ["1"], ["live"], ["5"], ["--remove"], ["2", "--token", "x"], ["--remove", "1"]):
+for bad in ([], ["1"], ["live"], ["5"], ["--remove"], ["--start"], ["2", "--token", "x"], ["--remove", "1"]):
     result = run(*bad)
     assert result.returncode == 2 and "usage:" in result.stderr, (bad, result)
 
@@ -42,7 +42,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-add-runner-") as temporary:
     (stubs / "id").write_text("#!/bin/sh\n[ \"$1\" = -u ] && echo 501 && exit 0\nexit 1\n")
     for stub in ("uname", "id"):
         (stubs / stub).chmod(0o755)
-    for args, again in ((["2", "3", "2"], "add_mac_runner.sh 2 3"), (["--remove", "3"], "add_mac_runner.sh --remove 3")):
+    for args, again in ((["2", "3", "2"], "add_mac_runner.sh 2 3"), (["--remove", "3"], "add_mac_runner.sh --remove 3"),
+                        (["--start", "2"], "add_mac_runner.sh --start 2"), (["--stop", "2"], "add_mac_runner.sh --stop 2")):
         result = run(*args, path=stubs)
         assert result.returncode == 1 and "run with sudo" in result.stderr and again in result.stderr, result
 
@@ -56,4 +57,7 @@ for line in TEXT.splitlines():
     if re.search(r"\brm\b", line) and not line.lstrip().startswith("#"):
         assert "runner-live" not in line and "SOURCE_" not in line, line
 assert '"$CI_ROOT"/runner-[2-4]) rm -rf' in TEXT
+# Added instances stay stopped until --start: the routing accepts only mgt-mac-ci today.
+add_body = TEXT[TEXT.index("add_one() {"):TEXT.index("start_one() {")]
+assert "launchctl bootstrap" not in add_body and 'launchctl disable "system/$job"' in add_body
 print("add_mac_runner_ok")
