@@ -58,6 +58,7 @@ def gate_passes(**changes: str) -> bool:
 # Not eligible or not claimed: the whole plan runs hosted, as before.
 assert gate_passes()
 assert gate_passes(CLAIM_TESTS="success", HOSTED_JOBS=json.dumps(PLANNED))
+assert not gate_passes(CLAIM_TESTS="success", HOSTED_JOBS=json.dumps([B, C]))
 assert not gate_passes(TESTS="skipped")
 assert not gate_passes(TESTS="failure")
 assert not gate_passes(CLAIM_TESTS="failure")
@@ -108,6 +109,9 @@ assert "github.ref == 'refs/heads/main'" in child
 assert "github.actor == 'github-actions[bot]'" in child
 assert 'startswith(".github/") | not' in child and ".user.id == 38710244" in child
 assert 'bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"' in child
+# Lua must be installed in an earlier step: it reaches the tests only through GITHUB_ENV.
+assert child.index("run: bash Tools/ci_prerequisites/lua52.sh") < child.index("- name: Run macOS tests")
+assert "xcodebuild -version | grep -Fx 'Xcode 27.3'" in child
 workflow = WORKFLOW.read_text(encoding="utf-8")
 assert "actions/workflows/macos-local-tests.yml/dispatches" in workflow
 assert '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}}' in workflow

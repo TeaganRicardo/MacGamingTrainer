@@ -638,6 +638,9 @@ jobs:
             if [ "$HOSTED_JOBS" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
           elif [ "$MACOS_JOBS_PLANNED" != '[]' ]; then
             [ "$LOCAL_TESTS" = skipped ] && [ "$TESTS" = success ] || exit 1
+            # Without a claim the hosted matrix must be the whole plan.
+            [ -z "$HOSTED_JOBS" ] || jq -en --argjson planned "$MACOS_JOBS_PLANNED" --argjson hosted "$HOSTED_JOBS" \
+              '$hosted == $planned' >/dev/null || exit 1
           else
             [ "$TESTS" = skipped ] || exit 1
           fi

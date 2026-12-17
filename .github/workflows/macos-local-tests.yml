@@ -179,10 +179,12 @@ jobs:
             exit 1
           fi
 
-      - name: Record the local toolchain
+      - name: Verify Xcode and macOS SDK 27.3
         timeout-minutes: 2
         shell: bash
         run: |
+          xcodebuild -version | grep -Fx 'Xcode 27.3'
+          test "$(xcrun --sdk macosx --show-sdk-version)" = '27.3'
           {
             printf 'Tests: %s %s\nCommit: %s\nRunner: %s (arm64)\n' "$TEST_SCOPE" "$TEST_SHARD" "$MERGE_SHA" "$RUNNER_NAME"
             xcodebuild -version
@@ -201,6 +203,13 @@ jobs:
 
       - uses: ./.github/actions/macos-python
         timeout-minutes: 5
+
+      # Its own step: lua52.sh publishes MGT_LUA52 through GITHUB_ENV for later steps.
+      - name: Install Lua 5.2
+        if: inputs.scope != 'core'
+        timeout-minutes: 10
+        shell: bash
+        run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Run macOS tests
         env:
@@ -267,7 +276,6 @@ jobs:
           signal.signal(signal.SIGTERM, terminate)
           # Same command as the hosted tests job; scope and shard come from env only.
           work = subprocess.Popen(["/bin/bash", "-ec", """
-          if [ "$TEST_SCOPE" != core ]; then bash Tools/ci_prerequisites/lua52.sh; fi
           bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"
           """], start_new_session=True)
           try:
