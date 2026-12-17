@@ -64,11 +64,14 @@ jobs:
               --header 'X-GitHub-Api-Version: 2026-03-10' \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
           }
+          # Active means "queued" or "in_progress": a run reads "queued" whenever any of
+          # its jobs waits for a runner. Build 2 has no environments or job concurrency,
+          # so "waiting"/"pending"/"requested" never describe a parent that dispatched us.
           parent="$(api "actions/runs/$PARENT/attempts/1")"
           jq -e --arg id "$PARENT" --arg pr "$PR" --arg repo "$GITHUB_REPOSITORY" '
             (.id | tostring) == $id and .workflow_id == 361592077 and
             .path == ".github/workflows/build2-macos.yml" and .run_attempt == 1 and .event == "pull_request" and
-            .status == "in_progress" and .actor.id == 38710244 and .triggering_actor.id == 38710244 and
+            (.status == "queued" or .status == "in_progress") and .actor.id == 38710244 and .triggering_actor.id == 38710244 and
             .head_repository.full_name == $repo and
             (all(.pull_requests[]?; (.number | tostring) == $pr))' <<< "$parent" >/dev/null
           head="$(jq -er '.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$parent")"
@@ -149,7 +152,7 @@ jobs:
                     . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$scope,$shard}' >/dev/null &&
                parent="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/1" 2>/dev/null)" &&
                jq -e --arg id "$PARENT" '(.id | tostring) == $id and .run_attempt == 1 and
-                 .status == "in_progress"' <<< "$parent" >/dev/null &&
+                 (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null &&
                [ "$(date +%s)" -lt "$handoff_deadline" ]; then
               exit 0
             fi
@@ -174,7 +177,7 @@ jobs:
           if ! jq -e --arg id "$PARENT" --arg attempt "$PARENT_ATTEMPT" '
             (.id | tostring) == $id and (.run_attempt | tostring) == $attempt and
             .workflow_id == 361592077 and .path == ".github/workflows/build2-macos.yml" and
-            .status == "in_progress"' <<< "$parent" >/dev/null; then
+            (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null; then
             echo 'Parent attempt is no longer confirmed active; skipping local tests.' >&2
             exit 1
           fi

@@ -109,4 +109,34 @@ assert "xcodebuild -version | grep -Fx 'Xcode 27.3'" in child
 workflow = WORKFLOW.read_text(encoding="utf-8")
 assert "actions/workflows/macos-local-tests.yml/dispatches" in workflow
 assert '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}}' in workflow
+
+# GitHub reports a run as "queued" while any of its jobs waits for a runner, so
+# both children must treat a queued, unfinished parent as active (#1786).
+PARENT = {
+    "id": 42, "run_attempt": 1, "workflow_id": 361592077, "path": ".github/workflows/build2-macos.yml",
+    "event": "pull_request", "actor": {"id": 38710244}, "triggering_actor": {"id": 38710244},
+    "head_repository": {"full_name": "o/r"}, "pull_requests": [{"number": 7}],
+}
+ARGS = ["--arg", "id", "42", "--arg", "attempt", "1", "--arg", "pr", "7", "--arg", "repo", "o/r"]
+
+
+def parent_checks(path: Path) -> list[str]:
+    """Every jq program in the child that decides whether the parent run is active."""
+    text = path.read_text(encoding="utf-8")
+    programs = [body.rsplit("'", 1)[1] for body in text.split("' <<< \"$parent\"")[:-1]]
+    checks = [program for program in programs if ".status" in program]
+    assert len(checks) == 3, path
+    return checks
+
+
+for path in (CHILD, ROOT / ".github/workflows/macos-native-diagnostic.yml"):
+    for program in parent_checks(path):
+        def active(status: str, **changes: object) -> bool:
+            run = {**PARENT, "status": status, **changes}
+            return subprocess.run(["jq", "-e", *ARGS, program], input=json.dumps(run), text=True,
+                                  capture_output=True).returncode == 0
+        assert active("queued") and active("in_progress"), (path, program)
+        for status in ("completed", "waiting", "pending", "requested", "action_required"):
+            assert not active(status), (path, status)
+        assert not active("in_progress", id=43) and not active("queued", run_attempt=2)
 print("build2_local_routing_ok")
