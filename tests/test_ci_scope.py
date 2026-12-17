@@ -9,6 +9,7 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+from ci_macos_overflow import assignments, offer, planned_jobs, require_results
 from ci_scope import artifact_plan, ci_plan, compare_test_run, documentation_only, proposed_tests, scheduled_tests
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
 
@@ -395,4 +396,113 @@ assert evidence["missing_from_plan"] == [UNKNOWN]
 assert evidence["unexpected_in_run"] == ["tests/other.py"]
 assert evidence["failed_outside_proposal"] == [BETA, SHARED]
 
+
+def check_mac_overflow() -> None:
+    """Same job inventory regardless of runner; only an exact local GO moves one row."""
+    def rejects(call, reason):
+        try:
+            call()
+        except ValueError as error:
+            assert reason in str(error), error
+        else:
+            raise AssertionError("Unexpectedly allowed: " + reason)
+
+    reference = "tests/test_reference_swift_worker.py"
+    passive = "Modules/hades/tests/test_hades_worker_save_provider.py"
+    unknown = "Modules/hades/tests/test_new_unqualified_journey.py"
+    plan = {
+        "run": True, "app": True, "diagnostics": ["hades", "hades2"],
+        "macos_jobs": [{"scope": "core", "shard": "1/1"}, {"scope": "hades", "shard": "1/1"}],
+    }
+    inventory = {"test:core:1/1": [reference], "test:hades:1/1": [passive, unknown]}
+    kinds = {"package", "test", "diagnostic"}
+    jobs = planned_jobs(plan, inventory, upload_archive=True)
+    package, routine, mixed = jobs
+    assert package.diagnostics == ("hades", "hades2")
+    assert offer(jobs, trusted=True, qualified_kinds=kinds) == package
+    assert offer(jobs, trusted=False, qualified_kinds=kinds) is None
+
+    # No pickup or declined work leaves the full hosted inventory. Uncertain
+    # GO is not a pre-start abort and must not launch a duplicate copy.
+    assert assignments(jobs, package, "not_started") == (jobs, None)
+    rejects(lambda: assignments(jobs, package, "uncertain"), "authorization is unknown")
+    rejects(lambda: assignments(jobs, None, "committed"), "authorization is unknown")
+    hosted, local = assignments(jobs, package, "committed")
+    assert hosted == (routine, mixed) and local == package
+
+    sha = "a" * 40
+    parent, child, attempt = 123, 456, 1
+
+    def result(job, executor="hosted"):
+        return {
+            "job": job.key, "sha": sha, "executor": executor,
+            "run_id": parent if executor == "hosted" else child, "attempt": attempt,
+            "conclusion": "success", "tests": list(job.tests),
+            "verified_diagnostics": list(job.diagnostics),
+            "runner_id": 22 if executor == "local" else 99,
+            "sdk": "27.3",
+        }
+
+    def require(hosted, local, results, *, local_child=child):
+        require_results(
+            hosted, local, sha=sha, parent_run=parent, attempt=attempt,
+            local_child=local_child, results=results,
+        )
+
+    digest = "b" * 64
+    local_zip = {
+        **result(package, "local"), "verified_archive_sha256": digest, "artifact_sha256": digest,
+    }
+    survivors = [result(routine), result(mixed)]
+    require(hosted, local, survivors + [local_zip])
+    rejects(lambda: require(hosted, local, survivors), "Missing, duplicate or unexpected")
+    rejects(lambda: require(hosted, local, survivors + [local_zip, result(package)]), "duplicate")
+    for override in (
+        {"conclusion": "failure"}, {"conclusion": "cancelled"}, {"conclusion": "skipped"},
+        {"sha": "c" * 40}, {"run_id": child + 1}, {"attempt": 2},
+        {"executor": "hosted"},
+    ):
+        rejects(lambda: require(hosted, local, survivors + [{**local_zip, **override}]), "did not succeed")
+    for override in ({"sdk": "27.2"}, {"runner_id": 23}):
+        rejects(lambda: require(hosted, local, survivors + [{**local_zip, **override}]), "Unqualified local")
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_diagnostics": ["hades"]}]),
+            "Verified diagnostics do not match")
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_archive_sha256": ""}]),
+            "No verified extracted package")
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "artifact_sha256": "d" * 64}]),
+            "Published artifact does not match")
+    rejects(lambda: require(hosted, local, survivors + [local_zip], local_child=parent), "Local child is missing")
+
+    # Non-uploaded package work still needs real extraction; omitted upload is
+    # accepted only when selected by the original plan.
+    no_upload, *_ = planned_jobs(plan, inventory, upload_archive=False)
+    require(hosted, no_upload, survivors + [{**result(no_upload, "local"), "verified_archive_sha256": digest}])
+
+    only_tests = {**plan, "app": False, "diagnostics": []}
+    jobs = planned_jobs(only_tests, inventory, upload_archive=False)
+    assert offer(jobs, trusted=True, qualified_kinds=kinds) == routine
+    assert offer((mixed,), trusted=True, qualified_kinds=kinds) is None
+    hosted, local = assignments(jobs, routine, "committed")
+    assert hosted == (mixed,) and local == routine
+    require(hosted, local, [result(mixed), result(routine, "local")])
+    rejects(lambda: require(hosted, local, [result(mixed), {**result(routine, "local"), "tests": []}]),
+            "Executed tests do not match")
+    rejects(lambda: require(hosted, local, [result(mixed), {**result(routine, "local"), "tests": [reference, passive]}]),
+            "Executed tests do not match")
+
+    hosted, local = assignments(jobs, routine, "not_started")
+    require(hosted, local, [result(routine), result(mixed)], local_child=None)
+    rejects(lambda: require(hosted, local, [result(routine), result(mixed)], local_child=child), "No local work")
+    diagnostic_plan = {**plan, "app": False, "diagnostics": ["hades", "hades2"], "macos_jobs": []}
+    jobs = planned_jobs(diagnostic_plan, {}, upload_archive=False)
+    assert offer(jobs, trusted=True, qualified_kinds=kinds) == jobs[0]
+    assert offer(jobs[1:], trusted=True, qualified_kinds=kinds) is None
+    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:hades:1/1": []}, False),
+            "nonempty, unique test inventory")
+    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:hades:1/1": [reference]}, False),
+            "multiple planned shards")
+
+
+check_mac_overflow()
+print("ci_macos_overflow_ok")
 print("ci_scope_shadow_ok")
