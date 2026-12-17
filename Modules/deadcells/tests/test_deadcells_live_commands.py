@@ -94,6 +94,8 @@ final class FakeRoute: DeadCellsLiveRoute {
         }
     }
 
+    func launch() throws {}
+
     func close() {}
 }
 

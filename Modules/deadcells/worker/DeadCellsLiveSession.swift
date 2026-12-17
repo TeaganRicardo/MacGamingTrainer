@@ -4,12 +4,13 @@ import Foundation
 import MGTMailboxClient
 
 /// The Direct route: the one running Dead Cells that module.json describes,
-/// and at most one session bound to it. Nothing here launches the game.
+/// and at most one session bound to it, plus bounded Steam URL launch.
 final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private struct Unsupported: Error {}
 
     private let probe: BackendTargetProbe
     private let game: UUID
+    private let steamAppID: String
     private let helper: URL
     private let journal: RuntimeRecoveryJournal
     private var session: DeadCellsLiveSession?
@@ -32,9 +33,17 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
         probe = try BackendTargetProbe(targetApplication: target)
         game = uuid
+        steamAppID = (fields["steamAppId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "588650"
         helper = manifest.deletingLastPathComponent().appendingPathComponent(DeadCellsDirect.helper)
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("direct-request.json"),
                                          codec: JournalFormat.singleRequest(version: 1))
+    }
+
+    func launch() throws {
+        guard let url = URL(string: "steam://rungameid/\(steamAppID)") else {
+            throw WorkerFailure("operation_failed", "deadcells.live.ioError")
+        }
+        try WorkerSteamLaunch.open(url)
     }
 
     func observe() throws -> DeadCellsLiveRead {

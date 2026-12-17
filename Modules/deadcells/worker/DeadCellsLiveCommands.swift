@@ -77,11 +77,22 @@ final class DeadCellsLiveController {
     private var presenter = DeadCellsLivePresenter()
     private var observed: DeadCellsLiveObservation?
     private var pid: Int32?
+    private var lastObservedPID: Int32?
     private var errorState: WorkerReply?
 
     init(route: any DeadCellsLiveRoute, catalogLoader: @escaping () throws -> DeadCellsLiveCatalog) {
         self.route = route
         self.catalogLoader = catalogLoader
+    }
+
+    var connectionDiagnostics: (ok: Bool, status: String?, detail: String) {
+        if observed != nil {
+            return (true, nil, "host.connected")
+        }
+        if pid != nil {
+            return (false, "warning", "deadcells.status.waiting")
+        }
+        return (false, "warning", "deadcells.status.connectionUnavailable")
     }
 
     func stateForError() -> WorkerReply? {
@@ -220,11 +231,16 @@ final class DeadCellsLiveController {
         case .stopped:
             observed = nil
             pid = nil
+            lastObservedPID = nil
             presenter.reset()
             return preferences.observation(live: ["phase": "stopped", "rows": []], independent: independent)
         case .waiting(let pid):
+            if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
+                preferences.markPending(true)
+            }
             observed = nil
             self.pid = pid
+            lastObservedPID = pid
             presenter.reset()
             return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []],
                                            independent: independent)
@@ -239,8 +255,12 @@ final class DeadCellsLiveController {
                 throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
+            if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
+                preferences.markPending(true)
+            }
             observed = observation
             self.pid = pid
+            lastObservedPID = pid
             if !readOnly && preferences.preferencesPending { live["preferencesPending"] = true }
             return WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                target: ["kind": "process", "pid": Int(pid)])
@@ -317,10 +337,16 @@ final class DeadCellsLiveController {
     private func launch(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         guard params.isEmpty else { throw Self.invalid }
         presenter.reset()
-        _ = try loadCatalog()
         let read = try route.observe()
-        preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
-        return try observeReply(read, readOnly: false, independent: true, preferences: &preferences)
+        switch read {
+        case .stopped:
+            try route.launch()
+            preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
+            return preferences.observation(live: ["phase": "stopped", "rows": []], independent: true)
+        case .waiting, .ready:
+            preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
+            return try observeReply(read, readOnly: false, independent: true, preferences: &preferences)
+        }
     }
 
     private func state(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {

@@ -2,7 +2,7 @@ import Foundation
 
 typealias SelectedWorkerAdapter = DeadCellsWorker
 
-/// Diagnostic command slices only. The shipping worker remains unchanged.
+/// Shipping native Swift worker for Dead Cells over the Direct route (#1724).
 final class DeadCellsWorker: WorkerAdapter {
     private let saves: WorkerSave<DeadCellsEditor>
     private let workshop: DeadCellsWorkshop
@@ -13,10 +13,12 @@ final class DeadCellsWorker: WorkerAdapter {
     private let live: (any DeadCellsLiveRoute)?
     private let controller: DeadCellsLiveController?
 
-    // No live route until the Direct switch (#1359, #1513): the product keeps
-    // the launch-time overlay. A Direct session build supplies one here.
     convenience init(dataDirectory: URL) throws {
+        #if canImport(Darwin)
+        try self.init(dataDirectory: dataDirectory, live: try DeadCellsDirectRoute(dataDirectory: dataDirectory))
+        #else
         try self.init(dataDirectory: dataDirectory, live: nil)
+        #endif
     }
 
     init(dataDirectory: URL, live: (any DeadCellsLiveRoute)?) throws {
@@ -146,11 +148,17 @@ final class DeadCellsWorker: WorkerAdapter {
 
     private func diagnostics(profileCount: Int) -> WorkerReply {
         let observation = preferences.observation()
+        let connection = controller?.connectionDiagnostics
+            ?? (ok: false, status: "warning", detail: "deadcells.status.connectionUnavailable")
+        var connectionCheck: [String: Any] = [
+            "id": "game_connection", "name": "deadcells.diagnostics.connection.name",
+            "ok": connection.ok, "detail": connection.detail,
+        ]
+        if let status = connection.status { connectionCheck["status"] = status }
         let checks: [[String: Any]] = [
             ["id": "backend_session", "name": "deadcells.diagnostics.session.name", "ok": true,
              "detail": "deadcells.diagnostics.session.detail"],
-            ["id": "game_connection", "name": "deadcells.diagnostics.connection.name", "ok": false,
-             "status": "warning", "detail": "deadcells.status.connectionUnavailable"],
+            connectionCheck,
             ["id": "profile_store", "name": "deadcells.diagnostics.profileStore.name", "ok": true,
              "detail": "deadcells.diagnostics.profileStore.detail", "detailArguments": [String(profileCount)]],
         ]
