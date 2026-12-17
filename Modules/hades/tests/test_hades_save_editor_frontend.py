@@ -1015,6 +1015,33 @@ func commands(at url: URL) -> [[String: Any]] {
               && editor.receipt?.changeCount == 1 && !hiddenStage && !toggleWasEnabled,
               "target change: enabled toggle=\(toggleWasEnabled), queued Stage=\(hiddenStage), reviewed=\(reviewedChanges), applied=\(String(describing: editor.receipt?.changeCount))")
 
+        wait("post-Apply page settled") { !editor.busy && !editor.queryLoading && editor.canEditRows }
+        // A read submitted while Retarget is in flight belongs to the old
+        // reply epoch. Keep the latest browse intent when that epoch retires.
+        let displayedBeforeRetarget = editor.displayedDomain
+        let domainAfterRetarget: HadesSaveEditorDomain = displayedBeforeRetarget == .equipment ? .resources : .equipment
+        let readRaceStart = commands(at: commandLog).count
+        try Data().write(to: holdTarget)
+        editor.selectTarget(previousTarget, baseline: editor.baselineGeneration)
+        wait("second target request reached the held worker") {
+            editor.busy && commands(at: commandLog).count == readRaceStart + 1
+        }
+        editor.selectDomain(domainAfterRetarget)
+        check(editor.queryLoading && editor.displayedDomain == displayedBeforeRetarget,
+              "pending read changed the displayed domain before a reply")
+        try FileManager.default.removeItem(at: holdTarget)
+        wait("retargeted browse settled") {
+            !editor.busy && !editor.queryLoading && editor.selectedTargetID == previousTarget
+        }
+        check(editor.displayedDomain == domainAfterRetarget,
+              "retarget discarded the pending domain read")
+        let retargetReads = commands(at: commandLog).dropFirst(readRaceStart)
+        check(retargetReads.map { $0["command"] as? String } ==
+              ["save_editor_target", "save_editor_query", "save_editor_query"] &&
+              retargetReads.dropFirst().allSatisfy {
+                  ($0["params"] as? [String: Any])?["domain"] as? String == domainAfterRetarget.rawValue
+              }, "retarget did not replace only the retired read")
+
         editor.search = "fail-query"
         editor.query()
         wait("query failure surfaced") { !editor.queryLoading && !editor.failures.isEmpty }
