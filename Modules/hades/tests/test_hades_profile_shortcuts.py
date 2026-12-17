@@ -97,6 +97,35 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         defer { session.stop(suppressTerminationError: true) }
 
         wait("backend ready") { model.backendAvailable && !model.busy }
+        // The section projects ordinary replies without changing Profile command admission.
+        let section = HadesProfileSection()
+        section.isPresented = true
+        func reply(_ payload: [String: Any]) throws {
+            try section.applyReply(payload, applyShortcuts: { _ in .invalidLayoutVersion }, installShortcuts: {
+                fail("invalid profile shortcut layout installed")
+            })
+        }
+        try reply(["profiles": [["id": "preset-id", "name": "Preset"], ["name": "Legacy"]]])
+        check(section.entries.map(\.id) == ["preset-id", "Legacy"], "Profile rows did not retain legacy IDs")
+        do {
+            try reply(["profiles": [["id": "missing-name"]], "shortcuts": ["_layoutVersion": "bad"]])
+            fail("malformed Profile rows did not propagate the original decode error")
+        } catch {
+            check(section.entries.map(\.name) == ["Preset", "Legacy"] && section.warning == nil,
+                  "malformed Profile rows cleared data or applied shortcuts after the failure")
+        }
+        try reply(["profiles": [], "shortcuts": ["_layoutVersion": "bad"]])
+        check(section.entries.isEmpty && section.isPresented && section.warning?.key == "host.hotkeys.profileLayoutInvalid",
+              "empty Profile rows did not clear or a shortcut warning changed presentation")
+        var busyStatus = TrainerBackendStatus()
+        busyStatus.error = "hades.fixture.profileError"
+        busyStatus.errorArguments = ["Preset"]
+        let error = HadesProfileSection.Activity(busy: true, status: busyStatus, observationIssue: nil)
+        let issue = TrainerTextToken(key: "hades.fixture.otherObservationError")
+        check(error.busy && error.error?.arguments == ["Preset"]
+              && HadesProfileSection.Activity(busy: false, status: busyStatus, observationIssue: issue).error == issue,
+              "Profile busy or error precedence changed")
+
         let defaultChord = HadesShortcutAction.invincibility.defaultChord
         let customChord = HotkeyChord(
             keyCode: 99,
@@ -137,13 +166,13 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
         // 3. Unsupported future _layoutVersion warns without disturbing existing shortcuts.
         model.loadProfile("FutureLayout")
         wait("future layout warning not surfaced") {
-            !model.busy && model.profileShortcutWarning?.key == "hades.error.profileShortcutLayoutUnsupported"
+            !model.busy && model.profileSection.warning?.key == "hades.error.profileShortcutLayoutUnsupported"
         }
-        check(model.profileShortcutWarning?.arguments == ["9"], "wrong layout version argument")
+        check(model.profileSection.warning?.arguments == ["9"], "wrong layout version argument")
         check(model.shortcutText(.invincibility) == customChord.displayText,
               "unsupported shortcut layout version altered active bindings")
-        model.clearProfileShortcutWarning()
-        check(model.profileShortcutWarning == nil, "warning did not clear")
+        model.profileSection.clearWarning()
+        check(model.profileSection.warning == nil, "warning did not clear")
 
         // 4. Legacy v1 profile shortcut keys migrate to canonical HadesShortcutAction names.
         let migratedChord = HotkeyChord(
@@ -273,7 +302,7 @@ func wait(_ message: String, timeout: TimeInterval = 4, _ condition: () -> Bool)
               "a refused edit rewrote the stored binding")
         model.loadProfile("CustomKeys")
         wait("a Profile load onto a newer layout did not warn") {
-            !model.busy && model.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable"
+            !model.busy && model.profileSection.warning?.key == "host.hotkeys.layoutUnavailable"
         }
         check(model.shortcutText(.invincibility) == registeredText, "a Profile load changed bindings it could not save")
 
