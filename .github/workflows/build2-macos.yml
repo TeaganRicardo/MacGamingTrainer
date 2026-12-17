@@ -1,7 +1,7 @@
 name: Build 2 macOS
 
-# Hosted jobs can run in parallel. Jobs routed to the trusted Mac share its one
-# runner, and each test shard still runs its fixtures one at a time.
+# Hosted App and test jobs run independently. One Hades diagnostic may be
+# handed to the trusted Mac after a bounded pickup.
 on:
   push:
     branches: [main]
@@ -47,9 +47,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           local_mac=false
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            local_mac=true
-          elif [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]] &&
+          if [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]] &&
                changes="$(curl --fail --silent --show-error --max-time 10 --max-filesize 8000000 \
                  --header "Authorization: Bearer $GH_TOKEN" \
                  --header "Accept: application/vnd.github+json" \
@@ -63,7 +61,7 @@ jobs:
                    (.previous_filename == null or (.previous_filename | ordinary_path))))
                ' <<< "$changes" > /dev/null; then
             # GitHub returns at most 300 files; at that limit or on any API
-            # error use hosted. Check both names so renames out of .github count.
+            # error use hosted. A rename into Hades from outside is not eligible.
             local_mac=true
           fi
           echo "local_mac=$local_mac" >> "$GITHUB_OUTPUT"
@@ -102,34 +100,154 @@ jobs:
           echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
           echo "macos_jobs=$macos_jobs" >> "$GITHUB_OUTPUT"
 
-  app:
+  # Only a planned standalone Hades diagnostic may borrow the Mac.
+  claim_local:
     needs: [scope, route]
     if: >-
+      ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
+          needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
+          needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics == '["hades"]' &&
+          github.event_name == 'pull_request' && github.run_attempt == 1 &&
+          vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.repository_id == '1375794280' &&
+          github.actor_id == '38710244' && github.triggering_actor == github.repository_owner &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.id == 38710244 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      actions: write
+    outputs:
+      child: ${{ steps.commit.outputs.child }}
+    steps:
+      - name: Offer the Mac a 60-second pickup window
+        id: offer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          api() {
+            curl --fail --silent --show-error --max-time 3 --max-filesize 2000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
+          }
+          nonce="$(openssl rand -hex 32)"
+          deadline="$(( $(date +%s) + 60 ))"
+          request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg pr "$PR" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" --arg base "$BASE" --arg sha "$GITHUB_SHA" \
+            --arg deadline "$deadline" --arg nonce "$nonce" \
+            '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,row:"hades"}}')"
+          if ! response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-native-diagnostic.yml/dispatches")" ||
+             ! child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" ||
+             [[ ! "$child" =~ ^[1-9][0-9]{0,18}$ || "$child" == "$GITHUB_RUN_ID" ]]; then
+            # A lost dispatch response may leave a child, but never an exact GO.
+            echo 'Native dispatch not confirmed; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            if jobs="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/attempts/1/jobs?per_page=20" 2>/dev/null)" &&
+               jq -e 'any(.jobs[]; .name == "Claim native Hades diagnostic" and
+                 .status == "in_progress" and .runner_id == 22 and .runner_name == "mgt-mac-ci" and
+                 (.labels | index("mgt-local-xcode-27-3") != null) and
+                 any(.steps[]; .name == "Ready before checkout" and .conclusion == "success"))' <<< "$jobs" >/dev/null &&
+               [ "$(date +%s)" -lt "$deadline" ]; then
+              jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+                --arg pr "$PR" --arg sha "$GITHUB_SHA" --arg child "$child" \
+                --arg deadline "$deadline" --arg nonce "$nonce" \
+                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,row:"hades"}' > "$RUNNER_TEMP/native-diagnostic-go.json"
+              echo "child=$child" >> "$GITHUB_OUTPUT"
+              echo "deadline=$deadline" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          api -X POST "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/cancel" >/dev/null 2>&1 || true
+          echo 'The Mac did not claim within 60 seconds; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Authorize exactly the child that claimed the slot
+        id: grant
+        if: steps.offer.outputs.child != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-hades-go-${{ github.run_attempt }}-${{ steps.offer.outputs.child }}
+          path: ${{ runner.temp }}/native-diagnostic-go.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Verify that the authorization was published in time
+        id: commit
+        if: steps.offer.outputs.child != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHILD: ${{ steps.offer.outputs.child }}
+          DEADLINE: ${{ steps.offer.outputs.deadline }}
+          ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
+        shell: bash
+        run: |
+          # An ambiguous upload must fail the check, never start a second build.
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
+          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
+          timestamp="$(jq -er --arg expected "native-hades-go-$GITHUB_RUN_ATTEMPT-$CHILD" '
+            select(.name == $expected and .expired == false) | .created_at | fromdateiso8601' <<< "$auth")"
+          if (( timestamp >= DEADLINE )); then
+            # The child rejects this same immutable timestamp, so cloud is safe.
+            curl --fail --silent --show-error --max-time 3 -X POST \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/cancel" >/dev/null 2>&1 || true
+            echo 'Native authorization arrived after the deadline; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "child=$CHILD" >> "$GITHUB_OUTPUT"
+          echo "Native Hades diagnostic claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
+
+  local_diagnostic_result:
+    needs: claim_local
+    if: ${{ !cancelled() && needs.claim_local.result == 'success' && needs.claim_local.outputs.child != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    permissions:
+      actions: read
+    steps:
+      - name: Require the claimed diagnostic's real outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHILD: ${{ needs.claim_local.outputs.child }}
+        shell: bash
+        run: |
+          [[ "$CHILD" =~ ^[1-9][0-9]{0,18}$ && "$CHILD" != "$GITHUB_RUN_ID" ]]
+          echo "Native run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
+          while :; do
+            if run="$(curl --fail --silent --show-error --max-time 5 --max-filesize 500000 \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header 'Accept: application/vnd.github+json' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1" 2>/dev/null)" &&
+               jq -e --arg id "$CHILD" '(.id | tostring) == $id and .run_attempt == 1 and
+                 .event == "workflow_dispatch" and .path == ".github/workflows/macos-native-diagnostic.yml" and
+                 .head_branch == "main" and .status == "completed"' <<< "$run" >/dev/null; then
+              jq -r '"Native diagnostic outcome: " + (.conclusion // "missing")' <<< "$run" >> "$GITHUB_STEP_SUMMARY"
+              jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+              exit $?
+            fi
+            sleep 10
+          done
+
+  app:
+    needs: scope
+    if: >-
       ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true' }}
-    runs-on: >-
-      ${{ needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
-          vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-          github.repository == 'TeaganRicardo/MacGamingTrainer' &&
-          github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-          ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
-            github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login == github.repository_owner) ||
-           ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.event.repository.private == true && github.ref == 'refs/heads/main')) &&
-          'mgt-local-xcode-27-3' || 'xcode-27' }}
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
     steps:
-      - name: Select the local Xcode 27.3 profile
-        if: runner.environment == 'self-hosted'
-        env:
-          LOCAL_DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
-        run: |
-          echo "DEVELOPER_DIR=$LOCAL_DEVELOPER_DIR" >> "$GITHUB_ENV"
-          echo "MGT_PACKAGING_SDK=27.3" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -177,20 +295,13 @@ jobs:
           retention-days: 14
 
   diagnostics:
-    needs: [scope, route]
+    needs: [scope, claim_local]
     if: >-
-      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]' }}
-    runs-on: >-
-      ${{ needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
-          vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-          github.repository == 'TeaganRicardo/MacGamingTrainer' &&
-          github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-          ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
-            github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login == github.repository_owner) ||
-           ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.event.repository.private == true && github.ref == 'refs/heads/main')) &&
-          'mgt-local-xcode-27-3' || 'xcode-27' }}
+      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' &&
+          (needs.claim_local.result == 'skipped' ||
+            (needs.claim_local.result == 'success' && needs.claim_local.outputs.child == '')) &&
+          needs.scope.outputs.diagnostics != '[]' }}
+    runs-on: xcode-27
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -200,14 +311,6 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
     steps:
-      - name: Select the local Xcode 27.3 profile
-        if: runner.environment == 'self-hosted'
-        env:
-          LOCAL_DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
-        run: |
-          echo "DEVELOPER_DIR=$LOCAL_DEVELOPER_DIR" >> "$GITHUB_ENV"
-          echo "MGT_PACKAGING_SDK=27.3" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -232,20 +335,10 @@ jobs:
           python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
 
   tests:
-    needs: [scope, route]
+    needs: scope
     if: >-
       ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]' }}
-    runs-on: >-
-      ${{ needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
-          vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.run_attempt == 1 &&
-          github.repository == 'TeaganRicardo/MacGamingTrainer' &&
-          github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-          ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
-            github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login == github.repository_owner) ||
-           ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.event.repository.private == true && github.ref == 'refs/heads/main')) &&
-          'mgt-local-xcode-27-3' || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 45
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.
@@ -258,14 +351,6 @@ jobs:
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: macos-26
     steps:
-      - name: Select the local Xcode 27.3 profile
-        if: runner.environment == 'self-hosted'
-        env:
-          LOCAL_DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
-        run: |
-          echo "DEVELOPER_DIR=$LOCAL_DEVELOPER_DIR" >> "$GITHUB_ENV"
-          echo "MGT_MACOS_RUNNER_LABEL=mgt-local-xcode-27-3" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -343,7 +428,7 @@ jobs:
   # The required check. It passes only when every planned test and App build passes,
   # or for documentation-only changes.
   build:
-    needs: [scope, app, diagnostics, tests]
+    needs: [scope, app, diagnostics, tests, claim_local, local_diagnostic_result]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -358,12 +443,19 @@ jobs:
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
           DIAGNOSTICS: ${{ needs.diagnostics.result }}
+          CLAIM: ${{ needs.claim_local.result }}
+          LOCAL_CHILD: ${{ needs.claim_local.outputs.child }}
+          LOCAL_DIAGNOSTIC: ${{ needs.local_diagnostic_result.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
+          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS claim=$CLAIM local_diagnostic=$LOCAL_DIAGNOSTIC"
           [ "$SCOPE" = success ] || exit 1
           [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
           if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
-          if [ "$APP_PLANNED" = true ]; then
+          [ "$CLAIM" = skipped ] || [ "$CLAIM" = success ] || exit 1
+          if [ -n "$LOCAL_CHILD" ]; then
+            [ "$APP_PLANNED" != true ] && [ "$DIAGNOSTICS_PLANNED" = '["hades"]' ] &&
+              [ "$DIAGNOSTICS" = skipped ] && [ "$LOCAL_DIAGNOSTIC" = success ]
+          elif [ "$APP_PLANNED" = true ]; then
             [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]
           else
             [ "$APP" = skipped ] || exit 1
