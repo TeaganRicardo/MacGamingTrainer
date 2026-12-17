@@ -252,6 +252,14 @@ def evaluate(expression: str, context: dict) -> bool:
     return bool(eval("".join(python), {"V": V, "L": lookup, "F": functions}))
 
 
+# The one standalone diagnostic Build 2 may hand to the Mac, read from the
+# workflows themselves (Core tests name no real module).
+LOCAL_DIAGNOSTICS = re.search(r"needs\.scope\.outputs\.diagnostics == '(\[[^']*\])'",
+                              job_if(WORKFLOW, "claim_local")).group(1)
+NATIVE_ROW = re.search(r"inputs\.row == '([a-z0-9_]+)'", job_if(NATIVE, "authorize")).group(1)
+assert json.loads(LOCAL_DIAGNOSTICS) == [NATIVE_ROW]
+
+
 def parent_context(**changes: object) -> dict:
     pull_request = {
         "number": 7, "base": {"ref": "main", "sha": BASE_SHA},
@@ -269,7 +277,7 @@ def parent_context(**changes: object) -> dict:
         "needs": {
             "route": {"result": "success", "outputs": {"local_mac": "true"}},
             "scope": {"result": "success", "outputs": {
-                "run": "true", "app": "false", "diagnostics": '["hades"]',
+                "run": "true", "app": "false", "diagnostics": LOCAL_DIAGNOSTICS,
                 "macos_jobs": json.dumps([A])}},
         },
     }
@@ -391,7 +399,7 @@ CHILD_CONTEXT = {
     "github": {"repository_id": "1375794280", "ref": "refs/heads/main", "run_attempt": "1",
                "actor": "github-actions[bot]", "triggering_actor": "github-actions[bot]"},
     "vars": {"MGT_TRUSTED_MAC_RUNNER": "1"},
-    "inputs": {"attempt": "1", "row": "hades"},
+    "inputs": {"attempt": "1", "row": NATIVE_ROW},
 }
 for path in (CHILD, NATIVE):
     check = job_if(path, "authorize")
