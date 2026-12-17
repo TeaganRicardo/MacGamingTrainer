@@ -118,10 +118,10 @@ def check_scenarios(root: Path) -> None:
         assert core_plan["scopes"] == ["core"]
         assert core_plan["macos_jobs"] == []
 
-    # Shared helpers, shared sources, or unknown-module files run every scope and test.
+    # A shared helper that no test names runs only Core (see test_ci_scope_shared_inputs.py).
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
-    assert proposed_tests(core_test_change, FULL, root)[0] == FULL
+    assert proposed_tests(core_test_change, FULL, root)[0] == CORE_ONLY
     assert builds(core_test_change) == NO_BUILD, "a shared test helper builds no App"
 
     # Mixed module build inputs run both module scopes (no core) and full App build.
