@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -481,7 +482,15 @@ def check_mac_overflow() -> None:
     only_tests = {**plan, "app": False, "diagnostics": []}
     jobs = planned_jobs(only_tests, inventory, upload_archive=False)
     assert offer(jobs, trusted=True, qualified_kinds=kinds) == routine
-    assert offer((mixed,), trusted=True, qualified_kinds=kinds) is None
+    portion = offer((mixed,), trusted=True, qualified_kinds=kinds)
+    assert portion is not None and portion.key == f"{mixed.key}:offline" and portion.tests == (passive,)
+    assert assignments((mixed,), portion, "not_started") == ((mixed,), None)
+    (remainder,), moved = assignments((mixed,), portion, "committed")
+    assert moved == portion and remainder.key == f"{mixed.key}:hosted" and remainder.tests == (unknown,)
+    require((remainder,), moved, [result(remainder), result(portion, "local")])
+    rejects(lambda: require((remainder,), moved, [result(portion, "local")]), "Missing, duplicate or unexpected")
+    rejects(lambda: require((remainder,), moved, [{**result(remainder), "tests": [passive, unknown]},
+                                                 result(portion, "local")]), "Executed tests do not match")
     hosted, local = assignments(jobs, routine, "committed")
     assert hosted == (mixed,) and local == routine
     require(hosted, local, [result(mixed), result(routine, "local")])
@@ -503,6 +512,51 @@ def check_mac_overflow() -> None:
             "multiple planned shards")
 
 
+def check_exact_macos_execution(root: Path) -> None:
+    repository = Path(__file__).resolve().parents[1]
+    (root / "Tools").mkdir()
+    (root / "tests").mkdir()
+    for name in ("run_macos_checks.sh", "test_platform.py"):
+        shutil.copy2(repository / "Tools" / name, root / "Tools" / name)
+    first, second = "tests/test_approved.py", "tests/test_other.py"
+    for path in (first, second):
+        (root / path).write_text(
+            'MGT_PLATFORM = "macos"\n'
+            'import os\n'
+            'from pathlib import Path\n'
+            'with Path(os.environ["MGT_TEST_RECEIPT"]).open("a") as out:\n'
+            f'    out.write({(path + chr(10))!r})\n',
+            encoding="utf-8",
+        )
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "add", "Tools", "tests"], check=True)
+    manifest, receipt = root / "manifest", root / "executed"
+    environment = {**os.environ, "MGT_TEST_RECEIPT": str(receipt)}
+    environment.pop("GITHUB_STEP_SUMMARY", None)
+    environment.pop("MGT_CI_SCOPE_BASE", None)
+    cmd = ["bash", "Tools/run_macos_checks.sh", "--scope", "core"]
+
+    def run(expected: list[str], *, values: str | None, fails=False, shard=()):
+        receipt.write_text("")
+        selectors = []
+        if values is not None:
+            manifest.write_text(values, encoding="utf-8")
+            selectors = ["--exact", manifest]
+        result = subprocess.run([*cmd, *shard, *selectors], cwd=root, env=environment,
+                                text=True, capture_output=True)
+        assert (result.returncode != 0) == fails, (result.stdout, result.stderr)
+        assert receipt.read_text().splitlines() == expected, result
+
+    run([first, second], values=None)
+    run([first], values=f"{first}\n")
+    run([second], values=f"{second}\n")
+    for invalid in ("", "\n", f"{first}\n{first}\n", "tests/test_untracked.py\n"):
+        run([], values=invalid, fails=True)
+    run([], values=f"{second}\n", fails=True, shard=("--shard", "1/2"))
+
+
 check_mac_overflow()
+with tempfile.TemporaryDirectory(prefix="mgt-ci-exact-shard-") as temporary:
+    check_exact_macos_execution(Path(temporary))
 print("ci_macos_overflow_ok")
 print("ci_scope_shadow_ok")

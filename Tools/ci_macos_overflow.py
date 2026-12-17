@@ -65,14 +65,26 @@ def planned_jobs(plan: dict, test_inventory: dict[str, list[str]], upload_archiv
     return (*tests, *(Job(f"diagnostic:{name}", "diagnostic", (name,)) for name in diagnostics))
 
 
+def routine_slice(job: Job) -> Job | None:
+    """Pin the approved, ordered portion of one test shard."""
+    if job.kind != "test":
+        return None
+    tests = tuple(path for path in job.tests if path in ROUTINE_FIXTURES)
+    if not tests:
+        return None
+    return job if tests == job.tests else Job(f"{job.key}:offline", "test", tests=tests)
+
+
 def offer(jobs: tuple[Job, ...], *, trusted: bool, qualified_kinds: set[str]) -> Job | None:
-    """Offer one whole job to one Mac; an unqualified test shard remains hosted."""
+    """Offer a package, approved routine slice, or eligible diagnostic to one Mac."""
     if not trusted:
         return None
     for job in jobs:  # The package replaces the largest grouped hosted job.
         if job.kind not in qualified_kinds:
             continue
-        if job.kind == "test" and not set(job.tests) <= ROUTINE_FIXTURES:
+        if job.kind == "test":
+            if (slice_job := routine_slice(job)) is not None:
+                return slice_job
             continue
         if job.kind == "diagnostic" and job.diagnostics != ("hades",):
             continue
@@ -84,9 +96,18 @@ def assignments(jobs: tuple[Job, ...], offered: Job | None, state: str) -> tuple
     """Only a confirmed GO moves a row. An uncertain GO blocks rather than duplicating."""
     if state == "not_started":
         return jobs, None
-    if state != "committed" or offered is None or offered not in jobs:
-        raise ValueError("Local work authorization is unknown or does not match the plan")
-    return tuple(job for job in jobs if job != offered), offered
+    if state == "committed" and offered is not None:
+        for i, job in enumerate(jobs):
+            if job == offered:
+                return jobs[:i] + jobs[i + 1:], offered
+            if routine_slice(job) == offered:
+                # Only after confirmed GO does this hosted row change. Its
+                # supplement and the local slice are jointly mandatory.
+                local_paths = set(offered.tests)
+                remaining = tuple(path for path in job.tests if path not in local_paths)
+                remainder = Job(f"{job.key}:hosted", "test", tests=remaining)
+                return jobs[:i] + (remainder,) + jobs[i + 1:], offered
+    raise ValueError("Local work authorization is unknown or does not match the plan")
 
 
 def require_results(
