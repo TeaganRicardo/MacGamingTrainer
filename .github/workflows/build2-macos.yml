@@ -63,7 +63,7 @@ jobs:
                    (.previous_filename == null or (.previous_filename | ordinary_path))))
                ' <<< "$changes" > /dev/null; then
             # GitHub returns at most 300 files; at that limit or on any API
-            # error use hosted. A rename into Hades from outside is not eligible.
+            # error use hosted. Renames count on both sides.
             local_mac=true
           fi
           echo "local_mac=$local_mac" >> "$GITHUB_OUTPUT"
