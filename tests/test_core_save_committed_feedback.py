@@ -1,17 +1,22 @@
 """Save receipts survive presentation and post-commit maintenance failures."""
 import hashlib
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.save_snapshots import SaveNotFoundError, SaveSnapshotError
-from core.save_resolution import DefaultSaveProvider, SaveProviderContext
+from core.save_service import CoreSaveService
+from core.save_resolution import DefaultSaveProvider, ResolvedSaveFile, SaveProviderContext
 from core.save_restore import SaveRestoreError
 from test_core_structured_save_edit import CODEC, FixtureDocument, environment, open_session
 
@@ -110,6 +115,98 @@ class SaveCommittedFeedbackTests(unittest.TestCase):
             self.assertIs(raised.exception, failure)
             self.assertEqual((saves / "Profile1.sav").read_bytes(), original)
             self.assertEqual(session.target_sha256, hashlib.sha256(original).hexdigest())
+
+
+class LegacyRetentionFaultTests(unittest.TestCase):
+    """Keep old-oracle encoding and fault seams not covered by the Swift probe."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='mgt-preedit-retention-')
+        self.addCleanup(self.temporary.cleanup)
+        self.folder = Path(self.temporary.name).resolve()
+        self.saves = self.folder / 'saves'
+        self.saves.mkdir()
+        self.target = self.saves / 'Profile1.sav'
+        self.target.write_bytes(b'original')
+        self.running = False
+        self.spec = SaveManagementSpec(
+            roots=(SaveRootSpec('main', str(self.saves), ('*.sav',)),), provider=None,
+            hot_backup=True, restore_policy='stoppedOnly', staged_restore=True,
+        )
+        self.service = CoreSaveService('fixture', self.spec, self.folder / 'data', lambda: self.running)
+
+    def edit(self, value, verifier=None, *, target='Profile1.sav'):
+        source = self.folder / 'replacement.sav'
+        source.write_bytes(value)
+        return self.service.replace_files((ResolvedSaveFile('main', target, source),),
+                                          post_install_verify=verifier)
+
+    def rows(self):
+        return {row['id']: row for row in self.service.list_state()['snapshots']}
+
+    def configure(self, count=1, size=1024 * 1024):
+        return self.service.configure_retention(count, size)
+
+    def test_recognized_json_encodings_preserve_future_policy(self):
+        path = self.service.retention.policy_path
+        for encoding in ('utf-8-sig', 'utf-16', 'utf-32'):
+            with self.subTest(encoding=encoding):
+                original = '{"schemaVersion":2,"future":"preserve"}'.encode(encoding)
+                self.assertEqual(json.loads(original)['schemaVersion'], 2)
+                path.write_bytes(original)
+                with self.assertRaises(SaveSnapshotError):
+                    self.configure(1, 4096)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(list(path.parent.glob('.retention-*')), [])
+
+    def test_future_policy_published_during_staging_is_preserved(self):
+        self.configure(4, 4096)
+        path = self.service.retention.policy_path
+        future = b'{"schemaVersion":2,"future":"published during staging"}\n'
+        fsync = os.fsync
+
+        def publish_future(descriptor):
+            fsync(descriptor)
+            path.write_bytes(future)
+
+        with mock.patch('core.save_retention.os.fsync', publish_future):
+            with self.assertRaises(SaveSnapshotError):
+                self.configure(1, 4096)
+        self.assertEqual(path.read_bytes(), future)
+        self.assertEqual(list(path.parent.glob('.retention-*')), [])
+
+    def test_cleanup_failure_does_not_fail_or_roll_back_successful_apply(self):
+        self.configure()
+        self.edit(b'a')
+        with mock.patch.object(self.service.store, 'delete_snapshot', side_effect=OSError('cannot remove backup')):
+            result = self.edit(b'b')
+        self.assertTrue(result['replaced'])
+        self.assertEqual(self.target.read_bytes(), b'b')
+        self.assertEqual(result['retention']['warning'], 'cleanup_failed')
+        self.assertEqual(len(self.rows()), 2)
+        self.assertEqual(self.service.list_state()['retention']['warning'], 'cleanup_failed')
+        self.assertEqual(self.service._recovery_paths(), [])
+
+    def test_completed_transaction_cleanup_failure_does_not_fence_next_edit(self):
+        self.configure()
+        with mock.patch('core.save_restore.remove_owned_save_tree', side_effect=OSError('cleanup unavailable')), \
+             self.assertLogs(level='ERROR'):
+            result = self.edit(b'verified replacement')
+        self.assertTrue(result['replaced'])
+        self.assertEqual(result['maintenanceWarning'], 'rollback_cleanup_failed')
+        self.assertEqual(result['retention']['warning'], '')
+        recovery = self.service._recovery_paths()
+        self.assertTrue(recovery)
+        self.service = CoreSaveService('fixture', self.spec, self.folder / 'data', lambda: False)
+        next_result = self.edit(b'next verified replacement')
+        self.assertTrue(next_result['replaced'])
+        self.assertEqual(next_result['retention'], {'deletedIds': [result['previousSnapshotId']], 'warning': ''})
+        self.assertEqual(self.target.read_bytes(), b'next verified replacement')
+        state = self.service.list_state()
+        self.assertEqual(state['recoveryPaths'], recovery)
+        self.assertEqual(state['storageUsage']['recoveryCount'], 1)
+        self.assertFalse(state['retention']['overBudget'])
+        self.assertEqual((Path(recovery[0]) / 'files/main/Profile1.sav').read_bytes(), b'original')
 
 
 if __name__ == "__main__":

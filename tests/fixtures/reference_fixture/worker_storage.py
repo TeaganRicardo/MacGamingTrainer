@@ -40,6 +40,9 @@ def transactions(base, run):
                           "sha256": sha256(original).hexdigest(), "resolved": False}
         assert (marker.parent / "files/main/Slot1.json").read_bytes() == original
     retention(base, run)
+    home = base / "retention-contracts"
+    (home / "fixture").mkdir(parents=True)
+    run(home, "retention-contracts")
 
 
 def retention(base, run):
