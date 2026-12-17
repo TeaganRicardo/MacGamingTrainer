@@ -55,7 +55,7 @@ def _seed_fixture_module(root: Path, game_id: str, swift_module: str, bundle_id:
     manifest["id"] = game_id
     manifest["displayName"] = display_name
     manifest["backend"]["adapter"] = f"games.{game_id}.adapter:ReferenceFixtureAdapter"
-    manifest["commandContract"]["metadata"] = f"games.{game_id}.command_contract:command_metadata"
+    manifest.pop("commandContract", None)
     manifest["frontend"]["swiftModule"] = swift_module
     manifest["frontend"]["moduleType"] = f"{swift_module}GameModule"
     manifest["app"] = {
@@ -71,10 +71,8 @@ def _seed_fixture_module(root: Path, game_id: str, swift_module: str, bundle_id:
         "originalExecutableSHA256": "a" * 64,
         "referenceDirectory": "evidence/1.0",
     }
-    manifest["appResources"] = [
-        {"source": f"frontend/Presentation/Localization/reference_fixture.zh-CN.json", "destination": f"{game_id}.zh-CN.json"},
-        {"source": f"frontend/Presentation/Localization/reference_fixture.en.json", "destination": f"{game_id}.en.json"},
-    ]
+    for resource in manifest["appResources"]:
+        resource["destination"] = resource["destination"].replace("reference_fixture.", f"{game_id}.", 1)
     (dst / "module.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
@@ -116,6 +114,8 @@ def test_diagnostic_resource_isolation():
             app_path = dist / f"{alpha_mod.app.display_name}.app"
             res_dir = app_path / "Contents/Resources"
             package_app.stage_runtime(alpha_selection.normalized(), project, res_dir)
+            assert (res_dir / "Modules/alpha/commands.json").read_bytes() == (project / "Modules/alpha/commands.json").read_bytes()
+            assert not (res_dir / "Modules/beta/commands.json").exists()
             (res_dir / "ACTIVE_GAME_ID").write_text("alpha\n", encoding="utf-8")
             norm_manifest = project / "alpha.normalized.json"
             norm_manifest.write_text(json.dumps(alpha_selection.normalized()), encoding="utf-8")
