@@ -404,7 +404,7 @@ struct Hades2StatePatch {
             }
         } else { stats = nil }
 
-        profiles = Hades2ProfileSection.decodeEntries(payload["profiles"])
+        profiles = (payload["profiles"] as? [[String: Any]])?.compactMap(Self.decodeProfile)
         shortcuts = payload["shortcuts"] as? [String: Any]
 
         health = Self.numberField(payload, "health")
@@ -608,6 +608,13 @@ struct Hades2StatePatch {
             exits: exits.sorted { $0.ordinal < $1.ordinal },
             occurrence: occurrence
         )
+    }
+
+    private static func decodeProfile(_ row: [String: Any]) -> TrainerProfileEntry? {
+        guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+        return TrainerProfileEntry(id: id, name: name, updatedAt: row["updatedAt"] as? String ?? "",
+            newerSchemaVersion: row["newerSchemaVersion"] as? String,
+            newerPayloadVersion: row["newerPayloadVersion"] as? String)
     }
 
     private static func decodeCurrentRunTrait(_ row: [String: Any]) -> CurrentRunTrait? {

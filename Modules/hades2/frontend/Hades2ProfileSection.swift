@@ -39,15 +39,4 @@ final class Hades2ProfileSection {
         case .storageUnavailable: warning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
         }
     }
-
-    nonisolated static func decodeEntries(_ value: Any?) -> [TrainerProfileEntry]? {
-        (value as? [[String: Any]])?.compactMap(decodeProfile)
-    }
-
-    private nonisolated static func decodeProfile(_ row: [String: Any]) -> TrainerProfileEntry? {
-        guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
-        return TrainerProfileEntry(id: id, name: name, updatedAt: row["updatedAt"] as? String ?? "",
-            newerSchemaVersion: row["newerSchemaVersion"] as? String,
-            newerPayloadVersion: row["newerPayloadVersion"] as? String)
-    }
 }
