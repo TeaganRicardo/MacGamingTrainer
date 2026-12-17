@@ -70,7 +70,7 @@ def evaluate(expression: str, context: dict) -> bool:
                                                   "True": True}))
 
 
-def context(*, app="true", diagnostics='["hades2","hades","deadcells"]', claim="success", child="",
+def context(*, app="true", diagnostics='["beta","alpha","gamma"]', claim="success", child="",
             labels=(), macos_jobs='[{"scope":"core","shard":"1/1"}]') -> dict:
     return {
         "vars": {"MGT_TRUSTED_MAC_RUNNER": "1"},
@@ -97,11 +97,11 @@ CLAIM_LOCAL, APP_JOB, DIAGNOSTICS_JOB, CLAIM_TESTS = (
 
 # Any planned build of an eligible owner PR may be offered: the App or one diagnostic.
 assert evaluate(CLAIM_LOCAL, context())
-assert evaluate(CLAIM_LOCAL, context(app="false", diagnostics='["deadcells"]'))
+assert evaluate(CLAIM_LOCAL, context(app="false", diagnostics='["gamma"]'))
 assert not evaluate(CLAIM_LOCAL, context(app="false", diagnostics="[]"))
 # full-ci uploads the App: nothing of it is ever offered to the Mac.
 assert not evaluate(CLAIM_LOCAL, context(labels=["full-ci"]))
-assert not evaluate(CLAIM_LOCAL, context(app="false", diagnostics='["hades"]', labels=["full-ci"]))
+assert not evaluate(CLAIM_LOCAL, context(app="false", diagnostics='["alpha"]', labels=["full-ci"]))
 for broken in ({"github": {"run_attempt": 2}}, {"github": {"event_name": "push"}},
                {"vars": {"MGT_TRUSTED_MAC_RUNNER": "0"}}):
     ctx = context()
@@ -116,12 +116,12 @@ assert not evaluate(CLAIM_LOCAL, ctx)
 claimed = context(claim="success", child="123456")
 assert not evaluate(APP_JOB, claimed)
 assert not evaluate(CLAIM_TESTS, claimed)
-assert not evaluate(DIAGNOSTICS_JOB, context(app="false", diagnostics='["deadcells"]', child="123456"))
+assert not evaluate(DIAGNOSTICS_JOB, context(app="false", diagnostics='["gamma"]', child="123456"))
 # Unclaimed or ineligible: hosted App or diagnostic, and the test shard is offered.
 for claim in ({"claim": "success", "child": ""}, {"claim": "skipped"}):
     assert evaluate(APP_JOB, context(**claim)) and evaluate(CLAIM_TESTS, context(**claim))
     assert not evaluate(DIAGNOSTICS_JOB, context(**claim))
-    single = context(app="false", diagnostics='["deadcells"]', **claim)
+    single = context(app="false", diagnostics='["gamma"]', **claim)
     assert evaluate(DIAGNOSTICS_JOB, single) and not evaluate(APP_JOB, single)
 # An ambiguous claim starts no hosted copy (and the gate fails).
 assert not evaluate(APP_JOB, context(claim="failure"))
@@ -131,7 +131,7 @@ assert "needs: [scope, claim_local]" in job_block(WORKFLOW, "app")
 
 # ---------------------------------------------------------------- build gate
 GATE = step_script(WORKFLOW, "Require every macOS job")
-ALL = ["hades2", "hades", "deadcells"]
+ALL = ["beta", "alpha", "gamma"]
 BASE = {
     "SCOPE": "success", "RUN": "true", "APP_PLANNED": "true", "DIAGNOSTICS_PLANNED": json.dumps(ALL),
     "MACOS_JOBS_PLANNED": "[]", "APP": "success", "DIAGNOSTICS": "skipped", "TESTS": "skipped",
@@ -144,9 +144,9 @@ LOCAL_APP = {
     "CLAIM": "success", "LOCAL_CHILD": "123456", "LOCAL_DIAGNOSTIC": "success", "APP": "skipped",
     "LOCAL_BUILD_ROW": "app", "LOCAL_BUILD_DIAGNOSTICS": ",".join(ALL),
 }
-LOCAL_DEADCELLS = {
-    **LOCAL_APP, "APP_PLANNED": "false", "DIAGNOSTICS_PLANNED": '["deadcells"]',
-    "LOCAL_BUILD_ROW": "deadcells", "LOCAL_BUILD_DIAGNOSTICS": "deadcells",
+LOCAL_GAMMA = {
+    **LOCAL_APP, "APP_PLANNED": "false", "DIAGNOSTICS_PLANNED": '["gamma"]',
+    "LOCAL_BUILD_ROW": "gamma", "LOCAL_BUILD_DIAGNOSTICS": "gamma",
 }
 
 
@@ -168,7 +168,7 @@ assert not gate_passes(APP="failure")
 assert not gate_passes(APP="skipped")
 assert not gate_passes(CLAIM="failure", APP="skipped")
 assert not gate_passes(LOCAL_DIAGNOSTIC="success")
-hosted_single = {"APP_PLANNED": "false", "DIAGNOSTICS_PLANNED": '["deadcells"]', "APP": "skipped"}
+hosted_single = {"APP_PLANNED": "false", "DIAGNOSTICS_PLANNED": '["gamma"]', "APP": "skipped"}
 assert gate_passes(**hosted_single, DIAGNOSTICS="success")
 assert not gate_passes(**hosted_single, DIAGNOSTICS="failure")
 assert gate_passes(APP_PLANNED="false", DIAGNOSTICS_PLANNED="[]", APP="skipped")
@@ -177,31 +177,31 @@ assert gate_passes(APP_PLANNED="false", DIAGNOSTICS_PLANNED="[]", APP="skipped")
 result = gate(**LOCAL_APP)
 assert result.returncode == 0, result
 assert "Built locally on the trusted Mac with Xcode 27.3" in result.stdout, result.stdout
-assert "unified App and diagnostics hades2,hades,deadcells" in result.stdout
+assert "unified App and diagnostics beta,alpha,gamma" in result.stdout
 for status in ("failure", "cancelled", "skipped"):
     # No hidden hosted retry: a claimed build that did not succeed fails the gate.
     assert not gate_passes(**{**LOCAL_APP, "LOCAL_DIAGNOSTIC": status})
     assert not gate_passes(**{**LOCAL_APP, "LOCAL_DIAGNOSTIC": status, "APP": "success"})
 assert not gate_passes(**{**LOCAL_APP, "APP": "success"})
 assert not gate_passes(**{**LOCAL_APP, "DIAGNOSTICS": "success"})
-assert not gate_passes(**{**LOCAL_APP, "LOCAL_BUILD_DIAGNOSTICS": "hades2,hades"})
-assert not gate_passes(**{**LOCAL_APP, "LOCAL_BUILD_DIAGNOSTICS": "hades,hades2,deadcells"})
-assert not gate_passes(**{**LOCAL_APP, "LOCAL_BUILD_ROW": "hades2"})
+assert not gate_passes(**{**LOCAL_APP, "LOCAL_BUILD_DIAGNOSTICS": "beta,alpha"})
+assert not gate_passes(**{**LOCAL_APP, "LOCAL_BUILD_DIAGNOSTICS": "alpha,beta,gamma"})
+assert not gate_passes(**{**LOCAL_APP, "LOCAL_BUILD_ROW": "beta"})
 assert not gate_passes(**{**LOCAL_APP, "MGT_CI_FULL": "1"})
 
-# Local diagnostic: any single product module, not only Hades.
-result = gate(**LOCAL_DEADCELLS)
-assert result.returncode == 0 and "diagnostic App deadcells" in result.stdout and "Xcode 27.3" in result.stdout
-assert not gate_passes(**{**LOCAL_DEADCELLS, "LOCAL_DIAGNOSTIC": "failure"})
-assert not gate_passes(**{**LOCAL_DEADCELLS, "DIAGNOSTICS": "success"})
-assert not gate_passes(**{**LOCAL_DEADCELLS, "LOCAL_BUILD_ROW": "hades", "LOCAL_BUILD_DIAGNOSTICS": "hades"})
-assert not gate_passes(**{**LOCAL_DEADCELLS, "LOCAL_BUILD_ROW": "app"})
-assert not gate_passes(**{**LOCAL_DEADCELLS, "DIAGNOSTICS_PLANNED": '["app"]', "LOCAL_BUILD_ROW": "app",
+# Local diagnostic: any single product module.
+result = gate(**LOCAL_GAMMA)
+assert result.returncode == 0 and "diagnostic App gamma" in result.stdout and "Xcode 27.3" in result.stdout
+assert not gate_passes(**{**LOCAL_GAMMA, "LOCAL_DIAGNOSTIC": "failure"})
+assert not gate_passes(**{**LOCAL_GAMMA, "DIAGNOSTICS": "success"})
+assert not gate_passes(**{**LOCAL_GAMMA, "LOCAL_BUILD_ROW": "alpha", "LOCAL_BUILD_DIAGNOSTICS": "alpha"})
+assert not gate_passes(**{**LOCAL_GAMMA, "LOCAL_BUILD_ROW": "app"})
+assert not gate_passes(**{**LOCAL_GAMMA, "DIAGNOSTICS_PLANNED": '["app"]', "LOCAL_BUILD_ROW": "app",
                           "LOCAL_BUILD_DIAGNOSTICS": "app"})
-assert not gate_passes(**{**LOCAL_DEADCELLS, "DIAGNOSTICS_PLANNED": '["deadcells","hades"]',
-                          "LOCAL_BUILD_DIAGNOSTICS": "deadcells,hades"})
-assert gate_passes(**{**LOCAL_DEADCELLS, "APP_PLANNED": "false", "DIAGNOSTICS_PLANNED": '["hades"]',
-                      "LOCAL_BUILD_ROW": "hades", "LOCAL_BUILD_DIAGNOSTICS": "hades"})
+assert not gate_passes(**{**LOCAL_GAMMA, "DIAGNOSTICS_PLANNED": '["gamma","alpha"]',
+                          "LOCAL_BUILD_DIAGNOSTICS": "gamma,alpha"})
+assert gate_passes(**{**LOCAL_GAMMA, "APP_PLANNED": "false", "DIAGNOSTICS_PLANNED": '["alpha"]',
+                      "LOCAL_BUILD_ROW": "alpha", "LOCAL_BUILD_DIAGNOSTICS": "alpha"})
 
 # ---------------------------------------------------------------- offer + GO
 OFFER = step_script(WORKFLOW, "Offer the Mac a 60-second pickup window")
@@ -273,27 +273,27 @@ def child_accepts(go: dict, *, row: str, diagnostics: str, child: str = "777") -
 
 
 outputs, go, calls = offer("true", json.dumps(ALL))
-assert outputs == {"child": "777", "row": "app", "diagnostics": "hades2,hades,deadcells"}, outputs
+assert outputs == {"child": "777", "row": "app", "diagnostics": "beta,alpha,gamma"}, outputs
 request = json.loads(calls[0].split(" ", 1)[1])
 assert request["ref"] == "main"
-assert request["inputs"]["row"] == "app" and request["inputs"]["diagnostics"] == "hades2,hades,deadcells"
-assert child_accepts(go, row="app", diagnostics="hades2,hades,deadcells")
-assert not child_accepts(go, row="app", diagnostics="hades2,hades")
-assert not child_accepts(go, row="hades2", diagnostics="hades2,hades,deadcells")
-assert not child_accepts(go, row="app", diagnostics="hades2,hades,deadcells", child="778")
+assert request["inputs"]["row"] == "app" and request["inputs"]["diagnostics"] == "beta,alpha,gamma"
+assert child_accepts(go, row="app", diagnostics="beta,alpha,gamma")
+assert not child_accepts(go, row="app", diagnostics="beta,alpha")
+assert not child_accepts(go, row="beta", diagnostics="beta,alpha,gamma")
+assert not child_accepts(go, row="app", diagnostics="beta,alpha,gamma", child="778")
 
-outputs, go, calls = offer("false", '["deadcells"]')
-assert outputs == {"child": "777", "row": "deadcells", "diagnostics": "deadcells"}, outputs
-assert child_accepts(go, row="deadcells", diagnostics="deadcells")
-assert not child_accepts(go, row="hades", diagnostics="hades")
+outputs, go, calls = offer("false", '["gamma"]')
+assert outputs == {"child": "777", "row": "gamma", "diagnostics": "gamma"}, outputs
+assert child_accepts(go, row="gamma", diagnostics="gamma")
+assert not child_accepts(go, row="alpha", diagnostics="alpha")
 
 # Never offered: full-ci, malformed or unsupported plans (no API call at all).
 for app, diagnostics, full in (
-    ("true", json.dumps(ALL), "1"), ("false", '["deadcells"]', "1"),
-    ("false", '["hades","deadcells"]', "0"), ("false", "[]", "0"), ("false", '["app"]', "0"),
-    ("true", "[]", "0"), ("true", '["Hades"]', "0"), ("true", '["hades","hades"]', "0"),
+    ("true", json.dumps(ALL), "1"), ("false", '["gamma"]', "1"),
+    ("false", '["alpha","gamma"]', "0"), ("false", "[]", "0"), ("false", '["app"]', "0"),
+    ("true", "[]", "0"), ("true", '["Alpha"]', "0"), ("true", '["alpha","alpha"]', "0"),
     ("true", '["a;b"]', "0"), ("true", json.dumps([f"m{i}" for i in range(9)]), "0"),
-    ("maybe", '["hades"]', "0"), ("false", '"hades"', "0"),
+    ("maybe", '["alpha"]', "0"), ("false", '"alpha"', "0"),
 ):
     outputs, go, calls = offer(app, diagnostics, full=full)
     assert outputs == {} and go is None and calls == [], (app, diagnostics, full, calls)
@@ -318,7 +318,7 @@ def paths_ok(*files: dict) -> bool:
                           text=True, capture_output=True).returncode == 0
 
 
-assert paths_ok({"filename": "Modules/deadcells/x.swift"}, {"filename": "Sources/Core/y.swift"})
+assert paths_ok({"filename": "Modules/gamma/x.swift"}, {"filename": "Sources/Core/y.swift"})
 assert not paths_ok({"filename": ".github/workflows/build2-macos.yml"})
 assert not paths_ok({"filename": ".GitHub/actions/x.yml"})
 assert not paths_ok({"filename": "Modules/a", "previous_filename": ".github/a"})
@@ -333,16 +333,16 @@ def modules_ok(row: str, diagnostics: str, modules: object = ALL) -> bool:
                           input=json.dumps(payload), text=True, capture_output=True).returncode == 0
 
 
-assert modules_ok("app", "hades2,hades,deadcells")
-assert not modules_ok("app", "hades2,hades")
-assert not modules_ok("app", "hades,hades2,deadcells")
-assert modules_ok("deadcells", "deadcells") and modules_ok("hades2", "hades2")
+assert modules_ok("app", "beta,alpha,gamma")
+assert not modules_ok("app", "beta,alpha")
+assert not modules_ok("app", "alpha,beta,gamma")
+assert modules_ok("gamma", "gamma") and modules_ok("beta", "beta")
 assert not modules_ok("reference", "reference")
-assert not modules_ok("deadcells", "deadcells,hades")
+assert not modules_ok("gamma", "gamma,alpha")
 assert not modules_ok("app", "app", modules=["app"])
-assert not modules_ok("hades", "hades", modules="hades")
+assert not modules_ok("alpha", "alpha", modules="alpha")
 
-assert "inputs.row == 'hades'" not in child_text and "Modules/hades/" not in child_text
+assert "inputs.row ==" not in child_text and 'startswith("Modules/' not in child_text
 assert "github.ref == 'refs/heads/main'" in child_text
 assert "github.actor == 'github-actions[bot]'" in child_text
 assert "MGT_PACKAGING_SDK: '27.3'" in child_text
