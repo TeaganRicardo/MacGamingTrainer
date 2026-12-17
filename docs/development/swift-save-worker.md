@@ -1,6 +1,6 @@
 # Swift Save worker boundary
 
-The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I and II ship Swift Save workers; Dead Cells still uses the [packaged Python backend](../reference/core/shipped-python-footprint.md). A worker switch ends the old workspace session; it does not convert the snapshot store.
+The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I, Hades II and Dead Cells use Swift Save workers. The [historical Python footprint](../reference/core/shipped-python-footprint.md) records the pre-switch builds. A worker switch ends the old workspace session; it does not convert the snapshot store.
 
 ## Porting a provider
 
@@ -59,9 +59,9 @@ to a game. A codec passing a case is not a product switch.
   The retired `test_hades2_public_mutation_patches.py` checked the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.
-- **Dead Cells (#1372).** `test_deadcells_binary_editor.py` and
-  `test_deadcells_worker_binary.py` widen a profile scalar across its compact integer
-  boundary and compare every framed chunk, including an unsupported checkpoint and
+- **Dead Cells (#1372).** The independent codec case in
+  `test_deadcells_worker_save_provider.py` widens a profile scalar across its compact integer
+  boundary and compares every framed chunk, including an unsupported checkpoint and
   opaque future data. This does not establish live controls or Workshop Export parity.
 
 Unchanged documents must round-trip byte for byte. After edits, LZ4 or zlib may

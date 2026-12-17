@@ -7,7 +7,6 @@ from core.command_contract import (
     command_budget_audit as _core_command_budget_audit,
     command_metadata as _core_command_metadata,
     command_spec as _core_spec,
-    save_editor_command_specs,
 )
 
 
@@ -59,15 +58,6 @@ _COMMAND_SPECS = (
     _spec('live_outfit', timeout=15.0, inner=5.0),
     _spec('live_head', timeout=15.0, inner=5.0),
     _spec('live_make_legendary', timeout=15.0, inner=5.0),
-    # Local files only. Match TrainerSaveEditorModel and the client's workspace release.
-    *save_editor_command_specs(
-        open_timeout=35.0,
-        open_inner=0.0,
-        operation_timeout=30.0,
-        operation_inner=0.0,
-        default_timeout=30.0,
-        close_timeout=10.0,
-    ),
 )
 
 COMMAND_SPECS = {spec.name: spec for spec in _COMMAND_SPECS}
