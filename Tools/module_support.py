@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError, module_backend_directory
+from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError, module_build_data_directory
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
@@ -153,10 +153,10 @@ def _safe_relative_path(value, field):
     return value
 
 
-def _backend_files(backend_dir: Path, entitlements: Optional[Path]) -> tuple[str, ...]:
+def _backend_files(backend_dir: Path, entitlements: Optional[Path], *, swift_worker: bool) -> tuple[str, ...]:
     """List the files allowed in the runtime backend, excluding build inputs."""
     try:
-        entries = runtime_source_files(ROOT, backend_dir)
+        entries = runtime_source_files(ROOT, backend_dir, include_python=not swift_worker)
     except ValueError as error:
         raise ManifestError(str(error)) from error
     files = []
@@ -167,7 +167,7 @@ def _backend_files(backend_dir: Path, entitlements: Optional[Path]) -> tuple[str
         if relative == Path('module.json'):
             raise ManifestError('Place module.json beside the backend directory.')
         files.append(relative.as_posix())
-    if '__init__.py' not in files:
+    if not swift_worker and '__init__.py' not in files:
         raise ManifestError(f'Backend package initializer must be a tracked build input: {backend_dir / "__init__.py"}')
     return tuple(files)
 
@@ -236,7 +236,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     module_directory = module_dir.relative_to(resolved_root).as_posix()
     manifest_relative_path = path.resolve().relative_to(resolved_root).as_posix()
     try:
-        backend_dir = module_backend_directory(path, raw)
+        backend_dir = module_build_data_directory(path, raw)
         validate_supported_build(path)
     except (ModuleInventoryError, ValueError, OSError) as error:
         raise ManifestError(str(error)) from error
@@ -399,7 +399,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     except CommandMetadataError as error:
         raise ManifestError(str(error)) from error
 
-    backend_files = _backend_files(backend_dir, entitlement_path)
+    backend_files = _backend_files(backend_dir, entitlement_path, swift_worker=swift_worker)
     for lua_rel in lua_scripts:
         if lua_rel not in backend_files:
             raise ManifestError(f'buildRequirements.luaScripts file must be in the backend packaging inventory: {lua_rel!r}.')

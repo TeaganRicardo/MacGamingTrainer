@@ -7,35 +7,14 @@ Native event resets retain their distinct verified companion-owner operation.
 from . import save_advanced
 from .error_presentation import Hades2ValueError
 from .localization import official_display_names
-from .save_native_ids import QUEST_IDS, STORY_RESET_TEXT_IDS
+from .save_id_catalog import EDITOR_METADATA, QUEST_IDS, STORY_RESET_TEXT_IDS
 from .save_document import AmbiguousLuaKeyError, LuaTable
 
 
-# Boolean records written/read directly by current-build Scripts/*Logic.lua.
-# These are Trainer descriptions of the state, not claimed native game titles.
-_FLAG_DESCRIPTORS = {
-    "AcquiredMixerForCirceQuest": ("story", "已为喀耳刻任务取得材料", "Acquired material for Circe's request"),
-    "AcquiredMixerForMedeaQuest": ("story", "已为美狄亚任务取得材料", "Acquired material for Medea's request"),
-    "HasMultiPlanted": ("progress", "曾同时种植多株植物", "Has planted multiple plants together"),
-    "HasPinnedAnyBoon": ("interface", "曾标记祝福", "Has pinned a boon"),
-    "HasShuffledMusicPlayer": ("interface", "曾随机播放音乐", "Has shuffled the music player"),
-    "HasUpgradedCards": ("progress", "曾升级塔罗牌", "Has upgraded an Arcana card"),
-    "HasUsedSaveFirstSystem": ("progress", "曾使用纪念品保留功能", "Has used the Keepsake save-first feature"),
-    "HasUsedWeaponShopNavigation": ("interface", "已使用武器商店导航", "Has used weapon-shop navigation"),
-    "InspectedMetaUpgrade": ("interface", "曾查看塔罗牌升级", "Has inspected an Arcana upgrade"),
-    "MetaUpgradeExpandPsycheHint": ("interface", "已显示塔罗牌扩容提示", "Arcana capacity hint displayed"),
-    "SecondUpgradeReminder": ("interface", "已显示第二次升级提醒", "Second card-upgrade reminder shown"),
-    "SeenElementalIcons": ("interface", "曾看到元素标识", "Has seen elemental icons"),
-    "SeenUnityBoons": ("story", "曾见过联动祝福提示", "Has seen unity boon presentation"),
-    "UsedSlowAgainstChronos": ("story", "曾对克洛诺斯使用减速", "Has used slowdown against Chronos"),
-}
-_GROUP_NAMES = {
-    "story": ("剧情记录", "Story records"),
-    "progress": ("成长记录", "Progression records"),
-    "interface": ("提示与界面记录", "Tutorial and presentation records"),
-    "quest": ("命运清单", "Fated List quests"),
-    "dialogue": ("对话历史", "Dialogue history"),
-}
+# Trainer descriptions of Boolean Save records, not native game titles.
+_narrative = EDITOR_METADATA["narrative"]
+_FLAG_DESCRIPTORS = {key: tuple(labels) for key, labels in _narrative["flagDescriptors"].items()}
+_GROUP_NAMES = {key: tuple(labels) for key, labels in _narrative["groupLabels"].items()}
 _QUEST_STATUSES = ("Unlocked", "Complete", "CashedOut")
 
 

@@ -12,55 +12,17 @@ import math
 from . import save_advanced
 from .error_presentation import Hades2ValueError, SaveBatchValidationError
 from .localization import official_display_names
+from .save_id_catalog import EDITOR_METADATA
 from .save_document import clone_lua_value, AmbiguousLuaKeyError, LuaTable
 
 
-LAYOUT = (
-    ("ChanneledCast", "HealthRegen", "LowManaDamageBonus", "CastCount", "SorceryRegenUpgrade"),
-    ("CastBuff", "BonusHealth", "BonusDodge", "ManaOverTime", "MagicCrit"),
-    ("SprintShield", "LastStand", "MaxHealthPerRoom", "StatusVulnerability", "ChanneledBlock"),
-    ("DoorReroll", "StartingGold", "MetaToRunUpgrade", "RarityBoost", "BonusRarity"),
-    ("TradeOff", "ScreenReroll", "LowHealthBonus", "EpicRarityBoost", "CardDraw"),
-)
-# MetaUpgradeData.lua, after native inheritance. BonusDodge's old automatic
-# requirements are commented out in this build, so it remains a manual card.
-CARDS = {
-    "ChanneledCast": (1, None),
-    "HealthRegen": (1, None),
-    "LowManaDamageBonus": (2, None),
-    "CastCount": (3, None),
-    "SorceryRegenUpgrade": (0, "neighbor"),
-    "CastBuff": (2, None),
-    "BonusHealth": (2, None),
-    "BonusDodge": (1, None),
-    "ManaOverTime": (5, None),
-    "MagicCrit": (2, None),
-    "SprintShield": (1, None),
-    "LastStand": (4, None),
-    "MaxHealthPerRoom": (0, "costs1to5"),
-    "StatusVulnerability": (5, None),
-    "ChanneledBlock": (3, None),
-    "DoorReroll": (3, None),
-    "StartingGold": (5, None),
-    "MetaToRunUpgrade": (3, None),
-    "RarityBoost": (5, None),
-    "BonusRarity": (0, "duplicates2"),
-    "TradeOff": (0, "allNeighbors"),
-    "ScreenReroll": (4, None),
-    "LowHealthBonus": (4, None),
-    "EpicRarityBoost": (0, "otherRowOrColumn"),
-    "CardDraw": (0, "oneToThree"),
-}
+# MetaUpgradeData.lua after native inheritance. BonusDodge remains a manual card.
+_arcana = EDITOR_METADATA["arcana"]
+LAYOUT = tuple(map(tuple, _arcana["layout"]))
+CARDS = {key: tuple(definition) for key, definition in _arcana["cards"].items()}
 _MAX = 9_007_199_254_740_991
 _REMOVE_FIELD = object()
-_CACHE_LABELS = {
-    "MetaUpgradeUnlockedCountCache": ("Arcana unlocked count", "阿卡那牌已解锁数量"),
-    "MetaUpgradeMaxLevelCountCache": ("Arcana maximum-level count", "阿卡那牌满级数量"),
-    "MetaUpgradeCostCache": ("Arcana equipped cost", "阿卡那牌已装备消耗"),
-    "MetaUpgradeLimitLevel": ("Grasp purchased level", "悟性已购等级"),
-    "MaxMetaUpgradeCostCache": ("Grasp capacity", "悟性容量"),
-    "MetaUpgradeCardLayout": ("Arcana card layout", "阿卡那牌布局"),
-}
+_CACHE_LABELS = {key: tuple(labels) for key, labels in _arcana["caches"].items()}
 
 
 def cache_label(raw_id, language, game_path=None):

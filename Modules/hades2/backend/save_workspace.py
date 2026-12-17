@@ -32,7 +32,7 @@ from .save_investigation import (
 )
 from .error_presentation import Hades2ValueError, SaveBatchValidationError
 from .localization import official_display_names
-from .save_native_ids import QUEST_IDS, RESOURCE_IDS
+from .save_id_catalog import QUEST_IDS, RESOURCE_IDS
 from .save_mutation_utils import owner as lua_owner
 from .save_document import clone_lua_value, AmbiguousLuaKeyError, Hades2SaveDocument, HadesSaveFormatError, LuaTable
 from .save_provider import editor_default_source, editor_files, profile_file_identity
