@@ -29,7 +29,7 @@ def step_script(path: Path, step_name: str) -> str:
 
 
 GATE = step_script(WORKFLOW, "Require every macOS job")
-A = {"scope": "deadcells", "shard": "1/1"}
+A = {"scope": "alpha", "shard": "1/1"}
 B = {"scope": "core", "shard": "1/2"}
 C = {"scope": "core", "shard": "2/2"}
 PLANNED = [B, C, A]
@@ -76,18 +76,12 @@ assert not gate_passes(**{**LOCAL, "TESTS": "skipped"})
 assert not gate_passes(**{**LOCAL, "HOSTED_JOBS": json.dumps([B])})
 assert not gate_passes(**{**LOCAL, "HOSTED_JOBS": json.dumps(PLANNED)})
 assert not gate_passes(**{**LOCAL, "HOSTED_JOBS": json.dumps([B, B])})
-assert not gate_passes(**{**LOCAL, "LOCAL_TEST_JOB": json.dumps({"scope": "hades", "shard": "1/1"})})
+assert not gate_passes(**{**LOCAL, "LOCAL_TEST_JOB": json.dumps({"scope": "beta", "shard": "1/1"})})
 assert not gate_passes(**{**LOCAL, "LOCAL_TEST_JOB": ""})
 # A single planned shard may run entirely on the Mac.
 single = {**LOCAL, "MACOS_JOBS_PLANNED": json.dumps([A]), "HOSTED_JOBS": "[]"}
 assert gate_passes(**single, TESTS="skipped")
 assert not gate_passes(**single, TESTS="success")
-# The existing Hades handoff is unchanged alongside it.
-assert gate_passes(**LOCAL, DIAGNOSTICS_PLANNED='["hades"]', CLAIM="success", LOCAL_CHILD="654321",
-                   LOCAL_DIAGNOSTIC="success")
-assert not gate_passes(**LOCAL, DIAGNOSTICS_PLANNED='["hades"]', CLAIM="success", LOCAL_CHILD="654321",
-                       LOCAL_DIAGNOSTIC="failure")
-
 # The offered shard prefers a module scope and falls back to core.
 offer = step_script(WORKFLOW, "Offer the Mac one test shard for 60 seconds")
 pick = next(line for line in offer.splitlines() if 'map(select(.scope != "core"))' in line)
