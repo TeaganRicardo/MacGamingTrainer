@@ -16,24 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # skips a test. Refresh it from the per-test times that run_macos_checks.sh prints.
 HOSTED_SECONDS = {
     'Modules/hades2/tests/test_hades2_save_journeys_macos.py': 65,
-    'Modules/hades2/tests/test_hades2_repeated_actions_frontend.py': 38,
-    'Modules/hades2/tests/test_hades2_save_editor_frontend.py': 38,
-    'Modules/hades2/tests/test_hades2_backend_state_cleanup.py': 32,
     'Modules/hades/tests/test_hades_frontend.py': 31,
-    'Modules/hades2/tests/test_hades2_lldb_breakpoint_lifetime.py': 29,
     'tests/test_core_host_lifecycle_macos.py': 29,
     'tests/test_core_save_manager_macos.py': 28,
     'Modules/hades2/tests/test_hades2_model_flow.py': 21,
-    'Modules/hades2/tests/test_hades2_panels_frontend.py': 17,
-    'Modules/hades/tests/test_hades_save_editor_frontend.py': 12,
     'tests/test_core_generic_save_editor_macos.py': 11,
-    'tests/test_multi_game_context_state.py': 10,
-    'tests/test_reference_module_section_observation.py': 9,
     'tests/test_reference_fixture_session_integration.py': 8,
-    'tests/test_reference_module_save_editor_macos.py': 8,
     'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 7,
-    'tests/test_macos_fixture_worker_ownership.py': 13,
-    'tests/test_backend_stderr_liveness.py': 5,
 }
 DEFAULT_SECONDS = 5
 

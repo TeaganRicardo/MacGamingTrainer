@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_deadcells_live import EDITABLE, ROOT, GameFixture, live
+from deadcells_live_fixture import EDITABLE, ROOT, GameFixture, live
 from core.adapter import GameAdapterContext
 from core.module_manifest import GameModuleManifest
 from core.protocol import JsonlRequestRouter
