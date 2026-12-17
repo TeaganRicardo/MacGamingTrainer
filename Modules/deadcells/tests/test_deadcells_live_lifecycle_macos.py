@@ -86,6 +86,9 @@ class LifecycleFixture(DeadCellsAdapter):
     delayed_recheck = False
 
     def dispatch(self, command, params, request_id):
+        # The frontend uses the Swift-only catalog; this Python fixture has no archive.
+        if command == "item_description_catalog" and not params:
+            return ScopedReply({"itemDescriptions": {}}, {"kind": "independent"})
         if native_fixture():
             # Replace only launch and the game process. The real adapter,
             # mailbox and readback verification run through the Host.
