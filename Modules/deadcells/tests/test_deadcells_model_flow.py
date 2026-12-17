@@ -229,13 +229,13 @@ shortcutDefaults.set(2, forKey: layoutKey)
 model.resetShortcuts()
 model.applyBackendPayload(["shortcuts": ["_layoutVersion": 1]])
 guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
-      model.profileWarning?.key == "host.hotkeys.layoutUnavailable",
+      model.profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
       model.setShortcut(.decreaseGameSpeed, chord: legacySpeed) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
       shortcutDefaults.integer(forKey: layoutKey) == 2,
       HotkeyChord(payload: shortcutDefaults.object(forKey: speedKey) as Any) == legacySpeed
 else { fail("future local layout was writable or missing its warning") }
 shortcutDefaults.set(1, forKey: layoutKey)
-model.clearProfileWarning()
+model.profileSection.clearWarning()
 
 // The sheet help must describe saved settings, not just the original two controls.
 let helpKey = "deadcells.profile.explanation"
@@ -252,7 +252,8 @@ localization.language = .en
 // A profile keeps the settings and shortcuts; Disable All resets the settings.
 var saved: Bool?
 model.saveProfile("Speedrun") { saved = $0 }
-wait("the profile was not saved") { saved == true && model.profiles.map(\.name) == ["Speedrun"] }
+precondition(model.profileSection.activity.busy == model.busy, "profile loading diverged from the coordinator")
+wait("the profile was not saved") { saved == true && model.profileSection.entries.map(\.name) == ["Speedrun"] }
 let savedSpeedDown = model.shortcutText(.decreaseGameSpeed)
 let changedSpeedDown = HotkeyChord(
     keyCode: 3, modifiers: HotkeyChord.commandModifier | HotkeyChord.shiftModifier, keyLabel: "F"
@@ -268,7 +269,7 @@ wait("Disable All did not reset") {
         && model.acknowledgedGameSpeed == 1.0 && !model.busy
 }
 model.saveProfile("Stock") { saved = $0 }
-wait("the second profile was not saved") { saved == true && Set(model.profiles.map(\.name)) == ["Speedrun", "Stock"] }
+wait("the second profile was not saved") { saved == true && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"] }
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
     model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
@@ -304,6 +305,9 @@ precondition(!model.connected && model.live == nil &&
              model.shortcutText(.decreaseGameSpeed) == savedSpeedDown)
 let retained = try Data(contentsOf: stockFile)
 precondition(retained == corrupt, "a refusal rewrote the unreadable profile")
+precondition(model.profileSection.activity.error ==
+             TrainerTextToken(key: model.backendStatus.error, arguments: model.backendStatus.errorArguments),
+             "the profile section did not receive the original refusal")
 try stockBytes.write(to: stockFile)
 model.loadProfile("Stock")
 wait("the repaired profile did not replace the desired settings") {
@@ -315,12 +319,18 @@ wait("the repaired profile did not replace the desired settings") {
         && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
 }
 
+precondition(!model.profileSection.activity.busy && model.profileSection.activity.error == nil,
+             "profile activity did not settle after the successful retry")
+let sectionEntries = model.profileSection.entries
+model.applyStaleBackendPayload(["profiles": [["notAProfile": true]]])
+precondition(model.profileSection.entries == sectionEntries, "a malformed list erased the section's profiles")
+
 let backupPath = profileRoot.appendingPathComponent("preset.json.corrupt-fixture").path
 model.applyBackendPayload(["profileRecoveryPath": backupPath])
-precondition(model.profileWarning?.key == "deadcells.profile.corruptCopySaved")
-precondition(model.profileWarning?.arguments == [backupPath])
-model.clearProfileWarning()
-precondition(model.profileWarning == nil)
+precondition(model.profileSection.warning?.key == "deadcells.profile.corruptCopySaved")
+precondition(model.profileSection.warning?.arguments == [backupPath])
+model.profileSection.clearWarning()
+precondition(model.profileSection.warning == nil)
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.
 model.runDiagnostics()

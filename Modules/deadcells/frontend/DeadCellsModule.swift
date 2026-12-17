@@ -135,7 +135,7 @@ struct DeadCellsGameModule: TrainerGameModule {
                 icon: TrainerSemanticIcon.Tool.profiles,
                 enabled: canStartBackendAction
             ) {
-                model.profilesPresented = true
+                model.profileSection.isPresented = true
                 model.listProfiles()
             },
             shortcuts: .init(.shortcuts, localization: localization) {
