@@ -181,10 +181,13 @@ final class DeadCellsLiveController {
         return next
     }
 
+    private static func decodeObservation(_ receipt: DeadCellsLiveReceipt) -> DeadCellsLiveObservation? {
+        DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence)
+    }
+
     private func recordStale(_ stale: DeadCellsLiveStale, preferences: inout DeadCellsPreferences) {
         pid = stale.pid
-        guard let observation = DeadCellsLiveObservation(tokens: stale.receipt.rawTokens,
-                                                         sequence: stale.receipt.sequence) else { return }
+        guard let observation = Self.decodeObservation(stale.receipt) else { return }
         let recorded = record(observation, runChanged: true)
         guard let catalog = try? loadCatalog() else { return }
         let live = presenter.live(recorded, pid: stale.pid, catalog: catalog)
@@ -195,8 +198,7 @@ final class DeadCellsLiveController {
     private func recordMismatch(_ mismatch: DeadCellsLiveMismatch, preferences: inout DeadCellsPreferences) {
         pid = mismatch.pid
         let previousRun = observed?.runID
-        guard let observation = DeadCellsLiveObservation(tokens: mismatch.receipt.rawTokens,
-                                                         sequence: mismatch.receipt.sequence) else { return }
+        guard let observation = Self.decodeObservation(mismatch.receipt) else { return }
         let recorded = record(observation, runChanged: previousRun != nil && observation.runID != previousRun)
         guard mismatch.stateful, let catalog = try? loadCatalog() else { return }
         let live = presenter.live(recorded, pid: mismatch.pid, catalog: catalog)
@@ -230,7 +232,7 @@ final class DeadCellsLiveController {
                                            independent: independent)
         case .ready(let pid, let receipt):
             let catalog = try loadCatalog()
-            guard var observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence) else {
+            guard var observation = Self.decodeObservation(receipt) else {
                 throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
@@ -257,7 +259,7 @@ final class DeadCellsLiveController {
                                            target: target, payload: payload)
         let read = try route.perform(request, verdict: verdict)
         guard case .ready(let pid, let receipt) = read,
-              let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence) else {
+              let observation = Self.decodeObservation(receipt) else {
             throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
                                 diagnostic: "Unrecognized Dead Cells \(method) receipt")
         }
@@ -268,8 +270,7 @@ final class DeadCellsLiveController {
                                 check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict?)
         -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
-            guard let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens,
-                                                             sequence: receipt.sequence) else {
+            guard let observation = Self.decodeObservation(receipt) else {
                 return .contradicted
             }
             let outcome = observation.outcome
@@ -302,7 +303,7 @@ final class DeadCellsLiveController {
 
     private func scalarVerdict(run: Int32) -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
-            guard let next = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence) else {
+            guard let next = Self.decodeObservation(receipt) else {
                 return .contradicted
             }
             guard next.outcome == "blocked" || next.outcome == "-" else { return .contradicted }
@@ -426,8 +427,9 @@ final class DeadCellsLiveController {
             throw Self.invalid
         }
         let run = Int32(observation.runID)
-        let result = try attempt("live_set", operation: Op.setAmmo[slot]!, value: Int32(value),
-                                 target: Int32(token), run: run) { next in
+        guard let value32 = Int32(exactly: value), let token32 = Int32(exactly: token) else { throw Self.invalid }
+        let result = try attempt("live_set", operation: Op.setAmmo[slot]!, value: value32,
+                                 target: token32, run: run) { next in
             guard let actual = next.ammunition[slot], actual.token == token else {
                 return .targetChanged(WorkerFailure("stale_item", "deadcells.live.staleItem"))
             }
@@ -464,7 +466,7 @@ final class DeadCellsLiveController {
                                before: DeadCellsLiveValue?, decimal: Bool)
         -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
-            guard let next = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence) else {
+            guard let next = Self.decodeObservation(receipt) else {
                 return .contradicted
             }
             guard next.outcome == "blocked" || next.outcome == "-" else { return .contradicted }
@@ -539,10 +541,21 @@ final class DeadCellsLiveController {
         case "teleporters": operation = Op.activateTeleporters
         default: operation = Op.takeExit
         }
+        guard let scene32 = Int32(exactly: scene) else { throw Self.invalid }
         let payload = identifier.map { Data($0.utf8) } ?? Data()
         let run = Int32(observation.runID)
-        let result = try attempt("live_encounter", operation: operation, payload: payload, target: Int32(scene),
-                                 run: run)
+        let result = try attempt("live_encounter", operation: operation, payload: payload, target: scene32,
+                                 run: run) { next in
+            switch action {
+            case "teleporters":
+                return Int(next.detail) != nil ? nil : .contradicted
+            case "exit":
+                return nil
+            default:
+                return next.encounter.mapRevealed
+                    ? nil : .refused(WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable"))
+            }
+        }
         var extra = [String: Any]()
         switch action {
         case "teleporters":
@@ -551,9 +564,7 @@ final class DeadCellsLiveController {
         case "exit":
             extra["exitReached"] = result.detail
         default:
-            guard result.observation.encounter.mapRevealed else {
-                throw WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable")
-            }
+            break
         }
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences, extra: extra)
     }
@@ -613,8 +624,9 @@ final class DeadCellsLiveController {
             throw WorkerFailure("blocked", "deadcells.live.actionUnavailable")
         }
         let run = Int32(observation.runID)
+        guard let generation32 = Int32(exactly: generation) else { throw Self.invalid }
         let result = try attempt("live_grant_rune", operation: Op.grantRune, value: Int32(ordinal),
-                                 target: Int32(generation), run: run) { next in
+                                 target: generation32, run: run) { next in
             let grant = next.permanentRunes.grants[ordinal]
             guard next.permanentRunes.profileGeneration == generation, grant.owned, grant.active else {
                 return .contradicted
@@ -641,8 +653,9 @@ final class DeadCellsLiveController {
         }
         guard selection.available else { throw WorkerFailure("blocked", "deadcells.live.actionUnavailable") }
         let run = Int32(observation.runID)
+        guard let generation32 = Int32(exactly: generation), let menu32 = Int32(exactly: menu) else { throw Self.invalid }
         let result = try attempt("live_complete_collector", operation: Op.collectorComplete,
-                                 value: Int32(generation), payload: Data(identifier.utf8), target: Int32(menu),
+                                 value: generation32, payload: Data(identifier.utf8), target: menu32,
                                  run: run) { next in
             guard let after = next.collectorSelection, after.id == identifier, after.menuID == menu,
                   after.unlocked, after.investedCells == 0, next.detail == identifier,
@@ -688,8 +701,9 @@ final class DeadCellsLiveController {
             ordinal = -1
         }
         let run = Int32(observation.runID)
+        guard let generation32 = Int32(exactly: generation) else { throw Self.invalid }
         let result = try attempt("live_blueprint_discovery", operation: Op.discoverBlueprint, value: ordinal,
-                                 target: Int32(generation), run: run) { next in
+                                 target: generation32, run: run) { next in
             if let identifier {
                 guard next.detail == identifier, next.permanentRunes.profileGeneration == generation else {
                     return .contradicted
@@ -741,8 +755,9 @@ final class DeadCellsLiveController {
         let previousCount = (previous.affixes + previous.inactiveAffixes).filter { $0 == identifier }.count
         let operation: Int32 = action == "add" ? Op.addAffix : Op.removeAffix
         let run = Int32(observation.runID)
+        guard let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_affix", operation: operation, value: Int32(slotIndex),
-                                 payload: Data(identifier.utf8), target: Int32(token), run: run) { next in
+                                 payload: Data(identifier.utf8), target: token32, run: run) { next in
             guard let current = next.loadout.first(where: { $0.slot == slot && $0.token == token }) else {
                 return .targetChanged(WorkerFailure("stale_item", "deadcells.live.staleItem"))
             }
@@ -777,8 +792,9 @@ final class DeadCellsLiveController {
               selection.generation == generation, identifier != selection.currentID,
               selection.choices.contains(where: { $0.id == identifier }) else { throw failure }
         let run = Int32(observation.runID)
+        guard let generation32 = Int32(exactly: generation) else { throw Self.invalid }
         let result = try attempt(head ? "live_head" : "live_outfit", operation: head ? Op.head : Op.outfit, value: 1,
-                                 payload: Data(identifier.utf8), target: Int32(generation), run: run) { next in
+                                 payload: Data(identifier.utf8), target: generation32, run: run) { next in
             guard let after = next.wardrobeWitness, (head ? after.headID : after.outfitID) == identifier else {
                 return .contradicted
             }
@@ -803,8 +819,9 @@ final class DeadCellsLiveController {
               let slotIndex = DeadCellsLiveFields.equipmentSlots.firstIndex(of: slot) else { throw Self.invalid }
         let before = observation.loadout
         let run = Int32(observation.runID)
+        guard let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_make_legendary", operation: Op.makeLegendary, value: Int32(slotIndex),
-                                 target: Int32(token), run: run) { next in
+                                 target: token32, run: run) { next in
             guard let converted = next.loadout.first(where: { $0.slot == slot }),
                   converted.itemID == target.itemID, converted.token == token, converted.level == target.level,
                   converted.affixes.contains("Legendary"), converted.affixes.contains("Colorless"),
@@ -830,8 +847,9 @@ final class DeadCellsLiveController {
         }
         guard let slotIndex = DeadCellsLiveFields.equipmentSlots.firstIndex(of: slot) else { throw Self.invalid }
         let run = Int32(observation.runID)
+        guard let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_reforge", operation: Op.reforgeAffixes, value: Int32(slotIndex),
-                                 target: Int32(token), run: run)
+                                 target: token32, run: run)
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -850,11 +868,18 @@ final class DeadCellsLiveController {
         guard let scene = Self.int(params["sceneId"]), scene == observation.encounter.sceneID else {
             throw WorkerFailure("stale_scene", "deadcells.live.staleScene")
         }
+        guard let scene32 = Int32(exactly: scene) else { throw Self.invalid }
         let run = Int32(observation.runID)
         let result = try attempt(refresh ? "live_refresh_shop" : "live_restock_shop",
-                                 operation: refresh ? Op.refreshShop : Op.restockShop, target: Int32(scene),
+                                 operation: refresh ? Op.refreshShop : Op.restockShop, target: scene32,
                                  run: run) { next in
-            if refresh { return nil }
+            if refresh {
+                let parts = next.detail.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                guard parts.count == 2, Int(parts[0]) != nil, Int(parts[1]) != nil else {
+                    return .contradicted
+                }
+                return nil
+            }
             return ["1", "2", "3"].contains(next.detail) ? nil : .contradicted
         }
         var extra = [String: Any]()
@@ -875,11 +900,16 @@ final class DeadCellsLiveController {
         guard Self.exact(params, ["runId", "slot", "token", "level"]) else { throw Self.invalid }
         let observation = try requireObservedRun(params["runId"])
         guard let level = Self.int(params["level"]), (1...50).contains(level),
+              let level32 = Int32(exactly: level),
               let slot = params["slot"] as? String,
               let slotIndex = DeadCellsLiveFields.equipmentSlots.firstIndex(of: slot),
-              let token = Self.int(params["token"]) else { throw Self.invalid }
+              let token = Self.int(params["token"]),
+              let token32 = Int32(exactly: token) else { throw Self.invalid }
+        guard observation.loadout.contains(where: { $0.slot == slot && $0.token == token }) else {
+            throw WorkerFailure("stale_item", "deadcells.live.staleItem")
+        }
         let result = try attempt("live_gear_level", operation: Op.setGearLevel, value: Int32(slotIndex),
-                                 payload: Self.int32Payload(Int32(level)), target: Int32(token),
+                                 payload: Self.int32Payload(level32), target: token32,
                                  run: Int32(observation.runID))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
@@ -896,8 +926,9 @@ final class DeadCellsLiveController {
             throw WorkerFailure("stale_item", "deadcells.live.staleItem")
         }
         guard let slotIndex = DeadCellsLiveFields.equipmentSlots.firstIndex(of: slot) else { throw Self.invalid }
+        guard let quality32 = Int32(exactly: quality), let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_gear_quality", operation: Op.setGearQuality, value: Int32(slotIndex),
-                                 payload: Self.int32Payload(Int32(quality)), target: Int32(token),
+                                 payload: Self.int32Payload(quality32), target: token32,
                                  run: Int32(observation.runID))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
@@ -918,8 +949,9 @@ final class DeadCellsLiveController {
         guard let level = Self.int(params["level"]), (1...50).contains(level),
               let quality = Self.int(params["quality"]), (0...3).contains(quality) else { throw Self.invalid }
         let payload = Self.int32Payload(Int32(quality)) + Data(identifier.utf8)
-        let result = try attempt("live_spawn_equipment", operation: Op.spawnEquipment, value: Int32(level),
-                                 payload: payload, target: Int32(scene), run: Int32(observation.runID)) { next in
+        guard let level32 = Int32(exactly: level), let scene32 = Int32(exactly: scene) else { throw Self.invalid }
+        let result = try attempt("live_spawn_equipment", operation: Op.spawnEquipment, value: level32,
+                                 payload: payload, target: scene32, run: Int32(observation.runID)) { next in
             guard next.spawnedItem == identifier, next.spawnedLevel == level, next.detail == String(quality) else {
                 return .contradicted
             }

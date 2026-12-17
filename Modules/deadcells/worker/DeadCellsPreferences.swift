@@ -52,9 +52,18 @@ struct DeadCellsPreferences {
     static func isDefault(_ settings: Fields) -> Bool {
         guard settings.keys == defaults.keys else { return false }
         for (name, value) in settings {
-            guard let expected = defaults[name], let actual = value as? NSNumber,
-                  let target = expected as? NSNumber, CFGetTypeID(actual) == CFGetTypeID(target),
-                  actual.isEqual(to: target) else { return false }
+            guard let kind = kinds[name], let expected = defaults[name] else { return false }
+            switch kind {
+            case .flag:
+                guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(),
+                      let target = expected as? Bool, number.boolValue == target else { return false }
+            case .multiplier:
+                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      let target = expected as? Double, number.doubleValue == target else { return false }
+            case .cellCount, .chance:
+                guard let actual = BackendFiles.integer(value), let target = expected as? Int,
+                      actual == target else { return false }
+            }
         }
         return true
     }

@@ -135,14 +135,16 @@ struct DeadCellsLiveObservation: Equatable {
         let equipment = Array(trailing[11..<(11 + slots.count)])
         let shop = trailing[11 + slots.count], collector = trailing[12 + slots.count]
         let wardrobe = trailing[13 + slots.count]
-        guard biome == "-" || Self.isIdentifier(biome), let sceneID = Int(scene),
+        guard biome == "-" || Self.isIdentifier(biome), let sceneID = Int32(scene).map(Int.init),
               let mapRevealed = Self.boolean(revealed), let shopRerollAvailable = Self.boolean(shop),
               let mutationIDs = Self.identifiers(mutations), let dlcIDs = Self.identifiers(dlc) else { return nil }
         let remainingEnemies: Int?
         do { remainingEnemies = try Self.optionalInt(remaining) } catch { return nil }
         let totalEnemies: Int?
         do { totalEnemies = try Self.optionalInt(total) } catch { return nil }
-        if let remainingEnemies, let totalEnemies, 0 <= remainingEnemies, remainingEnemies <= totalEnemies {
+        if let remainingEnemies, remainingEnemies < 0 { return nil }
+        if let totalEnemies, totalEnemies < 0 { return nil }
+        if let remainingEnemies, let totalEnemies, remainingEnemies <= totalEnemies {
             guard let kills = Int32(exactly: totalEnemies - remainingEnemies) else { return nil }
             rows.append(Row(field: DeadCellsLiveFields.areaKills, value: .integer(kills), editable: false))
         }
@@ -159,7 +161,8 @@ struct DeadCellsLiveObservation: Equatable {
                   let compatible = Self.identifiers(parts.count == 7 ? parts[6] : "-") else { return nil }
             if parts[5] != "-" {
                 let magazine = parts[5].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-                guard magazine.count == 2, let current = Int(magazine[0]), let capacity = Int(magazine[1]) else {
+                guard magazine.count == 2, let current = Int(magazine[0]), let capacity = Int(magazine[1]),
+                      current >= 0, capacity >= 0 else {
                     return nil
                 }
                 ammunition[slot] = Ammunition(current: current, capacity: capacity, token: token)
@@ -172,8 +175,8 @@ struct DeadCellsLiveObservation: Equatable {
         var collectorSelection: CollectorSelection?
         if collector != "-" {
             let parts = collector.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 6, let menu = Int(parts[0]), Self.isIdentifier(parts[1]),
-                  let cost = Int(parts[2]), let invested = Int(parts[3]),
+            guard parts.count == 6, let menu = Int(parts[0]), menu >= 0, Self.isIdentifier(parts[1]),
+                  let cost = Int(parts[2]), cost >= 0, let invested = Int(parts[3]), invested >= 0,
                   let unlocked = Self.boolean(parts[4]), let available = Self.boolean(parts[5]) else { return nil }
             collectorSelection = CollectorSelection(menuID: menu, id: parts[1], cost: cost, investedCells: invested,
                                                     unlocked: unlocked, available: available)

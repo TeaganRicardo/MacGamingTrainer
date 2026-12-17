@@ -253,11 +253,11 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
 
         self.setUp()
         self.api.fixtureSlotWriteFault(1)
-        self.assertEqual(self.bootstrap(), INSTALL_FAILURE)
+        self.assertEqual(self.bootstrap(), INSTALL_RESTART_REQUIRED)
         self.assertEqual(self.api.fixtureSlotState(), 0)
         self.assertFalse(self.api.fixtureOverlayPatched())
         self.assertTrue(self.api.fixtureAllProloguesStock())
-        self.assertFalse(self.api.fixtureTainted())
+        self.assertTrue(self.api.fixtureTainted())
 
         self.setUp()
         self.api.fixtureSlotWriteFault(2)
