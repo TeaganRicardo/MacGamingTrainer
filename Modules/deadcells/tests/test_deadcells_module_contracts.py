@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -9,8 +10,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
+from command_metadata import load_command_rows  # noqa: E402
+from core.command_contract import save_editor_command_specs  # noqa: E402
 from core.registry import create_adapter  # noqa: E402
-from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
@@ -53,13 +55,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
     adapter = create_adapter("deadcells", ROOT / "Modules", home=Path(home))
     try:
         assert adapter.metadata()["id"] == "deadcells"
+        assert "saveManagement" not in adapter.metadata() and adapter.context.save_management is None
         assert adapter.context.module_dir == ROOT / "Modules/deadcells"
     finally:
         adapter.close()
 
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
-check_legacy_command_metadata(ROOT / "Modules/deadcells/module.json")
+declared = load_command_rows(ROOT / "Modules/deadcells/module.json")
+save_editor = {spec.name for spec in save_editor_command_specs(
+    open_timeout=35.0, open_inner=0.0, operation_timeout=30.0, operation_inner=0.0,
+    default_timeout=30.0, close_timeout=10.0,
+)}
+assert save_editor == {row["name"] for row in declared if row["name"].startswith("save_editor_")}
+assert [row for row in declared if row["name"] not in save_editor] == json.loads(json.dumps(command_metadata()))
 check_command_budget_audit("deadcells")
 # A readiness poll cannot write; restoring is a trusted command even before connection.
 commands = {command["name"]: command for command in command_metadata()}
@@ -67,9 +76,10 @@ assert not commands["status"]["requiresTrustedTarget"]
 assert not commands["live_state"]["requiresTrustedTarget"]
 assert commands["live_apply_preferences"]["requiresTrustedTarget"]
 assert not commands["live_apply_preferences"]["supportsOfflineIntent"]
-# The generic editor budgets opening and releasing a workspace separately.
-for name, command in commands.items():
-    if name.startswith("save_editor_"):
+# The Swift editor budgets opening and releasing a workspace separately.
+for command in declared:
+    name = command["name"]
+    if name in save_editor:
         assert command["timeoutSeconds"] == {"save_editor_open": 35, "save_editor_close": 10}.get(name, 30), name
 
 # 3. Every key the module uses exists in English and Simplified Chinese.
