@@ -23,6 +23,8 @@ struct RosettaDirectPlan {
         case image(Image)
         /// The rendezvous socket path, as a C string.
         case socketPath
+        /// An additional NUL-terminated UTF-8 string argument (e.g. a temporary overlay path).
+        case string(String)
         /// A buffer for the library's diagnostic, and its size.
         case output, capacity
     }
@@ -42,6 +44,8 @@ struct RosettaDirectPlan {
     /// Its export that starts the rendezvous and reports a Core mailbox install status.
     var bootstrap: String
     var arguments: [Argument]
+    /// Optional cleanup run immediately after the bootstrap call completes or fails.
+    var cleanup: (() -> Void)? = nil
 }
 
 /// The first connection to a running Intel game: load the packaged mailbox
@@ -58,10 +62,14 @@ enum RosettaDirectBootstrap {
     /// debugserver has started and before it attaches; it throws when the
     /// module's own files do not describe a supported build.
     static func serve(plan prepare: () throws -> RosettaDirectPlan) -> Int32 {
+        serve { _ in try prepare() }
+    }
+
+    static func serve(plan prepare: (String) throws -> RosettaDirectPlan) -> Int32 {
         DirectBootstrapWire.serve { request in perform(request, prepare) }
     }
 
-    private static func perform(_ request: Request, _ prepare: () throws -> RosettaDirectPlan) -> [String: Any] {
+    private static func perform(_ request: Request, _ prepare: (String) throws -> RosettaDirectPlan) -> [String: Any] {
         guard request.isCurrent else {
             return DirectBootstrapWire.reply(to: request, refusal: .notConnected())
         }
@@ -72,11 +80,14 @@ enum RosettaDirectBootstrap {
         // The rest goes to attaching, which may wait for the player to approve it.
         let end = ContinuousClock.now.advanced(by: .milliseconds(request.milliseconds - 10_000))
         var refusal: Refusal?
+        var activePlan: RosettaDirectPlan?
+        defer { activePlan?.cleanup?() }
         do {
             let plan: RosettaDirectPlan
-            do { plan = try prepare() }
+            do { plan = try prepare(request.executable) }
             catch let planRefusal as Refusal { throw planRefusal }
             catch { throw Refusal.incompatible }
+            activePlan = plan
             try install(plan, request, through: debugger, until: end)
         } catch { refusal = classify(error) }
         return DirectBootstrapWire.reply(
@@ -104,7 +115,7 @@ enum RosettaDirectBootstrap {
         let readable = withUnsafeMutableBytes(of: &packaged) {
             mgtRdvReadFileUuid(helper.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_DYLIB), $0.bindMemory(to: UInt8.self).baseAddress)
         }
-        guard readable != 0, plan.arguments.count <= 4 else { throw incompatible }
+        guard readable != 0, plan.arguments.count <= 6 else { throw incompatible }
 
         try debugger.attach(until: end.advanced(by: .seconds(-15)))
         guard request.isCurrent else { throw Refusal.notConnected() }
@@ -170,10 +181,23 @@ enum RosettaDirectBootstrap {
               }), try debugger.images(at: [image.address], end).first?.uuid == UUID(uuid: packaged) else { throw incompatible }
         let bootstrap = try debugger.export(plan.bootstrap, in: image.address, end)
         try debugger.write(scratch, socket, end)
-        let arguments = try plan.arguments.map { argument -> UInt64 in
+        var stringCursor = 256
+        var stringAddresses = [Int: UInt64]()
+        for (index, argument) in plan.arguments.enumerated() {
+            if case let .string(value) = argument {
+                let bytes = Array(value.utf8) + [0]
+                guard stringCursor + bytes.count <= capacity else { throw incompatible }
+                let remote = scratch + UInt64(stringCursor)
+                try debugger.write(remote, bytes, end)
+                stringAddresses[index] = remote
+                stringCursor += bytes.count
+            }
+        }
+        let arguments = try plan.arguments.enumerated().map { index, argument -> UInt64 in
             switch argument {
             case let .image(image): return try address(of: image)
             case .socketPath: return scratch
+            case .string: return stringAddresses[index]!
             case .output: return output
             case .capacity: return UInt64(capacity)
             }

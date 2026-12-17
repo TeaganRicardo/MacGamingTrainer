@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import struct
@@ -195,6 +196,73 @@ def _make_synthetic_bytecode() -> Bytecode:
     # Populate section_offsets via round-trip.
     raw = code.serialise()
     return Bytecode.from_bytes(raw)
+
+
+def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
+    """Build a minimal valid HL 1.10 stock/overlay pair for the real-HL hot-patch fixture.
+
+    The stock module has a String class whose ``__compare`` prototype (findex 1)
+    is populated by the fixture, so rt->compareFun becomes a native code pointer;
+    the patched Boot.update (findex 2) compares two String registers with JEq,
+    forcing jit.c:2126/2141 through the compareFun path.
+    """
+    code = Bytecode()
+    code.version = VarInt(4)
+    code.flags = VarInt(1)
+    code.entrypoint = VarInt(2)
+    code.ints = [Int32(0)]
+    code._int_index = {0: 0}
+    code.floats = [Float64(struct.pack("<d", 0.0))]
+    code._strings_bytes = [b""]
+    code.strings = [""]
+    code._string_index = {"": 0}
+    code.debugfiles = [b"Boot.hx"]
+
+    def add_str(value: str) -> sIndex:
+        return code.add_string(value)
+
+    # 0 void, 1 i32, 2 hbytes, 3 hdyn, 4 String, 5 Unproto, 6 compare fun, 7 boot fun.
+    code.types = [Type(HVOID, None), Type(HI32, None), Type(HBYTES, None), Type(HDYN, None)]
+    t_string = len(code.types)
+    code.types.append(Type(HOBJ, Obj(
+        name=add_str("String"), super=tIndex(-1), global_value=VarInt(0),
+        fields=[FieldDef(add_str("bytes"), tIndex(2)), FieldDef(add_str("length"), tIndex(1))],
+        proto=[ProtoDef(add_str("__compare"), VarInt(1), VarInt(0))], bindings=[])))
+    t_unproto = len(code.types)
+    code.types.append(Type(HOBJ, Obj(
+        name=add_str("Unproto"), super=tIndex(-1), global_value=VarInt(0),
+        fields=[FieldDef(add_str("f"), tIndex(1))], proto=[],
+        bindings=[(VarInt(0), VarInt(1))])))
+    t_cmp_fun = len(code.types)
+    code.types.append(Type(HFUN, Fun([tIndex(t_string), tIndex(3)], tIndex(1))))
+    t_boot_fun = len(code.types)
+    code.types.append(Type(HFUN, Fun([tIndex(t_string), tIndex(t_string)], tIndex(1))))
+
+    def add_fn(findex: int, type_index: int, regs: list[int], ops: list[Opcode]) -> None:
+        dbg = DebugInfo(encode_debug_pairs([(0, i + 1) for i in range(len(ops))]), len(ops))
+        fn = Function(tIndex(type_index), VarInt(findex), [tIndex(r) for r in regs], ops, dbg, [])
+        code._fn_by_findex[findex] = fn
+        code._fn_index_by_findex[findex] = len(code.functions)
+        code.functions.append(fn)
+
+    add_fn(0, t_boot_fun, [1], [Opcode("Int", {"dst": Reg(0), "ptr": VarInt(0)}),
+                                Opcode("Ret", {"ret": Reg(0)})])
+    add_fn(1, t_cmp_fun, [t_string, 3, 1], [Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
+                                             Opcode("Ret", {"ret": Reg(2)})])
+    add_fn(2, t_boot_fun, [t_string, t_string, 1], [
+        Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
+        Opcode("JEq", {"a": Reg(0), "b": Reg(1), "offset": VarInt(1)}),
+        Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
+        Opcode("Ret", {"ret": Reg(2)}),
+    ])
+    code.global_types = [tIndex(1)]
+    stock_raw = code.serialise()
+    overlay = Bytecode.from_bytes(stock_raw)
+    overlay.stub_unchanged_functions({1, 2})
+    overlay.global_types.extend([
+        tIndex(1), tIndex(2), tIndex(1), tIndex(1), tIndex(1), tIndex(1), tIndex(t_string), tIndex(1),
+    ])
+    return stock_raw, overlay.serialise()
 
 
 class _MiniVM:
@@ -521,6 +589,60 @@ class DirectOverlayTests(unittest.TestCase):
         self.assertTrue(result["jit"]["ok"])
         self.assertTrue(result["jit"]["stockVerified"])
         self.assertEqual(result["jit"]["compiledCount"], result["overlay"]["patchedCount"])
+
+    def test_real_hl_synthetic_hotpatch_fixture(self):
+        """Drive production CommandMailbox.c against real HashLink 1.10 JIT."""
+        if platform.system() not in ("Darwin", "Linux"):
+            self.skipTest("Real HashLink JIT fixture runs on macOS or Linux x86_64")
+        if platform.system() == "Linux" and platform.machine() != "x86_64":
+            self.skipTest("Real HashLink JIT fixture needs x86_64 on Linux")
+        from validate_direct_overlay_jit import ensure_hotpatch_fixture, resolve_hashlink_110_source, run_hotpatch_fixture
+
+        cache = Path(tempfile.gettempdir()) / "mgt-hl110-cache"
+        try:
+            hl_src = resolve_hashlink_110_source(cache, allow_download=True)
+        except Exception as exc:  # offline environment without cached HashLink 1.10 sources
+            self.skipTest(f"HashLink 1.10 source unavailable: {exc}")
+        binary = ensure_hotpatch_fixture(hl_src, cache, synthetic=True)
+        stock_raw, overlay_raw = _make_hotpatch_bytecode()
+        bad = Bytecode.from_bytes(overlay_raw)
+        bad.global_types[0] = tIndex(2)  # retype the stock global: parity must refuse it
+        with tempfile.TemporaryDirectory(prefix="mgt-dc-synth-hl-") as tmp:
+            stock_path = Path(tmp) / "stock.dat"
+            overlay_path = Path(tmp) / "overlay.hl"
+            bad_path = Path(tmp) / "bad-overlay.hl"
+            stock_path.write_bytes(stock_raw)
+            overlay_path.write_bytes(overlay_raw)
+            bad_path.write_bytes(bad.serialise())
+            result = run_hotpatch_fixture(binary, stock_path, overlay_path, 2, 2, bad_overlay=bad_path)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["badOverlayRefused"])
+        self.assertEqual(result["patchedCount"], 2)
+        self.assertEqual(result["roots"], 2)
+        self.assertGreaterEqual(result["compareTypes"], 1)
+        self.assertGreater(result["flushProtos"], 0)
+        self.assertGreaterEqual(result["unprotoType"], 0)
+        self.assertTrue(result["sawNullC2hl"])
+        self.assertTrue(result.get("executedBoot"))
+        if platform.system() == "Darwin":
+            self.assertTrue(result["realTrampolines"])
+
+    def test_optional_real_hl_hotpatch_fixture(self):
+        hlboot = os.environ.get("MGT_DEADCELLS_HLBOOT")
+        hl_src = os.environ.get("MGT_HASHLINK110_SRC")
+        if not hlboot or not hl_src:
+            self.skipTest("Set MGT_DEADCELLS_HLBOOT and MGT_HASHLINK110_SRC to run real hlboot.dat hot-patch fixture.")
+        from validate_direct_overlay_jit import validate_hotpatch
+
+        result = validate_hotpatch(Path(hlboot), allow_download=False)
+        hotpatch = result["hotpatch"]
+        self.assertTrue(hotpatch["ok"])
+        self.assertEqual(hotpatch["patchedCount"], result["overlay"]["patchedCount"])
+        self.assertEqual(hotpatch["roots"], result["overlay"]["gcRootGlobals"])
+        self.assertGreaterEqual(hotpatch["compareTypes"], 1)
+        self.assertGreater(hotpatch["flushProtos"], 0)
+        self.assertGreaterEqual(hotpatch["unprotoType"], 0)
+        self.assertTrue(hotpatch["sawNullC2hl"])
 
 
 if __name__ == "__main__":
