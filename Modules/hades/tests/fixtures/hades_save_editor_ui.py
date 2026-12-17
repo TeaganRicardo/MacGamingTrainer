@@ -1064,6 +1064,34 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         wait("main is now the default") { !resumed.busy && resumed.sources.count == 1 }
         check(resumed.source?.relativePath == "Profile1_Temp.sav" && resumed.selectedTargetID == "main/Profile2.sav",
               "refresh changed the loaded checkpoint or the explicit write target")
+        // Retargeting must not revive a page the user already superseded with
+        // a debounced search, or submit that search ahead of its own timer.
+        let debounceTargetHold = worker.deletingPathExtension().appendingPathExtension("hold-target")
+        let beforeDebouncedRetarget = commands(at: commandLog).count
+        try Data().write(to: debounceTargetHold)
+        resumed.selectTarget("main/Profile1.sav", baseline: resumed.baselineGeneration)
+        wait("target awaiting acknowledgement") {
+            resumed.busy && commands(at: commandLog).count == beforeDebouncedRetarget + 1
+        }
+        resumed.query()
+        let debounceStart = DispatchTime.now().uptimeNanoseconds
+        resumed.search = "filtered"
+        resumed.searchChanged()
+        try FileManager.default.removeItem(at: debounceTargetHold)
+        wait("scheduled source search settled after retarget") {
+            !resumed.busy && !resumed.queryLoading && resumed.selectedTargetID == "main/Profile1.sav"
+                && commands(at: commandLog).count == beforeDebouncedRetarget + 3
+        }
+        let debounceRequests = commands(at: commandLog).dropFirst(beforeDebouncedRetarget)
+        let terms = debounceRequests.dropFirst().compactMap {
+            ($0["params"] as? [String: Any])?["query"] as? String
+        }
+        check(debounceRequests.compactMap { $0["command"] as? String } ==
+              ["save_editor_target", "save_editor_query", "save_editor_query"]
+              && terms == ["", "filtered"]
+              && DispatchTime.now().uptimeNanoseconds - debounceStart >= 200_000_000
+              && resumed.source?.relativePath == "Profile1_Temp.sav",
+              "retarget replayed a superseded page, skipped debounce, or changed the loaded source")
         resumed.close(); pump()
 
         // Populated inventory is not a trustworthy default. Preserve the

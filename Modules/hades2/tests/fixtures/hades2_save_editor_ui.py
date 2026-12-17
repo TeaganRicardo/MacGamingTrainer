@@ -761,6 +761,7 @@ HARNESS = r'''
 import Foundation
 import SwiftUI
 import AppKit
+import Combine
 
 func recordPhase(_ name: String, line: UInt = #line) {
     let phase = "\(ProcessInfo.processInfo.systemUptime) \(name) line=\(line)"
@@ -2810,15 +2811,27 @@ enum Hades2SaveEditorUI {
         guard let alternateTarget = sourceFailureModel.writeTargets.first(where: {
             $0.id != sourceFailureModel.selectedTargetID
         }) else { fail("retarget fixture has no alternate destination") }
-        sourceFailureModel.search = "fixture-no-matching-entries"
-        sourceFailureModel.searchChanged()
-        if !sourceFailureModel.querying { fail("fixture did not schedule its source search") }
-        sourceFailureModel.selectTarget(alternateTarget.id)
-        pumpUntil { !sourceFailureModel.busy && sourceFailureModel.selectedTargetID == alternateTarget.id }
-        if !sourceFailureModel.querying && !sourceFailureModel.items.isEmpty {
-            fail("choosing a write target dropped the debounced source search")
+        let beforeDebouncedTarget = commands(at: commandLog).count
+        var debounceStart: UInt64?
+        let duringAcknowledgement = sourceFailureModel.$selectedTargetID.sink { selected in
+            guard selected == alternateTarget.id, debounceStart == nil else { return }
+            debounceStart = DispatchTime.now().uptimeNanoseconds
+            sourceFailureModel.search = "fixture-no-matching-entries"
+            sourceFailureModel.searchChanged()
         }
-        pumpUntil { !sourceFailureModel.querying && sourceFailureModel.items.isEmpty }
+        sourceFailureModel.selectTarget(alternateTarget.id)
+        pumpUntil {
+            !sourceFailureModel.busy && sourceFailureModel.selectedTargetID == alternateTarget.id
+                && !sourceFailureModel.querying && sourceFailureModel.items.isEmpty
+                && commands(at: commandLog).count == beforeDebouncedTarget + 2
+        }
+        duringAcknowledgement.cancel()
+        let debouncedTarget = commands(at: commandLog).dropFirst(beforeDebouncedTarget)
+        guard let debounceStart, DispatchTime.now().uptimeNanoseconds - debounceStart >= 280_000_000,
+              debouncedTarget.compactMap({ $0["command"] as? String }) == ["save_editor_target", "save_editor_query"],
+              (debouncedTarget.last?["params"] as? [String: Any])?["search"] as? String == "fixture-no-matching-entries",
+              sourceFailureModel.sourceRelativePath == "Profile3.sav"
+        else { fail("retarget skipped debounce, duplicated a request, or changed the source") }
 
         guard let nextTarget = sourceFailureModel.writeTargets.first(where: {
             $0.id != sourceFailureModel.selectedTargetID
@@ -2842,6 +2855,13 @@ enum Hades2SaveEditorUI {
                 ($0["params"] as? [String: Any])?["search"] as? String == "Ashes"
             }) {
             fail("target acknowledgement replayed more than the retired source read")
+        }
+        let beforeIdleTarget = commands(at: commandLog).count
+        sourceFailureModel.selectTarget(alternateTarget.id)
+        pumpUntil { !sourceFailureModel.busy && sourceFailureModel.selectedTargetID == alternateTarget.id }
+        if commands(at: commandLog).dropFirst(beforeIdleTarget).compactMap({ $0["command"] as? String }) !=
+            ["save_editor_target"] {
+            fail("idle retarget sent an unexpected read or write")
         }
         sourceFailureModel.close()
 

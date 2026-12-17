@@ -849,7 +849,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 self.restoreLoadedSourceSelection()
                 return
             }
-            guard self.applySummary(result) else {
+            guard self.applySummary(result) != nil else {
                 if let abandoned = result["workspaceId"] as? String,
                    abandoned != previousWorkspace { self.client.releaseWorkspace(abandoned) }
                 self.operationFailures[.saveEditorOpen] = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
@@ -917,7 +917,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 announceSuccess: false) { [weak self] reply in
             guard let self, reply.success, let result = reply.result else { return }
             let reselectingAfterConflict = self.selectedTargetID.isEmpty
-            guard self.applySummary(result) else {
+            guard let retiredQuery = self.applySummary(result) else {
                 self.operationFailures[.saveEditorTarget] = TrainerTextToken(key: "hades2.saveEditor.error.invalidResponse")
                 return
             }
@@ -926,10 +926,7 @@ final class Hades2SaveEditorModel: ObservableObject {
             if reselectingAfterConflict {
                 self.operationFailures.removeValue(forKey: .saveEditorApply)
             }
-            // The target acknowledgement rebinds the document and retires
-            // old query replies. Keep the source browse intent, including a
-            // search that was still waiting for the debounce.
-            if let offset = self.pendingQueryOffset {
+            if retiredQuery, let offset = self.pendingQueryOffset {
                 self.query(offset: offset)
             }
         }
@@ -1594,7 +1591,8 @@ final class Hades2SaveEditorModel: ObservableObject {
         )
     }
 
-    private func applySummary(_ result: [String: Any]) -> Bool {
+    /// Nil means invalid; an accepted summary reports whether it retired an issued query.
+    private func applySummary(_ result: [String: Any]) -> Bool? {
         guard let profile = result["profile"] as? String,
               let relativePath = result["relativePath"] as? String,
               let rawDomains = result["domains"] as? [String],
@@ -1607,7 +1605,7 @@ final class Hades2SaveEditorModel: ObservableObject {
               let sourceSHA256 = result["sourceSHA256"] as? String,
               sourceSHA256.count == 64,
               sourceSHA256.allSatisfy({ "0123456789abcdef".contains($0) })
-        else { return false }
+        else { return nil }
         let targetID: String
         let targetSelected: Bool
         if let target = result["target"] as? [String: String],
@@ -1617,7 +1615,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         } else if result["target"] is NSNull {
             targetID = ""
             targetSelected = false
-        } else { return false }
+        } else { return nil }
 
         var decodedCoverage: [Hades2SaveEditorCoverage] = []
         if let rawCoverage = result["coverage"] as? [[String: Any]] {
@@ -1627,7 +1625,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                       let understanding = row["understanding"] as? String,
                       let write = row["write"] as? String,
                       let reasonCode = row["reasonCode"] as? String
-                else { return false }
+                else { return nil }
                 decodedCoverage.append(
                     Hades2SaveEditorCoverage(
                         id: id,
@@ -1639,7 +1637,7 @@ final class Hades2SaveEditorModel: ObservableObject {
                 )
             }
         }
-        client.bind(workspaceID: identifier, baselineGeneration: baseline)
+        let retiredQuery = client.bind(workspaceID: identifier, baselineGeneration: baseline)
         selectedTargetID = targetID
         selectedTargetIdentity = result["target"] as? [String: String]
         hasWriteTarget = targetSelected
@@ -1654,7 +1652,7 @@ final class Hades2SaveEditorModel: ObservableObject {
         self.relativePath = relativePath
         availableDomains = rawDomains.compactMap(Hades2SaveEditorDomain.init(rawValue:))
         coverage = decodedCoverage
-        return true
+        return retiredQuery
     }
 
     private func applyReview(_ result: [String: Any]) -> Bool {
