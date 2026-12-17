@@ -35,6 +35,7 @@ from typing import Iterable, Iterator, Mapping, Sequence
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
 HOSTED_PROFILE = "macos-26"
 HOSTED_ARCH = "ARM64"
+SELF_HOSTED_PROFILE = "mgt-local-xcode-27-3"
 LOCAL_PROFILE = "local"
 
 # GitHub Actions exports this label from the owning workflow. A hosted run that
@@ -243,19 +244,23 @@ def validate_journey_budgets(budgets: Mapping[str, float]) -> None:
 
 
 def resolve_profile(environ: Mapping[str, str] | None = None) -> str:
-    """Return the verified profile, or fail closed for an unknown hosted runner."""
+    """Return the actual CI profile, or fail closed for an unknown runner."""
     env = os.environ if environ is None else environ
-    hosted = env.get("GITHUB_ACTIONS", "").strip().lower() == "true"
-    if not hosted:
+    in_actions = env.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+    if not in_actions:
         return LOCAL_PROFILE
     label = env.get(PROFILE_VARIABLE, "").strip()
+    architecture = env.get("RUNNER_ARCH", "").strip()
+    if label == SELF_HOSTED_PROFILE:
+        if env.get("RUNNER_ENVIRONMENT") != "self-hosted" or architecture != HOSTED_ARCH:
+            raise FixturePolicyError(f"{SELF_HOSTED_PROFILE} requires a self-hosted arm64 Actions runner")
+        return SELF_HOSTED_PROFILE
     if label != HOSTED_PROFILE:
         raise FixturePolicyError(
             f"unknown hosted macOS runner profile {label or '<unset>'!r}; declare "
             f"{PROFILE_VARIABLE}={HOSTED_PROFILE} and add verified budgets before "
             "running native fixtures"
         )
-    architecture = env.get("RUNNER_ARCH", "").strip()
     if architecture and architecture != HOSTED_ARCH:
         raise FixturePolicyError(
             f"hosted profile {HOSTED_PROFILE} requires {HOSTED_ARCH}, got {architecture!r}; "

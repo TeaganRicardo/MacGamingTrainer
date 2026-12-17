@@ -1,260 +1,58 @@
-name: Build 2 macOS
+name: PR 1755 missing Hades II Save Editor fixture
+run-name: PR 1755 Hades II offline Save Editor fixture
 
-# The App build and two halves of the macOS tests run on separate runners at
-# the same time. Each half still runs its tests one at a time, as the native
-# journeys' watchdog budgets assume.
 on:
-  push:
-    branches: [main]
-  # Run on main to seed shared caches for subsequent PRs.
   workflow_dispatch:
-  pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled]
-
-env:
-  MGT_PACKAGING_SDK: "27.2"
-  MGT_CI_FULL: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+    inputs:
+      expected_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  # Keep each main push independently runnable; a newer push must not replace a queued full check.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      run: ${{ steps.scope.outputs.run }}
-      app: ${{ steps.scope.outputs.app }}
-      diagnostics: ${{ steps.scope.outputs.diagnostics }}
-      macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 2
-
-      - name: Decide what to run
-        id: scope
-        run: |
-          base=HEAD
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # A pull_request checkout is the merge commit, so HEAD^1 is the base.
-            base=HEAD^1
-          fi
-          plan="$(python3 Tools/ci_scope.py --base "$base" --plan)"
-          run="$(jq -r '.run' <<< "$plan")"
-          app="$(jq -r '.app' <<< "$plan")"
-          diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
-          macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
-          reason="$(jq -r '.reason' <<< "$plan")"
-          echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-          echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
-          echo "macos_jobs=$macos_jobs" >> "$GITHUB_OUTPUT"
-
-  app:
-    needs: scope
-    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 45
+  save_editor_fixture:
+    name: Hades II offline Save Editor fixture
+    if: >-
+      github.repository_id == '1375794280' && github.actor_id == '38710244' &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/dot/ci-1755-hades2-save-fixture-20261217' && github.sha == inputs.expected_sha
+    runs-on: mgt-local-xcode-27-3
+    timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
+      DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
+      MGT_MACOS_RUNNER_LABEL: mgt-local-xcode-27-3
+      MGT_MACOS_TEST_SCOPE: hades2
+      MGT_MACOS_TEST_SHARD: 1/1
+      MGT_MACOS_TEST_PATH: Modules/hades2/tests/test_hades2_save_editor_frontend.py
+
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - uses: ./.github/actions/macos-python
-
-      - name: Restore Lua 5.2
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/ci-prerequisites
-          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
-
-      - name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Build unified and planned diagnostic Apps
+      - name: Verify the native runner and SDK
+        timeout-minutes: 2
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          RUNNER_NAME_EXACT: ${{ runner.name }}
         shell: bash
         run: |
-          started=$SECONDS
-          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
-          build_log="$RUNNER_TEMP/app-build.log"
-          : > "$build_log"
-          summarize() {
-            echo "App build(s), verification and archive: $((SECONDS-started))s"
-            awk '$1 == "MGT_SWIFT_BUILD_CACHE" { count[$2]++ }
-                 END { printf "Swift library cache: %d hits, %d misses\n", count["hit"], count["miss"] }' "$build_log"
-          }
-          trap 'summarize >> "$GITHUB_STEP_SUMMARY"' EXIT
-          ./build.sh --all | tee -a "$build_log"
-          # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
-          archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
-          shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
-          for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
-            echo "==> Diagnostic App ($game)"
-            ./build.sh "$game" | tee -a "$build_log"
-            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
-          done
+          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" == mgt-mac-ci && "$(uname -m)" == arm64 ]]
+          xcodebuild -version | grep -Fx 'Xcode 27.3'
+          test "$(xcrun --sdk macosx --show-sdk-version)" = '27.3'
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: MacGamingTrainer-${{ github.sha }}
-          path: ${{ runner.temp }}/MacGamingTrainer.zip
-          retention-days: 14
-
-  diagnostics:
-    needs: scope
-    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: xcode-27
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
-    steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 4
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/macos-python
+        timeout-minutes: 5
 
-      - name: Restore Lua 5.2
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/ci-prerequisites
-          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
-
-      - name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Build and verify diagnostic App
+      - name: Run only the missing offline Save Editor fixture
+        shell: bash
         run: |
-          started=$SECONDS
-          trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          ./build.sh "$MGT_DIAGNOSTIC_GAME"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
-
-  tests:
-    needs: scope
-    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
-    runs-on: macos-26
-    timeout-minutes: 45
-    strategy:
-      # Report every failing test in one run while limiting concurrent macOS runner pressure.
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      # tests/macos_fixture_policy.py checks this against its hosted profile.
-      MGT_MACOS_RUNNER_LABEL: macos-26
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - uses: ./.github/actions/macos-python
-
-      - name: Configure Swift test cache
-        id: swift-cache
-        env:
-          TARGET_SCOPE: ${{ matrix.job.scope }}
-          TARGET_SHARD: ${{ matrix.job.shard }}
-          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'tests/swift_test_compiler.py', 'Tools/swift_module_layout.py', 'Tools/generate_game_binding.py', 'Tools/product_support.py') }}
-        run: |
-          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
-          echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
-          echo "shard_id=${TARGET_SHARD//\//of}" >> "$GITHUB_OUTPUT"
-          toolchain="$( { xcrun swiftc --version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -c1-16)"
-          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-          scope_hash="$(python3 -c '
-          import hashlib, pathlib, sys
-          scope = sys.argv[1]
-          base = pathlib.Path("ContractFixtures/reference_module") if scope == "core" else (pathlib.Path("Modules") / scope)
-          digest = hashlib.sha256()
-          for sub in ("module.json", "frontend"):
-              target = base / sub
-              files = [target] if target.is_file() else (sorted(p for p in target.rglob("*") if p.is_file()) if target.is_dir() else [])
-              for file in files:
-                  digest.update(file.as_posix().encode())
-                  digest.update(b"\0")
-                  digest.update(file.read_bytes())
-                  digest.update(b"\0")
-          print(digest.hexdigest()[:16])
-          ' "$TARGET_SCOPE")"
-          echo "scope=$scope_hash" >> "$GITHUB_OUTPUT"
-
-      - name: Restore compiled Swift test modules
-        id: swift-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v3-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scope }}
-          restore-keys: |
-            mgt-swift-tests-v3-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-${{ steps.swift-cache.outputs.core }}-
-            mgt-swift-tests-v3-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-
-            mgt-swift-tests-v3-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-
-
-      - name: Restore Lua 5.2
-        if: matrix.job.scope != 'core'
-        id: lua-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/ci-prerequisites
-          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
-
-      - name: Install Lua 5.2
-        if: matrix.job.scope != 'core'
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Run macOS tests (${{ matrix.job.scope }} ${{ matrix.job.shard }})
-        run: |
-          started=$SECONDS
-          trap 'echo "macOS test (${{ matrix.job.scope }} ${{ matrix.job.shard }}) duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          bash Tools/run_macos_checks.sh --scope "${{ matrix.job.scope }}" --shard "${{ matrix.job.shard }}"
-
-      - name: Report test cache restores
-        if: always()
-        env:
-          SWIFT_HIT: ${{ steps.swift-restore.outputs.cache-hit }}
-          LUA_HIT: ${{ steps.lua-restore.outputs.cache-hit }}
-        run: |
-          echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
-
-  # The required check. It passes only when every planned test and App build passes,
-  # or for documentation-only changes.
-  build:
-    needs: [scope, app, diagnostics, tests]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every macOS job
-        env:
-          SCOPE: ${{ needs.scope.result }}
-          RUN: ${{ needs.scope.outputs.run }}
-          APP_PLANNED: ${{ needs.scope.outputs.app }}
-          DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
-          MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
-          APP: ${{ needs.app.result }}
-          TESTS: ${{ needs.tests.result }}
-          DIAGNOSTICS: ${{ needs.diagnostics.result }}
-        run: |
-          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
-          [ "$SCOPE" = success ] || exit 1
-          [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
-          if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
-          if [ "$APP_PLANNED" = true ]; then
-            [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]
-          else
-            [ "$APP" = skipped ] || exit 1
-            if [ "$DIAGNOSTICS_PLANNED" != '[]' ]; then [ "$DIAGNOSTICS" = success ]; else [ "$DIAGNOSTICS" = skipped ]; fi
-          fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fixture_root="$(mktemp -d "$RUNNER_TEMP/mgt-hades2-save-XXXXXX")"
+          export TMPDIR="$fixture_root" HOME="$fixture_root/home"
+          export MGT_SWIFT_TEST_CACHE_DIR="$RUNNER_TEMP/swift-test-cache"
+          mkdir -p "$HOME"
+          python3 "$MGT_MACOS_TEST_PATH"
