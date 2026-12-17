@@ -135,6 +135,7 @@ jobs:
               --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
           }
           nonce="$(openssl rand -hex 32)"
+          started="$SECONDS"
           deadline="$(( $(date +%s) + 60 ))"
           request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg pr "$PR" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" --arg base "$BASE" --arg sha "$GITHUB_SHA" \
@@ -148,19 +149,21 @@ jobs:
             echo 'Native dispatch not confirmed; using hosted.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          while [ "$(date +%s)" -lt "$deadline" ]; do
+          while (( SECONDS - started < 60 )) && [ "$(date +%s)" -lt "$deadline" ]; do
             if jobs="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/attempts/1/jobs?per_page=20" 2>/dev/null)" &&
                jq -e 'any(.jobs[]; .name == "Claim native Hades diagnostic" and
                  .status == "in_progress" and .runner_id == 22 and .runner_name == "mgt-mac-ci" and
                  (.labels | index("mgt-local-xcode-27-3") != null) and
                  any(.steps[]; .name == "Ready before checkout" and .conclusion == "success"))' <<< "$jobs" >/dev/null &&
-               [ "$(date +%s)" -lt "$deadline" ]; then
+               claimed_at="$(date +%s)" &&
+               (( SECONDS - started < 60 && claimed_at >= deadline - 60 && claimed_at < deadline )); then
+              # Only this in-window observation can authorize work. Artifact
+              # upload/finalization is a separate, bounded handshake.
               jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
                 --arg pr "$PR" --arg sha "$GITHUB_SHA" --arg child "$child" \
-                --arg deadline "$deadline" --arg nonce "$nonce" \
-                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,row:"hades"}' > "$RUNNER_TEMP/native-diagnostic-go.json"
+                --arg deadline "$deadline" --arg nonce "$nonce" --argjson claimed_at "$claimed_at" \
+                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,$claimed_at,row:"hades"}' > "$RUNNER_TEMP/native-diagnostic-go.json"
               echo "child=$child" >> "$GITHUB_OUTPUT"
-              echo "deadline=$deadline" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep 1
@@ -178,13 +181,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Verify that the authorization was published in time
+      - name: Verify the authorization artifact exists
         id: commit
         if: steps.offer.outputs.child != ''
         env:
           GH_TOKEN: ${{ github.token }}
           CHILD: ${{ steps.offer.outputs.child }}
-          DEADLINE: ${{ steps.offer.outputs.deadline }}
           ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
         shell: bash
         run: |
@@ -194,16 +196,10 @@ jobs:
             --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/vnd.github+json' \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
-          timestamp="$(jq -er --arg expected "native-hades-go-$GITHUB_RUN_ATTEMPT-$CHILD" '
-            select(.name == $expected and .expired == false) | .created_at | fromdateiso8601' <<< "$auth")"
-          if (( timestamp >= DEADLINE )); then
-            # The child rejects this same immutable timestamp, so cloud is safe.
-            curl --fail --silent --show-error --max-time 3 -X POST \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/cancel" >/dev/null 2>&1 || true
-            echo 'Native authorization arrived after the deadline; using hosted.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          jq -e --arg expected "native-hades-go-$GITHUB_RUN_ATTEMPT-$CHILD" --arg id "$ARTIFACT" \
+            '.name == $expected and (.id | tostring) == $id and .expired == false' <<< "$auth" >/dev/null
+          # A real pickup never switches to hosted. The child independently
+          # enforces the GO handshake deadline, then reports the actual outcome.
           echo "child=$CHILD" >> "$GITHUB_OUTPUT"
           echo "Native Hades diagnostic claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
 
@@ -233,7 +229,15 @@ jobs:
                  .head_branch == "main" and .status == "completed"' <<< "$run" >/dev/null; then
               jq -r '"Native diagnostic outcome: " + (.conclusion // "missing")' <<< "$run" >> "$GITHUB_STEP_SUMMARY"
               jq -e '.conclusion == "success"' <<< "$run" >/dev/null
-              exit $?
+              jobs="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 500000 \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header 'Accept: application/vnd.github+json' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1/jobs?per_page=20")"
+              jq -e 'any(.jobs[]; .name == "Claim native Hades diagnostic" and
+                .runner_id == 22 and .runner_name == "mgt-mac-ci" and .conclusion == "success" and
+                any(.steps[]; .name == "Build and verify diagnostic App" and .conclusion == "success"))' \
+                <<< "$jobs" >/dev/null
+              exit 0
             fi
             sleep 10
           done

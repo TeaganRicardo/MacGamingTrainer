@@ -115,13 +115,13 @@ jobs:
           name="native-hades-go-$PARENT_ATTEMPT-$GITHUB_RUN_ID"
           zip="$(mktemp "$RUNNER_TEMP/native-hades-go.XXXXXXXX")"
           trap 'rm -f "$zip"' EXIT
-          # Only artifact timestamps BEFORE the deadline count. A few seconds
-          # of read-back grace do not extend the pickup or authorization window.
-          while [ "$(date +%s)" -lt "$(( DEADLINE + 15 ))" ]; do
+          # The parent must have observed Ready in the original 60s. Give that
+          # pickup a separate 30s after the cutoff to complete the GO handoff.
+          handoff_deadline="$(( DEADLINE + 30 ))"
+          while [ "$(date +%s)" -lt "$handoff_deadline" ]; do
             if listing="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/artifacts?name=$name&per_page=2" 2>/dev/null)" &&
-               id="$(jq -er --arg name "$name" --argjson deadline "$DEADLINE" '
-                 [.artifacts[] | select(.name == $name and .expired == false and
-                   .size_in_bytes < 8192 and (.created_at | fromdateiso8601) < $deadline)] |
+               id="$(jq -er --arg name "$name" '
+                 [.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes < 8192)] |
                  select(length == 1) | first | .id' <<< "$listing")" &&
                [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]] &&
                api --location "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip" &&
@@ -129,10 +129,13 @@ jobs:
                  jq -e --arg parent "$PARENT" --arg attempt "$PARENT_ATTEMPT" --arg pr "$PR" \
                    --arg sha "$MERGE_SHA" --arg child "$GITHUB_RUN_ID" --arg deadline "$DEADLINE" \
                    --arg nonce "$nonce" \
-                   '. == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,row:"hades"}' >/dev/null &&
+                   '(.claimed_at | type == "number" and . == floor and
+                     . >= (($deadline | tonumber) - 60) and . < ($deadline | tonumber)) and
+                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,row:"hades"}' >/dev/null &&
                parent="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/1" 2>/dev/null)" &&
                jq -e --arg id "$PARENT" '(.id | tostring) == $id and .run_attempt == 1 and
-                 .status == "in_progress"' <<< "$parent" >/dev/null; then
+                 .status == "in_progress"' <<< "$parent" >/dev/null &&
+               [ "$(date +%s)" -lt "$handoff_deadline" ]; then
               exit 0
             fi
             sleep 2
@@ -153,14 +156,83 @@ jobs:
 
       - uses: ./.github/actions/macos-python
 
-      - name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
       - name: Build and verify diagnostic App
+        env:
+          MGT_PARENT_STATUS_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$MERGE_SHA"
           started=$SECONDS
           trap 'echo "Diagnostic App (hades): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          python3 -I - <<'PY'
+          import json
+          import os
+          import signal
+          import subprocess
+          import time
+          from http.client import HTTPException
+          from urllib.request import Request, urlopen
+
+          parent = int(os.environ["PARENT"])
+          attempt = int(os.environ["PARENT_ATTEMPT"])
+          token = os.environ.pop("MGT_PARENT_STATUS_TOKEN")
+          api, repo = os.environ["GITHUB_API_URL"], os.environ["GITHUB_REPOSITORY"]
+          request = Request(f"{api}/repos/{repo}/actions/runs/{parent}/attempts/{attempt}")
+          request.add_unredirected_header("Authorization", f"Bearer {token}")
+          request.add_header("Accept", "application/vnd.github+json")
+
+          def parent_finished():
+              try:
+                  with urlopen(request, timeout=4) as response:
+                      run = json.loads(response.read(65536))
+              except (HTTPException, OSError, ValueError):
+                  # A network error or unreadable response is not cancellation.
+                  return False
+              return (isinstance(run, dict) and run.get("id") == parent
+                      and run.get("run_attempt") == attempt and run.get("status") == "completed")
+
+          def stop_group(work):
+              # Only our newly created process session, never the listener or another job.
+              try:
+                  os.killpg(work.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  return
+              end = time.monotonic() + 4
+              while time.monotonic() < end:
+                  work.poll()
+                  try:
+                      os.killpg(work.pid, 0)
+                  except ProcessLookupError:
+                      return
+                  time.sleep(0.1)
+              try:
+                  os.killpg(work.pid, signal.SIGKILL)
+              except ProcessLookupError:
+                  pass
+              work.wait()
+
+          if parent_finished():
+              raise SystemExit("Parent PR attempt already finished; not starting the diagnostic.")
+
+          def terminate(signum, _frame):
+              raise SystemExit(128 + signum)
+
+          signal.signal(signal.SIGTERM, terminate)
+          work = subprocess.Popen(["/bin/bash", "-ec", """
+          bash Tools/ci_prerequisites/lua52.sh
           ./build.sh hades
           python3 Tools/verify_module_build.py hades --linked-sdk "$MGT_PACKAGING_SDK"
+          """], start_new_session=True)
+          try:
+              while True:
+                  try:
+                      result = work.wait(timeout=10)
+                      raise SystemExit(result if result >= 0 else 128 - result)
+                  except subprocess.TimeoutExpired:
+                      if parent_finished():
+                          stop_group(work)
+                          raise SystemExit("Parent PR attempt finished; stopped this diagnostic.")
+          finally:
+              if work.poll() is None:
+                  stop_group(work)
+          PY
