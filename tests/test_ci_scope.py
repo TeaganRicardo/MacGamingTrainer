@@ -359,6 +359,108 @@ def check_scenarios(root: Path) -> None:
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
 
 
+def check_closed_linux_group(root: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    def write(path: str, text: str) -> None:
+        output = root / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text)
+
+    def commit() -> str:
+        git("add", "-A")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    registry = "Tools/ci_linux_only_tests.json"
+    manifest = "Modules/alpha/module.json"
+    private = "Modules/alpha/tests/fixtures/portable_case.py"
+    mac_test = "Modules/alpha/tests/test_macos.py"
+    entry_source = "from portable_case import value\nassert value > 0\n"
+    mac_source = 'MGT_PLATFORM = "macos"\n'
+    write(manifest, '{"id":"alpha"}')
+    write("app.json", '{"modules":["alpha"]}')
+    write(ALPHA, entry_source)
+    write(mac_test, mac_source)
+    write(private, "value = 1\n")
+    no_registry = commit()
+    write(registry, json.dumps({ALPHA: [private]}))
+    base = commit()
+    write(private, "value = 2\n")
+    write(ALPHA, entry_source + "assert value < 3\n")
+    commit()
+
+    expected_mac = [{"scope": "alpha", "shard": "1/1"}]
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        plan = ci_plan(base, root)
+        assert plan["run"] and plan["scopes"] == ["alpha"] and not plan["macos_jobs"]
+        assert not plan["app"] and not plan["diagnostics"]
+        assert "audited Linux-only test group" in plan["reason"]
+        assert ci_plan(no_registry, root)["macos_jobs"] == expected_mac, "cannot opt in from the PR"
+        assert ci_plan("missing-base", root)["macos_jobs"] == expected_mac
+
+    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
+        assert ci_plan(base, root)["macos_jobs"] == expected_mac, "full-ci and main retain macOS"
+
+    # Existing consumers are checked even when they are not touched by the PR.
+    for outside_use in ("from portable_case import value\n", "path = 'PORTABLE_CASE.py'\n"):
+        git("checkout", "-q", "--detach", base)
+        write(mac_test, mac_source + outside_use)
+        used_base = commit()
+        write(private, "value = 2\n")
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            assert ci_plan(used_base, root)["macos_jobs"] == expected_mac, outside_use
+
+    # A lane change in either direction is not a known Linux-only edit.
+    for lane in ("macos", "both"):
+        git("checkout", "-q", "--detach", base)
+        write(ALPHA, f'MGT_PLATFORM = "{lane}"\n' + entry_source)
+        lane_base = commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            assert ci_plan(base, root)["macos_jobs"], lane
+        write(ALPHA, entry_source)
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            assert ci_plan(lane_base, root)["macos_jobs"] == expected_mac, lane
+
+    for unsafe in ("shared", "unknown", "rename", "delete", "symlink", "packaged"):
+        git("checkout", "-q", "--detach", base)
+        if unsafe == "packaged":
+            # Package the fixture through a differently named link. A textual
+            # consumer scan alone cannot establish the archive build plan.
+            alias = root / "Modules/alpha/data/packaged.py"
+            alias.parent.mkdir()
+            alias.symlink_to("../tests/fixtures/portable_case.py")
+            write(manifest, json.dumps({"id": "alpha", "appResources": [
+                {"source": "data/packaged.py", "destination": "packaged.py"},
+            ]}))
+        comparison = commit() if unsafe == "packaged" else base
+        write(private, "value = 2\n")
+        if unsafe == "shared":
+            write("tests/fixtures/shared.py", "value = 2\n")
+        elif unsafe == "unknown":
+            write("Modules/alpha/tests/fixtures/uncatalogued.py", "value = 1\n")
+        elif unsafe == "rename":
+            (root / private).rename(root / private.replace("portable_case", "moved_case"))
+        elif unsafe == "delete":
+            (root / private).unlink()
+        elif unsafe == "symlink":
+            (root / private).unlink()
+            (root / private).symlink_to("../test_alpha.py")
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            plan = ci_plan(comparison, root)
+        assert plan["macos_jobs"] == expected_mac, (unsafe, plan)
+        if unsafe == "packaged":
+            assert plan["diagnostics"] == ["alpha"]
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-portable-") as temporary:
+    check_closed_linux_group(Path(temporary))
+
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))
 
