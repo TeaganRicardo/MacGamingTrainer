@@ -10,7 +10,7 @@ from .error_presentation import Hades2ValueError
 from .save_mutation_utils import owner as lua_owner
 from .localization import official_display_names
 from .save_document import AmbiguousLuaKeyError, LuaTable
-from .save_native_ids import (
+from .save_id_catalog import (
     NPC_INTERACTION_IDS,
     OBJECTIVE_IDS,
     SPECIAL_INTERACTION_FUNCTIONS,

@@ -19,7 +19,7 @@ from types import MappingProxyType
 from .error_presentation import Hades2ValueError
 from .localization import _sjson_unescape, _clean_display_name
 from .save_document import AmbiguousLuaKeyError, LuaTable
-from .save_native_ids import STORY_RESET_TEXT_IDS
+from .save_id_catalog import STORY_RESET_TEXT_IDS
 
 _SOURCE_HASHES = "installed_source_hashes.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -712,7 +712,7 @@ class NativeDialogueInvestigation:
         """Read lifecycle companions beside the existing physical quest action."""
         self._refresh()
         from .localization import official_display_names
-        from .save_native_ids import QUEST_IDS
+        from .save_id_catalog import QUEST_IDS
 
         zh = language == 'zh-CN'
         try:

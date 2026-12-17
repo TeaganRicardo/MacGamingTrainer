@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
 
 from core.module_manifest import GameModuleManifest
-from games.hades2 import config, save_advanced, save_native_ids, save_quest_rewards
+from games.hades2 import config, save_advanced, save_quest_rewards
 from games.hades2.save_investigation import NativeDialogueInvestigation, supported_source_hashes
 from games.hades2.save_document import LuaTable
 from games.hades2.save_workspace import Hades2SaveWorkspace
@@ -87,8 +87,8 @@ assert dict(supported_source_hashes("questRewardOwners")) == REWARD_HASHES
 for consumer in ("save_investigation.py", "save_quest_rewards.py"):
     source = (ROOT / "Modules/hades2/backend" / consumer).read_text(encoding="utf-8")
     assert not re.search(r"\b[0-9a-f]{64}\b", source), consumer
-generated = (ROOT / "Modules/hades2/backend/save_native_ids.py").read_text(encoding="utf-8")
-assert not hasattr(save_native_ids, "QUEST_REWARD_OWNER_SHA256")
+generated = (ROOT / "Modules/hades2/data/save_native_ids.json").read_text(encoding="utf-8")
+assert "QUEST_REWARD_OWNER_SHA256" not in generated
 assert STORY_HASH not in generated
 
 with tempfile.TemporaryDirectory(prefix="mgt-source-hashes-game-") as temporary:

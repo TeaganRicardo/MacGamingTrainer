@@ -1,6 +1,7 @@
 """The pinned native Save identity generator must remain executable/reproducible."""
 
 import hashlib
+import json
 import subprocess
 import sys
 import tempfile
@@ -9,11 +10,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
-from games.hades2.save_native_ids import (
+from games.hades2.save_id_catalog import (
     QUEST_IDS, RESOURCE_IDS, NPC_INTERACTION_IDS, OBJECTIVE_IDS,
     STORY_RESET_TEXT_IDS, SPECIAL_INTERACTION_FUNCTIONS, OBJECTIVE_LOCALIZATION_IDS,
 )
 from games.hades2.save_long_term import _SPECIAL_ACTIONS
+
+MODULE = ROOT / "Modules/hades2"
+GENERATOR = MODULE / "tools/generate_hades2_save_ids.py"
+resources = subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, "--swift-resources"])
+assert resources == (MODULE / "worker/Hades2SaveResources.generated.swift").read_bytes()
 
 assert "QuestHelpOdysseus" in QUEST_IDS
 assert "DreamPoints" in RESOURCE_IDS
@@ -60,34 +66,30 @@ with tempfile.TemporaryDirectory(prefix="mgt-native-save-ids-") as temp:
     )
     native_sources = {path: path.read_bytes() for path in scripts.glob("*.lua")}
     expected = {
-        "QUEST_IDS": frozenset({"QuestExample"}),
-        "RESOURCE_IDS": frozenset({"DreamPoints"}),
-        "NPC_INTERACTION_IDS": frozenset({"NPC_Hecate_01", "NPC_Child_01"}),
-        "OBJECTIVE_IDS": frozenset({"GiftPrompt", "WeaponCast"}),
-        "STORY_RESET_TEXT_IDS": frozenset({"HecatePostTrueEnding01", "HecatePostEpilogue01"}),
+        "questIDs": ["QuestExample"],
+        "resourceIDs": ["DreamPoints"],
+        "npcInteractionIDs": ["NPC_Child_01", "NPC_Hecate_01"],
+        "objectiveIDs": ["GiftPrompt", "WeaponCast"],
+        "storyResetTextIDs": ["HecatePostEpilogue01", "HecatePostTrueEnding01"],
     }
     # The shipped native scripts have CRLF line endings. Every family must
     # regenerate identically from LF, CRLF and CR inputs, with raw-byte hashes.
     for newline in (b"\n", b"\r\n", b"\r"):
         for path, original in native_sources.items():
             path.write_bytes(original.replace(b"\n", newline))
-        generated = subprocess.check_output(
-            [sys.executable, str(ROOT / "Modules/hades2/tools/generate_hades2_save_ids.py"),
-             str(scripts)], text=True,
-        )
-        namespace = {}
-        exec(compile(generated, "<native-save-identity-catalog>", "exec"), namespace)
+        generated = subprocess.check_output([sys.executable, GENERATOR, scripts], text=True)
+        catalog = json.loads(generated)
         for name, ids in expected.items():
-            assert namespace[name] == ids, (name, newline)
-        assert namespace["SPECIAL_INTERACTION_FUNCTIONS"] == {
-            "NPC_Giftable": ("SpecialInteractSalute",),
-            "NPC_Hecate_01": ("SpecialInteractSalute",),
-            "NPC_Child_01": ("HugZagreus",),
+            assert catalog[name] == ids, (name, newline)
+        assert catalog["specialInteractionFunctions"] == {
+            "NPC_Giftable": ["SpecialInteractSalute"],
+            "NPC_Hecate_01": ["SpecialInteractSalute"],
+            "NPC_Child_01": ["HugZagreus"],
         }
-        assert namespace["OBJECTIVE_LOCALIZATION_IDS"] == {"GiftPrompt": "Objective_GiveGift"}
+        assert catalog["objectiveLocalizationIDs"] == {"GiftPrompt": "Objective_GiveGift"}
         for name in ("QuestData.lua", "ResourceData.lua", "ObjectiveData.lua"):
             raw_sha = hashlib.sha256((scripts / name).read_bytes()).hexdigest()
-            assert f"{name} SHA-256 {raw_sha}" in generated, (name, newline)
+            assert catalog["sourceSHA256"][name] == raw_sha, (name, newline)
         # The trusted StoryReset digest has one owner: the supported-build snapshot.
         reset_sha = hashlib.sha256((scripts / "StoryResetData.lua").read_bytes()).hexdigest()
         assert reset_sha not in generated, newline

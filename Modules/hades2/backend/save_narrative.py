@@ -7,7 +7,7 @@ Native event resets retain their distinct verified companion-owner operation.
 from . import save_advanced
 from .error_presentation import Hades2ValueError
 from .localization import official_display_names
-from .save_native_ids import QUEST_IDS, STORY_RESET_TEXT_IDS
+from .save_id_catalog import QUEST_IDS, STORY_RESET_TEXT_IDS
 from .save_document import AmbiguousLuaKeyError, LuaTable
 
 
