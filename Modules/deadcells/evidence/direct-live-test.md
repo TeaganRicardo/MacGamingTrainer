@@ -299,3 +299,31 @@ Built upstream HashLink 1.10 (`bcbaaddc7433341b1e4813e2c6b8d913db2a02b1`) as pur
 3. Rosetta 2 JIT cache invalidation (`spike Q4`) passed cleanly across Variants A, B, and C — including after 100k hot-loop warmup and simultaneous on-stack patching/reversion — and the ±2 GiB near-address `mmap` probe succeeded 50/50 on attempt 1 under macOS ASLR.
 
 Phase 2 Route C (`#1721` → `#1722` → `#1723` → `#1724`) is unblocked; `Modules/deadcells/evidence/direct-inventory.md` §7 Steps 2–6 are superseded.
+
+### Unified Signed App Real-Game Qualification (#1725) · 2026-12-17 — **PASS (Windowed / Game Mode Off)**
+
+- **Date:** 2026-12-17
+- **Host:** `Gaos-MacBook-Pro.local`, Apple Silicon (`arm64`), `macOS 27.0.1` (`BuildVersion 26A434`), `DevToolsSecurity -status`: `Developer mode is currently disabled` (build host with Xcode installed; separate clean runtime Mac without Xcode/CLT remains unverified).
+- **Commit & Artifact Under Test:**
+  - Commit: `d26893a5` (`main`, post-`#1724` Dead Cells Swift Direct cutover `#1779`)
+  - Unified App: `Mac Gaming Trainer.app` (`hades2`, `hades`, `deadcells` — all Swift workers, verified Python-free via `Tools/verify_module_build.py all --probe-local-workers --require-python-free`)
+  - Unified App ZIP SHA-256: `ea98a4096554a82a051d19bef21926ce385fc19c1c6ca312984c2c306ef682c6`
+- **Target Process:** Dead Cells launched independently via Steam (`steam://rungameid/588650`), `pid=73619`, `x86_64` UUID `69A2D36C-E89D-3670-865A-5BF8FB158DA9`. Active run: `runId=1`, `levelId="Bridge"`, `sceneId=409`, `row_count=47`, initial `money=17277`, `cells=1`.
+
+| Check | Result | Measured Timing / Details |
+| --- | --- | --- |
+| Packaged `deadcells-worker` `hello` | PASS | `17.97 ms` |
+| Cold attach (`live_state`, Route C JIT + 60-fn patch) | PASS | `1820.16 ms` (`phase="ready"`, `47` rows) |
+| Sustained `live_state` reads (`n=10`) | PASS | median `49.86 ms` (min `45.25 ms`, max `63.20 ms`) |
+| Money write + restore (`17277 → 17400 → 17277`) | PASS | `50.23 ms` / `49.46 ms` |
+| Cells write + restore (`1 → 6 → 1`) | PASS | `49.83 ms` / `52.27 ms` |
+| R-flags (`invincible`, type-safe `infiniteGold`, `gameSpeed=1.25`) | PASS | `47.26 ms` / `48.32 ms` / `49.10 ms` |
+| `live_disable(resetDesired=true)` | PASS | `49.66 ms` (all flags and speed cleanly reset to defaults) |
+| Encounter action (`live_encounter` `reveal`, `runId=1`, `sceneId=409`) | PASS | `65.56 ms` (`mapRevealed=true`) |
+| Connected `diagnostics` | PASS | `ok=true` |
+| Save Editor inventory (read-only) | PASS | `71.83 ms` (`32` sources found) |
+| Workshop catalog (`workshop_catalog` against Steam `res.pak`) | PASS | `2026.97 ms` (`ok=true`, `sourcePath` + `rules`) |
+| Warm reconnect (new `deadcells-worker` process, no second attach) | PASS | `408.47 ms` (`money=17277`) |
+| Clean quit (`SIGTERM` on `pid=73619`) | PASS | Exited cleanly |
+
+- **Scope & Remaining Gaps:** Tested windowed with Game Mode Off on the owner's build Mac. Game Mode On, destructive Save Editor write/reload, Workshop export apply, and an independent clean runtime Mac without Xcode/CLT remain unverified.

@@ -59,3 +59,27 @@ python3 Modules/hades2/tests/hades2_offline_rollback.py ../mgt-before-hades2-swi
 At `b6788a0f`, the Host received 44 successful replies across six sequential worker sessions. Each case shared one disposable home across Swift → pre-switch Python → Swift. The workers loaded each other's profiles and shortcuts after changing the active preference to the opposite value. Both selected and opened `Profile2_Temp.sav` with the expected SHA-256 when its validation marker was one nanosecond newer than the main file.
 
 The two cases seeded unknown and confirmed recovery records. With synthetic process presence, both versions reported `restart_required` with the original outcome and request ID. Passive observation did not surface a stale action. Save files and journal stayed byte-identical after each session. This checks Host replies, not rendered UI, game actions, Save writes, live recovery or signed release artifacts.
+
+## Unified Signed App Real-Game Qualification (#1725) · 2026-12-17 — **PASS (Partial In-Run / Game Mode Off)**
+
+- **Date:** 2026-12-17
+- **Host:** `Gaos-MacBook-Pro.local`, Apple Silicon (`arm64`), `macOS 27.0.1` (`BuildVersion 26A434`), `DevToolsSecurity -status`: `Developer mode is currently disabled` (build host with Xcode installed; separate clean runtime Mac without Xcode/CLT remains unverified).
+- **Commit & Artifact Under Test:**
+  - Commit: `d26893a5` (`main`)
+  - Unified App: `Mac Gaming Trainer.app` (`hades2`, `hades`, `deadcells` — all Swift workers, verified Python-free via `Tools/verify_module_build.py all --probe-local-workers --require-python-free`)
+  - Unified App ZIP SHA-256: `ea98a4096554a82a051d19bef21926ce385fc19c1c6ca312984c2c306ef682c6`
+- **Target Process:** Hades II launched independently via Steam (`steam://rungameid/1145350`), `pid=83156`, `arm64` UUID `35CD2E50-2D78-3A63-835B-3EB1224C6D65` (pre-prepared ad-hoc binary with `com.apple.security.get-task-allow=true`). Tested in-run (`scene="run"`).
+
+| Check | Result | Measured Timing / Details |
+| --- | --- | --- |
+| Packaged `hades2-worker` `hello` + `scan` | PASS | `24.55 ms` / `3.10 ms` (`ok=true`) |
+| Cold `connect` (in-run, Mach attach) | PASS | `437.54 ms` (`ok=true`, `pid=83156`, `scene="run"`, zero macOS debugging approval prompt) |
+| Sustained in-run `status` reads (`n=10`) | PASS | median `32.12 ms` (min `26.51 ms`, max `34.07 ms`) |
+| `set_desired` (`invincibility=true`, Process Time Warp `gameSpeed=1.25`) | PASS | `22.71 ms` / `5.21 ms` (`ok=true`) |
+| `disable_all` | PASS | `26.92 ms` (`ok=true`) |
+| Connected `diagnostics` | PASS | `212.58 ms` (`ok=true`) |
+| Save Editor inventory (read-only) | PASS | `26.41 ms` (`3` sources, default `Profile1_Temp.sav`) |
+| `disconnect` + post-disconnect warm reconnect (Worker 2) | PASS | `3.01 ms` / `473.73 ms` (`ok=true`, `connected=true`, `scene="run"`) |
+
+- **Scope & Remaining Gaps:** Tested windowed/borderless with Game Mode Off on the owner's build Mac. In-run `set_vital`/`lock_vital` were skipped by the test script's status field lookup (`orig_hp=None`); main-menu cold connect, Trait Tray mutation, destructive Save Editor write/reload, Game Mode On, and an independent clean runtime Mac without Xcode/CLT remain unverified.
+
