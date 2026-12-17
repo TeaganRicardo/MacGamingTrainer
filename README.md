@@ -27,7 +27,9 @@ On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the t
 
 ## Dead Cells
 
-Launch Dead Cells from the trainer and enter a run for live controls. A game started outside the trainer cannot be attached. Before launch you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
+Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Build and test scripts still use Python.
+
+On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Restart Dead Cells after an unknown outcome. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
 
 ## Build
 

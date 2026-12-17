@@ -54,9 +54,9 @@ let context = TrainerGameContext<DeadCellsGameModule>(
 let model = context.model
 wait("the backend did not start") { model.hostActionsEnabled }
 
-// The Host owns the launch, but starting the trainer alone must not show it connected.
-if model.connectionMode != .launchOwned || model.connected {
-    fail("Dead Cells should offer a launch-owned connection and start disconnected")
+// Direct attachable mode: starting the trainer alone must not show it connected.
+if model.connectionMode != .attachable || model.connected {
+    fail("Dead Cells should offer an attachable connection and start disconnected")
 }
 
 // Health, Cells and Gold give the same reason in the page and in search.

@@ -288,9 +288,10 @@ struct DeadCellsLiveMismatch: Error {
     let stateful: Bool
 }
 
-/// A live run reached without the launch-time overlay (#1359). Only a build
-/// that supplies one routes live commands to it; the product does not yet.
+/// A live run reached over the Direct route (#1724).
 protocol DeadCellsLiveRoute: AnyObject {
+    /// Launch Dead Cells via Steam when no instance is running.
+    func launch() throws
     /// Connect to the running game on first use, then read it.
     func observe() throws -> DeadCellsLiveRead
     /// Write one plain field in the observed run and confirm it by readback.
@@ -299,4 +300,10 @@ protocol DeadCellsLiveRoute: AnyObject {
     func perform(_ request: DeadCellsLiveRequest,
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
     func close()
+}
+
+extension DeadCellsLiveRoute {
+    func launch() throws {
+        throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
+    }
 }

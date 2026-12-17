@@ -146,7 +146,6 @@ final class DeadCellsModel: TrainerHostModel {
         if disconnectCheck == .unknown { return .init(key: "deadcells.live.unknownOutcome") }
         if case .refused(let reason) = disconnectCheck { return reason }
         if detached || recheckingPID != nil { return statusTitle }
-        if gameRunning { return .init(key: "deadcells.status.externalGame") }
         return .init(key: "deadcells.status.connectionUnavailable")
     }
 
@@ -162,32 +161,29 @@ final class DeadCellsModel: TrainerHostModel {
         return issues
     }
 
-    var connectionMode: TrainerHostConnectionMode { .launchOwned }
+    var connectionMode: TrainerHostConnectionMode { .attachable }
     var launchActionFromHost: (@MainActor () -> Void)? { launchGame }
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
-        let launchTitle = TrainerTextToken(key: "host.launchGame")
         if admission.requiresTargetRestart && gameRunning {
-            return .unavailable(title: launchTitle, reason: connectionDetailText)
+            return .unavailable(title: .init(key: "host.connectGame"), reason: connectionDetailText)
         }
         if liveReady {
             return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil,
                            perform: disconnectFromHost)
         }
-        if detached {
-            return .action(title: .init(key: "host.connectGame"), enabled: unavailableReason(.liveState) == nil,
-                           perform: { self.connectFromHost(reason: .manual) })
-        }
         if recheckingPID != nil {
             return .action(title: .init(key: "host.refreshStatus"), enabled: unavailableReason(.liveState) == nil,
                            perform: refreshFromHost)
         }
-        if launching || live?.pid != nil {
+        if launching || live?.phase == .waiting {
             return .action(title: statusTitle, enabled: false)
         }
         if gameRunning {
-            return .unavailable(title: launchTitle, reason: .init(key: "deadcells.status.exitBeforeLaunch"))
+            return .action(title: .init(key: "host.connectGame"), enabled: unavailableReason(.liveState) == nil,
+                           perform: { self.connectFromHost(reason: .manual) })
         }
-        return .action(title: launchTitle, enabled: unavailableReason(.liveLaunch) == nil, perform: launchGame)
+        return .action(title: .init(key: "host.launchGame"), enabled: unavailableReason(.liveLaunch) == nil,
+                       perform: launchGame)
     }
     var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
     var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
@@ -269,11 +265,22 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard reason == .manual, detached, hostActionsEnabled, !admission.requiresTargetRestart,
-              let pid = sessionPID, unavailableReason(.liveState) == nil else { return }
-        connectionChange = .reconnect(pid: pid)
-        send(.liveState, operation: "host.connectGame", announceSuccess: false,
-             completion: { [weak self] _ in self?.connectionChange = nil })
+        guard hostActionsEnabled, !admission.requiresTargetRestart, !liveReady, !launching,
+              unavailableReason(.liveState) == nil else { return }
+        if detached {
+            guard reason == .manual, let pid = sessionPID else { return }
+            connectionChange = .reconnect(pid: pid)
+            send(.liveState, operation: "host.connectGame", announceSuccess: false,
+                 completion: { [weak self] _ in self?.connectionChange = nil })
+            return
+        }
+        guard gameRunning, recheckingPID == nil, disconnectCheck == nil else { return }
+        runtimeIssue = nil
+        send(.liveState, operation: "host.connectGame", announceSuccess: false, completion: { [weak self] success in
+            guard let self, success else { return }
+            self.loadOfficialItemDescriptionsIfMissing()
+            if self.live?.phase == .waiting { self.startStartupProbe() }
+        })
     }
 
     func disconnectFromHost() {
