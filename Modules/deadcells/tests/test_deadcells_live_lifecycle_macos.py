@@ -843,7 +843,7 @@ if mode.hasPrefix("disconnect-") {
             precondition(card.primaryActionEnabled)
             card.performPrimaryAction()
             wait("manual recheck must not reconnect to a reused PID") {
-                !model.busy && model.connectionDetailText.key == "deadcells.status.externalGame"
+                !model.busy && model.connectionDetailText.key == "deadcells.status.connectionUnavailable"
             }
             precondition(requests().suffix(2) == ["live_state:readOnly", "live_state:readOnly"])
             precondition(model.live == nil && !model.connected)
