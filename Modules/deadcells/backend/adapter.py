@@ -1,5 +1,6 @@
-"""Dead Cells launch-owned live commands, profiles, Save Editor and Workshop."""
+"""Dead Cells launch-owned live commands, profiles and Workshop."""
 
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -8,8 +9,6 @@ from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
 from core.reply_target import ScopedReply, observation_target
-
-from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
 from .runtime.fields import CELL_DROP_MULTIPLIER_MAX, DROP_CHANCES, PREFERENCE_FLAGS, PREFERENCE_MULTIPLIERS
@@ -87,14 +86,17 @@ class DeadCellsAdapter(GameAdapter):
     _wardrobe_owner = None
 
     def __init__(self, context):
-        super().__init__(context)
+        # Offline Save is Swift-only. No spec means Core also refuses the
+        # legacy generic backup/restore commands instead of using a wider glob.
+        metadata = dict(context.public_metadata)
+        metadata.pop("saveManagement", None)
+        super().__init__(replace(context, public_metadata=metadata, save_management=None))
         self.desired = dict(DESIRED_DEFAULTS)
         self.preferences_pending = False
         self._live_error_state = None
         self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
         self._live = None
         self._live_catalog = {}
-        self.save_workspaces = make_settings_editor(lambda: self.save_service)
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
             schema_version=_PROFILE_SCHEMA_VERSION,
@@ -167,11 +169,6 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
-        if command.startswith('save_editor_'):
-            try:
-                return self.dispatch_save_editor(command, params)
-            except ValueError as error:
-                raise _invalid_value() from error
         if command.startswith('live_'):
             return self._live_command(command, params)
         if command == 'item_description_catalog' and not params:
