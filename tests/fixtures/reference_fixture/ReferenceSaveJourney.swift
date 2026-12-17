@@ -155,7 +155,11 @@ private func exerciseHistoricalReferenceSaves(home: URL, gameID: String, spec: S
                 "warning": NSNull(), "hasChildren": false,
             ]
             let rows = page["rows"] as! [SaveObject]
-            precondition(rows.count == 1 && (rows[0] as NSDictionary).isEqual(to: goldRow))
+            // Compare the entire JSON response, without Foundation's platform-dependent collection bridging.
+            let actualRows = try JSONSerialization.data(withJSONObject: rows, options: .sortedKeys)
+            let expectedRows = try JSONSerialization.data(withJSONObject: [goldRow], options: .sortedKeys)
+            try SaveTransactionJourney.require(actualRows == expectedRows,
+                "\(name): historical Gold row mismatch: \(String(decoding: actualRows, as: UTF8.self))")
             try SaveTransactionJourney.require(slot.data() == actual, "Historical query changed bytes")
             return context
         }
