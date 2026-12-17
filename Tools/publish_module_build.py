@@ -17,7 +17,7 @@ def _verify_signature(app):
 
 
 def _copy_app(source, destination):
-    subprocess.run(['/bin/cp', '-R', str(source), str(destination)], check=True)
+    subprocess.run(['/bin/cp', '-pR', str(source), str(destination)], check=True)
     clean_signing_metadata(destination, destination.parent)
 
 
