@@ -126,4 +126,39 @@ enum DeadCellsLiveFields {
     ]
 
     static let runeStateIDs = Set(runeState.map(\.id))
+
+    static let replaceableSlots: Set<String> = ["weapon1", "weapon2", "skill1", "skill2", "backpack"]
+
+    /// Boolean settings the overlay's APPLY_PREFERENCES mask carries, in bit order.
+    static let preferenceFlags = [
+        "stopGameTime", "lifeLock", "noMalaise", "unlimitedJumps", "invincible", "noSkillCooldowns",
+        "noKnockback", "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire", "infiniteGold",
+        "infiniteCells", "infiniteAmmo", "freeMovement", "ignoreDoorConditions", "revealHidden",
+    ]
+    /// APPLY_PREFERENCES multiplier slots, in packed wire order.
+    static let preferenceMultipliers = ["gameSpeed", "movementSpeed", "damageMultiplier"]
+    static let lootChances = ["equipmentDropChance", "extraFoodDropChance", "extraGemDropChance"]
+    static let dropChances = lootChances + ["blueprintDropChance"]
+
+    /// Pinned ordinary gear and outfit blueprints the discovery action may reveal.
+    static let discoverableGearBlueprints = [
+        "Anathema", "BarrelLauncher", "CupidityDagger", "HeavyAxe", "IceShield", "Misericord",
+        "MoneyShooter", "OilSword", "SpikedBoots", "Tombstone", "Whip",
+    ]
+    static let discoverableOutfitBlueprints = [
+        "GuillainThief", "PrisonerCrossbowMan", "PrisonerKamikaze", "PrisonerSkeleton",
+    ]
+    static let discoverableBlueprints = discoverableGearBlueprints + discoverableOutfitBlueprints
+}
+
+extension DeadCellsLiveBound {
+    var integer: Int? {
+        if case .integer(let value) = self { return value }
+        return nil
+    }
+
+    var number: Double? {
+        if case .number(let value) = self { return value }
+        return nil
+    }
 }

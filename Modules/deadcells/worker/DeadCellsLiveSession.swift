@@ -65,6 +65,12 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         return try keeping(session) { try session.set(write) }
     }
 
+    func perform(_ request: DeadCellsLiveRequest,
+                 verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
+        guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
+        return try keeping(session) { try session.perform(request, verdict: verdict) }
+    }
+
     func revert() throws -> UInt32 {
         guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
         return try keeping(session) { try session.revert() }
@@ -128,7 +134,6 @@ final class DeadCellsLiveSession {
     private static let restartRequired = WorkerFailure("restart_required", "deadcells.live.unknownOutcome")
 
     private struct Refused: Error { let refusal: DeadCellsLiveRefusal }
-    private enum Verdict { case accepted, stale, contradicted }
 
     let target: BackendTarget
     private let endpoint: MailboxEndpoint
@@ -209,7 +214,13 @@ final class DeadCellsLiveSession {
         do {
             return try exchange("status", deadline: deadline, packet: {
                 DeadCellsLivePacket.encode(sequence: $0, operation: DeadCellsLivePacket.status)
-            }, verdict: { _ in .accepted })
+            }, verdict: { receipt in
+                // An opaque or incomplete observation does not confirm a ready snapshot.
+                guard let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens,
+                                                                 sequence: receipt.sequence),
+                      observation.outcome == "-" || observation.outcome == "blocked" else { return .contradicted }
+                return .accepted
+            })
         } catch let refused as Refused where refused.refusal == .notInRun {
             // Nothing may be written to the last run now.
             if let owner = session.binding, let previous = session.observed {
@@ -241,6 +252,25 @@ final class DeadCellsLiveSession {
         }
     }
 
+    /// One journaled live command in the observed run. The verdict classifies
+    /// the decoded receipt before the journal is confirmed; a contradiction
+    /// leaves the record unknown and fences the process.
+    func perform(_ request: DeadCellsLiveRequest,
+                 verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(Self.exchangeSeconds))
+        guard session.observed != nil, session.ready else {
+            throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
+        }
+        do {
+            return try exchange(request.method, deadline: deadline, packet: { sequence in
+                DeadCellsLivePacket.encode(sequence: sequence, operation: request.operation, value: request.value,
+                                           run: request.run, target: request.target, payload: request.payload)
+            }, verdict: verdict)
+        } catch let refused as Refused {
+            throw refused.refusal.failure
+        }
+    }
+
     /// True once a ready mailbox is leased; false only for a verified absence.
     private func acquireLease(_ owner: Session.Binding, _ deadline: ContinuousClock.Instant) throws -> Bool {
         guard valid(owner, deadline) else { throw Self.disconnected }
@@ -258,7 +288,7 @@ final class DeadCellsLiveSession {
     /// stays unknown unless the consumer proves that nothing ran or a decoded
     /// receipt confirms it. Nothing is ever sent again for an unknown one.
     private func exchange(_ method: String, deadline: ContinuousClock.Instant, packet: (UInt64) -> Data?,
-                          verdict: (DeadCellsLiveReceipt) -> Verdict) throws -> DeadCellsLiveRead {
+                          verdict: (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let owner = session.binding, let lease, valid(owner, deadline) else { throw Self.disconnected }
         let pending: RecoveryRequest
         do { pending = try journal.begin(owner.lifetime, method: method) }
@@ -307,7 +337,17 @@ final class DeadCellsLiveSession {
             throw unknown("Unrecognized Dead Cells \(method) receipt")
         }
         let outcome = verdict(receipt)
-        guard outcome != .contradicted else { throw unknown("The \(method) receipt contradicts its readback") }
+        var refusal: (failure: WorkerFailure, stateful: Bool)?
+        switch outcome {
+        case .contradicted:
+            throw unknown("The \(method) receipt contradicts its readback")
+        case .accepted, .stale:
+            break
+        case .targetChanged(let failure), .mismatch(let failure):
+            refusal = (failure, true)
+        case .refused(let failure):
+            refusal = (failure, false)
+        }
         let confirmation: [String: Any] = ["method": method, "ackSequence": reply.sequence, "runId": Int(receipt.runID)]
         guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else {
             throw unknown("Cannot record the \(method) receipt")
@@ -321,7 +361,11 @@ final class DeadCellsLiveSession {
             throw retire(WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)))
         }
         let pid = owner.lifetime.pid
-        if outcome == .stale { throw DeadCellsLiveStale(pid: pid, receipt: receipt) }
+        if case .stale = outcome { throw DeadCellsLiveStale(pid: pid, receipt: receipt) }
+        if let refusal {
+            throw DeadCellsLiveMismatch(pid: pid, receipt: receipt, failure: refusal.failure,
+                                        stateful: refusal.stateful)
+        }
         return .ready(pid: pid, receipt: receipt)
     }
 

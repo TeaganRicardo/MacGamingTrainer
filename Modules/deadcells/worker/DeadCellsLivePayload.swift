@@ -22,10 +22,23 @@ struct DeadCellsLivePresenter {
 
     mutating func confirmed(_ observation: DeadCellsLiveObservation, pid: Int32,
                             catalog: DeadCellsLiveCatalog) -> [String: Any]? {
-        guard var live = observation.confirmedJSON(pid: pid) else {
+        guard let live = observation.confirmedJSON(pid: pid) else {
             reset()
             return nil
         }
+        return project(live, observation: observation, pid: pid, catalog: catalog)
+    }
+
+    /// Projects the state of a confirmed action receipt whose outcome the
+    /// caller has already classified.
+    mutating func live(_ observation: DeadCellsLiveObservation, pid: Int32,
+                       catalog: DeadCellsLiveCatalog) -> [String: Any] {
+        project(observation.json(pid: pid), observation: observation, pid: pid, catalog: catalog)
+    }
+
+    private mutating func project(_ initial: [String: Any], observation: DeadCellsLiveObservation,
+                                  pid: Int32, catalog: DeadCellsLiveCatalog) -> [String: Any] {
+        var live = initial
         let ownedDLC = Set(observation.ownedDLC)
         live["exitChoices"] = catalog.exitChoices(from: observation.encounter.levelID, ownedDLC: ownedDLC)
             .map { ["id": $0.id, "title": $0.title, "names": $0.names] as [String: Any] }
