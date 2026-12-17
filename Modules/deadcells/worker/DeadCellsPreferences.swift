@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Persisted setting keys belong to the game adapter; control and shortcut IDs

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// The worker's live commands over the Direct route: the port of the adapter's
