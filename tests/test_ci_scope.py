@@ -3,12 +3,14 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+from ci_macos_overflow import assignments, offer, planned_jobs, require_results
 from ci_scope import artifact_plan, ci_plan, compare_test_run, documentation_only, proposed_tests, scheduled_tests
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
 
@@ -395,4 +397,173 @@ assert evidence["missing_from_plan"] == [UNKNOWN]
 assert evidence["unexpected_in_run"] == ["tests/other.py"]
 assert evidence["failed_outside_proposal"] == [BETA, SHARED]
 
+
+def check_mac_overflow() -> None:
+    """Same job inventory regardless of runner; only an exact local GO moves one row."""
+    def rejects(call, reason):
+        try:
+            call()
+        except ValueError as error:
+            assert reason in str(error), error
+        else:
+            raise AssertionError("Unexpectedly allowed: " + reason)
+
+    reference = "tests/test_approved_reference.py"
+    passive = "Modules/alpha/tests/test_approved_provider.py"
+    unknown = "Modules/alpha/tests/test_new_unqualified_journey.py"
+    with patch("ci_macos_overflow.ROUTINE_FIXTURES", frozenset({reference, passive})), patch(
+        "ci_macos_overflow.NATIVE_DIAGNOSTICS", frozenset({("alpha",)})
+    ):
+        check_mac_overflow_inventory(reference, passive, unknown, rejects)
+
+
+def check_mac_overflow_inventory(reference, passive, unknown, rejects) -> None:
+    plan = {
+        "run": True, "app": True, "diagnostics": ["alpha", "beta"],
+        "macos_jobs": [{"scope": "core", "shard": "1/1"}, {"scope": "alpha", "shard": "1/1"}],
+    }
+    inventory = {"test:core:1/1": [reference], "test:alpha:1/1": [passive, unknown]}
+    kinds = {"package", "test", "diagnostic"}
+    jobs = planned_jobs(plan, inventory, upload_archive=True)
+    package, routine, mixed = jobs
+    assert package.diagnostics == ("alpha", "beta")
+    assert offer(jobs, trusted=True, qualified_kinds=kinds) == package
+    assert offer(jobs, trusted=False, qualified_kinds=kinds) is None
+
+    # No pickup or declined work leaves the full hosted inventory. Uncertain
+    # GO is not a pre-start abort and must not launch a duplicate copy.
+    assert assignments(jobs, package, "not_started") == (jobs, None)
+    rejects(lambda: assignments(jobs, package, "uncertain"), "authorization is unknown")
+    rejects(lambda: assignments(jobs, None, "committed"), "authorization is unknown")
+    hosted, local = assignments(jobs, package, "committed")
+    assert hosted == (routine, mixed) and local == package
+
+    sha = "a" * 40
+    parent, child, attempt = 123, 456, 1
+
+    def result(job, executor="hosted"):
+        return {
+            "job": job.key, "sha": sha, "executor": executor,
+            "run_id": parent if executor == "hosted" else child, "attempt": attempt,
+            "conclusion": "success", "tests": list(job.tests),
+            "verified_diagnostics": list(job.diagnostics),
+            "runner_id": 22 if executor == "local" else 99,
+            "sdk": "27.3",
+        }
+
+    def require(hosted, local, results, *, local_child=child):
+        require_results(
+            hosted, local, sha=sha, parent_run=parent, attempt=attempt,
+            local_child=local_child, results=results,
+        )
+
+    digest = "b" * 64
+    local_zip = {
+        **result(package, "local"), "verified_archive_sha256": digest, "artifact_sha256": digest,
+    }
+    survivors = [result(routine), result(mixed)]
+    require(hosted, local, survivors + [local_zip])
+    rejects(lambda: require(hosted, local, survivors), "Missing, duplicate or unexpected")
+    rejects(lambda: require(hosted, local, survivors + [local_zip, result(package)]), "duplicate")
+    for override in (
+        {"conclusion": "failure"}, {"conclusion": "cancelled"}, {"conclusion": "skipped"},
+        {"sha": "c" * 40}, {"run_id": child + 1}, {"attempt": 2},
+        {"executor": "hosted"},
+    ):
+        rejects(lambda: require(hosted, local, survivors + [{**local_zip, **override}]), "did not succeed")
+    for override in ({"sdk": "27.2"}, {"runner_id": 23}):
+        rejects(lambda: require(hosted, local, survivors + [{**local_zip, **override}]), "Unqualified local")
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_diagnostics": ["alpha"]}]),
+            "Verified diagnostics do not match")
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_archive_sha256": ""}]),
+            "No verified extracted package")
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "artifact_sha256": "d" * 64}]),
+            "Published artifact does not match")
+    rejects(lambda: require(hosted, local, survivors + [local_zip], local_child=parent), "Local child is missing")
+
+    # Non-uploaded package work still needs real extraction; omitted upload is
+    # accepted only when selected by the original plan.
+    no_upload, *_ = planned_jobs(plan, inventory, upload_archive=False)
+    require(hosted, no_upload, survivors + [{**result(no_upload, "local"), "verified_archive_sha256": digest}])
+
+    only_tests = {**plan, "app": False, "diagnostics": []}
+    jobs = planned_jobs(only_tests, inventory, upload_archive=False)
+    assert offer(jobs, trusted=True, qualified_kinds=kinds) == routine
+    portion = offer((mixed,), trusted=True, qualified_kinds=kinds)
+    assert portion is not None and portion.key == f"{mixed.key}:offline" and portion.tests == (passive,)
+    assert assignments((mixed,), portion, "not_started") == ((mixed,), None)
+    (remainder,), moved = assignments((mixed,), portion, "committed")
+    assert moved == portion and remainder.key == f"{mixed.key}:hosted" and remainder.tests == (unknown,)
+    require((remainder,), moved, [result(remainder), result(portion, "local")])
+    rejects(lambda: require((remainder,), moved, [result(portion, "local")]), "Missing, duplicate or unexpected")
+    rejects(lambda: require((remainder,), moved, [{**result(remainder), "tests": [passive, unknown]},
+                                                 result(portion, "local")]), "Executed tests do not match")
+    hosted, local = assignments(jobs, routine, "committed")
+    assert hosted == (mixed,) and local == routine
+    require(hosted, local, [result(mixed), result(routine, "local")])
+    rejects(lambda: require(hosted, local, [result(mixed), {**result(routine, "local"), "tests": []}]),
+            "Executed tests do not match")
+    rejects(lambda: require(hosted, local, [result(mixed), {**result(routine, "local"), "tests": [reference, passive]}]),
+            "Executed tests do not match")
+
+    hosted, local = assignments(jobs, routine, "not_started")
+    require(hosted, local, [result(routine), result(mixed)], local_child=None)
+    rejects(lambda: require(hosted, local, [result(routine), result(mixed)], local_child=child), "No local work")
+    diagnostic_plan = {**plan, "app": False, "diagnostics": ["alpha", "beta"], "macos_jobs": []}
+    jobs = planned_jobs(diagnostic_plan, {}, upload_archive=False)
+    assert offer(jobs, trusted=True, qualified_kinds=kinds) == jobs[0]
+    assert offer(jobs[1:], trusted=True, qualified_kinds=kinds) is None
+    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:alpha:1/1": []}, False),
+            "nonempty, unique test inventory")
+    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:alpha:1/1": [reference]}, False),
+            "multiple planned shards")
+
+
+def check_exact_macos_execution(root: Path) -> None:
+    repository = Path(__file__).resolve().parents[1]
+    (root / "Tools").mkdir()
+    (root / "tests").mkdir()
+    for name in ("run_macos_checks.sh", "test_platform.py"):
+        shutil.copy2(repository / "Tools" / name, root / "Tools" / name)
+    first, second = "tests/test_approved.py", "tests/test_other.py"
+    for path in (first, second):
+        (root / path).write_text(
+            'MGT_PLATFORM = "macos"\n'
+            'import os\n'
+            'from pathlib import Path\n'
+            'with Path(os.environ["MGT_TEST_RECEIPT"]).open("a") as out:\n'
+            f'    out.write({(path + chr(10))!r})\n',
+            encoding="utf-8",
+        )
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "add", "Tools", "tests"], check=True)
+    manifest, receipt = root / "manifest", root / "executed"
+    environment = {**os.environ, "MGT_TEST_RECEIPT": str(receipt)}
+    environment.pop("GITHUB_STEP_SUMMARY", None)
+    environment.pop("MGT_CI_SCOPE_BASE", None)
+    cmd = ["bash", "Tools/run_macos_checks.sh", "--scope", "core"]
+
+    def run(expected: list[str], *, values: str | None, fails=False, shard=()):
+        receipt.write_text("")
+        selectors = []
+        if values is not None:
+            manifest.write_text(values, encoding="utf-8")
+            selectors = ["--exact", manifest]
+        result = subprocess.run([*cmd, *shard, *selectors], cwd=root, env=environment,
+                                text=True, capture_output=True)
+        assert (result.returncode != 0) == fails, (result.stdout, result.stderr)
+        assert receipt.read_text().splitlines() == expected, result
+
+    run([first, second], values=None)
+    run([first], values=f"{first}\n")
+    run([second], values=f"{second}\n")
+    for invalid in ("", "\n", f"{first}\n{first}\n", "tests/test_untracked.py\n"):
+        run([], values=invalid, fails=True)
+    run([], values=f"{second}\n", fails=True, shard=("--shard", "1/2"))
+
+
+check_mac_overflow()
+with tempfile.TemporaryDirectory(prefix="mgt-ci-exact-shard-") as temporary:
+    check_exact_macos_execution(Path(temporary))
+print("ci_macos_overflow_ok")
 print("ci_scope_shadow_ok")
