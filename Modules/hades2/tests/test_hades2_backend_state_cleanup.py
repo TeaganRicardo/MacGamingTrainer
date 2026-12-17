@@ -763,7 +763,7 @@ struct Main {
                     "invincibility": attemptedChord.payload,
                 ]
             ])
-            check(protectedModel.profileShortcutWarning?.key == "host.hotkeys.layoutUnavailable",
+            check(protectedModel.profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
                   "profile shortcut import did not report unavailable storage warning")
             check(corruptDefaults.object(forKey: "hades2.shortcut.action.invincibility") == nil,
                   "protected defaults recorded a shortcut write while read-only")

@@ -694,11 +694,16 @@ def test_hades2_management_views_contract() -> None:
     adapter_slice = hades2[hades2.index("struct Hades2ProfileManagerView") : hades2.index("struct Hades2DiagnosticsView")]
     assert "TrainerProfileManagerView(" in adapter_slice
     assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
-    for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile"):
-        assert command in adapter_slice
-    assert "ManagementError(model, localization: localization)" in adapter_slice
-    assert "model.profileShortcutWarning.map" in hades2
-    assert ".onDisappear { model.clearProfileShortcutWarning() }" in hades2
+    workbench = (ROOT / "Modules/hades2/frontend/Hades2View.swift").read_text(encoding="utf-8")
+    sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+    for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
+        assert command in sheet
+    assert "enabled: { model.canUseLocalManagement }" in sheet
+    assert "loadEnabled: { model.canEditDesired }" in sheet
+    assert "entries: section.entries" in adapter_slice
+    assert "activity.error.map" in adapter_slice
+    assert "section.warning.map" in adapter_slice
+    assert ".onDisappear { section.clearWarning() }" in adapter_slice
 
 
 if __name__ == "__main__":
