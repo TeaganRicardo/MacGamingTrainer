@@ -52,17 +52,11 @@ jobs:
                changes="$(curl --fail --silent --show-error --max-time 10 --max-filesize 8000000 \
                  --header "Authorization: Bearer $GH_TOKEN" \
                  --header "Accept: application/vnd.github+json" \
-                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$GITHUB_SHA?per_page=1&page=1")" &&
-               jq -e --arg base "$BASE_SHA" '
-                 def ordinary_path:
-                   type == "string" and (ascii_downcase | . != ".github" and (startswith(".github/") | not));
-                 .merge_base_commit.sha == $base and
-                 (.files | type == "array" and length < 300 and all(.[];
-                   (.filename | ordinary_path) and
-                   (.previous_filename == null or (.previous_filename | ordinary_path))))
-               ' <<< "$changes" > /dev/null; then
-            # GitHub returns at most 300 files; at that limit or on any API
-            # error use hosted. A rename into Hades from outside is not eligible.
+                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$GITHUB_SHA?per_page=1&page=2")" &&
+               jq -e --arg base "$BASE_SHA" '.merge_base_commit.sha == $base' <<< "$changes" > /dev/null; then
+            # Any owner PR, of any size and including .github changes, may use
+            # the Mac. Page 2 omits the file list, so the PR's size never matters.
+            # On any API error use hosted.
             local_mac=true
           fi
           echo "local_mac=$local_mac" >> "$GITHUB_OUTPUT"
