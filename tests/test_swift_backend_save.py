@@ -1,4 +1,4 @@
-"""Exercise atomic Save recovery and marker interchange on synthetic trees only."""
+"""Exercise Save recovery, marker interchange and Swift preference versions on synthetic trees."""
 
 import json
 from pathlib import Path
@@ -95,6 +95,7 @@ def main():
         subprocess.run([
             "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
+            ROOT / "Sources/Backend/State/VersionedDocumentStore.swift",
             ROOT / "Sources/Backend/State/LinuxSHA256.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
             ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
@@ -106,11 +107,12 @@ def main():
                                     budgets={"native.swift_save_transactions": 20.0})
             assert result.returncode == expected, (action, result.returncode)
 
-        launch_worker_fixture(
-            [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
-             "transactions", str(binary)], cwd=root, check=True, journey="native.swift_storage_transactions",
-            budgets={"native.swift_storage_transactions": 30.0},
-        )
+        for mode, seconds in (("transactions", 30.0), ("versions", 15.0)):
+            journey = f"native.swift_storage_{mode}"
+            launch_worker_fixture(
+                [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
+                 mode, str(binary)], cwd=root, check=True, journey=journey, budgets={journey: seconds},
+            )
         compare_paired_drafts(root, run)
         home = root / "main"
         run(home, "normal")
