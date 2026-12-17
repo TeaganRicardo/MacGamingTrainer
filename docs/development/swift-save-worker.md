@@ -57,8 +57,8 @@ to a game. A codec passing a case is not a product switch.
   `test_hades2_public_mutation_patches.py` checks the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.
-- **Dead Cells (#1372).** `test_deadcells_binary_editor.py` and
-  `test_deadcells_worker_binary.py` widen a profile scalar across its compact integer
+- **Dead Cells (#1372).** `test_deadcells_python_save.py` and
+  `test_deadcells_worker_save.py` widen a profile scalar across its compact integer
   boundary and compare every framed chunk, including an unsupported checkpoint and
   opaque future data. This does not establish live controls or Workshop Export parity.
 

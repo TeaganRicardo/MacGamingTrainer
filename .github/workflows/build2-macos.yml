@@ -101,6 +101,28 @@ jobs:
           echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
           echo "macos_jobs=$macos_jobs" >> "$GITHUB_OUTPUT"
 
+      - name: Report candidate main scope without applying it
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          MGT_CI_FULL: '0'
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          {
+            printf '\n### Main CI routing shadow\n\nCurrent checks remain full. This candidate does not select jobs.\n\n'
+            if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+              echo "Fallback: full (checkout did not match the push head)."
+            elif [[ ! "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ || "$PUSH_BEFORE" == "$GITHUB_SHA" ]]; then
+              echo "Fallback: full (no comparable before SHA)."
+            elif ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+              echo "Fallback: full (before SHA unavailable or not an ancestor)."
+            elif plan="$(timeout 15s python3 Tools/ci_scope.py --base "$PUSH_BEFORE" --plan)"; then
+              printf 'Base `%s`, head `%s`:\n\n```json\n%s\n```\n' "$PUSH_BEFORE" "$GITHUB_SHA" "$plan"
+            else
+              echo "Fallback: full (scope planner failed or timed out)."
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Only a planned standalone Hades diagnostic may borrow the Mac.
   claim_local:
     needs: [scope, route]

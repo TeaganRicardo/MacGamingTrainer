@@ -48,9 +48,9 @@ and numeric bits, depth and size bounds, bad headers and checksums. Malformed
 documents must emit their exact refusal and produce no edited copy. The old
 Python comparison runs separately over the same outputs.
 
-The Swift editor tests `test_hades_worker_save_reward.py` and
-`test_hades_worker_save_progress.py` now check the written SGB1 header, checksum
-and complete decompressed Lua bytes without the Python backend (#1728).
+The Swift editor progression and reward cases, run separately by
+`test_hades_worker_save_replay.py` after a shared compile, check the written SGB1
+header, checksum and complete decompressed Lua bytes without the Python backend (#1728).
 The synthetic writer supplies the expected quest status, reward balances,
 lifetime totals, permanent traits and companion ranks. The comparison preserves
 duplicate and unknown entries and checks the current run stays untouched.
@@ -193,7 +193,7 @@ build helper and keeps the Python differential and runtime packaging checks.
 | Workshop numeric operands (#1602) | With a wide integer first in the array, check both catalog entries and compare whole exports for exact doubling and binary64 halving, ties to even, the positive floor and offsets up to and beyond Int.max. Boolean scaling and fractional addition each refuse the whole request even alongside a valid edit. |
 | Detached profile compatibility | Hand-authored historical partial profiles load with the old speed bounds normalized and originals unchanged. Three unknown versions, including versions larger than signed and unsigned machine integers, list their exact version and refuse load, overwrite and deletion. A Unicode schema-1 profile with shortcuts reloads after a fresh worker starts. Diagnostics count valid and future rows without treating a corrupt profile as available. |
 | Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
-| `test_deadcells_save_backup` membership | Only live slots, presets and options of this app in numeric Steam accounts are backed up; five lookalikes stay out. Restore rewrites exactly those four members, leaves the lookalikes alone and checkpoints the replaced bytes. |
+| `test_deadcells_python_save.py` backup membership | Only live slots, presets and options of this app in numeric Steam accounts are backed up; five lookalikes stay out. Restore rewrites exactly those four members, leaves the lookalikes alone and checkpoints the replaced bytes. |
 | `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
 | `test_deadcells_workshop` export rules | Ten rules give hand-computed CastleDB values in one verified `data.cdb`. A no-op value, an unknown rule and a rule with nothing to change refuse with no output and an unchanged source. |
 
@@ -205,24 +205,25 @@ real-game acceptance needed for #1517.
 
 `deadcells_save_vectors.py` builds slot and settings inputs with only the
 stdlib and states each outcome by hand: exact refusal text, catalog rows, and
-the edited chunk bytes or JSON. `test_deadcells_worker_binary.py` replays it
+the edited chunk bytes or JSON. `test_deadcells_worker_save.py` replays it
 with `-I -S` against the prebuilt Swift codec probe, then keeps the Python
 comparison on the same inputs. Tests that need slot bytes now take them from
-this file instead of `test_deadcells_binary_editor`, which imports the backend.
+this file instead of `test_deadcells_python_save.py`, which imports the backend.
 
 | Legacy-backed coverage kept | Independent codec assertion |
 | --- | --- |
-| `test_deadcells_binary_editor` codec cases | Widening keeps unknown chunks. A checkpoint edit rewrites both copies and keeps the scene suffix; profile edits leave both copies alone. Rune and Boss Cell order, hidden tier 0 and duplicate tiers. Refusals for unknown runes, tiers and blueprints, ordered pairs, bounds and checksums. |
-| `test_deadcells_settings_codec` codec cases | Saved and current assist paths edit separately; unknown values survive. Type, range and unknown-field refusals. Malformed, duplicate, non-finite and unrecognized documents refuse. Each owned field accepts its upper bound. |
-| `test_deadcells_worker_binary` comparison | The same container, HXS and settings inputs, plus nine taken from the two tests above. |
+| Legacy Python slot codec cases | Widening keeps unknown chunks. A checkpoint edit rewrites both copies and keeps the scene suffix; profile edits leave both copies alone. Rune and Boss Cell order, hidden tier 0 and duplicate tiers. Refusals for unknown runes, tiers and blueprints, ordered pairs, bounds and checksums. |
+| Legacy Python settings codec cases | Saved and current assist paths edit separately; unknown values survive. Type, range and unknown-field refusals. Malformed, duplicate, non-finite and unrecognized documents refuse. Each owned field accepts its upper bound. |
+| Swift Save codec comparison | The same container, HXS and settings inputs, plus nine taken from the two tests above. |
 
-All three tests remain. Editor queries and Core hot Apply have a separate
-provider replay below.
+Both legacy codec case groups remain in `test_deadcells_python_save.py`.
+Swift codec and provider share one compile,
+then run as independent cases with isolated temporary files.
 
 ### Dead Cells Save provider (#1530)
 
-`test_deadcells_worker_save_provider.py` keeps its Python comparison and also
-runs `deadcells_editor_vectors.py` with `-I -S` against the same Swift probe
+The provider case in `test_deadcells_worker_save.py` keeps its Python
+comparison and runs `deadcells_editor_vectors.py` with `-I -S` against the same Swift probe
 in a fresh home. Only the slot builder, manifest and three JSON resources
 accompany the driver. No expected label or owner comes from those resources.
 
@@ -301,7 +302,7 @@ borrow the head-selector builder load no backend module.
 
 These tests still import `Modules/deadcells/backend`:
 
-- `test_deadcells_backend`, `test_deadcells_save_backup` and
+- `test_deadcells_backend`, the backup case in `test_deadcells_python_save` and
   `test_deadcells_workshop` test the Python adapter, which still ships. The
   offline contract above covers their Swift-implemented parts. Not replayed: a
   profile listing that fails after a successful decode (Python's listing skips

@@ -200,6 +200,60 @@ def artifact_plan(base: str, root: Path = ROOT) -> dict:
     return {"app": False, "diagnostics": [owner], "reason": f"build inputs only in {owner}"}
 
 
+def _registered_linux_candidate(base: str, paths: list[str], modules: set[str], root: Path) -> bool:
+    """Suggest a shadow candidate; this is not proof of Mac test isolation."""
+    registry = "Tools/ci_linux_only_tests.json"
+    edits = {path for path in paths if not non_build_documentation(path, modules, root)}
+    if not edits or not (root / registry).is_file():
+        return False
+    try:
+        base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+        registered = git(root, "show", f"{base_sha}:{registry}")
+        if registered != git(root, "show", f"HEAD:{registry}"):
+            return False
+        groups = json.loads(registered)
+        if not isinstance(groups, dict):
+            return False
+
+        tests = set(test_platform.tracked_tests(root))
+        for entry, fixtures in groups.items():
+            if entry not in tests or not isinstance(fixtures, list):
+                continue
+            directory = Path(entry).parent / "fixtures"
+            if any(not isinstance(path, str) or Path(path).parent != directory for path in fixtures):
+                continue
+            members = {entry, *fixtures}
+            if not edits <= members:
+                continue
+
+            # Require the same regular files on each side. Additions, deletions,
+            # renames and links cannot qualify as edits to a known closed group.
+            for ref in (base_sha, "HEAD"):
+                rows = git(root, "ls-tree", "-z", ref, "--", *sorted(members)).split("\0")
+                files = {row.split("\t", 1)[1] for row in rows if row.startswith("100644 blob ")}
+                if files != members:
+                    return False
+                source = git(root, "show", f"{ref}:{entry}")
+                if test_platform.platform_for_source(source, entry) != "linux":
+                    return False
+
+            # Guard the reviewed ownership claim against new consumers, including
+            # direct imports and filenames passed to child processes.
+            needles = [arg for name in sorted(members) for arg in ("-e", Path(name).stem)]
+            matches = subprocess.run(
+                ["git", "-C", root, "grep", "-IilzFw", *needles, base_sha, "HEAD", "--",
+                 ".", f":(exclude){registry}", ":(exclude)docs/**"],
+                capture_output=True, encoding="utf-8",
+            )
+            if matches.returncode not in (0, 1):
+                return False
+            consumers = {row.split(":", 1)[1] for row in matches.stdout.split("\0") if row}
+            return consumers <= members
+    except _SCOPE_ERRORS + (SyntaxError,):
+        return False
+    return False
+
+
 def ci_plan(base: str, root: Path = ROOT) -> dict:
     """Compute the full CI plan (scopes, App builds, and macOS sharding) for base..HEAD."""
     modules = set(discover_module_ids(root))
@@ -214,14 +268,23 @@ def ci_plan(base: str, root: Path = ROOT) -> dict:
             "diagnostics": [],
             "reason": "documentation-only change",
         }
+    paths = []
     if full_run:
         scopes, reason = all_scopes, "full run"
     else:
         try:
-            scopes, reason = classify_scopes(changed_paths(base, root), modules, root)
+            paths = changed_paths(base, root)
+            scopes, reason = classify_scopes(paths, modules, root)
         except _SCOPE_ERRORS as error:
             scopes, reason = all_scopes, f"full suite because scope could not be determined ({error})"
     artifacts = artifact_plan(base, root)
+    if (
+        not full_run and not artifacts["app"] and not artifacts["diagnostics"]
+        and _registered_linux_candidate(base, paths, modules, root)
+    ):
+        # A glob or symlink can consume a fixture without referencing its name.
+        # Keep the hosted plan until a disposable, isolated Mac run proves this group.
+        reason += "; registered Linux candidate (macOS retained)"
     macos_jobs = []
     for scope in scopes:
         tests = test_platform.select_tests("macos", root, scope=scope)

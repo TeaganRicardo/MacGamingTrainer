@@ -11,22 +11,22 @@ This module neither authorizes a runner nor starts a job.
 
 from dataclasses import asdict, dataclass
 import argparse
+import hashlib
 import json
+from pathlib import Path
 import re
+import subprocess
 import sys
 
+from test_platform import select_tests, shard, shard_argument, tracked_tests
 
-NATIVE_DIAGNOSTICS = frozenset({("hades",)})
 
-ROUTINE_FIXTURES = frozenset({
-    "tests/test_reference_swift_worker.py",
-    "Modules/hades/tests/test_hades_worker_save_progress.py",
+REFERENCE_FIXTURES = frozenset({"tests/test_reference_swift_worker.py"})
+ROUTINE_FIXTURES = REFERENCE_FIXTURES | frozenset({
+    "Modules/hades/tests/test_hades_worker_save_replay.py",
     "Modules/hades/tests/test_hades_worker_save_provider.py",
-    "Modules/hades/tests/test_hades_worker_save_reward.py",
-    "Modules/hades2/tests/test_hades2_worker_save_document.py",
-    "Modules/hades2/tests/test_hades2_worker_save_provider.py",
+    "Modules/hades2/tests/test_hades2_worker_save_replay.py",
     "Modules/hades2/tests/test_hades2_worker_save_selection.py",
-    "Modules/deadcells/tests/test_deadcells_worker_save_provider.py",
 })
 
 
@@ -67,17 +67,23 @@ def planned_jobs(plan: dict, test_inventory: dict[str, list[str]], upload_archiv
     return (*tests, *(Job(f"diagnostic:{name}", "diagnostic", (name,)) for name in diagnostics))
 
 
-def routine_slice(job: Job) -> Job | None:
+def routine_slice(job: Job, routine_fixtures: frozenset[str] = ROUTINE_FIXTURES) -> Job | None:
     """Pin the approved, ordered portion of one test shard."""
     if job.kind != "test":
         return None
-    tests = tuple(path for path in job.tests if path in ROUTINE_FIXTURES)
+    tests = tuple(path for path in job.tests if path in routine_fixtures)
     if not tests:
         return None
     return job if tests == job.tests else Job(f"{job.key}:offline", "test", tests=tests)
 
 
-def offer(jobs: tuple[Job, ...], *, trusted: bool, qualified_kinds: set[str]) -> Job | None:
+def offer(
+    jobs: tuple[Job, ...], *,
+    trusted: bool,
+    qualified_kinds: set[str],
+    routine_fixtures: frozenset[str] = ROUTINE_FIXTURES,
+    diagnostic_modules: frozenset[str] = frozenset({"hades"}),
+) -> Job | None:
     """Offer a package, approved routine slice, or eligible diagnostic to one Mac."""
     if not trusted:
         return None
@@ -85,16 +91,19 @@ def offer(jobs: tuple[Job, ...], *, trusted: bool, qualified_kinds: set[str]) ->
         if job.kind not in qualified_kinds:
             continue
         if job.kind == "test":
-            if (slice_job := routine_slice(job)) is not None:
+            if (slice_job := routine_slice(job, routine_fixtures)) is not None:
                 return slice_job
             continue
-        if job.kind == "diagnostic" and job.diagnostics not in NATIVE_DIAGNOSTICS:
+        if job.kind == "diagnostic" and job.diagnostics[0] not in diagnostic_modules:
             continue
         return job
     return None
 
 
-def assignments(jobs: tuple[Job, ...], offered: Job | None, state: str) -> tuple[tuple[Job, ...], Job | None]:
+def assignments(
+    jobs: tuple[Job, ...], offered: Job | None, state: str, *,
+    routine_fixtures: frozenset[str] = ROUTINE_FIXTURES,
+) -> tuple[tuple[Job, ...], Job | None]:
     """Only a confirmed GO moves a row. An uncertain GO blocks rather than duplicating."""
     if state == "not_started":
         return jobs, None
@@ -102,7 +111,7 @@ def assignments(jobs: tuple[Job, ...], offered: Job | None, state: str) -> tuple
         for i, job in enumerate(jobs):
             if job == offered:
                 return jobs[:i] + jobs[i + 1:], offered
-            if routine_slice(job) == offered:
+            if routine_slice(job, routine_fixtures) == offered:
                 # Only after confirmed GO does this hosted row change. Its
                 # supplement and the local slice are jointly mandatory.
                 local_paths = set(offered.tests)
@@ -156,21 +165,84 @@ def require_results(
                 raise ValueError("Published artifact does not match the verified package")
 
 
+def canonical_inventory(plan: dict, root: Path, sha: str) -> dict[str, list[str]]:
+    """Read indexes and platform declarations only from the exact clean candidate."""
+    git = ["git", "-C", str(root)]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or subprocess.check_output(
+        [*git, "rev-parse", "HEAD"], text=True
+    ).strip() != sha:
+        raise ValueError("Candidate checkout is not the requested SHA")
+    if subprocess.run([*git, "diff", "--quiet", "HEAD", "--"]).returncode:
+        raise ValueError("Candidate tracked files differ from the requested SHA")
+    inventory = {}
+    for row in plan["macos_jobs"]:
+        scope, fraction = row["scope"], row["shard"]
+        part, parts = shard_argument(fraction)
+        if any((root / path).is_symlink() for path in tracked_tests(root, scope=scope)):
+            raise ValueError("Symlinked tests cannot produce an exact local offer")
+        files = select_tests("macos", root, scope=scope)
+        inventory[f"test:{scope}:{fraction}"] = shard(files, part, parts)
+    return inventory
+
+
+def bound_offer(
+    job: Job | None, jobs: tuple[Job, ...], sha: str, parent_run: int, attempt: int,
+) -> dict | None:
+    if job is None:
+        return None
+    # Pin sibling work too: a valid local receipt cannot clear a different
+    # hosted complement or eliminate another row from the remaining plan.
+    encoded_plan = json.dumps([asdict(row) for row in jobs], sort_keys=True, separators=(",", ":")).encode()
+    # Round-trip tuples to the same JSON lists the authenticated GO carries.
+    return {
+        "sha": sha, "parent_run": parent_run, "attempt": attempt,
+        "plan_sha256": hashlib.sha256(encoded_plan).hexdigest(),
+        "job": json.loads(json.dumps(asdict(job))),
+    }
+
+
+def accepted_child(state: str, go: dict | None, offered: dict | None) -> int | None:
+    if state == "not_started" and go is None:
+        return None
+    if state == "committed" and offered is not None and offered["attempt"] == 1 and go:
+        child = go["child_run"]
+        if type(child) is int and child > 0 and child != offered["parent_run"] and go == {
+            "offer": offered, "child_run": child,
+        }:
+            return child
+    raise ValueError("Local GO is ambiguous or not bound to the exact offer")
+
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("offer", "assign", "require"))
-    operation = parser.parse_args(argv).operation
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--profile", choices=("shadow", "reference-worker"), default="shadow",
+                        help="Restrict the offer to one separately measured lane")
+    args = parser.parse_args(argv)
     request = json.load(sys.stdin)
-    jobs = planned_jobs(request["plan"], request["test_inventory"], request["upload_archive"])
-    proposed = offer(jobs, trusted=request["trusted"], qualified_kinds=set(request["qualified_kinds"]))
-    if operation == "offer":
-        response = asdict(proposed) if proposed else None
+    sha, parent_run, attempt = request["sha"], request["parent_run"], request["attempt"]
+    plan = request["plan"]
+    inventory = canonical_inventory(plan, args.candidate, sha)
+    jobs = planned_jobs(plan, inventory, request["upload_archive"])
+    qualified = set(request["qualified_kinds"])
+    fixtures = ROUTINE_FIXTURES
+    if args.profile == "reference-worker":
+        qualified &= {"test"}
+        fixtures = REFERENCE_FIXTURES
+    proposed = offer(jobs, trusted=request["trusted"] is True and attempt == 1,
+                     qualified_kinds=qualified, routine_fixtures=fixtures)
+    exact_offer = bound_offer(proposed, jobs, sha, parent_run, attempt)
+    if args.operation == "offer":
+        response = exact_offer
     else:
-        hosted, local = assignments(jobs, proposed, request["go_state"])
-        if operation == "require":
+        child = accepted_child(request["go_state"], request.get("go"), exact_offer)
+        hosted, local = assignments(jobs, proposed, request["go_state"], routine_fixtures=fixtures)
+        if args.operation == "require":
             require_results(
-                hosted, local, sha=request["sha"], parent_run=request["parent_run"],
-                attempt=request["attempt"], local_child=request["local_child"], results=request["results"],
+                hosted, local, sha=sha, parent_run=parent_run,
+                attempt=attempt, local_child=child, results=request["results"],
             )
         response = {
             "hosted": [asdict(job) for job in hosted],
@@ -183,5 +255,5 @@ def main(argv=None) -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (KeyError, TypeError, ValueError) as error:
+    except (argparse.ArgumentTypeError, KeyError, OSError, subprocess.CalledProcessError, TypeError, ValueError) as error:
         raise SystemExit(f"macOS overflow: {error}") from error

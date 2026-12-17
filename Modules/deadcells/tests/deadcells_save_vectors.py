@@ -2,7 +2,7 @@
 
 Every input and every expected outcome is written here from the file format,
 without the Python backend. Replay on macOS with only the prebuilt codec probe
-from test_deadcells_worker_binary.py:
+from test_deadcells_worker_save.py:
 
     python3 -I -S deadcells_save_vectors.py /path/to/codec enum_layouts.json settings_fields.json
 """
