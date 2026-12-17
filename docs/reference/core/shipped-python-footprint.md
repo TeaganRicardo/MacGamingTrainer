@@ -1,10 +1,10 @@
 # Shipped Python footprint before the last worker switch
 
 **Dead Cells is the only remaining product consumer of Python** at [`5b4491cd`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/5b4491cd8e9a5f6ed10fe99165bfd2185bcc0141).
-Even with no game running, the shipped [adapter](../../../Modules/deadcells/backend/adapter.py)
-handles Save Editor queries, Workshop catalog reads and exports; the [Save provider](../../../Modules/deadcells/backend/save_provider.py)
-selects backup members. Passing offline Swift tests is not a shipping switch.
-Keep the interpreter until the selected worker replaces these routes as well as the other adapter operations.
+In that historical build, the [adapter at that revision](https://github.com/TeaganRicardo/MacGamingTrainer/blob/5b4491cd8e9a5f6ed10fe99165bfd2185bcc0141/Modules/deadcells/backend/adapter.py)
+handled Save Editor queries, Workshop catalog reads and exports; its [Save provider](https://github.com/TeaganRicardo/MacGamingTrainer/blob/5b4491cd8e9a5f6ed10fe99165bfd2185bcc0141/Modules/deadcells/backend/save_provider.py)
+selected backup members. The selection table and archive measurements below apply
+to those revisions, not current product dependencies.
 
 ## Which builds need it?
 
