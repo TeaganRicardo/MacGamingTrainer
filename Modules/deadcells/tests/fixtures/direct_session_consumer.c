@@ -1,7 +1,7 @@
 /* Disposable Dead Cells consumer for an owned Intel process. Core's real
  * rendezvous, descriptor transfer, control sub-op (clean revert), claim,
  * completion and wake path, with the 5-argument MGTCommandMailboxBootstrap
- * overlay handoff and full 82-token receipt over a synthetic run. */
+ * overlay handoff and a full 82-token receipt over a synthetic run. */
 #include "MailboxExports.h"
 #include "MailboxRendezvousProtocol.h"
 #include <dlfcn.h>
@@ -20,8 +20,11 @@ typedef struct {
 
 enum { NOT_IN_RUN = -1100, UNSUPPORTED = -1101, MALFORMED = -1102, INVALID_VALUE = -1103,
        LAYOUT_MISMATCH = -1104, WRITE_UNCONFIRMED = -1105 };
-static int32_t money = 606, stopped, invincible, infinite_gold, generation;
-static double game_time = 321.25;
+static int32_t money = 606, cells = 1, curse = 3, stopped, invincible, infinite_gold, generation;
+static int32_t healings = 2, cells_multiplier = 1, ammo_current = 7;
+static int32_t game_speed = 100, movement_speed = 100, damage_multiplier = 100;
+static double game_time = 321.25, hero_infection = 12.5;
+static char mutations[64] = "-";
 static unsigned delivered;
 static int installed;
 
@@ -68,77 +71,208 @@ static void refuse(MailboxLease *lease, const MGTMailboxRequest *request, int st
     finishRequest(lease, request, MGT_MAILBOX_ERROR, status, "refused", 7, started);
 }
 
-static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const int32_t *header, uint64_t started) {
+static int supported_operation(int32_t op) {
+    return op == 0 || op == 1 || op == 2 || op == 10 || op == 11 || op == 12 || op == 13
+        || op == 102 || op == 103 || op == 111 || op == 112 || op == 125 || op == 136 || op == 142
+        || op == 171;
+}
+
+static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const int32_t *header,
+                   size_t length, uint64_t started) {
     int status = 0;
-    if (header[0] <= 0 || (uint64_t)header[0] != request->sequence || header[4]) status = MALFORMED;
-    else if (header[1] != 0 && header[1] != 1 && header[1] != 12 && header[1] != 13
-             && header[1] != 125 && header[1] != 136)
-        status = UNSUPPORTED;
-    else if (header[1] == 1 && (header[2] < 0 || header[2] > 99999999)) status = INVALID_VALUE;
-    else if (header[1] == 12 && (header[2] < 0 || header[2] > 60480000)) status = INVALID_VALUE;
-    else if ((header[1] == 13 || header[1] == 125 || header[1] == 136) && (header[2] < 0 || header[2] > 1))
-        status = INVALID_VALUE;
+    int32_t op = header[1], value = header[2], target = header[4];
+    if (header[0] <= 0 || (uint64_t)header[0] != request->sequence || length < 20) status = MALFORMED;
+    else if (!supported_operation(op)) status = UNSUPPORTED;
+    else if (op == 1 && (value < 0 || value > 99999999)) status = INVALID_VALUE;
+    else if ((op == 2 || op == 10) && (value < 0 || value > 99999)) status = INVALID_VALUE;
+    else if (op == 11 && (value < 0 || value > 50000)) status = INVALID_VALUE;
+    else if (op == 12 && (value < 0 || value > 60480000)) status = INVALID_VALUE;
+    else if ((op == 13 || op == 125 || op == 136) && (value < 0 || value > 1)) status = INVALID_VALUE;
+    else if (op == 171 && (value < 0 || value > 12 || target != 2)) status = INVALID_VALUE;
+    else if (op != 142 && op != 171 && target != 0) status = MALFORMED;
+    else if (op == 171 && length != 20) status = MALFORMED;
+    else if ((op == 111 || op == 112) && length != 20) status = MALFORMED;
+    else if (op == 142 && length != 24) status = MALFORMED;
     else if (present("menu")) status = NOT_IN_RUN;
     else if (present("layout")) status = LAYOUT_MISMATCH;
     if (status) refuse(lease, request, status, started);
     return status;
 }
 
+static char receipt[4096];
+static size_t used;
+
+static void token(const char *text) {
+    if (used) receipt[used++] = '\037';
+    used += (size_t)snprintf(receipt + used, sizeof(receipt) - used, "%s", text);
+}
+
+static void integer(int32_t value) {
+    char text[32];
+    snprintf(text, sizeof(text), "%d", value);
+    token(text);
+}
+
+static void number(double value) {
+    char text[64];
+    snprintf(text, sizeof(text), "%.17g", value);
+    token(text);
+}
+
+static void boolean(int value) { token(value ? "true" : "false"); }
+
+static void build_receipt(int32_t sequence, int32_t run, const char *outcome, const char *detail) {
+    used = 0;
+    integer(sequence);
+    integer(run);
+    integer(money);
+    integer(cells);
+    integer(40);
+    integer(90);
+    integer(100);
+    integer(healings);
+    integer(1);
+    integer(1);
+    integer(1);
+    integer(curse);
+    number(hero_infection);
+    number(game_time);
+    boolean(stopped);
+    boolean(0);
+    number(game_speed / 100.0);
+    boolean(0);
+    boolean(0);
+    boolean(invincible);
+    boolean(0);
+    boolean(0);
+    boolean(0);
+    boolean(0);
+    boolean(0);
+    boolean(0);
+    boolean(infinite_gold);
+    boolean(0);
+    boolean(0);
+    integer(4);
+    integer(0);
+    integer(0);
+    integer(0);
+    integer(0);
+    integer(0);
+    integer(generation);
+    for (int rune = 0; rune < 4; ++rune) {
+        boolean(1);
+        boolean(0);
+        boolean(0);
+    }
+    integer(-1);
+    integer(0);
+    integer(0);
+    boolean(0);
+    number(movement_speed / 100.0);
+    number(damage_multiplier / 100.0);
+    integer(cells_multiplier);
+    integer(-1);
+    integer(-1);
+    integer(-1);
+    boolean(0);
+    integer(0);
+    boolean(0);
+    boolean(0);
+    token("-");
+    token("0");
+    token(outcome);
+    token(detail);
+    token("PrisonStart");
+    integer(35);
+    token("-");
+    token("-");
+    boolean(0);
+    token("-,RiseOfTheGiant");
+    token(mutations);
+    char weapon[160];
+    snprintf(weapon, sizeof(weapon), "2:QuickSword:2:-,QualityUp,Fire:-,Inactive1:%d,12:-,Fire,Freeze",
+             ammo_current);
+    token(weapon);
+    token("-");
+    token("-");
+    token("-");
+    token("-");
+    token("-");
+    boolean(1);
+    token("-");
+    token("-");
+}
+
+static void unconfirmed(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    printf("delivered %u\n", ++delivered);
+    finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, WRITE_UNCONFIRMED, "readback", 8, started);
+}
+
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     int32_t header[5];
-    if (request->length != sizeof(header)) {
+    if (request->length < sizeof(header)) {
         refuse(lease, request, MALFORMED, started);
         return;
     }
     memcpy(header, request->source, sizeof(header));
-    if (refused(lease, request, header, started)) return;
+    if (refused(lease, request, header, request->length, started)) return;
     if (!generation) generation = header[0];
     int32_t run = present("newrun") ? 13 : 12;
-    if (header[1] != 0 && header[3] == run) {
-        int confirmed = 1;
-        if (header[1] == 1) {
-            if (!present("ignore")) money = header[2];
-            confirmed = money == header[2];
-        } else if (header[1] == 12) {
-            if (!present("ignore")) game_time = (double)header[2] / 100;
-            confirmed = game_time == (double)header[2] / 100;
-        } else if (header[1] == 13) {
-            if (!present("ignore")) stopped = header[2];
-            confirmed = stopped == header[2];
-        } else if (header[1] == 125) {
-            if (!present("ignore")) invincible = header[2];
-            confirmed = invincible == header[2];
-        } else if (header[1] == 136) {
-            if (!present("ignore")) infinite_gold = header[2];
-            confirmed = infinite_gold == header[2];
-        }
-        if (!confirmed) {
-            printf("delivered %u\n", ++delivered);
-            finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, WRITE_UNCONFIRMED, "readback", 8, started);
-            return;
+    int32_t op = header[1], value = header[2], target = header[4];
+    const char *outcome = "blocked";
+    char detail[64] = "-";
+    if (op != 0 && header[3] == run) {
+        if (op == 1) {
+            if (!present("ignore")) money = value;
+            if (money != value) { unconfirmed(lease, request, started); return; }
+        } else if (op == 2) {
+            cells = value;
+        } else if (op == 10) {
+            curse = value;
+        } else if (op == 11) {
+            hero_infection = (double)value / 100.0;
+        } else if (op == 12) {
+            if (!present("ignore")) game_time = (double)value / 100.0;
+            if (game_time != (double)value / 100.0) { unconfirmed(lease, request, started); return; }
+        } else if (op == 13) {
+            if (!present("ignore")) stopped = value;
+            if (stopped != value) { unconfirmed(lease, request, started); return; }
+        } else if (op == 125) {
+            if (!present("ignore")) invincible = value;
+            if (invincible != value) { unconfirmed(lease, request, started); return; }
+        } else if (op == 136) {
+            if (!present("ignore")) infinite_gold = value;
+            if (infinite_gold != value) { unconfirmed(lease, request, started); return; }
+        } else if (op == 111) {
+            outcome = "ok";
+        } else if (op == 112) {
+            outcome = "ok";
+            healings = 3;
+        } else if (op == 102 || op == 103) {
+            char name[32] = {0};
+            size_t length = request->length - 20;
+            if (length > 0 && length < sizeof(name)) memcpy(name, request->source + 20, length);
+            if (op == 102 && strcmp(name, "Frenzy") == 0) strcpy(mutations, "-,Frenzy");
+            else if (op == 103 && strcmp(name, "Frenzy") == 0) strcpy(mutations, "-");
+            outcome = "ok";
+        } else if (op == 171) {
+            ammo_current = value;
+            outcome = "ok";
+        } else if (op == 142) {
+            stopped = value & 1;
+            game_speed = target & 0x1ff;
+            movement_speed = (target >> 9) & 0x1ff;
+            damage_multiplier = (target >> 18) & 0x1ff;
+            cells_multiplier = ((value >> 24) & 0x1f) + 1;
+            outcome = "ok";
         }
     }
-    char receipt[768];
-    int used = snprintf(receipt, sizeof(receipt), "%d\037%d\037%d\0371\03740\03790\037100",
-                        header[0], run, money);
-    for (int index = 5; index < 60; ++index) {
-        char *end = receipt + used;
-        size_t left = sizeof(receipt) - (size_t)used;
-        if (index == 9) used += snprintf(end, left, "\0373");
-        else if (index == 11) used += snprintf(end, left, "\037%.17g", game_time);
-        else if (index == 12) used += snprintf(end, left, "\037%s", stopped ? "true" : "false");
-        else if (index == 17) used += snprintf(end, left, "\037%s", invincible ? "true" : "false");
-        else if (index == 24) used += snprintf(end, left, "\037%s", infinite_gold ? "true" : "false");
-        else if (index == 33) used += snprintf(end, left, "\037%d", generation);
-        else used += snprintf(end, left, "\037-");
-    }
-    used += snprintf(receipt + used, sizeof(receipt) - (size_t)used,
-                     "\037-\037-\037blocked\037-\037PrisonStart\03735\037-\037-\037false\037-\037-\037-\037-\037-\037-\037-\037-\037-\037-\037-");
+    build_receipt(header[0], run, outcome, detail);
     printf("delivered %u\n", ++delivered);
     if (present("garble"))
-        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, (size_t)used - 2, started);
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used - 2, started);
     else
-        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, (size_t)used, started);
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used, started);
 }
 
 static void frame(void) {

@@ -267,6 +267,18 @@ the wardrobe owner cache, omitted Malaise and area counters, rejects
 incomplete and malformed records, and does not publish an unknown outcome as ready. On macOS it also reads the catalog from
 both PAK variants. No legacy backend module or live route is involved.
 
+### Dead Cells live commands over Direct (#1723, #1530)
+
+`test_deadcells_live_commands.py` runs the worker's live command controller
+against a scripted Direct route with a hand-written overlay model and no
+legacy imports. It covers every live command family's request packet,
+readback, desired-settings sync and error code: scalar fields, ammunition,
+preferences packing, disable, encounter, mutations, shop, runes, collector,
+blueprint discovery, equipment level/quality/affix/reforge/legendary/spawn,
+wardrobe and stale-run fencing. `test_deadcells_direct_session.py` drives the
+same controller through the worker and the real Direct rendezvous against a
+full 82-token receipt fixture on macOS.
+
 ### Remaining Dead Cells legacy imports (#1530)
 
 `test_deadcells_head_selector` and `test_deadcells_equipment_quality` now

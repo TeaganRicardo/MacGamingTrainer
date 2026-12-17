@@ -12,21 +12,66 @@ from pathlib import Path
 import plistlib
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
 from uuid import UUID
+import zlib
 
 MODULE = Path(__file__).resolve().parents[2]
 ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests"), str(FIXTURES)]
 from core.macho import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import read_fixture_line  # noqa: E402
+from offline_contract import translations_mo  # noqa: E402
 
 CPU_TYPE_X86_64 = 0x01000007
 RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
              "editor/binary/enum_layouts.json")
+
+
+def catalog_pak():
+    """The installed res.pak the worker's live catalog reads."""
+    rows = {
+        "level": [
+            {"id": "PrisonStart", "name": "PrisonStart", "nextLevels": [{"level": "Giant"}, {"level": "Locked"}]},
+            {"id": "Giant", "name": "Giant", "dlc": "RiseOfTheGiant"},
+            {"id": "Locked", "name": "Locked", "dlc": "TheBadSeed"},
+        ],
+        "item": [
+            {"id": "QuickSword", "group": 4, "name": "QuickSword", "droppable": True},
+            {"id": "PaidWhip", "group": 5, "name": "PaidWhip", "droppable": True, "dlc": "RiseOfTheGiant"},
+            {"id": "LockedAxe", "group": 5, "name": "LockedAxe", "droppable": True, "dlc": "TheBadSeed"},
+            {"id": "Poison", "group": 12, "name": "Poison", "tier1": "Tactical"},
+            {"id": "Frenzy", "group": 12, "name": "Frenzy"},
+        ],
+        "affix": [
+            {"id": "Fire", "group": 2, "desc": "Fire"},
+            {"id": "Freeze", "group": 3, "desc": "Freeze"},
+            {"id": "Inactive1", "group": 0, "desc": "Inactive1"},
+        ],
+    }
+    names = {
+        "en": {"QuickSword": "Quick Sword", "Fire": "Fire", "Freeze": "Freeze", "Inactive1": "Inactive",
+               "Poison": "Poison", "Frenzy": "Frenzy"},
+        "zh-CN": {"QuickSword": "快剑"},
+    }
+    payload = bytearray()
+
+    def entry(name, data):
+        raw = name.encode()
+        payload.extend(data)
+        return bytes((len(raw),)) + raw + b"\0" + struct.pack("<III", len(payload) - len(data), len(data),
+                                                              zlib.adler32(data))
+
+    database = json.dumps({"sheets": [{"name": sheet, "lines": values} for sheet, values in rows.items()]}).encode()
+    directory = b"\0\1" + struct.pack("<I", 2) + entry("data.cdb", database)
+    directory += b"\x04lang\1" + struct.pack("<I", 2)
+    directory += entry("main.en.mo", translations_mo(names["en"], "<"))
+    directory += entry("main.zh.mo", translations_mo(names["zh-CN"], ">")) + b"DATA"
+    return struct.pack("<3sBII", b"PAK", 0, 12 + len(directory), len(payload)) + directory + payload
 
 
 def prepare(root):
@@ -68,6 +113,9 @@ def prepare(root):
                      base64.b64encode(b"OVERLAY").decode("ascii")]],
     }
     (root / "data/direct_overlay_patch.json").write_text(json.dumps(patch_recipe))
+    archive = root / "Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.write_bytes(catalog_pak())
     helper = root / "native/libMGTDeadCellsCommandMailbox.dylib"
     helper.parent.mkdir()
     build = ",".join(str(n) for n in UUID(uuid).bytes)
@@ -135,7 +183,7 @@ class Session:
         assert row["ok"] and row["targetScope"] == {"kind": "process", "pid": self.peer.pid}, row
         state = row["result"]
         assert state["connected"] and not self.marker.exists(), state
-        return check_live(state["live"], self.peer.pid, money=money, run=run, **values)
+        return check_worker_live(state["live"], self.peer.pid, money=money, run=run, **values)
 
     def failure(self, worker, command, code, **params):
         row = self.request(worker, command, **params)
@@ -171,6 +219,56 @@ def check_live(live, pid, *, money=None, run=12, gameTimeS=321.25, stopGameTime=
     return values["money"]
 
 
+def check_worker_live(live, pid, *, money=None, run=12, gameTimeS=321.25, stopGameTime=False, cells=1,
+                      curse=3, heroInfection=12.5, mutations=(), healings=2, gameSpeed=1.0, ammo=7):
+    assert live["phase"] == "ready" and live["pid"] == pid and live["runId"] == run, live
+    rows = live["rows"]
+    values = {row["id"]: row["value"] for row in rows}
+    assert len(rows) == 47 and rows[-1]["id"] == "extraJumpsOverridden", rows
+    assert {row["id"] for row in rows if row["editable"]} == {
+        "money", "cells", "debt", "life", "healings", "tacticTier", "brutalityTier", "survivalTier",
+        "curseCounter", "heroInfection", "gameTimeS", "stopGameTime", "lifeLock", "gameSpeed",
+        "unlimitedJumps", "invincible", "noSkillCooldowns", "noKnockback", "unlimitedFlasks",
+        "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo",
+        "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed", "damageMultiplier",
+        "cellsMultiplier", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance",
+        "ignoreDoorConditions", "extraJumps", "revealHidden",
+    }, rows
+    assert values["cells"] == cells and values["life"] == 90 and values["maxLife"] == 100, values
+    assert values["debt"] == 40 and values["curseCounter"] == curse and values["healings"] == healings
+    assert values["heroInfection"] == heroInfection and values["gameSpeed"] == gameSpeed, values
+    assert values["gameTimeS"] == gameTimeS and values["stopGameTime"] is stopGameTime, values
+    assert money is None or values["money"] == money, values
+    assert live["encounter"] == {"sceneId": 35, "levelId": "PrisonStart", "remainingEnemies": None,
+                                  "totalEnemies": None, "mapRevealed": False, "shopRerollAvailable": True}, live
+    assert live["ownedDlc"] == ["RiseOfTheGiant"] and live["mutations"] == list(mutations), live
+    assert live["loadout"] == [{
+        "slot": "weapon1", "token": 2, "itemId": "QuickSword", "level": 2, "affixes": ["QualityUp", "Fire"],
+        "inactiveAffixes": ["Inactive1"], "compatibleAffixes": ["Fire", "Freeze"],
+    }], live["loadout"]
+    assert live["ammunition"] == {"weapon1": {"current": ammo, "capacity": 12, "token": 2}}, live["ammunition"]
+    equipment = live["equipment"]
+    assert len(equipment) == 1 and equipment[0]["title"] == "Quick Sword", equipment
+    assert equipment[0]["quality"] == 1 and equipment[0]["legendary"] is False, equipment
+    assert equipment[0]["canMakeLegendary"] is True and equipment[0]["ranged"] is False, equipment
+    assert [affix["id"] for affix in equipment[0]["affixes"]] == ["Fire"], equipment
+    assert [affix["id"] for affix in equipment[0]["inactiveAffixes"]] == ["Inactive1"], equipment
+    assert [choice["id"] for choice in live["exitChoices"]] == ["Giant"], live["exitChoices"]
+    assert [choice["id"] for choice in live["mutationChoices"]] == ["Poison", "Frenzy"], live
+    assert [choice["id"] for choice in live["activeMutations"]] == list(mutations), live
+    assert [choice["id"] for choice in live["spawnChoices"]] == ["QuickSword", "PaidWhip"], live
+    assert live["blueprintDiscovery"] == {"choices": []}, live.get("blueprintDiscovery")
+    assert live["collectorSelection"] is None and live["wardrobeWitness"] is None, live
+    assert "outfitSelection" not in live and "headSelection" not in live, live
+    assert live["spawnedItem"] is None and live["spawnedLevel"] is None, live
+    grants = live["permanentRunes"]["grants"]
+    assert [grant["id"] for grant in grants] == ["LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey"]
+    assert all(grant["available"] and not grant["owned"] and not grant["active"] for grant in grants)
+    assert all(grant["choice"] is None for grant in grants)
+    assert live["permanentRunes"]["profileGeneration"] == 1, live["permanentRunes"]
+    return values["money"]
+
+
 def refusals(session, worker):
     """A definite refusal releases the game without a mailbox; only a missed frame is tried again."""
     with session.start(worker) as first:
@@ -199,8 +297,8 @@ def refusals(session, worker):
 
 
 def journey(session, worker, report):
-    """Reads, gold, game time, the timer freeze, a run change, the menu, layout drift, a warm worker and a lost
-    receipt."""
+    """Reads, scalar writes, preferences, run actions, a run change, the menu, layout drift, a warm worker and a
+    lost receipt."""
     line = session.line
     with session.start(worker) as first:
         stamp = time.monotonic()
@@ -217,16 +315,16 @@ def journey(session, worker, report):
         assert line() == "delivered 2"
         written = session.request(first, "live_set", field="money", value=173)
         assert written["ok"], written
-        check_live(written["result"]["live"], session.peer.pid, money=173)
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173)
         assert line() == "delivered 3" and not session.marker.exists()
         # Game time and the timer freeze, each read back in its own receipt.
         written = session.request(first, "live_set", field="gameTimeS", value=123.45)
         assert written["ok"], written
-        check_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45)
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45)
         assert line() == "delivered 4" and not session.marker.exists()
         written = session.request(first, "live_set", field="stopGameTime", value=True)
         assert written["ok"], written
-        check_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45, stopGameTime=True)
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45, stopGameTime=True)
         assert line() == "delivered 5" and not session.marker.exists()
         values = {"gameTimeS": 123.45, "stopGameTime": True}
         # Checked before anything is sent.
@@ -234,17 +332,63 @@ def journey(session, worker, report):
         session.failure(first, "live_set", "invalid_value", field="gameTimeS", value=604800.01)
         session.failure(first, "live_set", "invalid_value", field="gameTimeS", value=True)
         session.failure(first, "live_set", "invalid_value", field="stopGameTime", value=1)
-        # The overlay changes these through game methods; Direct does not fake them with a field write.
-        for field, value in (("cells", 5), ("curseCounter", 0), ("heroInfection", 0)):
-            session.failure(first, "live_set", "invalid_value", field=field, value=value)
+        # Method-backed scalar fields round-trip through the overlay receipt.
+        written = session.request(first, "live_set", field="cells", value=5)
+        assert written["ok"], written
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, **values)
+        assert line() == "delivered 6"
+        written = session.request(first, "live_set", field="curseCounter", value=0)
+        assert written["ok"], written
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, curse=0, **values)
+        assert line() == "delivered 7"
+        written = session.request(first, "live_set", field="heroInfection", value=0)
+        assert written["ok"], written
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, curse=0,
+                          heroInfection=0.0, **values)
+        assert line() == "delivered 8"
+        # Ammunition is bound to the displayed magazine token.
+        written = session.request(first, "live_set", field="ammo", value=5, runId=12, slot="weapon1", token=2)
+        assert written["ok"] and written["result"]["live"]["ammunition"]["weapon1"]["current"] == 5, written
+        assert line() == "delivered 9"
+        session.failure(first, "live_set", "stale_item", field="ammo", value=5, runId=12, slot="weapon1", token=9)
+        values["ammo"] = 5
+        # One-shot run actions and mutation edits.
+        written = session.request(first, "live_refill_flasks", runId=12)
+        assert written["ok"], written
+        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, curse=0,
+                          heroInfection=0.0, healings=3, **values)
+        assert line() == "delivered 10"
+        written = session.request(first, "live_add_scroll", runId=12)
+        assert written["ok"], written
+        assert line() == "delivered 11"
+        written = session.request(first, "live_mutation", action="add", runId=12, id="Frenzy")
+        assert written["ok"] and written["result"]["live"]["mutations"] == ["Frenzy"], written
+        assert line() == "delivered 12"
+        written = session.request(first, "live_mutation", action="remove", runId=12, id="Frenzy")
+        assert written["ok"] and written["result"]["live"]["mutations"] == [], written
+        assert line() == "delivered 13"
+        # Desired settings wait for an explicit apply and read back observed values.
+        session.request(first, "set_desired", feature="gameSpeed", value=1.5)
+        pending = session.request(first, "live_state")
+        assert pending["ok"] and pending["result"]["live"].get("preferencesPending") is True, pending
+        assert line() == "delivered 14"
+        applied = session.request(first, "live_apply_preferences", pid=session.peer.pid, runId=12)
+        assert applied["ok"], applied
+        check_worker_live(applied["result"]["live"], session.peer.pid, money=173, cells=5, curse=0,
+                          heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
+        assert "preferencesPending" not in applied["result"]["live"]
+        assert line() == "delivered 15"
         # The run ended: the consumer reads the new run instead of writing.
         session.touch("newrun")
         stale = session.failure(first, "live_set", "stale_run", field="money", value=50)
-        check_live(stale["state"]["live"], session.peer.pid, money=173, run=13, **values)
-        assert line() == "delivered 6" and not session.marker.exists()
+        check_worker_live(stale["state"]["live"], session.peer.pid, money=173, run=13, cells=5, curse=0,
+                          heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
+        assert line() == "delivered 16" and not session.marker.exists()
         written = session.request(first, "live_set", field="money", value=50)
-        check_live(written["result"]["live"], session.peer.pid, money=50, run=13, **values)
-        assert line() == "delivered 7"
+        assert written["ok"], written
+        check_worker_live(written["result"]["live"], session.peer.pid, money=50, run=13, cells=5, curse=0,
+                          heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
+        assert line() == "delivered 17"
         # Outside a run: waiting, and nothing may be written to the last run.
         session.touch("menu")
         waiting = session.request(first, "live_state")
@@ -254,27 +398,30 @@ def journey(session, worker, report):
         session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
         session.failure(first, "live_set", "runtime_not_ready", field="stopGameTime", value=False)
         session.remove("menu")
-        session.read(first, money=50, run=13, **values)
-        assert line() == "delivered 8"
+        session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
+                     **values)
+        assert line() == "delivered 18"
         # A layout the consumer does not recognize refuses, and keeps the lease.
         session.touch("layout")
         session.failure(first, "live_state", "incompatible")
         assert line() == "declined -1104" and not session.marker.exists()
         session.remove("layout")
-        session.read(first, money=50, run=13, **values)
-        assert line() == "delivered 9"
+        session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
+                     **values)
+        assert line() == "delivered 19"
         # A second bootstrap would fail: the next worker must not attach again.
         session.touch("refuse")
     with session.start(worker) as warm:
         stamp = time.monotonic()
-        session.read(warm, money=50, run=13, **values)
+        session.read(warm, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
+                     **values)
         report["warm_ms"] = round((time.monotonic() - stamp) * 1000, 3)
-        assert line() == "delivered 10"
+        assert line() == "delivered 20"
         session.assert_running()
         session.touch("garble")
         lost = session.failure(warm, "live_state", "outcome_unknown")
         assert lost["error"]["presentation"] == "deadcells.live.unknownOutcome", lost
-        assert line() == "delivered 11"
+        assert line() == "delivered 21"
         pending = session.pending("status")
         session.remove("garble")
         # Never replayed, and nothing else is sent to this process.
@@ -282,10 +429,11 @@ def journey(session, worker, report):
         assert session.marker.read_bytes() == pending
     with session.start(worker) as later:
         session.failure(later, "live_state", "restart_required")
-        session.failure(later, "live_set", "not_connected", field="money", value=1)
+        # A fresh worker has observed no run yet; the write refuses before any packet.
+        session.failure(later, "live_set", "runtime_not_ready", field="money", value=1)
         assert session.marker.read_bytes() == pending
     session.touch("done")
-    assert line() == "done 11 50" and session.peer.wait(5) == 0
+    assert line() == "done 21 50" and session.peer.wait(5) == 0
     session.remove("refuse", "newrun", "done")
 
 

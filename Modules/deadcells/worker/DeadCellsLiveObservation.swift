@@ -243,10 +243,28 @@ struct DeadCellsLiveObservation: Equatable {
         }
     }
 
-    /// Only the normal observation markers may produce a ready snapshot.
+    /// The observed value of one field row, nil when the row is absent.
+    func fieldValue(_ id: String) -> DeadCellsLiveValue? {
+        rows.first { $0.field.id == id }?.value
+    }
+
+    /// The comma-separated detail identifiers, dropping the "-" placeholder
+    /// (the adapter's `_identifiers`).
+    static func detailIdentifiers(_ raw: String) -> [String] {
+        raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            .filter { !$0.isEmpty && $0 != "-" }
+    }
+
+    /// Only the normal status markers may produce a ready read snapshot.
     /// An opaque detail or a well-formed set of fields does not confirm an outcome.
     func confirmedJSON(pid: Int32) -> [String: Any]? {
         guard outcome == "-" || outcome == "blocked" else { return nil }
+        return json(pid: pid)
+    }
+
+    /// The live state for a decoded receipt whose outcome the caller has
+    /// already classified against the command it issued.
+    func json(pid: Int32) -> [String: Any] {
         var live: [String: Any] = [
             "phase": "ready", "pid": Int(pid), "runId": runID,
             "rows": rows.map(\.json),

@@ -6,13 +6,16 @@ enum DeadCellsLivePacket {
     static let status: Int32 = 0
 
     /// The packet for one mailbox command. Its sequence must be the mailbox's own.
-    static func encode(sequence: UInt64, operation: Int32, value: Int32 = 0, run: Int32 = 0) -> Data? {
+    /// Payload bytes follow the 20-byte REQUEST_HEADER unchanged.
+    static func encode(sequence: UInt64, operation: Int32, value: Int32 = 0, run: Int32 = 0,
+                       target: Int32 = 0, payload: Data = Data()) -> Data? {
         guard let number = Int32(exactly: sequence), number > 0 else { return nil }
         var packet = Data()
-        for word in [number, operation, value, run, 0] {
+        for word in [number, operation, value, run, target] {
             var little = word.littleEndian
             withUnsafeBytes(of: &little) { packet.append(contentsOf: $0) }
         }
+        packet.append(payload)
         return packet
     }
 }
@@ -237,6 +240,54 @@ struct DeadCellsLiveStale: Error {
     let receipt: DeadCellsLiveReceipt
 }
 
+/// One request for the Direct live route: fields.py REQUEST_HEADER fields
+/// (operation, value, issued run, target) plus the operation payload bytes.
+struct DeadCellsLiveRequest {
+    let method: String
+    let operation: Int32
+    let value: Int32
+    let run: Int32
+    let target: Int32
+    let payload: Data
+
+    init(method: String, operation: Int32, value: Int32 = 0, run: Int32, target: Int32 = 0,
+         payload: Data = Data()) {
+        self.method = method
+        self.operation = operation
+        self.value = value
+        self.run = run
+        self.target = target
+        self.payload = payload
+    }
+}
+
+/// How the session classifies a decoded receipt for one command.
+enum DeadCellsLiveVerdict {
+    /// The receipt confirms the command and its readback.
+    case accepted
+    /// The issued run ended; the receipt is a fresh read of the new run.
+    case stale
+    /// A confirmed outcome that refused the change and leaves the target
+    /// stale; its fresh state belongs in the error reply.
+    case targetChanged(WorkerFailure)
+    /// A readback mismatch on a game method; its fresh state belongs in the
+    /// error reply.
+    case mismatch(WorkerFailure)
+    /// A confirmed refusal whose fresh state does not enter the error reply.
+    case refused(WorkerFailure)
+    /// The receipt contradicts the request or is unrecognized: unknown outcome.
+    case contradicted
+}
+
+/// A confirmed receipt whose action outcome refused the command or contradicted
+/// its readback. The fresh receipt state is already recorded.
+struct DeadCellsLiveMismatch: Error {
+    let pid: Int32
+    let receipt: DeadCellsLiveReceipt
+    let failure: WorkerFailure
+    let stateful: Bool
+}
+
 /// A live run reached without the launch-time overlay (#1359). Only a build
 /// that supplies one routes live commands to it; the product does not yet.
 protocol DeadCellsLiveRoute: AnyObject {
@@ -244,5 +295,8 @@ protocol DeadCellsLiveRoute: AnyObject {
     func observe() throws -> DeadCellsLiveRead
     /// Write one plain field in the observed run and confirm it by readback.
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead
+    /// Send one live command packet in the observed run and classify its receipt.
+    func perform(_ request: DeadCellsLiveRequest,
+                 verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
     func close()
 }
