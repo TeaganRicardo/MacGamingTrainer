@@ -84,15 +84,11 @@ jobs:
             .head.sha == $head and .head.ref == $branch and .head.repo.full_name == $repo and
             .base.ref == "main" and .base.repo.full_name == $repo and .base.sha == $base and
             .merge_commit_sha == $merge' <<< "$pr" >/dev/null
-          # A PR that touches .github would run its own parent workflow and its
-          # own composite actions; those always stay hosted. Renames count on
-          # both sides, and at GitHub's 300-file listing limit nothing is local.
-          api "compare/$BASE...$MERGE_SHA?per_page=1&page=1" | jq -e --arg base "$BASE" '
-            def ordinary_path:
-              type == "string" and (ascii_downcase | . != ".github" and (startswith(".github/") | not));
-            .merge_base_commit.sha == $base and
-            (.files | type == "array" and length > 0 and length < 300 and all(.[]; (.filename | ordinary_path) and
-              (.previous_filename == null or (.previous_filename | ordinary_path))))' >/dev/null
+          # Any size of owner PR, .github changes included, may run here: its
+          # parent workflow and composite actions are the owner's own code. This
+          # file and its gates always run from main. Page 2 omits the file list.
+          api "compare/$BASE...$MERGE_SHA?per_page=1&page=2" |
+            jq -e --arg base "$BASE" '.merge_base_commit.sha == $base' >/dev/null
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
   tests:

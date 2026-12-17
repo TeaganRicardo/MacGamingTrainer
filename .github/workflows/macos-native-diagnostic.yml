@@ -76,11 +76,11 @@ jobs:
             .head.sha == $head and .head.ref == $branch and .head.repo.full_name == $repo and
             .base.ref == "main" and .base.repo.full_name == $repo and .base.sha == $base and
             .merge_commit_sha == $merge' <<< "$pr" >/dev/null
-          api "compare/$BASE...$MERGE_SHA?per_page=1&page=1" | jq -e --arg base "$BASE" '
-            def hades_path: type == "string" and startswith("Modules/hades/");
-            .merge_base_commit.sha == $base and
-            (.files | type == "array" and length > 0 and length < 300 and all(.[]; (.filename | hades_path) and
-              (.previous_filename == null or (.previous_filename | hades_path))))' >/dev/null
+          # Build 2 offers this only when its plan is the standalone Hades
+          # diagnostic; any size of owner PR, .github changes included, may
+          # run here. This file always runs from main. Page 2 omits the file list.
+          api "compare/$BASE...$MERGE_SHA?per_page=1&page=2" |
+            jq -e --arg base "$BASE" '.merge_base_commit.sha == $base' >/dev/null
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
   diagnostic:
