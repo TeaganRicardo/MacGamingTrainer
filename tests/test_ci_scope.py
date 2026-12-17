@@ -408,18 +408,25 @@ def check_mac_overflow() -> None:
         else:
             raise AssertionError("Unexpectedly allowed: " + reason)
 
-    reference = "tests/test_reference_swift_worker.py"
-    passive = "Modules/hades/tests/test_hades_worker_save_provider.py"
-    unknown = "Modules/hades/tests/test_new_unqualified_journey.py"
+    reference = "tests/test_approved_reference.py"
+    passive = "Modules/alpha/tests/test_approved_provider.py"
+    unknown = "Modules/alpha/tests/test_new_unqualified_journey.py"
+    with patch("ci_macos_overflow.ROUTINE_FIXTURES", frozenset({reference, passive})), patch(
+        "ci_macos_overflow.NATIVE_DIAGNOSTICS", frozenset({("alpha",)})
+    ):
+        check_mac_overflow_inventory(reference, passive, unknown, rejects)
+
+
+def check_mac_overflow_inventory(reference, passive, unknown, rejects) -> None:
     plan = {
-        "run": True, "app": True, "diagnostics": ["hades", "hades2"],
-        "macos_jobs": [{"scope": "core", "shard": "1/1"}, {"scope": "hades", "shard": "1/1"}],
+        "run": True, "app": True, "diagnostics": ["alpha", "beta"],
+        "macos_jobs": [{"scope": "core", "shard": "1/1"}, {"scope": "alpha", "shard": "1/1"}],
     }
-    inventory = {"test:core:1/1": [reference], "test:hades:1/1": [passive, unknown]}
+    inventory = {"test:core:1/1": [reference], "test:alpha:1/1": [passive, unknown]}
     kinds = {"package", "test", "diagnostic"}
     jobs = planned_jobs(plan, inventory, upload_archive=True)
     package, routine, mixed = jobs
-    assert package.diagnostics == ("hades", "hades2")
+    assert package.diagnostics == ("alpha", "beta")
     assert offer(jobs, trusted=True, qualified_kinds=kinds) == package
     assert offer(jobs, trusted=False, qualified_kinds=kinds) is None
 
@@ -466,7 +473,7 @@ def check_mac_overflow() -> None:
         rejects(lambda: require(hosted, local, survivors + [{**local_zip, **override}]), "did not succeed")
     for override in ({"sdk": "27.2"}, {"runner_id": 23}):
         rejects(lambda: require(hosted, local, survivors + [{**local_zip, **override}]), "Unqualified local")
-    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_diagnostics": ["hades"]}]),
+    rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_diagnostics": ["alpha"]}]),
             "Verified diagnostics do not match")
     rejects(lambda: require(hosted, local, survivors + [{**local_zip, "verified_archive_sha256": ""}]),
             "No verified extracted package")
@@ -502,13 +509,13 @@ def check_mac_overflow() -> None:
     hosted, local = assignments(jobs, routine, "not_started")
     require(hosted, local, [result(routine), result(mixed)], local_child=None)
     rejects(lambda: require(hosted, local, [result(routine), result(mixed)], local_child=child), "No local work")
-    diagnostic_plan = {**plan, "app": False, "diagnostics": ["hades", "hades2"], "macos_jobs": []}
+    diagnostic_plan = {**plan, "app": False, "diagnostics": ["alpha", "beta"], "macos_jobs": []}
     jobs = planned_jobs(diagnostic_plan, {}, upload_archive=False)
     assert offer(jobs, trusted=True, qualified_kinds=kinds) == jobs[0]
     assert offer(jobs[1:], trusted=True, qualified_kinds=kinds) is None
-    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:hades:1/1": []}, False),
+    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:alpha:1/1": []}, False),
             "nonempty, unique test inventory")
-    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:hades:1/1": [reference]}, False),
+    rejects(lambda: planned_jobs(only_tests, {**inventory, "test:alpha:1/1": [reference]}, False),
             "multiple planned shards")
 
 

@@ -16,6 +16,8 @@ import re
 import sys
 
 
+NATIVE_DIAGNOSTICS = frozenset({("hades",)})
+
 ROUTINE_FIXTURES = frozenset({
     "tests/test_reference_swift_worker.py",
     "Modules/hades/tests/test_hades_worker_save_progress.py",
@@ -86,7 +88,7 @@ def offer(jobs: tuple[Job, ...], *, trusted: bool, qualified_kinds: set[str]) ->
             if (slice_job := routine_slice(job)) is not None:
                 return slice_job
             continue
-        if job.kind == "diagnostic" and job.diagnostics != ("hades",):
+        if job.kind == "diagnostic" and job.diagnostics not in NATIVE_DIAGNOSTICS:
             continue
         return job
     return None
