@@ -72,11 +72,24 @@ for code in (0, 7):
             assert code == result.returncode == 0 and result.stdout == "fixture output\n"
     assert f"returncode={code}" in output.getvalue() and "watchdog_expired" not in output.getvalue()
 
-# A real short-lived child writes final diagnostics from its SIGTERM handler.
-# A split UTF-8 character on stderr must not erase either stream's final line.
-for close_stderr in (False, True):
-    child = r"""
-import os, signal, time
+# Share the real expiry processes between the output and wrapper checks.
+# One child keeps stderr open, the other closes it and publishes a phase.
+journey = "fixture.two-invocations"
+hosted = {"GITHUB_ACTIONS": "true", policy.PROFILE_VARIABLE: policy.HOSTED_PROFILE}
+wrapper = io.StringIO()
+with patch.object(portable.sys, "platform", "darwin"), redirect_stdout(wrapper), redirect_stderr(wrapper):
+    normal = portable.launch_worker_fixture(
+        [sys.executable, "-c", "print('normal child')"], journey=journey, budgets={journey: 2},
+        wrapper_step="normal", environ=hosted, capture_output=True, text=True, check=True,
+    )
+    assert normal.stdout == "normal child\n"
+
+with tempfile.TemporaryDirectory(prefix="mgt-worker-phase-") as temporary:
+    phase = Path(temporary) / "native-phase.txt"
+    for close_stderr, phase_file, label in ((False, None, "switching"), (True, phase, "normal-1/3")):
+        child = r"""
+import os, signal, sys, time
+from pathlib import Path
 
 def finish(*_):
     os.write(1, b"terminated\r\n")
@@ -88,24 +101,51 @@ signal.signal(signal.SIGTERM, finish)
 if CLOSE_STDERR:
     os.write(2, b"last warning \xe4")
     os.close(2)
+if len(sys.argv) > 1:
+    Path(sys.argv[1]).write_text("replay:lostAck-4")
 os.write(1, b"ready\r\n")
 time.sleep(10)
 """.replace("CLOSE_STDERR", str(close_stderr))
-    output = io.StringIO()
-    with redirect_stderr(output):
-        try:
-            policy.run_watchdog(
-                [sys.executable, "-c", child],
-                budget=policy.FixtureBudget("fixture.partial-text", "test", 2),
-                capture_output=True, encoding="utf-8", check=True,
-            )
-        except policy.FixtureWatchdogExpired as error:
-            assert error.stdout == "ready\nterminated\n", error.stdout
-            assert error.stderr == "last warning \ufffd", error.stderr
-        else:
-            raise AssertionError("partial UTF-8 changed the watchdog outcome")
-    assert "macos_fixture_watchdog_stdout_tail:\nready\nterminated\n" in output.getvalue()
-    assert "macos_fixture_watchdog_stderr_tail:\nlast warning \ufffd" in output.getvalue()
+        args = [sys.executable, "-c", child]
+        if phase_file is not None:
+            args.append(str(phase_file))
+        output = io.StringIO()
+        with patch.object(portable.sys, "platform", "darwin"), redirect_stdout(output), redirect_stderr(output):
+            try:
+                portable.launch_worker_fixture(
+                    args, journey=journey, budgets={journey: 2}, wrapper_step=label,
+                    phase_file=phase_file, environ=hosted, capture_output=True, encoding="utf-8", check=True,
+                )
+            except policy.FixtureWatchdogExpired as error:
+                assert error.budget.seconds == 2
+                assert error.phase == ("replay:lostAck-4" if phase_file is not None else "")
+                assert error.stdout == "ready\nterminated\n", error.stdout
+                assert error.stderr == "last warning \ufffd", error.stderr
+            else:
+                raise AssertionError(f"{label}: expected expiry while preserving partial UTF-8")
+        report = output.getvalue()
+        assert "macos_fixture_watchdog_stdout_tail:\nready\nterminated\n" in report
+        assert "macos_fixture_watchdog_stderr_tail:\nlast warning \ufffd" in report
+        wrapper.write(report)
+
+    # Linux consumes the diagnostic keywords without changing execution.
+    with patch.object(portable.sys, "platform", "linux"):
+        normal = portable.launch_worker_fixture(
+            [sys.executable, "-c", "print('direct child')"], journey=journey, budgets={journey: 2},
+            wrapper_step="normal", phase_file=phase, capture_output=True, text=True, check=True,
+        )
+        assert normal.stdout == "direct child\n"
+
+lines = wrapper.getvalue().splitlines()
+starts = [line for line in lines if line.startswith("macos_fixture_watchdog_start ")]
+assert [line.rsplit("wrapper_step=", 1)[-1] for line in starts] == ["normal", "switching", "normal-1/3"]
+assert any(line.startswith("macos_fixture_watchdog_done ") and "wrapper_step=normal" in line for line in lines)
+expired = [line for line in lines if line.startswith("macos_fixture_watchdog_expired ")]
+assert len(expired) == 2
+assert all(f"wrapper_step={label}" in line and "budget=2s" in line
+           for line, label in zip(expired, ("switching", "normal-1/3")))
+assert "macos_fixture_watchdog_last_phase=<none> phase_marker=not_configured" in lines
+assert "macos_fixture_watchdog_last_phase=replay:lostAck-4 phase_marker=recorded" in lines
 
 # When both pipes had already closed before the deadline, Popen can time out
 # in wait() without including data. Its second communicate() must still report
@@ -144,58 +184,5 @@ with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as output:
     else:
         raise AssertionError("ordinary completion suppressed a strict decode error")
     assert "watchdog_expired" not in output.getvalue()
-
-# Two invocations can share one journey and budget. The label identifies the
-# wrapper boundary reached, without inventing an internal phase for the child.
-wrapper = io.StringIO()
-journey = "fixture.two-invocations"
-hosted = {"GITHUB_ACTIONS": "true", policy.PROFILE_VARIABLE: policy.HOSTED_PROFILE}
-with patch.object(portable.sys, "platform", "darwin"), redirect_stdout(wrapper), redirect_stderr(wrapper):
-    normal = portable.launch_worker_fixture(
-        [sys.executable, "-c", "print('normal child')"], journey=journey, budgets={journey: 2},
-        wrapper_step="normal", environ=hosted, capture_output=True, text=True, check=True,
-    )
-    assert normal.stdout == "normal child\n"
-    try:
-        portable.launch_worker_fixture(
-            [sys.executable, "-c", "import time; time.sleep(10)"], journey=journey, budgets={journey: 2},
-            wrapper_step="switching", environ=hosted, capture_output=True, text=True, check=True,
-        )
-    except policy.FixtureWatchdogExpired as error:
-        assert error.budget.seconds == 2 and error.phase == ""
-    else:
-        raise AssertionError("switching child did not time out")
-lines = wrapper.getvalue().splitlines()
-starts = [line for line in lines if line.startswith("macos_fixture_watchdog_start ")]
-assert [line.rsplit("wrapper_step=", 1)[-1] for line in starts] == ["normal", "switching"]
-assert any(line.startswith("macos_fixture_watchdog_done ") and "wrapper_step=normal" in line for line in lines)
-expired = [line for line in lines if line.startswith("macos_fixture_watchdog_expired ")]
-assert len(expired) == 1 and "wrapper_step=switching" in expired[0] and "budget=2s" in expired[0]
-assert "macos_fixture_watchdog_last_phase=<none> phase_marker=not_configured" in lines
-
-# A timed-out child reports the exact recorded replay phase through the
-# portable launcher; Linux consumes the diagnostic keyword without changing execution.
-with tempfile.TemporaryDirectory(prefix="mgt-worker-phase-") as temporary:
-    phase = Path(temporary) / "native-phase.txt"
-    output = io.StringIO()
-    with patch.object(portable.sys, "platform", "darwin"), redirect_stdout(output), redirect_stderr(output):
-        try:
-            portable.launch_worker_fixture(
-                [sys.executable, "-c", "from pathlib import Path; import sys, time; "
-                 "Path(sys.argv[1]).write_text('replay:lostAck-4'); time.sleep(10)", str(phase)],
-                journey=journey, budgets={journey: 2}, wrapper_step="normal-1/3",
-                phase_file=phase, environ=hosted, capture_output=True, text=True, check=True,
-            )
-        except policy.FixtureWatchdogExpired as error:
-            assert error.phase == "replay:lostAck-4"
-        else:
-            raise AssertionError("child with a replay phase did not time out")
-    assert "macos_fixture_watchdog_last_phase=replay:lostAck-4 phase_marker=recorded" in output.getvalue()
-    with patch.object(portable.sys, "platform", "linux"):
-        normal = portable.launch_worker_fixture(
-            [sys.executable, "-c", "print('direct child')"], journey=journey, budgets={journey: 2},
-            wrapper_step="normal", phase_file=phase, capture_output=True, text=True, check=True,
-        )
-        assert normal.stdout == "direct child\n"
 
 print("macos_fixture_watchdog_reporting_ok")
