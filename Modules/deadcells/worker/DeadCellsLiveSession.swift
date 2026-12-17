@@ -65,6 +65,11 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         return try keeping(session) { try session.set(write) }
     }
 
+    func revert() throws -> UInt32 {
+        guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
+        return try keeping(session) { try session.revert() }
+    }
+
     /// A definite refusal keeps a healthy lease. Anything else ends the session;
     /// its journal record, not this object, keeps the process fenced.
     private func keeping<T>(_ owner: DeadCellsLiveSession, _ body: () throws -> T) throws -> T {
@@ -353,6 +358,20 @@ final class DeadCellsLiveSession {
             return WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome", diagnostic: detail)
         case .incompatible: return WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
         default: return WorkerFailure("not_connected", "deadcells.live.ioError", diagnostic: String(describing: error))
+        }
+    }
+
+    func revert() throws -> UInt32 {
+        guard let lease else { throw Self.disconnected }
+        do {
+            let (reply, _) = try lease.control(MailboxControl(1), mutating: true) { reply in
+                if reply.status == MGT_RDV_OK { return .accepted }
+                return .failed(.refusal(WorkerFailure("operation_failed", "deadcells.live.actionUnavailable",
+                                                      diagnostic: reply.diagnostic)))
+            }
+            return reply.value
+        } catch {
+            throw Self.transport(error)
         }
     }
 

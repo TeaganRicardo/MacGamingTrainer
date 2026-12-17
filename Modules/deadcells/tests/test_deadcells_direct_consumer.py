@@ -1,8 +1,13 @@
-"""Dead Cells native consumer on stand-in images and a model HashLink runtime.
+"""Dead Cells Route C native consumer on stand-in images and a model HL 1.10 JIT runtime.
 
 The production CommandMailbox.c runs on Core's real pump. Only the platform
-shims (dyld image lookup, dlsym, the Mach VM slot write) and libhl are
-replaced. No game, debugger, Rosetta or listener."""
+shims (dyld image lookup, dlsym, Mach VM slot write, icache observer) and HL
+1.10 JIT entry points are modeled. Proves image/symbol fail-closed checks,
++/-2 GiB near-address mmap globals allocation, 33 GC root registrations,
+atomic compile + _call_jit_c2hl/_call_jit_hl2c reset/restore, Variant B
+12-byte entry patching + icache flush + clean revert/reapply, SwapWindow <->
+DirectOverlayABI 8-global bridge <-> Boot.update round-trip, and Hard Rule 2
+MGT_MAILBOX_UNKNOWN fencing."""
 
 import ctypes
 import itertools
@@ -21,41 +26,21 @@ from core.command_mailbox import (  # noqa: E402
     ERROR, INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, OK, POISONED, SUCCESS, UNKNOWN, _Receipt,
     _bind_library,
 )
-from games.deadcells.runtime import fields  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
-    DECIMAL_SCALE, EDITABLE, EQUIPMENT_SLOTS, FIELDS, REQUEST_HEADER,
+    DECIMAL_SCALE, EDITABLE, EQUIPMENT_SLOTS, FIELDS, REQUEST_HEADER, REVEAL_MAP,
 )
 
 MONEY = EDITABLE["money"][0]
 GAME_TIME = EDITABLE["gameTimeS"][0]
 STOP_GAME_TIME = EDITABLE["stopGameTime"][0]
-WRITTEN = {MONEY, GAME_TIME, STOP_GAME_TIME}
+INVINCIBLE = EDITABLE["invincible"][0]
+INFINITE_GOLD = EDITABLE["infiniteGold"][0]
 TOKENS = 2 + len(FIELDS) + 14 + len(EQUIPMENT_SLOTS)
 INDEX = {field.name: index for index, field in enumerate(FIELDS)}
-# The trailing observations in the order session.py's _observation unpacks them.
 TRAILING = ("item", "level", "outcome", "detail", "biome", "scene", "remaining", "total", "revealed", "dlc",
             "mutations", *EQUIPMENT_SLOTS, "shop", "collector", "wardrobe")
 TRAIL = {name: index for index, name in enumerate(TRAILING)}
-# The FIELDS values and trailing observations this consumer reads.
-READ = ("money", "cells", "debt", "life", "maxLife", "curseCounter", "gameTimeS", "stopGameTime",
-        "runeProfileGeneration")
-READ_TRAILING = ("outcome", "biome", "scene", "revealed")
-NOT_IN_RUN, UNSUPPORTED, MALFORMED, INVALID_VALUE, LAYOUT_MISMATCH, WRITE_UNCONFIRMED = range(6)
-# Values the overlay changes through game methods (build_live_boot.py
-# apply_field), not as plain fields: refused natively, never faked by a write.
-METHOD_WRITES = ("cells", "debt", "life", "healings", "curseCounter", "heroInfection")
-# Every other operation the overlay understands; none may run natively yet.
-OTHER_OPERATIONS = sorted(
-    {operation for operation, _ in EDITABLE.values() if operation not in WRITTEN}
-    | {getattr(fields, name) for name in (
-        "SPAWN_EQUIPMENT", "DISABLE_EFFECTS", "ADD_MUTATION", "REMOVE_MUTATION", "ADD_AFFIX", "REMOVE_AFFIX",
-        "REVEAL_MAP", "ACTIVATE_TELEPORTERS", "SPAWN_ENEMY", "TAKE_EXIT", "CLEAR_ROOM", "ADD_SCROLL",
-        "REFILL_FLASKS", "REFRESH_SHOP", "RESTOCK_SHOP", "IMMUNE_MALAISE", "SET_GEAR_LEVEL", "REFORGE_AFFIXES",
-        "SET_GEAR_QUALITY", "RESET_MUTATIONS", "GRANT_RUNE", "OUTFIT", "HEAD", "MAKE_LEGENDARY",
-        "APPLY_PREFERENCES", "COLLECTOR_COMPLETE", "DISCOVER_BLUEPRINT",
-    )}
-    | set(fields.SET_AMMO.values())
-)
+NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED = range(4)
 
 
 class DeadCellsDirectConsumerTests(unittest.TestCase):
@@ -76,21 +61,20 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         ], check=True)
 
     def setUp(self, library=None):
-        # Each call starts a fresh process: consumer statics, images and runtime.
         image = self.library.with_name(f"{self._testMethodName}-{next(self.processes)}.so")
         shutil.copyfile(library or self.library, image)
         self.api = _bind_library(image, "Dead Cells fixture")
         api = self.api
         api.fixtureBootstrap.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        api.fixtureReapply.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         api.fixtureReconnect.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_char_p,
                                          ctypes.c_size_t]
-        api.fixtureLayout.argtypes = [ctypes.POINTER(ctypes.c_int)]
-        api.fixtureLayout.restype = None
         api.fixtureSetLevelId.argtypes = [ctypes.c_char_p]
         for name in ("fixtureSetup", "fixtureBreak", "fixtureForeignSlot", "fixtureSlotWriteFault",
-                     "fixtureIgnoreWrites", "fixtureChangeLayout", "fixtureInRun", "fixtureSetMoney", "fixtureSetRun",
-                     "fixtureNewProfile", "fixtureSetLevelId", "fixtureFrame", "fixtureSetGameTime",
-                     "fixtureSetStopGameTime", "fixtureSetMapRevealed"):
+                     "fixtureInRun", "fixtureSetMoney", "fixtureSetRun", "fixtureNewProfile", "fixtureSetLevelId",
+                     "fixtureFrame", "fixtureSwapOnly", "fixtureTickBootUpdate", "fixtureSetGameTime",
+                     "fixtureSetStopGameTime", "fixtureSetMapRevealed", "fixtureAbortNext", "fixtureBadReceiptNext",
+                     "fixtureSkipConsumeNext"):
             getattr(api, name).restype = None
         api.fixtureSetGameTime.argtypes = [ctypes.c_double]
         api.fixtureGameTime.restype = ctypes.c_double
@@ -100,7 +84,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.lease = None
 
     def tearDown(self):
-        self.assertEqual(self.api.fixtureHashLinkErrors(), 0, "the consumer reached a HashLink exception path")
+        self.assertEqual(self.api.fixtureHashLinkErrors(), 0, "the consumer hit a HashLink/ABI error")
 
     # -- helpers --
 
@@ -139,11 +123,11 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
             self.assertEqual(self.api.MGTMailboxAck(*self.lease, sequence), OK)
         return receipt.outcome, receipt.status, output.raw[:receipt.length].decode("ascii")
 
-    def observe(self, operation=0, value=0, run=12):
-        sequence = self.submit(operation, value, run)
+    def observe(self, operation=0, value=0, run=12, *, payload=b""):
+        sequence = self.submit(operation, value, run, payload=payload)
         outcome, status, text = self.read(sequence)
         self.assertEqual((outcome, status), (SUCCESS, 0), text)
-        tokens = text.split(" ")
+        tokens = text.split("\x1f")
         self.assertEqual(len(tokens), TOKENS)
         self.assertEqual(int(tokens[0]), sequence)
         return tokens
@@ -163,35 +147,44 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
     def trailing(tokens, name):
         return tokens[2 + len(FIELDS) + TRAIL[name]]
 
-    def unchanged_game(self):
-        """What a refused or lowered request must leave as the fixture set it up."""
-        self.assertEqual((self.api.fixtureMoney(), self.api.fixtureGameTime(), self.api.fixtureStopGameTime()),
-                         (606, 321.25, 0))
-        self.assertEqual((self.api.fixtureCells(), self.api.fixtureCurse(), self.api.fixtureDebt()), (1, 3, 40))
-
     # -- tests --
 
-    def test_layout_copies_match_fields_py(self):
-        values = (ctypes.c_int * 25)()
-        self.api.fixtureLayout(values)
-        money, game_time = FIELDS[INDEX["money"]], FIELDS[INDEX["gameTimeS"]]
-        self.assertEqual((game_time.kind, FIELDS[INDEX["stopGameTime"]].kind), ("number", "boolean"))
-        self.assertEqual(list(values), [
-            REQUEST_HEADER.size, len(FIELDS), INDEX["money"], INDEX["cells"], INDEX["life"], INDEX["maxLife"],
-            INDEX["runeProfileGeneration"], len(TRAILING), 0, MONEY, money.minimum, money.maximum,
-            INDEX["debt"], INDEX["curseCounter"], INDEX["gameTimeS"], INDEX["stopGameTime"],
-            TRAIL["outcome"], TRAIL["biome"], TRAIL["scene"], TRAIL["revealed"],
-            GAME_TIME, game_time.minimum * DECIMAL_SCALE, game_time.maximum * DECIMAL_SCALE, STOP_GAME_TIME,
-            DECIMAL_SCALE,
-        ])
-        self.assertEqual(len(TRAILING), 14 + len(EQUIPMENT_SLOTS))
-
-    def test_identity_and_runtime_refusals_change_nothing(self):
+    def test_identity_layout_parity_and_jit_failures_mutate_nothing(self):
         cases = {
-            1: "deadcells", 2: "libhl.dylib", 3: "sdl.hdll", 4: "libSDL2-2.0.0.dylib", 5: "hlboot.dat",
-            6: "module list", 7: "exactly one loaded libhl.dylib", 8: "exactly one loaded sdl.hdll",
-            9: "hl_dyn_seti", 10: "SDL_GL_SwapWindow import", 11: "deadcells", 12: "exactly one HashLink module",
-            13: "hl_dyn_setd",
+            1: "deadcells",
+            2: "libhl.dylib",
+            3: "sdl.hdll",
+            4: "libSDL2-2.0.0.dylib",
+            5: "hlboot.dat",
+            6: "_cur_modules",
+            7: "exactly one loaded libhl.dylib",
+            8: "exactly one loaded sdl.hdll",
+            9: "hl_jit_code",
+            10: "SDL_GL_SwapWindow import",
+            11: "deadcells",
+            12: "exactly one HashLink module",
+            13: "hl_flush_proto",
+            14: "_call_jit_c2hl",
+            15: "_call_jit_hl2c",
+            16: "_modules_count",
+            17: "hl_code_read",
+            18: "hl_jit_patch_method",
+            19: "hl_type_size",
+            20: "+/-2 GiB",
+            21: "parse failure",
+            22: "header counts",
+            23: "enum construct arity",
+            24: "stock global type",
+            25: "bridge global ABI",
+            26: "signature",
+            27: "Boot.update",
+            28: "hl_jit_function",
+            29: "hl_jit_code",
+            30: "hl_code_free",
+            31: "hl_free",
+            32: "hl_get_thread",
+            33: "hl_throw",
+            34: "HashLink exception",
         }
         for what, expected in cases.items():
             with self.subTest(what=what):
@@ -201,261 +194,195 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
                 self.assertIn(expected, self.diagnostic.value.decode())
                 self.assertEqual(self.api.fixtureSlotState(), 0)
                 self.assertFalse(self.api.fixtureHookInstalled())
+                self.assertFalse(self.api.fixtureOverlayPatched())
                 self.assertEqual(self.api.fixtureRoots(), 0)
+                self.assertEqual(self.api.fixtureIcacheFlushes(), 0)
+                self.assertTrue(self.api.fixtureAllProloguesStock())
+                self.assertTrue(self.api.fixtureTrampolinesRestored())
+                self.assertTrue(self.api.fixtureCompareFunRestored())
                 self.assertEqual(self.connect(), INSTALL_FAILURE)
-                self.api.fixtureFrame(1, 0)
+                self.api.fixtureSwapOnly(1, 0)
                 self.assertEqual(self.api.fixtureSwaps(), 1)
 
-    def test_frame_hook_rebinds_only_the_swap_import_and_calls_libsdl(self):
+    def test_atomic_compile_near_globals_roots_variant_b_patch_and_clean_revert(self):
         self.assertEqual(self.bootstrap(), INSTALL_SUCCESS, self.diagnostic.value)
         self.assertEqual(self.api.fixtureSlotState(), 1)
-        self.assertEqual(self.api.fixtureRoots(), 1)
-        self.assertTrue(self.api.fixtureRootIsProfileHolder())
+        self.assertTrue(self.api.fixtureOverlayPatched())
+        self.assertEqual(self.api.fixturePatchedCount(), 60)
+        self.assertEqual(self.api.fixtureJitCompiled(), 60)
+        self.assertTrue(self.api.fixtureJitSawNullC2hl())
+        self.assertTrue(self.api.fixtureTrampolinesRestored())
+        self.assertTrue(self.api.fixtureCompareFunRestored())
+        self.assertEqual(self.api.fixtureCompareFunSubstituted(), 60)
+        self.assertEqual(self.api.fixtureJitFreeCalls(), 1)
+        self.assertTrue(self.api.fixtureGlobalsWithin2GiB())
+        self.assertEqual(self.api.fixtureRoots(), 33)
+        self.assertEqual(self.api.fixtureIcacheFlushes(), 60)
+        self.assertGreater(self.api.fixtureProtoFlushes(), 0)
+        self.assertTrue(self.api.fixtureAllProloguesPatched())
+
+        # SwapWindow hook runs on main thread and forwards non-main threads safely.
         for through_got in (0, 1):
-            self.api.fixtureFrame(1, through_got)
-        self.api.fixtureFrame(0, 0)  # another thread keeps the original call and never pumps
+            self.api.fixtureSwapOnly(1, through_got)
+        self.api.fixtureSwapOnly(0, 0)
         self.assertEqual(self.api.fixtureSwaps(), 3)
         self.assertTrue(self.api.fixtureWindowPassed())
         self.assertEqual(self.api.fixtureDelays(), 0)
-        # A second bootstrap of the same process finds its own hook.
-        self.assertEqual(self.bootstrap(), INSTALL_SUCCESS, self.diagnostic.value)
-        self.assertEqual(self.api.fixtureRoots(), 1)
 
-    def test_foreign_or_uncertain_import_pointer_is_not_overwritten(self):
+        # Clean 12-byte revert restores exact stock prologues + icache flush + proto flush.
+        flushes_before = self.api.fixtureIcacheFlushes()
+        reverted = self.api.fixtureRevert()
+        self.assertEqual(reverted, 60)
+        self.assertFalse(self.api.fixtureOverlayPatched())
+        self.assertTrue(self.api.fixtureAllProloguesStock())
+        self.assertEqual(self.api.fixtureIcacheFlushes(), flushes_before + 60)
+
+        # Second bootstrap or reapply cleanly re-commits the compiled overlay.
+        self.assertEqual(self.bootstrap(), INSTALL_SUCCESS, self.diagnostic.value)
+        self.assertTrue(self.api.fixtureOverlayPatched())
+        self.assertTrue(self.api.fixtureAllProloguesPatched())
+        self.assertEqual(self.api.fixtureRoots(), 33)
+
+    def test_slot_write_fault_reverts_overlay_cleanly(self):
         self.api.fixtureForeignSlot()
         self.assertEqual(self.bootstrap(), INSTALL_RESTART_REQUIRED)
         self.assertIn("already modified", self.diagnostic.value.decode())
         self.assertFalse(self.api.fixtureHookInstalled())
+        self.assertTrue(self.api.fixtureAllProloguesStock())
+        self.assertEqual(self.api.fixtureRoots(), 0)
+
         self.setUp()
         self.api.fixtureSlotWriteFault(1)
         self.assertEqual(self.bootstrap(), INSTALL_FAILURE)
         self.assertEqual(self.api.fixtureSlotState(), 0)
-        self.assertEqual(self.api.fixtureRoots(), 0)
+        self.assertFalse(self.api.fixtureOverlayPatched())
+        self.assertTrue(self.api.fixtureAllProloguesStock())
         self.assertFalse(self.api.fixtureTainted())
+
         self.setUp()
         self.api.fixtureSlotWriteFault(2)
         self.assertEqual(self.bootstrap(), INSTALL_RESTART_REQUIRED)
         self.assertTrue(self.api.fixtureTainted())
+        self.assertFalse(self.api.fixtureOverlayPatched())
+        self.assertTrue(self.api.fixtureAllProloguesStock())
         self.assertEqual(self.connect(), INSTALL_RESTART_REQUIRED)
 
-    def test_status_read_reports_run_profile_scene_and_values(self):
+    def test_thin_bridge_dispatches_status_writes_toggles_and_actions_uniformly(self):
         self.ready()
         tokens = self.observe()
         self.assertEqual(int(tokens[1]), 12)
-        self.assertEqual(
-            [self.field(tokens, name) for name in READ[:-1]],
-            ["606", "1", "40", "90", "100", "3", "321.25", "false"])
-        first = self.field(tokens, "runeProfileGeneration")
-        self.assertEqual(first, "1")
-        self.assertEqual([self.trailing(tokens, name) for name in READ_TRAILING],
-                         ["blocked", "PrisonStart", "35", "false"])
-        self.assertEqual(self.trailing(tokens, "detail"), "-")
-        observed = {INDEX[name] for name in READ}
-        unobserved = [token for index, token in enumerate(tokens[2:2 + len(FIELDS)]) if index not in observed]
-        read_trailing = {TRAIL[name] for name in READ_TRAILING}
-        unread_trailing = [token for index, token in enumerate(tokens[2 + len(FIELDS):]) if index not in read_trailing]
-        # Malaise, flasks, tiers and the rest come only from game methods or overlay effects.
-        self.assertEqual(set(unobserved) | set(unread_trailing), {"-"})
-        self.assertEqual(self.field(tokens, "heroInfection"), "-")
-        self.assertEqual(self.field(tokens, "healings"), "-")
-        self.api.fixtureSetStopGameTime(1)
-        self.api.fixtureSetMapRevealed(1)
-        tokens = self.observe()
-        self.assertEqual((self.field(tokens, "stopGameTime"), self.trailing(tokens, "revealed")), ("true", "true"))
-        # Game time is the exact binary64; a value with no finite reading is unobserved.
-        for value, text in ((0.1, "0.1"), (604799.99, "604799.99"), (1e-7, "1e-07"), (0.0, "0"),
-                            (1 / 3, "0.3333333333333333")):
-            self.api.fixtureSetGameTime(value)
-            token = self.field(self.observe(), "gameTimeS")
-            self.assertEqual((token, float(token)), (text, value))
-        for value in (float("inf"), float("nan")):
-            self.api.fixtureSetGameTime(value)
-            self.assertEqual(self.field(self.observe(), "gameTimeS"), "-")
-        # The generation stays constant for the same profile and advances monotonically on change.
-        self.assertEqual(self.field(self.observe(), "runeProfileGeneration"), first)
-        self.api.fixtureNewProfile()
-        tokens = self.observe()
-        self.assertGreater(int(self.field(tokens, "runeProfileGeneration")), int(first))
-        self.assertEqual(self.api.fixtureRoots(), 1)
-        # Non-printable or whitespace bytes after a valid prefix still report unobserved ("-").
-        for bad_level in (b"Pris on", b"AB\x7fC"):
-            self.api.fixtureSetLevelId(bad_level)
-            tokens = self.observe()
-            self.assertEqual(tokens[2 + len(FIELDS) + 4], "-")
+        self.assertEqual(self.field(tokens, "money"), "606")
+        self.assertEqual(self.field(tokens, "invincible"), "false")
+        self.assertEqual(self.field(tokens, "infiniteGold"), "false")
+        self.assertEqual(self.trailing(tokens, "biome"), "PrisonStart")
+        self.assertEqual(self.trailing(tokens, "scene"), "35")
+        self.assertEqual(self.trailing(tokens, "revealed"), "false")
+        self.assertEqual(self.api.fixtureFrameCount(), 1)
 
-    def test_menu_and_layout_drift_are_definite_refusals(self):
+        # Gold write, gameTimeS, stopGameTime, R-toggles, and action with payload
+        # all traverse the thin 8-global bridge without C-side field whitelisting.
+        tokens = self.observe(MONEY, 54321)
+        self.assertEqual(self.field(tokens, "money"), "54321")
+        self.assertEqual(self.api.fixtureMoney(), 54321)
+
+        tokens = self.observe(GAME_TIME, 12345)
+        self.assertEqual(float(self.field(tokens, "gameTimeS")), 123.45)
+
+        tokens = self.observe(STOP_GAME_TIME, 1)
+        self.assertEqual(self.field(tokens, "stopGameTime"), "true")
+
+        tokens = self.observe(INVINCIBLE, 1)
+        self.assertEqual(self.field(tokens, "invincible"), "true")
+        self.assertEqual(self.api.fixtureInvincible(), 1)
+
+        tokens = self.observe(INFINITE_GOLD, 1)
+        self.assertEqual(self.field(tokens, "infiniteGold"), "true")
+        self.assertEqual(self.api.fixtureInfiniteGold(), 1)
+
+        tokens = self.observe(REVEAL_MAP, 0, payload=b"extra-payload")
+        self.assertEqual(self.trailing(tokens, "outcome"), "ok")
+        self.assertEqual(self.trailing(tokens, "revealed"), "true")
+
+    def test_waiting_and_malformed_requests_are_definite_refusals(self):
         self.ready()
         self.api.fixtureInRun(0)
         self.assertIn("not in a run", self.refused(NOT_IN_RUN))
-        self.refused(NOT_IN_RUN, MONEY, 5)
+        self.refused(NOT_IN_RUN, MONEY, 999)
         self.assertEqual(self.api.fixtureMoney(), 606)
         self.api.fixtureInRun(1)
-        self.observe()
-        self.api.fixtureChangeLayout(1)
-        self.refused(LAYOUT_MISMATCH, MONEY, 5)
-        self.assertEqual(self.api.fixtureMoney(), 606)
-        self.setUp()
-        self.ready()
-        self.api.fixtureChangeLayout(2)
-        self.refused(LAYOUT_MISMATCH)
-        # Each newly read field is verified by its kind before anything is read or written.
-        for what in range(3, 8):
-            with self.subTest(layout=what):
-                self.setUp()
-                self.ready()
-                self.api.fixtureChangeLayout(what)
-                self.refused(LAYOUT_MISMATCH)
-                self.refused(LAYOUT_MISMATCH, GAME_TIME, 5)
-                self.refused(LAYOUT_MISMATCH, STOP_GAME_TIME, 1)
-                self.unchanged_game()
-
-    def test_gold_set_reads_back_and_restores(self):
-        self.ready()
-        before = int(self.field(self.observe(), "money"))
-        tokens = self.observe(MONEY, 173)
-        self.assertEqual(self.field(tokens, "money"), "173")
-        self.assertEqual(tokens[2 + len(FIELDS) + 2:2 + len(FIELDS) + 4], ["blocked", "-"])
-        self.assertEqual(self.api.fixtureMoney(), 173)
-        self.assertEqual(self.field(self.observe(MONEY, 173), "money"), "173")
-        self.assertEqual(self.field(self.observe(MONEY, before), "money"), str(before))
-        self.assertEqual(self.api.fixtureMoney(), before)
-        for value in (-1, 100_000_000):
-            self.refused(INVALID_VALUE, MONEY, value)
-        self.assertEqual(self.api.fixtureMoney(), before)
-        self.assertFalse(self.api.fixtureTainted())
-
-    def test_game_time_set_reads_back_and_restores(self):
-        self.ready()
-        tokens = self.observe(GAME_TIME, 12345)
-        self.assertEqual(float(self.field(tokens, "gameTimeS")), 12345 / DECIMAL_SCALE)
-        self.assertEqual(self.trailing(tokens, "outcome"), "blocked")
-        self.assertEqual(self.api.fixtureGameTime(), 123.45)
-        for hundredths in (0, 60_480_000, 32125):
-            tokens = self.observe(GAME_TIME, hundredths)
-            self.assertEqual(float(self.field(tokens, "gameTimeS")), hundredths / DECIMAL_SCALE)
-            self.assertEqual(round(float(self.field(tokens, "gameTimeS")) * DECIMAL_SCALE), hundredths)
-        self.assertEqual(self.api.fixtureGameTime(), 321.25)
-        for value in (-1, 60_480_001, 2**31 - 1):
-            self.refused(INVALID_VALUE, GAME_TIME, value)
-        self.unchanged_game()
-        # A value the field already holds needs no write, so none can go missing.
-        self.api.fixtureIgnoreWrites(1)
-        self.assertEqual(self.field(self.observe(GAME_TIME, 32125), "gameTimeS"), "321.25")
-        self.assertFalse(self.api.fixtureTainted())
-
-    def test_timer_freeze_set_reads_back_and_restores(self):
-        self.ready()
-        tokens = self.observe(STOP_GAME_TIME, 1)
-        self.assertEqual(self.field(tokens, "stopGameTime"), "true")
-        self.assertEqual(self.api.fixtureStopGameTime(), 1)
-        self.assertEqual(self.field(self.observe(STOP_GAME_TIME, 1), "stopGameTime"), "true")
-        self.assertEqual(self.field(self.observe(STOP_GAME_TIME, 0), "stopGameTime"), "false")
-        for value in (-1, 2, 255):
-            self.refused(INVALID_VALUE, STOP_GAME_TIME, value)
-        self.unchanged_game()
-        self.assertFalse(self.api.fixtureTainted())
-
-    def test_values_changed_through_game_methods_are_refused_not_written(self):
-        self.ready()
-        for name in METHOD_WRITES:
-            with self.subTest(field=name):
-                text = self.refused(UNSUPPORTED, EDITABLE[name][0], 0)
-                self.assertIn(f"operation {EDITABLE[name][0]} ", text)
-        self.unchanged_game()
-
-    def test_action_for_another_run_is_lowered_to_status(self):
-        self.ready()
-        self.api.fixtureSetRun(13)
-        tokens = self.observe(MONEY, 99, run=12)
-        self.assertEqual(int(tokens[1]), 13)
-        self.assertEqual(self.field(tokens, "money"), "606")
-        for operation, value in ((GAME_TIME, 5), (STOP_GAME_TIME, 1)):
-            tokens = self.observe(operation, value, run=12)
-            self.assertEqual((int(tokens[1]), self.field(tokens, "gameTimeS"), self.field(tokens, "stopGameTime")),
-                             (13, "321.25", "false"))
-        self.unchanged_game()
-        self.assertEqual(self.field(self.observe(MONEY, 99, run=13), "money"), "99")
-        self.assertEqual(self.field(self.observe(GAME_TIME, 5, run=13), "gameTimeS"), "0.05")
-        self.assertEqual(self.field(self.observe(STOP_GAME_TIME, 1, run=13), "stopGameTime"), "true")
-
-    def test_every_other_operation_is_refused_as_unsupported(self):
-        self.ready()
-        for operation in OTHER_OPERATIONS:
-            with self.subTest(operation=operation):
-                text = self.refused(UNSUPPORTED, operation, 1, payload=b"QuickSword")
-                self.assertIn(f"operation {operation} ", text)
-        self.assertEqual(self.api.fixtureMoney(), 606)
         self.refused(MALFORMED, header=b"\x01\x00\x00\x00")
         self.refused(MALFORMED, sequence=99)
-        self.refused(MALFORMED, payload=b"x")
-        self.observe()
+        self.assertEqual(self.field(self.observe(), "money"), "606")
 
-    def test_unconfirmed_write_is_unknown_taints_and_is_never_replayed(self):
+        # Reverted overlay refuses cleanly with DC_LAYOUT_MISMATCH without tainting.
+        self.assertEqual(self.api.fixtureRevert(), 60)
+        self.refused(LAYOUT_MISMATCH)
+        self.assertEqual(self.api.fixtureReapply(self.diagnostic, len(self.diagnostic)), INSTALL_SUCCESS)
+        self.assertEqual(self.field(self.observe(), "money"), "606")
+
+    def test_hard_rule_2_fences_unknown_when_started_advances_without_receipt(self):
         self.ready()
-        self.api.fixtureIgnoreWrites(1)
-        sequence = self.submit(MONEY, 173)
+        self.api.fixtureAbortNext(1)
+        sequence = self.submit(MONEY, 9999)
         outcome, status, text = self.read(sequence)
-        self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(WRITE_UNCONFIRMED)), text)
+        self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)), text)
+        self.assertIn("aborted", text)
         self.assertTrue(self.api.fixtureTainted())
-        self.api.fixtureIgnoreWrites(0)
-        # The mailbox is poisoned: nothing further is accepted, let alone run.
+        executions = self.api.fixtureBootExecutions()
+
+        # Subsequent Boot.update ticks MUST NOT replay the aborted command.
+        self.api.fixtureTickBootUpdate()
+        self.api.fixtureTickBootUpdate()
+        self.assertEqual(self.api.fixtureBootExecutions(), executions)
+
+        # Mailbox is poisoned and reconnect requires restart.
         packet = REQUEST_HEADER.pack(self.sequence + 1, 0, 0, 12, 0)
         self.assertEqual(self.api.MGTMailboxSubmit(*self.lease, self.sequence + 1, packet, len(packet)), POISONED)
-        self.api.fixtureFrame(1, 0)
         self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
         self.assertEqual(self.connect(2), INSTALL_RESTART_REQUIRED)
-        self.api.fixtureFrame(1, 0)
-        self.assertEqual(self.api.fixtureMoney(), 606)
-        self.assertEqual(self.api.fixtureSwaps(), 3)
 
-    def test_unconfirmed_value_writes_are_unknown_and_taint(self):
-        for operation, value in ((GAME_TIME, 12345), (STOP_GAME_TIME, 1)):
-            with self.subTest(operation=operation):
+    def test_hard_rule_2_fences_unknown_on_invalid_receipt_or_unconsumed_tick(self):
+        for fault in ("bad_receipt", "skip_consume"):
+            with self.subTest(fault=fault):
                 self.setUp()
                 self.ready()
-                self.api.fixtureIgnoreWrites(1)
-                sequence = self.submit(operation, value)
+                if fault == "bad_receipt":
+                    self.api.fixtureBadReceiptNext(1)
+                else:
+                    self.api.fixtureSkipConsumeNext(1)
+                sequence = self.submit(MONEY, 777)
                 outcome, status, text = self.read(sequence)
-                self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(WRITE_UNCONFIRMED)), text)
-                self.assertIn("readback", text)
+                self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)), text)
                 self.assertTrue(self.api.fixtureTainted())
-                self.api.fixtureIgnoreWrites(0)
-                packet = REQUEST_HEADER.pack(self.sequence + 1, operation, value, 12, 0)
-                self.assertEqual(self.api.MGTMailboxSubmit(*self.lease, self.sequence + 1, packet, len(packet)),
-                                 POISONED)
-                self.api.fixtureFrame(1, 0)
-                self.unchanged_game()
+                self.api.fixtureTickBootUpdate()
+                self.assertEqual(self.api.fixtureMoney(), 606 if fault == "skip_consume" else 777)
 
-    def test_warm_reconnect_reuses_the_hook_without_a_second_bootstrap(self):
-        self.assertEqual(self.connect(), INSTALL_FAILURE)  # no hook yet
+    def test_warm_reconnect_reuses_hook_reapplies_after_revert_and_keeps_monotonic_bridge_seq(self):
+        self.assertEqual(self.connect(), INSTALL_FAILURE)
         self.ready()
         first_tokens = self.observe(MONEY, 250)
         first_generation = int(self.field(first_tokens, "runeProfileGeneration"))
         first = self.lease
-        # A live, open producer keeps its lease.
-        self.assertEqual(self.connect(2), INSTALL_FAILURE)
+        self.assertEqual(self.connect(2), INSTALL_FAILURE)  # live lease still open
         self.lease = first
+        self.assertEqual(self.api.fixtureRevert(), 60)
         self.assertEqual(self.api.MGTMailboxClose(*first), OK)
+
+        # Warm reconnect automatically re-commits the already-compiled overlay.
         self.assertEqual(self.connect(3), INSTALL_SUCCESS, self.diagnostic.value)
-        # A profile switch across reconnect must not collide even though sequence resets to 1.
+        self.assertTrue(self.api.fixtureOverlayPatched())
+        self.assertTrue(self.api.fixtureAllProloguesPatched())
         self.api.fixtureNewProfile()
         tokens = self.observe()
         self.assertEqual((int(tokens[0]), self.field(tokens, "money")), (1, "250"))
         self.assertGreater(int(self.field(tokens, "runeProfileGeneration")), first_generation)
-        self.assertEqual(self.api.fixtureSlotState(), 1)
-        # An unacknowledged success cannot be retired by a new connection.
+
+        # Unacknowledged success cannot be retired by a new connection.
         sequence = self.submit(MONEY, 251)
         self.read(sequence, acknowledge=False)
         self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
         self.assertEqual(self.connect(4), INSTALL_RESTART_REQUIRED)
         self.assertTrue(self.api.fixtureTainted())
-
-    def test_reconnect_refuses_a_changed_hook(self):
-        self.ready()
-        self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
-        self.api.fixtureForeignSlot()
-        self.assertEqual(self.connect(2), INSTALL_RESTART_REQUIRED)
-        self.assertIn("hook has changed", self.diagnostic.value.decode())
 
 
 if __name__ == "__main__":

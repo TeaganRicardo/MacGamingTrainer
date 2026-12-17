@@ -72,6 +72,10 @@
       "destination": "data/workshop/rules.json"
     },
     {
+      "source": "data/direct_overlay_patch.json",
+      "destination": "data/direct_overlay_patch.json"
+    },
+    {
       "source": "frontend/Presentation/Localization/deadcells.zh-CN.json",
       "destination": "deadcells.zh-CN.json"
     },

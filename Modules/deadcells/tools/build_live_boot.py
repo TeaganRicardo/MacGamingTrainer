@@ -27,6 +27,8 @@ from hl_bytecode import (
     tIndex,
 )
 
+RECEIPT_SEPARATOR = "\x1f"
+
 # Supply tIndex for splice modules that import from crashlink.core when the
 # optional external crashlink package is not installed.
 if "crashlink.core" not in sys.modules:
@@ -1533,7 +1535,7 @@ class LiveUpdate:
         collector = observe_collector(self, operation, identifier, argument, expected_target, profile_generation,
                                       user, profile, hero, stage, outcome, detail)
 
-        separator = self.literal(" ")
+        separator = self.literal(RECEIPT_SEPARATOR)
         text = self.call(20, self.call(20, self.as_string(sequence), separator), self.as_string(run))
         jump_cap, jump_override = observe_extra_jumps(self, game, inventory, run)
         derived = {
