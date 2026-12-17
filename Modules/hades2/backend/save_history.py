@@ -7,60 +7,18 @@ Unknown records remain lossless and technically editable through Advanced.
 
 from .error_presentation import Hades2ValueError
 from .localization import official_display_names
+from .save_id_catalog import EDITOR_METADATA
 from .save_document import AmbiguousLuaKeyError, LuaTable, _lua_key_identity
 from . import save_advanced
 
 
-# Supported-build RunHistoryData.RunResultData, consumed by Was*Run helpers.
-_RESULTS = {
-    1: ("冥界 · 通关", "Underworld · Cleared"),
-    2: ("冥界 · 未通关", "Underworld · Failed"),
-    3: ("地表 · 通关", "Surface · Cleared"),
-    4: ("地表 · 未通关", "Surface · Failed"),
-    5: ("试炼 · 完成", "Bounty · Cleared"),
-    6: ("试炼 · 未完成", "Bounty · Failed"),
-    7: ("冥界试炼 · 完成", "Underworld bounty · Cleared"),
-    8: ("地表试炼 · 完成", "Surface bounty · Cleared"),
-    9: ("梦境 · 完成", "Dream · Cleared"),
-    10: ("梦境 · 未完成", "Dream · Failed"),
-}
-_TRAIT_MEASURES = {
-    "UseCount": ("使用次数", "Runs used"),
-    "ClearCount": ("通关次数", "Clears"),
-    "ClearCountUnderworld": ("冥界通关次数", "Underworld clears"),
-    "ClearCountSurface": ("地表通关次数", "Surface clears"),
-    "FastestTimeUnderworld": ("冥界最快时间（秒）", "Fastest Underworld time (seconds)"),
-    "FastestTimeSurface": ("地表最快时间（秒）", "Fastest Surface time (seconds)"),
-    "HighestShrinePointsUnderworld": ("冥界最高恐惧值", "Highest Underworld Fear"),
-    "HighestShrinePointsSurface": ("地表最高恐惧值", "Highest Surface Fear"),
-}
+# Supported-build RunHistoryData.RunResultData and display metadata.
+_history = EDITOR_METADATA["history"]
+_RESULTS = {int(key): tuple(labels) for key, labels in _history["outcomes"].items()}
+_TRAIT_MEASURES = {key: tuple(labels) for key, labels in _history["lifetime"].items()}
 _GATHERING = {
-    "fishing": (
-        ("垂钓记录", "Fishing history"),
-        {
-            "FishingSuccesses": ("成功次数", "Successes"),
-            "FishingSuccessesManual": ("亲自成功次数", "Manual successes"),
-            "FishingSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
-            "FishingFails": ("失败次数", "Failures"),
-        },
-    ),
-    "exorcism": (
-        ("引魂记录", "Shade pacification history"),
-        {
-            "ExorcismSuccesses": ("成功次数", "Successes"),
-            "ExorcismSuccessesManual": ("亲自成功次数", "Manual successes"),
-            "ExorcismSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
-            "ExorcismFails": ("失败次数", "Failures"),
-        },
-    ),
-    "harvest": (
-        ("采集记录", "Harvest history"),
-        {
-            "HarvestSuccesses": ("成功次数", "Successes"),
-            "HarvestSuccessesManual": ("亲自成功次数", "Manual successes"),
-            "HarvestSuccessesFamiliar": ("魔宠成功次数", "Familiar successes"),
-        },
-    ),
+    key: (tuple(title), {field: tuple(labels) for field, labels in fields.items()})
+    for key, (title, fields) in _history["gathering"].items()
 }
 
 

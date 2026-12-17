@@ -27,6 +27,7 @@ ROUTINE_FIXTURES = REFERENCE_FIXTURES | frozenset({
     "Modules/hades/tests/test_hades_worker_save_provider.py",
     "Modules/hades2/tests/test_hades2_worker_save_replay.py",
     "Modules/hades2/tests/test_hades2_worker_save_selection.py",
+    "Modules/deadcells/tests/test_deadcells_worker_save_provider.py",
 })
 
 

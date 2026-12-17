@@ -67,6 +67,29 @@ private func checkProvider() throws {
     let store = try CoreSaveService(gameID: manifest.id, spec: spec, dataDirectory: home.appendingPathComponent("swift"),
                                     home: home, provider: DeadCellsSaveProvider(), running: { true })
     let codec = try DeadCellsEditor(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
+    // This was previously exercised by the legacy-backed workbench journey.
+    // Back up both opaque slots plus native options, then read options offline.
+    do {
+        let backupHome = home.appendingPathComponent("backup-journey", isDirectory: true)
+        let backupStore = try CoreSaveService(gameID: manifest.id, spec: manifest.saveManagement,
+                                              dataDirectory: backupHome, home: backupHome,
+                                              provider: DeadCellsSaveProvider(), running: { false })
+        let created = try backupStore.backup(name: nil)
+        let state = try backupStore.listState()
+        let snapshots = state["snapshots"] as! [SaveObject]
+        precondition(snapshots.count == 1 && snapshots[0]["id"] as? String == created.id)
+        precondition(snapshots[0]["valid"] as? Bool == true && snapshots[0]["fileCount"] as? Int == 3)
+
+        let backupEditor = CoreSaveEditor(service: backupStore, codec: codec)
+        let opened = try backupEditor.dispatch("save_editor_open", params: [:])
+        let source = opened["source"] as! [String:String]
+        precondition(source["rootId"] == "local" && source["relativePath"] == "dc_options.json")
+        let context = opened.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+        let queried = try backupEditor.dispatch("save_editor_query", params: context.merging(["language": "en"]) { _, new in new })
+        let rows = queried["rows"] as! [SaveObject]
+        let row = rows.first { $0["id"] as? String == "options.showModsUI" }
+        precondition(row?["name"] as? String == "Show the mod selection menu" && row?["value"] as? Bool == false)
+    }
     let editor = CoreSaveEditor(service: store, codec: codec)
     func identity(_ name: String) -> [String:String] { ["rootId": "local", "relativePath": name] }
     let slot = identity("user_0.dat"), options = identity("dc_options.json"), custom = identity("customGameData_0.json")
@@ -231,6 +254,60 @@ private func checkProvider() throws {
         let files = names.map { SaveFile(key: SaveKey(rootID: "local", relativePath: $0), url: fixture.appendingPathComponent($0)) }
         defaults.append(codec.defaultSource(files)?.relativePath as Any? ?? NSNull())
     }
+    // Keep the retired hot-backup and restore receipt assertions without a game.
+    // The store's running closure above is a fixed fixture input.
+    let hotSnapshot = try store.backup(name: "While running")
+    precondition(hotSnapshot.row["hot"] as? Bool == true)
+    let optionKey = SaveKey(rootID: "local", relativePath: "dc_options.json")
+    let wanted = try store.read(optionKey, snapshotID: nil)
+    let changed = Data(#"{"showModsUI":false,"receiptFixture":true}"#.utf8)
+    let targetURL = try store.live(optionKey).url
+    try changed.write(to: targetURL)
+    let restore = try store.restore(hotSnapshot.id, preserve: true)
+    precondition(restore["restored"] as? Bool == true && restore["hot"] as? Bool == true)
+    precondition(restore["snapshotId"] as? String == hotSnapshot.id)
+    let afterRestore = try store.read(optionKey, snapshotID: nil)
+    guard let previousID = restore["previousSnapshotId"] as? String else {
+        preconditionFailure("Hot restore did not checkpoint the replaced bytes.")
+    }
+    let replaced = try store.read(optionKey, snapshotID: previousID)
+    precondition(afterRestore == wanted && replaced == changed)
+    // Replay the old four-edit binary hot Apply as one transaction, after the
+    // other fixture cases so its extra slot does not alter their inventories.
+    editor.close()
+    let batch = identity("user_1.dat")
+    let batchInput = home.appendingPathComponent("batch-original.dat")
+    let batchFile = fixture.appendingPathComponent(batch["relativePath"]!)
+    try FileManager.default.copyItem(at: batchInput, to: batchFile)
+    let batchOriginal = try Data(contentsOf: batchInput)
+    let batchDoc = try run("open", [:], ["source": batch])
+    precondition((batchDoc["source"] as! [String:String])["relativePath"] == batchFile.lastPathComponent)
+    let progression = try run("query", batchDoc, ["domain": "progression", "language": "zh-CN"])
+    let progressionRows = progression["rows"] as! [SaveObject]
+    let rows = Dictionary(uniqueKeysWithValues: progressionRows.map { ($0["id"] as! String, $0) })
+    precondition(rows["progression.rune.LadderKey"]?["name"] as? String == "藤蔓符文")
+    precondition(rows["progression.forge.1"]?["owner"] as? String == "+")
+    precondition(rows["progression.forge.2"] == nil)
+    precondition(rows["progression.forge.3"]?["owner"] as? String == "S")
+    precondition(rows["progression.blueprint.0.unlocked"]?["owner"] as? String == "FixtureSword")
+    let checkpointRows = try run("query", batchDoc, ["domain": "checkpoint"])["rows"] as! [SaveObject]
+    let moneyID = checkpointRows.first { $0["id"] as? String == "checkpoint.money" }!["id"] as! String
+    let edits: [(String, Any)] = [(moneyID, 4321), ("progression.rune.LadderKey", true),
+                                  ("progression.blueprint.0.investedCells", 17), ("progression.forge.1", 333)]
+    for (index, edit) in edits.enumerated() {
+        let staged = try stage(batchDoc, edit.0, edit.1)
+        precondition(staged["count"] as? Int == index + 1)
+    }
+    let review = try run("review", batchDoc)
+    let beforeApply = try Data(contentsOf: batchFile)
+    precondition(beforeApply == batchOriginal && review["count"] as? Int == edits.count)
+    let applied = try run("apply", batchDoc)
+    precondition(applied["applied"] as? Bool == true && applied["verified"] as? Bool == true)
+    precondition(applied["hot"] as? Bool == true && applied["changeCount"] as? Int == edits.count)
+    let batchKey = SaveKey(rootID: "local", relativePath: batchFile.lastPathComponent)
+    let batchSnapshotID = applied["previousSnapshotId"] as! String
+    let recovery = try store.read(batchKey, snapshotID: batchSnapshotID)
+    precondition(recovery == batchOriginal)
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: [members, localized, defaults]))
 }
 

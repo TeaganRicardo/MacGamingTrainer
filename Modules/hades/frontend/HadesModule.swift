@@ -29,7 +29,7 @@ struct HadesGameModule: TrainerGameModule {
             placeholderKey: "hades.workbench.search",
             emptyLabelKey: "hades.workbench.searchEmpty",
             search: { query, localization in
-                HadesWorkbenchCatalog.matches(query, resources: model.resourceCatalog, worldTerms: model.worldTerms) { key in
+                HadesWorkbenchCatalog.matches(query, resources: model.workbenchDisplay.resources, worldTerms: model.workbenchDisplay.worldTerms) { key in
                     TrainerPresentationLanguage.allCases.map {
                         localization.string(key, language: $0)
                     }

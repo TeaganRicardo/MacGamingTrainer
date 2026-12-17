@@ -121,7 +121,24 @@ def check_queries(replies):
 def replay(probe, module, home):
     fixture = prepare(home, module)
     original = (fixture / "user_0.dat").read_bytes()
+    batch_forge = ((1, 125), (3, 53))
+    batch_original = slot(active_scene=True, forge=batch_forge)
+    (home / "batch-original.dat").write_bytes(batch_original)
+    # Preserve the previous Host fixture's opaque slot bytes and settings.
+    backup_home = home / "backup-journey"
+    roots = json.loads((home / "module.json").read_bytes())["saveManagement"]["roots"]
+    backup_root = backup_home / Path(next(root["path"] for root in roots if root["id"] == "local")).relative_to("~")
+    backup_root.mkdir(parents=True)
+    original_slot = b"isolated Dead Cells slot\x00\xff"
+    backed_up = {"user_0.dat": original_slot, "user_1.dat": original_slot + b"1",
+                 "dc_options.json": b'{"showModsUI":false,"opaque":"keep"}'}
+    for name, data in backed_up.items():
+        (backup_root / name).write_bytes(data)
     output = subprocess.check_output([probe, home, module / "data/editor"])
+    archives = list(backup_home.glob("**/snap-*/files/local"))
+    assert len(archives) == 1, archives
+    assert {file.name: file.read_bytes() for file in archives[0].iterdir()} == backed_up
+    assert {file.name: file.read_bytes() for file in backup_root.iterdir()} == backed_up
     members, replies, defaults = json.loads(output)
     names = ["customGameData_0_customPreset_09.json", "customGameData_3.json", "dc_options.json",
              "user_0.dat", "user_012.dat"]
@@ -141,7 +158,15 @@ def replay(probe, module, home):
     assert json.loads((fixture / "customGameData_1_customPreset_3.json").read_bytes()) == {
         "startingMoney": 42, "legendary": True, "unknown": 99,
     }
-    print("Independent Dead Cells Save: 15 members, 6 localized pages, 52 rows, 4 applied files and explicit Steam reselection")
+    # The two checkpoint copies change, but only the primary profile gets
+    # the three progression edits. Verify the installed bytes independently.
+    batch_expected = slot_chunks(active_scene=True, forge=batch_forge,
+                                 run=(50, 100, 4321, 9), scene=(70, 100, 4321, 11))
+    batch_expected[1] = slot_chunks(checkpoint=False, forge=((1, 333), (3, 53)),
+                                   invested=17, permanent=("TeleportKey", "LadderKey"))[1]
+    check_slot((fixture / "user_1.dat").read_bytes(), batch_original, batch_expected)
+    print("Independent Dead Cells Save: 15 members, 6 localized pages, 52 rows, 5 applied files, "
+          "explicit Steam reselection and four-edit hot Apply")
 
 
 if __name__ == "__main__":

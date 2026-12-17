@@ -13,7 +13,7 @@ sys.path[:0] = [str(TESTS.parents[2] / "Backend"), str(TESTS / "fixtures")]
 from save_offline_relationship_transactions import SaveTransactionFixture, table
 from games.hades2.save_document import Hades2SaveDocument
 from games.hades2.save_investigation import NativeDialogueInvestigation
-from games.hades2.save_native_ids import QUEST_IDS
+from games.hades2.save_id_catalog import QUEST_IDS
 from games.hades2 import save_quest_rewards
 
 
