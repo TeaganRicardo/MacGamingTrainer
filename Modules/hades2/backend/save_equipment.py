@@ -8,50 +8,21 @@ requested tier sequence without changing a runtime trait stack. Changing a durab
 
 from .error_presentation import Hades2ValueError, SaveBatchValidationError
 from .localization import official_descriptions, official_display_names
+from .save_id_catalog import EDITOR_METADATA
 from .save_document import clone_lua_value, AmbiguousLuaKeyError, LuaTable
 
 
-_WEAPONS = {
-    "WeaponStaffSwing": ("BaseStaffAspect", "StaffClearCastAspect", "StaffSelfHitAspect", "StaffRaiseDeadAspect"),
-    "WeaponDagger": ("DaggerBackstabAspect", "DaggerBlockAspect", "DaggerHomingThrowAspect", "DaggerTripleAspect"),
-    "WeaponTorch": (
-        "TorchSpecialDurationAspect",
-        "TorchDetonateAspect",
-        "TorchSprintRecallAspect",
-        "TorchAutofireAspect",
-    ),
-    "WeaponAxe": ("AxeRecoveryAspect", "AxeArmCastAspect", "AxePerfectCriticalAspect", "AxeRallyAspect"),
-    "WeaponLob": ("LobAmmoBoostAspect", "LobCloseAttackAspect", "LobImpulseAspect", "LobGunAspect"),
-    "WeaponSuit": ("BaseSuitAspect", "SuitHexAspect", "SuitMarkCritAspect", "SuitComboAspect"),
-}
-_TOOLS = ("ToolExorcismBook", "ToolFishingRod", "ToolPickaxe", "ToolShovel")
-_FAMILIARS = ("CatFamiliar", "FrogFamiliar", "RavenFamiliar", "HoundFamiliar", "PolecatFamiliar")
-_FAMILIAR_UPGRADES = {
-    "CatFamiliar": ("CatLastStandHeal", "CatUses", "CatAttack"),
-    "FrogFamiliar": ("FrogHealthBonus", "FrogUses", "FrogDamage"),
-    "RavenFamiliar": ("RavenCritChanceBonus", "RavenUses", "RavenAttack"),
-    "HoundFamiliar": ("HoundManaBonus", "HoundUses", "HoundAttack"),
-    "PolecatFamiliar": ("PolecatDodgeBonus", "PolecatUses", "PolecatDamage"),
-}
+_equipment = EDITOR_METADATA["equipment"]
+_WEAPONS = {key: tuple(aspects) for key, aspects in _equipment["weapons"].items()}
+_TOOLS = tuple(_equipment["tools"])
+_FAMILIARS = tuple(_equipment["familiars"])
+_FAMILIAR_UPGRADES = {key: tuple(upgrades) for key, upgrades in _equipment["familiarUpgrades"].items()}
 _FAMILIAR_UPGRADE_PARENT = {
     upgrade: familiar for familiar, upgrades in _FAMILIAR_UPGRADES.items() for upgrade in upgrades
 }
-_FAMILIAR_TOOLS = {
-    "FrogFamiliar": "ToolExorcismBook",
-    "CatFamiliar": "ToolFishingRod",
-    "RavenFamiliar": "ToolPickaxe",
-    "HoundFamiliar": "ToolShovel",
-    "PolecatFamiliar": "ToolHarvest",
-}
-# FamiliarData.TraitNames places its player-facing tooltip trait first.
-# The familiar owner IDs themselves provide only the pet name in HelpText.
-_FAMILIAR_DESCRIPTION_IDS = {
-    "FrogFamiliar": "HealthFamiliar",
-    "CatFamiliar": "LastStandFamiliar",
-    "RavenFamiliar": "CritFamiliar",
-    "HoundFamiliar": "DigFamiliar",
-    "PolecatFamiliar": "DodgeFamiliar",
-}
+_FAMILIAR_TOOLS = _equipment["familiarTools"]
+# FamiliarData.TraitNames puts the tooltip trait first; HelpText owns the pet name.
+_FAMILIAR_DESCRIPTION_IDS = _equipment["familiarDescriptions"]
 _ASPECT_PARENT = {aspect: weapon for weapon, aspects in _WEAPONS.items() for aspect in aspects}
 _DEFAULT_ASPECTS = {aspects[0] for aspects in _WEAPONS.values()}
 _MARKER_FIELDS = ("WeaponsUnlocked", "WorldUpgrades", "WorldUpgradesAdded")
