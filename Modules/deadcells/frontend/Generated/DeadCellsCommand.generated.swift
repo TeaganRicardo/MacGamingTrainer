@@ -54,7 +54,29 @@ enum DeadCellsCommand: String, TrainerCommandContract {
         switch self {
         case .exportWorkshop: return 30.0
         case .workshopCatalog: return 15.0
-        case .liveLaunch: return 12.0
+        case .liveLaunch: return 35.0
+        case .liveState: return 120.0
+        case .liveApplyPreferences: return 15.0
+        case .liveSet: return 15.0
+        case .liveDisable: return 15.0
+        case .liveEncounter: return 15.0
+        case .liveMutation: return 15.0
+        case .liveResetMutations: return 15.0
+        case .liveGrantRune: return 15.0
+        case .liveCompleteCollector: return 15.0
+        case .liveBlueprintDiscovery: return 15.0
+        case .liveAffix: return 15.0
+        case .liveAddScroll: return 15.0
+        case .liveRefillFlasks: return 15.0
+        case .liveRefreshShop: return 15.0
+        case .liveRestockShop: return 15.0
+        case .liveGearLevel: return 15.0
+        case .liveGearQuality: return 15.0
+        case .liveReforge: return 15.0
+        case .liveSpawnEquipment: return 15.0
+        case .liveOutfit: return 15.0
+        case .liveHead: return 15.0
+        case .liveMakeLegendary: return 15.0
         case .saveEditorInventory: return 30.0
         case .saveEditorOpen: return 35.0
         case .saveEditorTarget: return 30.0

@@ -19,6 +19,7 @@ from module_contract_helpers import (  # noqa: E402
     check_single_module_production_isolation,
 )
 import module_support  # noqa: E402
+import product_support  # noqa: E402
 from legacy_module_contract_helpers import check_command_budget_audit  # noqa: E402
 from games.deadcells.adapter import DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.command_contract import command_metadata  # noqa: E402
@@ -38,6 +39,14 @@ manifest = module_support.load_manifest("deadcells")
 assert ROOT / manifest.backend_source_directory == ROOT / "Modules/deadcells/backend"
 assert ROOT / manifest.frontend.source_directory == ROOT / "Modules/deadcells/frontend"
 assert manifest.frontend.swift_module == "DeadCells"
+assert manifest.requirements.swift_worker is True
+assert manifest.requirements.debugger_entitlement is True
+assert manifest.requirements.entitlements == "Modules/deadcells/backend/trainer-entitlements.plist"
+assert (ROOT / manifest.requirements.entitlements).is_file()
+selection = product_support.load_selection("deadcells")
+assert selection.swift_ids == ("deadcells",) and selection.python_ids == (), selection
+unified = product_support.load_selection("all")
+assert "deadcells" in unified.swift_ids and unified.python_ids == (), unified
 assert not (ROOT / "Backend/games/deadcells").exists()
 assert not (ROOT / "Sources/DeadCells").exists()
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:

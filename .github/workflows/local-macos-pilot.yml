@@ -122,9 +122,9 @@ jobs:
         if: inputs.lane == 'reference-worker'
         shell: bash
         run: |
-          started=$SECONDS
+          SECONDS=0
           isolated="$(mktemp -d "$RUNNER_TEMP/offline-pilot.XXXXXXXX")"
-          trap 'printf "Reference worker: %ss\n" "$((SECONDS-started))" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
+          trap 'printf "Reference worker: %ss\n" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
           export HOME="$isolated/home" CFFIXED_USER_HOME="$isolated/home" TMPDIR="$isolated"
           export MGT_SWIFT_TEST_CACHE_DIR="$RUNNER_TEMP/swift-test-cache"
           mkdir -p "$HOME"
@@ -138,9 +138,9 @@ jobs:
         if: inputs.lane == 'package'
         shell: bash
         run: |
-          started=$SECONDS
+          SECONDS=0
           isolated="$(mktemp -d "$RUNNER_TEMP/package-pilot.XXXXXXXX")"
-          trap 'printf "Unified package: %ss\n" "$((SECONDS-started))" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
+          trap 'printf "Unified package: %ss\n" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"; rm -rf -- "$isolated"' EXIT
           export HOME="$isolated/home" CFFIXED_USER_HOME="$isolated/home" TMPDIR="$isolated"
           export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
           export MGT_BUILD_OUTPUT_DIR="$isolated/dist"
