@@ -197,9 +197,10 @@ build helper and keeps the Python differential and runtime packaging checks.
 | `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
 | `test_deadcells_workshop` export rules | Ten rules give hand-computed CastleDB values in one verified `data.cdb`. A no-op value, an unknown rule and a rule with nothing to change refuse with no output and an unchanged source. |
 
-The original differential, binary and profile checks remain in place. This does
-not make the build legacy-free or cover the post-#1359 connected lifecycle and
-real-game acceptance needed for #1517.
+The retained differential, binary and profile checks remain in place. Item
+descriptions are Swift-only; the independent offline replay covers the retired
+Python tooltip reader. This does not make the build legacy-free or cover the
+post-#1359 connected lifecycle and real-game acceptance needed for #1517.
 
 ### Dead Cells Save codec vectors (#1530)
 
