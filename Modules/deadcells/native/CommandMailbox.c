@@ -948,6 +948,17 @@ static void dcRestoreCompareFuns(DCSavedCompareFun *saved, int count) {
     for (int r = 0; r < count; ++r) saved[r].rt->compareFun = saved[r].saved_compare_fun;
 }
 
+static void dcFreeModuleJitDebug(hl_module *m2, const int *findexes, int nf) {
+    if (m2 == NULL || m2->jit_debug == NULL) return;
+    for (int k = 0; k < nf; ++k) {
+        int idx = m2->functions_indexes[findexes[k]];
+        if (idx >= 0 && m2->code != NULL && idx < m2->code->nfunctions)
+            free(m2->jit_debug[idx].offsets);
+    }
+    free(m2->jit_debug);
+    m2->jit_debug = NULL;
+}
+
 /* Atomically parse, verify, near-allocate appended globals, JIT-compile all
  * patched functions, register GC roots, and commit 12-byte entry jumps.
  * Every failure path restores temporary live mutations and releases partial
@@ -966,10 +977,10 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     void *block = NULL;
     size_t map_size = 0;
     int block_mapped = 0;
-    DCSavedCompareFun *saved_cmp = NULL;
-    int saved_cmp_count = 0;
+    DCSavedCompareFun *volatile saved_cmp = NULL;
+    volatile int saved_cmp_count = 0;
     int saved_cmp_cap = 0;
-    jit_ctx *ctx = NULL;
+    jit_ctx *volatile ctx = NULL;
     int status = INSTALL_FAILURE;
     int findexes[DC_MAX_PATCHED_FUNCTIONS];
     int nf = 0;
@@ -980,9 +991,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     DCHLThreadInfo *thread = rt->get_thread != NULL ? rt->get_thread() : NULL;
     DCHLTrapCtx *previous_trap = thread != NULL ? thread->trap_current : NULL;
     DCHLTrapCtx trap;
-    int trap_installed = 0;
+    volatile int trap_installed = 0;
     int trapped = 0;
-    void *trapped_exception = NULL;
 
     char *err = NULL;
     c2 = rt->code_read(overlay_bytes, (int)overlay_size, &err);
@@ -1106,7 +1116,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
      * restore the exact runtime pointers immediately afterwards. Installation
      * runs alone on the main thread at a stopped frame boundary; a temporary
      * HashLink trap below catches an HL exception, restores compareFun and
-     * releases allocations, then rethrows to the caller's previous trap. */
+     * releases allocations, then returns INSTALL_FAILURE without rethrowing
+     * past the bootstrap caller's return breakpoint. */
     for (int i = 0; i < c1->ntypes; ++i) {
         hl_type *t = c1->types + i;
         if ((t->kind != HL_HOBJ && t->kind != HL_HSTRUCT) || t->obj == NULL
@@ -1143,7 +1154,6 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
         trap_installed = 1;
         if (setjmp(trap.buf) != 0) {
             trapped = 1;
-            trapped_exception = thread->exc_value;
             if (thread->trap_current == &trap) thread->trap_current = previous_trap;
         }
     }
@@ -1166,8 +1176,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
         }
         m2->functions_ptrs[fi] = (void *)(intptr_t)pos;
     }
-    dcRestoreCompareFuns(saved_cmp, saved_cmp_count);
-    free(saved_cmp);
+    dcRestoreCompareFuns((DCSavedCompareFun *)saved_cmp, saved_cmp_count);
+    free((void *)saved_cmp);
     saved_cmp = NULL;
     saved_cmp_count = 0;
 
@@ -1187,14 +1197,7 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
 
     /* m2->jit_debug is never read after installation; free its per-function
      * offsets for the functions we compiled plus the array itself. */
-    if (m2->jit_debug != NULL) {
-        for (int k = 0; k < nf; ++k) {
-            int idx = m2->functions_indexes[findexes[k]];
-            free(m2->jit_debug[idx].offsets);
-        }
-        free(m2->jit_debug);
-        m2->jit_debug = NULL;
-    }
+    dcFreeModuleJitDebug(m2, findexes, nf);
 
     if (jit_code == NULL || m2->codesize <= 0) {
         status = failure(output, capacity, INSTALL_FAILURE, "hl_jit_code failed on Direct overlay");
@@ -1244,8 +1247,8 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
 
 cleanup:
     if (ctx != NULL) rt->jit_free(ctx, 0);
-    dcRestoreCompareFuns(saved_cmp, saved_cmp_count);
-    free(saved_cmp);
+    dcRestoreCompareFuns((DCSavedCompareFun *)saved_cmp, saved_cmp_count);
+    free((void *)saved_cmp);
     *rt->call_jit_c2hl = old_c2hl;
     *rt->call_jit_hl2c = old_hl2c;
     if (trap_installed && thread != NULL && thread->trap_current == &trap) thread->trap_current = previous_trap;
@@ -1253,6 +1256,7 @@ cleanup:
     if (block_mapped) munmap(block, map_size);
     free(gidx);
     if (m2 != NULL) {
+        dcFreeModuleJitDebug(m2, findexes, nf);
         if (m2->globals_data != NULL && m2->globals_data != m1->globals_data) free(m2->globals_data);
         if (m2->globals_indexes != NULL && m2->globals_indexes != m1->globals_indexes)
             free(m2->globals_indexes);
@@ -1269,10 +1273,7 @@ cleanup:
         rt->free_alloc(&c2_alloc);
     }
     if (trapped && thread != NULL) {
-        if (previous_trap != NULL && trapped_exception != NULL) {
-            thread->trap_current = previous_trap;
-            rt->throw_exc(trapped_exception);
-        }
+        if (previous_trap != NULL && thread->trap_current == &trap) thread->trap_current = previous_trap;
         thread->exc_value = NULL;
     }
     return status;
@@ -1536,11 +1537,11 @@ static int dcInstall(uintptr_t base, const uint8_t *overlay_bytes, size_t overla
         result = dcPlatformWriteSlot(slots[index], (uintptr_t)candidate.swap_window, hook);
         if (result == 0) continue;
         dcRevertOverlay(&runtime);
-        if (index == 0 && result == INSTALL_FAILURE)
-            return failure(output, capacity, INSTALL_FAILURE, "Cannot write sdl.hdll's SDL_GL_SwapWindow import");
         process_tainted = 1;
         return failure(output, capacity, INSTALL_RESTART_REQUIRED,
-                       "sdl.hdll's SDL_GL_SwapWindow import is only partly or uncertainly rebound");
+                       index == 0 && result == INSTALL_FAILURE
+                           ? "Cannot write sdl.hdll's SDL_GL_SwapWindow import after committing overlay"
+                           : "sdl.hdll's SDL_GL_SwapWindow import is only partly or uncertainly rebound");
     }
     memcpy(hook_slots, slots, sizeof(uintptr_t) * (size_t)slot_count);
     hook_slot_count = slot_count;
