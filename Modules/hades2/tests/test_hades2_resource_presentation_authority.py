@@ -177,7 +177,12 @@ assert "sectionId =" in lua
 assert "sectionKind =" in lua
 
 view = (ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
-assert "localization.language == .en ? item.englishSectionTitle : item.sectionTitle" in view
+picker_groups = view[view.index("private func resourceGroups(") : view.index("private var gainMultipliers")]
+assert "model.materialDisplay.groups(options, language: localization.language," in picker_groups
+display = (ROOT / "Modules/hades2/frontend/Hades2MaterialDisplayCatalog.swift").read_text(encoding="utf-8")
+group_projection = display[display.index("func groups(") :]
+assert "options.sorted(by: { $0.sortOrder < $1.sortOrder })" in group_projection
+assert "language == .en ? item.englishSectionTitle : item.sectionTitle" in group_projection
 assert "popupItemLabel: label" in view
 assert "itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) }" in view
 assert 'TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)' in view
