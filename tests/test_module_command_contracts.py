@@ -19,7 +19,8 @@ from command_metadata import CommandContractSpec  # noqa: E402
 from core.module_location import ModuleLocation, use_module_location  # noqa: E402
 from core.save_editor import CatalogSaveWorkspace  # noqa: E402
 from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
-from module_contract_helpers import check_command_budget_audit, verify_command_swift_flags  # noqa: E402
+from legacy_module_contract_helpers import check_command_budget_audit  # noqa: E402
+from module_contract_helpers import verify_command_swift_flags  # noqa: E402
 from reference_module_project import MODULE_ID, create_project  # noqa: E402
 
 
