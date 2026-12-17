@@ -67,6 +67,29 @@ private func checkProvider() throws {
     let store = try CoreSaveService(gameID: manifest.id, spec: spec, dataDirectory: home.appendingPathComponent("swift"),
                                     home: home, provider: DeadCellsSaveProvider(), running: { true })
     let codec = try DeadCellsEditor(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
+    // This was previously exercised by the legacy-backed workbench journey.
+    // Back up both opaque slots plus native options, then read options offline.
+    do {
+        let backupHome = home.appendingPathComponent("backup-journey", isDirectory: true)
+        let backupStore = try CoreSaveService(gameID: manifest.id, spec: manifest.saveManagement,
+                                              dataDirectory: backupHome, home: backupHome,
+                                              provider: DeadCellsSaveProvider(), running: { false })
+        let created = try backupStore.backup(name: nil)
+        let state = try backupStore.listState()
+        let snapshots = state["snapshots"] as! [SaveObject]
+        precondition(snapshots.count == 1 && snapshots[0]["id"] as? String == created.id)
+        precondition(snapshots[0]["valid"] as? Bool == true && snapshots[0]["fileCount"] as? Int == 3)
+
+        let backupEditor = CoreSaveEditor(service: backupStore, codec: codec)
+        let opened = try backupEditor.dispatch("save_editor_open", params: [:])
+        let source = opened["source"] as! [String:String]
+        precondition(source["rootId"] == "local" && source["relativePath"] == "dc_options.json")
+        let context = opened.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+        let queried = try backupEditor.dispatch("save_editor_query", params: context.merging(["language": "en"]) { _, new in new })
+        let rows = queried["rows"] as! [SaveObject]
+        let row = rows.first { $0["id"] as? String == "options.showModsUI" }
+        precondition(row?["name"] as? String == "Show the mod selection menu" && row?["value"] as? Bool == false)
+    }
     let editor = CoreSaveEditor(service: store, codec: codec)
     func identity(_ name: String) -> [String:String] { ["rootId": "local", "relativePath": name] }
     let slot = identity("user_0.dat"), options = identity("dc_options.json"), custom = identity("customGameData_0.json")
