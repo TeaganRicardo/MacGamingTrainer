@@ -298,8 +298,12 @@ mg_source = (ROOT / "Modules/hades/frontend/HadesManagement.swift").read_text(en
 adapter_slice = mg_source[mg_source.index("struct HadesProfileManagerView") : mg_source.index("struct HadesDiagnosticsView")]
 assert "TrainerProfileManagerView(" in adapter_slice
 assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
-for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile"):
-    assert command in adapter_slice
-assert "ManagementError(model, localization: localization)" in adapter_slice
+workbench = (ROOT / "Modules/hades/frontend/HadesTrainerView.swift").read_text(encoding="utf-8")
+profile_sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
+    assert command in profile_sheet
+assert "enabled: { model.canUseBackend && model.canAcceptRuntimeAction }" in profile_sheet
+assert "observationIssue: model.observationIssue" in profile_sheet
+assert "activity.error.map" in adapter_slice
 
 print("hades_persistence_and_profiles_ok")
