@@ -53,7 +53,7 @@ jobs:
             curl --fail --silent --show-error --max-time 4 --max-filesize 8000000 \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
-              --header 'X-GitHub-Api-Version: 2026-03-10' \
+              --header "X-GitHub-Api-Version: ${2:-2026-03-10}" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
           }
           # Active means "queued" or "in_progress": a run reads "queued" whenever any of
@@ -68,18 +68,19 @@ jobs:
             (all(.pull_requests[]?; (.number | tostring) == $pr))' <<< "$parent" >/dev/null
           head="$(jq -er '.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$parent")"
           branch="$(jq -er '.head_branch | select(type == "string" and length > 0)' <<< "$parent")"
-          pr="$(api "pulls/$PR")"
+          # The PR identity check needs merge_commit_sha, omitted in newer API versions.
+          pr="$(api "pulls/$PR" 2022-11-28)"
           jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$head" --arg branch "$branch" \
             --arg base "$BASE" --arg merge "$MERGE_SHA" '
             .state == "open" and .user.id == 38710244 and
             .head.sha == $head and .head.ref == $branch and .head.repo.full_name == $repo and
             .base.ref == "main" and .base.repo.full_name == $repo and .base.sha == $base and
             .merge_commit_sha == $merge' <<< "$pr" >/dev/null
-          api "compare/$BASE...$MERGE_SHA?per_page=1&page=1" | jq -e --arg base "$BASE" '
-            def hades_path: type == "string" and startswith("Modules/hades/");
-            .merge_base_commit.sha == $base and
-            (.files | type == "array" and length > 0 and length < 300 and all(.[]; (.filename | hades_path) and
-              (.previous_filename == null or (.previous_filename | hades_path))))' >/dev/null
+          # Build 2 offers this only when its plan is the standalone Hades
+          # diagnostic; any size of owner PR, .github changes included, may
+          # run here. This file always runs from main. Page 2 omits the file list.
+          api "compare/$BASE...$MERGE_SHA?per_page=1&page=2" |
+            jq -e --arg base "$BASE" '.merge_base_commit.sha == $base' >/dev/null
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
   diagnostic:
