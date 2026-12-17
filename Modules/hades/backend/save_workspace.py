@@ -4,6 +4,8 @@ from dataclasses import fields
 import json
 import math
 from pathlib import Path
+import re
+import struct
 
 from core.save_editor import CoreSaveWorkspace, paginate_owner_groups
 from core.save_resolution import SaveResolutionError
@@ -12,8 +14,52 @@ from core.structured_save_edit import StructuredSaveEditSession, StructuredSaveE
 from .resources import module_resource_path, resource_catalog, trait_description, trait_names
 from .save_document import HadesSaveDocument, HadesSaveValueError, LuaTable, AmbiguousKeyError
 from .save_owners import NATIVE_OWNERS, ENTITY_DEPTHS, ordinary_purpose
-from .save_provider import editor_files, active_profile_bytes, profile_file_identity, resume_source
 from . import save_values as values
+
+
+_PROFILE_FILE = re.compile(r'^(Profile[0-9]+)((?:_[A-Za-z0-9_-]+|[.][A-Za-z0-9_-]+)?)\.sav$')
+
+
+def profile_file_identity(relative_path):
+    match = _PROFILE_FILE.fullmatch(Path(relative_path).name) if isinstance(relative_path, str) else None
+    return (match[1], match[2]) if match is not None and match[2] != '.v' else None
+
+
+def editor_files(files):
+    rows = []
+    for item in files:
+        identity = profile_file_identity(item.relative_path)
+        if identity is not None:
+            profile, variant = identity
+            rows.append(
+                {'rootId': item.root_id, 'relativePath': item.relative_path, 'profile': profile, 'variant': variant}
+            )
+    return rows
+
+
+def active_profile_bytes(raw):
+    if len(raw) < 8 or raw[:4] != b'SGB1':
+        return None
+    size = struct.unpack_from('<I', raw, 4)[0]
+    if not 1 <= size <= 64 or len(raw) < 8 + size:
+        return None
+    match = re.fullmatch(rb'Profile([0-9]+)', raw[8 : 8 + size])
+    return match[0].decode('ascii') if match is not None else None
+
+
+def resume_source(files, root_id, profile):
+    """A stale recovery copy is inactive unless its validator postdates the main save."""
+    members = {file.relative_path: file.source_path for file in files if file.root_id == root_id}
+    main, temp, marker = profile + '.sav', profile + '_Temp.sav', profile + '.v.sav'
+    if main not in members:
+        return None
+    if temp in members and marker in members:
+        try:
+            if members[marker].stat().st_mtime_ns > members[main].stat().st_mtime_ns:
+                return temp
+        except OSError:
+            return None
+    return main
 
 
 class _HadesSaveCodec:

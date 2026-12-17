@@ -45,8 +45,10 @@ profile markers have fixed expectations for membership, editor variants and
 bilingual slot labels. Twenty-two SGB1 inputs cover literal and match-based
 LZ4, exact header-only edits, ordered Lua bytes after mutation, raw strings
 and numeric bits, depth and size bounds, bad headers and checksums. Malformed
-documents must emit their exact refusal and produce no edited copy. The old
-Python comparison runs separately over the same outputs.
+documents must emit their exact refusal and produce no edited copy. This
+provider and codec entry now uses the independent byte oracle alone. Hades
+snapshot naming is Swift-only; the shared Python transaction fixture still
+checks verified backup/restore and the legacy editor still has separate tests.
 
 The Swift editor tests `test_hades_worker_save_reward.py` and
 `test_hades_worker_save_progress.py` now check the written SGB1 header, checksum
