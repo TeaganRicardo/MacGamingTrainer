@@ -11,7 +11,7 @@ final class DeadCellsWorker: WorkerAdapter {
     private var preferences = DeadCellsPreferences()
     private var hasPolledLiveState = false
     private let live: (any DeadCellsLiveRoute)?
-    private var errorState: WorkerReply?
+    private let controller: DeadCellsLiveController?
 
     // No live route until the Direct switch (#1359, #1513): the product keeps
     // the launch-time overlay. A Direct session build supplies one here.
@@ -22,7 +22,11 @@ final class DeadCellsWorker: WorkerAdapter {
     init(dataDirectory: URL, live: (any DeadCellsLiveRoute)?) throws {
         self.live = live
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
-        archive = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
+        let pak = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
+        archive = pak
+        controller = live.map { route in
+            DeadCellsLiveController(route: route) { try DeadCellsLiveCatalog.read(pak) }
+        }
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let editor = try DeadCellsEditor(directory: module.appendingPathComponent("data/editor"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: editor, provider: DeadCellsSaveProvider())
@@ -59,16 +63,17 @@ final class DeadCellsWorker: WorkerAdapter {
                 }
             }
             hasPolledLiveState = true
-            guard let live else { return preferences.observation(live: ["phase": "stopped", "rows": []]) }
-            return reply(try live.observe())
-        case .liveSet where live != nil:
-            guard params.count == 2, let field = params["field"] as? String,
-                  let write = Self.liveWrite(field, params["value"]) else { throw DeadCellsPreferences.invalid }
-            do { return reply(try live!.set(write)) }
-            catch let stale as DeadCellsLiveStale {
-                errorState = reply(.ready(pid: stale.pid, receipt: stale.receipt))
-                throw WorkerFailure("stale_run", "deadcells.live.staleRun")
+            guard let controller else { return preferences.observation(live: ["phase": "stopped", "rows": []]) }
+            return try controller.dispatch(command, params: params, preferences: &preferences)
+        case .liveLaunch, .liveApplyPreferences, .liveSet, .liveDisable, .liveEncounter, .liveMutation,
+             .liveResetMutations, .liveGrantRune, .liveCompleteCollector, .liveBlueprintDiscovery, .liveAffix,
+             .liveAddScroll, .liveRefillFlasks, .liveRefreshShop, .liveRestockShop, .liveGearLevel,
+             .liveGearQuality, .liveReforge, .liveSpawnEquipment, .liveOutfit, .liveHead, .liveMakeLegendary:
+            guard let controller else {
+                throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                    diagnostic: "Dead Cells Swift worker does not implement \(command) yet.")
             }
+            return try controller.dispatch(command, params: params, preferences: &preferences)
         case .restoreDesired:
             // Only a fresh worker can be seeded. Even a stopped observation starts the session.
             guard !hasPolledLiveState else { throw DeadCellsPreferences.invalid }
@@ -126,33 +131,8 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
-    /// The plain fields the Direct consumer writes, typed as fields.py
-    /// validates them: whole gold, game time in seconds, a Boolean freeze.
-    private static func liveWrite(_ field: String, _ raw: Any?) -> DeadCellsLiveWrite? {
-        guard let number = raw as? NSNumber else { return nil }
-        let boolean = CFGetTypeID(number) == CFBooleanGetTypeID()
-        switch field {
-        case "money": return BackendFiles.integer(number).flatMap(DeadCellsLiveWrite.money)
-        case "gameTimeS": return boolean ? nil : DeadCellsLiveWrite.gameTime(number.doubleValue)
-        case "stopGameTime": return boolean ? DeadCellsLiveWrite.stopGameTime(number.boolValue) : nil
-        default: return nil
-        }
-    }
-
-    /// Only what the game reported. A run is the only connected state.
-    private func reply(_ read: DeadCellsLiveRead) -> WorkerReply {
-        switch read {
-        case .stopped: return preferences.observation(live: ["phase": "stopped", "rows": []])
-        case .waiting(let pid): return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []])
-        case .ready(let pid, let receipt):
-            return WorkerReply(["live": receipt.live(pid: pid), "connected": true, "desired": preferences.desired],
-                               target: ["kind": "process", "pid": Int(pid)])
-        }
-    }
-
     func stateForError() -> WorkerReply? {
-        defer { errorState = nil }
-        return errorState
+        controller?.stateForError()
     }
 
     #if canImport(Darwin)
@@ -180,7 +160,11 @@ final class DeadCellsWorker: WorkerAdapter {
     }
 
     func close() {
-        live?.close()
+        if let controller {
+            controller.close()
+        } else {
+            live?.close()
+        }
         saves.editor.close()
     }
 }

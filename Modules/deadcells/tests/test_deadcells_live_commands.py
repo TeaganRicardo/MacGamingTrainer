@@ -1,0 +1,1154 @@
+"""Independent fixture for the Swift live command controller over Direct.
+
+The harness runs the production controller against a scripted Direct route;
+this test owns a hand-written overlay model (packet header, editable
+operations, 82-token receipt) and asserts every request packet, readback,
+error code and payload. No legacy Dead Cells backend module is imported."""
+
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+MGT_PLATFORM = "both"
+ROOT = Path(__file__).resolve().parents[3]
+WORKER = ROOT / "Modules/deadcells/worker"
+WORKSHOP = WORKER / "Workshop"
+sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
+from swift_test_compiler import compile_swift_test  # noqa: E402
+
+HARNESS = r"""
+import Foundation
+
+final class FakeRoute: DeadCellsLiveRoute {
+    var sequence: UInt64 = 0
+    var fenced = false
+    let pid: Int32 = 1234
+
+    private func exchange(_ object: [String: Any]) -> [String: Any] {
+        if fenced {
+            return ["failure": ["code": "restart_required", "presentation": "deadcells.live.unknownOutcome"]]
+        }
+        let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        print(String(decoding: data, as: UTF8.self))
+        fflush(stdout)
+        let line = readLine()!
+        return try! JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+    }
+
+    private func failure(_ reply: [String: Any]) -> WorkerFailure? {
+        guard let raw = reply["failure"] as? [String: Any] else { return nil }
+        return WorkerFailure(raw["code"] as! String, raw["presentation"] as! String)
+    }
+
+    func observe() throws -> DeadCellsLiveRead {
+        sequence += 1
+        let reply = exchange(["call": "observe", "sequence": Int(sequence)])
+        if let failure = failure(reply) { throw failure }
+        if let phase = reply["phase"] as? String {
+            return phase == "waiting" ? .waiting(pid: pid) : .stopped
+        }
+        let text = reply["receipt"] as! String
+        guard let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
+              let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence),
+              observation.outcome == "-" || observation.outcome == "blocked" else {
+            fenced = true
+            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+        }
+        return .ready(pid: pid, receipt: receipt)
+    }
+
+    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
+        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
+    }
+
+    func perform(_ request: DeadCellsLiveRequest,
+                 verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
+        sequence += 1
+        let reply = exchange([
+            "call": "perform", "sequence": Int(sequence), "method": request.method,
+            "operation": Int(request.operation), "value": Int(request.value), "run": Int(request.run),
+            "target": Int(request.target),
+            "payload": request.payload.map { String(format: "%02x", $0) }.joined(),
+        ])
+        if let failure = failure(reply) { throw failure }
+        let text = reply["receipt"] as! String
+        guard let receipt = DeadCellsLiveReceipt(text, sequence: sequence) else {
+            fenced = true
+            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+        }
+        switch verdict(receipt) {
+        case .accepted:
+            return .ready(pid: pid, receipt: receipt)
+        case .stale:
+            throw DeadCellsLiveStale(pid: pid, receipt: receipt)
+        case .targetChanged(let failure), .mismatch(let failure):
+            throw DeadCellsLiveMismatch(pid: pid, receipt: receipt, failure: failure, stateful: true)
+        case .refused(let failure):
+            throw DeadCellsLiveMismatch(pid: pid, receipt: receipt, failure: failure, stateful: false)
+        case .contradicted:
+            fenced = true
+            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+        }
+    }
+
+    func close() {}
+}
+
+func emit(_ object: [String: Any]) {
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    print(String(decoding: data, as: UTF8.self))
+    fflush(stdout)
+}
+
+let raw = try JSONSerialization.jsonObject(
+    with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
+let catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,
+                                   names: raw["names"] as! DeadCellsLiveCatalog.Languages)
+let route = FakeRoute()
+let controller = DeadCellsLiveController(route: route) { catalog }
+var preferences = DeadCellsPreferences()
+
+while let line = readLine() {
+    let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+    let command = request["command"] as! String
+    let params = request["params"] as? [String: Any] ?? [:]
+    do {
+        let reply: WorkerReply
+        switch command {
+        case "status": reply = preferences.observation()
+        case "restore_desired": reply = try preferences.restore(params)
+        case "set_desired": reply = try preferences.set(params)
+        case "disable_all": reply = preferences.commit(DeadCellsPreferences.defaults)
+        default: reply = try controller.dispatch(command, params: params, preferences: &preferences)
+        }
+        emit(["ok": true, "result": reply.payload, "target": reply.target, "desired": preferences.desired])
+    } catch let failure as WorkerFailure {
+        var payload: [String: Any] = ["ok": false, "error": failure.fields, "desired": preferences.desired]
+        if let state = controller.stateForError() {
+            payload["state"] = state.payload
+            payload["stateTarget"] = state.target
+        }
+        emit(payload)
+    } catch {
+        emit(["ok": false, "error": ["code": "operation_failed",
+                                     "presentation": "host.backend.error.operationFailed"],
+              "desired": preferences.desired])
+    }
+}
+"""
+
+FIELDS = [
+    ("money", "integer"), ("cells", "integer"), ("debt", "integer"), ("life", "integer"),
+    ("maxLife", "integer"), ("healings", "integer"), ("tacticTier", "integer"),
+    ("brutalityTier", "integer"), ("survivalTier", "integer"), ("curseCounter", "integer"),
+    ("heroInfection", "number"), ("gameTimeS", "number"), ("stopGameTime", "boolean"),
+    ("lifeLock", "boolean"), ("gameSpeed", "number"), ("noMalaise", "boolean"),
+    ("unlimitedJumps", "boolean"), ("invincible", "boolean"), ("noSkillCooldowns", "boolean"),
+    ("noKnockback", "boolean"), ("unlimitedFlasks", "boolean"), ("oneHitKills", "boolean"),
+    ("invisible", "boolean"), ("rapidFire", "boolean"), ("infiniteGold", "boolean"),
+    ("infiniteCells", "boolean"), ("infiniteAmmo", "boolean"), ("bossStemCells", "integer"),
+    ("forgeInvestedPlus", "integer"), ("forgeInvestedPlusPlus", "integer"), ("forgeInvestedS", "integer"),
+    ("recyclingLevel", "integer"), ("goldReservesLevel", "integer"), ("runeProfileGeneration", "integer"),
+    *[(f"{rune}.{key}", "boolean")
+      for rune in ("LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey")
+      for key in ("available", "owned", "active")],
+    ("blueprintDropChance", "integer"), ("scrollFragments", "integer"), ("activeBossCells", "integer"),
+    ("freeMovement", "boolean"), ("movementSpeed", "number"), ("damageMultiplier", "number"),
+    ("cellsMultiplier", "integer"), ("equipmentDropChance", "integer"), ("extraFoodDropChance", "integer"),
+    ("extraGemDropChance", "integer"), ("ignoreDoorConditions", "boolean"), ("extraJumps", "integer"),
+    ("revealHidden", "boolean"), ("extraJumpsOverridden", "boolean"),
+]
+
+EDITABLE = {
+    "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
+    "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
+    "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
+    "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
+    "unlimitedFlasks": 126, "oneHitKills": 130, "invisible": 131, "rapidFire": 129,
+    "infiniteGold": 136, "infiniteCells": 137, "infiniteAmmo": 134,
+    "blueprintDropChance": 143, "scrollFragments": 48, "freeMovement": 144, "movementSpeed": 153,
+    "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
+    "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
+    "extraJumps": 169, "revealHidden": 170,
+}
+BY_OPERATION = {operation: field for field, operation in EDITABLE.items()}
+KINDS = dict(FIELDS)
+RUNES = ("LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey")
+SLOTS = ("weapon1", "weapon2", "skill1", "skill2", "amulet", "backpack")
+DISCOVERABLE = (
+    "Anathema", "BarrelLauncher", "CupidityDagger", "HeavyAxe", "IceShield", "Misericord",
+    "MoneyShooter", "OilSword", "SpikedBoots", "Tombstone", "Whip",
+    "GuillainThief", "PrisonerCrossbowMan", "PrisonerKamikaze", "PrisonerSkeleton",
+)
+PREFERENCE_FLAGS = (
+    "stopGameTime", "lifeLock", "noMalaise", "unlimitedJumps", "invincible", "noSkillCooldowns",
+    "noKnockback", "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire", "infiniteGold",
+    "infiniteCells", "infiniteAmmo", "freeMovement", "ignoreDoorConditions", "revealHidden",
+)
+
+names = {
+    "en": {
+        "QuickSword": "Quick Sword", "BeginnerBow": "Beginner Bow", "PrisonStart": "Prison Start",
+        "Giant": "Giant Exit", "Fire": "Fire", "Freeze": "Freeze", "Inactive1": "Inactive",
+        "Poison": "Poison", "Retired": "Retired", "SkinBase": "Prisoner", "SkinDLC": "Bad Seed Outfit",
+        "SkinPaid": "Giant Outfit", "GuillainThief": "Guillain Thief", "IceShield": "Ice Shield",
+        "BaseFlame": "Base Flame", "FreeFlame": "Free Flame", "ForbiddenFlame": "Forbidden Flame",
+        "PremiumFlame": "Premium Flame", "TeleportKey": "Teleporter", "Trait1": "Trait",
+    },
+    "zh-CN": {"QuickSword": "快剑", "PrisonStart": "监狱起点", "Giant": "巨人出口", "Fire": "火焰"},
+}
+
+
+def item(id, group, **fields):
+    return {"id": id, "group": group, "name": id, **fields}
+
+
+rows = {
+    "level": [
+        {"id": "PrisonStart", "name": "PrisonStart",
+         "nextLevels": [{"level": "Giant"}, {"level": "Locked"}, {"level": "Giant"}]},
+        {"id": "Giant", "name": "Giant", "dlc": "RiseOfTheGiant"},
+        {"id": "Locked", "name": "Locked", "dlc": "TheBadSeed"},
+    ],
+    "item": [
+        item("QuickSword", 4, droppable=True),
+        item("BeginnerBow", 5, droppable=True, tags=[{"tag": "Ranged"}]),
+        item("Amulet1", 6, droppable=True),
+        item("PaidWhip", 5, droppable=True, dlc="RiseOfTheGiant"),
+        item("LockedAxe", 5, droppable=True, dlc="TheBadSeed"),
+        item("LadderKey", 9), item("TeleportKey", 9),
+        item("BreakableGroundKey", 9), item("WallJumpKey", 9),
+        item("Poison", 12, tier1="Tactical"),
+        item("Frenzy", 12),
+        item("Retired", 12, tags=[{"tag": "Deprecated"}]),
+        item("SkinBase", 13), item("SkinDLC", 13, dlc="TheBadSeed"),
+        item("SkinPaid", 13, dlc="RiseOfTheGiant"),
+        item("BaseFlame", 14), item("FreeFlame", 14), item("ForbiddenFlame", 14),
+        item("PremiumFlame", 14, dlc="Purple"),
+        item("IceShield", 4, droppable=True, cellCost=20),
+        item("GuillainThief", 13, droppable=True, cellCost=1),
+    ],
+    "affix": [
+        {"id": "Fire", "group": 2, "desc": "Fire"},
+        {"id": "Freeze", "group": 3, "desc": "Freeze"},
+        {"id": "Inactive1", "group": 0, "desc": "Inactive1"},
+        {"id": "Trait1", "group": 1, "desc": "Trait1"},
+    ],
+    "skin": [
+        {"item": "SkinBase", "group": 1, "head": True, "onlyDefaultHead": False,
+         "incompatibleHeads": [{"head": "ForbiddenFlame"}]},
+        {"item": "SkinDLC", "group": 1, "head": True, "onlyDefaultHead": False, "incompatibleHeads": []},
+        {"item": "SkinPaid", "group": 1, "head": False, "onlyDefaultHead": False, "incompatibleHeads": []},
+        {"item": "GuillainThief", "group": 1, "head": True, "onlyDefaultHead": False,
+         "incompatibleHeads": []},
+    ],
+    "customHead": [{"item": name} for name in ("BaseFlame", "FreeFlame", "ForbiddenFlame", "PremiumFlame")],
+    "blueprintDrop": [{"id": "Rare", "chance": 0.004}],
+    "mob": [{"active": True, "group": 0, "blueprints": [
+        {"item": "IceShield", "rarity": "Rare", "minDifficulty": 0},
+        {"item": "GuillainThief", "rarity": "Rare", "minDifficulty": 0},
+    ]}],
+}
+
+
+class Overlay:
+    """A hand-written model of the in-process overlay's packet handling."""
+
+    def __init__(self):
+        self.run_id = 12
+        self.profile_generation = 41
+        self.scene = 35
+        self.level = "PrisonStart"
+        self.fields = {
+            "money": 606, "cells": 42, "debt": 5, "life": 100, "maxLife": 120, "healings": 2,
+            "tacticTier": 3, "brutalityTier": 4, "survivalTier": 5, "curseCounter": 1,
+            "heroInfection": 12.5, "gameTimeS": 7.25, "stopGameTime": False, "lifeLock": False,
+            "gameSpeed": 1.0, "noMalaise": False, "unlimitedJumps": False, "invincible": False,
+            "noSkillCooldowns": False, "noKnockback": False, "unlimitedFlasks": False,
+            "oneHitKills": False, "invisible": False, "rapidFire": False, "infiniteGold": False,
+            "infiniteCells": False, "infiniteAmmo": False, "bossStemCells": 4,
+            "forgeInvestedPlus": 88, "forgeInvestedPlusPlus": 26, "forgeInvestedS": 7,
+            "recyclingLevel": 2, "goldReservesLevel": 3, "blueprintDropChance": -1,
+            "scrollFragments": 3, "activeBossCells": 2, "freeMovement": False,
+            "movementSpeed": 1.0, "damageMultiplier": 1.0, "cellsMultiplier": 1,
+            "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1,
+            "ignoreDoorConditions": False, "extraJumps": 0, "revealHidden": False,
+            "extraJumpsOverridden": False,
+        }
+        self.loadout = [
+            {"slot": "weapon1", "token": 2, "itemId": "QuickSword", "level": 2,
+             "affixes": ["QualityUp", "Fire"], "inactiveAffixes": ["Inactive1"],
+             "compatibleAffixes": ["Fire", "Freeze"], "ammo": [7, 12]},
+            None,
+            {"slot": "skill1", "token": 5, "itemId": "BeginnerBow", "level": 3,
+             "affixes": ["Fire"], "inactiveAffixes": [], "compatibleAffixes": ["Fire", "Unknown"],
+             "ammo": None},
+            None,
+            {"slot": "amulet", "token": 9, "itemId": "Amulet1", "level": 1,
+             "affixes": [], "inactiveAffixes": [], "compatibleAffixes": [], "ammo": None},
+            None,
+        ]
+        self.mutations = ["Poison"]
+        self.runes = {
+            "LadderKey": {"available": True, "owned": False, "active": False},
+            "TeleportKey": {"available": False, "owned": True, "active": True},
+            "BreakableGroundKey": {"available": False, "owned": True, "active": False},
+            "WallJumpKey": {"available": True, "owned": False, "active": False},
+        }
+        self.wardrobe = [61, "SkinBase", "BaseFlame"]
+        self.collector = [7, "QuickSword", 20, 3, False, True]
+        self.discovery = ["IceShield", "GuillainThief"]
+        self.remaining, self.total = 23, 43
+        self.map_revealed = False
+        self.shop_available = True
+        self.shop_uses = 2
+        self.money_price = 3
+        self.no_infection = False
+        self.skip_effect = set()
+        self.force_outcome = {}
+        self.detail_override = {}
+        self.post = {}
+        self.no_game = False
+
+    def handle(self, call):
+        if call["call"] == "observe":
+            if self.no_game:
+                return {"phase": "stopped"}
+            self.spawned = ["-", "0"]
+            self.outcome, self.detail = "blocked", self.listing()
+            return {"receipt": self.receipt(call["sequence"])}
+        return self.execute(call)
+
+    def listing(self):
+        return "-" + "".join("," + name for name in self.discovery)
+
+    def receipt(self, sequence):
+        values = dict(self.fields)
+        values["runeProfileGeneration"] = self.profile_generation
+        for rune, status in self.runes.items():
+            for key in ("available", "owned", "active"):
+                values[f"{rune}.{key}"] = status[key]
+        tokens = [str(sequence), str(self.run_id)]
+        for name, kind in FIELDS:
+            if name == "heroInfection" and self.no_infection:
+                tokens.append("-")
+                continue
+            value = values[name]
+            if kind == "boolean":
+                tokens.append("true" if value else "false")
+            elif kind == "number":
+                tokens.append(str(float(value)))
+            else:
+                tokens.append(str(int(value)))
+        equipment = []
+        for item in self.loadout:
+            if item is None:
+                equipment.append("-")
+                continue
+            def identifiers(values):
+                return "-" + "".join("," + value for value in values) if values else "-"
+            ammo = "%d,%d" % tuple(item["ammo"]) if item["ammo"] else "-"
+            equipment.append(":".join((
+                str(item["token"]), item["itemId"], str(item["level"]),
+                identifiers(item["affixes"]), identifiers(item["inactiveAffixes"]), ammo,
+                identifiers(item["compatibleAffixes"]),
+            )))
+        mutations = "-" + "".join("," + name for name in self.mutations) if self.mutations else "-"
+        if self.collector is None:
+            collector = "-"
+        else:
+            menu, identifier, cost, invested, unlocked, available = self.collector
+            collector = "%d,%s,%d,%d,%s,%s" % (
+                menu, identifier, cost, invested, "true" if unlocked else "false",
+                "true" if available else "false")
+        wardrobe = "-" if self.wardrobe is None else "%d,%s,%s" % tuple(self.wardrobe)
+        trailing = [
+            self.spawned[0], self.spawned[1], self.outcome, self.detail, self.level, str(self.scene),
+            str(self.remaining), str(self.total), "true" if self.map_revealed else "false",
+            "-,RiseOfTheGiant,Purple", mutations, *equipment,
+            "true" if self.shop_available else "false", collector, wardrobe,
+        ]
+        return "\x1f".join(tokens + trailing)
+
+    def execute(self, call):
+        sequence = call["sequence"]
+        operation, value = call["operation"], call["value"]
+        run, target = call["run"], call["target"]
+        payload = bytes.fromhex(call["payload"])
+        self.spawned = ["-", "0"]
+        self.outcome, self.detail = "blocked", "-"
+        lowered = operation != 0 and run != self.run_id
+        if lowered:
+            operation = 0
+        if operation == 0:
+            self.outcome, self.detail = "blocked", self.listing()
+        elif operation in self.force_outcome:
+            self.outcome = self.force_outcome[operation]
+        else:
+            self.apply(operation, value, payload, target)
+        if operation in self.detail_override:
+            self.detail = self.detail_override[operation]
+        if operation in self.post:
+            self.post[operation](self)
+        return {"receipt": self.receipt(sequence)}
+
+    def apply(self, operation, value, payload, target):
+        if operation == 1:
+            self.outcome = "blocked"
+            if operation not in self.skip_effect:
+                self.fields["money"] = value
+        elif operation in BY_OPERATION and BY_OPERATION[operation] not in ("noMalaise",):
+            name = BY_OPERATION[operation]
+            self.outcome = "blocked"
+            if operation not in self.skip_effect:
+                kind = KINDS[name]
+                self.fields[name] = value / 100 if kind == "number" else bool(value) if kind == "boolean" else value
+        elif operation == 122:
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.fields["noMalaise"] = bool(value)
+        elif operation == 101:
+            self.outcome = "blocked"
+            if operation not in self.skip_effect:
+                for name in PREFERENCE_FLAGS:
+                    self.fields[name] = False
+                for name in ("gameSpeed", "movementSpeed", "damageMultiplier"):
+                    self.fields[name] = 1.0
+                for name in ("equipmentDropChance", "extraFoodDropChance", "extraGemDropChance",
+                             "blueprintDropChance"):
+                    self.fields[name] = -1
+                self.fields["cellsMultiplier"] = 1
+                self.fields["extraJumps"] = 0
+        elif operation == 142:
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                loot, = struct.unpack_from("<i", payload)
+                chance = (value >> 17) & 0x7f
+                self.fields["blueprintDropChance"] = chance - 1
+                self.fields["cellsMultiplier"] = (value >> 24) + 1
+                for slot, name in enumerate(("equipmentDropChance", "extraFoodDropChance",
+                                             "extraGemDropChance")):
+                    self.fields[name] = ((loot >> (7 * slot)) & 0x7f) - 1
+                for slot, name in enumerate(("gameSpeed", "movementSpeed", "damageMultiplier")):
+                    self.fields[name] = ((target >> (9 * slot)) & 0x1ff) / 100
+                for bit, name in enumerate(PREFERENCE_FLAGS):
+                    self.fields[name] = bool(value & (1 << bit))
+        elif operation == 100:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            quality, = struct.unpack_from("<i", payload)
+            identifier = payload[4:].decode()
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.spawned = [identifier, str(value)]
+                self.detail = str(quality)
+        elif operation == 123:
+            index, = (value,)
+            level, = struct.unpack_from("<i", payload)
+            item = self.loadout[index]
+            if item is None or item["token"] != target:
+                self.outcome = "stale_item"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                item["level"] = level
+        elif operation == 139:
+            index, = (value,)
+            quality, = struct.unpack_from("<i", payload)
+            item = self.loadout[index]
+            if item is None or item["token"] != target:
+                self.outcome = "stale_item"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                item["affixes"] = [affix for affix in item["affixes"] if affix != "QualityUp"]
+                item["affixes"] += ["QualityUp"] * quality
+        elif operation == 132:
+            item = self.loadout[value]
+            if item is None or item["token"] != target:
+                self.outcome = "stale_item"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                item["affixes"] = ["Freeze"] + [affix for affix in item["affixes"] if affix != "Fire"]
+        elif operation == 146:
+            item = self.loadout[value]
+            if item is None or item["token"] != target:
+                self.outcome = "stale_item"
+                return
+            if value == 4:
+                self.outcome = "blocked"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                item["affixes"] = ["Legendary", "Colorless"]
+        elif operation in (104, 105):
+            item = self.loadout[value]
+            identifier = payload.decode()
+            if item is None or item["token"] != target:
+                self.outcome = "stale_item"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                if operation == 104:
+                    item["affixes"].append(identifier)
+                else:
+                    for key in ("affixes", "inactiveAffixes"):
+                        if identifier in item[key]:
+                            item[key].remove(identifier)
+        elif operation == 102:
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.mutations.append(payload.decode())
+        elif operation == 103:
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.mutations.remove(payload.decode())
+        elif operation == 133:
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.mutations.clear()
+        elif operation == 111:
+            self.outcome = "ok"
+        elif operation == 112:
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.fields["healings"] = 3
+        elif operation == 113:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            if not self.shop_available or self.shop_uses <= 0:
+                self.outcome = "shop_unavailable"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                before = self.shop_uses
+                self.shop_uses -= 1
+                self.fields["money"] -= self.money_price
+                self.detail = f"{before},{self.shop_uses}"
+        elif operation == 140:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            self.outcome = "ok"
+            self.detail = "2"
+        elif operation == 106:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.map_revealed = True
+        elif operation == 160:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            self.outcome, self.detail = "ok", "2"
+        elif operation == 108:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            identifier = payload.decode()
+            if identifier != "Giant":
+                self.outcome = "exit_unavailable"
+                return
+            self.outcome, self.detail = "ok", identifier
+        elif operation == 135:
+            if target != self.profile_generation:
+                self.outcome = "stale_profile"
+                return
+            rune = RUNES[value]
+            if not self.runes[rune]["available"]:
+                self.outcome = "blocked"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.runes[rune] = {"available": False, "owned": True, "active": True}
+        elif operation in (141, 145):
+            head = operation == 145
+            identifier = payload.decode()
+            if self.wardrobe is None or target != self.wardrobe[0]:
+                self.outcome = "head_unavailable" if head else "outfit_unavailable"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                if head:
+                    self.wardrobe[2] = identifier
+                else:
+                    self.wardrobe[1] = identifier
+                self.wardrobe[0] += 1
+        elif operation == 147:
+            if value != self.profile_generation:
+                self.outcome = "stale_profile"
+                return
+            if self.collector is None or target != self.collector[0] or payload.decode() != self.collector[1]:
+                self.outcome = "stale_scene"
+                return
+            if not self.collector[5]:
+                self.outcome = "blocked"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.collector[3] = 0
+                self.collector[4] = True
+                self.detail = payload.decode()
+        elif operation == 152:
+            if target != self.profile_generation:
+                self.outcome = "stale_profile"
+                return
+            if value == -1:
+                self.outcome, self.detail = "ok", self.listing()
+                return
+            identifier = DISCOVERABLE[value]
+            if identifier not in self.discovery:
+                self.outcome = "blocked"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.discovery.remove(identifier)
+                self.detail = identifier
+        elif operation in (171, 172):
+            index = 0 if operation == 171 else 1
+            item = self.loadout[index]
+            if item is None or item["token"] != target or item["ammo"] is None:
+                self.outcome = "stale_item"
+                return
+            if not 0 <= value <= item["ammo"][1]:
+                self.outcome = "invalid_value"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                item["ammo"][0] = value
+        else:
+            raise AssertionError(f"unhandled operation {operation}")
+
+
+class Harness:
+    def __init__(self, binary, work, overlay=None):
+        catalog = work / "catalog.json"
+        catalog.write_text(json.dumps({"rows": rows, "names": names}))
+        self.overlay = overlay or Overlay()
+        self.process = subprocess.Popen([binary, str(catalog)], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def send(self, command, **params):
+        self.process.stdin.write(json.dumps({"command": command, "params": params}) + "\n")
+        self.process.stdin.flush()
+        calls = []
+        while True:
+            line = self.process.stdout.readline()
+            assert line, "harness exited"
+            message = json.loads(line)
+            if "call" in message:
+                calls.append(message)
+                self.process.stdin.write(json.dumps(self.overlay.handle(message)) + "\n")
+                self.process.stdin.flush()
+            else:
+                message["calls"] = calls
+                return message
+
+    def ok(self, command, **params):
+        reply = self.send(command, **params)
+        assert reply["ok"], reply
+        return reply
+
+    def fail(self, command, code, **params):
+        reply = self.send(command, **params)
+        assert not reply["ok"] and reply["error"]["code"] == code, reply
+        return reply
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(timeout=10)
+
+
+def values(live):
+    return {row["id"]: row["value"] for row in live["rows"]}
+
+
+def perform(reply):
+    calls = [call for call in reply["calls"] if call["call"] == "perform"]
+    assert len(calls) == 1, reply["calls"]
+    return calls[0]
+
+
+def packet(reply, operation, value=0, run=12, target=0, payload=""):
+    call = perform(reply)
+    assert (call["operation"], call["value"], call["run"], call["target"], call["payload"]) == (
+        operation, value, run, target, payload), call
+    return call
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
+    work = Path(path)
+    main = work / "main.swift"
+    main.write_text(HARNESS)
+    binary = work / "commands"
+    sources = [
+        WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
+        WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
+        WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
+        WORKSHOP / "DeadCellsLiveCatalog.swift",
+        ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
+    ]
+    compile_swift_test(modules=[], flags=(), harness_sources=[main, *sources], output=binary)
+
+    # --- Status, launch and the full payload ---------------------------------
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.overlay.no_game = True
+    stopped = harness.ok("live_launch")
+    assert stopped["target"] == {"kind": "independent"}
+    assert stopped["result"] == {"connected": False, "desired": stopped["result"]["desired"],
+                                 "live": {"phase": "stopped", "rows": []}}, stopped
+    harness.overlay.no_game = False
+    ready = harness.ok("live_state")
+    live = ready["result"]["live"]
+    assert ready["target"] == {"kind": "process", "pid": 1234}
+    assert live["phase"] == "ready" and live["pid"] == 1234 and live["runId"] == 12
+    assert len(live["rows"]) == 48 and live["rows"][-1]["id"] == "areaKills"
+    assert live["rows"][-1]["value"] == 20
+    assert values(live)["money"] == 606 and values(live)["heroInfection"] == 12.5
+    assert {row["id"] for row in live["rows"] if row["editable"]} == {
+        "money", "cells", "debt", "life", "healings", "tacticTier", "brutalityTier", "survivalTier",
+        "curseCounter", "heroInfection", "gameTimeS", "stopGameTime", "lifeLock", "gameSpeed",
+        "unlimitedJumps", "invincible", "noSkillCooldowns", "noKnockback", "unlimitedFlasks",
+        "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo",
+        "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed", "damageMultiplier",
+        "cellsMultiplier", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance",
+        "ignoreDoorConditions", "extraJumps", "revealHidden",
+    }
+    assert live["encounter"] == {"sceneId": 35, "levelId": "PrisonStart", "remainingEnemies": 23,
+                                 "totalEnemies": 43, "mapRevealed": False, "shopRerollAvailable": True}
+    assert live["ownedDlc"] == ["RiseOfTheGiant", "Purple"]
+    assert live["mutations"] == ["Poison"]
+    assert live["ammunition"] == {"weapon1": {"current": 7, "capacity": 12, "token": 2}}
+    assert [item["slot"] for item in live["loadout"]] == ["weapon1", "skill1", "amulet"]
+    assert live["loadout"][0]["affixes"] == ["QualityUp", "Fire"]
+    assert [choice["id"] for choice in live["exitChoices"]] == ["Giant"]
+    assert [choice["id"] for choice in live["mutationChoices"]] == ["Poison", "Frenzy"]
+    assert [choice["id"] for choice in live["activeMutations"]] == ["Poison"]
+    assert live["activeMutations"][0]["canAdd"] is True
+    assert live["equipment"][0]["title"] == "Quick Sword"
+    assert live["equipment"][0]["quality"] == 1 and live["equipment"][0]["legendary"] is False
+    assert live["equipment"][0]["canMakeLegendary"] is True
+    assert live["equipment"][1]["ranged"] is True and live["equipment"][2]["canMakeLegendary"] is False
+    assert list(live["compatibleAffixChoices"]) == ["Fire", "Freeze"]
+    assert [choice["id"] for choice in live["spawnChoices"]] == [
+        "QuickSword", "BeginnerBow", "Amulet1", "PaidWhip", "IceShield"]
+    assert live["permanentRunes"]["grants"][1]["choice"]["id"] == "TeleportKey"
+    assert [choice["id"] for choice in live["blueprintDiscovery"]["choices"]] == [
+        "IceShield", "GuillainThief"]
+    assert live["outfitSelection"]["currentID"] == "SkinBase"
+    assert [choice["id"] for choice in live["outfitSelection"]["choices"]] == [
+        "SkinBase", "SkinPaid", "GuillainThief"]
+    assert live["headSelection"]["currentID"] == "BaseFlame"
+    assert [choice["id"] for choice in live["headSelection"]["choices"]] == [
+        "BaseFlame", "FreeFlame", "PremiumFlame"]
+    # A second read with the same wardrobe owner does not repeat the selections.
+    repeated = harness.ok("live_state")["result"]["live"]
+    assert "outfitSelection" not in repeated and "headSelection" not in repeated
+    assert repeated["collectorSelection"]["choice"]["id"] == "QuickSword"
+    assert repeated["wardrobeWitness"] == {
+        "generation": 61, "outfitID": "SkinBase", "headID": "BaseFlame"}
+
+    # --- live_set scalars, readback and desired settings --------------------
+    written = harness.ok("live_set", field="money", value=173)
+    packet(written, 1, 173)
+    assert values(written["result"]["live"])["money"] == 173
+    assert written["result"]["desired"]["gameSpeed"] == 1.0
+    packet(harness.ok("live_set", field="gameTimeS", value=123.45), 12, 12345)
+    assert values(harness.ok("live_state")["result"]["live"])["gameTimeS"] == 123.45
+    frozen = harness.ok("live_set", field="stopGameTime", value=True)
+    packet(frozen, 13, 1)
+    assert frozen["result"]["desired"]["stopGameTime"] is True
+    toggled = harness.ok("live_set", field="invincible", value=True)
+    packet(toggled, 125, 1)
+    assert toggled["result"]["desired"]["invincible"] is True
+    packet(harness.ok("live_set", field="noMalaise", value=True), 122, 1)
+    assert harness.ok("status")["result"]["desired"]["noMalaise"] is True
+    packet(harness.ok("live_set", field="cells", value=5), 2, 5)
+    packet(harness.ok("live_set", field="heroInfection", value=25.5), 11, 2550)
+    assert values(harness.ok("live_state")["result"]["live"])["heroInfection"] == 25.5
+    packet(harness.ok("live_set", field="movementSpeed", value=1.25), 153, 125)
+    assert harness.ok("status")["result"]["desired"]["movementSpeed"] == 1.25
+
+    # Rejections happen before any packet is sent.
+    for params in ({"field": "money", "value": 100_000_000},
+                   {"field": "gameTimeS", "value": 604800.01},
+                   {"field": "gameTimeS", "value": True},
+                   {"field": "stopGameTime", "value": 1},
+                   {"field": "cells", "value": 5.0},
+                   {"field": "unknown", "value": 1},
+                   {"field": "money", "value": 5, "extra": 1},
+                   {"field": "ammo", "value": 1, "runId": 12, "slot": "skill1", "token": 2}):
+        refused = harness.fail("live_set", "invalid_value", **params)
+        assert not refused["calls"], refused
+
+    # A game method that clamps a value returns fresh state with value_adjusted.
+    overlay = harness.overlay
+    overlay.post[1] = lambda state: state.fields.update(money=100)
+    adjusted = harness.fail("live_set", "value_adjusted", field="money", value=173)
+    assert adjusted["error"]["presentation"] == "deadcells.live.valueAdjusted"
+    assert adjusted["error"]["arguments"] == ["173", "100"], adjusted
+    assert values(adjusted["state"]["live"])["money"] == 100
+    assert adjusted["stateTarget"] == {"kind": "process", "pid": 1234}
+    overlay.post.clear()
+    # An unchanged readback is action_unavailable with the fresh state.
+    overlay.skip_effect.add(1)
+    unchanged = harness.fail("live_set", "action_unavailable", field="money", value=999)
+    assert values(unchanged["state"]["live"])["money"] == 100
+    overlay.skip_effect.clear()
+    # Unavailable Malaise omits its row and reports malaise_unavailable.
+    overlay.no_infection = True
+    overlay.skip_effect.add(11)
+    malaise = harness.fail("live_set", "malaise_unavailable", field="heroInfection", value=5)
+    assert malaise["error"]["presentation"] == "deadcells.live.malaiseUnavailable"
+    assert "heroInfection" not in values(malaise["state"]["live"])
+    overlay.skip_effect.clear()
+    overlay.no_infection = False
+    harness.ok("live_state")
+
+    # Ammunition is bound to the displayed magazine token.
+    ammo = harness.ok("live_set", field="ammo", value=5, runId=12, slot="weapon1", token=2)
+    packet(ammo, 171, 5, target=2)
+    assert ammo["result"]["live"]["ammunition"]["weapon1"]["current"] == 5
+    assert not harness.fail("live_set", "stale_item", field="ammo", value=5, runId=12,
+                            slot="weapon1", token=99)["calls"]
+    harness.fail("live_set", "invalid_value", field="ammo", value=13, runId=12, slot="weapon1", token=2)
+    harness.fail("live_set", "stale_run", field="ammo", value=5, runId=13, slot="weapon1", token=2)
+    overlay.skip_effect.add(171)
+    blocked_ammo = harness.fail("live_set", "blocked", field="ammo", value=4, runId=12, slot="weapon1",
+                                token=2)
+    assert blocked_ammo["state"]["live"]["ammunition"]["weapon1"]["current"] == 5
+    overlay.skip_effect.clear()
+
+    # --- Preferences: desired-vs-observed packing and readback ---------------
+    harness.ok("set_desired", feature="gameSpeed", value=1.5)
+    harness.ok("set_desired", feature="stopGameTime", value=True)
+    harness.ok("set_desired", feature="cellsMultiplier", value=3)
+    harness.ok("set_desired", feature="blueprintDropChance", value=25)
+    harness.ok("set_desired", feature="equipmentDropChance", value=10)
+    pending = harness.ok("live_state")["result"]["live"]
+    assert pending.get("preferencesPending") is True
+    read_only = harness.ok("live_state", readOnly=True)["result"]["live"]
+    assert "preferencesPending" not in read_only
+    harness.fail("live_apply_preferences", "stale_run", pid=999, runId=12)
+    harness.fail("live_apply_preferences", "stale_run", pid=1234, runId=13)
+    applied = harness.ok("live_apply_preferences", pid=1234, runId=12)
+    # live_set also synced desired: stopGameTime, noMalaise and invincible are set.
+    mask = 1 | (1 << PREFERENCE_FLAGS.index("noMalaise")) | (1 << PREFERENCE_FLAGS.index("invincible"))
+    packed = mask | (26 << 17) | (2 << 24)
+    target = 150 | (125 << 9) | (100 << 18)
+    call = packet(applied, 142, packed, target=target, payload=struct.pack("<i", 11).hex())
+    assert call["method"] == "live_apply_preferences"
+    assert values(applied["result"]["live"])["gameSpeed"] == 1.5
+    assert values(applied["result"]["live"])["movementSpeed"] == 1.25
+    assert values(applied["result"]["live"])["cellsMultiplier"] == 3
+    assert values(applied["result"]["live"])["blueprintDropChance"] == 25
+    assert values(applied["result"]["live"])["equipmentDropChance"] == 10
+    assert values(applied["result"]["live"])["stopGameTime"] is True
+    assert values(applied["result"]["live"])["invincible"] is True
+    assert values(applied["result"]["live"])["noMalaise"] is True
+    assert "preferencesPending" not in harness.ok("live_state")["result"]["live"]
+    harness.fail("live_apply_preferences", "invalid_value", pid=1234, runId=12)
+    # A contradictory preference readback is an unknown outcome and fences the game.
+    harness.ok("set_desired", feature="gameSpeed", value=1.5)
+    harness.ok("set_desired", feature="movementSpeed", value=1.5)
+    harness.ok("set_desired", feature="stopGameTime", value=True)
+    harness.ok("set_desired", feature="cellsMultiplier", value=3)
+    harness.ok("set_desired", feature="blueprintDropChance", value=25)
+    harness.ok("set_desired", feature="equipmentDropChance", value=10)
+    overlay.post[142] = lambda state: state.fields.update(movementSpeed=1.0)
+    unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
+    assert unknown["error"]["presentation"] == "deadcells.live.unknownOutcome"
+    overlay.post.clear()
+    harness.fail("live_state", "restart_required")
+    harness.close()
+
+    # --- live_disable, encounter, mutations and shop ------------------------
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    harness.ok("set_desired", feature="invincible", value=True)
+    disabled = harness.ok("live_disable", resetDesired=True)
+    packet(disabled, 101)
+    assert disabled["result"]["desired"]["invincible"] is False
+    assert values(disabled["result"]["live"])["invincible"] is False
+    assert "preferencesPending" not in harness.ok("live_state")["result"]["live"]
+    harness.fail("live_disable", "invalid_value", resetDesired=1)
+
+    revealed = harness.ok("live_encounter", action="reveal", runId=12, sceneId=35)
+    packet(revealed, 106, target=35)
+    assert revealed["result"]["live"]["encounter"]["mapRevealed"] is True
+    teleported = harness.ok("live_encounter", action="teleporters", runId=12, sceneId=35)
+    packet(teleported, 160, target=35)
+    assert teleported["result"]["live"]["activatedTeleporters"] == 2
+    exit_reply = harness.ok("live_encounter", action="exit", runId=12, sceneId=35, id="Giant")
+    packet(exit_reply, 108, target=35, payload=b"Giant".hex())
+    assert exit_reply["result"]["live"]["exitReached"] == "Giant"
+    stale_scene = harness.fail("live_encounter", "stale_scene", action="reveal", runId=12, sceneId=36)
+    assert "state" not in stale_scene and not stale_scene["calls"]
+    overlay.force_outcome[106] = "stale_scene"
+    target_stale = harness.fail("live_encounter", "stale_scene", action="reveal", runId=12, sceneId=35)
+    assert target_stale["state"]["live"]["encounter"]["sceneId"] == 35
+    overlay.force_outcome.clear()
+    unavailable = harness.fail("live_encounter", "exit_unavailable", action="exit", runId=12, sceneId=35,
+                               id="Locked")
+    assert "state" not in unavailable
+    harness.fail("live_encounter", "invalid_value", action="spawn", runId=12, sceneId=35)
+    overlay.map_revealed = False
+    overlay.skip_effect.add(106)
+    blocked_reveal = harness.fail("live_encounter", "action_unavailable", action="reveal", runId=12,
+                                  sceneId=35)
+    assert "state" not in blocked_reveal
+    overlay.skip_effect.clear()
+
+    added = harness.ok("live_mutation", action="add", runId=12, id="Frenzy")
+    packet(added, 102, payload=b"Frenzy".hex())
+    assert added["result"]["live"]["mutations"] == ["Poison", "Frenzy"]
+    harness.fail("live_mutation", "action_unavailable", action="add", runId=12, id="Poison")
+    harness.fail("live_mutation", "action_unavailable", action="add", runId=12, id="Retired")
+    removed = harness.ok("live_mutation", action="remove", runId=12, id="Poison")
+    packet(removed, 103, payload=b"Poison".hex())
+    harness.fail("live_mutation", "action_unavailable", action="remove", runId=12, id="Poison")
+    harness.fail("live_mutation", "action_unavailable", action="add", runId=12, id="Unknown")
+    harness.fail("live_mutation", "invalid_value", action="add", runId=12, id=5)
+    harness.fail("live_mutation", "stale_run", action="add", runId=13, id="Poison")
+    overlay.skip_effect.add(102)
+    ignored = harness.fail("live_mutation", "action_unavailable", action="add", runId=12, id="Poison")
+    assert "state" not in ignored
+    overlay.skip_effect.clear()
+    harness.ok("live_mutation", action="add", runId=12, id="Poison")
+    reset = harness.ok("live_reset_mutations", runId=12)
+    packet(reset, 133)
+    assert reset["result"]["live"]["mutations"] == []
+    harness.fail("live_reset_mutations", "invalid_value", runId=12, extra=1)
+    overlay.force_outcome[133] = "blocked"
+    harness.fail("live_reset_mutations", "mutation_reset_unavailable", runId=12)
+    overlay.force_outcome.clear()
+
+    shop = harness.ok("live_refresh_shop", runId=12, sceneId=35)
+    packet(shop, 113, target=35)
+    assert shop["result"]["live"]["shopReroll"] == {"previousUses": 2, "remainingUses": 1}
+    restock = harness.ok("live_restock_shop", runId=12, sceneId=35)
+    packet(restock, 140, target=35)
+    assert restock["result"]["live"]["shopRestock"] == {"stocked": 2}
+    harness.fail("live_refresh_shop", "stale_scene", runId=12, sceneId=36)
+    overlay.force_outcome[113] = "shop_unavailable"
+    harness.fail("live_refresh_shop", "shop_unavailable", runId=12, sceneId=35)
+    overlay.force_outcome.clear()
+    overlay.force_outcome[140] = "shop_restock_unavailable"
+    harness.fail("live_restock_shop", "shop_restock_unavailable", runId=12, sceneId=35)
+    overlay.force_outcome.clear()
+    overlay.detail_override[113] = "bad"
+    harness.fail("live_refresh_shop", "invalid_value", runId=12, sceneId=35)
+    overlay.detail_override.clear()
+
+    scroll = harness.ok("live_add_scroll", runId=12)
+    packet(scroll, 111)
+    flask = harness.ok("live_refill_flasks", runId=12)
+    packet(flask, 112)
+    assert values(flask["result"]["live"])["healings"] == 3
+    overlay.force_outcome[111] = "scroll_unavailable"
+    harness.fail("live_add_scroll", "scroll_unavailable", runId=12)
+    overlay.force_outcome.clear()
+    overlay.force_outcome[112] = "blocked"
+    harness.fail("live_refill_flasks", "blocked", runId=12)
+    overlay.force_outcome.clear()
+    harness.fail("live_add_scroll", "invalid_value", runId=12, extra=1)
+    overlay.detail_override[140] = "0"
+    harness.fail("live_restock_shop", "outcome_unknown", runId=12, sceneId=35)
+    overlay.detail_override.clear()
+    harness.fail("live_state", "restart_required")
+    harness.close()
+
+    # --- Runes, collector and blueprint discovery ---------------------------
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    rune = harness.ok("live_grant_rune", runId=12, profileGeneration=41, runeId="LadderKey")
+    packet(rune, 135, 0, target=41)
+    grant = rune["result"]["live"]["permanentRunes"]["grants"][0]
+    assert grant["owned"] is True and grant["active"] is True and grant["available"] is False
+    harness.fail("live_grant_rune", "blocked", runId=12, profileGeneration=41, runeId="TeleportKey")
+    harness.fail("live_grant_rune", "stale_profile", runId=12, profileGeneration=42, runeId="WallJumpKey")
+    harness.fail("live_grant_rune", "invalid_value", runId=12, profileGeneration=41, runeId="QuickSword")
+    harness.fail("live_grant_rune", "invalid_value", runId=12, profileGeneration=41, runeId="Unknown")
+    overlay.skip_effect.add(135)
+    harness.fail("live_grant_rune", "outcome_unknown", runId=12, profileGeneration=41, runeId="WallJumpKey")
+    overlay.skip_effect.clear()
+    harness.close()
+
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    harness.ok("live_blueprint_discovery", runId=12, profileGeneration=41, action="options")
+    discovery = harness.ok("live_blueprint_discovery", runId=12, profileGeneration=41, action="discover",
+                           id="IceShield")
+    packet(discovery, 152, 4, target=41)
+    assert [choice["id"] for choice in discovery["result"]["live"]["blueprintDiscovery"]["choices"]] == [
+        "GuillainThief"]
+    harness.fail("live_blueprint_discovery", "blocked", runId=12, profileGeneration=41, action="discover",
+                 id="IceShield")
+    harness.fail("live_blueprint_discovery", "invalid_value", runId=12, profileGeneration=41,
+                 action="discover", id="Whip")
+    harness.fail("live_blueprint_discovery", "stale_profile", runId=12, profileGeneration=42,
+                 action="discover", id="GuillainThief")
+    harness.fail("live_blueprint_discovery", "invalid_value", runId=12, profileGeneration=41, action="other")
+    overlay.skip_effect.add(152)
+    harness.fail("live_blueprint_discovery", "outcome_unknown", runId=12, profileGeneration=41,
+                 action="discover", id="GuillainThief")
+    overlay.skip_effect.clear()
+    harness.close()
+
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    collector = harness.ok("live_complete_collector", runId=12, profileGeneration=41, menuID=7,
+                           id="QuickSword")
+    packet(collector, 147, 41, target=7, payload=b"QuickSword".hex())
+    selection = collector["result"]["live"]["collectorSelection"]
+    assert selection["unlocked"] is True and selection["investedCells"] == 0
+    assert selection["choice"]["id"] == "QuickSword"
+    harness.fail("live_complete_collector", "stale_scene", runId=12, profileGeneration=41, menuID=8,
+                 id="QuickSword")
+    harness.fail("live_complete_collector", "stale_scene", runId=12, profileGeneration=41, menuID=7,
+                 id="IceShield")
+    harness.fail("live_complete_collector", "stale_profile", runId=12, profileGeneration=42, menuID=7,
+                 id="QuickSword")
+    harness.fail("live_complete_collector", "invalid_value", runId=12, profileGeneration=41, menuID=7,
+                 id="Unknown")
+    overlay.post[147] = lambda state: state.collector.__setitem__(4, False)
+    harness.fail("live_complete_collector", "outcome_unknown", runId=12, profileGeneration=41, menuID=7,
+                 id="QuickSword")
+    overlay.post.clear()
+    harness.close()
+
+    # --- Equipment: level, quality, affix, reforge, legendary, spawn --------
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    level = harness.ok("live_gear_level", runId=12, slot="weapon1", token=2, level=5)
+    packet(level, 123, 0, target=2, payload=struct.pack("<i", 5).hex())
+    assert level["result"]["live"]["loadout"][0]["level"] == 5
+    harness.fail("live_gear_level", "stale_item", runId=12, slot="weapon1", token=9, level=5)
+    harness.fail("live_gear_level", "invalid_value", runId=12, slot="weapon1", token=2, level=51)
+    harness.fail("live_gear_level", "invalid_value", runId=12, slot="unknown", token=2, level=5)
+
+    quality = harness.ok("live_gear_quality", runId=12, slot="weapon1", token=2, quality=2)
+    packet(quality, 139, 0, target=2, payload=struct.pack("<i", 2).hex())
+    assert quality["result"]["live"]["equipment"][0]["quality"] == 2
+    harness.fail("live_gear_quality", "invalid_value", runId=12, slot="amulet", token=9, quality=1)
+    harness.fail("live_gear_quality", "invalid_value", runId=12, slot="weapon1", token=2, quality=4)
+    harness.fail("live_gear_quality", "stale_item", runId=12, slot="weapon1", token=9, quality=1)
+
+    added_affix = harness.ok("live_affix", action="add", runId=12, slot="weapon1", token=2, id="Freeze")
+    packet(added_affix, 104, 0, target=2, payload=b"Freeze".hex())
+    assert [affix["id"] for affix in added_affix["result"]["live"]["equipment"][0]["affixes"]] == [
+        "Fire", "Freeze"]
+    harness.fail("live_affix", "affix_unavailable", action="add", runId=12, slot="weapon1", token=2,
+                 id="Trait1")
+    harness.fail("live_affix", "affix_unavailable", action="remove", runId=12, slot="weapon1", token=2,
+                 id="Trait1")
+    harness.fail("live_affix", "stale_item", action="add", runId=12, slot="weapon1", token=9, id="Fire")
+    harness.fail("live_affix", "invalid_value", action="other", runId=12, slot="weapon1", token=2, id="Fire")
+    removed_affix = harness.ok("live_affix", action="remove", runId=12, slot="weapon1", token=2, id="Freeze")
+    packet(removed_affix, 105, 0, target=2, payload=b"Freeze".hex())
+    overlay.skip_effect.add(104)
+    ignored_affix = harness.fail("live_affix", "action_unavailable", action="add", runId=12, slot="weapon1",
+                                 token=2, id="Fire")
+    assert "state" not in ignored_affix
+    overlay.skip_effect.clear()
+    overlay.post[104] = lambda state: state.loadout[0].update(itemId="OtherSword")
+    changed_item = harness.fail("live_affix", "stale_item", action="add", runId=12, slot="weapon1",
+                                token=2, id="Fire")
+    assert changed_item["state"]["live"]["loadout"][0]["itemId"] == "OtherSword"
+    overlay.post.clear()
+    overlay.loadout[0]["itemId"] = "QuickSword"
+
+    reforged = harness.ok("live_reforge", runId=12, slot="weapon1", token=2)
+    packet(reforged, 132, 0, target=2)
+    assert reforged["result"]["live"]["loadout"][0]["affixes"][0] == "Freeze"
+    harness.fail("live_reforge", "invalid_value", runId=12, slot="amulet", token=9)
+    harness.fail("live_reforge", "stale_item", runId=12, slot="weapon1", token=9)
+
+    legendary = harness.ok("live_make_legendary", runId=12, slot="weapon1", token=2)
+    packet(legendary, 146, 0, target=2)
+    assert legendary["result"]["live"]["equipment"][0]["legendary"] is True
+    assert legendary["result"]["live"]["equipment"][0]["canMakeLegendary"] is False
+    harness.fail("live_make_legendary", "blocked", runId=12, slot="weapon1", token=2)
+    harness.fail("live_make_legendary", "blocked", runId=12, slot="amulet", token=9)
+    harness.fail("live_make_legendary", "stale_item", runId=12, slot="weapon1", token=9)
+    harness.close()
+
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    spawned = harness.ok("live_spawn_equipment", runId=12, sceneId=35, id="QuickSword", level=3, quality=1)
+    packet(spawned, 100, 3, target=35,
+           payload=(struct.pack("<i", 1) + b"QuickSword").hex())
+    assert spawned["result"]["live"]["spawnedItem"] == "QuickSword"
+    assert spawned["result"]["live"]["spawnedLevel"] == 3
+    harness.fail("live_spawn_equipment", "stale_scene", runId=12, sceneId=36, id="QuickSword", level=3,
+                 quality=1)
+    harness.fail("live_spawn_equipment", "action_unavailable", runId=12, sceneId=35, id="LockedAxe",
+                 level=3, quality=1)
+    harness.fail("live_spawn_equipment", "action_unavailable", runId=12, sceneId=35, id="Unknown",
+                 level=3, quality=1)
+    harness.fail("live_spawn_equipment", "invalid_value", runId=12, sceneId=35, id="QuickSword",
+                 level=0, quality=1)
+    harness.fail("live_spawn_equipment", "invalid_value", runId=12, sceneId=35, id="QuickSword",
+                 level=3, quality=4)
+    overlay.detail_override[100] = "0"
+    harness.fail("live_spawn_equipment", "outcome_unknown", runId=12, sceneId=35, id="QuickSword",
+                 level=3, quality=1)
+    overlay.detail_override.clear()
+    harness.close()
+
+    # --- Wardrobe and stale run ---------------------------------------------
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    outfit = harness.ok("live_outfit", runId=12, generation=61, id="GuillainThief")
+    packet(outfit, 141, 1, target=61, payload=b"GuillainThief".hex())
+    assert outfit["result"]["live"]["wardrobeWitness"] == {
+        "generation": 62, "outfitID": "GuillainThief", "headID": "BaseFlame"}
+    assert outfit["result"]["live"]["outfitSelection"]["currentID"] == "GuillainThief"
+    head = harness.ok("live_head", runId=12, generation=62, id="FreeFlame")
+    packet(head, 145, 1, target=62, payload=b"FreeFlame".hex())
+    assert head["result"]["live"]["wardrobeWitness"]["headID"] == "FreeFlame"
+    assert head["result"]["live"]["headSelection"]["currentID"] == "FreeFlame"
+    back = harness.ok("live_outfit", runId=12, generation=63, id="SkinBase")
+    packet(back, 141, 1, target=63, payload=b"SkinBase".hex())
+    assert back["result"]["live"]["wardrobeWitness"] == {
+        "generation": 64, "outfitID": "SkinBase", "headID": "FreeFlame"}
+    harness.fail("live_outfit", "outfit_unavailable", runId=12, generation=65, id="SkinBase")
+    harness.fail("live_outfit", "outfit_unavailable", runId=12, generation=64, id="SkinDLC")
+    harness.fail("live_head", "head_unavailable", runId=12, generation=64, id="ForbiddenFlame")
+    harness.fail("live_outfit", "invalid_value", runId=12, generation=64, id=5)
+    overlay.skip_effect.add(141)
+    harness.fail("live_outfit", "outcome_unknown", runId=12, generation=64, id="SkinPaid")
+    overlay.skip_effect.clear()
+    harness.close()
+
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    harness.ok("live_set", field="money", value=50)
+    harness.overlay.run_id = 13
+    stale = harness.fail("live_set", "stale_run", field="money", value=51)
+    assert stale["state"]["live"]["runId"] == 13
+    assert values(stale["state"]["live"])["money"] == 50
+    assert stale["stateTarget"] == {"kind": "process", "pid": 1234}
+    after = harness.ok("live_set", field="money", value=51)
+    assert values(after["result"]["live"])["money"] == 51
+    harness.close()
+
+print("Dead Cells live commands: all command families, ownership and readback vectors passed")

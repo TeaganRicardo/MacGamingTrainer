@@ -41,10 +41,57 @@ struct DeadCellsPreferences {
         return observation()
     }
 
-    func observation(live: Fields? = nil) -> WorkerReply {
+    func observation(live: Fields? = nil, independent: Bool = false) -> WorkerReply {
         var payload: Fields = ["connected": false, "desired": desired]
         payload["live"] = live
-        return WorkerReply(payload, target: ["kind": "observation"])
+        return WorkerReply(payload, target: ["kind": independent ? "independent" : "observation"])
+    }
+
+    /// True when every committed setting equals its stock default.
+    static func isDefault(_ settings: Fields) -> Bool {
+        guard settings.keys == defaults.keys else { return false }
+        for (name, value) in settings {
+            guard let expected = defaults[name], let actual = value as? NSNumber,
+                  let target = expected as? NSNumber, CFGetTypeID(actual) == CFGetTypeID(target),
+                  actual.isEqual(to: target) else { return false }
+        }
+        return true
+    }
+
+    /// The desired feature that stores one observed live field, if any.
+    private static let featureByField: [String: String] = Dictionary(uniqueKeysWithValues: defaults.keys.map {
+        ($0 == "infiniteHealth" ? "lifeLock" : $0, $0)
+    })
+
+    /// Replace the desired setting that tracks an observed live field.
+    @discardableResult
+    mutating func syncObserved(field: String, value: Any) throws -> Bool {
+        guard let feature = Self.featureByField[field] else { return false }
+        var next = desired
+        next[feature] = try Self.setting(feature, value)
+        desired = next
+        return true
+    }
+
+    /// Set whether desired settings still wait for the game to apply them.
+    mutating func markPending(_ pending: Bool) {
+        preferencesPending = pending
+    }
+
+    /// Clear the pending marker after APPLY_PREFERENCES confirmed the desired settings.
+    mutating func applied() {
+        preferencesPending = false
+    }
+
+    /// Recompute whether the committed settings differ from the defaults.
+    mutating func refreshPending() {
+        preferencesPending = !Self.isDefault(desired)
+    }
+
+    /// Reset committed settings to the stock defaults after disabling effects.
+    mutating func resetDesired() {
+        desired = Self.defaults
+        refreshPending()
     }
 
     mutating func set(_ params: Fields) throws -> WorkerReply {
