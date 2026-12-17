@@ -211,7 +211,9 @@ key = path if method == "GET" else f"{{method}} {{path}}"
 answer = fixtures.get(key) if path is not None else None
 if answer is None:
     sys.exit(22)
-if "--output" in args:
+if isinstance(answer, dict) and set(answer) == {{"raw"}}:
+    sys.stdout.write(answer["raw"])
+elif "--output" in args:
     out = args[args.index("--output") + 1]
     if out != "/dev/null":
         with open(out, "w") as handle:

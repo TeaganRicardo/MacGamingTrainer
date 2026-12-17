@@ -514,6 +514,161 @@ assert not ok and "did not dispatch" in out
 ok, out, _ = gate(api_fixtures(HOSTED, all_twins_won), WORKERS="")
 assert ok, out
 
+# The attempt-1 gate logs each new set of claim commits for a later rerun.
+assert f"MGT_RACE_CLAIMS " in out
+ok, out, _ = gate(api_fixtures(mixed_claims, mixed_jobs, {"501": worker(501)}))
+logged_lines = [line for line in out.splitlines() if line.startswith("MGT_RACE_CLAIMS ")]
+assert len(logged_lines) == 1, out
+LOGGED = json.loads(logged_lines[0].split(" ", 1)[1])
+assert set(LOGGED) == set(mixed_claims) and all(len(sha) == 40 for sha in LOGGED.values()), LOGGED
+ok, out, _ = gate(phases)
+assert [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("MGT_RACE_CLAIMS ")] == \
+    ["{}", json.dumps(LOGGED, separators=(",", ":"))], out
+
+
+# ------------------------------------------- "Re-run failed jobs" after a race
+# GitHub keeps attempt 1's race/offer_mac outputs and re-evaluates the rest:
+# rerun_plan judges each unit from attempt 1's records with the gate's own jq;
+# only units without a verified winner run hosted, and the gate checks that.
+RERUN_PLAN = step_script(WORKFLOW, "Keep the units attempt 1 verifiably finished")
+RERUN_ENV = {**PLANNED, "RACE_UNITS": json.dumps(APP_PLAN), "WORKERS": "[501]", "RUNNER_2_ID": "", "RUNNER_3_ID": "",
+             "GITHUB_RUN_ID": str(PARENT), "GITHUB_RUN_ATTEMPT": "2", "MGT_RACE_UNITS_JQ": UNITS_JQ,
+             "MGT_TRUSTED_RUNNERS_JQ": RUNNERS_JQ, "MGT_RACE_GATE_JQ": GATE_JQ}
+GATE_JOB_ID = 777
+
+
+def attempt_one(claims: dict, jobs: list, children: dict | None = None, *, refs: bool = True,
+                log: str | None = None) -> dict:
+    """Attempt 1 as the API shows it after the run: its jobs (gate included), claims, Mac workers."""
+    jobs = [{**job, "run_attempt": 1} for job in jobs] + [
+        {"name": "build", "id": GATE_JOB_ID, "run_attempt": 1, "status": "completed", "conclusion": "failure"}]
+    fixtures = api_fixtures(claims, jobs, children)
+    if not refs:
+        fixtures[REFS_KEY] = []
+    if log is not None:
+        fixtures[f"actions/jobs/{GATE_JOB_ID}/logs"] = {"raw": log}
+    return fixtures
+
+
+def gate_log(claims: dict) -> str:
+    """What GitHub serves as the attempt-1 gate's log: timestamps, the echoed script, the record."""
+    shas = {unit: f"{index:040x}" for index, (unit, _) in enumerate(sorted(claims.items()))}
+    return ("\ufeff2026-12-17T21:53:26.5101419Z ##[group]Run echo \"scope=...\"\n"
+            '2026-12-17T21:53:26.5102000Z \x1b[36;1m    echo "MGT_RACE_CLAIMS $logged"\x1b[0m\n'
+            "2026-12-17T21:53:27.0000000Z MGT_RACE_CLAIMS {}\n"
+            f"2026-12-17T21:54:27.0000000Z MGT_RACE_CLAIMS {json.dumps(shas, separators=(',', ':'))}\n"
+            "2026-12-17T21:55:27.0000000Z tests-core-1of2: fail, claimed by its hosted twin\n")
+
+
+def rerun_plan(fixtures: dict, **changes: str) -> tuple[bool, dict, str, list]:
+    ok, out, log, text = run_step(RERUN_PLAN, {**RERUN_ENV, **changes}, fixtures)
+    return ok, outputs(out), text, log
+
+
+ALL_KEPT = {"passed": json.dumps([u["id"] for u in APP_PLAN], separators=(",", ":")),
+            "app": "false", "diagnostics": "[]", "macos_jobs": "[]"}
+won = [twin(APP, "completed", "success", False), twin(CORE_1), twin(CORE_2), twin(ALPHA_1, "completed", "success", False)]
+# Every winner succeeded (the gate failed for another reason): nothing reruns.
+ok, plan, text, calls = rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}))
+assert ok and plan == ALL_KEPT, (plan, text)
+assert not any("/logs" in call["url"] for call in calls)
+# The refs are gone: the claim commits attempt 1's gate logged give the same result.
+ok, plan, text, calls = rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}, refs=False,
+                                               log=gate_log(mixed_claims)))
+assert ok and plan == ALL_KEPT and "attempt 1 gate log" in text, (plan, text)
+# The Mac failed its units: exactly those run hosted now (the App, and the alpha shard).
+dead_mac = {"501": worker(501, conclusion="failure", step="failure")}
+for fixtures in (attempt_one(mixed_claims, won, dead_mac),
+                 attempt_one(mixed_claims, won, dead_mac, refs=False, log=gate_log(mixed_claims))):
+    ok, plan, text, _ = rerun_plan(fixtures)
+    assert ok and plan == {"passed": '["tests-core-1of2","tests-core-2of2"]', "app": "true", "diagnostics": "[]",
+                           "macos_jobs": json.dumps([ALPHA], separators=(",", ":"))}, (plan, text)
+# A hosted twin failed its unit: only that shard reruns.
+ok, plan, text, _ = rerun_plan(attempt_one(mixed_claims, [twin(APP, "completed", "success", False),
+                                                         twin(CORE_1, "completed", "failure"), twin(CORE_2),
+                                                         twin(ALPHA_1, "completed", "success", False)],
+                                           {"501": worker(501)}))
+assert ok and plan == {"passed": '["app","tests-core-2of2","tests-alpha-1of1"]', "app": "false", "diagnostics": "[]",
+                       "macos_jobs": json.dumps([CORE1], separators=(",", ":"))}, (plan, text)
+# A unit nobody claimed, an unreadable claim or worker, or no record at all: hosted.
+NOTHING_KEPT = {"passed": "[]", "app": "true", "diagnostics": "[]",
+                "macos_jobs": json.dumps([CORE1, CORE2, ALPHA], separators=(",", ":"))}
+partial_claims = {k: v for k, v in mixed_claims.items() if k != "tests-core-2of2"}
+ok, plan, _, _ = rerun_plan(attempt_one(partial_claims, won, {"501": worker(501)}))
+assert ok and json.loads(plan["macos_jobs"]) == [CORE2] and plan["app"] == "false"
+ok, plan, _, _ = rerun_plan(attempt_one(mixed_claims, won, {}))
+assert ok and plan["app"] == "true" and json.loads(plan["macos_jobs"]) == [ALPHA]
+unreadable = attempt_one(mixed_claims, won, {"501": worker(501)})
+del unreadable[f"git/commits/{0:040x}"]  # the App's claim commit
+ok, plan, _, _ = rerun_plan(unreadable)
+assert ok and plan["app"] == "true" and "app" not in json.loads(plan["passed"])
+for fixtures in (attempt_one(mixed_claims, won, {"501": worker(501)}, refs=False),
+                 attempt_one(mixed_claims, won, {"501": worker(501)}, refs=False, log="no record here\n")):
+    ok, plan, text, _ = rerun_plan(fixtures)
+    assert ok and plan == NOTHING_KEPT and "Claims from: none" in text, (plan, text)
+# A malformed last record falls back to an earlier (here empty) one: claims only
+# ever grow, so an older record can only keep fewer units.
+ok, plan, _, _ = rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}, refs=False,
+                                        log=gate_log(mixed_claims).replace('MGT_RACE_CLAIMS {"', 'MGT_RACE_CLAIMS ["')))
+assert ok and plan == NOTHING_KEPT, plan
+# Records of another run never count: a Mac claim by a worker this run did not dispatch.
+ok, plan, _, _ = rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}), WORKERS="[502]")
+assert ok and plan["app"] == "true"
+# Attempt 1's jobs must be readable; otherwise the plan fails (re-run it again).
+broken = attempt_one(mixed_claims, won, {"501": worker(501)})
+del broken[JOBS_KEY]
+assert not rerun_plan(broken)[0]
+# The race units must still be the plan's units.
+assert not rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}), RACE_UNITS=json.dumps(APP_PLAN[:-1]))[0]
+
+# The gate after a failed-only rerun: kept units plus exactly the hosted rest.
+RERUN_GATE = {**RACE_ENV, "GITHUB_RUN_ATTEMPT": "2", "RACE": "skipped", "RERUN_PLAN": "success"}
+
+
+def rerun_gate(plan: dict, **changes: str) -> tuple[bool, str]:
+    env = {**RERUN_GATE, "RERUN_PASSED": plan["passed"], "RERUN_APP": plan["app"],
+           "RERUN_DIAGNOSTICS": plan["diagnostics"], "RERUN_MACOS_JOBS": plan["macos_jobs"], **changes}
+    ok, _, log, text = run_step(GATE, env, {})
+    assert not log, log  # the gate itself reads nothing from GitHub here
+    return ok, text
+
+
+MAC_FAILED = {"passed": '["tests-core-1of2","tests-core-2of2"]', "app": "true", "diagnostics": "[]",
+              "macos_jobs": json.dumps([ALPHA])}
+ok, text = rerun_gate(MAC_FAILED, APP="success", TESTS="success")
+assert ok and "Kept from attempt 1" in text, text
+for changes in ({"APP": "failure", "TESTS": "success"}, {"APP": "success", "TESTS": "failure"},
+                {"APP": "skipped", "TESTS": "success"}, {"APP": "success", "TESTS": "skipped"},
+                {"APP": "success", "TESTS": "cancelled"}, {"APP": "success", "TESTS": "success", "DIAGNOSTICS": "success"}):
+    assert not rerun_gate(MAC_FAILED, **changes)[0], changes
+# Every unit already had a verified winner: nothing runs hosted, and that passes.
+assert rerun_gate(ALL_KEPT)[0]
+assert not rerun_gate(ALL_KEPT, TESTS="failure")[0]
+# No usable rerun plan, or one that drops, repeats or invents a unit: fail.
+assert not rerun_gate(MAC_FAILED, APP="success", TESTS="success", RERUN_PLAN="skipped")[0]
+assert not rerun_gate(MAC_FAILED, APP="success", TESTS="success", RERUN_PLAN="failure")[0]
+for broken_plan in ({**MAC_FAILED, "passed": '["tests-core-1of2"]'},
+                    {**MAC_FAILED, "passed": '["tests-core-1of2","tests-core-2of2","tests-alpha-1of1"]'},
+                    {**MAC_FAILED, "passed": '["tests-core-1of2","tests-core-2of2","tests-core-2of2"]'},
+                    {**MAC_FAILED, "passed": '["tests-core-1of2","tests-core-2of2","tests-zeta-1of1"]'},
+                    {**MAC_FAILED, "app": "false"}, {**MAC_FAILED, "macos_jobs": "[]"},
+                    {**MAC_FAILED, "macos_jobs": json.dumps([ALPHA, CORE1])}, {**MAC_FAILED, "passed": ""},
+                    {**MAC_FAILED, "diagnostics": '["beta"]'}):
+    assert not rerun_gate(broken_plan, APP="success", TESTS="success", DIAGNOSTICS="success")[0], broken_plan
+    assert not rerun_gate(broken_plan, APP="success", TESTS="success")[0], broken_plan
+assert not rerun_gate(MAC_FAILED, APP="success", TESTS="success", RACE_UNITS=json.dumps(APP_PLAN[:-1]))[0]
+# The plan rerun_plan writes is exactly what the gate accepts, end to end.
+ok, plan, _, _ = rerun_plan(attempt_one(mixed_claims, won, dead_mac, refs=False, log=gate_log(mixed_claims)))
+assert ok and rerun_gate(plan, APP="success", TESTS="success")[0]
+assert not rerun_gate(plan, APP="success", TESTS="skipped")[0]
+# "Re-run all jobs": race re-runs as skipped without outputs; the whole plan runs hosted.
+full = {**RACE_ENV, "GITHUB_RUN_ATTEMPT": "2", "RACE": "skipped", "RACE_ENABLED": "", "RACE_UNITS": "",
+        "WORKERS": "", "RERUN_PLAN": "skipped", "APP": "success", "TESTS": "success"}
+ok, _, log, text = run_step(GATE, full, {})
+assert ok and not log, text
+ok, _, _, _ = run_step(GATE, {**full, "TESTS": "failure"}, {})
+assert not ok
+
 
 # ------------------------------------------------------- offering the workers
 OFFER = step_script(WORKFLOW, "Dispatch trusted Mac workers")

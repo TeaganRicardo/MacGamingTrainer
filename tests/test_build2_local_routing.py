@@ -112,6 +112,7 @@ HOSTED_IFS = {job: job_if(WORKFLOW, job) for job in PAIRS}
 TWIN_IFS = {job: job_if(WORKFLOW, twin) for job, twin in PAIRS.items()}
 OFFER_IF = job_if(WORKFLOW, "offer_mac")
 CLEANUP_IF = job_if(WORKFLOW, "race_cleanup")
+RERUN_PLAN_IF = job_if(WORKFLOW, "rerun_plan")
 
 RACING = parent_context(needs__race__outputs__diagnostics='["beta"]',
                         needs__scope__outputs__app="false", needs__scope__outputs__diagnostics='["beta"]')
@@ -129,12 +130,42 @@ for not_racing in ({"needs__race__result": "skipped", "needs__race__outputs": {}
                    # A failed race job leaves no outputs: everything runs hosted.
                    {"needs__race__result": "failure", "needs__race__outputs": {}},
                    {"needs__race__outputs__enabled": "false"},
-                   # A partial re-run keeps attempt 1's outputs but never runs twins.
-                   {"github__run_attempt": "2"}):
+                   # "Re-run all jobs" re-runs race as skipped, without outputs.
+                   {"github__run_attempt": "2", "needs__race__result": "skipped", "needs__race__outputs": {}}):
     context = parent_context(**not_racing)
     assert evaluate(HOSTED_IFS["app"], context) and evaluate(HOSTED_IFS["tests"], context), not_racing
     assert not any(evaluate(check, context) for check in TWIN_IFS.values()), not_racing
     assert not evaluate(OFFER_IF, context) and not evaluate(CLEANUP_IF, context), not_racing
+    assert not evaluate(RERUN_PLAN_IF, context), not_racing
+
+# "Re-run failed jobs" after a race keeps race's outputs (its result reads
+# skipped: its `if:` needs attempt 1). No twin, worker or cleanup runs again;
+# rerun_plan runs, and the hosted jobs run only the units it lists.
+for result in ("skipped", "success"):
+    partial = parent_context(github__run_attempt="2", needs__race__result=result)
+    assert evaluate(RERUN_PLAN_IF, partial), result
+    assert not any(evaluate(check, partial) for check in TWIN_IFS.values())
+    assert not evaluate(OFFER_IF, partial) and not evaluate(CLEANUP_IF, partial)
+    # Without a successful rerun plan nothing runs hosted (the gate then fails).
+    assert not any(evaluate(check, partial) for check in HOSTED_IFS.values()), result
+    for plan_result in ("skipped", "failure"):
+        partial["needs"]["rerun_plan"] = {"result": plan_result, "outputs": {
+            "app": "true", "diagnostics": '["beta"]', "macos_jobs": json.dumps([A])}}
+        assert not any(evaluate(check, partial) for check in HOSTED_IFS.values()), plan_result
+    partial["needs"]["rerun_plan"] = {"result": "success", "outputs": {
+        "app": "false", "diagnostics": "[]", "macos_jobs": json.dumps([A])}}
+    assert evaluate(HOSTED_IFS["tests"], partial)
+    assert not evaluate(HOSTED_IFS["app"], partial) and not evaluate(HOSTED_IFS["diagnostics"], partial)
+    partial["needs"]["rerun_plan"]["outputs"] = {"app": "true", "diagnostics": "[]", "macos_jobs": "[]"}
+    assert evaluate(HOSTED_IFS["app"], partial) and not evaluate(HOSTED_IFS["tests"], partial)
+    partial["needs"]["rerun_plan"]["outputs"] = {"app": "false", "diagnostics": '["beta"]', "macos_jobs": "[]"}
+    assert evaluate(HOSTED_IFS["diagnostics"], partial) and not evaluate(HOSTED_IFS["app"], partial)
+assert not evaluate(RERUN_PLAN_IF, RACING)
+assert not evaluate(RERUN_PLAN_IF, parent_context(github__run_attempt="2", needs__scope__outputs__run="false"))
+# The hosted matrices follow the rerun plan when it has one, else the scope plan.
+workflow_text = WORKFLOW.read_text(encoding="utf-8")
+assert "job: ${{ fromJSON(needs.rerun_plan.outputs.macos_jobs || needs.scope.outputs.macos_jobs) }}" in workflow_text
+assert "game: ${{ fromJSON(needs.rerun_plan.outputs.diagnostics || needs.scope.outputs.diagnostics) }}" in workflow_text
 diagnostics_only = parent_context(needs__race__result="skipped", needs__race__outputs={},
                                   needs__scope__outputs__app="false", needs__scope__outputs__diagnostics='["beta"]')
 assert evaluate(HOSTED_IFS["diagnostics"], diagnostics_only) and not evaluate(HOSTED_IFS["app"], diagnostics_only)
@@ -142,12 +173,13 @@ assert not evaluate(HOSTED_IFS["tests"], parent_context(needs__race__result="ski
                                                         needs__scope__outputs__macos_jobs="[]"))
 # Cancelling the run stops new work; cleanup still runs to delete claims.
 assert not evaluate(TWIN_IFS["tests"], RACING, cancelled=True)
-assert not evaluate(HOSTED_IFS["tests"], parent_context(github__run_attempt="2"), cancelled=True)
+assert not evaluate(HOSTED_IFS["tests"], parent_context(github__run_attempt="2", needs__race__outputs={}),
+                    cancelled=True)
 assert evaluate(CLEANUP_IF, RACING, cancelled=True)
 # The gate always runs and never needs a twin (a losing twin may sit queued).
 build_needs = next(line for line in WORKFLOW.read_text(encoding="utf-8").split("\n  build:\n", 1)[1].splitlines()
                    if line.startswith("    needs:"))
-assert build_needs == "    needs: [scope, race, offer_mac, app, diagnostics, tests]", build_needs
+assert build_needs == "    needs: [scope, race, offer_mac, rerun_plan, app, diagnostics, tests]", build_needs
 
 
 # ---------------------------------------------------------------------------
