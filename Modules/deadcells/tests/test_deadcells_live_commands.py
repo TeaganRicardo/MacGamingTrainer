@@ -947,9 +947,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     overlay.force_outcome[140] = "shop_restock_unavailable"
     harness.fail("live_restock_shop", "shop_restock_unavailable", runId=12, sceneId=35)
     overlay.force_outcome.clear()
-    overlay.detail_override[113] = "bad"
-    harness.fail("live_refresh_shop", "invalid_value", runId=12, sceneId=35)
-    overlay.detail_override.clear()
 
     scroll = harness.ok("live_add_scroll", runId=12)
     packet(scroll, 111)
@@ -965,6 +962,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     harness.fail("live_add_scroll", "invalid_value", runId=12, extra=1)
     overlay.detail_override[140] = "0"
     harness.fail("live_restock_shop", "outcome_unknown", runId=12, sceneId=35)
+    overlay.detail_override.clear()
+    harness.fail("live_state", "restart_required")
+    harness.close()
+
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    harness.ok("live_state")
+    overlay.detail_override[113] = "bad"
+    harness.fail("live_refresh_shop", "outcome_unknown", runId=12, sceneId=35)
     overlay.detail_override.clear()
     harness.fail("live_state", "restart_required")
     harness.close()

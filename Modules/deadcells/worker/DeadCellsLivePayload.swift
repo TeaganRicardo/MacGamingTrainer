@@ -10,7 +10,7 @@ struct DeadCellsLivePresenter {
         let runID: Int
         let profileGeneration: Int
         let witness: DeadCellsLiveObservation.WardrobeWitness
-        let ownedDLC: [String]
+        let ownedDLC: Set<String>
     }
 
     private var wardrobeOwner: WardrobeOwner?
@@ -43,10 +43,13 @@ struct DeadCellsLivePresenter {
         live["exitChoices"] = catalog.exitChoices(from: observation.encounter.levelID, ownedDLC: ownedDLC)
             .map { ["id": $0.id, "title": $0.title, "names": $0.names] as [String: Any] }
 
-        var mutationsByID = [String: DeadCellsLiveCatalog.Mutation]()
-        for mutation in catalog.mutations { mutationsByID[mutation.choice.id] = mutation }
         live["mutationChoices"] = catalog.mutations.filter(\.canAdd).map(Self.mutationJSON)
-        live["activeMutations"] = observation.mutations.compactMap { mutationsByID[$0] }.map(Self.mutationJSON)
+        if !observation.mutations.isEmpty {
+            let mutationsByID = Dictionary(catalog.mutations.map { ($0.choice.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            live["activeMutations"] = observation.mutations.compactMap { mutationsByID[$0] }.map(Self.mutationJSON)
+        } else {
+            live["activeMutations"] = [[String: Any]]()
+        }
 
         let affixes = catalog.affixes
         func affixChoices(_ ids: [String]) -> [[String: Any]] {
@@ -91,11 +94,14 @@ struct DeadCellsLivePresenter {
         ]
 
         if let discovery = observation.blueprintDiscovery {
-            var discoverable = [String: DeadCellsLiveCatalog.Choice]()
-            for choice in catalog.discoverableBlueprints { discoverable[choice.id] = choice }
-            live["blueprintDiscovery"] = [
-                "choices": discovery.compactMap { discoverable[$0] }.map(Self.choiceJSON),
-            ]
+            if !discovery.isEmpty {
+                let discoverable = Dictionary(catalog.discoverableBlueprints.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+                live["blueprintDiscovery"] = [
+                    "choices": discovery.compactMap { discoverable[$0] }.map(Self.choiceJSON),
+                ]
+            } else {
+                live["blueprintDiscovery"] = ["choices": [[String: Any]]()]
+            }
         }
 
         if let selection = observation.collectorSelection {
@@ -115,7 +121,7 @@ struct DeadCellsLivePresenter {
         if let witness = observation.wardrobeWitness {
             let owner = WardrobeOwner(pid: pid, runID: observation.runID,
                                       profileGeneration: observation.permanentRunes.profileGeneration,
-                                      witness: witness, ownedDLC: observation.ownedDLC)
+                                      witness: witness, ownedDLC: ownedDLC)
             if owner != wardrobeOwner {
                 let active = DeadCellsLiveCatalog.WardrobeWitness(
                     generation: witness.generation, outfitID: witness.outfitID, headID: witness.headID)

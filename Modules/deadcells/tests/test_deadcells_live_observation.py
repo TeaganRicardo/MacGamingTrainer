@@ -577,7 +577,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     assert older["observation"] == expected_observation(spawnedItem=None, spawnedLevel=None)
     assert older["payload"]["loadout"] == expected_loadout()
     assert spaced["outcome"] == "blocked"
-    assert spaced["outcome"] == "blocked"
     assert spaced["payload"] == {key: value for key, value in expected_payload(wardrobe=False).items()
                                  if key != "blueprintDiscovery"}
     for invalid in result["steps"][14:]:
