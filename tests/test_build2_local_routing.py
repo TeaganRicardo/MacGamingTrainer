@@ -514,7 +514,13 @@ def confirm_go(responses, go_name, *, time_left=4, advance_clock=False):
 
 
 not_visible = (404, {"message": "Not Found"})
-for prefix in ("local-tests-go", "native-hades-go"):
+go_prefixes = re.findall(
+    r"^\s+GO_NAME: (\S+)-\$\{\{ github\.run_attempt \}\}-\$\{\{ steps\.offer\.outputs\.child \}\}$",
+    workflow,
+    re.MULTILINE,
+)
+assert len(go_prefixes) == len(set(go_prefixes)) == 2, go_prefixes
+for prefix in go_prefixes:
     go_name = f"{prefix}-1-{child_id}"
     receipt = {"id": artifact_id, "name": go_name, "expired": False}
     ok, output, calls = confirm_go([not_visible, (200, receipt)], go_name)
