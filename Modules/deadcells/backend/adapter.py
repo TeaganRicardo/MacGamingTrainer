@@ -171,15 +171,6 @@ class DeadCellsAdapter(GameAdapter):
             return {'profiles': profiles}
         if command.startswith('live_'):
             return self._live_command(command, params)
-        if command == 'item_description_catalog' and not params:
-            from .workshop.item_descriptions import read_item_descriptions
-
-            archive = self.game_directory / 'res.pak'
-            try:
-                descriptions = read_item_descriptions(archive)
-            except FileNotFoundError:
-                descriptions = {}
-            return ScopedReply({'itemDescriptions': descriptions}, {'kind': 'independent'})
         if command == 'workshop_catalog':
             return self._workshop_catalog(params)
         if command == 'export_workshop':
