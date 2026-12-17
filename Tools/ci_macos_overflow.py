@@ -19,7 +19,8 @@ import sys
 NATIVE_DIAGNOSTICS = frozenset({("hades",)})
 
 ROUTINE_FIXTURES = frozenset({
-    "tests/test_reference_swift_worker.py",
+    # Only the explicit Reference probe is approved, not the combined developer suite.
+    "tests/reference_worker_contract.py",
     "Modules/hades/tests/test_hades_worker_save_progress.py",
     "Modules/hades/tests/test_hades_worker_save_provider.py",
     "Modules/hades/tests/test_hades_worker_save_reward.py",

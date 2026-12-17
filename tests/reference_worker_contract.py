@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
@@ -398,3 +399,10 @@ def check_reference_worker(root: Path, checkout: Path, worker: Path, manifest: P
         [sys.executable, "-I", "-S", str(driver), str(worker), str(manifest)],
         cwd=root, check=True, journey="native.reference_swift_worker_controls", budgets=JOURNEY_BUDGETS,
     )
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
+        root = Path(directory)
+        checkout, worker, manifest = build_optimized_reference(root)
+        check_reference_worker(root, checkout, worker, manifest)

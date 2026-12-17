@@ -128,7 +128,7 @@ jobs:
           export HOME="$isolated/home" CFFIXED_USER_HOME="$isolated/home" TMPDIR="$isolated"
           export MGT_SWIFT_TEST_CACHE_DIR="$RUNNER_TEMP/swift-test-cache"
           mkdir -p "$HOME"
-          python3 tests/test_reference_swift_worker.py
+          python3 tests/reference_worker_contract.py
 
       - name: Install Lua 5.2
         if: inputs.lane == 'package'
