@@ -1,8 +1,6 @@
 """Workshop generation is validated without loading an installed game."""
 
 import json
-import struct
-import zlib
 import sys
 from pathlib import Path
 
@@ -15,39 +13,7 @@ sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.deadcells.workshop.archive import Pak, WorkshopError, workshop_pak  # noqa: E402
 from games.deadcells.workshop import catalog, export  # noqa: E402
-from games.deadcells.workshop.item_descriptions import read_item_descriptions  # noqa: E402
 from games.deadcells.workshop.live_catalog import discoverable_blueprint_ids, read_live_catalog  # noqa: E402
-
-
-def localization_mo(messages, order="<"):
-    rows = [(source.encode(), translated.encode()) for source, translated in messages.items()]
-    payload = bytearray()
-    sources, translations = [], []
-    for source, translated in rows:
-        for string, table in ((source, sources), (translated, translations)):
-            table.append(struct.pack(order + "II", len(string), 28 + 16 * len(rows) + len(payload)))
-            payload += string + b"\0"
-    header = struct.pack(order + "7I", 0x950412DE, 0, len(rows), 28, 28 + 8 * len(rows), 0, 0)
-    return header + b"".join(sources + translations) + payload
-
-
-def description_fixture_pak(items, catalogs):
-    payload = bytearray()
-
-    def entry(name, contents):
-        encoded_name = name.encode()
-        index = bytes((len(encoded_name),)) + encoded_name + b"\0"
-        index += struct.pack("<III", len(payload), len(contents), zlib.adler32(contents))
-        payload.extend(contents)
-        return index
-
-    root = b"\0\1" + struct.pack("<I", 2)
-    root += entry("data.cdb", json.dumps({"sheets": [{"name": "item", "lines": items}]}).encode())
-    root += b"\x04lang\1" + struct.pack("<I", len(catalogs))
-    for language, text in catalogs.items():
-        root += entry(f"main.{language}.mo", text if isinstance(text, bytes) else localization_mo(text))
-    root += b"DATA"
-    return struct.pack("<3sBII", b"PAK", 0, 12 + len(root), len(payload)) + root + payload
 
 
 class DeadCellsWorkshopTests(unittest.TestCase):
@@ -242,33 +208,6 @@ class DeadCellsWorkshopTests(unittest.TestCase):
 
         rows["skin"].append({"item": "PrisonerCrossbowMan", "head": True})
         assert discoverable_blueprint_ids(rows) == {"GuillainThief", "PrisonerCrossbowMan"}
-
-    def test_official_item_descriptions_use_stable_ids_and_preserve_localized_text(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        archive = Path(directory.name) / "res.pak"
-        archive.write_bytes(description_fixture_pak(
-            [
-                {"id": "FixtureBlade", "name": "Same name", "group": 4, "gameplayDesc": "BLADE \n",
-                 "props": {"count": 3, "power": [5, 12], "prct": 0.2}},
-                {"id": "FixtureMutation", "name": "Same name", "group": 12, "gameplayDesc": "MUTATION",
-                 "commonProps": {"actcdr": 0.4, "actcdrIncPerTier": 0.11}},
-                {"id": "FixtureHead", "group": 14, "ambiantDesc": "HEAD"},
-                {"id": "WithoutText", "group": 5},
-            ],
-            {
-                "en": {"BLADE": "Hit ::count:: times for ::+power:: damage.  \n\n{Critical@CC}: +::prct::%. \n",
-                       "MUTATION": "Reduce skill cooldown by ::actcdr:: seconds.", "HEAD": "A tiny flame."},
-                "zh": {"BLADE": "命中::count::次，每次造成::+power::点伤害。\n\n{暴击@CC}：+::prct::％。"},
-            },
-        ))
-        descriptions = read_item_descriptions(archive)
-        assert descriptions == {
-            "FixtureBlade": {"en": "Hit 3 times for … damage.\n\nCritical: +20%.",
-                             "zh-CN": "命中3次，每次造成…点伤害。\n\n暴击：+20％。"},
-            "FixtureMutation": {"en": "Reduce skill cooldown by … seconds."},
-            "FixtureHead": {"en": "A tiny flame."},
-        }
 
     def test_invalid_archive_does_not_return_unverified_asset(self):
         directory = tempfile.TemporaryDirectory()

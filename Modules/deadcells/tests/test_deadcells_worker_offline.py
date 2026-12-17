@@ -27,7 +27,6 @@ from module_support import load_manifest  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
-from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
 def database():
@@ -173,48 +172,35 @@ def check_steam_slots(root, manifest):
          "params": {"entryId": "progression.deathCells", "operation": "set", "value": 300}},
         {"id": "apply", "command": "save_editor_apply", "params": {}},
     ]
-    for implementation in ("swift", "python"):
-        home = root / implementation
-        with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
-            roots = {spec.id: Path(spec.path).expanduser() for spec in manifest.save_management.roots}
-            paths = [roots[key["rootId"]] / key["relativePath"] for key in keys]
-            for path, data in zip(paths, originals, strict=True):
-                assert path.is_relative_to(home)
-                path.parent.mkdir(parents=True)
-                path.write_bytes(data)
-            if implementation == "swift":
-                replies = launch(root, requests, "deadcells_swift_steam", home=home)
-            else:
-                adapter = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=home))
-                router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
-                with patch("logging.exception"):
-                    replies = [router.handle(request) for request in requests[:3]]
-                context = {key: replies[2]["result"][key] for key in ("workspaceId", "baselineGeneration")}
-                for request in requests[3:]:
-                    replies.append(router.handle({**request, "params": {**context, **request["params"]}}))
-            inventory, refused, opened, staged, applied = replies
-            assert all(row["ok"] for row in (inventory, opened, staged, applied)), replies
-            assert inventory["result"] == {"sources": keys, "targets": keys, "defaultSource": None}
-            assert not refused["ok"] and refused["error"]["code"] == "invalid_value", refused
-            assert refused["error"]["presentation"] == "deadcells.error.invalidValue"
-            assert opened["result"]["sourceSHA256"] == hashlib.sha256(originals[1]).hexdigest()
-            assert opened["result"]["target"] == target
-            assert staged["result"]["actions"][0]["before"] == "17"
-            receipt = applied["result"]
-            assert receipt["applied"] and receipt["verified"] and receipt["fileCount"] == receipt["changeCount"] == 1
-            assert receipt["source"] == {**source, "kind": "currentFile"} and receipt["target"] == target
-            assert [path.read_bytes() for path in paths[:2]] == originals[:2]
-            installed = paths[2].read_bytes()
-            check_scalar_edit(installed)
-            assert receipt["installedSHA256"] == hashlib.sha256(installed).hexdigest()
-            backup = {"id": "backup", "command": "save_editor_open",
-                      "params": {"source": target, "snapshotId": receipt["previousSnapshotId"]}}
-            if implementation == "swift":
-                snapshot, = launch(root, [backup], "deadcells_swift_steam_backup", home=home)
-            else:
-                snapshot = router.handle(backup)
-            assert snapshot["ok"] and snapshot["result"]["target"] is None, snapshot
-            assert snapshot["result"]["sourceSHA256"] == hashlib.sha256(originals[2]).hexdigest()
+    home = root / "swift"
+    with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
+        roots = {spec.id: Path(spec.path).expanduser() for spec in manifest.save_management.roots}
+        paths = [roots[key["rootId"]] / key["relativePath"] for key in keys]
+        for path, data in zip(paths, originals, strict=True):
+            assert path.is_relative_to(home)
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+        replies = launch(root, requests, "deadcells_swift_steam", home=home)
+        inventory, refused, opened, staged, applied = replies
+        assert all(row["ok"] for row in (inventory, opened, staged, applied)), replies
+        assert inventory["result"] == {"sources": keys, "targets": keys, "defaultSource": None}
+        assert not refused["ok"] and refused["error"]["code"] == "invalid_value", refused
+        assert refused["error"]["presentation"] == "deadcells.error.invalidValue"
+        assert opened["result"]["sourceSHA256"] == hashlib.sha256(originals[1]).hexdigest()
+        assert opened["result"]["target"] == target
+        assert staged["result"]["actions"][0]["before"] == "17"
+        receipt = applied["result"]
+        assert receipt["applied"] and receipt["verified"] and receipt["fileCount"] == receipt["changeCount"] == 1
+        assert receipt["source"] == {**source, "kind": "currentFile"} and receipt["target"] == target
+        assert [path.read_bytes() for path in paths[:2]] == originals[:2]
+        installed = paths[2].read_bytes()
+        check_scalar_edit(installed)
+        assert receipt["installedSHA256"] == hashlib.sha256(installed).hexdigest()
+        backup = {"id": "backup", "command": "save_editor_open",
+                  "params": {"source": target, "snapshotId": receipt["previousSnapshotId"]}}
+        snapshot, = launch(root, [backup], "deadcells_swift_steam_backup", home=home)
+        assert snapshot["ok"] and snapshot["result"]["target"] is None, snapshot
+        assert snapshot["result"]["sourceSHA256"] == hashlib.sha256(originals[2]).hexdigest()
 
 
 def check_account_settings(root, manifest):
@@ -253,51 +239,36 @@ def check_account_settings(root, manifest):
 
     requests.append({"id": "snapshots", "command": "core.save.list", "params": {}})
 
-    for implementation in ("swift", "python"):
-        home = root / f"settings-{implementation}"
-        with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
-            steam = next(Path(spec.path).expanduser() for spec in manifest.save_management.roots if spec.id == "steam")
-            assert steam.is_relative_to(home)
-            paths = {key: steam / member(*key)["relativePath"] for key in inputs}
-            for key, path in paths.items():
-                path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(encoded(inputs[key]))
-            if implementation == "swift":
-                replies = launch(root, requests, "deadcells_swift_account_settings", home=home)
-            else:
-                adapter = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=home))
-                router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
-                replies = []
-                context = {}
-                with patch("logging.exception"):
-                    for request in requests:
-                        if request["command"] in ("save_editor_stage", "save_editor_target", "save_editor_apply"):
-                            request = {**request, "params": {**request["params"], **context}}
-                        reply = router.handle(request)
-                        replies.append(reply)
-                        if request["command"] == "save_editor_open":
-                            context = {key: reply["result"][key] for key in ("workspaceId", "baselineGeneration")}
-            snapshots = {row["id"]: row for row in replies.pop()["result"]["snapshots"]}
-            for start, name in [(0, options), (6, preset)]:
-                opened, staged, selected, refused, applied, reopened = replies[start:start + 6]
-                assert opened["result"]["target"] == member(source, name)
-                assert selected["result"]["target"] == member(target, name)
-                assert selected["result"]["review"] == staged["result"] and staged["result"]["count"] == 1
-                # An explicit cross-family pick must not abandon the last valid destination or the pending edit.
-                assert refused["error"] == {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}
-                receipt = applied["result"]
-                assert receipt["applied"] and receipt["verified"] and receipt["changeCount"] == 1
-                assert receipt["source"] == {**member(source, name), "kind": "currentFile"}
-                assert receipt["target"] == reopened["result"]["target"] == member(target, name)
-                digest = hashlib.sha256(encoded(expected[name])).hexdigest()
-                assert receipt["installedSHA256"] == reopened["result"]["sourceSHA256"] == digest
-                snapshot = snapshots[receipt["previousSnapshotId"]]
-                folder = Path(snapshot["path"]) / "files"
-                assert snapshot["valid"] and folder.resolve().is_relative_to(home.resolve())
-                original = folder / "steam" / member(target, name)["relativePath"]
-                assert original.read_bytes() == encoded(inputs[target, name])
-                assert paths[source, name].read_bytes() == encoded(inputs[source, name])
-                assert paths[target, name].read_bytes() == encoded(expected[name])
+    home = root / "settings-swift"
+    with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
+        steam = next(Path(spec.path).expanduser() for spec in manifest.save_management.roots if spec.id == "steam")
+        assert steam.is_relative_to(home)
+        paths = {key: steam / member(*key)["relativePath"] for key in inputs}
+        for key, path in paths.items():
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(encoded(inputs[key]))
+        replies = launch(root, requests, "deadcells_swift_account_settings", home=home)
+        snapshots = {row["id"]: row for row in replies.pop()["result"]["snapshots"]}
+        for start, name in [(0, options), (6, preset)]:
+            opened, staged, selected, refused, applied, reopened = replies[start:start + 6]
+            assert opened["result"]["target"] == member(source, name)
+            assert selected["result"]["target"] == member(target, name)
+            assert selected["result"]["review"] == staged["result"] and staged["result"]["count"] == 1
+            # An explicit cross-family pick must not abandon the last valid destination or the pending edit.
+            assert refused["error"] == {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}
+            receipt = applied["result"]
+            assert receipt["applied"] and receipt["verified"] and receipt["changeCount"] == 1
+            assert receipt["source"] == {**member(source, name), "kind": "currentFile"}
+            assert receipt["target"] == reopened["result"]["target"] == member(target, name)
+            digest = hashlib.sha256(encoded(expected[name])).hexdigest()
+            assert receipt["installedSHA256"] == reopened["result"]["sourceSHA256"] == digest
+            snapshot = snapshots[receipt["previousSnapshotId"]]
+            folder = Path(snapshot["path"]) / "files"
+            assert snapshot["valid"] and folder.resolve().is_relative_to(home.resolve())
+            original = folder / "steam" / member(target, name)["relativePath"]
+            assert original.read_bytes() == encoded(inputs[target, name])
+            assert paths[source, name].read_bytes() == encoded(inputs[source, name])
+            assert paths[target, name].read_bytes() == encoded(expected[name])
 
 
 def check_interrupted_members(root, manifest):
@@ -324,83 +295,77 @@ def check_interrupted_members(root, manifest):
         return [{"id": f"{prefix}-{index}", "command": "save_editor_open", "params": {"source": identity(key)}}
                 for index, key in enumerate(selected)]
 
-    for implementation in ("swift", "python"):
-        home = root / f"recovery-{implementation}"
-        with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
-            roots = {spec.id: Path(spec.path).expanduser() for spec in manifest.save_management.roots}
-            assert all(folder.is_relative_to(home) for folder in roots.values())
-            paths = {key: roots[key[0]] / key[1] for key in interrupted}
-            for key, content in original.items():
-                paths[key].parent.mkdir(parents=True, exist_ok=True)
-                paths[key].write_bytes(content)
+    home = root / "recovery-swift"
+    with patch.dict(os.environ, {"HOME": str(home), "CFFIXED_USER_HOME": str(home)}):
+        roots = {spec.id: Path(spec.path).expanduser() for spec in manifest.save_management.roots}
+        assert all(folder.is_relative_to(home) for folder in roots.values())
+        paths = {key: roots[key[0]] / key[1] for key in interrupted}
+        for key, content in original.items():
+            paths[key].parent.mkdir(parents=True, exist_ok=True)
+            paths[key].write_bytes(content)
 
-            def run(phase, requests):
-                if implementation == "swift":
-                    return launch(root, requests, "deadcells_swift_recovery_" + phase, home=home)
-                adapter = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=home))
-                router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
-                with patch("logging.exception"):
-                    return [router.handle(request) for request in requests]
+        def run(phase, requests):
+            return launch(root, requests, "deadcells_swift_recovery_" + phase, home=home)
 
-            inventory, backup = run("backup", [
-                {"id": "inventory", "command": "save_editor_inventory", "params": {}},
-                {"id": "backup", "command": "core.save.backup", "params": {"name": "Before"}},
-            ])
-            assert inventory["result"]["sources"] == [identity(key) for key in sorted(original)]
-            saved = backup["result"]["operation"]
-            assert saved["valid"] and saved["fileCount"] == len(original)
+        inventory, backup = run("backup", [
+            {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+            {"id": "backup", "command": "core.save.backup", "params": {"name": "Before"}},
+        ])
+        assert inventory["result"]["sources"] == [identity(key) for key in sorted(original)]
+        saved = backup["result"]["operation"]
+        assert saved["valid"] and saved["fileCount"] == len(original)
 
-            # The listed account disappears. Same-named local members are not
-            # substitutes for an explicit source, even with a unique default.
-            def live_members():
-                return {key: (paths[key].read_bytes(), paths[key].stat().st_mtime_ns) for key in original}
+        # The listed account disappears. Same-named local members are not
+        # substitutes for an explicit source, even with a unique default.
+        def live_members():
+            return {key: (paths[key].read_bytes(), paths[key].stat().st_mtime_ns) for key in original}
 
-            before = live_members()
-            folder = roots["steam"] / remote
-            parked = folder.rename(home / "parked")
-            current, *missing = run("missing", [
-                {"id": "inventory", "command": "save_editor_inventory", "params": {}},
-                *opens("missing"),
-            ])
-            assert current["result"]["defaultSource"] == identity(("local", "user_0.dat"))
-            assert len(missing) == len(selected)
-            for row in missing:
-                assert not row["ok"] and row["error"]["code"] == "invalid_value", row
-                assert row["error"]["presentation"] == "deadcells.error.invalidValue", row
-            assert not folder.exists()
-            parked.rename(folder)
-            assert live_members() == before
+        before = live_members()
+        folder = roots["steam"] / remote
+        parked = folder.rename(home / "parked")
+        current, *missing = run("missing", [
+            {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+            *opens("missing"),
+        ])
+        assert current["result"]["defaultSource"] == identity(("local", "user_0.dat"))
+        assert len(missing) == len(selected)
+        for row in missing:
+            assert not row["ok"] and row["error"]["code"] == "invalid_value", row
+            assert row["error"]["presentation"] == "deadcells.error.invalidValue", row
+        assert not folder.exists()
+        parked.rename(folder)
+        assert live_members() == before
 
-            # Simulate interrupted source writes between sessions, never a second writer.
-            for key in [*selected, later]:
-                paths[key].parent.mkdir(parents=True, exist_ok=True)
-                paths[key].write_bytes(interrupted[key])
-            refused = run("interrupted", opens("incomplete"))
-            for row in refused:
-                assert not row["ok"] and row["error"]["code"] == "invalid_value", row
-                assert row["error"]["presentation"] == "deadcells.error.invalidValue", row
-            assert {key: path.read_bytes() for key, path in paths.items()} == interrupted
-            restored, inventory, *reopened = run("restore", [
-                {"id": "restore", "command": "core.save.restore", "params": {"snapshotId": saved["id"]}},
-                {"id": "inventory", "command": "save_editor_inventory", "params": {}},
-                *opens("recovered"),
-            ])
-            receipt = restored["result"]["operation"]
-            assert receipt["restored"] and receipt["snapshotId"] == saved["id"]
-            assert inventory["result"]["sources"] == [identity(key) for key in sorted(original)]
-            assert not paths[later].exists()
-            assert {key: paths[key].read_bytes() for key in original} == original
-            for key, row in zip(selected, reopened, strict=True):
-                assert row["ok"] and row["result"]["target"] == identity(key), row
-                assert row["result"]["sourceSHA256"] == hashlib.sha256(original[key]).hexdigest()
-            snapshots = {row["id"]: row for row in restored["result"]["snapshots"]}
-            for identifier, expected in [(saved["id"], original), (receipt["previousSnapshotId"], interrupted)]:
-                snapshot = snapshots[identifier]
-                folder = Path(snapshot["path"]) / "files"
-                assert snapshot["valid"] and folder.resolve().is_relative_to(home.resolve())
-                assert {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()} == {
-                    f"{account}/{name}": content for (account, name), content in expected.items()
-                }
+        # Simulate interrupted source writes between sessions, never a second writer.
+        for key in [*selected, later]:
+            paths[key].parent.mkdir(parents=True, exist_ok=True)
+            paths[key].write_bytes(interrupted[key])
+        refused = run("interrupted", opens("incomplete"))
+        for row in refused:
+            assert not row["ok"] and row["error"]["code"] == "invalid_value", row
+            assert row["error"]["presentation"] == "deadcells.error.invalidValue", row
+        assert {key: path.read_bytes() for key, path in paths.items()} == interrupted
+        restored, inventory, *reopened = run("restore", [
+            {"id": "restore", "command": "core.save.restore", "params": {"snapshotId": saved["id"]}},
+            {"id": "inventory", "command": "save_editor_inventory", "params": {}},
+            *opens("recovered"),
+        ])
+        receipt = restored["result"]["operation"]
+        assert receipt["restored"] and receipt["snapshotId"] == saved["id"]
+        assert inventory["result"]["sources"] == [identity(key) for key in sorted(original)]
+        assert not paths[later].exists()
+        assert {key: paths[key].read_bytes() for key in original} == original
+        for key, row in zip(selected, reopened, strict=True):
+            assert row["ok"] and row["result"]["target"] == identity(key), row
+            assert row["result"]["sourceSHA256"] == hashlib.sha256(original[key]).hexdigest()
+        snapshots = {row["id"]: row for row in restored["result"]["snapshots"]}
+        for identifier, expected in [(saved["id"], original), (receipt["previousSnapshotId"], interrupted)]:
+            snapshot = snapshots[identifier]
+            folder = Path(snapshot["path"]) / "files"
+            assert snapshot["valid"] and folder.resolve().is_relative_to(home.resolve())
+            assert {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()} == {
+                f"{account}/{name}": content for (account, name), content in expected.items()
+            }
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
@@ -481,23 +446,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for adapter in (native, oracle):
         seed_profiles(adapter)
     router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
-    descriptions = description_fixture_pak(
-        [
-            {"id": "Item", "group": 4, "gameplayDesc": "A ", "props": {"a": 0.125}, "commonProps": {"a": 1}},
-            {"id": "Mutation", "group": 12, "gameplayDesc": "B", "commonProps": {"b": 1, "bIncPerTier": 1}},
-            {"id": "Head", "group": 14, "gameplayDesc": "ONLYIMG", "ambiantDesc": "ALT"},
-            {"id": "Ignored", "group": 8, "gameplayDesc": "B"},
-        ],
-        {"en": {"A": " First ::a::%.  \n\n {second@rare} ::+a:: ::b::.", "B": "Value ::b::.",
-                "ONLYIMG": "{logo@img}", "ALT": "Alternative."},
-         "zh": localization_mo({"A": "中文版 {暴击@CC} ::a::％", "ALT": "备用文本。"}, order=">")},
-    )
-    archive = native.game_directory / "res.pak"
     for adapter in (native, oracle):
         adapter.game_directory.mkdir(parents=True)
-        (adapter.game_directory / "res.pak").write_bytes(descriptions)
-    send("item_description_catalog")
-    send("item_description_catalog", extra=True)
     saves = native.game_directory / "save"
     saves.mkdir()
     (saves / "user_0.dat").write_bytes(slot(active_scene=True, forge=((1, 2),)))
@@ -520,12 +470,34 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for i, (request, actual) in enumerate(zip(requests, replies)):
         if i == 3:
             continue
+        if request["command"] == "save_editor_inventory":
+            assert actual["ok"] and actual["id"] == request["id"], actual
+            members = [{"rootId": "local", "relativePath": name} for name in sorted(path.name for path in saves.iterdir())]
+            assert actual["result"] == {"sources": members, "targets": members, "defaultSource": members[-1]}, actual
+            continue
+        if request["command"] == "save_editor_open":
+            assert actual["ok"] and actual["id"] == request["id"], actual
+            opened = actual["result"].copy()
+            assert opened.pop("workspaceId")
+            opened["review"] = opened["review"].copy()
+            assert opened.pop("baselineGeneration") == opened["review"].pop("baselineGeneration")
+            # Preserve the complete four original parity receipts, excluding the
+            # session-specific identities above, without running the Python editor.
+            expected_hashes = {
+                "default": "f0fd75f3d7216467fbb300c09a614d5d977b0511823536324166bfc7bd0ac453",
+                "dc_options.json": "9050bde0df87aeab6e071f57bc4b46ffed2d0e1d3cd99da54a5e0716204ab38e",
+                "user_0.dat": "c3ff9a6218fd53bf6360f95f027eb44bce6fd28d5650ca3c3e0995737bcfce53",
+                "customGameData_0.json": "5c6167d31074c331ed3900583cc2d746d8708a92a980a2f88a47f3b57ea7299b",
+            }
+            case = request["params"].get("source", {}).get("relativePath", "default")
+            receipt = json.dumps(opened, sort_keys=True, separators=(",", ":")).encode()
+            assert hashlib.sha256(receipt).hexdigest() == expected_hashes[case], (request, opened)
+            continue
         with patch("logging.exception"), patch.dict(os.environ, {"HOME": temporary, "CFFIXED_USER_HOME": temporary}):
             expected = router.handle(request)
-        if request["command"] == "save_editor_open":
-            for reply in (actual, expected):
-                assert reply["ok"] and reply["result"].pop("workspaceId")
-                assert reply["result"].pop("baselineGeneration") == reply["result"]["review"].pop("baselineGeneration")
+        if request["command"] == "hello":
+            # The same product manifest still enables Save for the Swift worker.
+            expected["result"]["game"]["saveManagement"] = manifest.public_metadata()["saveManagement"]
         if expected["ok"] and request["command"] == "export_workshop":
             compare_exports(actual, expected, target)
         normalize_generated_dates(actual)
@@ -534,7 +506,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
     for name in ("Broken", "Newer", "BeyondInt", "BeyondUInt"):
         assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
-    assert source.read_bytes() == original and archive.read_bytes() == descriptions
+    assert source.read_bytes() == original
     # Read a different member family from the same pre-edit snapshot and verify
     # that the save replacement changed no unrelated member.
     before = {path.name: path.read_bytes() for path in saves.iterdir()}
@@ -669,17 +641,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
     assert no_op["error"]["code"] == "workshop_export_failed"
     assert set(target.iterdir()) == existing
-    for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
-        for adapter in (native, oracle):
-            file = adapter.game_directory / "res.pak"
-            if sample is None:
-                file.unlink()
-            else:
-                file.write_bytes(sample)
-        request = {"id": name, "command": "item_description_catalog", "params": {}}
-        with patch("logging.exception"):
-            expected = router.handle(request)
-        observed = launch(root, [request], "deadcells_swift_" + name)
-        assert observed == [expected], (name, observed, expected)
     print(f"Swift Dead Cells offline worker: {len(replies)} replies, {len(wide_replies)} wide comparisons, "
           "36 rules, both PAK versions, byte-identical exports")

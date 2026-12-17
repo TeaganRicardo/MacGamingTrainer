@@ -455,27 +455,29 @@ def check_data_descriptions(exchange, home):
     archive.parent.mkdir(parents=True, exist_ok=True)
     missing, = exchange(request("descriptions-missing", "item_description_catalog"))
     assert result(missing)["itemDescriptions"] == {} and not archive.exists()
+    assert missing["targetScope"] == {"kind": "independent"}
 
     rows = [
         {"id": "FixtureBlade", "name": "Same name", "group": 4, "gameplayDesc": " BLADE \n",
-         "commonProps": {"count": 1}, "props": {"count": 3, "power": [5, 12]}},
+         "commonProps": {"count": 1}, "props": {"count": 3, "power": [5, 12], "prct": 0.2, "small": 0.125}},
         {"id": "FixtureMutation", "name": "Same name", "group": 12, "gameplayDesc": "MUTATION",
          "commonProps": {"cooldown": 0.4, "cooldownIncPerTier": 0.1}},
         {"id": "FixtureHead", "group": 14, "gameplayDesc": "IMAGE", "ambiantDesc": "HEAD"},
+        {"id": "WithoutText", "group": 5},
         {"id": "NotEquipment", "group": 8, "gameplayDesc": "BLADE"},
     ]
-    en = translations_mo({"BLADE": " Hit ::count::. {Strong@rare}\n\n::+power::% {icon@img}\n",
+    en = translations_mo({"BLADE": " Hit ::count::. {Strong@rare}\n\n::+power::% {icon@img}+::small::%.\n",
                           "MUTATION": "Recharge ::cooldown:: seconds.",
                           "IMAGE": "{icon@img}", "HEAD": "A warm light."}, "<")
-    zh = translations_mo({"BLADE": "命中 ::count:: 次；::+power::％。"}, ">")
+    zh = translations_mo({"BLADE": "命中 ::count:: 次；::+power::％；{暴击@CC}：+::prct::％。", "HEAD": "备用文本。"}, ">")
     raw = descriptions_pak(rows, en, zh)
     archive.write_bytes(raw)
     valid, extra = exchange(request("descriptions", "item_description_catalog"),
                             request("descriptions-extra", "item_description_catalog", unexpected=True))
     assert result(valid)["itemDescriptions"] == {
-        "FixtureBlade": {"en": "Hit 3. Strong\n\n…%", "zh-CN": "命中 3 次；…％。"},
+        "FixtureBlade": {"en": "Hit 3. Strong\n\n…% +12.5%.", "zh-CN": "命中 3 次；…％；暴击：+20％。"},
         "FixtureMutation": {"en": "Recharge … seconds."},
-        "FixtureHead": {"en": "A warm light."},
+        "FixtureHead": {"en": "A warm light.", "zh-CN": "备用文本。"},
     }
     refusal(extra, "invalid_command", "deadcells.error.invalidCommand")
     assert archive.read_bytes() == raw

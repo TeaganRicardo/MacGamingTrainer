@@ -146,14 +146,16 @@ private struct KeyboardActionProbe: View {
                 runLogDirectoryURL: worker.deletingLastPathComponent())
         }
         let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
-        check(coldModel.resourceCatalog.count == 7 && !coldModel.backendAvailable,
-              "packaged permanent resource count with no worker: \(coldModel.resourceCatalog.count)")
+        check(coldModel.workbenchDisplay.resources.count == 7 && !coldModel.backendAvailable,
+              "packaged permanent resource count with no worker: \(coldModel.workbenchDisplay.resources.count)")
         for (language, query, title) in [
             (TrainerPresentationLanguage.en, "宝石", "Gemstones"),
             (.zhCN, "Gemstones", "宝石"),
         ] {
             localization.language = language
             let matching = coldSearch.search(query, localization).first { $0.id == "resource.Gems" }
+            check(coldModel.workbenchDisplay.matchingResources(query).map(\.id).contains("Gems"),
+                  "detached resource picker did not find Gems under either shipped name")
             check(matching?.title == title && matching?.isAvailable == false,
                   "cold search did not find the packaged resource under its active-language label")
         }

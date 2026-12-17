@@ -50,7 +50,6 @@
         ]
       }
     ],
-    "provider": "games.deadcells.save_provider:DeadCellsSaveProvider",
     "hotBackup": true,
     "restorePolicy": "hotPreferred",
     "stagedRestore": true
