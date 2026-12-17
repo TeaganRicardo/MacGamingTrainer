@@ -93,9 +93,15 @@ assert [(item['rootId'], item['relativePath'], item['size']) for item in manifes
 ]
 assert all(len(item['sha256']) == 64 for item in manifest['files'])
 
+# Finder can write metadata into the payload root or a nested save folder.
+# It is not a save member, unlike the unlisted file rejected below.
+(snapshot / 'files/.DS_Store').write_bytes(b'finder-root-metadata')
+(snapshot / 'files/main/.DS_Store').write_bytes(b'finder-nested-metadata')
 verified = store.load_verified_snapshot(created['id'])
 assert verified['manifest']['snapshotId'] == created['id']
 assert verified['root'] == snapshot
+(listed,) = store.list_snapshots()
+assert listed['id'] == created['id'] and listed['valid'] is True and listed['error'] == ''
 
 renamed = store.rename_snapshot(created['id'], 'After rename')
 assert renamed['name'] == 'After rename'
