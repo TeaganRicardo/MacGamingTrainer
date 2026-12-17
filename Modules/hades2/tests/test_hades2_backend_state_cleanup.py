@@ -93,7 +93,10 @@ struct Main {
                 logSink: TrainerLogSink(url: URL(fileURLWithPath: "/dev/null"))) {
                 Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults())
             }
-            check(materials.materialDefinitions.isEmpty, "cold Materials invented definitions")
+            func definitions() -> [MaterialResource.Definition] {
+                materials.materialDisplay.definitions(connected: materials.connected, observed: materials.resources)
+            }
+            check(definitions().isEmpty, "cold Materials invented definitions")
             func material(_ id: String, _ en: String, _ zh: String, group: String, order: Int) -> [String: Any] {
                 [
                     "id": id, "name": zh, "englishName": en, "count": 52, "locked": true,
@@ -109,17 +112,17 @@ struct Main {
             let bones = material("MetaCurrency", "Bones", "骨骸", group: "fixture-primary", order: 0)
             let ashes = material("MetaCardPointsCommon", "Ashes", "灰烬", group: "fixture-other", order: 1)
             materials.applyBackendPayload(["connected": true, "pid": 41, "resources": [bones]])
-            check(materials.materialDefinitions.map(\.id) == ["MetaCurrency"],
+            check(definitions().map(\.id) == ["MetaCurrency"],
                   "unversioned observation did not remain usable while live")
             materials.applyBackendPayload(["connected": true, "pid": 42, "version": "1.143476"])
-            check(materials.resources.isEmpty && materials.materialDefinitions.isEmpty,
+            check(materials.resources.isEmpty && definitions().isEmpty,
                   "the first identified build inherited an unversioned prior process")
             materials.applyBackendPayload([
                 "connected": true, "pid": 42, "version": "1.143476", "resources": [bones, ashes],
                 "capabilities": ["setResource": true],
             ])
             check(materials.resources.map(\.count) == [52, 52]
-                    && materials.materialDefinitions.map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
+                    && definitions().map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
                   "live observations or material definitions were lost")
             materials.applyBackendPayload([
                 "connected": false, "version": "", "hasCurrentRuntimeObservations": false, "resources": [],
@@ -128,7 +131,7 @@ struct Main {
                 "connected": true, "resources": [material("OldResource", "Old", "旧", group: "retired", order: 2)],
             ])
             check(materials.resources.isEmpty && !materials.canUseMaterialEditor
-                    && materials.materialDefinitions.map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
+                    && definitions().map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
                   "detach kept live data or accepted a stale worker definition")
 
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
@@ -168,21 +171,21 @@ struct Main {
 
             let unknown = material("UnknownBuildResource", "Unknown", "未知", group: "unbound", order: 0)
             materials.applyBackendPayload(["connected": true, "pid": 43, "resources": [unknown]])
-            check(materials.materialDefinitions.map(\.id) == ["UnknownBuildResource"],
+            check(definitions().map(\.id) == ["UnknownBuildResource"],
                   "the unversioned replacement did not present its own live observation")
             materials.applyBackendPayload(["connected": false, "version": ""])
-            check(materials.materialDefinitions.map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
+            check(definitions().map(\.id) == ["MetaCurrency", "MetaCardPointsCommon"],
                   "unversioned replacement contaminated the last verified build's cache")
             materials.applyBackendPayload(["connected": true, "pid": 44, "version": "1.143476"])
-            check(materials.resources.isEmpty && materials.materialDefinitions.count == 2,
+            check(materials.resources.isEmpty && definitions().count == 2,
                   "same build replacement applied stale material observations")
             materials.applyBackendPayload(["connected": true, "pid": 44, "resources": [ashes]])
             check(materials.resources.map(\.id) == ["MetaCardPointsCommon"]
-                  && materials.materialDefinitions.map(\.id) == ["MetaCardPointsCommon"],
+                  && definitions().map(\.id) == ["MetaCardPointsCommon"],
                   "new snapshot did not supersede the prior definition list")
             materials.applyBackendPayload(["connected": false, "version": "1.200000",
                                            "hasCurrentRuntimeObservations": false])
-            check(materials.resources.isEmpty && materials.materialDefinitions.isEmpty,
+            check(materials.resources.isEmpty && definitions().isEmpty,
                   "old build definitions survived an observed build change")
         }
 
