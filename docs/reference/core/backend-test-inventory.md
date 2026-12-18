@@ -272,8 +272,8 @@ codec, runtime connection or real-game check.
 Swift with hand-authored expectations and no legacy imports. It covers
 localized exits and repeat-link order, item, mutation, equipment and affix
 choices, outfit/head compatibility, and the pinned ordinary blueprint
-subset. On macOS it also reads both PAK variants, both MO byte orders, and
-refuses damaged assets. This is a read-only projection; the connected
+subset. The Linux fixture reads both PAK variants and both MO byte orders,
+and refuses damaged assets. This is a read-only projection; the connected
 adapter still owns its legacy catalog and is not replaced by this check.
 
 ### Dead Cells full live observation and catalog payload (#1723, #1530)
@@ -284,7 +284,8 @@ control metadata, then projects the catalog-backed observation with
 localized exits, mutations, decorated equipment, compatible affixes, rune
 and blueprint choices, spawn choices and wardrobe selections. It checks
 the wardrobe owner cache, omitted Malaise and area counters, rejects
-incomplete and malformed records, and does not publish an unknown outcome as ready. The Linux catalog fixture also reads both PAK variants. No legacy backend module or live route is involved.
+incomplete and malformed records, and does not publish an unknown outcome as ready. On macOS it also reads the catalog from
+both PAK variants. No legacy backend module or live route is involved.
 
 ### Dead Cells live commands over Direct (#1723, #1530)
 

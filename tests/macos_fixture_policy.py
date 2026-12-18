@@ -45,9 +45,8 @@ SOURCE_VARIABLE = "HEAD_SHA"
 TIMINGS_VARIABLE = "MGT_FIXTURE_TIMINGS"
 
 MAXIMUM_BUDGET_SECONDS = 300.0
-# Local development has no verified profile. A bounded floor replaces the
-# retired global multiplier: a loaded laptop is not a CI failure, and a genuine
-# hang still reports within the ceiling instead of running forever.
+# On Linux and local runs, the domain budgets have not been calibrated.
+# Use a bounded floor rather than applying macOS-specific timings.
 LOCAL_MINIMUM_SECONDS = 90.0
 # New native journeys may launch with `provisional=True` at this documented floor
 # before hosted timings are measured, then record a verified per-journey budget.
