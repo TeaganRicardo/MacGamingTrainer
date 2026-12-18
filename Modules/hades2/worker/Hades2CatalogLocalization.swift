@@ -96,15 +96,25 @@ private struct Hades2CatalogTerms {
         let value: String
         let englishValue: String
     }
+    struct ProductTerm: Decodable {
+        let value: String
+        let englishValue: String
+    }
     private struct Reference: Decodable {
         let officialTerms: [String: Term]
         let nativeChoiceTitles: [String: Term]
         let officialSourceNames: [String: Term]
+        let productTerms: [String: ProductTerm]
     }
     let groups: [String: Term]
     let choiceIDs: [String: String]
     let sourceIDs: [String: String]
     let fixedIDs: Set<String>
+    let englishGroups: [String: String]
+    let resourceSections: [String: ProductTerm]
+    let defaultResourceSection: ProductTerm
+    let olympianGroup: ProductTerm
+    let characterRewards: ProductTerm
 
     init(url: URL) throws {
         let registry = try JSONDecoder().decode(Reference.self, from: Data(contentsOf: url))
@@ -115,6 +125,20 @@ private struct Hades2CatalogTerms {
             }
         }
         groups = byID
+        func product(_ key: String) throws -> ProductTerm {
+            guard let term = registry.productTerms[key] else { throw CocoaError(.fileReadCorruptFile) }
+            return term
+        }
+        var groupLabels: [String: String] = [:]
+        for key in Rules.productGroupKeys {
+            let term = try product(key)
+            groupLabels[term.value] = term.englishValue
+        }
+        englishGroups = groupLabels
+        resourceSections = try Rules.resourceSectionKeys.mapValues(product)
+        defaultResourceSection = try product("resources")
+        olympianGroup = try product("olympianGroup")
+        characterRewards = try product("characterRewards")
         // Selene's talent menu is an acquisition mode, not a separate NPC.
         choiceIDs = registry.nativeChoiceTitles.filter { $0.key != "SeleneTalents" }.mapValues(\.id)
         sourceIDs = registry.officialSourceNames.mapValues(\.id)
@@ -203,7 +227,7 @@ private struct Hades2CatalogLabels {
 
     private func englishGroup(_ value: String?) -> String {
         guard let value else { return "" }
-        return names(Rules.categoryTitles[value]).en ?? Rules.englishGroups[value] ?? ""
+        return names(Rules.categoryTitles[value]).en ?? terms.englishGroups[value] ?? ""
     }
 
     private func sourceID(_ source: String?) -> String? {
@@ -250,13 +274,13 @@ private struct Hades2CatalogLabels {
 
         let section = row["sectionId"] as? String ?? ""
         var kind = row.firstName("sectionKind") ?? "resources"
-        if Rules.resourceSections[kind] == nil { kind = "resources" }
-        let labels = Rules.resourceSections[kind]!
+        if terms.resourceSections[kind] == nil { kind = "resources" }
+        let labels = terms.resourceSections[kind] ?? terms.defaultResourceSection
         let heading = names(section)
         row["sectionId"] = section
         row["sectionKind"] = kind
-        row["sectionTitle"] = heading.zh ?? labels.zh
-        row["englishSectionTitle"] = heading.en ?? labels.en
+        row["sectionTitle"] = heading.zh ?? labels.value
+        row["englishSectionTitle"] = heading.en ?? labels.englishValue
         row["sectionTitleSource"] = heading.zh == nil ? "trainer_product_zh" : "official_zh"
         row["englishSectionTitleSource"] = heading.en == nil ? "trainer_product_en" : "official_en"
     }
@@ -315,8 +339,8 @@ private struct Hades2CatalogLabels {
             let boon = names("Boon")
             row["category"] = boon.zh ?? "奥林匹斯的祝福"
             row["englishCategory"] = boon.en ?? "Boon of Olympus"
-            row["sectionTitle"] = "奥林匹斯诸神"
-            row["englishSectionTitle"] = "Olympians"
+            row["sectionTitle"] = terms.olympianGroup.value
+            row["englishSectionTitle"] = terms.olympianGroup.englishValue
             return
         }
         guard kind == "special" || kind == "exact" else { return }
@@ -333,8 +357,8 @@ private struct Hades2CatalogLabels {
             if let label = choice.en { row["nativeChoiceEnglishTitle"] = label }
         }
         if kind == "special" {
-            row["category"] = "角色奖励"
-            row["englishCategory"] = "Character Rewards"
+            row["category"] = terms.characterRewards.value
+            row["englishCategory"] = terms.characterRewards.englishValue
             let heading = managed ? choice : owner
             if let label = heading.zh { row["sectionTitle"] = label }
             else if managed && row["sectionTitle"] == nil { row["sectionTitle"] = "" }
