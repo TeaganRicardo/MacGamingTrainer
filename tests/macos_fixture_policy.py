@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, Mapping, Sequence
 
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
-HOSTED_PROFILE = "macos-26"
+HOSTED_PROFILE = "xcode-27"
 HOSTED_ARCH = "ARM64"
 LINUX_PROFILE = "ubuntu-latest"
 LOCAL_PROFILE = "local"

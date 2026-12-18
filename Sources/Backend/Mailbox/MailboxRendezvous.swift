@@ -124,7 +124,7 @@ struct MailboxEndpoint {
         var message = withUnsafeBytes(of: &request) { Data($0) }
         message.append(payload)
 
-        let socket = try RendezvousSocket(path: path, pid: pid, ping: opcode == MGT_RDV_PING)
+        let socket = try RendezvousSocket(path: path, pid: pid)
         guard isCurrent() else { throw MailboxFailure.notSent(ESRCH) }
         do {
             try socket.send(message, descriptors: descriptors)
@@ -153,8 +153,10 @@ private final class RendezvousSocket {
     private let fd: Int32
     private let deadline: UInt64
 
-    init(path: String, pid: pid_t, ping: Bool) throws {
-        deadline = mgt_mailbox_monotonic_ns() + (ping ? 500_000_000 : 3_000_000_000)
+    init(path: String, pid: pid_t) throws {
+        // A newly bootstrapped Rosetta listener thread starts only after debugserver
+        // detaches, so Ping shares Core's 3-second rendezvous budget with Install/Control.
+        deadline = mgt_mailbox_monotonic_ns() + 3_000_000_000
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw MailboxFailure.notSent(errno) }
         var yes: Int32 = 1

@@ -45,6 +45,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
         return control
     }
     until("picker \(pickerLabel) did not become enabled and visible") { readyPicker() != nil }
+    pump(0.10)
     let picker = readyPicker()!
     let selection = MenuSelection()
     let observer = NotificationCenter.default.addObserver(
@@ -81,6 +82,7 @@ private func fields(_ view: NSView) -> [NSTextField] {
     }
     defer { NotificationCenter.default.removeObserver(observer) }
     require(NSApp.isActive && window.isKeyWindow, "fixture lost the native picker window")
+    var axPressed: Bool? = nil
     if openWithClick {
         let frame = picker.frame
         let center = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
@@ -94,27 +96,38 @@ private func fields(_ view: NSView) -> [NSTextField] {
         }
     } else {
         // Clicks injected into the inspector can stop at its scroll view.
-        // Focus the picker and open it with Down instead of relying on AXPress.
-        let setFocus = NSSelectorFromString("setAccessibilityFocused:")
-        let isFocused = NSSelectorFromString("isAccessibilityFocused")
-        typealias SetFocus = @convention(c) (AnyObject, Selector, Bool) -> Void
-        typealias IsFocused = @convention(c) (AnyObject, Selector) -> Bool
-        require(picker.object.responds(to: setFocus) && picker.object.responds(to: isFocused),
-                "picker \(pickerLabel) does not expose accessibility focus")
-        unsafeBitCast(picker.object.method(for: setFocus), to: SetFocus.self)(picker.object, setFocus, true)
-        let focused = unsafeBitCast(picker.object.method(for: isFocused), to: IsFocused.self)
-        let deadline = Date().addingTimeInterval(3)
-        while !focused(picker.object, isFocused) && Date() < deadline { pumpNativeEvent() }
-        require(focused(picker.object, isFocused), "picker \(pickerLabel) did not accept focus")
-        let key = String(UnicodeScalar(NSDownArrowFunctionKey)!)
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 125)!
-        NSApp.postEvent(event, atStart: true)
+        // Prefer native AXPress (works on macOS 27 without Full Keyboard Access),
+        // and fall back to accessibility focus + Down if AXPress does not open the menu.
+        let pressed = picker.press()
+        axPressed = pressed
+        if pressed {
+            let pressDeadline = Date().addingTimeInterval(1.5)
+            while !selection.opened && Date() < pressDeadline { pumpNativeEvent() }
+        }
+        if !selection.opened {
+            let target = readyPicker() ?? picker
+            let setFocus = NSSelectorFromString("setAccessibilityFocused:")
+            let isFocused = NSSelectorFromString("isAccessibilityFocused")
+            typealias SetFocus = @convention(c) (AnyObject, Selector, Bool) -> Void
+            typealias IsFocused = @convention(c) (AnyObject, Selector) -> Bool
+            require(target.object.responds(to: setFocus) && target.object.responds(to: isFocused),
+                    "picker \(pickerLabel) does not expose accessibility focus")
+            unsafeBitCast(target.object.method(for: setFocus), to: SetFocus.self)(target.object, setFocus, true)
+            let focused = unsafeBitCast(target.object.method(for: isFocused), to: IsFocused.self)
+            let deadline = Date().addingTimeInterval(3)
+            while !focused(target.object, isFocused) && Date() < deadline { pumpNativeEvent() }
+            require(focused(target.object, isFocused),
+                    "picker \(pickerLabel) did not accept focus (axPress=\(pressed) fullKeyboardAccess=\(NSApp.isFullKeyboardAccessEnabled) firstResponder=\(String(describing: window.firstResponder)) frame=\(target.frame))")
+            let key = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 125)!
+            NSApp.postEvent(event, atStart: true)
+        }
     }
     let openDeadline = Date().addingTimeInterval(5)
     while !selection.pressedReturn && Date() < openDeadline { pumpNativeEvent() }
-    require(selection.opened, "picker \(pickerLabel) did not begin tracking its native menu")
+    require(selection.opened, "picker \(pickerLabel) did not begin tracking its native menu (axPress=\(String(describing: axPressed)) fullKeyboardAccess=\(NSApp.isFullKeyboardAccessEnabled))")
     require(selection.pressedReturn, "keyboard did not reach \(title) in picker \(pickerLabel)")
     print("native picker selected: \(pickerLabel) · \(title)")
     pump()
