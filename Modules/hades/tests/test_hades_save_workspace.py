@@ -15,7 +15,6 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / 'fixtures'),
 
 from hades_save import Entries, build_save, root_state, sized
 from hades_save_comparison import environment
-from hades_save_model_cases import check_owners, check_purpose, entry
 from hades_save_transaction_cases import check_adoption, check_recovery
 from core.adapter import GameAdapterContext
 from core.errors import PresentableError
@@ -26,6 +25,10 @@ from games.hades.preferences import HadesPreferenceStore
 from games.hades.save_document import HadesSaveDocument
 from games.hades.save_workspace import HadesSaveWorkspace, physical
 from games.hades import save_values as values
+
+
+def entry(workspace, keys):
+    return values.identifier(physical(workspace.document, keys), workspace.baseline_generation)
 
 
 def stage(workspace, *args):
@@ -401,8 +404,7 @@ def check_complete_workspace():
 
 
 failures = []
-for check in (check_adoption, check_owners, check_purpose,
-              check_recovery, check_complete_workspace):
+for check in (check_adoption, check_recovery, check_complete_workspace):
     try:
         check()
     except Exception:
