@@ -138,6 +138,7 @@ jobs:
     timeout-minutes: 4
     permissions:
       actions: write
+      contents: read # Read the trusted base worker's archive recipe.
     outputs:
       child: ${{ steps.commit.outputs.child }}
       row: ${{ steps.commit.outputs.row }}
@@ -176,6 +177,17 @@ jobs:
               --header 'Accept: application/vnd.github+json' \
               --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
           }
+          # Dispatch runs the main workflow, not the PR's worker recipe.
+          # Check the trusted base before offering; bind GO to that source below.
+          worker_path=".github/workflows/macos-native-diagnostic.yml"
+          if ! [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] ||
+             ! worker_file="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/$worker_path?ref=$BASE")" ||
+             ! worker_source="$(jq -er 'select(.type == "file" and .encoding == "base64") |
+                  .content | select(type == "string") | gsub("\n"; "") | @base64d' <<< "$worker_file")" ||
+             ! grep -Fxq '# mgt-archive-profile: strict-python-lldb-v1' <<< "$worker_source"; then
+            echo 'Base worker does not support strict archive verification; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           nonce="$(openssl rand -hex 32)"
           started="$SECONDS"
           deadline="$(( $(date +%s) + 60 ))"
@@ -197,6 +209,11 @@ jobs:
                  .status == "in_progress" and .runner_id == 22 and .runner_name == "mgt-mac-ci" and
                  (.labels | index("mgt-local-xcode-27-3") != null) and
                  any(.steps[]; .name == "Ready before checkout" and .conclusion == "success"))' <<< "$jobs" >/dev/null &&
+               child_run="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/attempts/1" 2>/dev/null)" &&
+               jq -e --arg base "$BASE" --arg id "$child" --arg path "$worker_path" '
+                 (.id | tostring) == $id and .head_branch == "main" and .head_sha == $base and
+                 .path == $path and .run_attempt == 1 and .event == "workflow_dispatch"
+               ' <<< "$child_run" >/dev/null &&
                claimed_at="$(date +%s)" &&
                (( SECONDS - started < 60 && claimed_at >= deadline - 60 && claimed_at < deadline )); then
               # Only this in-window observation can authorize work. Artifact

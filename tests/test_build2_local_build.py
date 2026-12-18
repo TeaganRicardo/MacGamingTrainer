@@ -1,5 +1,6 @@
 """Build 2 builds each planned App exactly once: on the trusted Mac after an exact GO, else hosted."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -219,6 +220,11 @@ while (($#)); do
 done
 printf '%s %s\n' "$url" "$data" >> "$CALLS"
 case "$url" in
+  */contents/.github/workflows/macos-native-diagnostic.yml?ref=*)
+    [ "${url##*ref=}" = "$BASE" ] || exit 22
+    printf '{"type":"file","encoding":"base64","content":"%s"}\n' "$WORKER_CONTENT" ;;
+  */runs/777/attempts/1)
+    printf '{"id":777,"head_branch":"main","head_sha":"%s","path":".github/workflows/macos-native-diagnostic.yml","run_attempt":1,"event":"workflow_dispatch"}\n' "$WORKER_SHA" ;;
   */dispatches) [ "$DISPATCH" = ok ] && echo '{"workflow_run_id": 777}' || exit 22 ;;
   */runs/777/attempts/1/jobs*)
     [ "$CLAIMS" = yes ] || { echo '{"jobs": []}'; exit 0; }
@@ -231,7 +237,8 @@ esac
 """
 
 
-def offer(app: str, diagnostics: str, *, full: str = "0", dispatch: str = "ok", claims: str = "yes"):
+def offer(app: str, diagnostics: str, *, full: str = "0", dispatch: str = "ok", claims: str = "yes",
+          strict_base: bool = True, same_child_sha: bool = True):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "bin").mkdir()
@@ -246,7 +253,14 @@ def offer(app: str, diagnostics: str, *, full: str = "0", dispatch: str = "ok", 
         (tmp / "bin/date").chmod(0o755)
         for name in ("calls", "output", "summary"):
             (tmp / name).write_text("")
+        worker_source = CHILD.read_text()
+        profile = "# mgt-archive-profile: strict-python-lldb-v1"
+        assert profile in worker_source.splitlines()
+        if not strict_base:
+            worker_source = worker_source.replace(profile + "\n", "", 1)
+        encoded = base64.encodebytes(worker_source.encode()).decode()
         env = {
+            "WORKER_CONTENT": json.dumps(encoded)[1:-1], "WORKER_SHA": ("b" if same_child_sha else "c") * 40,
             **os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "CALLS": str(tmp / "calls"), "CLOCK": str(tmp / "clock"),
             "DISPATCH": dispatch, "CLAIMS": claims, "GH_TOKEN": "t", "PR": "7", "BASE": "b" * 40,
             "APP_PLANNED": app, "DIAGNOSTICS_PLANNED": diagnostics, "MGT_CI_FULL": full,
@@ -280,7 +294,7 @@ def child_accepts(go: dict, *, row: str, diagnostics: str, child: str = "777") -
 
 outputs, go, calls = offer("true", json.dumps(ALL))
 assert outputs == {"child": "777", "row": "app", "diagnostics": "beta,alpha,gamma"}, outputs
-request = json.loads(calls[0].split(" ", 1)[1])
+request = json.loads(next(call for call in calls if "/dispatches " in call).split(" ", 1)[1])
 assert request["ref"] == "main"
 assert request["inputs"]["row"] == "app" and request["inputs"]["diagnostics"] == "beta,alpha,gamma"
 assert child_accepts(go, row="app", diagnostics="beta,alpha,gamma")
@@ -303,9 +317,20 @@ for app, diagnostics, full in (
 ):
     outputs, go, calls = offer(app, diagnostics, full=full)
     assert outputs == {} and go is None and calls == [], (app, diagnostics, full, calls)
+# Unsupported main stays hosted for App and standalone diagnostics, without
+# dispatch. Readiness on a worker from another main SHA cannot authorize GO.
+for app, diagnostics in (("true", json.dumps(ALL)), ("false", '["gamma"]')):
+    outputs, go, calls = offer(app, diagnostics, strict_base=False)
+    assert outputs == {} and go is None and len(calls) == 1 and "?ref=" + "b" * 40 in calls[0], calls
+    hosted = APP_JOB if app == "true" else DIAGNOSTICS_JOB
+    assert evaluate(hosted, context(app=app, diagnostics=diagnostics))
+outputs, go, calls = offer("true", json.dumps(ALL), same_child_sha=False)
+assert outputs == {} and go is None and any("/attempts/1 " in call for call in calls)
+assert calls[-1].startswith("https://api.invalid/repos/o/r/actions/runs/777/cancel")
+
 # A lost dispatch or a Mac that never claims leaves the build hosted.
 outputs, go, calls = offer("true", json.dumps(ALL), dispatch="lost")
-assert outputs == {} and go is None and len(calls) == 1
+assert outputs == {} and go is None and len(calls) == 2
 outputs, go, calls = offer("true", json.dumps(ALL), claims="no")
 assert outputs == {} and go is None and calls[-1].startswith("https://api.invalid/repos/o/r/actions/runs/777/cancel")
 

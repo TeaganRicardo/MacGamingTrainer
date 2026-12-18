@@ -1,6 +1,7 @@
 name: Native build
 run-name: Native build ${{ inputs.row }} for Build 2 run ${{ inputs.parent }}
 
+# mgt-archive-profile: strict-python-lldb-v1
 # Build 2 offers an owner PR's planned build to the trusted Mac: the unified App
 # with its planned diagnostics (row "app"), or one standalone diagnostic App
 # (row = module id). This workflow only ever runs from main: it re-verifies the
