@@ -45,6 +45,40 @@ def compare_report(root, expected, actual, stale):
     expected["passed"] = sum(row["ok"] for row in expected["checks"])
 
 
+
+def expected_swift_scan_reply(reply, command, plist):
+    """Project only the intentional diagnostic differences in this detached oracle."""
+    error = reply.get("error")
+    if error is None:
+        return reply
+    identity = command, error["code"], error["presentation"]
+    arguments = error.get("arguments", [])
+    expected = dict(error)
+    if identity == ("scan", "invalid_request", "hades2.error.multipleProcesses"):
+        [game] = arguments
+        expected["diagnostic"] = f"More than one running instance of {game} was found."
+    elif identity == ("scan", "invalid_request", "hades2.error.processQueryFailed"):
+        game, code, detail = arguments
+        assert (code, detail) == ("5", "[Errno 5] fixture"), error
+        expected["diagnostic"] = f"Could not query {game}: NSPOSIXErrorDomain (code 5)"
+    elif identity == ("scan", "invalid_request", "hades2.error.uuidLookupFailed"):
+        assert arguments == ["（arm64）"], error
+        expected.update(diagnostic="No Mach-O UUID matched the arm64 architecture.", arguments=[" (arm64)"])
+    elif identity == ("set_resource", "invalid_request", "hades2.error.amountRange"):
+        [limit] = arguments
+        expected["diagnostic"] = f"Quantity must be an integer from 0 to {limit}."
+    elif identity == ("set_resource", "invalid_request", "hades2.error.selectResource"):
+        expected["diagnostic"] = "Select a resource."
+    elif identity == ("set_resource", "disconnected", "hades2.error.notConnected") and error.get("diagnostic"):
+        expected["diagnostic"] = "The game is not connected."
+    elif identity == ("scan", "operation_failed", "host.backend.error.operationFailed"):
+        assert str(plist) in error["diagnostic"], error
+        expected["diagnostic"] = "NSCocoaErrorDomain (code 257)"
+    else:
+        return reply
+    return {**reply, "error": expected}
+
+
 def check_scan(sandbox, run):
     with tempfile.TemporaryDirectory(prefix="h2-scan-", dir="/tmp") as directory:
         root = Path(directory).resolve()
@@ -122,10 +156,7 @@ def check_scan(sandbox, run):
             for index, (left, right) in enumerate(zip(replies, actual, strict=True)):
                 if requests[index]["command"] == "diagnostics":
                     compare_report(root, left["result"], right["result"], index in stale)
-                if left.get("error", {}).get("code") == "operation_failed":
-                    # POSIX and Foundation describe a failed read in different words.
-                    for row in (left, right):
-                        assert str(plist) in row["error"].pop("diagnostic")
+                left = expected_swift_scan_reply(left, requests[index]["command"], plist)
                 assert left == right, (index, {k: (left.get(k), right.get(k)) for k in left.keys() | right.keys()
                                               if left.get(k) != right.get(k)})
             total += len(actual)
