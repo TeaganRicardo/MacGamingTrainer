@@ -10,7 +10,7 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
   pull_request:
-    types: [opened, reopened, synchronize, labeled]
+    types: [opened, reopened, synchronize, ready_for_review]
 
 env:
   MGT_PACKAGING_SDK: "27.2"
@@ -27,6 +27,7 @@ concurrency:
 
 jobs:
   scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -37,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Decide what to run
         id: scope
@@ -50,8 +51,16 @@ jobs:
             base=HEAD^1
           elif [ "$GITHUB_EVENT_NAME" = push ]; then
             if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE" != "$GITHUB_SHA" ] &&
-               [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] && git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
-              base="$PUSH_BEFORE"
+               [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]; then
+              if ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null &&
+                 [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                git fetch --no-tags --unshallow origin || true
+              fi
+              if git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+                base="$PUSH_BEFORE"
+              else
+                export MGT_CI_FULL=1
+              fi
             else
               export MGT_CI_FULL=1
             fi
@@ -188,6 +197,7 @@ jobs:
           shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
 
   tests:
+    name: tests (${{ matrix.job.name }})
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
     runs-on: macos-26
@@ -195,7 +205,7 @@ jobs:
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
     env:
@@ -203,6 +213,8 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
+      LANE_SCOPES: ${{ toJSON(matrix.job.scopes) }}
+      LANE_SHARD: ${{ matrix.job.shard }}
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: macos-26
     steps:
@@ -226,45 +238,45 @@ jobs:
       - name: Configure Swift test cache
         id: swift-cache
         env:
-          TARGET_SCOPE: ${{ matrix.job.scope }}
-          TARGET_SHARD: ${{ matrix.job.shard }}
-          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'tests/fixtures/**', 'Info.plist', 'Tools/build_swift_worker.py', 'Tools/generate_module_commands.py', 'tests/swift_test_compiler.py', 'Tools/swift_module_layout.py', 'Tools/generate_game_binding.py', 'Tools/product_support.py') }}
+          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Info.plist', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Tools/swift_build_cache.py', 'Tools/swift_module_layout.py', 'tests/swift_test_compiler.py') }}
         run: |
-          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
+          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/modules" >> "$GITHUB_ENV"
+          echo "MGT_SWIFT_TEST_WORKER_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/workers" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
-          echo "shard_id=${TARGET_SHARD//\//of}" >> "$GITHUB_OUTPUT"
           toolchain="$( { xcrun swiftc --version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-          scope_hash="$(python3 -c '
-          import hashlib, pathlib, sys
-          scope = sys.argv[1]
-          base = pathlib.Path("ContractFixtures/reference_module") if scope == "core" else (pathlib.Path("Modules") / scope)
+          scopes_hash="$(python3 -c '
+          import hashlib, json, os, pathlib
           digest = hashlib.sha256()
-          for sub in ("module.json", "frontend", "worker", "commands.json", "tests"):
-              target = base / sub
-              files = [target] if target.is_file() else (sorted(p for p in target.rglob("*") if p.is_file()) if target.is_dir() else [])
-              for file in files:
-                  digest.update(file.as_posix().encode())
-                  digest.update(b"\0")
-                  digest.update(file.read_bytes())
-                  digest.update(b"\0")
+          for scope in json.loads(os.environ["LANE_SCOPES"]):
+              digest.update(scope.encode())
+              digest.update(b"\0")
+              base = pathlib.Path("ContractFixtures/reference_module") if scope == "core" else (pathlib.Path("Modules") / scope)
+              for sub in ("module.json", "frontend", "worker", "commands.json", "tests"):
+                  target = base / sub
+                  files = [target] if target.is_file() else (sorted(p for p in target.rglob("*") if p.is_file()) if target.is_dir() else [])
+                  for file in files:
+                      digest.update(file.as_posix().encode())
+                      digest.update(b"\0")
+                      digest.update(file.read_bytes())
+                      digest.update(b"\0")
           print(digest.hexdigest()[:16])
-          ' "$TARGET_SCOPE")"
-          echo "scope=$scope_hash" >> "$GITHUB_OUTPUT"
+          ')"
+          echo "scopes=$scopes_hash" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift test modules and workers
         id: swift-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v4-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scope }}
+          key: mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
           restore-keys: |
-            mgt-swift-tests-v4-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-${{ steps.swift-cache.outputs.core }}-
-            mgt-swift-tests-v4-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-
-            mgt-swift-tests-v4-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-
+            mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-
+            mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-
+            mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
 
       - name: Restore Lua 5.2
-        if: matrix.job.scope != 'core'
+        if: toJSON(matrix.job.scopes) != '["core"]'
         id: lua-restore
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -272,20 +284,42 @@ jobs:
           key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
 
       - name: Install Lua 5.2
-        if: matrix.job.scope != 'core'
+        if: toJSON(matrix.job.scopes) != '["core"]'
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - name: Run macOS tests (${{ matrix.job.scope }} ${{ matrix.job.shard }})
+      - name: Run macOS tests (${{ matrix.job.name }})
         run: |
-          # shellcheck disable=SC2034 # read by the trap
-          started=$SECONDS
-          trap 'echo "macOS test (${{ matrix.job.scope }} ${{ matrix.job.shard }}) duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          export MGT_SWIFT_TEST_WORKER_CACHE_DIR="$MGT_SWIFT_TEST_CACHE_DIR/workers"
+          touch "$RUNNER_TEMP/tests-started"
           MGT_SWIFT_TEST_WORKER_SDK="$(xcrun --sdk macosx --show-sdk-path)"
           MGT_SWIFT_BUILD_COMPILER_VERSION="$(swiftc --version)"
           MGT_SWIFT_BUILD_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-build-version)"
           export MGT_SWIFT_TEST_WORKER_SDK MGT_SWIFT_BUILD_COMPILER_VERSION MGT_SWIFT_BUILD_SDK_VERSION
-          bash Tools/run_macos_checks.sh --scope "${{ matrix.job.scope }}" --shard "${{ matrix.job.shard }}"
+          result=0
+          while IFS= read -r scope; do
+            started=$SECONDS
+            if bash Tools/run_macos_checks.sh --scope "$scope" --shard "$LANE_SHARD"; then
+              outcome=success
+            else
+              outcome=failure
+              result=1
+            fi
+            echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." >> "$GITHUB_STEP_SUMMARY"
+          done < <(jq -er '.[]' <<< "$LANE_SCOPES")
+          exit "$result"
+
+      - name: Drop unused cached Swift test workers
+        if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$MGT_SWIFT_TEST_WORKER_CACHE_DIR" ]; then
+            find "$MGT_SWIFT_TEST_WORKER_CACHE_DIR" -mindepth 1 -maxdepth 1 ! -name '.locks' ! -newer "$RUNNER_TEMP/tests-started" -exec rm -rf {} +
+          fi
+
+      - name: Save compiled Swift test modules and workers
+        if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/swift-test-cache
+          key: mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
 
       - name: Report test cache restores
         if: always()
@@ -300,7 +334,7 @@ jobs:
   # or when the plan needs no macOS work.
   build:
     needs: [scope, app, diagnostics, tests]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
