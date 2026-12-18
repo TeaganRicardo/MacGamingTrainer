@@ -1,6 +1,5 @@
 """Native macOS end-to-end tests for Core Generic Save Editor and TrainerStructuredSaveEditorClient."""
 
-import json
 import os
 import shutil
 import sys
@@ -9,6 +8,7 @@ from pathlib import Path
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture, FixtureWorker
+from reference_generic_save_worker import prepare_generic_save_worker
 from swift_test_compiler import compile_swift_test
 
 MGT_PLATFORM = "macos"
@@ -18,298 +18,8 @@ if sys.platform != "darwin":
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFTC = shutil.which("swiftc")
-PYTHON = sys.executable
 if not SWIFTC:
     raise SystemExit("swiftc required")
-
-WORKER = r'''
-import json
-import os
-from pathlib import Path
-import sys
-import time
-
-REPO_ROOT = Path(os.environ["MGT_REPO_ROOT"])
-sys.path.insert(0, str(REPO_ROOT / "Backend"))
-
-import core.protocol as protocol_mod
-import core.server as server_mod
-from core.adapter import GameAdapter, GameAdapterContext
-from core.errors import PresentableError
-from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_editor import (
-    CatalogSaveWorkspace,
-    SaveDomainSpec,
-    SaveEditorRequestError,
-    SaveEditorSpec,
-    SaveFieldCatalog,
-    SaveFieldChoice,
-    SaveFieldSpec,
-    discover_mapping_fields,
-)
-from core.save_restore import _SaveFileChange
-from unittest.mock import patch
-from core.structured_save_edit import StructuredSaveEligibility
-
-FIXTURE_DIR = Path(os.environ["MGT_CORE_SAVE_FIXTURE_DIR"])
-SAVES_DIR = FIXTURE_DIR / "saves"
-DATA_DIR = FIXTURE_DIR / "data"
-COMMAND_LOG = FIXTURE_DIR / "commands.jsonl"
-GATE_FILE = FIXTURE_DIR / "hold-stage"
-ROLLBACK_FAIL_FLAG = FIXTURE_DIR / "fail-rollback"
-EMPTY_RECOVERY_ROLLBACK_FLAG = FIXTURE_DIR / "fail-rollback-empty"
-RUNNING_FLAG = FIXTURE_DIR / "target-running"
-FAIL_OPEN_FLAG = FIXTURE_DIR / "fail-open"
-DELAYED_OPEN_FLAG = FIXTURE_DIR / "delay-first-open"
-DELAYED_OPEN_DONE = FIXTURE_DIR / "delayed-open-released"
-ABANDON_RELEASED_FILE = FIXTURE_DIR / "abandoned-open-id"
-
-
-class _SampleJsonCodec:
-    def decode(self, payload: bytes) -> dict:
-        doc = json.loads(payload.decode("utf-8"))
-        if not isinstance(doc, dict) or doc.get("formatVersion") != 1:
-            raise ValueError("Unsupported sample save format.")
-        return doc
-
-    def encode(self, document: dict) -> bytes:
-        if not isinstance(document, dict) or document.get("formatVersion") != 1:
-            raise TypeError("Sample save document must carry formatVersion=1.")
-        return json.dumps(document, sort_keys=True, ensure_ascii=False, allow_nan=False).encode("utf-8")
-
-    def load(self, path: Path) -> dict:
-        return self.decode(path.read_bytes())
-
-
-def _validate_candidate(document: dict) -> None:
-    if document["inventory"]["gold"] == 666:
-        raise SaveEditorRequestError(
-            "invalid_request", "sampleJson.saveEditor.invalidGold", "The fixture disallows this Gold value.",
-            arguments=(666,),
-        )
-
-
-def _sample_spec() -> SaveEditorSpec[dict]:
-    catalog = SaveFieldCatalog(
-        domains=(
-            SaveDomainSpec("general", {"en": "General", "zh-CN": "常规"}, icon="gearshape"),
-            SaveDomainSpec("inventory", {"en": "Inventory", "zh-CN": "物品栏"}, icon="bag"),
-            SaveDomainSpec("advanced", {"en": "Advanced", "zh-CN": "高级"}, icon="wrench"),
-        ),
-        fields=(
-            SaveFieldSpec(
-                id="player.heroName",
-                domain="general",
-                path=("player", "heroName"),
-                names={"en": "Hero Name", "zh-CN": "角色名称"},
-                group_id="profile",
-                group_names={"en": "Profile", "zh-CN": "档案"},
-                owner_id="owner.player",
-                owner_names={"en": "Player", "zh-CN": "角色"},
-                value_type="string",
-            ),
-            SaveFieldSpec(
-                id="player.hardcore",
-                domain="general",
-                path=("player", "hardcore"),
-                names={"en": "Hardcore Mode", "zh-CN": "硬核模式"},
-                group_id="profile",
-                group_names={"en": "Profile", "zh-CN": "档案"},
-                owner_id="owner.player",
-                owner_names={"en": "Player", "zh-CN": "角色"},
-                value_type="boolean",
-            ),
-            SaveFieldSpec(
-                id="player.difficulty",
-                domain="general",
-                path=("player", "difficulty"),
-                names={"en": "Difficulty", "zh-CN": "难度"},
-                group_id="rules",
-                group_names={"en": "Rules", "zh-CN": "规则"},
-                owner_id="owner.rules",
-                owner_names={"en": "Game Rules", "zh-CN": "游戏规则"},
-                value_type="enum",
-                choices=(
-                    SaveFieldChoice("normal", {"en": "Normal", "zh-CN": "普通"}),
-                    SaveFieldChoice("hard", {"en": "Hard", "zh-CN": "困难"}),
-                ),
-            ),
-            SaveFieldSpec(
-                id="inventory.gold",
-                domain="inventory",
-                path=("inventory", "gold"),
-                names={"en": "Gold", "zh-CN": "金币"},
-                group_id="currency",
-                group_names={"en": "Currency", "zh-CN": "货币"},
-                owner_id="owner.inventory",
-                owner_names={"en": "Stash", "zh-CN": "仓库"},
-                value_type="integer",
-                min_value=0,
-                max_value=999,
-            ),
-            SaveFieldSpec(
-                id="inventory.speed",
-                domain="inventory",
-                path=("inventory", "speed"),
-                names={"en": "Speed Multiplier", "zh-CN": "速度倍率"},
-                group_id="currency",
-                group_names={"en": "Currency", "zh-CN": "货币"},
-                owner_id="owner.inventory",
-                owner_names={"en": "Stash", "zh-CN": "仓库"},
-                value_type="number",
-                min_value=0.5,
-                max_value=5.0,
-            ),
-            SaveFieldSpec(
-                id="inventory.bonusFlag",
-                domain="inventory",
-                path=("inventory", "bonusFlag"),
-                names={"en": "Bonus Flag", "zh-CN": "额外开关"},
-                group_id="currency",
-                group_names={"en": "Currency", "zh-CN": "货币"},
-                owner_id="owner.inventory",
-                owner_names={"en": "Stash", "zh-CN": "仓库"},
-                value_type="boolean",
-                allow_unset=True,
-            ),
-            SaveFieldSpec(
-                id="inventory.bonusPoints",
-                domain="inventory",
-                path=("inventory", "bonusPoints"),
-                names={"en": "Bonus Points", "zh-CN": "额外点数"},
-                group_id="currency",
-                group_names={"en": "Currency", "zh-CN": "货币"},
-                owner_id="owner.inventory",
-                owner_names={"en": "Stash", "zh-CN": "仓库"},
-                value_type="integer",
-                min_value=1,
-                max_value=500,
-                allow_unset=True,
-            ),
-            SaveFieldSpec(
-                id="formatVersion",
-                domain="advanced",
-                path=("formatVersion",),
-                names={"en": "Format Version", "zh-CN": "格式版本"},
-                group_id="meta",
-                group_names={"en": "Metadata", "zh-CN": "元数据"},
-                owner_id="owner.meta",
-                owner_names={"en": "Metadata", "zh-CN": "元数据"},
-                value_type="integer",
-                editable=False,
-            ),
-        ),
-        discover_unknown=discover_mapping_fields,
-    )
-    eligibility = StructuredSaveEligibility(
-        editor_files=lambda files: [
-            {"rootId": row.root_id, "relativePath": row.relative_path, "label": row.relative_path}
-            for row in files
-            if row.relative_path.endswith(".json")
-        ],
-        is_source=lambda relative_path: relative_path.startswith("Slot") and relative_path.endswith(".json"),
-        default_source=lambda files: (
-            {"rootId": files[0].root_id, "relativePath": "Slot1.json"}
-            if any(row.relative_path == "Slot1.json" for row in files)
-            else None
-        ),
-    )
-    return SaveEditorSpec(
-        codec=_SampleJsonCodec(), eligibility=eligibility, catalog=catalog, validate_candidate=_validate_candidate,
-    )
-
-
-class SampleJsonGameAdapter(GameAdapter):
-    def __init__(self, context: GameAdapterContext) -> None:
-        super().__init__(context)
-        self.save_workspaces = CatalogSaveWorkspace.registry(
-            lambda: self.save_service,
-            _sample_spec(),
-            max_open=8,
-        )
-
-    def dispatch(self, command: str, params: dict, request_id: str):
-        with COMMAND_LOG.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"command": command, "params": params}, sort_keys=True) + "\n")
-        if command.startswith("save_editor_"):
-            if command == "save_editor_open" and FAIL_OPEN_FLAG.exists():
-                raise ValueError("Synthetic save_editor_open failure.")
-            if command == "save_editor_stage" and GATE_FILE.exists():
-                deadline = time.monotonic() + 5.0
-                while GATE_FILE.exists() and time.monotonic() < deadline:
-                    time.sleep(0.01)
-            if command == "save_editor_apply" and EMPTY_RECOVERY_ROLLBACK_FLAG.exists():
-                with patch.object(
-                    self.save_service,
-                    "replace_files",
-                    side_effect=PresentableError(
-                        "rollback_failed",
-                        "host.save.error.rollbackFailed",
-                        diagnostic="synthetic rollback without path",
-                    ),
-                ), patch.object(
-                    self.save_service,
-                    "recovery_targets",
-                    side_effect=OSError("unreadable recovery evidence"),
-                ):
-                    return self.dispatch_save_editor(command, params)
-            if command == "save_editor_apply" and ROLLBACK_FAIL_FLAG.exists():
-                install = _SaveFileChange.install
-
-                def _fail_ack(change, key, progress):
-                    install(change, key, progress)
-                    raise OSError("synthetic lost ack")
-
-                with patch.object(_SaveFileChange, "install", _fail_ack), patch.object(
-                    _SaveFileChange, "rollback", side_effect=OSError("synthetic rollback failure")
-                ):
-                    return self.dispatch_save_editor(command, params)
-            result = self.dispatch_save_editor(command, params)
-            if command == "save_editor_apply" and RUNNING_FLAG.exists():
-                result["maintenanceWarning"] = "staging_cleanup_failed"
-            return result
-        if command == "status":
-            return {"connected": False}
-        raise ValueError("Unsupported sample command.")
-
-    def close(self) -> None:
-        if self.save_workspaces is not None:
-            self.save_workspaces.clear()
-
-
-def _create_adapter(game_id: str) -> GameAdapter:
-    assert game_id == "sample_json"
-    spec = SaveManagementSpec(
-        roots=(SaveRootSpec("main", str(SAVES_DIR), ("Slot*.json",)),),
-        provider=None,
-        hot_backup=True,
-        restore_policy="hotPreferred",
-        staged_restore=True,
-    )
-    ctx = GameAdapterContext(
-        game_id="sample_json",
-        display_name="Sample JSON Game",
-        module_protocol_version=1,
-        module_dir=FIXTURE_DIR / "module",
-        public_metadata={"protocolVersion": 1},
-        save_management=spec,
-        home=Path.home(),
-    )
-    return SampleJsonGameAdapter(ctx)
-
-
-_RealRouter = protocol_mod.JsonlRequestRouter
-
-
-class _TestRouter(_RealRouter):
-    def __init__(self, adapter):
-        super().__init__(adapter, save_data_root=DATA_DIR, target_running_probe=lambda: RUNNING_FLAG.exists())
-
-
-server_mod.create_adapter = _create_adapter
-server_mod.JsonlRequestRouter = _TestRouter
-server_mod.main(["--game", "sample_json"])
-'''
 
 HARNESS = r'''
 import AppKit
@@ -362,10 +72,10 @@ func readCommands(at url: URL) -> [[String: Any]] {
 @main struct CoreGenericSaveEditorMacOSMain {
     static func main() throws {
         let args = CommandLine.arguments
-        guard args.count == 4 else { fail("expected python, worker, and fixture dir") }
-        let pythonURL = URL(fileURLWithPath: args[1])
-        let workerURL = URL(fileURLWithPath: args[2])
-        let fixtureDir = URL(fileURLWithPath: args[3])
+        guard args.count == 3 else { fail("expected Swift worker and manifest") }
+        let workerURL = URL(fileURLWithPath: args[1])
+        let manifestURL = URL(fileURLWithPath: args[2])
+        let fixtureDir = manifestURL.deletingLastPathComponent()
         let commandLog = fixtureDir.appendingPathComponent("commands.jsonl")
         let savesDir = fixtureDir.appendingPathComponent("saves")
         let rollbackFlag = fixtureDir.appendingPathComponent("fail-rollback")
@@ -393,7 +103,7 @@ func readCommands(at url: URL) -> [[String: Any]] {
         }
 
         let descriptor = GameModuleDescriptor(
-            id: "sample_json",
+            id: "reference_fixture",
             displayName: "Sample JSON Game",
             targetProcessName: "SampleJson",
             targetBundleIdentifier: "",
@@ -403,11 +113,11 @@ func readCommands(at url: URL) -> [[String: Any]] {
         )
 
         func makeSession() throws -> TrainerBackendSession {
-            let process = BackendProcess(executableURL: pythonURL, argumentsPrefix: ["-u"], forceKillDelay: 0.1)
+            let process = BackendProcess(executableURL: workerURL, argumentsPrefix: [], forceKillDelay: 0.1)
             let session = TrainerBackendSession(client: BackendClient(process: process))
             try session.start(
                 descriptor: descriptor,
-                backendScriptURL: workerURL,
+                backendScriptURL: manifestURL,
                 applyPayload: { _ in },
                 resetGameState: {},
                 log: { _ in }
@@ -600,12 +310,21 @@ func readCommands(at url: URL) -> [[String: Any]] {
         try? FileManager.default.removeItem(at: stageGate)
         wait("held stage completed") { !model.busy && model.review.count == 1 }
 
-        // Simulated rollback failure triggers recoveryPath banner & locks replay.
+        // Lose the displaced inode after the real install: Core retains the original bytes and blocks replay.
+        let failedTarget = savesDir.appendingPathComponent("Slot2.json")
+        let beforeFailedApply = try Data(contentsOf: failedTarget)
         FileManager.default.createFile(atPath: rollbackFlag.path, contents: Data())
         let applyBeforeFail = readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count
         model.apply(baseline: model.baselineGeneration)
         wait("rollback failure surfaced") { !model.busy && model.recoveryPath != nil }
-        try? FileManager.default.removeItem(at: rollbackFlag)
+        try FileManager.default.removeItem(at: rollbackFlag)
+        let rollbackFolder = URL(fileURLWithPath: model.recoveryPath!)
+        let retainedOriginal = try Data(contentsOf: rollbackFolder.appendingPathComponent("files/main/Slot2.json"))
+        let marker = try JSONSerialization.jsonObject(with: Data(contentsOf: rollbackFolder.appendingPathComponent(
+            "unresolved-targets.json"))) as! [String: Any]
+        let target = (marker["targets"] as! [[String: Any]]).first!
+        check(retainedOriginal == beforeFailedApply && target["relativePath"] as? String == "Slot2.json"
+              && target["resolved"] as? Bool == false, "rollback did not retain the pinned original and unresolved target")
         root.layoutSubtreeIfNeeded(); pump()
         check(model.canEditRows && !model.canApply && model.recoveryUnresolved,
               "recovery failure did not keep drafting available while locking Apply")
@@ -814,29 +533,9 @@ func readCommands(at url: URL) -> [[String: Any]] {
 
 with tempfile.TemporaryDirectory(prefix="mgt-core-save-editor-macos-") as temporary:
     base = Path(temporary)
-    (base / ".fixture-owned").touch()
     home = base / "home"
     home.mkdir()
-    saves = base / "saves"
-    saves.mkdir()
-    slot1 = {
-        "formatVersion": 1,
-        "player": {"heroName": "Astra", "hardcore": False, "difficulty": "normal"},
-        "inventory": {"gold": 50, "speed": 1.25},
-        "customStats": {"luckyCharm": True},
-        "ephemeral": "remove-me",
-        "opaqueNested": {"keep": [1, 2, {"tag": "preserved"}]},
-    }
-    slot2 = {
-        "formatVersion": 1,
-        "player": {"heroName": "OldHero", "hardcore": True, "difficulty": "hard"},
-        "inventory": {"gold": 5, "speed": 1.0},
-    }
-    (saves / "Slot1.json").write_text(json.dumps(slot1, sort_keys=True), encoding="utf-8")
-    (saves / "Slot2.json").write_text(json.dumps(slot2, sort_keys=True), encoding="utf-8")
-
-    worker_path = base / "worker.py"
-    worker_path.write_text(WORKER, encoding="utf-8")
+    worker_path, manifest = prepare_generic_save_worker(base)
     harness_path = base / "main.swift"
     harness_path.write_text(HARNESS, encoding="utf-8")
     binary = base / "core-generic-save-editor-macos"
@@ -856,11 +555,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-save-editor-macos-") as tempor
         HOME=str(home),
         CFFIXED_USER_HOME=str(home),
         TMPDIR=str(base),
-        MGT_REPO_ROOT=str(ROOT),
-        MGT_CORE_SAVE_FIXTURE_DIR=str(base),
     )
     run = launch_fixture(
-        [str(binary), FixtureWorker(PYTHON), str(worker_path), str(base)],
+        [str(binary), FixtureWorker(str(worker_path)), str(manifest)],
         journey="native.core_generic_save_editor",
         budgets=JOURNEY_BUDGETS,
         cwd=ROOT,

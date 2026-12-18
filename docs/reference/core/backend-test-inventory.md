@@ -165,8 +165,11 @@ sources, not every file under the module root.
 The macOS Save Manager retention journey uses the Swift Save worker and
 an independent Reference transport fixture. It retains the UI assertions for
 localized names, retention, interrupted restores, delayed replies and rename.
-The generic macOS Save Editor and old mailbox test still import legacy Core
-helpers. Passing portable Core does not cover those cases or the game tests.
+The generic macOS Save Editor uses an independent sample JSON codec on the
+real Swift worker. Its write-target and rollback cases check the actual disk
+contents and Core's retained original/recovery marker. The old mailbox test
+still imports legacy Core helpers. Passing portable Core does not cover
+these macOS UI or mailbox journeys or the game tests.
 
 **Hades II (#1529, deferred).** The three test-helper-only candidates are
 `test_offline_replay` via shared framing, `hades2_worker_connect` via
