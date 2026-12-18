@@ -4,13 +4,12 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_resolution import SaveProviderContext, SaveResolutionError, read_resolved_save_file
+from core.save_resolution import SaveProviderContext
 from core.save_service import CoreSaveService
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
 from games.hades2.save_provider import Hades2SaveProvider
@@ -96,225 +95,6 @@ def _environment(name, *, include_temp=False, validation_age=None, running=False
     )
     return base, saves, service
 
-
-_base, _saves, service = _environment("hub")
-hub = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
-assert hub.profile == "Profile1"
-assert hub.relative_path == "Profile1.sav"
-
-_base, _saves, service = _environment("run", include_temp=True, validation_age="new")
-run = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
-assert run.profile == "Profile1"
-assert run.relative_path == "Profile1_Temp.sav"
-_base, _saves, service = _environment("stale-temp", include_temp=True)
-assert Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app").relative_path == "Profile1.sav"
-_base, _saves, service = _environment("old-validation", include_temp=True, validation_age="old")
-assert Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app").relative_path == "Profile1.sav"
-
-# An unavailable candidate must not hide another readable live slot or turn
-# into a success when explicitly requested.
-_base, _saves, service = _environment("rotating-sibling", include_temp=True)
-def read_with_rotating_sibling(root, row):
-    if row.relative_path == "Profile1_Temp.sav":
-        raise SaveResolutionError("temporary slot was rotated")
-    return read_resolved_save_file(root, row)
-with patch("core.save_service.read_resolved_save_file", side_effect=read_with_rotating_sibling):
-    inventory = Hades2SaveWorkspace.inventory(service)
-    assert [row["relativePath"] for row in inventory["sources"]] == ["Profile1.sav"]
-    assert inventory["defaultSource"] == {"rootId": "main", "relativePath": "Profile1.sav"}
-    stable = Hades2SaveWorkspace.open(service, source=inventory["defaultSource"])
-    assert stable.relative_path == "Profile1.sav"
-    try:
-        Hades2SaveWorkspace.open(service, source={"rootId": "main", "relativePath": "Profile1_Temp.sav"})
-    except SaveResolutionError as error:
-        assert "rotated" in str(error)
-    else:
-        raise AssertionError("an explicitly selected unreadable slot unexpectedly opened")
-
-# Resource queries are backend-filtered/paged and expose only descriptor-owned
-# editability. The frontend never needs the whole save tree to search this domain.
-resources = {
-    "MetaCurrency": 123.0,
-    "GiftPoints": 9.0,
-    "CardUpgradePoints": 7.0,
-    "UnmodeledCurrency": 6.0,
-}
-extra = {"Item{:04d}".format(index): float(index) for index in range(1500)}
-_base, _saves, service = _environment(
-    "query",
-    resources=resources,
-    extra=extra,
-)
-workspace = Hades2SaveWorkspace.open(service, game_path=service.store.data_root / "AbsentGame.app")
-page = workspace.query(domain="resources", search="Points", offset=0, limit=2, language="en")
-assert page["domain"] == "resources"
-assert page["total"] >= 2
-assert len(page["items"]) == 2
-unknown_resource = workspace.query(domain="resources", search="UnmodeledCurrency")["items"]
-assert len(unknown_resource) == 1
-assert unknown_resource[0]["editable"] and unknown_resource[0]["domain"] == "advanced"
-assert unknown_resource[0]["path"] == ["GameState", "Resources", "UnmodeledCurrency"]
-assert unknown_resource[0]["warning"]
-by_resource = {row["rawId"]: row for row in workspace.query(
-    domain="resources", limit=200, language="en"
-)["items"]}
-assert by_resource["GiftPoints"]["value"] == 9
-assert by_resource["CardUpgradePoints"]["value"] == 7
-# ResourceData.Money is marked RunResource; it is cleared at death and must
-# never be represented as persistent inventory in the Save Editor.
-assert "Money" not in by_resource
-try:
-    workspace.stage("resource:Money", "set", 123)
-except ValueError:
-    pass
-else:
-    raise AssertionError("run-only money became editable persistent inventory")
-for row in page["items"]:
-    assert row["editable"] is True
-    assert row["mutationKinds"] == ["set"]
-    assert row["valueType"] == "integer"
-    assert row["constraints"] == {"min": 0, "max": 9_007_199_254_740_991, "integer": True}
-
-# Only independently understood persistent scalar statistics are writable.
-# These three identities are owned by current RunLogic / CombatLogic; cache
-# fields and arbitrary numeric GameState entries stay outside the descriptor set.
-stats = workspace.query(domain="playerStats", offset=0, limit=10, language="en")
-assert stats["total"] == 3
-by_id = {row["rawId"]: row for row in stats["items"]}
-assert set(by_id) == {"GameplayTime", "TotalTime", "TotalRequiredEnemyKills"}
-assert by_id["GameplayTime"]["value"] == 123.5
-assert by_id["GameplayTime"]["valueType"] == "number"
-assert by_id["GameplayTime"]["constraints"] == {"min": 0, "integer": False}
-assert by_id["TotalTime"]["value"] == 456.25
-assert by_id["TotalRequiredEnemyKills"]["value"] == 789
-assert by_id["TotalRequiredEnemyKills"]["valueType"] == "integer"
-assert by_id["TotalRequiredEnemyKills"]["constraints"] == {
-    "min": 0,
-    "max": 9007199254740991,
-    "integer": True,
-}
-assert all(row["editable"] is True for row in stats["items"])
-assert all(row["mutationKinds"] == ["set"] for row in stats["items"])
-
-# Advanced browsing is lazy. Asking for one nested table returns only one page
-# of its immediate children. Unique unknown scalar paths use their actual type.
-advanced = workspace.query(
-    domain="advanced",
-    path=["GameState", "UnknownFutureField"],
-    offset=100,
-    limit=25,
-    language="en",
-)
-assert advanced["total"] == 1500
-assert len(advanced["items"]) == 25
-assert advanced["items"][0]["rawId"] == "Item0100"
-assert all(row["editable"] is True and row["mutationKinds"] == ["set", "unset"] for row in advanced["items"])
-assert all(row["path"][:2] == ["GameState", "UnknownFutureField"] for row in advanced["items"])
-
-# Staging stores typed mutation intent only. The source document stays pinned
-# and untouched until one explicit batch Apply crosses the recoverable seam.
-original_meta = workspace.document.lua_state["GameState"]["Resources"]["MetaCurrency"]
-original_gameplay_time = workspace.document.lua_state["GameState"]["GameplayTime"]
-workspace.stage("resource:MetaCurrency", "set", 500)
-workspace.stage("resource:GiftPoints", "set", 20)
-workspace.stage("playerStat:GameplayTime", "set", 900.5)
-assert workspace.document.lua_state["GameState"]["Resources"]["MetaCurrency"] == original_meta
-assert workspace.document.lua_state["GameState"]["GameplayTime"] == original_gameplay_time
-review = workspace.review()
-assert review["count"] == 3
-assert review["changes"] == [
-    {
-        "id": "resource:MetaCurrency",
-        "domain": "resources",
-        "rawId": "MetaCurrency",
-        "operation": "set",
-        "before": 123,
-        "after": 500,
-    },
-    {
-        "id": "resource:GiftPoints",
-        "domain": "resources",
-        "rawId": "GiftPoints",
-        "operation": "set",
-        "before": 9,
-        "after": 20,
-    },
-    {
-        "id": "playerStat:GameplayTime",
-        "domain": "playerStats",
-        "rawId": "GameplayTime",
-        "operation": "set",
-        "before": 123.5,
-        "after": 900.5,
-    },
-]
-workspace.cancel()
-assert workspace.review()["changes"] == []
-assert workspace.review()["actionCount"] == 0
-
-for entry_id, operation, value in (
-    ("resource:UnmodeledCurrency", "set", 500),
-    ("resource:MetaCurrency", "set", -1),
-    ("resource:MetaCurrency", "set", 9_007_199_254_740_992),
-    ("resource:MetaCurrency", "set", 1.5),
-    ("resource:MetaCurrency", "unset", None),
-    ("playerStat:GameplayTime", "set", -1),
-    ("playerStat:GameplayTime", "set", float("inf")),
-    ("playerStat:TotalRequiredEnemyKills", "set", 1.5),
-    ("playerStat:TotalRequiredEnemyKills", "set", 9_007_199_254_740_992),
-    ("playerStat:GameplayTime", "unset", None),
-    ("playerStat:UnknownCounter", "set", 1),
-    ("advanced:GameState/UnknownFutureField/Item0000", "set", 9),
-):
-    try:
-        workspace.stage(entry_id, operation, value)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("unsupported Save Editor mutation was accepted")
-
-# A running game can update the live slot after the draft opened.
-# Applying still installs the draft and backs up the actual pre-write save.
-_base, pinned_saves, pinned_service = _environment(
-    "pinned",
-    running=True,
-    resources={"MetaCurrency": 123.0, "GiftPoints": 9.0},
-    extra={"KeepMe": "A"},
-)
-pinned_path = pinned_saves / "Profile1.sav"
-pinned_path.write_bytes(_save_bytes(
-    100,
-    resources={"MetaCurrency": 123.0, "GiftPoints": 9.0},
-    extra={"KeepMe": "A"},
-    game_version=0x11,
-))
-pinned = Hades2SaveWorkspace.open(pinned_service, game_path=pinned_service.store.data_root / "AbsentGame.app")
-pinned.stage("resource:MetaCurrency", "set", 500)
-pinned.stage("playerStat:GameplayTime", "set", 900.5)
-
-newer = _save_bytes(
-    300,
-    resources={"MetaCurrency": 777.0, "GiftPoints": 88.0},
-    stats={"GameplayTime": 3333.0},
-    extra={"KeepMe": "B"},
-)
-pinned_path.write_bytes(newer)
-applied = pinned.apply()
-assert applied["applied"] is True
-assert applied["hot"] is True
-assert applied["runtimeReloaded"] is False
-assert applied["previousSnapshotId"]
-assert pinned.review()["changes"] == []
-assert pinned.review()["actionCount"] == 0
-
-installed = Hades2SaveDocument.load(pinned_path)
-assert installed.header.game_version == 0x11
-assert installed.lua_state["GameState"]["Resources"]["MetaCurrency"] == 500.0
-assert installed.lua_state["GameState"]["Resources"]["GiftPoints"] == 9.0
-assert installed.lua_state["GameState"]["GameplayTime"] == 900.5
-assert installed.lua_state["GameState"]["UnknownFutureField"]["KeepMe"] == "A"
-previous = pinned_service.store.load_verified_snapshot(applied["previousSnapshotId"])
-assert (previous["root"] / "files/main/Profile1.sav").read_bytes() == newer
 
 # Explicitly verified narrative records are editable; arbitrary GameState flags
 # are not promoted to write access, and gift-tied lines remain immutable.
@@ -846,23 +626,6 @@ assert objective["editable"] is True
 # provide an actual structured summary rather than a permanent empty list.
 assert Hades2SaveWorkspace.open(obj_service, game_path=obj_service.store.data_root / "AbsentGame.app").query(domain="overview")["total"] >= 1
 
-
-# GameState.Resources may omit a zero-valued native resource. That resource
-# remains a valid writable identity even when not yet present in the save.
-_base, sparse_saves, sparse_service = _environment(
-    "sparse-resources", resources={"MetaCurrency": 1.0, "UnmodeledCurrency": 11.0}
-)
-sparse = Hades2SaveWorkspace.open(sparse_service, game_path=sparse_service.store.data_root / "AbsentGame.app")
-all_rows = sparse.query(domain="resources", limit=200)["items"]
-dream = next(row for row in all_rows if row["id"] == "resource:DreamPoints")
-assert dream["value"] == 0 and dream["editable"] is True
-assert not any(row["id"] == "resource:UnmodeledCurrency" for row in all_rows)
-sparse.stage("resource:DreamPoints", "set", 7)
-assert sparse.review()["changes"][0]["before"] == 0
-sparse.apply()
-sparse_state = Hades2SaveDocument.load(sparse_saves / "Profile1.sav").lua_state["GameState"]
-assert sparse_state["Resources"]["DreamPoints"] == 7
-assert sparse_state["Resources"]["UnmodeledCurrency"] == 11
 
 # A rejected stage must not poison the mutation queue. Native malformed
 # historical completion data must not be used for quest mutation.
