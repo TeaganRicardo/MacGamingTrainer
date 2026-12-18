@@ -7,7 +7,7 @@ test drivers. No test or product selection changes here.
 
 ## Phase 5.3 closeout (#1729)
 
-Status at `145d25fc`. The shipped Swift Apps and the Swift Reference
+The following hosted evidence is pinned through `145d25fc`. The shipped Swift Apps and the Swift Reference
 template do not include a Python worker or an LLDB payload. The Reference C
 mailbox is synthetic; these checks are not a real-game qualification.
 
@@ -17,19 +17,24 @@ mailbox is synthetic; these checks are not a real-game qualification.
 | Swift-only Reference, Headless Host tooling and strict delivered ZIP verification | [#1855](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1855) (`2406bc82`); [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796821) and [macOS, including Core/Reference and the signed archive](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796804). |
 | Independent Hades I/II Save and connected-state fixtures; Dead Cells offline and Swift host-flow fixtures | [#1856](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1856) (`48daaed6`) and [#1857](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1857) (`145d25fc`); [Hades macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50326359598) and [Dead Cells macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50337647707). |
 
-The shipping manifests still declare compatibility layout fields, and the
-top-level `Backend/` and three game `backend/` trees remain tracked. Remaining
-consumers include the Hades II synthetic replay, Core Save comparison cases,
-and Dead Cells connected legacy lifecycle cases. The Reference tree does not
-have a Python backend. Distinguish source trees from the packaged
-`Contents/Resources/Backend/MODULE_LAYOUT` marker and from `Sources/Backend/`,
-which is active Swift worker code.
+At integration revision `9178836d`, all three shipping modules declare their
+commands in `commands.json`; none declares a Python adapter, backend source
+directory or Save provider. Packaging stages declared resources and does not
+create the old `Contents/Resources/Backend/MODULE_LAYOUT` marker. The local
+staging comparison covered all eight module selections without the old Python
+trees. The unified selection preserved bytes and permissions for its 28
+non-manifest resources. This is staging evidence, not a new signed-App run.
 
-[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) owns
-the remaining manifest/layout decoupling. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
-owns the remaining callers and physical source deletion. The CI planner and
-build-input discovery already route active source and fixture paths; no
-legacy-root rules need a separate removal there at this revision.
+The top-level `Backend/` and three game `backend/` trees still contain
+historical implementation and comparison inputs. Some declared assets also
+live under a module's `backend/` path at this revision. Do not remove those
+files while such a declaration or a test still uses them. The Reference
+module has no Python backend. `Sources/Backend/` is the active Swift worker.
+
+[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727)
+tracks the manifest and packaging changes; [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
+tracks the remaining callers, assets and physical source deletion. The CI
+planner already routes active source and fixture paths.
 [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
 complete for the [historical measured baseline](../../development/worker-loop.md).
 Shard weights are estimates, not pass criteria; refresh them from
