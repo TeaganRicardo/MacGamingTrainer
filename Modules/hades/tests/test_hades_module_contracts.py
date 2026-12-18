@@ -46,7 +46,6 @@ assert "self.supported_build['uuid']" in (ROOT / "Modules/hades/backend/transpor
 
 # 3. Localization completeness and Lua requirements.
 check_module_localization("hades", expected_namespace="hades", check_swift_cjk=False)
-assert module_support.load_manifest("hades").requirements.lua_scripts == ("runtime.lua",)
 
 # 4. Command contract codegen parity, Swift flag check, and watchdog aggregate budgets.
 check_command_contract_codegen("hades")

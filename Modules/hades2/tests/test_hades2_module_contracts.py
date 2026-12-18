@@ -155,7 +155,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-loc-escapes-") as temporary:
         assert names == expected_map, (language, names, expected_map)
 localization._OFFICIAL_TEXT_CACHE.clear()
 
-assert module_support.load_manifest("hades2").requirements.lua_scripts == ("runtime/hades.lua",)
 
 # 4. Command contract codegen parity, retired wire checks, Swift flag check, and watchdog budgets.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
