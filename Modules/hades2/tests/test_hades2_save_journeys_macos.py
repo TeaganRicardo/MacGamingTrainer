@@ -45,6 +45,7 @@ from hades2_save_resource_mutations import exercise as check_resource_mutations
 from hades2_save_investigation import exercise as check_investigation
 from hades2_save_edit_transactions import exercise as check_transactions
 from hades2_save_workspace import exercise as check_workspace
+from hades2_save_arcana_equipment import exercise as check_arcana_equipment
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 
 
@@ -363,6 +364,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("resource_mutations", lambda ui: check_resource_mutations(ui.with_name("hades2-save-worker"))),
         ("edit_transactions", lambda ui: check_transactions(ui.with_name("hades2-save-worker"))),
         ("workspace", lambda ui: check_workspace(ui.with_name("hades2-save-worker"))),
+        ("arcana_equipment", lambda ui: check_arcana_equipment(ui.with_name("hades2-save-worker"))),
         ("dialogue_reset", lambda ui: check_dialogue_reset(ui.with_name("hades2-save-worker"))),
         ("editor", _run_editor_journey),
         ("advanced", _run_advanced_journey),

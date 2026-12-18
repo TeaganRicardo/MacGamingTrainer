@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT / "Backend"))
 CASES = (
     ("history_mutations", "HistoryMutationTests"),
     ("history_scaling", "HistoryScalingTests"),
-    ("arcana_equipment", None),
 )
 
 
