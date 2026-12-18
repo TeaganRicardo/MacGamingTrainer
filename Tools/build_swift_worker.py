@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import json
 import os
 import shutil
@@ -50,13 +51,27 @@ FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NAT
 
 
 def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,
-                 typecheck: bool = False, compiler: str = "swiftc", cache: Path | None = None) -> None:
+                 typecheck: bool = False, compiler: str = "swiftc", cache: Path | None = None,
+                 source_overrides: Mapping[str, str] | None = None) -> None:
     """Compile one worker. With ``cache``, reuse the executable that the same inputs already produced."""
     sources, binding = worker_inputs(game_id)
     with TemporaryDirectory(prefix="mgt-worker-") as directory:
-        generated = Path(directory) / "WorkerBinding.swift"
+        generated_dir = Path(directory)
+        generated = generated_dir / "WorkerBinding.swift"
         generated.write_text(binding)
-        flags = [*FLAGS]
+        cached_sources = [str(path) for path in sources]
+        direct_sources = list(sources)
+        if source_overrides:
+            for name, content in source_overrides.items():
+                matches = [index for index, path in enumerate(sources) if path.name == name]
+                if len(matches) != 1:
+                    raise ValueError(f"Expected one worker source named {name!r}, found {len(matches)}")
+                override = generated_dir / name
+                override.write_text(content)
+                index = matches[0]
+                cached_sources[index] = name
+                direct_sources[index] = override
+        flags = [*FLAGS, "-module-name", "MGTWorker"]
         if target:
             flags.extend(["-target", target])
         if typecheck:
@@ -75,11 +90,11 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: s
                 toolchain = toolchain_identity(shutil.which(compiler) or compiler, sdk)
                 compile_executable(
                     cache, output, toolchain, [compiler, *flags],
-                    [*map(str, sources), generated.name], [str(path) for path in headers], generated.parent,
+                    [*cached_sources, generated.name], [str(path) for path in headers], generated_dir,
                 )
                 return
             flags.extend(["-o", output])
-        subprocess.run([compiler, *flags, *sources, generated], check=True)
+        subprocess.run([compiler, *flags, *direct_sources, generated], check=True)
 
 
 if __name__ == "__main__":
