@@ -331,6 +331,7 @@ comes from those resources.
 `test_deadcells_live_lifecycle_macos.py` runs the same Swift Host assertions
 twice: `transitions` keeps the adapter comparison; `host-transitions` uses
 handwritten, delayed replies from an isolated stdlib-only Python worker.
+The occupied-admission case uses that same peer and rejects any live request.
 The Host sees discovery choices change, retires the replaced slot's action
 and keeps the backpack selected. Only the same-owner Gold edit (73) is sent.
 Changes of profile, run and process exit discard drafts 74, 75 and 76; the
