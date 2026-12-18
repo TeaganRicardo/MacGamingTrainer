@@ -2,8 +2,9 @@
 
 Keep each old script's __main__, temporary saves, and oracle intact while
 reusing Python's loaded save codec, catalog and workspace modules when safe.
-Workspace adoption/eviction, hot/cold Apply, and dialogue reset ownership
-now run through the shipping codec in test_hades2_save_journeys_macos.py.
+The command contract, workspace adoption/eviction, hot/cold Apply and
+dialogue reset ownership run through the shipping Save codec in
+test_hades2_save_journeys_macos.py.
 """
 
 from pathlib import Path
@@ -19,7 +20,6 @@ CASES = (
     "dialogue_presentation",
     "discovery",
     "edit_transaction",
-    "editor_command_contract",
     "entity_query",
     "entity_workspace",
     "field_meanings",
