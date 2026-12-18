@@ -276,6 +276,10 @@ and unknown fields that must remain available only in Advanced. The
 [quest lifecycle](../../../Modules/hades2/tests/hades2_save_quest_workflow.py)
 checks source conditions, duplicate record owners and the stored completion
 flag linked to a quest status change; it does not infer future game eligibility.
+The [reward transactions](../../../Modules/hades2/tests/hades2_save_quest_rewards.py)
+verify the grant, its linked balances, refusal of overlapping edits, the chosen
+target and its displaced bytes. One authored-source capture serves all rewards
+in a query; reward labels are requested once, in the displayed language.
 The [portable Swift provider](../../../Modules/hades2/tests/test_hades2_worker_save_provider.py)
 keeps the 112-field pagination case in the Linux lane.
 The [native-source refresh](../../../Modules/hades2/tests/hades2_save_native_source_refresh.py)

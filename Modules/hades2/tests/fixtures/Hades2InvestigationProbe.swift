@@ -2,9 +2,44 @@ import Foundation
 
 extension SelectedWorkerAdapter {
     static func helper(_ mode: String) -> Int32 {
-        guard mode == "investigation-evidence" else { return 64 }
-        do { try checkInvestigation(); return 0 }
-        catch { fputs("Investigation probe failed: \(error)\n", stderr); return 1 }
+        do {
+            switch mode {
+            case "investigation-evidence": try checkInvestigation()
+            case "reward-evidence": try checkRewards()
+            default: return 64
+            }
+            return 0
+        } catch { fputs("Save evidence probe failed: \(error)\n", stderr); return 1 }
+    }
+
+    private static func checkRewards() throws {
+        let base = WorkerConfiguration.base
+        let game = base.appendingPathComponent("native-game")
+        let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        let installation = Hades2Installation.selected(bundle: game, text: Hades2InstalledText(game: game))
+        var reads = [String: Int]()
+        let codec = Hades2SaveCodec(installation: installation, manifest: manifest) { url in
+            reads[url.lastPathComponent, default: 0] += 1
+            return FileManager.default.contents(atPath: url.path)
+        }
+        let file = try Hades2SaveDocument(Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav")))
+        let page = try codec.project(file, params: ["domain": "quests", "search": "Quest", "limit": 200], pendingCount: 0, language: "en")
+        let items = page["items"] as! [SaveObject]
+        precondition(items.filter { ($0["id"] as! String).hasPrefix("questClaim:") }.count == Hades2SaveCodec.questIDs.count)
+        let expected = ["QuestData.lua", "StoryResetData.lua", "ResourceData.lua", "ResourceLogic.lua", "QuestLogLogic.lua"]
+        precondition(reads == Dictionary(uniqueKeysWithValues: expected.map { ($0, 1) }), "each quest must share one source capture")
+        let capture = Result { try codec.rewardSources() }
+        for language in ["en", "zh-CN"] {
+            var called = [String]()
+            let rows = try Hades2SaveReward.rows(file: file, source: capture, language: language, search: true) { requested in
+                called.append(requested)
+                return ["QuestHelpDora": "title-" + requested, "GiftPoints": "resource-" + requested]
+            }
+            precondition(called == [language], "reward labels must load once, in the displayed language")
+            let dora = rows.first { $0["id"] as? String == "questClaim:QuestHelpDora" }!
+            precondition(dora["entityName"] as? String == "title-" + language)
+            precondition((dora["reason"] as! String).contains("resource-" + language))
+        }
     }
 
     private static func checkInvestigation() throws {

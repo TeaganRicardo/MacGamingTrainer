@@ -11,11 +11,11 @@ final class Hades2SaveCodec: SaveEditorCodec {
     private let reference: URL?
     var storyHash: String? { Hades2SaveSources.storyHash(reference) }
     var hasStoryDeclaration: Bool { storyHash != nil }
-    let readInvestigationFile: (URL) -> Data?
+    let readSourceFile: (URL) -> Data?
     init(installation: Hades2Installation, manifest: SaveObject,
-         readInvestigationFile: @escaping (URL) -> Data? = { FileManager.default.contents(atPath: $0.path) }) {
+         readSourceFile: @escaping (URL) -> Data? = { FileManager.default.contents(atPath: $0.path) }) {
         self.installation = installation
-        self.readInvestigationFile = readInvestigationFile
+        self.readSourceFile = readSourceFile
         reference = Hades2SaveSources.reference(in: manifest)
     }
 
@@ -54,7 +54,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
 
     func rewardSources() throws -> Hades2SaveSources {
         if let capture { return try capture.get() }
-        let result = Result { try Hades2SaveSources(installation: installation, reference: reference) }
+        let result = Result { try Hades2SaveSources(installation: installation, reference: reference, read: readSourceFile) }
         capture = result
         return try result.get()
     }
@@ -318,11 +318,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             || edited.contains("quest:" + claim.name) || edited.contains("questObservation:QuestsCompleted:" + claim.name) {
             throw Hades2SaveReward.conflict
         }
-        for claim in document.claims {
-            try raw.check(claim.completed)
-            if !claim.policy.ignoreLast { try raw.check(Hades2SaveReward.last) }
-            for path in claim.policy.callbackPaths { try raw.check(path) }
-        }
+        for claim in document.claims { try claim.check(raw) }
         let afterGifts = file
         _ = try Hades2SaveReward.project(document.claims, in: &file)
         if let plan, !plan.caches.isEmpty {

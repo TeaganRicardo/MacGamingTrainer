@@ -276,11 +276,13 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 }
                 if edit.unchanged {
                     let prior = try dispatch("save_editor_review", params: input)
+                    let raw = Hades2SaveAdvanced.RawPaths(edit.rootLeaves ?? [edit])
                     for action in prior["actions"] as! [SaveObject] {
                         let id = action["id"] as! String
                         if id.hasPrefix("dialogueReset:") {
-                            try Hades2SaveDialogueReset.check(String(id.dropFirst("dialogueReset:".count)),
-                                raw: .init(edit.rootLeaves ?? [edit]))
+                            try Hades2SaveDialogueReset.check(String(id.dropFirst("dialogueReset:".count)), raw: raw)
+                        } else if id.hasPrefix("questClaim:") {
+                            try Hades2SaveReward(id, file: document.file, source: codec.rewardSources()).check(raw)
                         }
                     }
                     verb = "save_editor_unstage"

@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 
 CASES = (
-    "quest_rewards",
     "workspace",
 )
 TESTS = Path(__file__).resolve().parent

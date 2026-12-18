@@ -33,6 +33,7 @@ from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_save_quest_workflow import exercise as check_quest_workflow
+from hades2_save_quest_rewards import exercise as check_quest_rewards
 from hades2_save_container_contract import exercise as check_container_contract
 from hades2_save_native_source_refresh import exercise as check_source_refresh
 from hades2_save_advanced_contract import exercise as check_advanced_contract
@@ -346,6 +347,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("entity_workspace", lambda ui: check_entity_workspace(ui.with_name("hades2-save-worker"))),
         ("field_meanings", lambda ui: check_field_meanings(ui.with_name("hades2-save-worker"))),
         ("narrative_edits", lambda ui: check_narrative_edits(ui.with_name("hades2-save-worker"))),
+        ("quest_rewards", lambda ui: check_quest_rewards(ui.with_name("hades2-save-worker"))),
         ("quest_workflow", lambda ui: check_quest_workflow(ui.with_name("hades2-save-worker"))),
         ("container_contract", lambda ui: check_container_contract(ui.with_name("hades2-save-worker"))),
         ("investigation", lambda ui: check_investigation(ui.with_name("hades2-save-worker"))),
