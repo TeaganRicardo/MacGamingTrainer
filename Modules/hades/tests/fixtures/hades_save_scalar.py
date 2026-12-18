@@ -19,6 +19,7 @@ def check_scalar(saves, snapshots, request, run):
     prior = roots(state, *extra)
     (saves / "Profile1.sav").write_bytes(build_save(state=state, extra=extra))
     destination = saves / "Profile2.sav"
+    destination.write_bytes(build_save(371, "unchanged-before-scalar"))
     untouched = {path: path.read_bytes() for path in saves.iterdir()}
     before_snapshots = {path.parent.name for path in snapshots.glob("*/manifest.json")}
     second = "0/1/1/3"
