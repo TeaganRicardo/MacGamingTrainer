@@ -47,8 +47,12 @@ driver and synthetic writer. Twenty-two SGB1 inputs cover literal and match-base
 LZ4, exact header-only edits, ordered Lua bytes after mutation, raw strings
 and numeric bits, depth and size bounds, bad headers and checksums. Malformed
 documents must emit their exact refusal and produce no edited copy. Hades
-snapshot naming is Swift-only; the shared Python transaction fixture still
-checks verified backup/restore and the legacy editor still has separate tests.
+snapshot naming is Swift-only. The same portable provider entry now drives
+Swift backup and live restore with the Hades manifest's actual membership rules.
+It verifies the restored and previous-snapshot bytes for every owned file,
+keeps the log untouched, and confirms no pending restore is left. This replaces
+the legacy-only `test_hades_save_provider.py`; the legacy editor transaction
+comparisons are separate.
 
 The Swift editor progression and reward cases, run separately by
 `test_hades_worker_save_replay.py` after a shared compile, check the written SGB1
