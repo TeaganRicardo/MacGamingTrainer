@@ -1,9 +1,7 @@
 """Round-trip Hades I native catch and objective ledgers through the Swift Save Editor."""
 
-from hashlib import sha256
-import json
-
 from hades_save import Entries, build_save, check_edited_save, roots
+from hades_save_evidence import typed_counter, verified_checkpoint
 
 
 def check_records(saves, snapshots, request, run):
@@ -28,8 +26,7 @@ def check_records(saves, snapshots, request, run):
         return request(label, "save_editor_" + action, workspaceId="$open", baselineGeneration="$open", **params)
 
     def stage(label, key, value):
-        typed = {"luaType": "boolean", "value": value} if isinstance(value, bool) else {"luaType": "number", "value": float(value)}
-        return edit(label, "stage", operation="set", entryId=key, value=typed)
+        return edit(label, "stage", operation="set", entryId=key, value=typed_counter(value))
 
     opened = request("open", "save_editor_open", source=source, target=target)
     replies = run(
@@ -67,15 +64,7 @@ def check_records(saves, snapshots, request, run):
     applied = result["apply"]
     assert applied["verified"] and applied["changeCount"] == 9
     assert (saves / "Profile1.sav").read_bytes() == raw
-    checkpoint = snapshots / applied["previousSnapshotId"]
-    inventory = json.loads((checkpoint / "manifest.json").read_bytes())
-    assert (inventory["gameId"], inventory["snapshotId"]) == ("hades", checkpoint.name)
-    files = checkpoint / "files"
-    listed = {files / row["rootId"] / row["relativePath"]: row for row in inventory["files"]}
-    assert {path for path in files.rglob("*") if path.is_file()} == listed.keys()
-    for path, row in listed.items():
-        data = path.read_bytes()
-        assert (len(data), sha256(data).hexdigest()) == (row["size"], row["sha256"])
+    files = verified_checkpoint(snapshots, applied["previousSnapshotId"])
     assert (files / "main/Profile2.sav").read_bytes() == previous
     final = {
         "CaughtFish": {unchanged_fish: 1, "FutureFish": 7}, "TotalCaughtFish": {fish: 12},

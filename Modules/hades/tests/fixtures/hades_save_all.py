@@ -1,17 +1,13 @@
 """Compare every ordinary Hades I Save page to a fixed historical workspace result."""
 
-import gzip
-import json
-from pathlib import Path
-
 from hades_save import Entries, build_save, root_state
+from hades_save_evidence import captured_results, check_results
 
 
 def check_all(saves, request, run):
     # All 22 results were verified against both the historical workspace at
     # 7ae5f136 and the Swift Save stack. Only the two per-open IDs vary.
-    with gzip.open(Path(__file__).with_name("hades_save_all_pages.json.gz"), "rt", encoding="utf-8") as stream:
-        expected = json.load(stream)["results"]
+    expected = captured_results("hades_save_all_pages.json.gz")
     state = root_state()
     game = state["GameState"]
     # Prophecy progress is a new Swift semantic projection, verified through
@@ -73,12 +69,8 @@ def check_all(saves, request, run):
         "nextOffset": combined["nextOffset"] - 1, "total": combined["total"] - 1,
     }}
     generation = opened["result"]["baselineGeneration"]
-    workspace = opened["result"]["workspaceId"]
     assert actual.keys() == expected.keys()
-    for label, saved in expected.items():
-        assert actual[label]["ok"], (label, actual[label])
-        result = json.dumps(actual[label]["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
-        assert json.loads(result) == saved, label
+    check_results(opened["result"], actual, expected)
     ids = [row["id"].replace(generation, "$open") for q in pages for row in actual[q["id"]]["result"]["rows"]]
     assert len(ids) == len(set(ids)) == total
     assert {"resource:MetaPoints", "mirror:1", "aspectRank:SwordWeapon:2", entry("GameState", "WeaponUnlocks", "SwordWeapon", 2),

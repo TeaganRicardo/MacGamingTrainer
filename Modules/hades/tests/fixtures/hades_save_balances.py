@@ -1,26 +1,25 @@
-"""Hades I balance aliases and independent lifetime records, with a separate Python oracle."""
+"""Hades I native balance aliases and independent lifetime records, including exact edited bytes."""
 
-from games.hades import save_values
-from games.hades.save_document import HadesSaveDocument, encode_lua, HadesSaveValueError
-from games.hades.save_workspace import HadesSaveWorkspace, resource_catalog
-from hades_save import Entries, RawNumber, build_save
-from hades_save_comparison import compare_stored_rows, environment
+import json
+from pathlib import Path
+
+from hades_save import Entries, RawNumber, build_save, check_edited_save, roots
+from hades_save_evidence import captured_results, check_results, typed_counter, verified_checkpoint
 
 
-def check_balances(home, saves, service, request, run):
+def check_balances(saves, snapshots, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
-    oracle, py_service = environment(home / "balances", running=True)
-    ids = [item["id"] for item in resource_catalog("en")]
+    catalog = Path(__file__).resolve().parents[2] / "data/resource_catalog.json"
+    ids = [row["id"] for row in json.loads(catalog.read_bytes())]
     balances = Entries([("MetaPoints", 10), ("GiftPoints", 2), ("GiftPoints", 3), ("LockKeys", True),
                         ("LockKeys", 8), (b"\x80", 14), ("Unknown", 1), ("SuperGems", -2), ("SuperLockKeys", 0)])
     game = {"Resources": balances, "LifetimeResourcesGained": dict.fromkeys(ids, 7),
             "LifetimeResourcesSpent": dict.fromkeys(ids, 3)}
     raw = build_save(state={"GameState": game}, extra=(b"\xff", RawNumber("010000000000f87f")))
     previous = build_save(543)
-    for folder in (saves, oracle):
-        (folder / "Profile1.sav").write_bytes(raw)
-        (folder / "Profile2.sav").write_bytes(previous)
+    (saves / "Profile1.sav").write_bytes(raw)
+    (saves / "Profile2.sav").write_bytes(previous)
 
     def edit(label, op, **params):
         return request(label, "save_editor_" + op, workspaceId="$open", baselineGeneration="$open", **params)
@@ -29,7 +28,7 @@ def check_balances(home, saves, service, request, run):
         return edit(label, "query", domain="resources", **params)
 
     def stage(label, path, value):
-        wire = value if isinstance(value, dict) else save_values.typed(value)
+        wire = value if isinstance(value, dict) else typed_counter(value)
         return edit(label, "stage", entryId=path, operation="set", value=wire)
 
     inventory, gains, spent = ["p:$open:0/1/" + key for key in ("1", "3", "5")]
@@ -65,30 +64,27 @@ def check_balances(home, saves, service, request, run):
                            *batch, *conflicts, *denied, edit("retained", "review", language="zh-CN"),
                            apply, apply, stage("stale", physical, 255))
     actual = {r["id"]: r for r in replies}
-    ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
-    compare_stored_rows(ws, opened, batch, actual)
+    expected = captured_results("hades_save_balance_receipts.json.gz")
+    assert {item["id"] for item in batch} == expected.keys()
+    check_results(opened["result"], actual, expected)
     for bad in conflicts:
         assert actual[bad["id"]]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions"
-        try:
-            ws.stage(bad["params"]["entryId"].replace("$open", ws.baseline_generation),
-                     "set", bad["params"]["value"], baseline_generation=ws.baseline_generation)
-        except HadesSaveValueError:
-            pass
-        else:
-            raise AssertionError(bad["id"])
     assert not [item["id"] for item in denied if actual[item["id"]]["ok"]]
     assert actual["retained"]["result"] == actual["review"]["result"]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]
     assert applied["hot"] and applied["verified"] and applied["changeCount"] == 7
-    ws.apply(baseline_generation=ws.baseline_generation)
-    expected = HadesSaveDocument.load(oracle / "Profile2.sav")
-    saved = HadesSaveDocument.load(saves / "Profile2.sav")
-    assert saved.header == expected.header and encode_lua(saved.lua_values) == encode_lua(expected.lua_values)
+    final = {
+        "Resources": Entries([("MetaPoints", 66), ("GiftPoints", 2), ("GiftPoints", 42), ("LockKeys", True),
+                              ("LockKeys", 8), (b"\x80", 14), ("Unknown", 1), ("SuperGems", -3),
+                              ("SuperLockKeys", 0), ("Gems", 0)]),
+        "LifetimeResourcesGained": dict.fromkeys(ids, 7) | {"MetaPoints": 150},
+        "LifetimeResourcesSpent": dict.fromkeys(ids, 3) | {"MetaPoints": 13},
+    }
+    check_edited_save(saves / "Profile2.sav", roots({"GameState": final}, b"\xff", RawNumber("010000000000f87f")))
     assert (saves / "Profile1.sav").read_bytes() == raw
     sid = applied["previousSnapshotId"]
-    checkpoint = service.store.load_verified_snapshot(sid)
-    assert (checkpoint["root"] / "files/main/Profile2.sav").read_bytes() == previous
+    assert (verified_checkpoint(snapshots, sid) / "main/Profile2.sav").read_bytes() == previous
     _, unchanged, restore = run(request("open", "save_editor_open", source=target, target=target),
                                stage("same", "resource:Gems", encoded_zero),
                                request("restore", "core.save.restore", snapshotId=sid, preserveCurrent=True))
