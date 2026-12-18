@@ -25,11 +25,13 @@ staging comparison covered all eight module selections without the old Python
 trees. The unified selection preserved bytes and permissions for its 28
 non-manifest resources. This is staging evidence, not a new signed-App run.
 
-The top-level `Backend/` and three game `backend/` trees still contain
-historical implementation and comparison inputs. Some declared assets also
-live under a module's `backend/` path at this revision. Do not remove those
-files while such a declaration or a test still uses them. The Reference
-module has no Python backend. `Sources/Backend/` is the active Swift worker.
+The top-level `Backend/` and three game `backend/` source trees still
+contain historical Python implementation used by comparison tests. No
+non-Python assets remain under `Modules/*/backend/`. The Hades Lua scripts
+and symbol tables are sourced from each module's `runtime/` directory;
+their `backend/…` destinations are paths inside the built App, not source
+paths. The Reference module has no Python backend. `Sources/Backend/` is
+the active Swift worker.
 
 [#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727)
 tracks the manifest and packaging changes; [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
