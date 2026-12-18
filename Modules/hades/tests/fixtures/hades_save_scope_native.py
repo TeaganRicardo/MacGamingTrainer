@@ -2,10 +2,11 @@
 
 from hashlib import sha256
 from pathlib import Path
+import struct
 import sys
 import tempfile
 
-from hades_save import Entries, build_save, check_edited_save, root_state, roots
+from hades_save import Entries, build_save, check_edited_save, container, root_state, roots, sized
 from hades_save_evidence import typed_counter, verified_checkpoint
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -344,3 +345,77 @@ def check_workspace_edges(saves, snapshots, request, run):
     assert source.read_bytes() == original and target.read_bytes() == current
     assert sorted(snapshots.iterdir()) == inventory
     print("Hades Swift Save: all eight dirty workspaces retained, explicit close frees capacity, restart clears sessions")
+
+
+def check_mixed_workspace(saves, snapshots, request, run):
+    native = root_state()
+    game = native["GameState"]
+    before, previous = build_save(state=native), build_save(901, "independent-destination")
+    source, target = saves / SOURCE["relativePath"], saves / TARGET["relativePath"]
+    source.write_bytes(before)
+    target.write_bytes(previous)
+    marker = "combined-workspace"
+    balance, mirror, rank = "resource:MetaPoints", "mirror:1", "aspectRank:SwordWeapon:2"
+
+    def edit(label, command, **params):
+        return request(label, "save_editor_" + command, workspaceId="$open", baselineGeneration="$open", **params)
+
+    def stage(label, entry, value):
+        wire = {"luaType": "string", "value": value} if isinstance(value, str) else typed_counter(value)
+        return edit(label, "stage", entryId=entry, operation="set", value=wire)
+
+    physical = (
+        ("statistics", ("GameState", "TimesCleared"), 50),
+        ("completed", ("GameState", "CompletedRunsCache"), 6),
+        ("gift", ("GameState", "Gift", "NPC_Nyx_01", "Value"), 4),
+        ("dialogue", ("TextLinesRecord", "NyxFirstMeeting"), False),
+        ("unknown", ("GameState", "UnknownFutureField", "Marker"), marker),
+    )
+    replies = {r["id"]: r for r in run(
+        request("open", "save_editor_open", source=SOURCE, target=TARGET),
+        stage("balance-20", balance, 20), stage("balance-25", balance, 25),
+        edit("unstage", "unstage", entryId=balance), stage("balance-18", balance, 18),
+        stage("mirror", mirror, True), stage("rank", rank, 3),
+        edit("before-refusal", "review"),
+        stage("locked-selector", "aspectSelection:SwordWeapon", 4),
+        edit("after-refusal", "review"),
+        *(stage(label, occurrence(native, *path), value) for label, path, value in physical),
+        edit("before-overlap", "review"), stage("overlap", "h:completed_runs", 99),
+        edit("after-overlap", "review"), edit("apply", "apply"),
+    )}
+
+    def result(label):
+        reply = replies[label]
+        assert reply["ok"], reply
+        return reply["result"]
+
+    balance_action, = result("balance-25")["actions"]
+    assert balance_action["id"] == balance and balance_action["after"] == "25" and result("unstage")["count"] == 0
+    assert len(next(a for a in result("mirror")["actions"] if a["id"] == mirror)["effects"]) == 2
+    assert len(next(a for a in result("rank")["actions"] if a["id"] == rank)["effects"]) == 3
+    assert not replies["locked-selector"]["ok"] and result("before-refusal") == result("after-refusal")
+    conflict = replies["overlap"]
+    assert not conflict["ok"] and conflict["error"]["presentation"] == "hades.saveEditor.error.headerConflict"
+    assert result("before-overlap") == result("after-overlap")
+    assert result("after-overlap")["count"] == len(physical) + 3
+    applied = result("apply")
+    assert applied["verified"] and applied["hot"] and not applied["runtimeReloaded"]
+    assert applied["changeCount"] == len(physical) + 3 and applied["sourceSHA256"] == sha256(before).hexdigest()
+
+    game["Resources"]["MetaPoints"] = 18
+    game["MetaUpgradesUnlocked"] = dict.fromkeys(("BackstabMetaUpgrade", "FirstStrikeMetaUpgrade"), True)
+    game["WeaponUnlocks"]["SwordWeapon"] = {2: 3}
+    game["LastWeaponUpgradeData"]["SwordWeapon"] = {"Index": 2}
+    game["LastInteractedWeaponUpgrade"] = {"WeaponName": "SwordWeapon", "ItemIndex": 2}
+    for _, path, value in physical:
+        node = native
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+    header = bytearray(container(b"", compressed=b"")[8:-4])
+    struct.pack_into("<I", header, struct.calcsize("<IQ") + len(sized(b"RoomPreRun\xff")), 6)
+    check_edited_save(target, roots(native), header=bytes(header))
+    assert source.read_bytes() == before
+    backup = verified_checkpoint(snapshots, applied["previousSnapshotId"])
+    assert (backup / "main" / TARGET["relativePath"]).read_bytes() == previous
+    print("Hades Swift Save: cross-domain draft, atomic conflict refusal and one verified mixed install")
