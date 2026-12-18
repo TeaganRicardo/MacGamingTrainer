@@ -14,14 +14,18 @@ extension CoreSaveService {
             .sorted { $0.path < $1.path }
     }
 
-    func stagedState() throws -> (pending: SaveObject?, ids: Set<String>) {
+    func stagedState() throws -> (pending: SaveObject?, ids: Set<String>, marker: FileHandle?) {
         let applying = try claims()
-        var ids = Set<String>(), pending: SaveObject?
+        var ids = Set<String>(), pending: SaveObject?, marker: FileHandle?
         var markers = applying
         if try saveStat(staged) != nil { markers.append(staged) }
         for (index, url) in markers.enumerated() {
             do {
-                let payload = try BackendFiles.json(SaveDirectory(root: saveRoot).read(url.lastPathComponent))
+                let directory = try SaveDirectory(root: saveRoot)
+                let file = try directory.openFile(url.lastPathComponent)
+                let bytes = try file.readToEnd() ?? Data()
+                try directory.verify()
+                let payload = try BackendFiles.json(bytes)
                 for key in ["snapshotId", "previousSnapshotId"] {
                     if let value = payload[key] as? String, !value.isEmpty { ids.insert(value) }
                 }
@@ -32,6 +36,7 @@ extension CoreSaveService {
                 }
                 _ = try snapshot(id)
                 pending = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": time]
+                marker = file
             } catch {
                 if applying.isEmpty {
                     if error is POSIXError { throw error }
@@ -46,11 +51,11 @@ extension CoreSaveService {
             var state = pending ?? [:]
             state["indeterminate"] = true
             state["indeterminateCount"] = applying.count
-            return (state, ids)
+            return (state, ids, nil)
         }
         pending?["indeterminate"] = false
         pending?["canRetryWhileRunning"] = spec.restorePolicy == "hotPreferred"
-        return (pending, ids)
+        return (pending, ids, marker)
     }
 
     func listState() throws -> SaveObject {
@@ -96,8 +101,9 @@ extension CoreSaveService {
     }
 
     func applyStaged(expected: String?) throws -> SaveObject {
-        guard var intent = try stagedState().pending else { return ["applied": false] }
-        if intent["indeterminate"] as? Bool == true { return ["applied": false, "indeterminate": true] }
+        let observed = try stagedState()
+        guard var intent = observed.pending else { return ["applied": false] }
+        guard let held = observed.marker else { return ["applied": false, "indeterminate": true] }
         let id = intent["snapshotId"] as! String
         if let expected, expected != id { return ["applied": false] }
         let hot = try running()
@@ -109,7 +115,12 @@ extension CoreSaveService {
         // A different worker may have restaged while readiness or the snapshot
         // was checked. A stale apply must not consume that replacement.
         let claimed = try withStagedLock {
-            guard try claims().isEmpty, try saveStat(staged) != nil else { return false }
+            // The displayed time is only precise to a second. Holding the file
+            // we read distinguishes even a byte-identical restage or legacy marker.
+            var original = stat()
+            guard fstat(held.fileDescriptor, &original) == 0 else { throw savePOSIXError() }
+            defer { withExtendedLifetime(held) {} }
+            guard try claims().isEmpty, original.matches(try saveStat(staged)) else { return false }
             let marker = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
             guard marker["snapshotId"] as? String == id,
                   saveBool(marker["preserveCurrent"]) == saveBool(intent["preserveCurrent"]),

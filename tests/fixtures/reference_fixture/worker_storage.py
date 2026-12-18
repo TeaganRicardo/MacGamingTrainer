@@ -54,11 +54,12 @@ def transactions(base, run):
     run(capture, "after-capture")
     assert first.read_bytes() == b'{"formatVersion":1,"gold":42}' and sibling.read_bytes() == b'{"formatVersion":1,"gold":3}'
 
-    restaged = base / "restaged"
-    slot = restaged / "fixture/Slot1.json"
-    slot.parent.mkdir(parents=True)
-    slot.write_bytes(original)
-    run(restaged, "restaged")
+    for action in ("restaged", "restaged-identical"):
+        restaged = base / action
+        slot = restaged / "fixture/Slot1.json"
+        slot.parent.mkdir(parents=True)
+        slot.write_bytes(original)
+        run(restaged, action)
     retention(base, run)
 
 

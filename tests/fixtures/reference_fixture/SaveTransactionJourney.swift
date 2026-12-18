@@ -89,28 +89,36 @@ import Foundation
             _ = try replace(42)
             return
         }
-        if action == "restaged" {
-            let first = try service.backup().id
+        if action == "restaged" || action == "restaged-identical" {
+            let original = try file.data(), first = try service.backup().id
             try value(20).write(to: file.url)
             let second = try service.backup().id
             try value(30).write(to: file.url)
             _ = try service.restore(first, preserve: true)
+            let marker = service.saveRoot.appendingPathComponent("staged-restore.json")
+            let before = try Data(contentsOf: marker)
+            let replacement = action == "restaged-identical" ? first : second
             var replacePending = true
             let claimant = try CoreSaveService(gameID: service.gameID, spec: spec, dataDirectory: service.dataDirectory,
                                               home: home, running: {
                 if replacePending {
                     replacePending = false
                     _ = try service.restore(second, preserve: true)
+                    if replacement == first {
+                        _ = try service.manage("core.save.cancel_staged", params: [:])
+                        // A later same-second legacy marker has identical bytes.
+                        try BackendFiles.write(before, to: marker)
+                    }
                 }
                 return false
             })
             let stale = try claimant.applyStaged(expected: first)
             try require(stale["applied"] as? Bool == false, "applied a stale restore")
             try require(try file.data() == value(30), "stale restore changed the live bytes")
-            try require(try service.stagedState().pending?["snapshotId"] as? String == second, "lost newer restore")
-            let latest = try claimant.applyStaged(expected: second)
+            try require(try service.stagedState().pending?["snapshotId"] as? String == replacement, "lost newer restore")
+            let latest = try claimant.applyStaged(expected: replacement)
             try require(latest["applied"] as? Bool == true, "newer restore did not apply")
-            try require(try file.data() == value(20), "wrong restore bytes")
+            try require(try file.data() == (replacement == first ? original : value(20)), "wrong restore bytes")
             return
         }
         if action == "paired" { return try exercisePairedDraft(service, home: home) }
