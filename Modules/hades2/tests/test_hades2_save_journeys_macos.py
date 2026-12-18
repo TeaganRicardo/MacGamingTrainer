@@ -4,6 +4,14 @@ from __future__ import annotations
 
 MGT_PLATFORM = "macos"
 
+# Needs a logged-in GUI (Aqua) session; passes on hosted runners. On the
+# self-hosted Mac's LaunchDaemon (user _mgtci, no GUI session) it failed with
+# "fixture did not own its native window": the fixture needs app.isActive &&
+# window.isKeyWindow (fixtures/SaveEditorPlayerJourney.swift:161; Mac worker
+# run 50215539659). The Mac worker leaves units that run it to their hosted
+# twins (Tools/test_platform.py windows_for_test).
+MGT_MACOS_WINDOWS = 'gui-session'
+
 import sys
 from pathlib import Path
 

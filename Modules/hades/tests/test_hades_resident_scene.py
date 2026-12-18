@@ -8,6 +8,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
+from hades_catalog_contract import ordered_catalog_labels
 from hades_lua_fixture import PersistentGameLua
 from hades_scene_replay import run
 from games.hades import config
@@ -18,9 +19,8 @@ from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_swift_worker import worker_inputs  # noqa: E402
 
-MGT_PLATFORM = "both"
 MODULE = ROOT / "Modules/hades"
-raw, expected, catalogs = [], [], {}
+raw, expected = [], []
 execute = PersistentGameLua.execute
 
 
@@ -42,9 +42,6 @@ def observe(label, adapter, game, commands, reply):
         expected.append((step, state, [c for c in checks if c["id"] in ("currentScene", "hero")]))
         assert list(commands.call_args_list) == before and game.value("table.concat(effects, '|')") == effects
 
-    if label == "house":
-        for language in ("en", "zh-CN"):
-            catalogs[language] = adapter.dispatch("catalog", {"language": language}, language)
     # The repeated House edit returns an old frozen receipt: poll the actual
     # current scene after it and after each one-shot, never replay a command.
     capture(label, reply["result"] if label in ("house", "court", "start", "run", "readback", "death", "return") else None)
@@ -93,8 +90,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     assert result.returncode == 0, result.stderr
     rows = [json.loads(line) for line in result.stdout.splitlines()]
     for language in ("en", "zh-CN"):
-        ordered = {kind: [[item["id"], item["name"]] for item in catalogs[language][kind]]
-                   for kind in ("catalog", "resourceCatalog")}
+        ordered = ordered_catalog_labels(MODULE / "data", language)
         assert rows.pop(0) == {"language": language, "ordered": ordered}
         terms = json.loads((MODULE / f"frontend/Presentation/Localization/hades.{language}.json").read_text())["entries"]
         for key in ("hades.warning.runOwnedReset", "hades.warning.spawnedRewardReset"):

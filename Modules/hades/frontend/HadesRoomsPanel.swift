@@ -24,17 +24,17 @@ struct HadesGatheringPanel: View {
         let profileGeneration = model.profileDraftGeneration
         return VStack(spacing: 1) {
             TrainerLabeledControlRow(title: text("hades.gainResource"), icon: HadesResourceIcon.icon(for: resource), tint: model.canMutate ? theme.accent : theme.inactive, emphasized: false, layout: .pickerAction) {
-                let moneyDescription = HadesDescription.tooltip(model.worldDescriptions["Money"], using: localization)
+                let moneyDescription = HadesDescription.tooltip(model.workbenchDisplay.worldDescription("Money"), using: localization)
                 HadesDescriptionPopup(
                     label: text("hades.resources"), selection: $resource,
                     groups: [.init(options: [
                         .init(id: "Money", title: text("hades.money"), description: moneyDescription),
-                    ] + model.resourceCatalog.map { row in
+                    ] + model.workbenchDisplay.resources.map { row in
                         .init(id: row.id, title: row.name(language: localization.language.rawValue),
                               description: HadesDescription.tooltip(row.descriptions, using: localization))
                     })],
                     placeholder: text("hades.resources"), width: .rowAction,
-                    enabled: !model.resourceCatalog.isEmpty || moneyDescription != nil || model.canMutate
+                    enabled: !model.workbenchDisplay.resources.isEmpty || moneyDescription != nil || model.canMutate
                 )
                 TrainerNumberField(
                     text: $amount, accessibilityLabel: text("hades.gainAmount"), width: theme.resourceFieldWidth,
@@ -171,8 +171,7 @@ struct HadesRoomsPanel: View {
     private func text(_ key: String) -> String { localization.string(key) }
     private var doors: [HadesWorldDoor] { model.world?.doors ?? [] }
     private func termName(_ identifier: String) -> String {
-        model.worldTerms[identifier]?[localization.language.rawValue]
-            ?? model.worldTerms[identifier]?["en"] ?? text("hades.chamberObject")
+        model.workbenchDisplay.worldTerm(identifier, language: localization.language) ?? text("hades.chamberObject")
     }
     private func worldActionReason(_ id: String?) -> String? {
         guard let id, !id.isEmpty else { return nil }
@@ -192,7 +191,7 @@ struct HadesRoomsPanel: View {
     }
     private func worldDescription(_ id: String?) -> String? {
         guard let id else { return nil }
-        return HadesDescription.tooltip(model.worldDescriptions[id], using: localization)
+        return HadesDescription.tooltip(model.workbenchDisplay.worldDescription(id), using: localization)
     }
 
     private func worldActionRewardLabel(_ id: String) -> String {

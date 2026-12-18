@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+from time import perf_counter
 from types import SimpleNamespace
 
 MGT_PLATFORM = "macos"
@@ -28,6 +29,7 @@ from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+from hades_catalog_contract import HadesCatalogContract, SEARCH_IDS
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
 from hades_interrupted_apply import check_interrupted_apply
@@ -38,13 +40,26 @@ from hades_worker_session import check_worker_session
 from unittest.mock import patch
 
 
+def foundation_path(path):
+    """Spell a path as the Swift worker's URL.resolvingSymlinksInPath() does.
+
+    Foundation resolves links and then drops a leading /private when the rest
+    names the same file, so /private/var/x and /var/x both read /var/x. Python
+    keeps whichever spelling TMPDIR used, e.g. /private/var/... under the Mac
+    runner's LaunchDaemon, while hosted runners' /var/folders/... is already short.
+    """
+    resolved = os.path.realpath(path)
+    short = resolved.removeprefix("/private")
+    return short if short != resolved and os.path.realpath(short) == resolved else resolved
+
+
 def queries():
     yield {}
     yield {"language": "en"}
     for kind in ("boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"):
         yield {"kind": kind}
-    for query in ("  ZEUS\tLightning Strike", "普特洛克勒斯 patroclus", "AmmoBoltTrait", "not-in-the-catalog"):
-        yield {"query": query}
+    for query in SEARCH_IDS:
+        yield {"query": query, **({"language": "en"} if query == "宙斯 闪电攻击" else {})}
     for key in ("kind", "language", "query"):
         yield {key: None}
 
@@ -52,8 +67,11 @@ def queries():
 with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     root = Path(temporary)
     binary = root / "worker"
+    started = perf_counter()
     build_worker("hades", binary, optimize=False)
+    print(f"mgt_hades_catalog_compile build=shipping-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     manifest = load_manifest("hades").runtime
+    catalog_contract = HadesCatalogContract(manifest.source_path.parent / "data")
     requests = [{"id": "hi", "command": "hello", "params": {}}]
     requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
     requests.append(requests[1])  # A replay gets a distinct consumable frame.
@@ -124,7 +142,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     try JSONSerialization.data(withJSONObject: result).write(to: URL(fileURLWithPath: args[4]))
     """))
     host = root / "host"
+    started = perf_counter()
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
+    print(f"mgt_hades_catalog_compile build=host wall_seconds={perf_counter() - started:.3f}", flush=True)
     # The Host can double as a selected, incompatible synthetic process. A
     # unique filename and path keep the probe independent of all real games.
     fixture = root / "module.json"
@@ -200,6 +220,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             adapter.locate_process = lambda: (host_result["pid"], str(launcher))
             # Replay the same in-place version change in the Python oracle.
             text.write_text("synthetic-build")
+        catalog_requests = {}
         for request, actual in zip(batch, host_result["replies"], strict=True):
             if request["id"] == "refresh-diagnose":
                 text.write_text("changed-build")
@@ -210,7 +231,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                 probe_lldb_python=lambda: (False, "hades.diagnostics.detail.notAvailable"),
                 probe_rosetta=lambda: (False, "hades.diagnostics.detail.notAvailable"),
             ):
-                expected = router.handle(request)
+                if request["command"] == "catalog":
+                    rid, params = request["id"], request["params"]
+                    previous = catalog_requests.setdefault(rid, request)
+                    if request != previous:
+                        expected = router.core_error_reply(
+                            rid, "duplicate_conflict", "request id was reused with different content"
+                        )
+                    elif any(value is None for value in params.values()):
+                        expected = router.error_reply(
+                            rid, "invalid_value", "hades.error.invalidValue", router._state_for_error()
+                        )
+                    else:
+                        expected = {
+                            **router._envelope(rid, True),
+                            "targetScope": {"kind": "independent"},
+                            "result": catalog_contract.result(params),
+                        }
+                else:
+                    expected = router.handle(request)
             if request["id"].endswith("diagnose"):
                 assert actual["ok"], actual
                 report = actual["result"]["diagnostics"]
@@ -229,6 +268,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                         reference["detail"] = check["detail"]
                     if reference["id"] in ("nativeMailbox", "rosetta"):
                         reference["status"] = "unknown"
+                    # A selected game is named by its resolved kernel path;
+                    # an unselected install keeps the HOME spelling.
+                    if selected and reference["id"] == "install" and reference["ok"]:
+                        reference["detail"] = foundation_path(reference["detail"])
+                    if selected and reference["id"] == "process" and reference["ok"]:
+                        pid, executable = reference["detailArguments"]
+                        reference["detailArguments"] = [pid, foundation_path(executable)]
                 assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
         return home, launcher
@@ -250,7 +296,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     hello, catalog = invoke(home, host, requests[:2], worker=moved / "Contents/Helpers/hades-worker",
                             module=packaged / "Modules/hades/module.json")["replies"]
     assert hello["ok"] and hello["result"]["game"] == manifest.public_metadata()
-    assert catalog["ok"] and catalog["result"]
+    assert catalog["ok"] and catalog["result"] == catalog_contract.result({})
 
     run(0, requests)
     current = default_preferences()
