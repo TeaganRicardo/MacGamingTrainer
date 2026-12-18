@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 
+from macos_fixture_watchdog_reporting import main as check_watchdog_reporting
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 
 sys.path.insert(0, str(ROOT / "Backend"))
@@ -192,4 +193,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        watchdog_status = check_watchdog_reporting()
+    finally:
+        main()
+    sys.exit(watchdog_status)

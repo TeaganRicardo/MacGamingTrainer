@@ -63,12 +63,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
 declared = load_command_rows(ROOT / "Modules/deadcells/module.json")
+swift_only = {"item_description_catalog", "workshop_catalog", "export_workshop"}
+assert swift_only <= {row["name"] for row in declared}
 save_editor = {spec.name for spec in save_editor_command_specs(
     open_timeout=35.0, open_inner=0.0, operation_timeout=30.0, operation_inner=0.0,
     default_timeout=30.0, close_timeout=10.0,
 )}
 assert save_editor == {row["name"] for row in declared if row["name"].startswith("save_editor_")}
-assert [row for row in declared if row["name"] not in save_editor] == json.loads(json.dumps(command_metadata()))
+legacy_rows = [row for row in declared if row["name"] not in (swift_only | save_editor)]
+assert legacy_rows == json.loads(json.dumps(command_metadata()))
 check_command_budget_audit("deadcells")
 # A readiness poll cannot write; restoring is a trusted command even before connection.
 commands = {command["name"]: command for command in command_metadata()}
