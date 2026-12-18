@@ -187,9 +187,8 @@ compile_swift_modules() {
         if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
             arguments+=(-D MGT_DEVELOPMENT_WORKER)
         fi
-        if [[ "$mode" == "typecheck" ]]; then
-            arguments+=(-strict-concurrency=targeted -warnings-as-errors)
-        fi
+        # The optimized compiler also enforces the semantic frontend gate.
+        arguments+=(-strict-concurrency=targeted -warnings-as-errors)
         local search_paths=()
         IFS=',' read -r -a search_paths <<< "$dependencies"
         for dependency in ${search_paths[@]+"${search_paths[@]}"}; do
@@ -228,13 +227,13 @@ compile_swift_modules() {
     done < "$SWIFT_MODULE_ORDER"
 }
 
-# Compiler preflight is shared by normal builds and the lightweight PR path.
-for arch in "${ARCHITECTURES[@]}"; do
-    # Semantic preflight catches cross-file access/type errors before the
-    # optimized compiler path, where SwiftUI failures can otherwise crash with
-    # an unhelpful constraint-solver stack dump.
-    compile_swift_modules typecheck "$arch"
-done
+# The lightweight command still checks every frontend independently. A full
+# build checks those same inputs in its strict optimized compile instead.
+if [[ "$BUILD_MODE" == "typecheck" ]]; then
+    for arch in "${ARCHITECTURES[@]}"; do
+        compile_swift_modules typecheck "$arch"
+    done
+fi
 "$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
 record_build_timing "swift-typecheck"
 
@@ -243,6 +242,15 @@ if [[ "$BUILD_MODE" == "typecheck" ]]; then
         "$APP_NAME" "$BUILD_SELECTION" "${ARCHITECTURES[*]}"
     exit 0
 fi
+
+ARCH_BINARIES=()
+for arch in "${ARCHITECTURES[@]}"; do
+    binary="$GENERATED_DIR/$EXECUTABLE.$arch"
+    compile_swift_modules optimized "$arch" "$binary"
+    ARCH_BINARIES+=("$binary")
+done
+
+record_build_timing "swift-optimized-frontend"
 
 rm -rf "$APP"
 mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
@@ -285,13 +293,6 @@ fi
     --source-root "$ROOT" --selection-manifest "$NORMALIZED_MANIFEST"
 
 record_build_timing "package-runtime"
-
-ARCH_BINARIES=()
-for arch in "${ARCHITECTURES[@]}"; do
-    binary="$GENERATED_DIR/$EXECUTABLE.$arch"
-    compile_swift_modules optimized "$arch" "$binary"
-    ARCH_BINARIES+=("$binary")
-done
 
 assemble_executable() {
     local destination="$1"
