@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Preserve unknown fields, numeric spellings and document order when editing
@@ -133,7 +134,7 @@ struct DeadCellsJSON {
             // NSNumber.stringValue rounds floating-point output and drops integral ".0".
             let token: String
             if CFGetTypeID(value) == CFBooleanGetTypeID() { token = String(value.boolValue) }
-            else if CFNumberIsFloatType(value) { token = String(value.doubleValue) }
+            else if ["d", "f"].contains(String(cString: value.objCType)) { token = String(value.doubleValue) }
             else { token = value.stringValue }
             result.append(contentsOf: token.utf8)
         }

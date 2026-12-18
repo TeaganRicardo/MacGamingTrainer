@@ -138,6 +138,14 @@ func saveStat(_ url: URL) throws -> stat? {
 }
 
 extension stat {
+    var saveModificationTime: timespec {
+        #if os(Linux)
+        return st_mtim
+        #else
+        return st_mtimespec
+        #endif
+    }
+
     var saveKind: mode_t { st_mode & S_IFMT }
     func matches(_ other: stat?) -> Bool { st_dev == other?.st_dev && st_ino == other?.st_ino }
 }

@@ -6,6 +6,7 @@ enum WorkerConfiguration {
 }
 
 switch CommandLine.arguments[2] {
+case "codec": try saveDocument()
 case "progress": try saveProgress()
 case "reward": try saveReward()
 default: fatalError("Unknown Hades Save case")

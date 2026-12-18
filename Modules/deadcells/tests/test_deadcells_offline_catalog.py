@@ -8,7 +8,6 @@ import sys
 import tempfile
 import zlib
 
-MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
@@ -61,11 +60,7 @@ let input = URL(fileURLWithPath: CommandLine.arguments[1])
 do {
     let catalog: DeadCellsLiveCatalog
     if input.pathExtension == "pak" {
-        #if os(macOS)
         catalog = try .read(input)
-        #else
-        fatalError("The portable fixture takes the decoded CastleDB tables.")
-        #endif
     } else {
         let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: input)) as! [String: Any]
         catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,
@@ -222,14 +217,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     main.write_text(HARNESS)
     binary = work / "catalog"
     sources = [WORKSHOP / "DeadCellsLiveCatalog.swift"]
-    if sys.platform == "darwin":
-        sources += [WORKSHOP / name for name in (
-            "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
-            "CastleDatabase.swift", "WorkshopRule.swift",
-        )]
-        sources += [WORKER / "DeadCellsJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
-                    ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
-    compile_swift_test(modules=[], flags=(), harness_sources=[main, *sources], output=binary)
+    sources += [WORKSHOP / name for name in (
+        "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
+        "CastleDatabase.swift", "WorkshopRule.swift",
+    )]
+    sources += [WORKER / "DeadCellsJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
+                ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
+    flags = ("-I", ROOT / "tests/fixtures/linux-headers") if sys.platform == "linux" else ()
+    compile_swift_test(modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
 
     def read(name, data):
         file = work / name
@@ -255,14 +250,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     assert ids(read("pinned.json", json.dumps({"rows": full, "names": {}}).encode())["blueprintChoices"]) == (
         pinned_gear + pinned_outfits
     )
-    if sys.platform == "darwin":
-        for version in (0, 1):
-            result = read(f"v{version}.pak", archive(rows, names, version))
-            verify(result)
-            assert result == direct
-        bad = archive(rows, names, corrupted_mo=True)
-        assert read("bad-mo.pak", bad) == {"error": "Invalid game localization catalog."}
-        checked = archive(rows, names)
-        corrupted = checked[:-1] + bytes((checked[-1] ^ 1,))
-        assert read("invalid-catalog.pak", corrupted) == {"error": "Game asset lang/main.zh.mo failed its checksum."}
+    for version in (0, 1):
+        result = read(f"v{version}.pak", archive(rows, names, version))
+        verify(result)
+        assert result == direct
+    bad = archive(rows, names, corrupted_mo=True)
+    assert read("bad-mo.pak", bad) == {"error": "Invalid game localization catalog."}
+    checked = archive(rows, names)
+    corrupted = checked[:-1] + bytes((checked[-1] ^ 1,))
+    assert read("invalid-catalog.pak", corrupted) == {"error": "Game asset lang/main.zh.mo failed its checksum."}
 print("Dead Cells offline catalog: independent picker, rarity and localization vectors passed")

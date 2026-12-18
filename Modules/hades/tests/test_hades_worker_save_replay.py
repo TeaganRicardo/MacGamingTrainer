@@ -10,6 +10,7 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
+from hades_worker_save_codec import exercise as codec
 from hades_worker_save_progress import exercise as progress
 from hades_worker_save_reward import exercise as reward
 from swift_test_compiler import compile_swift_test
@@ -31,12 +32,13 @@ def main():
             *sorted((backend / "Save").glob("*.swift")),
             worker / "HadesLuaBrowser.swift", worker / "HadesCatalog.swift",
             *sorted(worker.glob("HadesSave*.swift")),
+            fixtures / "SaveDocumentProbe.swift",
             fixtures / "SaveProgressProbe.swift",
             fixtures / "SaveRewardProbe.swift",
             harness,
         ])
         failures = []
-        for case in (progress, reward):
+        for case in (progress, reward, codec):
             try:
                 case(binary)
             except Exception:

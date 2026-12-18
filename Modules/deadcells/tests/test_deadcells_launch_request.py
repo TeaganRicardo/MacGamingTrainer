@@ -4,7 +4,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-MGT_PLATFORM = "both"
 MODULE = Path(__file__).resolve().parents[1]
 
 HARNESS = """

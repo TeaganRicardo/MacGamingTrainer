@@ -27,7 +27,7 @@ struct Hades2SaveProvider: SaveProvider {
               let main = files.first(where: { $0.key.relativePath == name + ".sav" }) else { return nil }
         guard let temp = files.first(where: { $0.key.relativePath == name + "_Temp.sav" }),
               let marker = files.first(where: { $0.key.relativePath == name + ".v.sav" }) else { return main }
-        guard let a = try? saveStat(marker.url)?.st_mtimespec, let b = try? saveStat(main.url)?.st_mtimespec else {
+        guard let a = try? saveStat(marker.url)?.saveModificationTime, let b = try? saveStat(main.url)?.saveModificationTime else {
             return nil
         }
         return (a.tv_sec, a.tv_nsec) > (b.tv_sec, b.tv_nsec) ? temp : main

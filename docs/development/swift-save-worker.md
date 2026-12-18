@@ -42,7 +42,7 @@ to a game. A codec passing a case is not a product switch.
   supplied separate desired/observed state and lost-receipt evidence. A repeated
   response in one session does not authorize reissuing a write after restart.
 - **Hades (#1370).** `test_hades_save_document.py` and
-  `test_hades_worker_save_provider.py` compare decoded Lua streams to the independent
+  `test_hades_worker_save_replay.py` compare decoded Lua streams to the independent
   writer in `fixtures/hades_save.py`. Preserve duplicate and type-distinct keys,
   allocation counts, binary strings, scalar bits and extra roots. The Python case
   edits one sibling; the Swift case increments the header counter and appends a root.
