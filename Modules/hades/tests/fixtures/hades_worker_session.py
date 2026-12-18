@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from time import perf_counter
 from unittest.mock import patch
 
 import build_swift_worker
@@ -22,9 +23,13 @@ def check_worker_session(root, launcher, invoke, steam_id):
     home = root / "session"
     home.mkdir()
     with patch.object(build_swift_worker, "runtime_source_files", files):
+        started = perf_counter()
         build_swift_worker.build_worker("hades", worker, optimize=False)
+        print(f"mgt_hades_catalog_compile build=session-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
+    started = perf_counter()
     subprocess.run(["swiftc", build_swift_worker.ROOT / "tests/fixtures/swift/BootstrapChild.swift",
                     "-o", home / "Child"], check=True, timeout=90)
+    print(f"mgt_hades_catalog_compile build=session-child wall_seconds={perf_counter() - started:.3f}", flush=True)
 
     commands = ["launch", "connect", "connect", "status", "connect", "observe_status", "diagnostics",
                 "disconnect", "connect", "set_feature", "status", "connect", "status", "disconnect"]

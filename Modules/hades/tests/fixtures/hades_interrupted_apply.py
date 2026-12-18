@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+from time import perf_counter
 from unittest.mock import patch
 
 import build_swift_worker
@@ -33,7 +34,9 @@ def check_interrupted_apply(root, host, manifest, fixture, invoke, binary):
     home = root / "interrupted"
     oracle = root / "oracle-interrupted"
     worker = root / "interrupted-worker"
+    started = perf_counter()
     build_interrupted_worker(worker)
+    print(f"mgt_hades_catalog_compile build=interrupted-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     module = root / "interrupted.json"
     metadata = json.loads(fixture.read_bytes())
     metadata["saveManagement"]["roots"][0]["path"] = "~/saves"

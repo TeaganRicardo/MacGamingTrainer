@@ -107,6 +107,10 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         assert "saveManagement" not in minimal_normalized
         manifest_path.write_text(json.dumps(base_manifest), encoding="utf-8")
 
+        from reference_command_metadata_checks import check_reference_editor_budgets
+
+        check_reference_editor_budgets(project)
+
         resources = Path(td) / "Reference.app/Contents/Resources"
         runtime = stage_project(project, resources)
         assert (resources / "Modules" / MODULE_ID / "commands.json").read_bytes() == (module / "commands.json").read_bytes()

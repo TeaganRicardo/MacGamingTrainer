@@ -13,8 +13,8 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from reference_module_project import MODULE_ID, ROOT, create_project, tool
-from test_headless_backend import run as headless
-from test_swift_worker_development import BUILDER, exercise
+from headless_backend_fixture import run as headless
+from swift_worker_development_fixture import BUILDER, exercise
 
 
 def summary(values):
