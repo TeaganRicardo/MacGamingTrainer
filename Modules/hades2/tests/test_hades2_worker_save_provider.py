@@ -1,4 +1,4 @@
-"""Read the same synthetic Hades II profile trees and SGB1 headers in Swift and Python."""
+"""Check Hades II Swift profile selection and snapshot labels against fixed SGB1 fixtures."""
 
 import json
 import os
@@ -9,76 +9,101 @@ import tempfile
 import zlib
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
-from core.save_resolution import ResolvedSaveFile, SaveProviderContext
-from games.hades2.save_document import Hades2SaveHeader, _encode_container
-from games.hades2.save_provider import Hades2SaveProvider, editor_default_source
+sys.path.insert(0, str(ROOT / "tests"))
+
 from macos_fixture_policy import launch_fixture
 from swift_test_compiler import compile_swift_test
 
+
 def saves():
-    def make(version, where, current_map):
-        header = Hades2SaveHeader(version, 7, 2**64 - 1, where, 15, 5, 16, 30, 100 if version == 18 else None,
-                                  1, 0, ("Test", "试验🌙"), current_map, "End")
-        return _encode_container(header, b"opaque-metadata-only")
+    def text(value):
+        data = value.encode()
+        return struct.pack("<I", len(data)) + data
 
     def checked(body):
         return b"SGB1" + struct.pack("<I", zlib.adler32(body)) + body
 
+    def make(version, where, current_map):
+        # The provider consumes only the header; a real codec must not be needed to read it.
+        opaque = b"opaque-metadata-only"
+        return checked(
+            struct.pack("<HHQ", version, 7, 2**64 - 1) + text(where)
+            + struct.pack("<IIII", 15, 5, 16, 30) + (struct.pack("<I", 100) if version == 18 else b"")
+            + b"\x01\x00" + struct.pack("<I", 2) + text("Test") + text("试验🌙")
+            + text(current_map) + text("End") + struct.pack("<I", len(opaque)) + opaque
+        )
+
+    def case(name, files, source=None, places=None, *, delta=0, roots=("main",)):
+        selection = {"rootId": "main", "relativePath": source} if source else None
+        snapshot = {"defaultName": None, "nameDetails": []}
+        if places:
+            en, cn = places
+            en_details = ["Night 15", en, "Grasp 30", "Fear 16"]
+            cn_details = ["第15夜", cn, "悟性 30", "恐惧 16"]
+            en_name = f"2026-12-13 01:25 · Night 15 · {en}"
+            snapshot = {
+                "defaultName": en_name, "nameDetails": en_details,
+                "localizedPresentation": {
+                    "en": {"name": en_name, "details": en_details},
+                    "zh-CN": {"name": f"2026-12-13 01:25 · 第15夜 · {cn}", "details": cn_details},
+                },
+            }
+        return name, files, delta, roots, {"source": selection, "snapshot": snapshot}
+
+    main_name = "Profile1.sav"
+    temp_name = "Profile1_Temp.sav"
+    crossroads = ("The Crossroads", "三岔路口")
     main = make(17, "Home", "Hub_Main")
     temp = make(18, "Away", "暂存")
-    valid = {"activeProfile": b"SGB1\x08\0\0\0Profile1", "Profile1.sav": main}
-    both = dict(valid, **{"Profile1_Temp.sav": temp, "Profile1.v.sav": b""})
-    yield valid, 0, False
-    yield valid, 0, True
-    yield dict(valid, **{"Profile1_Temp.sav": temp}), 0, False
-    for delta in (-1, 0, 1):
-        yield both, delta, False
-    for invalid in (b"", b"broken", b"SGB1\x0a\0\0\0Profile1", b"SGB1\x08\0\0\0ProfileX"):
-        yield dict(valid, activeProfile=invalid), 0, False
-    yield {"activeProfile": valid["activeProfile"], "Profile1_Temp.sav": temp}, 0, False
-    for document in (make(18, "Away", ""), main[:-2], checked(main[8:30]), checked(b"\x13\0" + main[10:]),
-                     checked(main[8:20] + b"\xff" * 4 + main[24:]), checked(main[8:24] + b"\xff" + main[25:])):
-        yield dict(valid, **{"Profile1.sav": document}), 0, False
+    valid = {"activeProfile": b"SGB1\x08\0\0\0Profile1", main_name: main}
+    both = {**valid, temp_name: temp, "Profile1.v.sav": b""}
+    yield case("valid", valid, main_name, crossroads)
+    yield case("ambiguous-roots", valid, places=crossroads, roots=("main", "peer"))
+    yield case("temp-without-marker", {**valid, temp_name: temp}, main_name, crossroads)
+    yield case("older-marker", both, main_name, crossroads, delta=-1)
+    yield case("same-time-marker", both, main_name, crossroads)
+    yield case("newer-marker", both, temp_name, ("暂存", "暂存"), delta=1)
+    for name, invalid in (
+        ("empty-marker", b""), ("malformed-marker", b"broken"),
+        ("marker-length", b"SGB1\x0a\0\0\0Profile1"), ("unknown-profile", b"SGB1\x08\0\0\0ProfileX"),
+    ):
+        yield case(name, {**valid, "activeProfile": invalid})
+    yield case("temp-without-main", {"activeProfile": valid["activeProfile"], temp_name: temp})
+    yield case("location-fallback", {**valid, main_name: make(18, "Away", "")}, main_name, ("Away", "Away"))
+    for name, document in (
+        ("truncated-block", main[:-2]), ("truncated-header", checked(main[8:30])),
+        ("unsupported-version", checked(b"\x13\0" + main[10:])),
+        ("invalid-location-length", checked(main[8:20] + b"\xff" * 4 + main[24:])),
+        ("invalid-location-utf8", checked(main[8:24] + b"\xff" + main[25:])),
+    ):
+        # The path can still be selected, but an invalid header cannot supply snapshot metadata.
+        yield case(name, {**valid, main_name: document}, main_name)
 
 
 def exercise(binary):
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-slots-") as directory:
-        base = Path(directory)
-        cases = base / "cases"
-        for language, title in {"en": "The Crossroads", "zh-CN": "三岔路口"}.items():
-            text = base / "Game.app/Contents/Resources/Content/Game/Text" / language / "HelpText.sjson"
-            text.parent.mkdir(parents=True)
-            text.write_text(f'{{ Id = "Home" DisplayName = "{title}" }}')
-        provider = Hades2SaveProvider(SaveProviderContext(ROOT / "Modules/hades2", game_path=base / "Game.app"))
+        cases = Path(directory) / "cases"
         created = "2026-12-13T01:25:13Z"
         expected = []
-        for index, (data, delta, duplicate) in enumerate(saves()):
-            files = []
-            for key in (["main", "peer"] if duplicate else ["main"]):
-                root = cases / f"{index:02}" / key
+        for index, (name, data, delta, roots, result) in enumerate(saves()):
+            for key in roots:
+                root = cases / f"{index:02}-{name}" / key
                 root.mkdir(parents=True)
-                for name, contents in data.items():
-                    path = root / name
+                for filename, contents in data.items():
+                    path = root / filename
                     path.write_bytes(contents)
-                    stamp = 1_725_000_000_000_000_000 + (delta if name == "Profile1.v.sav" else 0)
+                    stamp = 1_725_000_000_000_000_000 + (delta if filename == "Profile1.v.sav" else 0)
                     os.utime(path, ns=(stamp, stamp))
-                    files.append(ResolvedSaveFile(key, name, path))
-            members = tuple(item for item in files if item.root_id == "main")
-            snapshot = provider.describe_snapshot(members, created)
-            # The shipped worker uses English for the unlocalized manifest fields.
-            if "localizedPresentation" in snapshot:
-                english = snapshot["localizedPresentation"]["en"]
-                snapshot.update(defaultName=english["name"], nameDetails=english["details"])
-            expected.append({"source": editor_default_source(files), "snapshot": snapshot})
+            expected.append((name, result))
         result = launch_fixture([binary, cases, created], journey="hades2_worker_save_provider",
                                 provisional=True, check=True, capture_output=True)
         actual = json.loads(result.stdout)
         assert len(actual) == len(expected)
-        for index, (left, right) in enumerate(zip(actual, expected)):
-            assert left == right, (index, left, right)
-        print(f"Hades II Swift Save: {len(actual)} active-source and snapshot label cases match; "
+        for left, (name, right) in zip(actual, expected):
+            assert left == right, (name, left, right)
+        print(f"Hades II Swift Save: {len(actual)} active-source and snapshot label cases passed; "
               "112-field owner pagination and bilingual relationship labels passed")
+
 
 if __name__ == "__main__":
     worker = ROOT / "Modules/hades2/worker"
