@@ -1,0 +1,5 @@
+{
+  "Modules/hades/tests/test_hades_save_value_wire.py": [
+    "Modules/hades/tests/fixtures/hades_save_deep_details.py"
+  ]
+}

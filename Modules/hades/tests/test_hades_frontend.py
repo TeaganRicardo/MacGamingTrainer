@@ -2,6 +2,14 @@
 
 MGT_PLATFORM = "macos"
 
+# Needs a logged-in GUI (Aqua) session; passes on hosted runners. On the
+# self-hosted Mac's LaunchDaemon (user _mgtci, no GUI session) the native Save
+# Editor journey failed ("second apply completed") while NSXPCSharedListener
+# reported the 'ClientCallsAuxiliary' and 'HostCallsAuxiliary' connections
+# interrupted (Mac worker run 50218333089). The Mac worker leaves units that
+# run it to their hosted twins (Tools/test_platform.py windows_for_test).
+MGT_MACOS_WINDOWS = 'gui-session'
+
 import json
 import os
 from pathlib import Path
@@ -2702,12 +2710,12 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   "Duo group heading or bilingual search failed")
             let nativeTrait = HadesCurrentTrait(instanceId: "special:1", name: "GodModeTrait", rarity: "Common", level: 1,
                 canEdit: false, canRemove: false, limitation: "specialOwner")
-            check(model.traitName(nativeTrait, language: .en) == "Deus Ex Machina"
-                  && model.traitName(nativeTrait, language: .zhCN) == "天外飞仙",
+            check(model.workbenchDisplay.traitName(nativeTrait.name, catalog: model.catalog, language: .en) == "Deus Ex Machina"
+                  && model.workbenchDisplay.traitName(nativeTrait.name, catalog: model.catalog, language: .zhCN) == "天外飞仙",
                   "special native effect lost official localized name")
             let unknownTrait = HadesCurrentTrait(instanceId: "special:2", name: "FixtureUnknownTrait", rarity: "Common", level: 1,
                 canEdit: false, canRemove: false, limitation: "unknownTrait")
-            check(model.traitName(unknownTrait, language: .en) == "Unrecognized Effect",
+            check(model.workbenchDisplay.traitName(unknownTrait.name, catalog: model.catalog, language: .en) == "Unrecognized Effect",
                   "unknown native ID leaked into effect label")
 
             defaults.set(1, forKey: "hades.shortcut.heal")
@@ -2806,7 +2814,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   && HadesShortcutAction.spawnSpecial.defaultChord.displayText == "⌃⌥D",
                   "Generate row shortcuts drifted")
             func searchFunctions(_ query: String) -> [HadesWorkbenchEntry] {
-                HadesWorkbenchCatalog.matches(query, resources: model.resourceCatalog, worldTerms: model.worldTerms) { key in
+                HadesWorkbenchCatalog.matches(query, resources: model.workbenchDisplay.resources, worldTerms: model.workbenchDisplay.worldTerms) { key in
                     TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
                 }
             }
