@@ -21,7 +21,6 @@ CASES = (
     "discovery",
     "edit_transaction",
     "investigation",
-    "narrative_editing",
     "native_source_refresh",
     "progression_workflows",
     "quest_rewards",

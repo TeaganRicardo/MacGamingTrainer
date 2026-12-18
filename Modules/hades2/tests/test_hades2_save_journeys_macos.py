@@ -30,6 +30,7 @@ from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_save_command_contract import exercise as check_command_contract
 from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
+from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 
 
@@ -332,6 +333,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("command_contract", lambda ui: check_command_contract(ui.with_name("hades2-save-worker"))),
         ("entity_workspace", lambda ui: check_entity_workspace(ui.with_name("hades2-save-worker"))),
         ("field_meanings", lambda ui: check_field_meanings(ui.with_name("hades2-save-worker"))),
+        ("narrative_edits", lambda ui: check_narrative_edits(ui.with_name("hades2-save-worker"))),
         ("dialogue_reset", lambda ui: check_dialogue_reset(ui.with_name("hades2-save-worker"))),
         ("editor", _run_editor_journey),
         ("advanced", _run_advanced_journey),
