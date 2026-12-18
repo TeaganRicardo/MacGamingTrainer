@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class SwiftBuildCacheMacOSTests(unittest.TestCase):
     def test_optimized_frontend_rejects_warnings_and_concurrency_errors(self):
         swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
+        sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
         fixtures = (
             ("public func valid() -> Int { 1 }", ""),
             ('#warning("strict frontend fixture")', "error: strict frontend fixture"),
@@ -32,6 +33,8 @@ class SwiftBuildCacheMacOSTests(unittest.TestCase):
                     result = subprocess.run(
                         [
                             swiftc,
+                            "-sdk",
+                            sdk,
                             "-parse-as-library",
                             "-module-name",
                             "Fixture",

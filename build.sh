@@ -336,6 +336,15 @@ if [[ "$BUILD_MODE" == "typecheck" ]]; then
     exit 0
 fi
 
+ARCH_BINARIES=()
+for arch in "${ARCHITECTURES[@]}"; do
+    binary="$GENERATED_DIR/$EXECUTABLE.$arch"
+    compile_swift_modules optimized "$arch" "$binary"
+    ARCH_BINARIES+=("$binary")
+done
+
+record_build_timing "swift-optimized-frontend"
+
 rm -rf "$APP"
 mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
 cp "$ROOT/Info.plist" "${CONTENTS}/Info.plist"
@@ -389,13 +398,6 @@ fi
     --source-root "$ROOT" --selection-manifest "$NORMALIZED_MANIFEST"
 
 record_build_timing "package-runtime"
-
-ARCH_BINARIES=()
-for arch in "${ARCHITECTURES[@]}"; do
-    binary="$GENERATED_DIR/$EXECUTABLE.$arch"
-    compile_swift_modules optimized "$arch" "$binary"
-    ARCH_BINARIES+=("$binary")
-done
 
 assemble_executable() {
     local destination="$1"
