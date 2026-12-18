@@ -50,6 +50,82 @@ its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718
 stay open while the remaining cleanup is tracked. The inventory below is
 historical where it cites earlier revisions or superseded controls.
 
+## Active removal inventory at `716b7da3` (#1728)
+
+This is a source inventory, not a hosted-run receipt or a deletion list. In
+`tests/`, `Tools/`, and each module's `tests/` and `tools/`, the tracked Python
+files have **49 absolute AST imports** of `core`, `games` or `debugger`, counted
+once per importing file, plus **one additional executable embedded import**
+in `Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py`. The old
+checkout comparison is already inside the 49, not a fifty-first file.
+
+| Owner | AST + embedded only | Directly discovered Linux / macOS entries |
+| --- | ---: | ---: |
+| Core tests | 4 + 0 | 0 / 1 |
+| Hades | 10 + 0 | 3 / 3 |
+| Hades II | 27 + 0 | 11 / 3 |
+| Dead Cells | 8 + 1 | 3 / 1 |
+| Total | **49 + 1** | **17 / 8** |
+
+The 25 direct entries use the existing `Tools/test_platform.py` tracked-name
+discovery and literal `MGT_PLATFORM` declarations. The other 25 are helpers,
+tools or opt-in evidence, not 25 additional CI entries. At least one more
+macOS CI entry reaches this set indirectly; its own file is not in the 50.
+
+### Keep until equivalent, independent evidence exists
+
+- **Core:** `test_mailbox_rendezvous_macos.py` still owns accepted-versus-unknown
+  receipts, late receipts and restart isolation. `lua_recovery_contract_helper.py`
+  still has the Hades II recovery-contract caller. Neither is replaced by
+  Reference transport success alone.
+- **Hades:** keep the boon and occurrence controls, the rendezvous, Rosetta
+  and worker-catalog entries, and the separate Direct session entry. The
+  legacy `test_hades_save_workspace.py` still deliberately exercises an
+  unconfigured adapter's unavailable refusal with no arguments and a diagnostic;
+  a configured Swift Save fixture is not that case.
+- **Hades II:** retain worker reads, Direct attach/time-warp and the action, cast,
+  combat, mutation-outcome, nullable, content-identity, recovery, scene-owner,
+  schema, vital-lock and non-durable-world entries. Their owner transitions,
+  omitted-versus-null fields, localized rejections, recovery/readback and durable
+  state need their own replacement receipts, not the offline Save matrix.
+- **Dead Cells:** keep Direct consumer, receipt and overlay checks and the
+  lifecycle entry. The latter still has an adapter comparison branch alongside
+  the independent Host branch. Keep unique receipt/owner assertions and the
+  fixture/tool users until that branch is replaced or explicitly retired.
+
+### Indirect, opt-in and non-dependency paths
+
+- **CI via helper:** `test_hades_direct_session.py` imports
+  `fixtures/hades_direct.py`, which imports `hades_lua_fixture.py`. The
+  macOS entrypoint remains dependent even though it has no direct legacy
+  import. `test_hades_worker_catalog.py` also calls `hades_worker_recovery.py`.
+- **CI via child or lazy branch:** `test_hades2_worker_reads.py` runs
+  `hades2_session_contract.py`; its Python comparison mode starts
+  `fixtures/hades2_recorded_reads.py`. The same entry calls the scan, owned
+  mailbox and recovery oracle helpers. Keep the differential's read,
+  scene and refusal assertions; the separate Swift mode does not prove that
+  deleting the Python branch preserves them. The Dead Cells lifecycle's
+  embedded comparison reaches both its live and transitions fixtures.
+- **Opt-in, not CI discovery:** `Tools/run_backend.py` selects the offline
+  registry lazily; `Tools/offline_replay.py` routes its Hades II replay to
+  `replay_journey.py`. Ordinary Reference smoke/Save scenarios do not use
+  that branch. Keep the Hades II profiling and speed/prewarm script paths,
+  the historical `measure.py` → `survival.py` journey, and the overlay
+  validator/tool chain as separately owned evidence. `hades2_offline_rollback.py`
+  uses the explicit pre-switch checkout, not this tree's `Backend/`, for its
+  old worker. Keep that comparison even when this tree's legacy code goes.
+- **Unreached candidate:** `tests/mailbox_rendezvous_control_fixture.py` has
+  no actual caller in this tree. The old Hades control-failures entry named
+  below is absent. It is a helper-retirement candidate, not proof that its
+  previous boundary assertions have current coverage.
+- **Not legacy imports:** the `games` strings in `test_cross_game_isolation.py`
+  are source text for deliberately rejected synthetic modules, not a load of
+  the retired tree. Packaging/layout checks that mention `Backend` or a
+  staged `backend/` destination are separate contracts; preserve required
+  Lua/data assets and archive checks without treating path text as an import.
+
+The older snapshot follows unchanged.
+
 ## Snapshot
 
 The first two numeric columns count tracked Python files and the subset discovered by
@@ -243,17 +319,15 @@ contents and Core's retained original/recovery marker. The old mailbox test
 still imports legacy Core helpers. Passing portable Core does not cover
 these macOS UI or mailbox journeys or the game tests.
 
-**Hades II (#1529, deferred).** The three test-helper-only candidates are
-`test_offline_replay` via shared framing, `hades2_worker_connect` via
-`hades2_adapter_fixture`, and `fixtures/speed_worker` via `prewarm_worker`.
-Retain the scripted cases from #1483/#1519 and scoped #1521 recovery evidence:
-generation and bilingual page invalidation, confirmed receipt vs failed readback,
-lost acknowledgement and speed cleanup. Move physical Save key order and
-unknown-field checks to independent fixtures. `test_hades2_feature_identity_parity`
-loads modules dynamically; `test_hades2_stat_rule_parity` reads schema source
-and `test_hades2_live_trait_management` reads catalog source. Preserve identity
-and range expectations instead of deleting comparisons when files move.
-Lua-only drivers can remain. Report gaps before #1509.
+**Hades II (#1529).** Preserve the scripted cases from #1483/#1519 and
+scoped #1521 recovery evidence: generation and bilingual page invalidation,
+confirmed receipt vs failed readback, lost acknowledgement and speed cleanup.
+At `716b7da3`, `test_offline_replay`, `test_hades2_feature_identity_parity`
+and `test_hades2_stat_rule_parity` are historical names, not scheduled paths.
+`hades2_worker_connect` uses scripted Swift replies without the old adapter
+fixture. `test_hades2_live_trait_management` remains a discovered entry and reads
+Swift catalog and Lua sources, not the old Python catalog. The speed-worker comparison is
+still opt-in through `prewarm_worker`; see the active inventory above.
 
 **Hades II physical Save codec (#1728).** `hades2_raw_corpus.py` is a stdlib-only fixture. The macOS test copies it
 beside the compiled Swift codec and runs with `-I -S`. Seven hand-built
@@ -263,9 +337,10 @@ decoded-size limit. Twenty-three named refusals cover the
 signature, checksum, size, LZ4, and Lua structure boundaries. The v17/v18
 physical edit changes one number while preserving duplicate keys, binary
 strings, negative zero, NaN payload bytes, other roots and unrelated header
-fields. The separate legacy pass decodes the same generated corpus and
-checks both Swift outputs; Python-authored edit comparisons still run.
-This does not remove the Python adapter import from the outer test.
+fields. At `716b7da3`, `test_hades2_worker_save_replay.py` compiles the
+Swift codec, runs the independent corpus against it, and separately checks
+installed-source evidence. It no longer loads the retired Python adapter;
+the earlier legacy differential is historical.
 
 **Hades II Save requests and player journeys (#1728).** The macOS
 [Save journeys](../../../Modules/hades2/tests/test_hades2_save_journeys_macos.py)
