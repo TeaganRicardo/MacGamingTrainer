@@ -347,6 +347,15 @@ for selection in ("hades2", "all"):
         )
         assert not any((resources / "Modules/hades2/backend").rglob("*.py"))
 
+# The Materials picker passes the workbench locale to its read-only grouping projection.
+resource_view = (ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
+picker_groups = resource_view[resource_view.index("private func resourceGroups(") : resource_view.index("private var gainMultipliers")]
+assert "model.materialDisplay.groups(options, language: localization.language," in picker_groups
+material_display = (ROOT / "Modules/hades2/frontend/Hades2MaterialDisplayCatalog.swift").read_text(encoding="utf-8")
+group_projection = material_display[material_display.index("func groups(") :]
+assert "options.sorted(by: { $0.sortOrder < $1.sortOrder })" in group_projection
+assert "language == .en ? item.englishSectionTitle : item.sectionTitle" in group_projection
+
 projection = Hades2ReplyProjection()
 projection.publish({"connected": True, "pid": 42, "health": 80}, "snapshot")
 sparse = projection.publish({"connected": True, "pid": 42, "health": 81}, "patch")
