@@ -14,20 +14,81 @@ enum WorkerConfiguration {
     static let gameJSON = hello["gameJSON"] as! String
 }
 
+/// Inject one I/O failure only after Core has installed the new bytes.
+private final class InterruptedSaveInstall: SaveProvider {
+    let provider = HadesSaveProvider()
+    let evidence: URL
+    let saves: URL
+    private var before: Data?
+    private var attempted: Data?
+
+    init(home: URL, evidence: URL) {
+        self.evidence = evidence
+        saves = home.appendingPathComponent("saves")
+    }
+
+    func prepare(_ requestID: String) throws {
+        switch requestID {
+        case "interrupt":
+            precondition(before == nil)
+            for name in ["Profile1.sav", "Profile2.sav", "activeProfile"] {
+                let data = try Data(contentsOf: evidence.appendingPathComponent("new-" + name))
+                try data.write(to: saves.appendingPathComponent(name), options: .atomic)
+                if name == "Profile2.sav" { before = data }
+            }
+        case "retry":
+            try attempted!.write(to: evidence.appendingPathComponent("attempt.sav"))
+            try FileManager.default.copyItem(at: saves, to: evidence.appendingPathComponent("rolled-back"))
+        default: break
+        }
+    }
+
+    func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+        let keys = try provider.resolve(roots: roots, declared: declared)
+        if let before, attempted == nil,
+           let target = declared.first(where: { $0.key.relativePath == "Profile2.sav" }) {
+            let bytes = try target.data()
+            if bytes != before {
+                attempted = bytes
+                throw SaveFailure.restore("Interrupted post-install verification")
+            }
+        }
+        return keys
+    }
+
+    func describeSnapshot(files: [SaveFile], createdAt: String) -> SaveObject? {
+        provider.describeSnapshot(files: files, createdAt: createdAt)
+    }
+}
+
 /// The existing codec probes and Host JSONL journeys share one Save-only binary.
 final class SelectedWorkerAdapter: WorkerAdapter {
     private let saves: WorkerSave<HadesSaveResources>
+    private let interrupted: InterruptedSaveInstall?
 
     init(dataDirectory: URL) throws {
         let base = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
-        let running = ProcessInfo.processInfo.environment["MGT_TEST_HADES_RUNNING"] == "1"
+        let environment = ProcessInfo.processInfo.environment
+        let running = environment["MGT_TEST_HADES_RUNNING"] == "1"
+        let home = URL(fileURLWithPath: environment["HOME"]!, isDirectory: true)
+        let evidence = home.appendingPathComponent("interrupted-install")
+        let provider: any SaveProvider
+        if FileManager.default.fileExists(atPath: evidence.path) {
+            let fault = InterruptedSaveInstall(home: home, evidence: evidence)
+            interrupted = fault
+            provider = fault
+        } else {
+            interrupted = nil
+            provider = HadesSaveProvider()
+        }
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
-                               provider: HadesSaveProvider(), running: { running })
+                               provider: provider, running: { running })
     }
 
     func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
         precondition(command.hasPrefix("save_editor_") || command.hasPrefix("core.save."))
+        try interrupted?.prepare(requestID)
         return WorkerReply(try saves.hades(command, params: params))
     }
 
