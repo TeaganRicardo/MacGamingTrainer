@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, reopened, synchronize, labeled]
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 env:
@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep each main push independently runnable; a newer push must not replace a queued full check.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  # A main push replaces only a waiting push; manual and rerun groups stay isolated.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -164,7 +164,7 @@ jobs:
 
       - name: Restore compiled Linux Swift test cache
         id: linux-swift-cache-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
           key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.lane.key }}-${{ steps.linux-swift-cache.outputs.inputs }}-${{ steps.linux-swift-cache.outputs.recipes }}
@@ -232,6 +232,13 @@ jobs:
             wait "$second" || result=1
             exit "$result"
           fi
+
+      - name: Save compiled Linux Swift test cache
+        if: github.ref == 'refs/heads/main' && steps.linux-swift-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/swift-test-cache
+          key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.lane.key }}-${{ steps.linux-swift-cache.outputs.inputs }}-${{ steps.linux-swift-cache.outputs.recipes }}
 
       - name: Report Linux Swift test cache restore
         if: always()

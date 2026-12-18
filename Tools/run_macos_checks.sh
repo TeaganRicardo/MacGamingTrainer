@@ -34,26 +34,16 @@ trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
-# Scope the complete lane first, then shard what was selected, so the report
-# compares against the active scope and parts balance the selected set.
+# Build the test list for the active scope, then optionally shard it.
 if [ "$scope" = "all" ]; then
   tests="$(python3 Tools/test_platform.py macos --scope all)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
 else
   tests="$(python3 Tools/test_platform.py macos --scope "$scope")" || { echo "ERROR: macOS test discovery failed for scope '$scope'" >&2; exit 2; }
 fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
-scope_base="${MGT_CI_SCOPE_BASE:-}"
-if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
-  if scoped="$(python3 Tools/ci_scope.py --base "$scope_base" --select --full "$LANE_TMP/full-tests")"; then
-    tests="$scoped"
-  else
-    echo "Could not select tests; running the full macOS test set." >&2
-  fi
-fi
 if [ -n "$shard" ]; then
-  printf '%s\n' "$tests" > "$LANE_TMP/selected-tests"
-  tests="$(python3 Tools/test_platform.py macos --scope "$scope" --only "$LANE_TMP/selected-tests" --shard "$shard")" ||
-    { echo "ERROR: could not shard the selected macOS tests" >&2; exit 2; }
+  tests="$(python3 Tools/test_platform.py macos --scope "$scope" --shard "$shard")" ||
+    { echo "ERROR: could not shard the macOS tests" >&2; exit 2; }
 fi
 
 shard_label="${shard:-1/1}"
@@ -80,12 +70,6 @@ if [ -n "$tests" ]; then
     if run "$test" python3 "$test"; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
-fi
-if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
-  python3 Tools/ci_scope.py --base "$scope_base" --lane macOS \
-    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" \
-    --scheduled "$LANE_TMP/scheduled-tests" ||
-    echo "Could not report test scope." >&2
 fi
 scope_total="$(awk 'NF { n++ } END { print n + 0 }' "$LANE_TMP/full-tests")"
 scheduled_count="$(wc -l < "$LANE_TMP/scheduled-tests" | tr -d ' ')"

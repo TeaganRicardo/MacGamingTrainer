@@ -16,8 +16,8 @@ import test_platform
 
 ROOT = Path(__file__).resolve().parents[1]
 from manifest_contract import ManifestError, _parse_app_resources
-SINGLE_SHARD_THRESHOLD_SECONDS = 360
-SINGLE_SHARD_MAX_TESTS = 4
+MACOS_SINGLE_LANE_THRESHOLD_SECONDS = 600
+MACOS_MAX_TEST_LANES = 2
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -384,58 +384,128 @@ def artifact_plan(base: str, root: Path = ROOT, *, paths: list[str] | None = Non
     return {"app": False, "diagnostics": [owner], "reason": f"build inputs only in {owner}"}
 
 
-def _registered_linux_candidate(base: str, paths: list[str], modules: set[str], root: Path) -> bool:
-    """Suggest a shadow candidate; this is not proof of Mac test isolation."""
-    registry = "Tools/ci_linux_only_tests.json"
-    edits = {path for path in paths if not non_build_documentation(path, modules, root)}
-    if not edits or not (root / registry).is_file():
-        return False
-    try:
-        base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
-        registered = git(root, "show", f"{base_sha}:{registry}")
-        if registered != git(root, "show", f"HEAD:{registry}"):
-            return False
-        groups = json.loads(registered)
-        if not isinstance(groups, dict):
-            return False
+def _is_test_entrypoint(path: str, modules: set[str]) -> bool:
+    parts = path.split("/")
+    if len(parts) == 2 and parts[0] == "tests":
+        return parts[1].startswith("test_") and parts[1].endswith(".py")
+    return (
+        len(parts) == 4
+        and parts[0] == "Modules"
+        and parts[1] in modules
+        and parts[2] == "tests"
+        and parts[3].startswith("test_")
+        and parts[3].endswith(".py")
+    )
 
-        tests = set(test_platform.tracked_tests(root))
-        for entry, fixtures in groups.items():
-            if entry not in tests or not isinstance(fixtures, list):
-                continue
-            directory = Path(entry).parent / "fixtures"
-            if any(not isinstance(path, str) or Path(path).parent != directory for path in fixtures):
-                continue
-            members = {entry, *fixtures}
-            if not edits <= members:
-                continue
 
-            # Require the same regular files on each side. Additions, deletions,
-            # renames and links cannot qualify as edits to a known closed group.
-            for ref in (base_sha, "HEAD"):
-                rows = git(root, "ls-tree", "-z", ref, "--", *sorted(members)).split("\0")
-                files = {row.split("\t", 1)[1] for row in rows if row.startswith("100644 blob ")}
-                if files != members:
-                    return False
-                source = git(root, "show", f"{ref}:{entry}")
-                if test_platform.platform_for_source(source, entry) != "linux":
-                    return False
+def _git_regular_blob_text(root: Path, ref: str, path: str) -> tuple[bool, str | None]:
+    row = git(root, "ls-tree", "-z", ref, "--", path).rstrip("\0")
+    if not row:
+        return True, None
+    if "\0" in row:
+        return False, None
+    mode, kind, _object_id = row.split("\t", 1)[0].split()
+    if kind != "blob" or mode not in {"100644", "100755"}:
+        return False, None
+    return True, git(root, "show", f"{ref}:{path}")
 
-            # Guard the reviewed ownership claim against new consumers, including
-            # direct imports and filenames passed to child processes.
-            needles = [arg for name in sorted(members) for arg in ("-e", Path(name).stem)]
-            matches = subprocess.run(
-                ["git", "-C", root, "grep", "-IilzFw", *needles, base_sha, "HEAD", "--",
-                 ".", f":(exclude){registry}", ":(exclude)docs/**"],
-                capture_output=True, encoding="utf-8",
-            )
-            if matches.returncode not in (0, 1):
-                return False
-            consumers = {row.split(":", 1)[1] for row in matches.stdout.split("\0") if row}
-            return consumers <= members
-    except _SCOPE_ERRORS + (SyntaxError,):
-        return False
-    return False
+
+def _analyze_macos_test_paths(
+    base: str, paths: list[str], modules: set[str], root: Path
+) -> tuple[set[str], set[str], str | None]:
+    """Identify Linux-only test entrypoints with no macOS or external consumers."""
+    candidates = [
+        path for path in paths
+        if _is_test_entrypoint(path, modules) and not build_input(path, modules, root)
+    ]
+    if not candidates:
+        return set(), set(), None
+
+    base_sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+    texts = _head_texts(root)
+    folded = {path: text.lower() for path, text in texts.items()}
+    test_code_directories = {
+        path: _tests_directories(path, text) for path, text in texts.items() if path.startswith(("tests/", "Modules/"))
+    }
+    platforms: dict[str, str] = {}
+
+    def entry_platform(entry: str) -> str:
+        if entry not in platforms:
+            try:
+                platforms[entry] = test_platform.platform_for_source(texts[entry], entry)
+            except (KeyError, SyntaxError, ValueError):
+                platforms[entry] = "both"
+        return platforms[entry]
+
+    excluded: set[str] = set()
+    extra_scopes: set[str] = set()
+    for candidate in candidates:
+        linux_both_sides = True
+        for ref in (base_sha, "HEAD"):
+            ok, source = _git_regular_blob_text(root, ref, candidate)
+            if not ok:
+                linux_both_sides = False
+                break
+            if source is not None:
+                try:
+                    if test_platform.platform_for_source(source, candidate) != "linux":
+                        linux_both_sides = False
+                        break
+                except (SyntaxError, ValueError):
+                    linux_both_sides = False
+                    break
+        if not linux_both_sides:
+            continue
+
+        pending, seen = [candidate], set()
+        candidate_excluded = True
+        consumer_scopes: set[str] = set()
+        while pending:
+            cur = pending.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            *directories, name = cur.split("/")
+            stem = name.split(".", 1)[0]
+            if name in _IMPLICITLY_LOADED or name.endswith(".pth") or not all(
+                _PATH_PART.fullmatch(part) for part in (*directories, stem)
+            ):
+                return set(), set(), f"{cur} may be loaded without being named"
+            word = stem.lower()
+            pattern = _named(stem)
+            for user, text in folded.items():
+                if user == cur or user.endswith(".md"):
+                    continue
+                used = test_code_directories.get(user)
+                named_hit = word in text and pattern.search(text)
+                dir_hit = (
+                    cur.startswith("tests/")
+                    and used is not None
+                    and any(cur.startswith(directory + "/") for directory in used)
+                )
+                if not named_hit and not dir_hit:
+                    continue
+                if _is_test_entrypoint(user, modules):
+                    if entry_platform(user) == "linux":
+                        pending.append(user)
+                    else:
+                        candidate_excluded = False
+                        owner = _test_scope(user, modules)
+                        if owner is not None:
+                            consumer_scopes.add(owner)
+                elif user.startswith("tests/") or (
+                    path_owner(user, modules) is not None
+                    and len(user.split("/")) > 3
+                    and user.split("/")[2] == "tests"
+                ):
+                    pending.append(user)
+                else:
+                    return set(), set(), f"{user} refers to {cur}"
+        if candidate_excluded:
+            excluded.add(candidate)
+        else:
+            extra_scopes |= consumer_scopes
+    return excluded, extra_scopes, None
 
 
 # These tools are consumed only by linux-contracts.yml, not by macOS builds.
@@ -447,12 +517,40 @@ _LINUX_ONLY_CI_INPUTS = {
 }
 
 
+def _macos_test_lanes(scopes: list[str], root: Path) -> list[dict]:
+    active = []
+    for scope in scopes:
+        tests = test_platform.select_tests("macos", root, scope=scope)
+        if tests:
+            active.append((scope, test_platform.estimated_seconds(tests)))
+    if not active:
+        return []
+    if len(active) == 1 or sum(seconds for _, seconds in active) <= MACOS_SINGLE_LANE_THRESHOLD_SECONDS:
+        lane_scopes = [scope for scope, _ in active]
+        return [{"name": "+".join(lane_scopes), "scopes": lane_scopes, "shard": "1/1"}]
+    order = {scope: index for index, (scope, _) in enumerate(active)}
+    loads = [0] * MACOS_MAX_TEST_LANES
+    bins: list[list[str]] = [[] for _ in range(MACOS_MAX_TEST_LANES)]
+    for scope, seconds in sorted(active, key=lambda item: (-item[1], item[0])):
+        lightest = loads.index(min(loads))
+        loads[lightest] += seconds
+        bins[lightest].append(scope)
+    lanes = []
+    for bin_scopes in bins:
+        if not bin_scopes:
+            continue
+        ordered = sorted(bin_scopes, key=order.__getitem__)
+        lanes.append({"name": "+".join(ordered), "scopes": ordered, "shard": "1/1"})
+    lanes.sort(key=lambda lane: order[lane["scopes"][0]])
+    return lanes
+
+
 def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
-    """Compute the full CI plan (scopes, App builds, and macOS sharding) for base..HEAD."""
+    """Compute the full CI plan (scopes, App builds, and macOS test lanes) for base..HEAD."""
     modules = set(discover_module_ids(root))
     all_scopes = ["core", *sorted(modules)]
     full_run = os.environ.get("MGT_CI_FULL") == "1"
-    paths = []
+    paths: list[str] = []
     artifacts_paths = None
     if full_run:
         scopes, reason = all_scopes, "full run"
@@ -463,34 +561,36 @@ def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
                 non_build_documentation(path, modules, root)
                 or (macos and (path.startswith("docs/") or path in _LINUX_ONLY_CI_INPUTS))
             )]
-            if changed and not paths:
-                return {
-                    "run": False, "scopes": [], "macos_jobs": [], "app": False, "diagnostics": [],
-                    "reason": "no macOS inputs" if macos else "documentation-only change",
-                }
-            artifacts_paths = paths
-            scopes, reason = classify_scopes(paths, modules, root)
+            excluded: set[str] = set()
+            extra_scopes: set[str] = set()
+            force_full_reason: str | None = None
+            if macos and paths:
+                excluded, extra_scopes, force_full_reason = _analyze_macos_test_paths(base, paths, modules, root)
+            if force_full_reason is not None:
+                artifacts_paths = paths
+                scopes, reason = all_scopes, f"full suite because {force_full_reason}"
+            else:
+                if excluded:
+                    paths = [path for path in paths if path not in excluded]
+                if changed and not paths:
+                    return {
+                        "run": False, "scopes": [], "macos_jobs": [], "app": False, "diagnostics": [],
+                        "reason": "no macOS inputs" if macos else "documentation-only change",
+                    }
+                artifacts_paths = paths
+                scopes, reason = classify_scopes(paths, modules, root)
+                if extra_scopes:
+                    merged = set(scopes) | extra_scopes
+                    scopes = [scope for scope in all_scopes if scope in merged]
+                    reason = f"isolated scopes ({', '.join(scopes)})"
+                if excluded:
+                    reason += f"; excluded {len(excluded)} Linux-only test(s)"
         except _SCOPE_ERRORS as error:
             scopes, reason = all_scopes, f"full suite because scope could not be determined ({error})"
     artifacts = artifact_plan(base, root, paths=artifacts_paths)
     if macos and not full_run and os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and artifacts["app"]:
         artifacts["diagnostics"] = []
-    if (
-        not full_run and not artifacts["app"] and not artifacts["diagnostics"]
-        and _registered_linux_candidate(base, paths, modules, root)
-    ):
-        # A glob or symlink can consume a fixture without referencing its name.
-        # Keep the hosted plan until a disposable, isolated Mac run proves this group.
-        reason += "; registered Linux candidate (macOS retained)"
-    macos_jobs = []
-    for scope in scopes:
-        tests = test_platform.select_tests("macos", root, scope=scope)
-        if not tests:
-            continue
-        if len(tests) > SINGLE_SHARD_MAX_TESTS and test_platform.estimated_seconds(tests) > SINGLE_SHARD_THRESHOLD_SECONDS:
-            macos_jobs.extend(({"scope": scope, "shard": "1/2"}, {"scope": scope, "shard": "2/2"}))
-        else:
-            macos_jobs.append({"scope": scope, "shard": "1/1"})
+    macos_jobs = _macos_test_lanes(scopes, root)
     return {
         "run": True,
         "scopes": scopes,
@@ -501,92 +601,21 @@ def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
     }
 
 
-def scheduled_tests(base: str, full: list[str], root: Path = ROOT) -> list[str]:
-    if os.environ.get("MGT_CI_FULL") == "1":
-        return full
-    return proposed_tests(base, full, root)[0]
-
-
-def compare_test_run(
-    full: list[str], proposed: list[str], outcomes: dict[str, str], expected: list[str] | None = None
-) -> dict:
-    planned = full if expected is None else expected
-    return {
-        "full": full,
-        "proposed": proposed,
-        "planned": planned,
-        "missing_from_plan": sorted(set(planned) - outcomes.keys()),
-        "unexpected_in_run": sorted(outcomes.keys() - set(planned)),
-        "failed_outside_proposal": sorted(
-            path for path in set(full) - set(proposed) if outcomes.get(path) == "fail"
-        ),
-    }
-
-
-def report(base: str, lane: str, full: list[str], outcomes: dict[str, str], expected: list[str]) -> None:
-    proposed, reason = proposed_tests(base, full)
-    evidence = compare_test_run(full, proposed, outcomes, expected)
-    print(json.dumps({"lane": lane, "reason": reason, **evidence}))
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with Path(summary).open("a", encoding="utf-8") as stream:
-            stream.write(f"### Test selection ({lane})\n\n")
-            stream.write(f"Proposed scope: {reason}. ")
-            stream.write(f"Ran {len(outcomes)} of {len(expected)} scheduled tests. The full plan contains {len(full)}.\n\n")
-            for key, label in (
-                ("missing_from_plan", "Scheduled tests missing from the run"),
-                ("unexpected_in_run", "Tests outside the schedule"),
-                ("failed_outside_proposal", "Failures that scoped CI would have skipped"),
-                ("full", "Full plan"),
-                ("proposed", "Proposed plan"),
-                ("planned", "Scheduled tests"),
-            ):
-                paths = evidence[key]
-                stream.write(f"<details><summary>{label} ({len(paths)})</summary>\n\n")
-                stream.writelines(f"- `{path}`\n" for path in paths)
-                stream.write("\n</details>\n\n")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
-    parser.add_argument("--lane", default="tests")
-    parser.add_argument("--full", type=Path)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--select", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--artifacts", action="store_true")
     mode.add_argument("--documentation-only", action="store_true")
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--macos-plan", action="store_true")
-    parser.add_argument("--results", type=Path)
-    parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
     if args.documentation_only:
         raise SystemExit(0 if documentation_only(args.base) else 1)
     if args.artifacts:
         print(json.dumps(artifact_plan(args.base)))
         return
-    if args.plan or args.macos_plan:
-        print(json.dumps(ci_plan(args.base, macos=args.macos_plan)))
-        return
-    if args.full is None:
-        parser.error("test selection and reporting require --full")
-    full = args.full.read_text(encoding="utf-8").splitlines()
-    if args.select:
-        tests = scheduled_tests(args.base, full)
-        for test in tests:
-            print(test)
-        return
-    if args.results is None or args.scheduled is None:
-        parser.error("reporting requires both --results and --scheduled")
-    expected = args.scheduled.read_text(encoding="utf-8").splitlines()
-    outcomes = {}
-    for line in args.results.read_text(encoding="utf-8").splitlines():
-        status, path = line.split("\t", 1)
-        if status not in {"pass", "fail"} or path in outcomes:
-            raise ValueError(f"Invalid or repeated test result for {path}")
-        outcomes[path] = status
-    report(args.base, args.lane, full, outcomes, expected)
+    print(json.dumps(ci_plan(args.base, macos=args.macos_plan)))
 
 
 if __name__ == "__main__":
