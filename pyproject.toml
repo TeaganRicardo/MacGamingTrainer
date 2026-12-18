@@ -1,11 +1,9 @@
-# Static-check policy. Tools/python_static_checks.py discovers the runtime
-# sources from the module manifests and passes them explicitly; run it instead
-# of bare `ruff` or `mypy`.
+# Static-check policy for host tools. Run Tools/python_static_checks.py to select a scope.
 
 [tool.ruff]
 # Only explicitly passed files are checked.
 include = []
-# Keep the existing Python 3.9 syntax baseline for retained backend sources.
+# Preserve the existing strict Python 3.9 baseline for the passive manifest reader.
 # CI runs the linters under the Python version in Tools/python_runtime.json.
 target-version = "py39"
 line-length = 120
@@ -22,18 +20,3 @@ explicit_package_bases = true
 python_version = "3.10"
 disallow_any_generics = true
 disallow_incomplete_defs = true
-
-[[tool.mypy.overrides]]
-module = "core.cheats"
-disallow_untyped_defs = true
-warn_return_any = true
-
-[[tool.mypy.overrides]]
-module = "core.save_editor"
-disallow_untyped_defs = true
-warn_return_any = true
-
-[[tool.mypy.overrides]]
-module = "core.structured_save_edit"
-disallow_untyped_defs = true
-warn_return_any = true
