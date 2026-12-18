@@ -30,7 +30,6 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_catalog_contract import HadesCatalogContract, SEARCH_IDS
 from hades_journey_budgets import JOURNEY_BUDGETS
-from hades_interrupted_apply import check_interrupted_apply
 from hades_worker_profiles import check_profile_worker, preference_records
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_recovery import check_recovery_worker
@@ -335,7 +334,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     check_recovery_worker(root, manifest, host, invoke, suffix)
     check_profile_worker(root, host, invoke, records)
     check_legacy_settings_backup(root, host, invoke)
-    check_interrupted_apply(root, host, manifest, fixture, invoke, binary)
+    storage = Path(__file__).with_name("fixtures") / "hades_storage_contract.py"
+    launch_fixture(
+        [sys.executable, "-I", "-S", str(storage), str(host), FixtureWorker(str(binary)), str(fixture)],
+        cwd=root, check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
+    )
 
     # On Apple Silicon exercise a universal file without launching Rosetta.
     # The native Host still runs; the inert Intel slice supplies the expected UUID.
