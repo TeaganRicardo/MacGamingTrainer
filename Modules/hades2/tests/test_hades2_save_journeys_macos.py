@@ -38,6 +38,7 @@ from hades2_save_native_source_refresh import exercise as check_source_refresh
 from hades2_save_advanced_contract import exercise as check_advanced_contract
 from hades2_save_permanent_progression import exercise as check_permanent_progression
 from hades2_save_staged_actions import exercise as check_staged_actions
+from hades2_save_resource_mutations import exercise as check_resource_mutations
 from hades2_save_investigation import exercise as check_investigation
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 
@@ -351,6 +352,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("advanced_contract", lambda ui: check_advanced_contract(ui.with_name("hades2-save-worker"))),
         ("permanent_progression", lambda ui: check_permanent_progression(ui.with_name("hades2-save-worker"))),
         ("staged_actions", lambda ui: check_staged_actions(ui.with_name("hades2-save-worker"))),
+        ("resource_mutations", lambda ui: check_resource_mutations(ui.with_name("hades2-save-worker"))),
         ("dialogue_reset", lambda ui: check_dialogue_reset(ui.with_name("hades2-save-worker"))),
         ("editor", _run_editor_journey),
         ("advanced", _run_advanced_journey),

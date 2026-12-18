@@ -1,4 +1,4 @@
-"""Portable Hades II Save behavior: history, resources, relationships and Arcana.
+"""Portable legacy Hades II Save checks for history, relationships and Arcana.
 
 The retained legacy cases protect behavior not yet covered by an independent
 Swift oracle, including structural scaling and owner ambiguity.
@@ -20,7 +20,6 @@ CASES = (
     ("history", None),
     ("history_mutations", "HistoryMutationTests"),
     ("history_scaling", "HistoryScalingTests"),
-    ("resource_mutations", "ResourceMutationTests"),
     ("relationship_transactions", "GiftTransactionTests"),
     ("arcana_equipment", None),
 )
