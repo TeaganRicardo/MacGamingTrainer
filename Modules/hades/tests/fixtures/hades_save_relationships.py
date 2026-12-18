@@ -3,17 +3,14 @@
 import json
 from pathlib import Path
 
-from games.hades import save_values
-from games.hades.save_document import HadesSaveDocument, encode_lua
-from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save
-from hades_save_comparison import compare_stored_rows, environment
+from hades_save import Entries, RawNumber, build_save, check_edited_save, roots
+from hades_save_evidence import captured_results, check_results, typed_counter, verified_checkpoint
 
 
-def check_relationships(home, saves, service, request, run):
+def check_relationships(saves, snapshots, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
-    oracle, py_service = environment(home / "relationships", running=True)
+    expected = captured_results("hades_save_relationship_receipts.json.gz")
     catalog = json.loads((Path(__file__).resolve().parents[2] / "data/save_catalog.json").read_text())
     npc = "NPC_Achilles_01"
     assist = "AchillesPatroclusAssistTrait"
@@ -25,9 +22,8 @@ def check_relationships(home, saves, service, request, run):
              "AssistUnlocks": {assist: False, npc: True}, "Other": RawNumber("010000000000f87f")}
     raw = build_save(state={"GameState": state}, extra=(b"\xfe", None, RawNumber("0000000000000080")))
     previous = build_save(998)
-    for folder in (oracle, saves):
-        (folder / "Profile1.sav").write_bytes(raw)
-        (folder / "Profile2.sav").write_bytes(previous)
+    (saves / "Profile1.sav").write_bytes(raw)
+    (saves / "Profile2.sav").write_bytes(previous)
 
     def edit(label, command, **params):
         return request(label, "save_editor_" + command, workspaceId="$open", baselineGeneration="$open", **params)
@@ -36,8 +32,13 @@ def check_relationships(home, saves, service, request, run):
         return edit(label, "query", domain="relationships", **params)
 
     def stage(label, location, value):
-        return edit(label, "stage", entryId=location, operation="set",
-                    value=value if isinstance(value, dict) else save_values.typed(value))
+        if value is None:
+            value = {"luaType": "nil"}
+        elif isinstance(value, str):
+            value = {"luaType": "string", "value": value}
+        elif not isinstance(value, dict):
+            value = typed_counter(value)
+        return edit(label, "stage", entryId=location, operation="set", value=value)
 
     gift = "p:$open:0/1/1"
     progress, granted = gift + "/1/5", gift + "/1/3"
@@ -81,32 +82,27 @@ def check_relationships(home, saves, service, request, run):
                            *batch, *blocked, edit("retained", "review", language="zh-CN"),
                            apply, apply, stage("stale", progress, 13))
     actual = {r["id"]: r for r in replies}
-    ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
-    gen = ws.baseline_generation
-    for value in invalid64:
-        try:
-            save_values.from_typed({"luaType": "string", "encoding": "base64", "value": value})
-        except ValueError:
-            continue
-        raise AssertionError(("unexpected Python Base64 acceptance", value))
     accepted = [v for v in invalid64 if actual["bad64-" + v]["ok"]]
     assert not accepted, accepted
     for value in invalid64:
         assert actual["bad64-" + value]["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
     assert actual["retained"]["result"] == actual["review"]["result"]
-    compare_stored_rows(ws, opened, batch, actual)
+    edit_rows = {label: row for label, row in expected.items() if not label.startswith("catalog")}
+    assert {item["id"] for item in batch} == edit_rows.keys()
+    check_results(opened["result"], actual, edit_rows)
     assert all(not actual[item["id"]]["ok"] for item in blocked), [x["id"] for x in blocked if actual[x["id"]]["ok"]]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]
     assert applied["verified"] and applied["hot"] and applied["changeCount"] == 6
     assert applied["continuousDraftEntryIds"] == [] and (saves / "Profile1.sav").read_bytes() == raw
-    ws.apply(baseline_generation=gen)
-    expected = HadesSaveDocument.load(oracle / "Profile2.sav")
-    saved = HadesSaveDocument.load(saves / "Profile2.sav")
-    assert saved.header == expected.header and encode_lua(saved.lua_values) == encode_lua(expected.lua_values)
+    edited_traits = Entries([(1, "e\u0301"), ("1", "string"), (True, "boolean"), (2.5, "fraction"),
+                             (2, b"\x80\x00"), (3, "Straße:é"), (4, "x")], array=1)
+    edited_record = Entries([("Value", 4), ("NewTraits", edited_traits), ("Value", 11), ("Opaque", 999)])
+    final = {**state, "Gift": Entries([(npc, edited_record), *gifts.entries[1:]]),
+             "NPCInteractions": {npc: 31, "NPC_Dusa_01": None}, "AssistUnlocks": {assist: True, npc: True}}
+    check_edited_save(saves / "Profile2.sav", roots({"GameState": final}, b"\xfe", None, RawNumber("0000000000000080")))
     sid = applied["previousSnapshotId"]
-    checkpoint = service.store.load_verified_snapshot(sid)
-    assert (checkpoint["root"] / "files/main/Profile2.sav").read_bytes() == previous
+    assert (verified_checkpoint(snapshots, sid) / "main/Profile2.sav").read_bytes() == previous
     _, same, restore = run(request("open", "save_editor_open", source=target, target=target),
                            stage("unchanged", progress, 11),
                            request("restore", "core.save.restore", snapshotId=sid, preserveCurrent=True))
@@ -119,22 +115,21 @@ def check_relationships(home, saves, service, request, run):
                 "AssistUnlocks": dict.fromkeys(ids["traits"], True),
                 "Gift": {key: {"Value": 1, "NewTraits": [assist]} for key in ids["characters"]}}
     data = build_save(state={"GameState": complete})
-    for folder in (saves, oracle):
-        (folder / "Profile1.sav").write_bytes(data)
-    ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
+    (saves / "Profile1.sav").write_bytes(data)
+    catalog_rows = {label: row for label, row in expected.items() if label.startswith("catalog")}
     pages = []
     for language in ("en", "zh-CN"):
         offset = 0
         while True:
-            page = ws.query(domain="relationships", language=language, offset=offset, limit=131)
-            pages.append((query(f"catalog{len(pages)}", language=language, offset=offset, limit=131), page))
+            label = f"catalog{len(pages)}"
+            page = catalog_rows[label]
+            pages.append(query(label, language=language, offset=offset, limit=131))
+            assert page["offset"] == offset < page["nextOffset"] <= page["total"]
             offset = page["nextOffset"]
             if offset == page["total"]:
                 break
-    opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *(q for q, _ in pages))
-    for (_, page), reply in zip(pages, replies, strict=True):
-        normalized = json.loads(json.dumps(page).replace(ws.baseline_generation, opened["result"]["baselineGeneration"])
-                                .replace(ws.identifier, opened["result"]["workspaceId"]))
-        assert reply["result"] == normalized, reply["id"]
+    assert {item["id"] for item in pages} == catalog_rows.keys()
+    opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *pages)
+    check_results(opened["result"], {reply["id"]: reply for reply in replies}, catalog_rows)
     assert (saves / "Profile1.sav").read_bytes() == data
     print(f"Hades Swift Save: {page['total']} relationship rows per locale, physical edits, retry, reopen and rollback verified")
