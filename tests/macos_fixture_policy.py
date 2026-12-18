@@ -21,7 +21,6 @@ import os
 import platform
 import select
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -524,22 +523,6 @@ def _drain(process: subprocess.Popen,
         return expired.stdout, expired.stderr
 
 
-def _inherit_ci_locale(child_env: Mapping[str, str]) -> None:
-    # Some native fixtures launch with a second, private Foundation home.
-    # Preserve fixture-specific preferences and never write outside the lane.
-    lane, home = os.environ.get("MGT_CI_LANE_TMP"), child_env.get("CFFIXED_USER_HOME")
-    if not lane or not home:
-        return
-    root, child = Path(lane).resolve(), Path(home).resolve()
-    if not child.is_relative_to(root) or not child.is_dir() or child == root / "home":
-        return
-    prefs = Path("Library/Preferences/.GlobalPreferences.plist")
-    target = child / prefs
-    if not target.exists() and target.resolve().is_relative_to(child):
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(root / "home" / prefs, target)
-
-
 def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                  environ: Mapping[str, str] | None = None,
                  phase_file: Path | None = None, wrapper_step: str | None = None,
@@ -563,7 +546,6 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
     ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
     with ownership as owner:
         command = owner.arguments(argv) if owner is not None else list(argv)
-        _inherit_ci_locale(kwargs.get("env") if kwargs.get("env") is not None else os.environ)
         process = subprocess.Popen(command, **kwargs)
         try:
             while True:

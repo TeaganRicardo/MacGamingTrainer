@@ -209,6 +209,20 @@ jobs:
       - *checkout
       - *python
 
+      # This account belongs to one disposable hosted test VM, not a developer.
+      - name: Set Foundation's language for the hosted test job
+        if: runner.environment == 'github-hosted'
+        run: |
+          defaults write NSGlobalDomain AppleLanguages -array en
+          defaults write NSGlobalDomain AppleLocale -string en_US
+          xcrun swift -e '
+            import Foundation
+            let languages = Locale.preferredLanguages
+            print("Foundation locale: \(Locale.current.identifier); languages: \(languages)")
+            precondition(languages.first?.hasPrefix("en") == true)
+            precondition(Locale.current.language.languageCode?.identifier == "en" && Locale.current.region?.identifier == "US")
+          '
+
       - name: Configure Swift test cache
         id: swift-cache
         env:
