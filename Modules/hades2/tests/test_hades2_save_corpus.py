@@ -2,9 +2,10 @@
 
 Keep each old script's __main__, temporary saves, and oracle intact while
 reusing Python's loaded save codec, catalog and workspace modules when safe.
-The command contract, entity workspace, adoption/eviction, hot/cold Apply and
-dialogue reset ownership use the Swift worker in test_hades2_save_journeys_macos.py.
-Entity field pagination also runs in the portable Swift Save provider fixture.
+The command contract, entity workspace, field meanings, adoption/eviction,
+hot/cold Apply and dialogue reset ownership use the shipping Save codec in
+test_hades2_save_journeys_macos.py. The portable Swift Save provider fixture
+verifies entity field pagination independently.
 """
 
 from pathlib import Path
@@ -20,7 +21,6 @@ CASES = (
     "dialogue_presentation",
     "discovery",
     "edit_transaction",
-    "field_meanings",
     "investigation",
     "narrative_editing",
     "native_source_refresh",

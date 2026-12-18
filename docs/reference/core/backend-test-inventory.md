@@ -270,6 +270,9 @@ and source-verified dialogue reset. The original four AppKit journeys still
 exercise editor, advanced, record and container actions and inspect on-disk
 results. The [entity workspace](../../../Modules/hades2/tests/hades2_save_entity_workspace.py)
 checks paging, per-entity edits, bilingual queries and verified NPC grouping.
+[Field meanings](../../../Modules/hades2/tests/hades2_save_field_meanings.py)
+exercise localized interaction and objective labels, physical write identity,
+and unknown fields that must remain available only in Advanced.
 The [portable Swift provider](../../../Modules/hades2/tests/test_hades2_worker_save_provider.py)
 keeps the 112-field pagination case in the Linux lane.
 
