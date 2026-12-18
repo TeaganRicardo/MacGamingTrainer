@@ -2,11 +2,11 @@
 
 [Tracking issue #1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) · [migration #1360](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1360)
 
-**Result:** the Reference module fits the local edit and offline case targets. The hosted Core job takes longer with the extra coverage. Do not turn these measurements into CI deadlines.
+**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline.
 
 ## Reproduce the offline run
 
-Use the [Reference prerequisites](../../ContractFixtures/reference_module/README.md) and a clean checkout. The benchmark is opt-in, not a discovered test. It installs Reference in a disposable copy, edits only the copy, checks actual Swift driver inputs and verifies readbacks. No App, game, live process or user data is required.
+Use the [Reference prerequisites](../../ContractFixtures/reference_module/README.md) and a clean checkout. The benchmark is opt-in, not a discovered test. It installs the Swift Reference template in a disposable copy, edits only the copy, checks actual Swift driver inputs and verifies readbacks. No App, game, live process or user data is required.
 
 ```sh
 git status --short

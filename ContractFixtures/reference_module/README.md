@@ -1,27 +1,29 @@
-# Offline Reference worker
+# Swift Reference module
 
-From a clean checkout, run `python3 tests/test_reference_swift_worker.py`. It builds and launches the actual Swift worker with the Reference template installed in a disposable project. Only the temporary copy receives fault probes. The product still uses its existing backend.
+Start here for a new game module: `module.json` declares a Swift worker, `commands.json`
+owns the command contract, `frontend/` owns the Host UI and `worker/` owns the
+offline synthetic target and Save implementation. `native/CommandMailbox.c` is a
+separate synthetic mailbox fixture; the Reference worker does not attach to a
+game. No Python adapter, LLDB, or Xcode runtime is part of this template.
 
-Use the repository Python and a Swift 6 toolchain on PATH. Linux also needs OpenSSL development headers and glibc with `renameat2` (on Ubuntu/Debian install `libssl-dev`), plus a filesystem that supports atomic exchange and no-replace. No AppKit, Xcode, game, or profile setup is needed on Linux.
-
-To keep a clean, uninstrumented executable for another offline fixture:
+Use repository Python for tooling and a Swift 6 toolchain on PATH. On Linux, also
+install OpenSSL development headers (Ubuntu/Debian: `libssl-dev`) and use a
+filesystem that supports atomic exchange and no-replace. No game or profile
+setup is needed for the portable cases.
 
 ```sh
 work=$(mktemp -d)
-PYTHONPATH=tests python3 -c 'import sys; from pathlib import Path; from reference_module_project import create_project; create_project(Path(sys.argv[1]))' "$work"
+PYTHONPATH=tests python3 -c 'import sys; from pathlib import Path; from reference_module_project import create_swift_project; create_swift_project(Path(sys.argv[1]))' "$work"
 python3 "$work/Tools/build_swift_worker.py" reference_fixture --output "$work/Worker"
+python3 Tools/run_backend.py --implementation swift --worker "$work/Worker" --scenario reference-smoke
+python3 Tools/run_backend.py --implementation swift --worker "$work/Worker" --scenario reference-save
 ```
 
-Use `$work/Modules/reference_fixture/module.json` and a new private home and session for the worker. Never pass a real profile or save directory.
-
-| Run with `python3 tests/` | Both Linux and macOS | macOS only |
-| --- | --- | --- |
-| `test_reference_swift_worker.py` | Hello, observation, mutation, duplicate and conflicting IDs, malformed and framed controls, explicit null, profile persistence, killed worker and unknown receipt after restart | Python/Swift Host pipe and session parity, real Host cleanup, cross-worker Save editing |
-| `test_swift_backend_save.py` | Staging, snapshots, metadata, atomic exchange, rollback, interrupted transactions, recovery evidence, and Swift preference-version compatibility | Finder tags and Darwin file flags |
-
-`bash Tools/run_linux_checks.sh --scope core` includes both entrypoints; so does the macOS core lane. Both use the standard scoped test discovery. Shared backend sources select all scopes; a module worker edit selects only that module. The clean worker and direct probes rebuild from source rather than restoring executables from the Host test-module cache.
-
-Only the Reference template supplies a stopped synthetic target on Linux. Real process discovery fails closed there. macOS retains the kernel probes, native mailbox, LLDB, signing and App lifecycle tests; offline results do not establish live-game behavior.
+Both scenarios run a real Swift worker in a private temporary home. For CI, use
+`bash Tools/run_linux_checks.sh --scope core` or
+`bash Tools/run_macos_checks.sh --scope core`. Retained Python↔Swift migration
+comparisons assemble a separate compatibility peer from test fixtures; do not
+copy that peer into a game module.
 
 ## Rebuild one development worker
 
@@ -57,16 +59,15 @@ clears the target restart requirement.
 
 ## Standard controls
 
-Edit the existing control rows in `commands.json`; the Python catalog is a compatibility fixture.
+Edit the existing control rows in `commands.json`.
 
 | Owner | What to change |
 | --- | --- |
-| `backend/cheats.py` | Keep the synthetic Python compatibility controls and aliases aligned with the passive declarations. The fixture tests compare IDs, labels, parameters, defaults and bounds. |
-| `commands.json` | Own the command, timeout, and admission declarations. The Reference manifest names this passive input. Both Swift builders read it, and the legacy fixture checks its catalog's command names against the same resource. |
+| `commands.json` | Own the command, timeout, and admission declarations. The Reference manifest names this passive input. Both Swift builders read it. |
 | `frontend/ReferenceFixtureCheats.swift` and Views | Choose icons, grouping and the shared metric or toggle renderer. Use the generated label, ID, payload and bounds for the row, search, shortcut and send path. Preset choices remain explicit module policy. |
 | Model and adapters | Keep admission, pending intent, observed state and persistence explicit. Gold is not a profile setting and has no visible value before connection. The toggle keeps profile key `enabled` and shortcut `toggleFeature`; Disable All always turns it off, regardless of its initial value. |
 
-After editing a control's default or bounds in `commands.json`, update the corresponding synthetic Python fixture value as well. With the disposable module installed as above, regenerate the Host file and rebuild the worker:
+After editing a control in `commands.json`, regenerate the Host file and rebuild the worker:
 
 ```sh
 python3 "$work/Tools/generate_module_commands.py" reference_fixture "$work/Modules/reference_fixture/frontend/Generated/ReferenceFixtureCommand.generated.swift"

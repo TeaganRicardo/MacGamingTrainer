@@ -12,9 +12,9 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 
 ## Switching workers and checking recovery
 
-Use disposable trees. Run `python3 tests/test_reference_swift_worker.py` to exercise the Host pipes in both worker orders. It edits a different destination, reopens the pre-edit backup in the other worker, restores it and switches back. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss.
+Use disposable trees. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises checkpoint interchange with a separately staged historical peer; it is compatibility coverage, not a supported worker switch in the App.
 
-After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. Both workers leave unresolved copies in place. Neither startup nor switching workers authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
+After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. The worker leaves unresolved copies in place. Neither startup nor switching workers authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
 
 For a large-file sample, compile the transaction journey in the second test with `-O -whole-module-optimization`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json` and run `/usr/bin/time -l SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
 

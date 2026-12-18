@@ -18,7 +18,7 @@ from Tools.command_metadata import load_command_rows, parse_command_contract  # 
 from Tools.headless_worker import WorkerSession  # noqa: E402
 from Tools.module_inventory import find_module_manifest  # noqa: E402
 from core.framing import decode_json  # noqa: E402
-from reference_module_project import MODULE_ID, create_project  # noqa: E402
+from reference_module_project import MODULE_ID, create_project, create_swift_project  # noqa: E402
 
 
 def difference(before: dict, after: dict) -> dict:
@@ -57,7 +57,8 @@ def exercise(args, base: Path, report: dict) -> None:
     home = base / "home"
     reference = args.module in ("reference", MODULE_ID)
     if reference:
-        module = create_project(base / "project")
+        prepare = create_swift_project if args.implementation == "swift" else create_project
+        module = prepare(base / "project")
         manifest = module / "module.json"
         allowed = None  # The Reference adapter has no live transport.
     else:

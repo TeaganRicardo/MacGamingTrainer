@@ -399,7 +399,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     except CommandMetadataError as error:
         raise ManifestError(str(error)) from error
 
-    backend_files = _backend_files(backend_dir, entitlement_path, swift_worker=swift_worker)
+    backend_files = _backend_files(backend_dir, entitlement_path, swift_worker=swift_worker) if "backend" in raw else ()
     for lua_rel in lua_scripts:
         if lua_rel not in backend_files:
             raise ManifestError(f'buildRequirements.luaScripts file must be in the backend packaging inventory: {lua_rel!r}.')

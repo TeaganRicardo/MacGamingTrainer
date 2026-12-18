@@ -564,7 +564,8 @@ def discover_isolation_specs(
             raise AssertionError(f"duplicate module manifest for {game_id}: {mpath}")
         frontend = raw.get("frontend", {})
         module_root = mpath.parent
-        backend_dir = module_root / ("backend" if is_fixture else raw.get("backend", {}).get("sourceDirectory", "backend"))
+        backend_dir = (root / "tests/fixtures/reference_fixture/python_peer" if is_fixture
+                       else module_root / raw.get("backend", {}).get("sourceDirectory", "backend"))
         frontend_dir = module_root / ("frontend" if is_fixture else frontend.get("sourceDirectory", "frontend"))
         specs.append((game_id, frontend_dir, frontend.get("moduleType", ""), backend_dir, is_fixture))
         seen_ids.add(game_id)

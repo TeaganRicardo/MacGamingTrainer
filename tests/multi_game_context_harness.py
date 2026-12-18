@@ -11,7 +11,7 @@ import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from reference_module_project import stage_project
+from reference_module_project import PYTHON_PEER, legacy_manifest, stage_project
 from swift_test_compiler import compile_swift_test
 
 if sys.platform != "darwin":
@@ -428,7 +428,7 @@ def run_context_journey(*, state_only=True):
             localization_prefix = word.lower() + "Fixture."
             module = project / "Modules" / name
             backend_package = module / "backend"
-            shutil.copytree(FIXTURE / "backend", backend_package)
+            shutil.copytree(PYTHON_PEER, backend_package)
             cheats = backend_package / "cheats.py"
             cheats.write_text(cheats.read_text().replace("referenceFixture.", localization_prefix))
             adapter = backend_package / "adapter.py"
@@ -448,7 +448,7 @@ def run_context_journey(*, state_only=True):
                     "                settings.write_text('disabled', encoding='utf-8')\n",
                 )
             )
-            manifest = json.loads((FIXTURE / "module.json").read_text())
+            manifest = legacy_manifest()
             manifest["id"] = name
             manifest["displayName"] = word + " Fixture"
             manifest["backend"]["adapter"] = f"games.{name}.adapter:ReferenceFixtureAdapter"

@@ -107,7 +107,7 @@ def module_build_data_directory(manifest: Path, raw: dict) -> Path:
     """Swift build inputs are data; other selections still stage Python packages."""
     requirements = raw.get('buildRequirements')
     if isinstance(requirements, dict) and requirements.get('swiftWorker') is True:
-        return _module_backend_source(manifest, raw)
+        return _module_backend_source(manifest, raw) if 'backend' in raw else manifest.parent.resolve()
     return module_backend_directory(manifest, raw)
 
 
@@ -290,7 +290,11 @@ class GameModuleManifest:
             raise ManifestError('protocolVersion must be a positive integer.')
         backend = data.get('backend')
         adapter = backend.get('adapter') if isinstance(backend, dict) else None
-        if not isinstance(adapter, str) or not _PY_TARGET_RE.fullmatch(adapter):
+        requirements = data.get('buildRequirements')
+        swift_only = isinstance(requirements, dict) and requirements.get('swiftWorker') is True
+        if swift_only and 'backend' not in data:
+            adapter = ''
+        elif not isinstance(adapter, str) or not _PY_TARGET_RE.fullmatch(adapter):
             raise ManifestError('backend.adapter must be module.path:ClassName.')
 
         target_application = data.get('targetApplication')
@@ -382,5 +386,5 @@ class GameModuleManifest:
 
     def validate_adapter_package(self) -> None:
         required_adapter_prefix = f'games.{self.id}.'
-        if not self.adapter.startswith(required_adapter_prefix):
+        if self.adapter and not self.adapter.startswith(required_adapter_prefix):
             raise ManifestError(f'backend.adapter must stay inside the game package ({required_adapter_prefix}...).')

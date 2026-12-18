@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from package_app import build_python_runtime_metadata, smoke_packaged_adapters, verify_python_runtime_metadata  # noqa: E402
-from reference_module_project import MODULE_ID, create_project, stage_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, PYTHON_PEER, create_project, legacy_manifest, stage_project, tool  # noqa: E402
 
 
 def test_reference_module_manifest_bindings_and_purity() -> None:
@@ -372,8 +372,8 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
         shutil.copy2(ROOT / "Tools/manifest_contract.py", backend / "manifest_contract.py")
         shutil.copy2(ROOT / "Backend/games/__init__.py", backend / "games/__init__.py")
         (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
-        shutil.copytree(fixture / "backend", reference / "backend")
-        shutil.copy2(fixture / "module.json", reference / "module.json")
+        shutil.copytree(PYTHON_PEER, reference / "backend")
+        (reference / "module.json").write_text(json.dumps(legacy_manifest()), encoding="utf-8")
         for resource in json.loads((reference / "module.json").read_text())["appResources"]:
             shutil.copy2(fixture / resource["source"], reference / resource["destination"])
 
