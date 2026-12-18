@@ -36,7 +36,8 @@ On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or 
 Requirements:
 
 - the macOS version declared by `minimumMacOS` in `app.json`;
-- Xcode (or Command Line Tools for Swift/native builds; full Xcode is only needed for legacy LLDB diagnostic tests);
+- Xcode or Command Line Tools for Swift/native builds;
+- Python 3.9 or newer on PATH for build tools (not bundled in the App);
 - Lua 5.2 for checking the bundled runtime scripts;
 - Rosetta for the Intel macOS editions of Hades and Dead Cells on Apple Silicon.
 
@@ -52,13 +53,6 @@ If Lua 5.2 is missing, run `bash Tools/ci_prerequisites/lua52.sh` and set `MGT_L
 The bundled module list is declared in `app.json`; `Info.plist` owns the product version and build identity. `./build.sh <game-id>` produces an isolated diagnostic App for module verification. Hades includes live combat/resource, trait/effect, room/world and management controls, Profiles, diagnostics, and an offline semantic Save Editor with explicit source/target selection. Automated checks cover the implementation. Each module's `module.json` declares its supported game build.
 
 The packaged app is written under `dist/`; the exact path is printed by the build script. For a repository in a cloud-synced directory, use `MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh` to keep the signed App on a local filesystem.
-
-If the LLDB Python check fails, select the full Xcode toolchain and verify LLDB Python discovery:
-
-```bash
-sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-xcrun lldb -P
-```
 
 ## Repository guide
 

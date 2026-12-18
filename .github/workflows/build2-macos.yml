@@ -342,13 +342,17 @@ jobs:
           slots="$(jq -r --argjson units "$UNITS" '.[:([length, ($units | length), 3] | min)] | .[].slot' <<< "$runners")"
           deadline="$(( $(date +%s) + 7200 ))"
           workers='[]'
+          archive_profile="$(jq -r 'if any(.[]; .kind == "app" or .kind == "diagnostic")
+            then "strict-python-lldb-v1" else "" end' <<< "$UNITS")"
           for worker in $slots; do
             nonce="$(openssl rand -hex 32)"
             request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$PR" \
               --arg base "$BASE" --arg sha "$GITHUB_SHA" --arg deadline "$deadline" --arg nonce "$nonce" \
-              --arg worker "$worker" '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$worker}}')"
-            # main's worker decides which inputs it accepts; an older worker
-            # rejects these, and then the hosted twins run every unit.
+              --arg worker "$worker" --arg archive_profile "$archive_profile" '
+              {ref:"main",inputs:({$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$worker} +
+                (if $archive_profile == "" then {} else {$archive_profile} end))}')"
+            # An older worker does not accept the archive profile input. No
+            # worker is authorized on refusal; the strict hosted twins run.
             if response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches")" &&
                child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" &&
@@ -568,12 +572,14 @@ jobs:
           ./build.sh --all | tee -a "$build_log"
           # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
             ./build.sh "$game" | tee -a "$build_log"
-            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+            diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+            python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+            shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -614,7 +620,9 @@ jobs:
           started=$SECONDS
           trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           ./build.sh "$MGT_DIAGNOSTIC_GAME"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
+          diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
+          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+          shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
 
   tests:
     needs: [scope, race, rerun_plan]

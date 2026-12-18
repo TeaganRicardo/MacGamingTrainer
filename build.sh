@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 MODULE_VALIDATOR="${ROOT}/Tools/validate_game_module.py"
 BINDING_GENERATOR="${ROOT}/Tools/generate_game_binding.py"
 
-for tool in xcrun xcode-select codesign plutil grep find uname curl shasum tar file sysctl; do
+for tool in xcrun codesign plutil grep find sysctl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
 
@@ -19,15 +19,13 @@ SWIFT_JOBS="$(sysctl -n hw.activecpu)"
 CLANG="$(xcrun --find clang 2>/dev/null || true)"
 [[ -n "$CLANG" ]] || { echo "Xcode developer tools must provide clang." >&2; exit 1; }
 [[ -x "$MODULE_VALIDATOR" && -x "$BINDING_GENERATOR" ]] || { echo "Missing game module build tools under Tools/." >&2; exit 1; }
-PYTHON_RUNTIME_MANIFEST="${ROOT}/Tools/python_runtime.json"
-[[ -f "$PYTHON_RUNTIME_MANIFEST" ]] || { echo "Missing pinned Python runtime manifest: $PYTHON_RUNTIME_MANIFEST" >&2; exit 1; }
 CLEAN_SIGNING_METADATA="${ROOT}/Tools/clean_signing_metadata.py"
 PACKAGE_APP="${ROOT}/Tools/package_app.py"
 [[ -f "$CLEAN_SIGNING_METADATA" && -f "$PACKAGE_APP" ]] || { echo "Missing packaging tools under Tools/." >&2; exit 1; }
 
 # --typecheck uses the same product metadata and Swift compiler preflight as
-# the distributable build, but never downloads/copies bundled Python, emits a
-# binary, signs, or publishes a package. It is not release verification.
+# the distributable build, but never emits a binary, signs, or publishes a
+# package. It is not release verification.
 BUILD_MODE=full
 if [[ "${1:-}" == "--typecheck" ]]; then
     BUILD_MODE=typecheck
@@ -66,88 +64,12 @@ trap 'rm -rf "$GENERATED_DIR"' EXIT
 # Cached compiler invocations use the generated Swift directory as their cwd.
 GENERATED_DIR="$(cd "$GENERATED_DIR" && pwd -P)"
 
-python_runtime_field() {
-    plutil -extract "$1" raw -o - "$PYTHON_RUNTIME_MANIFEST"
+# Python is a host tool only. CI puts its pinned interpreter on PATH.
+PYTHON="$(command -v python3)" || { echo "Missing python3 on PATH for the host build tools." >&2; exit 1; }
+"$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))' || {
+    echo "Python 3.9 or newer is required on PATH for the host build tools." >&2
+    exit 1
 }
-
-prepare_python_runtime() (
-    set -e
-    # Subshell scope keeps temporary visible to the EXIT trap after function return.
-    temporary=""
-    trap 'if [[ -n "$temporary" ]]; then rm -f "$temporary"; fi' EXIT
-    local arch="$1"
-    local destination="$GENERATED_DIR/python-runtime/$arch"
-    local runtime="$destination/python"
-    if [[ -x "$runtime/bin/python3" ]]; then
-        printf '%s\n' "$runtime"
-        return
-    fi
-
-    local version release url sha cache_root archive actual runtime_arches
-    version="$(python_runtime_field version)"
-    release="$(python_runtime_field release)"
-    url="$(python_runtime_field "distributions.$arch.url")"
-    sha="$(python_runtime_field "distributions.$arch.sha256")"
-    [[ -n "$version" && -n "$release" && -n "$url" && "$sha" =~ ^[0-9a-f]{64}$ ]] || {
-        echo "Invalid Python runtime declaration for $arch." >&2
-        exit 1
-    }
-
-    cache_root="${MGT_PYTHON_RUNTIME_CACHE_DIR:-${HOME:-${TMPDIR:-/tmp}}/Library/Caches/MacGamingTrainer/python-runtime}"
-    mkdir -p "$cache_root"
-    archive="$cache_root/cpython-${version}+${release}-${arch}-apple-darwin-install_only.tar.gz"
-    if [[ ! -f "$archive" ]] || ! printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c - >/dev/null 2>&1; then
-        temporary="$(mktemp "$archive.tmp.XXXXXX")"
-        curl -fL --retry 3 --retry-delay 1 -o "$temporary" "$url"
-        printf '%s  %s\n' "$sha" "$temporary" | shasum -a 256 -c - >/dev/null
-        mv "$temporary" "$archive"
-    fi
-
-    mkdir -p "$destination"
-    tar -xzf "$archive" -C "$destination"
-    [[ -x "$runtime/bin/python3" ]] || {
-        echo "Pinned Python runtime is missing bin/python3 for $arch." >&2
-        exit 1
-    }
-    if [[ "$arch" == "$(uname -m)" ]]; then
-        actual="$("$runtime/bin/python3" -c 'import platform; print(platform.python_version())')"
-        [[ "$actual" == "$version" ]] || {
-            echo "Pinned Python runtime version mismatch for $arch: expected $version, got $actual." >&2
-            exit 1
-        }
-    elif [[ "$(uname -s)" == "Darwin" ]]; then
-        # The archive checksum above authenticates the pinned runtime version.
-        # A cross-architecture macOS build host cannot execute the target
-        # interpreter, so validate the Mach-O architecture without launching it.
-        # Portable non-Darwin bootstrap tests rely on the same per-arch checksum.
-        runtime_arches="$(xcrun lipo -archs "$runtime/bin/python3")" || {
-            echo "Pinned Python runtime is not a valid Mach-O executable for $arch." >&2
-            exit 1
-        }
-        case " $runtime_arches " in
-            *" $arch "*) ;;
-            *)
-                echo "Pinned Python runtime architecture mismatch for $arch: got $runtime_arches." >&2
-                exit 1
-                ;;
-        esac
-    fi
-    printf '%s\n' "$runtime"
-)
-
-HOST_ARCH="$(uname -m)"
-case "$HOST_ARCH" in
-    arm64|x86_64) ;;
-    *) echo "Unsupported build-host architecture for bundled Python: $HOST_ARCH" >&2; exit 1 ;;
-esac
-if [[ "$BUILD_MODE" == "typecheck" ]]; then
-    # The hosted workflow pins this interpreter to Tools/python_runtime.json.
-    # A Swift-only preflight does not need a bundled cross-architecture runtime.
-    PYTHON="$(command -v python3)" || { echo "Missing python3 for typecheck." >&2; exit 1; }
-else
-    HOST_PYTHON_ROOT="$(prepare_python_runtime "$HOST_ARCH")"
-    PYTHON="$HOST_PYTHON_ROOT/bin/python3"
-fi
 
 NORMALIZED_MANIFEST="$GENERATED_DIR/module.normalized.json"
 "$PYTHON" "$ROOT/Tools/product_support.py" "$BUILD_SELECTION" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"} > "$NORMALIZED_MANIFEST"
@@ -156,8 +78,13 @@ manifest_field() {
     "$PYTHON" "$PACKAGE_APP" manifest-field "$NORMALIZED_MANIFEST" "$1"
 }
 
-read -r -a GAME_IDS <<< "$(manifest_field moduleIDs)"
-PYTHON_MODULES_RAW="$(manifest_field pythonModuleIDs)"
+MODULE_IDS="$(manifest_field moduleIDs)"
+if [[ -z "$MODULE_IDS" || "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ||
+      -n "$(manifest_field pythonModuleIDs)" || "$(manifest_field buildRequirements.lldbPython)" != 0 ]]; then
+    echo "The App build requires a Swift worker for every selected module and cannot package Python or LLDB." >&2
+    exit 1
+fi
+read -r -a GAME_IDS <<< "$MODULE_IDS"
 SELECTION_ID="$(manifest_field id)"
 ACTIVE_GAME_ID="$SELECTION_ID"
 GAME_SELECTION_CSV="$(IFS=,; echo "${GAME_IDS[*]}")"
@@ -166,7 +93,6 @@ MIN_MACOS="$(manifest_field frontend.minimumMacOS)"
 APP_BUNDLE_ID="$(manifest_field app.bundleIdentifier)"
 APP_NAME="$(manifest_field app.displayName)"
 EXECUTABLE="$(manifest_field app.executable)"
-REQUIRES_LLDB="$(manifest_field buildRequirements.lldbPython)"
 REQUIRES_DEBUGGER_ENTITLEMENT="$(manifest_field buildRequirements.debuggerEntitlement)"
 ENTITLEMENTS_REL="$(manifest_field buildRequirements.entitlements)"
 
@@ -179,9 +105,6 @@ for arch in "${ARCHITECTURES[@]}"; do
         arm64|x86_64) ;;
         *) echo "Unsupported frontend architecture: $arch" >&2; exit 1 ;;
     esac
-    if [[ "$BUILD_MODE" == "full" && -n "$PYTHON_MODULES_RAW" ]]; then
-        prepare_python_runtime "$arch" >/dev/null
-    fi
 done
 record_build_timing "runtime-bootstrap"
 
@@ -195,22 +118,6 @@ PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
 BACKEND="${CONTENTS}/Resources/Backend"
 MODULES="${CONTENTS}/Resources/Modules"
-
-if [[ "$BUILD_MODE" == "full" && "$REQUIRES_LLDB" == "1" ]]; then
-    LLDB="$(xcrun --find lldb 2>/dev/null || true)"
-    [[ -n "$LLDB" ]] || { echo "The active game module requires LLDB." >&2; exit 1; }
-    if ! /usr/bin/xcrun python3 -c 'import subprocess,sys; p=subprocess.check_output(["/usr/bin/xcrun","lldb","-P"], text=True).strip(); assert p; sys.path.insert(0,p); import lldb; assert lldb.SBDebugger' >/dev/null 2>&1; then
-        DEVELOPER_PATH="$(xcode-select -p 2>/dev/null || true)"
-        echo "The active game module requires LLDB Python, but the selected developer environment cannot load it." >&2
-        echo "Selected developer directory: ${DEVELOPER_PATH:-unknown}" >&2
-        if [[ "$DEVELOPER_PATH" == *"CommandLineTools"* ]]; then
-            echo "The selected module requires LLDB Python from a full Xcode installation; Command Line Tools alone are insufficient on this machine." >&2
-        fi
-        echo "Select full Xcode with: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" >&2
-        echo "Then verify: xcrun lldb -P" >&2
-        exit 1
-    fi
-fi
 
 # The App, Core and each selected game compile as separate Swift modules of one
 # package. Each module sees only the swiftmodules of its declared dependencies,
@@ -341,18 +248,6 @@ rm -rf "$APP"
 mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
 cp "$ROOT/Info.plist" "${CONTENTS}/Info.plist"
 
-PYTHON_RESOURCES="${CONTENTS}/Resources/Python"
-if [[ -n "$PYTHON_MODULES_RAW" ]]; then
-    mkdir -p "$PYTHON_RESOURCES"
-    for arch in "${ARCHITECTURES[@]}"; do
-        runtime_root="$GENERATED_DIR/python-runtime/$arch/python"
-        destination="$PYTHON_RESOURCES/$arch"
-        mkdir -p "$destination"
-        cp -R "$runtime_root/." "$destination/"
-    done
-    "$PYTHON" "$PACKAGE_APP" write-runtime-metadata "$PYTHON_RUNTIME_MANIFEST" "$PYTHON_RESOURCES/runtime.json" "${ARCHITECTURES[@]}"
-fi
-
 # The product purple is the application accent color. AppKit resolves popup
 # indicators, menu selection, focus rings and other native accent chrome from
 # NSAccentColorName, so a native control redrawn outside a SwiftUI update (for
@@ -416,18 +311,6 @@ record_build_timing "swift-optimized"
 # Stage the selected backend and module resources from the same runtime plan.
 "$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
 
-if [[ -n "$PYTHON_MODULES_RAW" ]]; then
-    read -r -a PYTHON_IDS <<< "$PYTHON_MODULES_RAW"
-    # Construct the packaged adapter with the pinned application Python.
-    # HOME is isolated so build verification cannot touch developer or runner state.
-    BACKEND_SMOKE_HOME="$GENERATED_DIR/backend-smoke-home"
-    mkdir -p "$BACKEND_SMOKE_HOME"
-    # Discard archive and build-tool caches before profiling the selected adapters.
-    find "$PYTHON_RESOURCES" -name '__pycache__' -type d -prune -exec rm -rf {} +
-    HOME="$BACKEND_SMOKE_HOME" CFFIXED_USER_HOME="$BACKEND_SMOKE_HOME" \
-        "$PYTHON" "$PACKAGE_APP" smoke-adapters --precompile "$BACKEND" "$REQUIRES_LLDB" "${PYTHON_IDS[@]}"
-fi
-
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
 "$PYTHON" "$ROOT/Tools/build_module_native.py" "$NORMALIZED_MANIFEST" \
@@ -472,16 +355,6 @@ while IFS= read -r native_code; do
     codesign --verify --strict "$native_code"
 done < "$NATIVE_SIGN_LIST"
 "$PYTHON" "$PACKAGE_APP" sign-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS"
-
-if [[ -n "$PYTHON_MODULES_RAW" ]]; then
-    # The bundled runtime contains nested Mach-O interpreters, libpython and extension
-    # modules. Sign nested code before signing the outer app bundle.
-    while IFS= read -r runtime_code; do
-        if file "$runtime_code" | grep -q 'Mach-O'; then
-            codesign --force --sign - --timestamp=none "$runtime_code"
-        fi
-    done < <(find "$PYTHON_RESOURCES" -type f \( -perm -0100 -o -name '*.so' -o -name '*.dylib' \) | sort)
-fi
 
 if [[ -n "$ENTITLEMENTS_REL" ]]; then
     ENTITLEMENTS="$GENERATED_DIR/product-entitlements.plist"

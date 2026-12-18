@@ -17,7 +17,6 @@ from urllib.parse import urlparse
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
-BACKEND = ROOT / "Backend"
 
 SUPPORTED_RUNTIME_ARCHITECTURES = ("arm64", "x86_64")
 HOST_LANGUAGES = ("en", "zh-CN")
@@ -277,6 +276,8 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     if modules_resources.exists() or modules_resources.is_symlink():
         raise ValueError(f"Runtime staging requires a fresh Modules directory: {modules_resources}")
 
+    # Reference and legacy packaging fixtures still stage Python adapters.
+    # The shipping App build rejects these selections before staging.
     if selection["pythonModuleIDs"]:
         backend.mkdir(parents=True, exist_ok=True)
         shared = ["core"]
@@ -311,9 +312,6 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
             _copy_runtime_file(_runtime_source(source, relative), package / relative)
         _copy_runtime_file(_runtime_source(root, module["manifestPath"]), module_dir / "module.json")
         _copy_directory_metadata(source, package)
-    if selection["buildRequirements"]["lldbPython"] and (resources / "Python").is_dir():
-        script = Path(__file__).with_name("bundled_lldb_runtime.py")
-        subprocess.run([sys.executable, "-I", "-B", script, "stage", resources / "Python"], check=True)
     _package_app_resources(selection, root, resources)
 
 
@@ -453,11 +451,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_sign.add_argument("manifest", type=Path)
     p_sign.add_argument("contents", type=Path)
 
-    p_runtime = subparsers.add_parser("write-runtime-metadata")
-    p_runtime.add_argument("source", type=Path)
-    p_runtime.add_argument("output", type=Path)
-    p_runtime.add_argument("architectures", nargs="+")
-
     p_loc = subparsers.add_parser("verify-host-localization")
     p_loc.add_argument("source_root", type=Path)
     p_loc.add_argument("resources", type=Path)
@@ -476,12 +469,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_res.add_argument("manifest", type=Path)
     p_res.add_argument("root", type=Path)
     p_res.add_argument("resources", type=Path)
-
-    p_smoke = subparsers.add_parser("smoke-adapters")
-    p_smoke.add_argument("--precompile", action="store_true")
-    p_smoke.add_argument("backend", type=Path)
-    p_smoke.add_argument("requires_lldb")
-    p_smoke.add_argument("game_ids", nargs="+")
 
     p_modules = subparsers.add_parser("write-game-modules")
     p_modules.add_argument("manifest", type=Path)
@@ -515,8 +502,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             build_swift_workers(selection, args.contents, args.compiler, typecheck=args.typecheck)
         elif args.command == "sign-swift-workers":
             sign_swift_workers(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT)
-        elif args.command == "write-runtime-metadata":
-            write_python_runtime_metadata(args.source, args.output, args.architectures)
         elif args.command == "verify-host-localization":
             verify_host_localization(args.source_root, args.resources)
         elif args.command == "stage-source-tree":
@@ -526,8 +511,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             stage_runtime(selection, args.root, args.resources)
         elif args.command == "package-app-resources":
             package_app_resources(args.manifest, args.root, args.resources)
-        elif args.command == "smoke-adapters":
-            smoke_packaged_adapters(args.backend, args.requires_lldb == "1", args.game_ids, precompile=args.precompile)
         elif args.command == "write-game-modules":
             write_game_modules_marker(args.manifest, args.output)
         elif args.command == "patch-info-plist":

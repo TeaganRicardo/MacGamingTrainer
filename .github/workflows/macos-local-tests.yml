@@ -19,6 +19,7 @@ on:
       deadline: {type: string, required: true}
       nonce: {type: string, required: true}
       worker: {type: string, required: true}
+      archive_profile: {type: string, required: false, default: ''}
 
 permissions: {}
 
@@ -30,6 +31,7 @@ env:
   MERGE_SHA: ${{ inputs.sha }}
   DEADLINE: ${{ inputs.deadline }}
   WORKER: ${{ inputs.worker }}
+  MGT_ARCHIVE_PROFILE: ${{ inputs.archive_profile }}
   # Same as Build 2's MGT_TRUSTED_RUNNERS_JQ: this worker's number is its slot.
   MGT_TRUSTED_RUNNERS_JQ: |
     ([{slot: 1, id: 22, name: "mgt-mac-ci", label: "mgt-local-xcode-27-3"}] +
@@ -77,6 +79,7 @@ jobs:
           [[ "$PARENT" =~ ^[1-9][0-9]{0,18}$ && "$PARENT" != "$GITHUB_RUN_ID" &&
              "$PR" =~ ^[1-9][0-9]{0,9}$ && "$BASE" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ &&
              "$DEADLINE" =~ ^[1-9][0-9]{9}$ && "$WORKER" =~ ^[1-3]$ ]]
+          [[ -z "$MGT_ARCHIVE_PROFILE" || "$MGT_ARCHIVE_PROFILE" == strict-python-lldb-v1 ]]
           now="$(date +%s)"
           (( now < DEADLINE && DEADLINE - now <= 7200 ))
           # Read the nonce from the event file only, never from logged step env.
@@ -471,18 +474,34 @@ jobs:
           COMMANDS = {
               "app": """
           ./build.sh --all
-          python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then
+            python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
+          else
+            python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          fi
           shasum -a 256 "$MGT_LOCAL_ARCHIVE" >> "$GITHUB_STEP_SUMMARY"
           IFS=, read -ra games <<< "$MGT_RACE_DIAGNOSTICS"
           for game in "${games[@]}"; do
             echo "==> Diagnostic App ($game)"
             ./build.sh "$game"
-            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+            if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then
+              diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+              python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+              shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+            else
+              python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+            fi
           done
           """,
               "diagnostic": """
           ./build.sh "$MGT_DIAGNOSTIC_GAME"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
+          if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then
+            diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
+            python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+            shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
+          fi
           """,
               "tests": """
           bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"
