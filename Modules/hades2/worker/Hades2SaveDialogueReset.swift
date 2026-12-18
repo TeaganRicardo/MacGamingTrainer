@@ -30,7 +30,6 @@ struct Hades2SaveDialogueReset {
         var key: String { path.joined(separator: ".") }
     }
     static let main = ["GameState", "TextLinesRecord"]
-    static let gifts = ["GameState", "GiftTextLinesOrderRecord"]
     static let companions = [
         Owner(path: ["GameState", "TextLinesChoiceRecord"], choice: true, english: "Scene choice", chinese: "剧情选择"),
         Owner(path: ["CurrentRun", "TextLinesRecord"], choice: false,
@@ -50,7 +49,8 @@ struct Hades2SaveDialogueReset {
 
         init(_ file: Hades2SaveDocument) throws {
             let root = file.values[0]
-            guard let state = try root.child("GameState"), case .table = state, let lines = try state.child("TextLinesRecord"), case .table = lines,
+            guard let state = try root.child("GameState"), case .table = state,
+                  let lines = try state.child("TextLinesRecord"), case .table = lines,
                   let history = try state.child("GiftTextLinesOrderRecord"), case .table = history,
                   let choices = try state.child("TextLinesChoiceRecord"), case .table = choices
             else { throw Denial.companionMissing }
