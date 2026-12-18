@@ -44,7 +44,7 @@ def check_interrupted_apply(saves, snapshots, request, run):
              value={"luaType": "number", "value": 47}),
         edit("review", "review", language="en"),
         first, first, edit("retained", "review", language="en"),
-        request("rolledBack", "core.save.list"), retry, retry,
+        request("rolledBack", "core.save.list"), retry, retry, request("listed", "core.save.list"),
         request("reopened", "save_editor_open", target=target),
     )
     for label in ("interrupt", "retry"):
@@ -90,8 +90,11 @@ def check_interrupted_apply(saves, snapshots, request, run):
     assert sha256(attempted).hexdigest() == saved["installedSHA256"]
     wanted = {"GameState": Entries([("Resources", {"MetaPoints": 47}), *untouched])}
     check_edited_save(saves / "Profile2.sav", roots(wanted, *extra))
-    checkpoint_ids = {path.parent.name for path in snapshots.glob("*/manifest.json")}
-    assert checkpoint_ids == {saved["previousSnapshotId"], rolled_back["snapshots"][0]["id"]}
+    checkpoint_ids = {saved["previousSnapshotId"], rolled_back["snapshots"][0]["id"]}
+    assert {path.parent.name for path in snapshots.glob("*/manifest.json")} == checkpoint_ids
+    listed = result("listed")
+    assert not listed["recoveryPaths"] and len(listed["snapshots"]) == len(checkpoint_ids)
+    assert {row["id"] for row in listed["snapshots"]} == checkpoint_ids
     for snapshot_id in checkpoint_ids:
         archive = verified_checkpoint(snapshots, snapshot_id)
         assert read(archive / "main") == {name: data for name, data in before.items() if name != "Hades.log"}
@@ -107,4 +110,23 @@ def check_interrupted_apply(saves, snapshots, request, run):
     assert reopened["result"]["sourceSHA256"] == sha256(newer["Profile2.sav"]).hexdigest()
     backup = verified_checkpoint(snapshots, operation["previousSnapshotId"])
     assert read(backup / "main") == {name: data for name, data in installed.items() if name != "Hades.log"}
-    print("Hades Swift Save: changed source, interrupted install, hot retry, checkpoints, restore and reopen verified")
+
+    # Verify the actual Host error after the restored save is corrupted, not
+    # just decoding the file or matching the localization key in source.
+    good = newer["Profile2.sav"]
+    damaged = good[:4] + bytes([good[4] ^ 1]) + good[5:]
+    (saves / "Profile2.sav").write_bytes(damaged)
+    (invalid,) = run(request("invalid", "save_editor_open", source=target))
+    assert not invalid["ok"], invalid
+    error = invalid["error"]
+    assert (error["code"], error["presentation"]) == ("save_editor_invalid", "hades.saveEditor.error.checksumMismatch")
+    localization = Path(__file__).resolve().parents[2] / "frontend/Presentation/Localization"
+    for lang, expected in (("en", "This Hades save file failed checksum verification."),
+                           ("zh-CN", "此 Hades 存档文件的校验和不匹配。")):
+        strings = json.loads((localization / f"hades.{lang}.json").read_bytes())["entries"]
+        assert strings[error["presentation"]] == expected
+    assert read(saves) == before | {"Profile2.sav": damaged}
+    assert {path.parent.name for path in snapshots.glob("*/manifest.json")} == checkpoint_ids | {
+        operation["previousSnapshotId"],
+    }
+    print("Hades Swift Save: interrupted install, hot retry, checkpoints, restore and bilingual checksum error verified")
