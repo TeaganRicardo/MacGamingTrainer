@@ -1893,7 +1893,7 @@ def main():
             payload = {**result.metadata, "patches": result.patches}
             args.direct_manifest.write_text(json.dumps(payload, indent=2) + "\n")
         return
-    target = module / "backend" / "runtime" / "live_boot_patch.json"
+    target = module / "tools" / "legacy" / "live_boot_patch.json"
     target.write_text(json.dumps({"sourceSHA256": hashlib.sha256(raw).hexdigest(), "patches": recipe(raw)}, indent=2) + "\n")
 
 

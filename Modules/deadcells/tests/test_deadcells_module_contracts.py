@@ -22,9 +22,11 @@ from module_contract_helpers import (  # noqa: E402
 )
 import module_support  # noqa: E402
 import product_support  # noqa: E402
+from package_app import stage_runtime  # noqa: E402
 from legacy_module_contract_helpers import check_command_budget_audit  # noqa: E402
 from games.deadcells.adapter import DESIRED_DEFAULTS  # noqa: E402
 from games.deadcells.command_contract import command_metadata  # noqa: E402
+from games.deadcells.runtime.session import _LIVE_BOOT_RECIPE  # noqa: E402
 from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG  # noqa: E402
 
 # Derive coverage from the actual runtime profile fields, including differently named native flags.
@@ -59,6 +61,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
         assert adapter.context.module_dir == ROOT / "Modules/deadcells"
     finally:
         adapter.close()
+
+# The launch-only Python recipe remains available to development tests but is
+# not part of either Swift product. The active overlay still ships unchanged.
+module_dir = ROOT / "Modules/deadcells"
+assert _LIVE_BOOT_RECIPE == module_dir / "tools/legacy/live_boot_patch.json"
+assert _LIVE_BOOT_RECIPE.is_file()
+overlay = Path("data/direct_overlay_patch.json")
+with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as work:
+    for app in (selection, unified):
+        resources = Path(work) / f"{app.selection_id}.app/Contents/Resources"
+        stage_runtime(app.normalized(), ROOT, resources)
+        staged = resources / "Modules/deadcells"
+        assert not tuple(staged.rglob(_LIVE_BOOT_RECIPE.name))
+        assert (staged / overlay).read_bytes() == (module_dir / overlay).read_bytes()
 
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
