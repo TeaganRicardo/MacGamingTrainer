@@ -193,14 +193,12 @@ comparisons; the native transaction tests do not replace their visual coverage.
 
 Remaining comparison-helper consumers (including non-entry helpers):
 `lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
-both Hades games. `save_transaction_fixture` is imported by the Hades I
-interrupted-Apply and transaction cases and the Hades II edit-transaction
-case. The three module contract tests check the generated command contracts
-without a historical module adapter. The Reference command-budget audit uses
-independent expected metadata. Static consumers use `module_contract_helpers`
-without loading a retired backend. `test_passive_module_contract_helpers.py`
-runs localization-key and Swift storage checks under `-I -S` with no
-`Backend/`, including a negative control for unscoped preferences.
+both Hades games. The retired transaction helper is no longer needed by
+the Hades I or Hades II Save cases: the existing Swift Save runners test
+the fault phases against disposable slots. The three module contract tests
+check the generated command contracts without a historical module adapter.
+The Reference command-budget audit uses independent expected metadata.
+Static consumers use `module_contract_helpers` without loading a retired backend.
 
 ### Passive module validation (#1728)
 
@@ -278,8 +276,11 @@ checks owner-local pages, bilingual history search, stored zero versus absence,
 malformed and duplicate owners, and unchanged slot bytes after cancelling.
 A compiled History probe counts physical TraitCache visits for a selected
 Run Result across both fixture sizes. It stays at zero; a mixed selection
-visits only the explicitly requested trait owner. The remaining legacy
-history-scaling and mutation cases are tracked separately. The
+visits only the explicitly requested trait owner. The legacy scaling fixture
+still checks other access-count bounds and owner cases. The independent
+[history mutations](../../../Modules/hades2/tests/hades2_save_history_mutations.py)
+exercise typed current and lifetime changes and verify the complete saved
+Lua payload and header. The
 [quest lifecycle](../../../Modules/hades2/tests/hades2_save_quest_workflow.py)
 checks source conditions, duplicate record owners and the stored completion
 flag linked to a quest status change; it does not infer future game eligibility.
