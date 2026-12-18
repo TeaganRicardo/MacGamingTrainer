@@ -171,8 +171,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep each main push independently runnable; a newer push must not replace a queued full check.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  # One main push runs at a time. A newer push replaces the one still waiting, and
+  # its full run covers both. Manual runs and pull requests have their own groups.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'push' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -25,7 +25,7 @@ resumes the session; the export's top-level identity identifies the exporter.
 
 For pre-release smoke, download the `MacGamingTrainer-<full-source-SHA>` artifact from the successful [Build 2 macOS](../../.github/workflows/build2-macos.yml) App job for the exact candidate commit. Launch the App extracted from the included `MacGamingTrainer.zip` rather than building another App with the same version and build number. Compare `shasum -a 256 MacGamingTrainer.zip` with the App job summary and record the hash, full source SHA and test OS. This is the hash of the **inner App ZIP**, not the digest of GitHub Actions' artifact wrapper. This check does not publish a release.
 
-The App job uploads this ZIP on `main` pushes, manual runs, and PRs marked `full-ci`. Ordinary PRs still verify a fresh extraction when the build is selected, but do not upload the ZIP. To request a downloadable artifact before merging, add `full-ci` and record the SHA from that run.
+The App job uploads this ZIP on `main` pushes, manual runs, and PRs marked `full-ci`. Ordinary PRs still verify a fresh extraction when the build is selected, but do not upload the ZIP. A `main` push that was still waiting when a newer one arrived has no run of its own; use the newer commit as the candidate, or run the workflow manually on a branch at the exact commit. To request a downloadable artifact before merging, add `full-ci` and record the SHA from that run.
 
 At handoff, use the **recorded** values, not a checksum computed from the file being checked. From a checkout containing the tested commit, run:
 
