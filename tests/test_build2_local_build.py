@@ -173,16 +173,20 @@ build_diagnostic = step_script(WORKFLOW, "Build and verify diagnostic App")
 # The worker runs the hosted recipes; only the archive path and the diagnostics
 # source (the unit, not the job env) differ.
 for line in ("./build.sh --all",
-             'python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"',
+             'python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free',
              './build.sh "$game"', 'echo "==> Diagnostic App ($game)"'):
     assert line in build_app and line in commands, line
 assert ('python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" '
-        "--probe-local-swift-workers") in build_app
+        "--probe-local-swift-workers --require-python-free --require-lldb-free") in build_app
 assert ('python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" '
-        "--probe-local-swift-workers") in commands
+        "--probe-local-swift-workers --require-python-free --require-lldb-free") in commands
 for line in ('./build.sh "$MGT_DIAGNOSTIC_GAME"',
-             'python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"'):
+             'python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" '
+             '--linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free'):
     assert line in build_diagnostic and line in commands, line
+assert commands.count('if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then') == 3
+assert commands.count('shasum -a 256 "$diagnostic_archive"') == 2
+assert 'shasum -a 256 "$diagnostic_archive"' in build_app and 'shasum -a 256 "$diagnostic_archive"' in build_diagnostic
 assert 'bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"' in commands
 # No unit field is ever spliced into a command: only env reaches the recipes.
 assert "{" not in commands.split("COMMANDS = {", 1)[1].replace("${games[@]}", "").replace("{\n", "\n").rsplit("}", 1)[0]

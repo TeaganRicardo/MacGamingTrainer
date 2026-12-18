@@ -211,7 +211,22 @@ def test_command_codegen_without_legacy_backend() -> None:
         assert {path: path.read_bytes() for path in checked_in} == checked_in
         assert generate("--check").returncode == 0
 
+        # The synthetic Reference sentinel does not relax other module manifests.
+        other = next(path for path in modules.glob("*/module.json") if path.parent.name != MODULE_ID)
+        original = other.read_bytes()
+        raw = json.loads(original)
+        raw["commandContract"]["metadata"] = "commands.json"
+        other.write_text(json.dumps(raw), encoding="utf-8")
+        rejected = generate("--check")
+        assert rejected.returncode == 2 and "metadata must look like" in rejected.stderr, rejected
+        other.write_bytes(original)
+
         metadata = modules / MODULE_ID / "commands.json"
+        rows = json.loads(metadata.read_text())
+        rows[0]["supportsOfflineIntent"] = True  # status is not trusted-target-only.
+        metadata.write_text(json.dumps(rows))
+        invalid = generate("--check")
+        assert invalid.returncode == 2 and "does not require a trusted target" in invalid.stderr, invalid
         metadata.unlink()
         missing = generate("--all")
         assert missing.returncode == 2 and "commands.json" in missing.stderr, missing
