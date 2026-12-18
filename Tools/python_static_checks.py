@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lint, format-check and type-check the runtime Python that the App ships.
+"""Lint, format-check and type-check the retained Python backend sources.
 
 Targets come from the module inventory and each module.json, never from a list
 of games: the shared Backend packages and passive manifest contract, each module's backend.sourceDirectory,
@@ -9,11 +9,6 @@ In a Git checkout, sources come from the index, so stage new files first.
   python3 Tools/python_static_checks.py           run every check
   python3 Tools/python_static_checks.py --format  apply Ruff formatting
   python3 Tools/python_static_checks.py --list    print the discovered targets
-
-Workers that LLDB starts import Core and game packages under Xcode's Python, so
-every runtime source is also compiled by that interpreter version (the Ruff
-target-version in pyproject.toml). macOS uses `/usr/bin/xcrun python3`, the
-interpreter LLDB runs; elsewhere set MGT_LLDB_PYTHON to one of that version.
 """
 
 from __future__ import annotations
@@ -27,7 +22,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 from manifest_contract import GameModuleManifest, ManifestError, module_backend_directory, read_module_manifest
 from module_inventory import ModuleInventoryError, discover_module_manifests
@@ -42,21 +36,6 @@ TYPED_CORE_SOURCES = (
     "Backend/core/save_resolution.py",
     "Backend/core/structured_save_edit.py",
 )
-
-_COMPILE = """
-import sys
-failed = 0
-for path in sys.argv[1:]:
-    with open(path, 'rb') as stream:
-        source = stream.read()
-    try:
-        compile(source, path, 'exec', dont_inherit=True)
-    except SyntaxError as error:
-        failed = 1
-        print('%s:%s: %s' % (path, error.lineno, error.msg))
-sys.exit(failed)
-"""
-
 
 class StaticCheckError(RuntimeError):
     pass
@@ -223,36 +202,6 @@ def _mypy(targets: Targets) -> bool:
     return _report(completed, output)
 
 
-def _runtime_python_version(root: Path) -> str:
-    target = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["ruff"]["target-version"]
-    match = re.fullmatch(r"py3(\d+)", target)
-    if match is None:
-        raise StaticCheckError(f"Unexpected Ruff target-version: {target!r}")
-    return f"3.{match.group(1)}"
-
-
-def _runtime_compile(targets: Targets) -> bool:
-    version = _runtime_python_version(targets.root)
-    configured = os.environ.get("MGT_LLDB_PYTHON")
-    if configured:
-        interpreter = [configured]
-    elif sys.platform == "darwin":
-        interpreter = ["/usr/bin/xcrun", "python3"]
-    else:
-        raise StaticCheckError(f"Set MGT_LLDB_PYTHON to a Python {version} interpreter.")
-    try:
-        probe = _run([*interpreter, "-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], targets.root)
-    except OSError as error:
-        raise StaticCheckError(f"Cannot run {' '.join(interpreter)}: {error}") from error
-    if probe.returncode or probe.stdout.strip() != version:
-        raise StaticCheckError(
-            f"{' '.join(interpreter)} is Python {probe.stdout.strip() or '?'}, not the runtime's {version}. "
-            f"Set MGT_LLDB_PYTHON to a Python {version} interpreter."
-        )
-    files = [targets.relative(path) for path in targets.sources]
-    return _report(_run([*interpreter, "-I", "-B", "-c", _COMPILE, *files], targets.root))
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -287,12 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.format:
         return 0 if _ruff(targets, "format") else 1
 
-    version = _runtime_python_version(targets.root)
     checks = (
         ("ruff check", lambda: _ruff(targets, "check")),
         ("ruff format --check", lambda: _ruff(targets, "format", "--check")),
         ("mypy", lambda: _mypy(targets)),
-        (f"Python {version} compile", lambda: _runtime_compile(targets)),
     )
     failed = []
     for name, check in checks:
