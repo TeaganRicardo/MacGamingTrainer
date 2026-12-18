@@ -497,7 +497,7 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True).stdout.strip()
 
 
-def worker_repo(log: Path) -> tuple[Path, str]:
+def worker_repo(log: Path, extra: dict[str, str] | None = None) -> tuple[Path, str]:
     """A checkout whose build and test entry points log their call and fail on request."""
     repo = Path(tempfile.mkdtemp(prefix="mgt-worker-repo-", dir=TOOLS))
     fake = f"""#!/bin/bash
@@ -520,6 +520,9 @@ exit 0
         "os.environ.get('MGT_PACKAGING_SDK', '') + '\\n')\n"
         "if '--archive' in sys.argv:\n    open(sys.argv[sys.argv.index('--archive') + 1], 'w').write('zip')\n",
         encoding="utf-8")
+    for name, text in (extra or {}).items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
     git(repo, "init", "-q")
     git(repo, "add", ".")
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "merge")
@@ -527,10 +530,29 @@ exit 0
 
 
 WORKER_PROGRAM = WORKER_SCRIPT  # the whole step: it checks HEAD, then runs the Python loop.
+USER = subprocess.run(["id", "-un"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def session_tools(manager: str | None, console: str | None) -> Path:
+    """Fake launchctl and stat: the launchd session name and the console's owner, or no such tool."""
+    tools = Path(tempfile.mkdtemp(prefix="mgt-worker-session-", dir=TOOLS))
+    if manager is not None:
+        (tools / "launchctl").write_text(
+            f'#!/bin/bash\n[ "$*" = managername ] || exit 64\necho {manager}\n', encoding="utf-8")
+    if console is not None:
+        (tools / "stat").write_text(
+            f'#!/bin/bash\n[ "$*" = "-f %Su /dev/console" ] || exit 64\necho {console}\n', encoding="utf-8")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    return tools
+
+
+GUI_SESSION = session_tools("Aqua", USER)  # a LaunchAgent in the runner user's logged-in session
 
 
 def run_worker(github: FakeGitHub, repo: Path, merge: str, units: list, *, fail_on: str = "-",
-               child: int = 501, parent_status: str = "in_progress") -> tuple[int, str]:
+               child: int = 501, parent_status: str = "in_progress",
+               session: Path = GUI_SESSION) -> tuple[int, str, str]:
     work = Path(tempfile.mkdtemp(prefix="mgt-worker-", dir=TOOLS))
     (work / "units.json").write_text(json.dumps(units), encoding="utf-8")
     github.runs[f"actions/runs/{PARENT}/attempts/1"] = {"id": PARENT, "run_attempt": 1, "status": parent_status}
@@ -539,9 +561,12 @@ def run_worker(github: FakeGitHub, repo: Path, merge: str, units: list, *, fail_
            "MGT_RACE_UNITS": str(work / "units.json"), "MGT_RACE_PAUSE": "0.01", "MGT_RACE_POLL": "0.2",
            "RUNNER_TEMP": str(work), "RUNNER_NAME": "mgt-mac-ci", "GITHUB_STEP_SUMMARY": str(work / "summary"),
            "FAIL_ON": fail_on}
+    env["PATH"] = f"{session}{os.pathsep}{env.get('PATH', os.defpath)}"
     result = subprocess.run(["bash", "-eo", "pipefail", "-c", WORKER_PROGRAM], cwd=repo, env=env, text=True,
                             capture_output=True, timeout=120)
-    return result.returncode, result.stdout + result.stderr
+    summary = work / "summary"
+    return result.returncode, result.stdout + result.stderr, summary.read_text(encoding="utf-8") if \
+        summary.exists() else ""
 
 
 def claimed_by(github: FakeGitHub, unit: str) -> int | None:
@@ -558,7 +583,7 @@ plan = units_for("true", ["beta", "alpha"], [CORE1, ALPHA])
 # module shards next, core last, each on a clean checkout without the token.
 hosted = Race("secret-token", PREFIX, pause=0.01)
 assert hosted.claim("tests-alpha-1of1", head, {"side": "hosted", "run": PARENT}) is True
-code, out = run_worker(github, repo, head, plan)
+code, out, _ = run_worker(github, repo, head, plan)
 assert code == 0, out
 calls = log.read_text(encoding="utf-8").splitlines()
 assert calls[0] == "build.sh --all" and calls[2:] == [
@@ -570,7 +595,7 @@ assert claimed_by(github, "app") == 501 and claimed_by(github, "tests-core-1of2"
 assert claimed_by(github, "tests-alpha-1of1") == PARENT
 # Everything claimed already: nothing runs, still green.
 log.write_text("", encoding="utf-8")
-code, out = run_worker(github, repo, head, plan, child=502)
+code, out, _ = run_worker(github, repo, head, plan, child=502)
 assert code == 0 and log.read_text(encoding="utf-8") == "", out
 
 # Each unit it ran has its own result record, bound to its claim by the claim's key.
@@ -602,7 +627,7 @@ github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
 log.write_text("", encoding="utf-8")
 quad = units_for("true", [], [DEADCELLS, HADES, HADES2])
-code, out = run_worker(github, repo, head, quad, fail_on="hades")
+code, out, _ = run_worker(github, repo, head, quad, fail_on="hades")
 assert code != 0 and "tests-hades-1of1 on the Mac: FAILED" in out and "Failed on the Mac: tests-hades-1of1." in out, out
 assert log.read_text(encoding="utf-8").splitlines()[-1] == "run_macos_checks.sh --scope hades2 --shard 1/1"
 assert {u["id"]: claimed_by(github, u["id"]) for u in quad} == {u["id"]: 501 for u in quad}
@@ -617,7 +642,7 @@ assert verdicts(WORKER_REFS, [twin(u, "completed", "success", ran=False) for u i
 github.close()
 github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
-code, out = run_worker(github, repo, head, plan, fail_on="alpha")  # the App builds alpha; then the alpha shard
+code, out, _ = run_worker(github, repo, head, plan, fail_on="alpha")  # the App builds alpha; then the alpha shard
 assert code != 0 and "2 units failed in a row" in out, out
 assert result_of(github, "app")["result"] == "fail" and result_of(github, "tests-alpha-1of1")["result"] == "fail"
 assert claimed_by(github, "tests-core-1of2") is None
@@ -628,7 +653,7 @@ github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
 github.on_request = lambda method, path: (500, {}) if (method, path) == ("POST", "git/commits") and \
     ("POST", "git/refs") in github.calls else None
-code, out = run_worker(github, repo, head, plan)
+code, out, _ = run_worker(github, repo, head, plan)
 assert code != 0 and "could not record its result" in out, out
 assert claimed_by(github, "app") == 501 and result_of(github, "app") is None
 assert claimed_by(github, "tests-core-1of2") is None and claimed_by(github, "tests-alpha-1of1") is None
@@ -642,7 +667,7 @@ github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
 github.on_request = lambda method, path: (200, {"ref": f"refs/{PREFIX}-closed", "object": {"sha": head}}) if \
     (method, path) == ("GET", f"git/ref/{PREFIX}-closed") and ("POST", "git/refs") in github.calls else None
-code, out = run_worker(github, repo, head, plan)
+code, out, _ = run_worker(github, repo, head, plan)
 assert code != 0 and "the race closed before its result could count" in out, out
 assert list(github.refs) == [f"refs/{PREFIX}/app"], github.refs
 github.on_request = None
@@ -650,17 +675,17 @@ github.on_request = None
 github.close()
 github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
-code, out = run_worker(github, repo, head, plan, parent_status="completed")
+code, out, _ = run_worker(github, repo, head, plan, parent_status="completed")
 assert code == 0 and not github.refs, out
 github.refs[f"refs/{PREFIX}-closed"] = head
-code, out = run_worker(github, repo, head, plan)
+code, out, _ = run_worker(github, repo, head, plan)
 assert code == 0 and list(github.refs) == [f"refs/{PREFIX}-closed"], out
 del github.refs[f"refs/{PREFIX}-closed"]
 # A claim that may be ours but cannot be read fails the step (fail closed).
 github.after_ref_create = lambda ref: (502, {})
 github.on_request = lambda method, path: (500, {}) if (method, path[:8]) == ("GET", "git/ref/") and \
     len([c for c in github.calls if c[0] == "POST" and c[1] == "git/refs"]) > 0 else None
-code, out = run_worker(github, repo, head, plan)
+code, out, _ = run_worker(github, repo, head, plan)
 assert code != 0 and "Cannot" in out, out
 github.after_ref_create = github.on_request = None
 # A checkout that is not the merge commit runs nothing.
@@ -668,8 +693,91 @@ github.close()
 github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
 log.write_text("", encoding="utf-8")
-code, out = run_worker(github, repo, "d" * 40, plan)
+code, out, _ = run_worker(github, repo, "d" * 40, plan)
 assert code != 0 and log.read_text(encoding="utf-8") == "" and not github.refs
+github.close()
+
+# Without a logged-in GUI session (the Mac's LaunchDaemon) the worker leaves every
+# test unit that selects a test declaring MGT_MACOS_WINDOWS = 'gui-session' to its
+# hosted twin, asking the merge commit's own Tools/test_platform.py per scope and
+# shard (live runs 50215539659 and 50218333089 failed hades and hades2 there).
+GUI_TEST = "MGT_PLATFORM = 'macos'\nMGT_MACOS_WINDOWS = 'gui-session'\n"
+PLAIN_TEST = "MGT_PLATFORM = 'macos'\n"
+classified, classified_head = worker_repo(log, {
+    "Tools/test_platform.py": (Path(__file__).resolve().parents[1] / "Tools/test_platform.py").read_text(encoding="utf-8"),
+    "tests/test_core_plain.py": PLAIN_TEST,
+    "tests/test_core_linux.py": "",
+    **{f"Modules/{game}/module.json": "{}\n" for game in ("deadcells", "hades", "hades2")},
+    "Modules/deadcells/tests/test_deadcells_plain.py": PLAIN_TEST,
+    "Modules/hades/tests/test_hades_frontend.py": GUI_TEST,
+    "Modules/hades/tests/test_hades_plain.py": PLAIN_TEST,
+    # Two shards of equal weight: the GUI test lands in 1/2 (sorted first), the plain one in 2/2.
+    "Modules/hades2/tests/test_hades2_a_gui.py": GUI_TEST,
+    "Modules/hades2/tests/test_hades2_b_plain.py": PLAIN_TEST,
+})
+mixed = units_for("true", [], [{"scope": "core", "shard": "1/1"}, DEADCELLS, HADES,
+                              {"scope": "hades2", "shard": "1/2"}, {"scope": "hades2", "shard": "2/2"}])
+MIXED_IDS = [u["id"] for u in mixed]
+assert MIXED_IDS == ["app", "tests-core-1of1", "tests-deadcells-1of1", "tests-hades-1of1",
+                     "tests-hades2-1of2", "tests-hades2-2of2"], MIXED_IDS
+NO_GUI_SKIPS = {"tests-hades-1of1": "Modules/hades/tests/test_hades_frontend.py",
+                "tests-hades2-1of2": "Modules/hades2/tests/test_hades2_a_gui.py"}
+for session in (session_tools("System", USER),           # a LaunchDaemon: launchd's system session
+                session_tools("Background", USER),       # a LaunchAgent outside any GUI login
+                session_tools("Aqua", f"not-{USER}"),    # a GUI login, but another user owns the console
+                session_tools("Aqua", None),             # the console's owner cannot be read
+                session_tools(None, None)):              # no launchctl or stat at all: fail safe
+    github.close()
+    github = FakeGitHub(classified_head)
+    os.environ["GITHUB_API_URL"] = github.url
+    log.write_text("", encoding="utf-8")
+    code, out, summary = run_worker(github, classified, classified_head, mixed, session=session)
+    assert code == 0, out
+    for unit, test in NO_GUI_SKIPS.items():
+        line = f"Skipping {unit}: needs a logged-in GUI session, which this runner lacks ({test})."
+        assert line in out and line in summary, (out, summary)
+        assert claimed_by(github, unit) is None and result_of(github, unit) is None
+    assert "No logged-in GUI session on this runner" in summary, summary
+    assert {u: claimed_by(github, u) for u in MIXED_IDS if u not in NO_GUI_SKIPS} == {
+        "app": 501, "tests-core-1of1": 501, "tests-deadcells-1of1": 501, "tests-hades2-2of2": 501}, out
+    assert [c for c in log.read_text(encoding="utf-8").splitlines() if c.startswith("run_macos_checks.sh")] == [
+        "run_macos_checks.sh --scope deadcells --shard 1/1", "run_macos_checks.sh --scope hades2 --shard 2/2",
+        "run_macos_checks.sh --scope core --shard 1/1"]
+    assert "left to hosted twins (no GUI session): tests-hades-1of1, tests-hades2-1of2" in summary, summary
+# The skipped units stay free for their hosted twins.
+twin_side = Race("secret-token", PREFIX, pause=0.01)
+assert all(twin_side.claim(unit, classified_head, {"side": "hosted", "run": PARENT}) is True for unit in NO_GUI_SKIPS)
+# With a logged-in GUI session on the console, nothing changes: it claims every unit.
+github.close()
+github = FakeGitHub(classified_head)
+os.environ["GITHUB_API_URL"] = github.url
+log.write_text("", encoding="utf-8")
+code, out, summary = run_worker(github, classified, classified_head, mixed)
+assert code == 0 and "Skipping" not in out and "GUI session" not in summary, out
+assert {u: claimed_by(github, u) for u in MIXED_IDS} == {u: 501 for u in MIXED_IDS}, out
+# Only the hosted twins hold the rest: no claim, and it says so.
+github.close()
+github = FakeGitHub(classified_head)
+os.environ["GITHUB_API_URL"] = github.url
+hades_only = units_for("true", [], [HADES])
+assert hosted.claim("app", classified_head, {"side": "hosted", "run": PARENT}) is True
+code, out, summary = run_worker(github, classified, classified_head, hades_only, session=session_tools("System", USER))
+assert code == 0 and "Mac worker passed: nothing; left to hosted twins (no GUI session): tests-hades-1of1" in out, out
+assert "claimed every unit first" not in out and claimed_by(github, "tests-hades-1of1") is None
+# A merge commit that cannot say which tests need a GUI session (no classifier
+# here): every test unit stays with its hosted twin, build units still run.
+github.close()
+github = FakeGitHub(head)
+os.environ["GITHUB_API_URL"] = github.url
+log.write_text("", encoding="utf-8")
+code, out, summary = run_worker(github, repo, head, plan, session=session_tools("System", USER))
+assert code == 0, out
+for unit in ("tests-core-1of2", "tests-alpha-1of1"):
+    assert (f"Skipping {unit}: needs a logged-in GUI session, which this runner lacks "
+            "(could not tell which of its tests need one).") in summary, summary
+    assert claimed_by(github, unit) is None
+assert claimed_by(github, "app") == 501
+assert not [c for c in log.read_text(encoding="utf-8").splitlines() if c.startswith("run_macos_checks.sh")]
 github.close()
 
 

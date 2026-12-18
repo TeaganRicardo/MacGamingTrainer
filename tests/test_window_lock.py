@@ -154,6 +154,8 @@ def check_declarations(work):
     windowless.write_text("MGT_PLATFORM = 'macos'\nMGT_MACOS_WINDOWS = 'none'\n")
     windowed = work / "test_windowed.py"
     windowed.write_text("MGT_PLATFORM = 'macos'\n")
+    gui = work / "test_gui_session.py"
+    gui.write_text("MGT_PLATFORM = 'macos'\nMGT_MACOS_WINDOWS = 'gui-session'\n")
     malformed = work / "test_malformed.py"
     malformed.write_text("MGT_PLATFORM = 'macos'\nMGT_MACOS_WINDOWS = 'few'\n")
     first, release = holder(lock_dir, work, "window-holder")
@@ -166,12 +168,65 @@ def check_declarations(work):
                               env=environment(lock_dir, MGT_MAC_LOCK_WAIT_SECONDS="0.5"),
                               capture_output=True, text=True)
         assert held.returncode == window_lock.EXIT_WAIT_TIMEOUT, held
+        # A test that needs a logged-in GUI session uses windows too: it takes the lock.
+        held = subprocess.run(wrapped(sys.executable, "-c", "pass", test=gui),
+                              env=environment(lock_dir, MGT_MAC_LOCK_WAIT_SECONDS="0.5"),
+                              capture_output=True, text=True)
+        assert held.returncode == window_lock.EXIT_WAIT_TIMEOUT, held
         bad = subprocess.run(wrapped(sys.executable, "-c", "pass", test=malformed),
                              env=environment(lock_dir), capture_output=True, text=True)
         assert bad.returncode == 2 and "MGT_MACOS_WINDOWS" in bad.stderr, bad
     finally:
         release.touch()
         first.wait(10)
+
+
+# Tests seen failing only without a logged-in GUI session (the self-hosted Mac's
+# LaunchDaemon; Mac worker runs 50215539659 and 50218333089) declare it, so the
+# Mac worker leaves their units to hosted twins. Units it may still claim select none.
+GUI_SESSION_TESTS = [
+    "Modules/hades/tests/test_hades_frontend.py",
+    "Modules/hades2/tests/test_hades2_model_flow.py",
+    "Modules/hades2/tests/test_hades2_save_journeys_macos.py",
+]
+
+
+def check_gui_session_classification(work):
+    sys.path.insert(0, str(ROOT / "Tools"))
+    from test_platform import needs_gui_session, select_tests, windows_for_test
+
+    for test in GUI_SESSION_TESTS:
+        assert windows_for_test(ROOT / test) == "gui-session", test
+    every = select_tests("macos", root=ROOT, scope="all")
+    assert needs_gui_session(every, root=ROOT) == sorted(GUI_SESSION_TESTS, key=every.index), every
+
+    def gui_tests(*args):
+        query = subprocess.run([sys.executable, str(ROOT / "Tools/test_platform.py"), "macos", *args,
+                                "--needs-gui-session"], cwd=ROOT, capture_output=True, text=True)
+        assert query.returncode == 0, query
+        return query.stdout.split()
+
+    assert gui_tests("--scope", "hades", "--shard", "1/1") == GUI_SESSION_TESTS[:1]
+    assert gui_tests("--scope", "hades2", "--shard", "1/1") == GUI_SESSION_TESTS[1:]
+    assert sorted(gui_tests("--scope", "hades2", "--shard", "1/2") +
+                  gui_tests("--scope", "hades2", "--shard", "2/2")) == GUI_SESSION_TESTS[1:]
+    for scope in ("core", "deadcells"):
+        assert gui_tests("--scope", scope) == [], scope
+        assert gui_tests("--scope", scope, "--shard", "1/2") == gui_tests("--scope", scope, "--shard", "2/2") == []
+    # A malformed declaration is an error, never "needs none" (the worker then skips the unit).
+    repo = work / "classified"
+    (repo / "Tools").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    shutil.copy2(ROOT / "Tools" / "test_platform.py", repo / "Tools" / "test_platform.py")
+    (repo / "tests" / "test_odd.py").write_text("MGT_PLATFORM = 'macos'\nMGT_MACOS_WINDOWS = 'gui'\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "Tools", "tests"], check=True)
+    odd = subprocess.run([sys.executable, "Tools/test_platform.py", "macos", "--scope", "core", "--needs-gui-session"],
+                         cwd=repo, capture_output=True, text=True)
+    assert odd.returncode == 2 and "MGT_MACOS_WINDOWS" in odd.stderr and not odd.stdout, odd
+    plain = subprocess.run([sys.executable, "Tools/test_platform.py", "macos", "--scope", "core"],
+                           cwd=repo, capture_output=True, text=True)
+    assert plain.returncode == 0 and plain.stdout.split() == ["tests/test_odd.py"], plain
 
 
 def check_unsafe_lock_path(work):
@@ -240,6 +295,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-window-lock-") as temporary:
     check_contention(work)
     check_stale_recovery(work)
     check_declarations(work)
+    check_gui_session_classification(work)
     check_unsafe_lock_path(work)
     check_lanes_do_not_overlap(work)
 print("window_lock_ok")
