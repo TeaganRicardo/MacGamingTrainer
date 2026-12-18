@@ -72,11 +72,17 @@ env:
   # Decide each race unit from its claim record and its winner's real job:
   # pass, fail or wait. `build` uses it in attempt 1 and `rerun_plan` after a
   # failed-only rerun. See MGT_RACE_UNITS_JQ about the parentheses.
+  # A Mac worker that runs several units scores each one by its own result
+  # record (<unit>-result, beside the claim) when its claim says it writes one
+  # ("results"); a claim without that field comes from an older worker on main
+  # and is scored by the whole worker job, as before. Neither ever passes a
+  # unit unless the worker run is this run's, from main, on a trusted runner.
   MGT_RACE_GATE_JQ: |
-    def record:
+    def headed($header):
       ((if type == "string" then split("\n") else [] end) as $lines |
-       if ($lines | length) >= 2 and $lines[0] == "build2-race-claim v1"
+       if ($lines | length) >= 2 and $lines[0] == $header
        then ($lines[1] | fromjson? // null) else null end);
+    def record: headed("build2-race-claim v1");
     def ok_step($name): any(.steps[]?; .name == $name and .conclusion == "success");
     def work_step:
       if .kind == "app" then "Build unified and planned diagnostic Apps"
@@ -102,10 +108,13 @@ env:
         verdict("pass"; "ran hosted")
       else verdict("fail"; "claimed by its hosted twin, which did not succeed (" +
                             ($twins[0].conclusion // "no conclusion") + ")") end;
-    def mac($in; $claim):
+    def mac($in; $unit; $claim):
       (($claim.run | tostring) as $child |
        ($in.children[$child]) as $worker |
        ([$worker.jobs[]? | select(.name == "Local macOS worker")]) as $mac |
+       ($unit.id + "-result") as $result_key |
+       ($in.claims[$result_key]) as $result_message |
+       ($result_message | headed("build2-race-result v1")) as $result |
        if ($claim.run | type) != "number" or ($in.workers | index([$claim.run])) == null then
          verdict("fail"; "claimed by a Mac worker that this run did not dispatch")
        elif $worker == null then verdict("wait"; "claimed by the Mac; reading its worker")
@@ -116,11 +125,31 @@ env:
        elif ($mac | length) != 1 then
          (if $worker.run.status == "completed" then verdict("fail"; "its Mac worker ended without running it")
           else verdict("wait"; "Mac worker starting") end)
-       elif $mac[0].status != "completed" then verdict("wait"; "running on the Mac")
-       elif $mac[0].conclusion == "success" and ($mac[0] | ok_step("Run claimed units")) and
-            ($mac[0] | trusted($in.runners)) then
+       elif ($claim | has("results")) | not then
+         # An older worker (main before per-unit results): the whole job decides.
+         (if $mac[0].status != "completed" then verdict("wait"; "running on the Mac")
+          elif $mac[0].conclusion == "success" and ($mac[0] | ok_step("Run claimed units")) and
+               ($mac[0] | trusted($in.runners)) then
+            verdict("pass"; "ran on the trusted Mac " + $mac[0].runner_name + " (Xcode 27.3)")
+          else verdict("fail"; "claimed by the Mac (worker run " + $child + "), which did not finish it successfully") end)
+       elif ($claim.results | type == "string" and test("^[a-f0-9]{32}$")) | not then
+         verdict("fail"; "its claim record names no usable result key")
+       elif ($in.claims | has($result_key)) | not then
+         (if $mac[0].status != "completed" then verdict("wait"; "running on the Mac")
+          else verdict("fail"; "claimed by the Mac (worker run " + $child + "), which ended without a result for it") end)
+       elif $result_message == null then verdict("wait"; "finished on the Mac; reading its result")
+       elif ($result | type) != "object" or $result.parent != $in.parent or $result.attempt != 1 or
+            $result.unit != $unit.id or $result.side != "mac" or $result.run != $claim.run or
+            $result.claim != $claim.results or $result.runner != $claim.runner or
+            $result.runner != $mac[0].runner_name then
+         verdict("fail"; "its Mac result record does not belong to this claim and worker")
+       elif ($mac[0] | trusted($in.runners)) | not then
+         verdict("fail"; "its Mac worker job did not run on a trusted Mac runner")
+       elif $result.result == "pass" then
          verdict("pass"; "ran on the trusted Mac " + $mac[0].runner_name + " (Xcode 27.3)")
-       else verdict("fail"; "claimed by the Mac (worker run " + $child + "), which did not finish it successfully") end);
+       elif $result.result == "fail" then
+         verdict("fail"; "failed on the Mac (worker run " + $child + ")")
+       else verdict("fail"; "its Mac result record names no known result") end);
     def judge($in):
       (. as $unit |
        ("race " + $unit.id) as $twin_name |
@@ -133,7 +162,7 @@ env:
              $claim.unit != $unit.id then
           verdict("fail"; "its claim record does not belong to this run and unit")
         elif $claim.side == "hosted" then hosted($in; $unit; $claim; $twin_name; $twins)
-        elif $claim.side == "mac" then mac($in; $claim)
+        elif $claim.side == "mac" then mac($in; $unit; $claim)
         else verdict("fail"; "its claim names no known side") end) |
        {id: $unit.id} + .);
     (. as $in | [$in.units[] | judge($in)])
@@ -415,9 +444,10 @@ jobs:
   # kept job whose `if:` is false now (run_attempt == 1) reads as skipped in
   # `needs`, and no twin or Mac worker runs again. This job judges every unit
   # from attempt 1's records with MGT_RACE_GATE_JQ, exactly as the gate did:
-  # the claim refs if they still exist, else the claim commits that attempt
-  # 1's gate logged (race_cleanup deletes the refs). A unit counts only if its
-  # winner verifiably succeeded; every other unit runs hosted in this attempt.
+  # the claim and per-unit result refs if they still exist, else the commits
+  # that race_cleanup (which deletes the refs) or attempt 1's gate logged. A
+  # unit counts only if its winner verifiably succeeded, a Mac unit by its own
+  # result when the worker wrote one; every other unit runs hosted now.
   # "Re-run all jobs" re-runs `race` as skipped, without outputs, so this job
   # skips and the hosted jobs run the whole plan.
   rerun_plan:
@@ -475,9 +505,10 @@ jobs:
             jq -c '.jobs[]? | select(.run_attempt == 1)' <<< "$listing" >> "$state/jobs.ndjson"
             [ "$(jq '.total_count // 0' <<< "$listing")" -gt $(( page * 100 )) ] || break
           done
-          # The claims: unit -> claim commit. Refs first; race_cleanup normally
-          # deleted them, so then the SHAs attempt 1's gate logged. Neither
-          # leaves every unit unverified, so all of them run hosted.
+          # The claims and per-unit Mac results (<unit>-result): name -> commit.
+          # Refs first; race_cleanup normally deleted them, so then the SHAs it
+          # logged just before, else the last ones attempt 1's gate logged.
+          # None of these leaves every unit unverified, so all of them run hosted.
           prefix="ci-claims/build2/$GITHUB_RUN_ID-1"
           shas='{}'
           source=none
@@ -488,18 +519,20 @@ jobs:
             source=refs
           else
             shas='{}'
-            gate="$(jq -r 'select(.name == "build") | .id' "$state/jobs.ndjson" | head -n 1)"
-            if [[ "$gate" =~ ^[1-9][0-9]{0,18}$ ]] &&
-               curl --fail --silent --show-error --location --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors \
-                 --max-filesize 50000000 --header "Authorization: Bearer $GH_TOKEN" \
-                 --header 'Accept: application/vnd.github+json' \
-                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$gate/logs" > "$state/gate.log" &&
-               logged="$(sed -n -E 's/^[^ ]*[0-9]Z MGT_RACE_CLAIMS (\{.*\})\r?$/\1/p' "$state/gate.log" | tail -n 1)" &&
-               [ -n "$logged" ] && shas="$(jq -ce 'select(type == "object")' <<< "$logged")"; then
-              source="attempt 1 gate log"
-            else
+            for job in race_cleanup build; do
+              id="$(jq -r --arg job "$job" 'select(.name == $job) | .id' "$state/jobs.ndjson" | head -n 1)"
+              if [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]] &&
+                 curl --fail --silent --show-error --location --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors \
+                   --max-filesize 50000000 --header "Authorization: Bearer $GH_TOKEN" \
+                   --header 'Accept: application/vnd.github+json' \
+                   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$state/$job.log" &&
+                 logged="$(sed -n -E 's/^[^ ]*[0-9]Z MGT_RACE_CLAIMS (\{.*\})\r?$/\1/p' "$state/$job.log" | tail -n 1)" &&
+                 [ -n "$logged" ] && shas="$(jq -ce 'select(type == "object")' <<< "$logged")"; then
+                if [ "$job" = build ]; then source="attempt 1 gate log"; else source="attempt 1 cleanup log"; fi
+                break
+              fi
               shas='{}'
-            fi
+            done
           fi
           # Only well-formed unit names and commit SHAs; each record is read once.
           shas="$(jq -c 'with_entries(select((.key | test("^[a-z][a-z0-9_-]{0,59}$")) and
@@ -1132,7 +1165,8 @@ jobs:
           fi
 
   # After every twin and the gate: mark the race closed, stop Mac workers that
-  # never started, and delete this run's claim refs. Best effort; it never
+  # never started, log the final claims and per-unit results (for a failed-only
+  # rerun), and delete this run's claim and result refs. Best effort; it never
   # affects `build`. Workers check the closed marker before each claim.
   race_cleanup:
     needs: [race, offer_mac, race_app, race_diagnostics, race_tests, build]
@@ -1166,10 +1200,17 @@ jobs:
             fi
           done
           deleted=0
-          for ref in $(api "$repo/git/matching-refs/$prefix" |
-                       jq -r --arg prefix "refs/$prefix/" '.[]? | .ref | select(startswith($prefix))' 2>/dev/null); do
+          refs="$(api "$repo/git/matching-refs/$prefix")" || refs='[]'
+          # The final claims and per-unit results, logged before they go: a
+          # failed-only rerun reads this (rerun_plan), as it reads the gate's log.
+          if logged="$(jq -ce --arg prefix "refs/$prefix/" '
+               [.[] | select(.ref | startswith($prefix)) | {key: (.ref | ltrimstr($prefix)), value: .object.sha}] |
+               select(length > 0) | from_entries' <<< "$refs" 2>/dev/null)"; then
+            echo "MGT_RACE_CLAIMS $logged"
+          fi
+          for ref in $(jq -r --arg prefix "refs/$prefix/" '.[]? | .ref | select(startswith($prefix))' <<< "$refs" 2>/dev/null); do
             api -X DELETE "$repo/git/refs/${ref#refs/}" >/dev/null && deleted=$((deleted + 1))
           done
           api -X DELETE "$repo/git/refs/$prefix-closed" >/dev/null
-          echo "Deleted $deleted claim refs." >> "$GITHUB_STEP_SUMMARY"
+          echo "Deleted $deleted claim and result refs." >> "$GITHUB_STEP_SUMMARY"
           exit 0

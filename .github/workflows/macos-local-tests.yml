@@ -7,7 +7,9 @@ run-name: Local macOS worker for Build 2 run ${{ inputs.parent }}
 # run and PR, checks it runs on a trusted runner, finds itself in the parent's
 # GO, and only then checks out the PR's merge commit. It then claims unclaimed
 # units one at a time (refs/ci-claims/build2/<run>-<attempt>/<unit>; creating
-# a ref is atomic) and runs each one it wins, until none is left.
+# a ref is atomic) and runs each one it wins, until none is left. After each
+# unit it records that unit's own outcome in <unit>-result beside the claim, so
+# Build 2's gate scores every unit on its own.
 on:
   workflow_dispatch:
     inputs:
@@ -358,10 +360,14 @@ jobs:
 
       - *require_active_parent
 
-      # Claim, run, repeat. A unit this worker claims either runs to success
-      # here or fails this step: `build` accepts a Mac-claimed unit only when
-      # this step succeeded. After a failure it claims nothing more, so a broken
-      # Mac cannot swallow the remaining units.
+      # Claim, run, record, repeat. Each claim says that this worker records a
+      # per-unit result, and after each unit it writes
+      # refs/ci-claims/build2/<run>-<attempt>/<unit>-result: pass or fail for
+      # that unit alone, bound to the claim. `build` passes a Mac-claimed unit
+      # only on its own "pass" record from this trusted job; a claimed unit
+      # without a record once the job ended fails. One failed unit does not stop
+      # the worker, but two failures in a row do (a broken Mac must not swallow
+      # the remaining units), and any failure fails this step at the end.
       - name: Run claimed units
         if: steps.pending.outputs.work == 'true'
         env:
@@ -489,6 +495,9 @@ jobs:
           """,
           }
           LIMIT_MINUTES = {"app": 60, "diagnostic": 45, "tests": 45}
+          RESULT_HEADER = "build2-race-result v1"
+          # Stop claiming after this many failed units in a row: likely the Mac, not the PR.
+          MAX_FAILURES_IN_A_ROW = 2
 
 
           def preference(unit):
@@ -586,8 +595,37 @@ jobs:
                       if work.poll() is None:
                           stop_group(work)
 
+              def record_result(unit_id, key, passed, seconds):
+                  """Write <unit>-result once: True only when the ref holds this worker's record."""
+                  body = {"parent": parent, "attempt": attempt, "side": "mac", "run": child, "runner": runner,
+                          "unit": unit_id, "claim": key, "result": "pass" if passed else "fail",
+                          "seconds": seconds, "nonce": secrets.token_hex(16)}
+                  message = RESULT_HEADER + "\n" + json.dumps(body, sort_keys=True, separators=(",", ":")) + "\n"
+                  mine = None
+                  for _ in range(3):
+                      status, commit = race.api("POST", "git/commits", {"message": message, "tree": race.tree, "parents": []})
+                      if status == 201 and isinstance(commit, dict) and SHA.match(str(commit.get("sha"))):
+                          mine = commit["sha"]
+                          break
+                      time.sleep(race.pause)
+                  if mine is None:
+                      return False
+                  for _ in range(3):
+                      status, _ = race.api("POST", "git/refs", {"ref": f"refs/{prefix}/{unit_id}-result", "sha": mine})
+                      if status == 201:
+                          return True
+                      try:
+                          held = race.holder(f"{unit_id}-result")
+                      except ClaimUnknown:
+                          return False
+                      if held is not None:
+                          return held == mine
+                      time.sleep(race.pause)
+                  return False
+
               signal.signal(signal.SIGTERM, terminate)
-              ran = []
+              runner = os.environ.get("RUNNER_NAME", "")
+              ran, failed, in_a_row = [], [], 0
               for unit in units:
                   if parent_finished() or closed():
                       note("The parent run finished or closed its race; claiming nothing more.")
@@ -598,8 +636,10 @@ jobs:
                   except ClaimUnknown as error:
                       note(f"{error} Leaving the rest to the hosted twins.")
                       break
+                  # "results" tells the gate to expect <unit>-result, which must repeat this key.
+                  key = secrets.token_hex(16)
                   record = {"parent": parent, "attempt": attempt, "side": "mac", "run": child,
-                            "runner": os.environ.get("RUNNER_NAME", "")}
+                            "runner": runner, "results": key}
                   try:
                       won = race.claim(unit["id"], merge, record)
                   except ClaimUnknown as error:
@@ -612,12 +652,32 @@ jobs:
                   started = time.monotonic()
                   result = run(unit)
                   seconds = int(time.monotonic() - started)
-                  if result != 0:
-                      note(f"{unit['id']} on the Mac: FAILED after {seconds}s (exit {result}).")
-                      raise SystemExit(f"{unit['id']} failed on the Mac; claiming nothing more.")
-                  note(f"{unit['id']} on the Mac: passed in {seconds}s.")
-                  ran.append(unit["id"])
-              note("Mac worker ran: " + (", ".join(ran) or "nothing; hosted twins claimed every unit first."))
+                  passed = result == 0
+                  if parent_finished() or closed():
+                      # The gate is done: a record now would only outlive the race's cleanup.
+                      note(f"{unit['id']}: the race closed before its result could count; claiming nothing more.")
+                      failed.append(unit["id"])
+                      break
+                  if not record_result(unit["id"], key, passed, seconds):
+                      note(f"{unit['id']}: could not record its result, so build counts it as failed; claiming nothing more.")
+                      failed.append(unit["id"])
+                      break
+                  if passed:
+                      note(f"{unit['id']} on the Mac: passed in {seconds}s.")
+                      ran.append(unit["id"])
+                      in_a_row = 0
+                      continue
+                  note(f"{unit['id']} on the Mac: FAILED after {seconds}s (exit {result}).")
+                  failed.append(unit["id"])
+                  in_a_row += 1
+                  if in_a_row >= MAX_FAILURES_IN_A_ROW:
+                      note(f"{in_a_row} units failed in a row on the Mac; claiming nothing more.")
+                      break
+              note("Mac worker passed: " + (", ".join(ran) or "nothing") +
+                   ("; failed: " + ", ".join(failed) if failed else "") +
+                   ("" if ran or failed else " (hosted twins claimed every unit first)."))
+              if failed:
+                  raise SystemExit("Failed on the Mac: " + ", ".join(failed) + ".")
 
 
           main()
