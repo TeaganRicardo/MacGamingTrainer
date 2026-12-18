@@ -54,14 +54,7 @@ def expected_swift_scan_reply(reply, command, unreadable_plist):
     identity = command, error["code"], error["presentation"]
     arguments = error.get("arguments", [])
     expected = dict(error)
-    if identity == ("scan", "invalid_request", "hades2.error.multipleProcesses"):
-        [game] = arguments
-        expected["diagnostic"] = f"More than one running instance of {game} was found."
-    elif identity == ("scan", "invalid_request", "hades2.error.processQueryFailed"):
-        game, code, detail = arguments
-        assert (code, detail) == ("5", "[Errno 5] fixture"), error
-        expected["diagnostic"] = f"Could not query {game}: NSPOSIXErrorDomain (code 5)"
-    elif identity == ("scan", "invalid_request", "hades2.error.uuidLookupFailed"):
+    if identity == ("scan", "invalid_request", "hades2.error.uuidLookupFailed"):
         assert arguments == ["（arm64）"], error
         expected.update(diagnostic="No Mach-O UUID matched the arm64 architecture.", arguments=[" (arm64)"])
     elif identity == ("set_resource", "invalid_request", "hades2.error.amountRange"):
