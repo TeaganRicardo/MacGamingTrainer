@@ -27,7 +27,7 @@ def host_receipts(worker, host, root):
     copies.mkdir(parents=True)
     src = ROOT / "Modules/hades"
     cases = ("all", "aspects", "backups", "balances", "browse", "interrupted", "mirror", "narrative", "records",
-             "relationships", "resource_editor", "runs", "scalar", "scope_native")
+             "relationships", "resource_editor", "runs", "scalar", "scope_native", "wire_errors")
     for name in (
         "hades_save.py", "hades_save_evidence.py", "hades_save_host_receipts.py",
         *(f"hades_save_{case}.py" for case in cases),
