@@ -2,9 +2,10 @@
 enum DeadCellsLaunchRequest {
     case idle
     case sending
+    case sendingAfterObservation
     case awaitingApplication
 
-    var isSending: Bool { self == .sending }
+    var isSending: Bool { self == .sending || self == .sendingAfterObservation }
     var isAwaitingApplication: Bool { self == .awaitingApplication }
 
     mutating func begin() -> Bool {
@@ -15,7 +16,12 @@ enum DeadCellsLaunchRequest {
 
     mutating func finish(success: Bool, applicationPresent: Bool) {
         guard isSending else { return }
-        self = success && !applicationPresent ? .awaitingApplication : .idle
+        self = success && !applicationPresent && self == .sending ? .awaitingApplication : .idle
+    }
+
+    mutating func observeApplication() {
+        if self == .sending { self = .sendingAfterObservation }
+        stopWaiting()
     }
 
     mutating func stopWaiting() {

@@ -406,10 +406,14 @@ final class DeadCellsModel: TrainerHostModel {
         })
     }
 
-    private func stopWaitingForLaunch() {
+    private func stopWaitingForLaunch(applicationObserved: Bool = false) {
         launchRetry?.cancel()
         launchRetry = nil
-        launchRequest.stopWaiting()
+        if applicationObserved {
+            launchRequest.observeApplication()
+        } else {
+            launchRequest.stopWaiting()
+        }
     }
 
     func hostDidBecomeActive() {
@@ -1129,7 +1133,7 @@ final class DeadCellsModel: TrainerHostModel {
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = target
         target = observation
-        if observation.isRunning { stopWaitingForLaunch() }
+        if observation.isRunning { stopWaitingForLaunch(applicationObserved: true) }
         diagnostics = []
         if !observation.isRunning || (observation.processIdentifier != nil && sessionPID != observation.processIdentifier) {
             clearLiveObservation()

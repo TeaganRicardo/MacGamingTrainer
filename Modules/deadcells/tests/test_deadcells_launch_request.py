@@ -31,12 +31,27 @@ request.finish(success: false, applicationPresent: false)
 click() // A refused open can be retried immediately.
 precondition(requests == 3 && request.isSending)
 request.finish(success: true, applicationPresent: false)
-request.stopWaiting() // macOS notified that the game appeared.
+request.observeApplication() // macOS notified that the game appeared.
 click(gamePresent: true)
 precondition(requests == 3 && !request.isAwaitingApplication)
 click() // App closes; this is a new launch.
 precondition(requests == 4 && request.isSending)
 request.finish(success: true, applicationPresent: true)
+precondition(!request.isAwaitingApplication)
+
+click()
+request.observeApplication() // The game appeared before Steam's acknowledgement.
+request.observeApplication() // Repeated presence doesn't retire the in-flight request.
+click() // The game is no longer visible, but the original send is still in flight.
+precondition(requests == 5 && request.isSending)
+request.finish(success: true, applicationPresent: false)
+precondition(!request.isSending && !request.isAwaitingApplication)
+click() // Already observed: no added timer delay before a genuine retry.
+precondition(requests == 6 && request.isSending)
+request.observeApplication()
+request.requestInterrupted()
+precondition(!request.isSending && !request.isAwaitingApplication)
+request.finish(success: true, applicationPresent: false) // Retired completion before a new request.
 precondition(!request.isAwaitingApplication)
 """
 
