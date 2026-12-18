@@ -123,7 +123,7 @@ extension Hades2SaveCodec {
                 // Reuse the same request's verified source capture as the quest rows.
                 if let source = try? rewardSources() {
                     items += try sceneIndex.present(dialogue, state: state, source: source,
-                                                    search: needle, language: language)
+                                                    search: needle, language: language, file: document)
                 } else {
                     items += dialogue
                 }
