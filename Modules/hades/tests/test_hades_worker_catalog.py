@@ -23,7 +23,7 @@ from games.hades.adapter import HadesAdapter
 from games.hades.client import HadesRuntimeClient
 from games.hades import config
 from games.hades.recovery import HadesRecoveryJournal
-from games.hades.schema import default_preferences, ONE_SHOT_COMMANDS, PREFERENCE_SCHEMA_VERSION
+from games.hades.schema import ONE_SHOT_COMMANDS
 from module_support import load_manifest
 from package_app import stage_runtime
 from product_support import load_selection
@@ -33,7 +33,7 @@ from hades_catalog_contract import HadesCatalogContract, SEARCH_IDS
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_saves import check_save_worker
 from hades_interrupted_apply import check_interrupted_apply
-from hades_worker_profiles import check_profile_worker
+from hades_worker_profiles import check_profile_worker, preference_records
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_recovery import check_recovery_worker
 from hades_worker_session import check_worker_session
@@ -308,32 +308,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     assert catalog["ok"] and catalog["result"] == catalog_contract.result({})
 
     run(0, requests)
-    current = default_preferences()
-    current.update(healthLock={"current": 8, "max": 10}, rerollsLock=0, resourceLocks={"Gems": 4},
-                   gameSpeed=1.25, boonForceLegendary=True, fishingChance=0, chaosGateChance=12.5)
-    legacy = dict(invincibility=True, moneyNoDecrease=True, rerollsNoDecrease=False, fullGodGauge=False,
-                  damageMultiplier=2, moveSpeedMultiplier=3, attackSpeedMultiplier=4, dashBonus=5)
-    records = {
-        "Current": {"schemaVersion": PREFERENCE_SCHEMA_VERSION, "features": current, "shortcuts": {"_layoutVersion": 1}},
-        "旧版": {"schemaVersion": 1, "features": legacy},
-        "Future": {"schemaVersion": PREFERENCE_SCHEMA_VERSION + 1},
-        "Invalid": {"schemaVersion": PREFERENCE_SCHEMA_VERSION, "features": dict(current, gameSpeed=True)},
-    }
-    previous = dict(current)
-    for version, omitted in [
-        (9, ["attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"]),
-        (8, ["criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"]),
-        (7, ["dodgeBonus", "dashIntervalMultiplier"]),
-        (6, ["autoFishing", "freezeTightDeadline"]),
-        (5, ["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier", "resourceMultiplier", "resourceLocks"]),
-        (4, ["fishingChance", "chaosGateChance"]),
-        (3, ["boonForceLegendary", "boonForceDuo"]),
-    ]:
-        previous = {key: value for key, value in previous.items() if key not in omitted}
-        records[str(version)] = {"schemaVersion": version, "features": previous}
-    aliases = {"infiniteHealth": "fullHealth", "infiniteMoney": "moneyNoDecrease",
-               "infiniteRerolls": "rerollsNoDecrease", "forceEnableRerolls": "forceRerolls"}
-    records["2"] = {"schemaVersion": 2, "features": {aliases.get(key, key): val for key, val in previous.items()}}
+    records = preference_records()
     unknown = {"pid": 77, "identity": "synthetic", "method": "set_feature"}
     confirmed = dict(unknown, schemaVersion=2, outcome="confirmed", receipt={"requestId": "a", "value": None})
     disconnect = {"id": "disconnect", "command": "disconnect"}
@@ -360,7 +335,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
     run(11, [*read, *detached], records["Current"], installed=True, selected=True)
     check_recovery_worker(root, manifest, host, invoke, suffix)
-    check_profile_worker(root, manifest, host, invoke, records)
+    check_profile_worker(root, host, invoke, records)
     check_legacy_settings_backup(root, host, invoke)
     check_save_worker(root, manifest, host, binary, fixture, suffix)
     check_interrupted_apply(root, host, manifest, fixture, invoke, binary)
