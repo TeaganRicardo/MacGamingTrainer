@@ -128,9 +128,11 @@ Shared Hades consumers for #1528 (names under `tests/` and
 - `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
   `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
   Retain durable unknown after restart, explicit clears and no resend.
-- `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
-  `save_transaction_fixture` → `test_hades_save_workspace` / `check_recovery`.
-  Exercise older/newer schemas, interruption, recovery copies and exact disk state.
+- `hades_worker_profiles` drives the Swift worker through historical schemas
+  and checks each reply and on-disk document against independent fixed data.
+  Invalid-version requests must leave the original bytes unchanged. Hades II
+  uses the same receipt checker with its own expected data.
+  `save_transaction_fixture` still checks interrupted Apply and recovery copies.
 - Hades module contracts test the active Swift command flags and timeouts,
   every offline Save Editor route, supported-image metadata, and the staged
   Swift-only App. The retired adapter import and sidecar budget formulas are
@@ -184,13 +186,12 @@ comparisons; the native transaction tests do not replace their visual coverage.
 
 Remaining comparison-helper consumers (including non-entry helpers):
 `lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
-both Hades games; `persistence_test_helpers` also serves atomic persistence.
-`save_transaction_fixture` serves both games' editor recovery, Hades I's
-interrupted Apply, and Core generic editing, retention, restore, service and
-structured edits. `legacy_module_contract_helpers` is called by the three
-module contract tests. The Reference command budget audit uses independent expected metadata.
-The remaining static consumers can use `module_contract_helpers` without
-loading those comparisons. `test_passive_module_contract_helpers.py`
+both Hades games. `save_transaction_fixture` is imported by the Hades I
+interrupted-Apply and transaction cases and the Hades II edit-transaction
+case. The three module contract tests check the generated command contracts
+without a historical module adapter. The Reference command-budget audit uses
+independent expected metadata. Static consumers use `module_contract_helpers`
+without loading a retired backend. `test_passive_module_contract_helpers.py`
 runs localization-key and Swift storage checks under `-I -S` with no
 `Backend/`, including a negative control for unscoped preferences.
 
@@ -198,8 +199,8 @@ runs localization-key and Swift storage checks under `-I -S` with no
 
 `test_passive_module_validation.py` copies the module declarations and build
 inputs with only the passive validation tools. The validator runs under
-`-I -B -S` with no top-level Backend; an invalid protocol declaration is
-still refused. `test_core_module_packaging_contract.py` checks the generated
+`-I -B -S` without the top-level Backend, any game backend directory, or
+any module test fixture. An invalid protocol declaration is still refused. `test_core_module_packaging_contract.py` checks the generated
 build version and manifest from a staged Swift worker after its source
 checkout is removed. The stage holds neither a Python adapter nor a copy of
 `Backend/`.
