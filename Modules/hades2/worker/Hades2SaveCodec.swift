@@ -571,9 +571,6 @@ final class Hades2SaveCodec: SaveEditorCodec {
             if case .boolean(true)? = try? state.child("TextLinesRecord")?.child(name) { played = true }
             else { played = false }
             var row = Hades2SaveDialogueReset.row(name, played: played, editable: allowed, zh: language == "zh-CN")
-            if let source {
-                row = try sceneIndex.present([row], state: state, source: source, search: name, language: language)[0]
-            }
             row["operations"] = row["mutationKinds"]
             row["displayValue"] = String(played)
             entries.append(row)
