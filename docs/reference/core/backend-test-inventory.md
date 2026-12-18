@@ -284,8 +284,7 @@ control metadata, then projects the catalog-backed observation with
 localized exits, mutations, decorated equipment, compatible affixes, rune
 and blueprint choices, spawn choices and wardrobe selections. It checks
 the wardrobe owner cache, omitted Malaise and area counters, rejects
-incomplete and malformed records, and does not publish an unknown outcome as ready. On macOS it also reads the catalog from
-both PAK variants. No legacy backend module or live route is involved.
+incomplete and malformed records, and does not publish an unknown outcome as ready. The Linux catalog fixture also reads both PAK variants. No legacy backend module or live route is involved.
 
 ### Dead Cells live commands over Direct (#1723, #1530)
 

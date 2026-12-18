@@ -69,6 +69,9 @@ def check_mocked_expiry():
 
 
 def check_child_exits():
+    linux = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64"}
+    linux_budget = policy.resolve_budget(journey, linux, budgets={journey: 2})
+    assert linux_budget.profile == policy.LINUX_PROFILE and linux_budget.seconds == policy.LOCAL_MINIMUM_SECONDS
     # The real child path preserves success and semantic failure, not timeout.
     for code in (0, 7):
         output = io.StringIO()

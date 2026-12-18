@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/deadcells"
 BACKEND = ROOT / "Sources/Backend"
@@ -17,7 +16,11 @@ from workshop_cases import check_workshop_goldens  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
 
 HARNESS = r"""
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 // Fix only the staging suffix. File preparation, verification, exclusive
@@ -25,7 +28,11 @@ import Foundation
 func mkdtemp(_ template: UnsafeMutablePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     precondition(CommandLine.arguments.last != "--nonfinite", "Nonfinite input reached the staging boundary")
     if CommandLine.arguments.last == "--catalog" || CommandLine.arguments.last == "--export" {
+        #if canImport(Darwin)
         return Darwin.mkdtemp(template)
+        #else
+        return Glibc.mkdtemp(template)
+        #endif
     }
     let pattern = String(cString: template)
     precondition(pattern.hasSuffix("XXXXXX"))
@@ -86,7 +93,11 @@ def main():
             BACKEND / "WorkerAdapter.swift", BACKEND / "State/BackendFiles.swift",
             *sorted((BACKEND / "Save").glob("*.swift")),
         ]
-        compile_swift_test(modules=[], flags=(), harness_sources=[harness, *sources], output=binary)
+        flags = []
+        if sys.platform == "linux":
+            sources.append(BACKEND / "State/LinuxSHA256.swift")
+            flags = ["-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux-headers"]
+        compile_swift_test(modules=[], flags=flags, harness_sources=[harness, *sources], output=binary)
 
         document = b'{"sheets":[{"name":"hero","lines":[{"props":{"heroLife":%d}}]}]}'
         source = root / "source.pak"
