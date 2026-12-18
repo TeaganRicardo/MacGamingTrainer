@@ -15,9 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from Tools.command_metadata import load_command_rows, parse_command_contract  # noqa: E402
-from Tools.headless_worker import WorkerSession  # noqa: E402
+from Tools.headless_worker import WorkerSession, decode_json  # noqa: E402
 from Tools.module_inventory import find_module_manifest  # noqa: E402
-from core.framing import decode_json  # noqa: E402
 from reference_module_project import MODULE_ID, create_project  # noqa: E402
 
 

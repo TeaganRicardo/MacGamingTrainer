@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from Tools.run_backend import difference  # noqa: E402
-from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
+from Tools.manifest_contract import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
 def run(root, *args, code=0):
