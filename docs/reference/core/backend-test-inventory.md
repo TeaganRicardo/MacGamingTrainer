@@ -246,6 +246,18 @@ fields. The separate legacy pass decodes the same generated corpus and
 checks both Swift outputs; Python-authored edit comparisons still run.
 This does not remove the Python adapter import from the outer test.
 
+**Hades II Save requests and player journeys (#1728).** The macOS
+[Save journeys](../../../Modules/hades2/tests/test_hades2_save_journeys_macos.py)
+exercise the shipping Swift Save router, codec and file transactions against
+authored slots, not a running game. Independent checks cover all 13 Save
+commands, pinned sources, pending edits, hot/cold Apply, recovery backups
+and source-verified dialogue reset. The original four AppKit journeys still
+exercise editor, advanced, record and container actions and inspect on-disk
+results. The [entity workspace](../../../Modules/hades2/tests/hades2_save_entity_workspace.py)
+checks paging, per-entity edits, bilingual queries and verified NPC grouping.
+The [portable Swift provider](../../../Modules/hades2/tests/test_hades2_worker_save_provider.py)
+keeps the 112-field pagination case in the Linux lane.
+
 **Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
 borrow a builder from `test_deadcells_head_selector`, which no longer imports
 runtime fields. Keep independent test data builders. The extra embedded match is
