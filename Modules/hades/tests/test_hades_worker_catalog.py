@@ -24,7 +24,6 @@ from games.hades.client import HadesRuntimeClient
 from games.hades import config
 from games.hades.recovery import HadesRecoveryJournal
 from games.hades.schema import ONE_SHOT_COMMANDS
-from module_support import load_manifest
 from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
@@ -70,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     started = perf_counter()
     build_worker("hades", binary, optimize=False)
     print(f"mgt_hades_catalog_compile build=shipping-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
-    manifest = load_manifest("hades").runtime
+    manifest = config.MODULE_MANIFEST  # The remaining differential cases take the historical Python Save spec.
     catalog_contract = HadesCatalogContract(manifest.source_path.parent / "data")
     requests = [{"id": "hi", "command": "hello", "params": {}}]
     requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
