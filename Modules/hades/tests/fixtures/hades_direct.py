@@ -24,9 +24,9 @@ from macos_fixture_policy import read_fixture_line
 UPDATE = "_ZN3sgg8HadesApp6UpdateEf"
 
 
-def prepare(root):
+def prepare(root, *, process_name=None):
     metadata = json.loads((MODULE / "module.json").read_bytes())
-    process = "mgt" + root.name[-8:]
+    process = process_name or ("mgt" + root.name[-8:])
     suffix = f"Hades/Game.macOS.app/Contents/MacOS/{process}"
     metadata["targetApplication"].update(processName=process, executablePathSuffix=suffix)
     binary = root / suffix

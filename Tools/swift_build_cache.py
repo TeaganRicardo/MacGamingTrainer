@@ -14,7 +14,8 @@ import subprocess
 import sys
 import tempfile
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+EXECUTABLE_ARTIFACT = "executable"
 KEY_FILE = ".swift-build-key"
 MANIFEST = "manifest.json"
 CACHE_DIR_ENV = "MGT_BUILD_SWIFT_CACHE_DIR"
@@ -124,6 +125,7 @@ def toolchain_identity(compiler: str, sdk: str) -> dict:
 
 def restore_or_compile(
     cache: Path, output: Path, name: str, mode: str, key_inputs: Callable[[], str], compiler: Callable[[], None],
+    *, log_name: str | None = None,
 ) -> str:
     """Fill the output directory from the cache, or compile into it and cache the result. Return the key."""
     key = key_inputs()
@@ -149,7 +151,7 @@ def restore_or_compile(
                     shutil.rmtree(entry)
                 staged.rename(entry)
     status = "hit" if hit else "miss"
-    print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={name}", flush=True)
+    print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={log_name or name}", flush=True)
     return key
 
 
@@ -170,17 +172,18 @@ def compile_library(
 
 def compile_executable(
     cache: Path, output: Path, toolchain: dict, command: list[str],
-    sources: list[str], headers: list[str], generated: Path,
+    sources: list[str], headers: list[str], generated: Path, *, label: str | None = None,
 ) -> None:
     """Link one executable. The key covers only the sources and C headers named here."""
     with tempfile.TemporaryDirectory(prefix="mgt-executable-") as temporary:
         directory = Path(temporary)
         restore_or_compile(
-            cache, directory, output.name, "executable",
-            lambda: cache_key(output.name, "executable", toolchain, command[1:], [*sources, *headers], generated),
-            lambda: subprocess.run([*command, "-o", str(directory / output.name), *sources], cwd=generated, check=True),
+            cache, directory, EXECUTABLE_ARTIFACT, "executable",
+            lambda: cache_key(EXECUTABLE_ARTIFACT, "executable", toolchain, command[1:], [*sources, *headers], generated),
+            lambda: subprocess.run([*command, "-o", str(directory / EXECUTABLE_ARTIFACT), *sources], cwd=generated, check=True),
+            log_name=label or output.name,
         )
-        shutil.copyfile(directory / output.name, output)
+        shutil.copyfile(directory / EXECUTABLE_ARTIFACT, output)
     output.chmod(0o755)
 
 
