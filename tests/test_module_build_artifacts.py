@@ -134,7 +134,7 @@ def test_swift_only_layout_rejects_python_outside_resources():
         contents = app / "Contents"
         executable = contents / "MacOS/Fixture"
         executable.parent.mkdir(parents=True)
-        executable.touch()
+        executable.write_bytes(bytes.fromhex("cffaedfe") + bytes(28))
         (contents / "_CodeSignature").mkdir()
         (contents / "_CodeSignature/CodeResources").touch()
         (contents / "Resources/Modules").mkdir(parents=True)
@@ -166,6 +166,68 @@ def test_swift_only_layout_rejects_python_outside_resources():
                 if stray.parent != executable.parent:
                     stray.parent.rmdir()
             assert verify_module_build.verify_module_build("fixture", dist) == app
+            nested = contents / "Resources/en.lproj/nested"
+            nested.mkdir(parents=True)
+            (nested / "lldb-help.txt").touch()
+            (nested / "liblldb-help.txt").touch()
+            command = ["fixture", "--dist-dir", str(dist), "--require-lldb-free"]
+            dependency = "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+            extra = nested / "resource-helper"
+
+            def rejected(command, reason):
+                with redirect_stderr(io.StringIO()) as diagnostic:
+                    assert verify_module_build.main(command) == 2
+                assert reason in diagnostic.getvalue(), diagnostic.getvalue()
+
+            with patch.object(verify_module_build.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, f"{executable}:\n{dependency}", "")
+                assert verify_module_build.main(command) == 0
+                run.assert_called_once_with(
+                    ["xcrun", "otool", "-arch", "all", "-L", str(executable)],
+                    check=True, capture_output=True, text=True,
+                )
+                for relative in (
+                    "LLDB.framework/Versions/A/LLDB", "LLDBRPC.framework/LLDBRPC",
+                    "DebuggerLLDBService.framework/DebuggerLLDBService",
+                    "bin/lldb-server", "bin/lldb-mcp", "bin/debugserver", "_lldb.cpython-315t-darwin.so",
+                ):
+                    with tempfile.TemporaryDirectory(dir=nested) as case:
+                        stray = Path(case) / relative
+                        stray.parent.mkdir(parents=True, exist_ok=True)
+                        stray.touch()
+                        assert verify_module_build.verify_module_build("fixture", dist) == app
+                        rejected(command, "Unexpected LLDB payload")
+
+                # The normal-looking nested file is not in the declared native
+                # inventory, but its fat magic requires every slice to be read.
+                extra.write_bytes(bytes.fromhex("cafebabe00000002") + bytes(40))
+                good_extra = f"{extra} (architecture arm64):\n{dependency}{extra} (architecture x86_64):\n{dependency}"
+                bad_extra = good_extra + (
+                    "\t@rpath/LLDBRPC.framework/Versions/A/LLDBRPC "
+                    "(compatibility version 1.0.0, current version 1.0.0)\n"
+                )
+
+                def listing(command, **options):
+                    assert command[:4] == ["xcrun", "otool", "-arch", "all"] and command[4] == "-L"
+                    assert options == {"check": True, "capture_output": True, "text": True}
+                    if command[-1] == str(extra):
+                        return subprocess.CompletedProcess(command, 0, good_extra, "")
+                    assert command[-1] == str(executable)
+                    return subprocess.CompletedProcess(command, 0, f"{executable}:\n{dependency}", "")
+
+                run.side_effect = listing
+                run.reset_mock()
+                assert verify_module_build.main([*command, "--require-python-free"]) == 0
+                assert [call.args[0][-1] for call in run.call_args_list] == [str(executable), str(extra)]
+
+                def bad_listing(command, **options):
+                    valid = listing(command, **options)
+                    if command[-1] == str(extra):
+                        return subprocess.CompletedProcess(command, 0, bad_extra, "")
+                    return valid
+
+                run.side_effect = bad_listing
+                rejected(command, "Unexpected LLDB linkage")
 
 
 def test_python_free_check_checks_nested_payload():
@@ -191,7 +253,7 @@ def test_python_free_check_checks_nested_payload():
         verify_module_build._verify_no_python_payload(app)
 
 
-def test_python_free_check_inspects_mach_o_linkage_in_all_slices():
+def test_optional_runtime_checks_inspect_mach_o_linkage_in_all_slices():
     binary = Path("/package/Standalone App.app/Contents/Helpers/worker")
     listing = (
         f"{binary} (architecture arm64):\n"
@@ -199,22 +261,51 @@ def test_python_free_check_inspects_mach_o_linkage_in_all_slices():
         f"{binary} (architecture x86_64):\n"
         "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
     )
+    python = (("Python", verify_module_build.PYTHON_RUNTIME_PATH),)
+    lldb = (("LLDB", verify_module_build.LLDB_RUNTIME_PATH),)
+
+    def inspect(policy=python + lldb):
+        verify_module_build._verify_runtime_linkage(binary, shape=(True, 2), forbidden_linkage=policy)
+
     with patch.object(verify_module_build.subprocess, "run") as run:
-        run.return_value.stdout = listing
-        verify_module_build._verify_no_python_linkage(binary)
+        run.return_value = subprocess.CompletedProcess([], 0, listing, "")
+        inspect()
         run.assert_called_once_with(
             ["xcrun", "otool", "-arch", "all", "-L", str(binary)],
             check=True, capture_output=True, text=True,
         )
-        for dependency in ("@rpath/libpython3.15.dylib",
-                           "/Library/Frameworks/Python.framework/Versions/3.15/Python"):
-            run.return_value.stdout = listing + f"\t{dependency} (compatibility version 1.0.0, current version 1.0.0)\n"
+        # Each forbidden dependency appears only in the second architecture.
+        for name, dependency, ignored in (
+            ("Python", "@rpath/libpython3.15.dylib", lldb),
+            ("Python", "/Library/Frameworks/Python.framework/Versions/3.15/Python", lldb),
+            ("LLDB", "@rpath/liblldb.22.dylib", python),
+            ("LLDB", "/Applications/Xcode.app/Contents/SharedFrameworks/LLDB.framework/Versions/A/LLDB", python),
+            ("LLDB", "@rpath/DebuggerLLDBService.framework/DebuggerLLDBService", python),
+        ):
+            poisoned = listing + f"\t{dependency} (compatibility version 1.0.0, current version 1.0.0)\n"
+            run.return_value = subprocess.CompletedProcess([], 0, poisoned, "")
+            inspect(ignored)
             try:
-                verify_module_build._verify_no_python_linkage(binary)
+                inspect()
             except ValueError as error:
-                assert str(binary) in str(error) and dependency in str(error)
+                assert name in str(error) and str(binary) in str(error) and dependency in str(error)
             else:
-                raise AssertionError(f"Python dependency passed verification: {dependency}")
+                raise AssertionError(f"{name} dependency passed verification: {dependency}")
+
+        for stdout, stderr in (
+            (f"{binary}: is not an object file\n", ""),
+            (listing + f"xcrun: error: truncated load command in {binary}\n", ""),
+            (listing, "otool: warning: truncated load command"),
+            (listing.split(f"{binary} (architecture x86_64):")[0], ""),
+            (listing.replace("architecture x86_64", "architecture arm64"), ""),
+        ):
+            run.return_value = subprocess.CompletedProcess([], 0, stdout, stderr)
+            try:
+                inspect()
+            except ValueError as error:
+                assert "Mach-O linkage" in str(error) and str(binary) in str(error)
+            else:
+                raise AssertionError(f"Malformed otool listing passed verification: {stdout!r} {stderr!r}")
 
 
 def test_archive_cli_only_publishes_verified_bytes():
@@ -260,6 +351,9 @@ def test_archive_cli_only_publishes_verified_bytes():
             check.side_effect = None
             assert verify_module_build.main(command) == 0
             assert stat.S_IMODE(archive.stat().st_mode) == 0o644
+            assert check.call_args.kwargs["require_lldb_free"] is False
+            assert verify_module_build.main([*command, "--require-lldb-free"]) == 0
+            assert check.call_args.kwargs["require_lldb_free"] is True
 
             archive.unlink()
             target = root / "elsewhere.zip"
@@ -274,6 +368,15 @@ def test_archive_cli_only_publishes_verified_bytes():
             assert archive.readlink() == target and not target.exists()
             pack.assert_not_called()
             check.assert_not_called()
+
+        legacy = SimpleNamespace(
+            modules=(SimpleNamespace(id="legacy", requirements=SimpleNamespace(lldb_python=True)),),
+        )
+        with patch.object(verify_module_build, "load_selection", return_value=legacy), \
+             patch.object(verify_module_build, "write_archive") as pack, redirect_stderr(io.StringIO()) as diagnostic:
+            assert verify_module_build.main([*command, "--require-lldb-free"]) == 2
+            assert "still requires LLDB for: legacy" in diagnostic.getvalue()
+            pack.assert_not_called()
 
 
 def test_shipped_module_lua_paths_are_verified_against_source():
@@ -430,7 +533,7 @@ if __name__ == "__main__":
     test_swift_worker_requires_selected_helper_and_never_falls_back()
     test_swift_only_layout_rejects_python_outside_resources()
     test_python_free_check_checks_nested_payload()
-    test_python_free_check_inspects_mach_o_linkage_in_all_slices()
+    test_optional_runtime_checks_inspect_mach_o_linkage_in_all_slices()
     test_archive_cli_only_publishes_verified_bytes()
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()

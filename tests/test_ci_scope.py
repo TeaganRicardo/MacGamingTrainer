@@ -1,5 +1,6 @@
 """CI scoping keeps shared coverage, and App builds follow build inputs, not test ownership."""
 
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -7,10 +8,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_macos_overflow import assignments, offer, planned_jobs, require_results
+from ci_macos_overflow import (
+    accepted_child, assignments, bound_offer, canonical_inventory, offer, planned_jobs, require_results,
+)
 from ci_scope import artifact_plan, ci_plan, compare_test_run, documentation_only, proposed_tests, scheduled_tests
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
 
@@ -118,7 +122,7 @@ def check_scenarios(root: Path) -> None:
         assert core_plan["scopes"] == ["core"]
         assert core_plan["macos_jobs"] == []
 
-    # A shared helper that no test names runs only Core (see test_ci_scope_shared_inputs.py).
+    # A shared helper that no test names runs only Core (see check_shared_inputs).
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
     assert proposed_tests(core_test_change, FULL, root)[0] == CORE_ONLY
@@ -361,6 +365,241 @@ def check_scenarios(root: Path) -> None:
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
 
 
+def check_closed_linux_group(root: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    def write(path: str, text: str) -> None:
+        output = root / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text)
+
+    def commit() -> str:
+        git("add", "-A")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    registry = "Tools/ci_linux_only_tests.json"
+    manifest = "Modules/alpha/module.json"
+    private = "Modules/alpha/tests/fixtures/portable_case.py"
+    mac_test = "Modules/alpha/tests/test_macos.py"
+    entry_source = "from portable_case import value\nassert value > 0\n"
+    mac_source = 'MGT_PLATFORM = "macos"\n'
+    write(manifest, '{"id":"alpha"}')
+    write("app.json", '{"modules":["alpha"]}')
+    write(ALPHA, entry_source)
+    write(mac_test, mac_source)
+    write(private, "value = 1\n")
+    no_registry = commit()
+    write(registry, json.dumps({ALPHA: [private]}))
+    base = commit()
+    write(private, "value = 2\n")
+    write(ALPHA, entry_source + "assert value < 3\n")
+    commit()
+
+    expected_mac = [{"scope": "alpha", "shard": "1/1"}]
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        plan = ci_plan(base, root)
+        assert plan["run"] and plan["scopes"] == ["alpha"] and plan["macos_jobs"] == expected_mac
+        assert not plan["app"] and not plan["diagnostics"]
+        assert "registered Linux candidate (macOS retained)" in plan["reason"]
+        unregistered = ci_plan(no_registry, root)
+        assert unregistered["macos_jobs"] == expected_mac
+        assert "registered Linux candidate" not in unregistered["reason"], "cannot opt in from the PR"
+        assert ci_plan("missing-base", root)["macos_jobs"] == expected_mac
+
+    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
+        assert ci_plan(base, root)["macos_jobs"] == expected_mac, "full-ci and main retain macOS"
+
+    # Existing consumers are checked even when they are not touched by the PR.
+    for outside_use in ("from portable_case import value\n", "path = 'PORTABLE_CASE.py'\n"):
+        git("checkout", "-q", "--detach", base)
+        write(mac_test, mac_source + outside_use)
+        used_base = commit()
+        write(private, "value = 2\n")
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            plan = ci_plan(used_base, root)
+            assert plan["macos_jobs"] == expected_mac and "registered Linux candidate" not in plan["reason"]
+
+    # The same old Mac consumer can read the fixture without naming it in code.
+    for use_alias in (False, True):
+        git("checkout", "-q", "--detach", base)
+        if use_alias:
+            (root / private).with_name("alias.txt").symlink_to(Path(private).name)
+            read = '(data / "alias.txt").read_text()'
+        else:
+            read = 'next(data.glob("*.py")).read_text()'
+        write(mac_test, mac_source + 'from pathlib import Path\n'
+              'data = Path(__file__).parent / "fixtures"\n'
+              f'assert {read} == "value = 2\\n"\n')
+        indirect_base = commit()
+        write(private, "value = 2\n")
+        commit()
+        subprocess.run([sys.executable, str(root / mac_test)], check=True)
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            assert ci_plan(indirect_base, root)["macos_jobs"] == expected_mac, use_alias
+
+    # A lane change in either direction is not a known Linux-only edit.
+    for lane in ("macos", "both"):
+        git("checkout", "-q", "--detach", base)
+        write(ALPHA, f'MGT_PLATFORM = "{lane}"\n' + entry_source)
+        lane_base = commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            assert ci_plan(base, root)["macos_jobs"], lane
+        write(ALPHA, entry_source)
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            assert ci_plan(lane_base, root)["macos_jobs"] == expected_mac, lane
+
+    for unsafe in ("shared", "unknown", "rename", "delete", "symlink", "packaged"):
+        git("checkout", "-q", "--detach", base)
+        if unsafe == "packaged":
+            # Package the fixture through a differently named link. A textual
+            # consumer scan alone cannot establish the archive build plan.
+            alias = root / "Modules/alpha/data/packaged.py"
+            alias.parent.mkdir()
+            alias.symlink_to("../tests/fixtures/portable_case.py")
+            write(manifest, json.dumps({"id": "alpha", "appResources": [
+                {"source": "data/packaged.py", "destination": "packaged.py"},
+            ]}))
+        comparison = commit() if unsafe == "packaged" else base
+        write(private, "value = 2\n")
+        if unsafe == "shared":
+            write("tests/fixtures/shared.py", "value = 2\n")
+        elif unsafe == "unknown":
+            write("Modules/alpha/tests/fixtures/uncatalogued.py", "value = 1\n")
+        elif unsafe == "rename":
+            (root / private).rename(root / private.replace("portable_case", "moved_case"))
+        elif unsafe == "delete":
+            (root / private).unlink()
+        elif unsafe == "symlink":
+            (root / private).unlink()
+            (root / private).symlink_to("../test_alpha.py")
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+            plan = ci_plan(comparison, root)
+        assert plan["macos_jobs"] == expected_mac, (unsafe, plan)
+        assert "registered Linux candidate" not in plan["reason"], (unsafe, plan)
+        if unsafe == "packaged":
+            assert plan["diagnostics"] == ["alpha"]
+
+
+def check_shared_inputs(root: Path) -> None:
+    ALL = ["core", "alpha", "beta"]
+    MAC = 'MGT_PLATFORM = "macos"\n'
+    HEADER = "from pathlib import Path\nimport sys\nROOT = Path(__file__).resolve().parents[3]\n"
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    def write(path: str, text: str) -> None:
+        output = root / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text)
+
+    def commit() -> str:
+        git("add", "-A")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    def plan_after(*changes: tuple[str, str], setup: tuple[tuple[str, str], ...] = (), full: str = "0") -> dict:
+        """Plan a commit of these edits on the base, after committing any setup there first."""
+        git("checkout", "-q", "--detach", base)
+        for path, text in setup:
+            write(path, text)
+        start = commit() if setup else base
+        for path, text in changes:
+            write(path, text)
+        commit()
+        with patch.dict(os.environ, {"MGT_CI_FULL": full}):
+            return ci_plan(start, root)
+
+    git("init", "-q")
+    write("Modules/alpha/module.json", json.dumps({"id": "alpha"}))
+    write("Modules/beta/module.json", json.dumps({"id": "beta"}))
+    write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
+    write("tests/test_core.py", MAC + "from core_helper import value\n")
+    write("tests/core_helper.py", "value = 1\n")
+    write("tests/alpha_helper.py", "from indirect import value\n")
+    write("tests/indirect.py", "value = 1\n")
+    write("tests/fixtures/kit/Thing.swift", "struct Thing {}\n")
+    write("tests/fixtures/kit/Other.swift", "struct Other {}\n")
+    # sys.path entries for tests/ do not reach a file by themselves.
+    write("Modules/alpha/tests/test_alpha.py", MAC + HEADER + 'sys.path.insert(0, str(ROOT / "tests"))\n'
+          "from alpha_helper import value\n")
+    write("Modules/beta/tests/test_beta.py", MAC + HEADER + 'sys.path[:0] = [\n    str(ROOT / "tests"),\n]\n'
+          'SOURCES = [ROOT / "tests/fixtures/kit/Thing.swift"]\n'
+          'OWN = ROOT / "Modules" / "beta" / "tests"\n')
+    write("docs/guide.md", "tests/core_helper.py and alpha_helper are documented here.\n")
+    base = commit()
+
+    def scopes(*changes: tuple[str, str], setup: tuple[tuple[str, str], ...] = ()) -> list[str]:
+        plan = plan_after(*changes, setup=setup)
+        assert [job["scope"] for job in plan["macos_jobs"]] == plan["scopes"], plan
+        assert not plan["app"] and not plan["diagnostics"], plan
+        return plan["scopes"]
+
+    # A helper only Core uses runs only Core; markdown that names it is not a user.
+    assert scopes(("tests/core_helper.py", "value = 2\n")) == ["core"]
+    # A helper a module test imports runs that module with Core, also through another helper.
+    assert scopes(("tests/alpha_helper.py", "from indirect import value as other\n")) == ["core", "alpha"]
+    assert scopes(("tests/indirect.py", "value = 2\n")) == ["core", "alpha"]
+    # A fixture named by path runs the module that names it; a sibling it does not name does not.
+    assert scopes(("tests/fixtures/kit/Thing.swift", "struct Thing { let x = 1 }\n")) == ["core", "beta"]
+    assert scopes(("tests/fixtures/kit/Other.swift", "struct Other { let x = 1 }\n")) == ["core"]
+    # A new helper no test names yet runs only Core.
+    assert scopes(("tests/fixtures/new_case.py", "value = 1\n")) == ["core"]
+
+    # A directory a module test names reaches every file in it, in any spelling.
+    other = ("tests/fixtures/kit/Other.swift", "struct Other { let x = 1 }\n")
+    helper = ("tests/core_helper.py", "value = 2\n")
+    for listing, change in (
+        ('KIT = ROOT / "tests/fixtures/kit"\n', other),
+        ('KIT = ROOT / "tests" / "fixtures" / "kit"\n', other),
+        ('HELPERS = (ROOT / "tests").glob("*.py")\n', helper),
+        ('HELPERS = sorted(Path(__file__).resolve().parents[3].joinpath("tests").iterdir())\n', helper),
+        ('subprocess.run(["probe", str(ROOT / "tests")])\n', helper),
+    ):
+        beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + listing),)
+        assert scopes(change, setup=beta) == ["core", "beta"], listing
+
+    # Anything that cannot be traced to test code runs every scope.
+    unresolved = {
+        "a workflow names it": ((".github/workflows/ci.yml", "run: python3 tests/core_helper.py\n"), helper),
+        "a tool names it": (("Tools/runner.py", "import core_helper\n"), helper),
+        "an unknown module folder names it": (("Modules/future/tests/test_future.py", "import core_helper\n"), helper),
+        "Python loads it unnamed": ((), ("tests/conftest.py", "value = 1\n")),
+        "it has no name to search for": ((), ("tests/fixtures/.marker", "x\n")),
+    }
+    for case, (setup, change) in unresolved.items():
+        plan = plan_after(change, setup=(setup,) if setup else ())
+        assert plan["scopes"] == ALL and len(plan["macos_jobs"]) == 3, (case, plan)
+        assert "full suite because" in plan["reason"], (case, plan)
+
+    # main pushes and full-ci keep every scope.
+    plan = plan_after(("tests/core_helper.py", "value = 2\n"), full="1")
+    assert plan["scopes"] == ALL and plan["reason"].startswith("full run"), plan
+
+
+
+# Keep the existing scenarios running and make both failures diagnosable if
+# the new group and an existing group fail in the same invocation.
+shared_inputs_failed = False
+try:
+    with tempfile.TemporaryDirectory(prefix="mgt-ci-shared-inputs-") as temporary:
+        check_shared_inputs(Path(temporary))
+except Exception:
+    shared_inputs_failed = True
+    traceback.print_exc()
+else:
+    print("ci_scope_shared_inputs_ok")
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-portable-") as temporary:
+    check_closed_linux_group(Path(temporary))
+
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))
 
@@ -408,38 +647,50 @@ def check_mac_overflow() -> None:
         else:
             raise AssertionError("Unexpectedly allowed: " + reason)
 
-    reference = "tests/test_approved_reference.py"
-    passive = "Modules/alpha/tests/test_approved_provider.py"
+    reference = "tests/test_reference_swift_worker.py"
+    passive = "Modules/alpha/tests/test_alpha_save_provider.py"
     unknown = "Modules/alpha/tests/test_new_unqualified_journey.py"
-    with patch("ci_macos_overflow.ROUTINE_FIXTURES", frozenset({reference, passive})), patch(
-        "ci_macos_overflow.NATIVE_DIAGNOSTICS", frozenset({("alpha",)})
-    ):
-        check_mac_overflow_inventory(reference, passive, unknown, rejects)
-
-
-def check_mac_overflow_inventory(reference, passive, unknown, rejects) -> None:
     plan = {
         "run": True, "app": True, "diagnostics": ["alpha", "beta"],
         "macos_jobs": [{"scope": "core", "shard": "1/1"}, {"scope": "alpha", "shard": "1/1"}],
     }
     inventory = {"test:core:1/1": [reference], "test:alpha:1/1": [passive, unknown]}
     kinds = {"package", "test", "diagnostic"}
+    fixtures = frozenset({reference, passive})
+    choose = partial(offer, routine_fixtures=fixtures, diagnostic_modules=frozenset({"alpha"}))
+    assign = partial(assignments, routine_fixtures=fixtures)
     jobs = planned_jobs(plan, inventory, upload_archive=True)
     package, routine, mixed = jobs
     assert package.diagnostics == ("alpha", "beta")
-    assert offer(jobs, trusted=True, qualified_kinds=kinds) == package
-    assert offer(jobs, trusted=False, qualified_kinds=kinds) is None
+    assert choose(jobs, trusted=True, qualified_kinds=kinds) == package
+    assert choose(jobs, trusted=False, qualified_kinds=kinds) is None
 
     # No pickup or declined work leaves the full hosted inventory. Uncertain
     # GO is not a pre-start abort and must not launch a duplicate copy.
-    assert assignments(jobs, package, "not_started") == (jobs, None)
-    rejects(lambda: assignments(jobs, package, "uncertain"), "authorization is unknown")
-    rejects(lambda: assignments(jobs, None, "committed"), "authorization is unknown")
-    hosted, local = assignments(jobs, package, "committed")
+    assert assign(jobs, package, "not_started") == (jobs, None)
+    rejects(lambda: assign(jobs, package, "uncertain"), "authorization is unknown")
+    rejects(lambda: assign(jobs, None, "committed"), "authorization is unknown")
+    hosted, local = assign(jobs, package, "committed")
     assert hosted == (routine, mixed) and local == package
 
     sha = "a" * 40
     parent, child, attempt = 123, 456, 1
+    pinned = bound_offer(package, jobs, sha, parent, attempt)
+    go = {"offer": pinned, "child_run": child}
+    assert accepted_child("committed", go, pinned) == child
+    assert accepted_child("not_started", None, pinned) is None
+    rejects(lambda: accepted_child("not_started", go, pinned), "not bound to the exact offer")
+    rejects(lambda: accepted_child("committed", {**go, "child_run": parent}, pinned), "not bound")
+    for drifted in (
+        bound_offer(routine, jobs, sha, parent, attempt),
+        bound_offer(package, jobs, "c" * 40, parent, attempt),
+        bound_offer(package, jobs, sha, parent + 1, attempt),
+        bound_offer(package, jobs, sha, parent, attempt + 1),
+        bound_offer(package, (package, routine), sha, parent, attempt),
+        {**pinned, "job": {**pinned["job"], "upload_archive": False}},
+        {**pinned, "job": {**pinned["job"], "diagnostics": ["alpha"]}},
+    ):
+        rejects(lambda: accepted_child("committed", go, drifted), "not bound to the exact offer")
 
     def result(job, executor="hosted"):
         return {
@@ -488,17 +739,17 @@ def check_mac_overflow_inventory(reference, passive, unknown, rejects) -> None:
 
     only_tests = {**plan, "app": False, "diagnostics": []}
     jobs = planned_jobs(only_tests, inventory, upload_archive=False)
-    assert offer(jobs, trusted=True, qualified_kinds=kinds) == routine
-    portion = offer((mixed,), trusted=True, qualified_kinds=kinds)
+    assert choose(jobs, trusted=True, qualified_kinds=kinds) == routine
+    portion = choose((mixed,), trusted=True, qualified_kinds=kinds)
     assert portion is not None and portion.key == f"{mixed.key}:offline" and portion.tests == (passive,)
-    assert assignments((mixed,), portion, "not_started") == ((mixed,), None)
-    (remainder,), moved = assignments((mixed,), portion, "committed")
+    assert assign((mixed,), portion, "not_started") == ((mixed,), None)
+    (remainder,), moved = assign((mixed,), portion, "committed")
     assert moved == portion and remainder.key == f"{mixed.key}:hosted" and remainder.tests == (unknown,)
     require((remainder,), moved, [result(remainder), result(portion, "local")])
     rejects(lambda: require((remainder,), moved, [result(portion, "local")]), "Missing, duplicate or unexpected")
     rejects(lambda: require((remainder,), moved, [{**result(remainder), "tests": [passive, unknown]},
                                                  result(portion, "local")]), "Executed tests do not match")
-    hosted, local = assignments(jobs, routine, "committed")
+    hosted, local = assign(jobs, routine, "committed")
     assert hosted == (mixed,) and local == routine
     require(hosted, local, [result(mixed), result(routine, "local")])
     rejects(lambda: require(hosted, local, [result(mixed), {**result(routine, "local"), "tests": []}]),
@@ -506,13 +757,13 @@ def check_mac_overflow_inventory(reference, passive, unknown, rejects) -> None:
     rejects(lambda: require(hosted, local, [result(mixed), {**result(routine, "local"), "tests": [reference, passive]}]),
             "Executed tests do not match")
 
-    hosted, local = assignments(jobs, routine, "not_started")
+    hosted, local = assign(jobs, routine, "not_started")
     require(hosted, local, [result(routine), result(mixed)], local_child=None)
     rejects(lambda: require(hosted, local, [result(routine), result(mixed)], local_child=child), "No local work")
     diagnostic_plan = {**plan, "app": False, "diagnostics": ["alpha", "beta"], "macos_jobs": []}
     jobs = planned_jobs(diagnostic_plan, {}, upload_archive=False)
-    assert offer(jobs, trusted=True, qualified_kinds=kinds) == jobs[0]
-    assert offer(jobs[1:], trusted=True, qualified_kinds=kinds) is None
+    assert choose(jobs, trusted=True, qualified_kinds=kinds) == jobs[0]
+    assert choose(jobs[1:], trusted=True, qualified_kinds=kinds) is None
     rejects(lambda: planned_jobs(only_tests, {**inventory, "test:alpha:1/1": []}, False),
             "nonempty, unique test inventory")
     rejects(lambda: planned_jobs(only_tests, {**inventory, "test:alpha:1/1": [reference]}, False),
@@ -525,7 +776,7 @@ def check_exact_macos_execution(root: Path) -> None:
     (root / "tests").mkdir()
     for name in ("run_macos_checks.sh", "test_platform.py"):
         shutil.copy2(repository / "Tools" / name, root / "Tools" / name)
-    first, second = "tests/test_approved.py", "tests/test_other.py"
+    first, second = "tests/test_other.py", "tests/test_reference_swift_worker.py"
     for path in (first, second):
         (root / path).write_text(
             'MGT_PLATFORM = "macos"\n'
@@ -537,6 +788,78 @@ def check_exact_macos_execution(root: Path) -> None:
         )
     subprocess.run(["git", "init", "-q", root], check=True)
     subprocess.run(["git", "-C", root, "add", "Tools", "tests"], check=True)
+    subprocess.run(["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "inert shard"], check=True)
+    sha = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+    plan = {"run": True, "app": False, "diagnostics": [],
+            "macos_jobs": [{"scope": "core", "shard": "1/2"}, {"scope": "core", "shard": "2/2"}]}
+    assert canonical_inventory(plan, root, sha) == {"test:core:1/2": [first], "test:core:2/2": [second]}
+
+    def reject_candidate(expected: str, why: str):
+        try:
+            canonical_inventory(plan, root, expected)
+        except ValueError as error:
+            assert why in str(error), error
+        else:
+            raise AssertionError("noncanonical candidate was accepted")
+
+    reject_candidate("a" * 40, "not the requested SHA")
+    tracked = root / first
+    original = tracked.read_text()
+    tracked.write_text(original + "# changed after pinning\n")
+    reject_candidate(sha, "tracked files differ")
+    tracked.write_text(original)
+
+    # Exercise the CLI with an actual canonical checkout. An injected
+    # remainder inventory must not be able to drop a tracked test.
+    tool = repository / "Tools/ci_macos_overflow.py"
+    request = {
+        "sha": sha, "parent_run": 1, "attempt": 1, "plan": plan,
+        "upload_archive": False, "trusted": True, "qualified_kinds": ["test"],
+        "go_state": "not_started", "test_inventory": {"test:core:1/2": [first]},
+    }
+    def routing(operation, payload, *, check=True, options=()):
+        return subprocess.run([sys.executable, tool, operation, "--candidate", root, *options],
+                              input=json.dumps(payload), check=check, text=True, capture_output=True)
+
+    completed = routing("assign", request)
+    assert [row["tests"] for row in json.loads(completed.stdout)["hosted"]] == [[first], [second]]
+    packaging = {**request, "plan": {**plan, "app": True}, "qualified_kinds": ["package"]}
+    offered = json.loads(routing("offer", packaging).stdout)
+    claimed = {**packaging, "go_state": "committed", "go": {"offer": offered, "child_run": 2}}
+    assert json.loads(routing("assign", claimed).stdout)["local"]["key"] == "package"
+    smaller = {**claimed, "plan": {**claimed["plan"], "macos_jobs": [plan["macos_jobs"][0]]}}
+    verdict = routing("assign", smaller, check=False)
+    assert verdict.returncode != 0 and "not bound to the exact offer" in verdict.stderr
+    profile = ("--profile", "reference-worker")
+    mixed_plan = {**plan, "app": True, "macos_jobs": [{"scope": "core", "shard": "1/1"}]}
+    reference = {**request, "plan": mixed_plan, "qualified_kinds": ["package", "test", "diagnostic"]}
+    assert json.loads(routing("offer", packaging, options=profile).stdout) is None
+    assert json.loads(routing("offer", {**reference, "trusted": False}, options=profile).stdout) is None
+    assert json.loads(routing("offer", {**reference, "attempt": 2}, options=profile).stdout) is None
+
+    def assign_reference(payload, operation="assign", *, check=True):
+        return routing(operation, payload, options=profile, check=check)
+
+    exact = json.loads(routing("offer", reference, options=profile).stdout)
+    assert exact["job"]["tests"] == [second] and exact["job"]["key"] == "test:core:1/1:offline"
+    fallback = json.loads(assign_reference(reference).stdout)
+    assert fallback["local"] is None and fallback["hosted"][1]["tests"] == [first, second]
+    reference_go = {**reference, "go_state": "committed", "go": {"offer": exact, "child_run": 2}}
+    accepted = json.loads(assign_reference(reference_go).stdout)
+    assert accepted["local"] == exact["job"] and accepted["hosted"][1]["tests"] == [first]
+    local = {"job": exact["job"]["key"], "sha": sha, "executor": "local",
+             "run_id": 2, "attempt": 1, "runner_id": 22, "sdk": "27.3",
+             "conclusion": "success", "tests": [second]}
+    remaining = {"job": accepted["hosted"][1]["key"], "sha": sha, "executor": "hosted",
+                 "run_id": 1, "attempt": 1, "conclusion": "success", "tests": [first]}
+    package = {**remaining, "job": "package", "verified_archive_sha256": "a" * 64}
+    complete = {**reference_go, "results": [local, remaining, package]}
+    assert json.loads(assign_reference(complete, "require").stdout) == accepted
+    for results in ([local, package], [local, {**remaining, "tests": [first, second]}, package],
+                    [{**local, "conclusion": "cancelled"}, remaining, package]):
+        failure = assign_reference({**complete, "results": results}, "require", check=False)
+        assert failure.returncode != 0, failure.stdout
     manifest, receipt = root / "manifest", root / "executed"
     environment = {**os.environ, "MGT_TEST_RECEIPT": str(receipt)}
     environment.pop("GITHUB_STEP_SUMMARY", None)
@@ -567,3 +890,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-exact-shard-") as temporary:
     check_exact_macos_execution(Path(temporary))
 print("ci_macos_overflow_ok")
 print("ci_scope_shadow_ok")
+if shared_inputs_failed:
+    raise SystemExit("CI shared input scenarios failed")

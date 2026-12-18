@@ -18,38 +18,9 @@ struct HadesCurrentEffectsPanel: View {
         model.catalog.first { $0.id == trait.name }
     }
 
-    private func sourceLabel(_ trait: HadesCurrentTrait, language: TrainerPresentationLanguage) -> String {
-        guard let entry = catalogEntry(trait) else {
-            return model.traitName(trait, language: language)
-        }
-        let source = entry.sourceGroup(language: language.rawValue)
-        return source.isEmpty ? model.traitName(trait, language: language) : source
-    }
-
     private var matches: [HadesCurrentTrait] {
-        let words = search.lowercased().split(whereSeparator: \.isWhitespace)
-        let rows = words.isEmpty ? model.traits : model.traits.filter { trait in
-            var searchable = [trait.name]
-            for language in TrainerPresentationLanguage.allCases {
-                searchable.append(model.traitName(trait, language: language))
-                searchable.append(sourceLabel(trait, language: language))
-                if let entry = catalogEntry(trait) {
-                    searchable.append(entry.source(language: language.rawValue))
-                }
-            }
-            let haystack = searchable.joined(separator: " ").lowercased()
-            return words.allSatisfy { haystack.contains($0) }
-        }
-        return rows.sorted {
-            let leftSource = sourceLabel($0, language: localization.language)
-            let rightSource = sourceLabel($1, language: localization.language)
-            if leftSource != rightSource {
-                return leftSource.localizedStandardCompare(rightSource) == .orderedAscending
-            }
-            return model.traitName($0, language: localization.language)
-                .localizedStandardCompare(model.traitName($1, language: localization.language))
-                == .orderedAscending
-        }
+        model.workbenchDisplay.matchingTraits(model.traits, catalog: model.catalog,
+                                             query: search, language: localization.language)
     }
 
     private var pickerSections: [TrainerPickerSection<HadesCurrentTrait>] {
@@ -60,7 +31,8 @@ struct HadesCurrentEffectsPanel: View {
             let groupID = catalogEntry(trait)?.presentationSourceID ?? "trait:\(trait.name)"
             if buckets[groupID] == nil {
                 order.append(groupID)
-                titles[groupID] = sourceLabel(trait, language: localization.language)
+                titles[groupID] = model.workbenchDisplay.traitSourceLabel(trait.name, catalog: model.catalog,
+                                                                          language: localization.language)
                 buckets[groupID] = []
             }
             buckets[groupID, default: []].append(trait)
@@ -75,7 +47,7 @@ struct HadesCurrentEffectsPanel: View {
     }
 
     private func pickerLabel(_ trait: HadesCurrentTrait) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: model.traitName(trait, language: localization.language), mutedSuffixes: [
+        TrainerPopupLabel(primary: model.workbenchDisplay.traitName(trait.name, catalog: model.catalog, language: localization.language), mutedSuffixes: [
             " · " + text("hades.level") + " " + String(trait.level),
             " · " + text("hades.rarity.\(trait.rarity)"),
         ])
@@ -96,7 +68,7 @@ struct HadesCurrentEffectsPanel: View {
                     label: text("hades.currentTraits"), selection: $selection,
                     groups: pickerSections.map { section in
                         .init(title: section.title, options: section.items.map { trait in
-                            let text = catalogEntry(trait)?.descriptions ?? model.traitDescriptions[trait.name]
+                            let text = catalogEntry(trait)?.descriptions ?? model.workbenchDisplay.traitDescription(trait.name)
                             return .init(id: trait.instanceId, label: pickerLabel(trait),
                                          description: HadesDescription.tooltip(text, using: localization))
                         })
@@ -286,7 +258,7 @@ private struct HadesCurrentTraitRow: View {
             return text("hades.cancelTemporaryEffect")
         }
         if trait.level > 1 {
-            let name = model.traitName(trait, language: localization.language)
+            let name = model.workbenchDisplay.traitName(trait.name, catalog: model.catalog, language: localization.language)
             return localization.string("hades.removeAllMatching", arguments: [name])
         }
         return text("hades.remove")

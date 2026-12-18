@@ -81,11 +81,8 @@ final class HadesTrainerModel: TrainerHostModel {
     private(set) var worldRewards: [HadesWorldReward] = []
     /// The shown selection of each Generate row; its shortcut generates it.
     var selectedRewards: [HadesRewardGroup: String] = [:]
-    private(set) var worldTerms: [String: [String: String]] = [:]
-    private(set) var worldDescriptions: [String: [String: String]] = [:]
-    private(set) var traitDescriptions: [String: [String: String]] = [:]
     private(set) var catalog: [HadesCatalogEntry] = []
-    private(set) var resourceCatalog: [HadesResourceDefinition] = []
+    let workbenchDisplay = HadesWorkbenchDisplayCatalog()
     /// Exactly one session-scoped row controls acquisition rarity/level.
     var exactAcquisitionQuery = ""
     var selectedExactTrait = ""
@@ -98,7 +95,6 @@ final class HadesTrainerModel: TrainerHostModel {
     private(set) var acquisitionRarityAdjustment: TrainerOrderedOptionResolution.Adjustment = .none
     @ObservationIgnored private var resolvedAcquisitionSignature: String?
     @ObservationIgnored private var acquisitionLevelIdentity: String?
-    private(set) var traitNames: [String: [String: String]] = [:]
     private(set) var target: HadesHeroTarget?
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     private(set) var shortcutRevision = 0
@@ -371,7 +367,7 @@ final class HadesTrainerModel: TrainerHostModel {
         projectRequests()
         switch HadesResourceDefinition.shipped {
         case .success(let definitions):
-            resourceCatalog = definitions
+            workbenchDisplay.seedResources(definitions)
         case .failure(let error):
             services.logSink.append("HadesResourceCatalog load_failed file=data/resource_catalog.json detail=\(error)")
         }
@@ -1339,13 +1335,6 @@ final class HadesTrainerModel: TrainerHostModel {
     func closeFeedbackDetails() {
         services.feedback.closeDetails()
     }
-    func traitName(_ trait: HadesCurrentTrait, language: TrainerPresentationLanguage) -> String {
-        catalog.first { $0.id == trait.name }?.name(language: language.rawValue)
-            ?? traitNames[trait.name]?[language.rawValue]
-            ?? traitNames[trait.name]?["en"]
-            ?? HadesPresentation.text("hades.unknownTrait", language: language)
-    }
-
     @discardableResult
     private func sendToHero(_ request: HadesRequest, extraParams: [String: Any] = [:], target captured: HadesHeroTarget?,
                             operation: String, repeatableSpawn: Bool = false,
@@ -1719,14 +1708,7 @@ final class HadesTrainerModel: TrainerHostModel {
         if payload["catalog"] != nil {
             let decoded = try JSONDecoder().decode(HadesCatalogPayload.self, from: data)
             catalog = decoded.catalog
-            let received = decoded.resourceCatalog.reduce(into: [String: HadesResourceDefinition]()) {
-                $0[$1.id] = $1
-            }
-            if case .success(let shipped) = HadesResourceDefinition.shipped {
-                resourceCatalog = shipped.map { received[$0.id] ?? $0 }
-            } else {
-                resourceCatalog = decoded.resourceCatalog
-            }
+            workbenchDisplay.apply(decoded, shipped: try? HadesResourceDefinition.shipped.get())
             resolvedAcquisitionSignature = nil
             if !catalog.contains(where: { $0.id == selectedChaosBlessing && $0.kind == "chaos" }) {
                 selectedChaosBlessing = catalog.first { $0.kind == "chaos" }?.id ?? ""
@@ -1734,11 +1716,7 @@ final class HadesTrainerModel: TrainerHostModel {
             if !catalog.contains(where: { $0.id == selectedChaosCurse && $0.kind == "curse" }) {
                 selectedChaosCurse = catalog.first { $0.kind == "curse" }?.id ?? ""
             }
-            traitNames = decoded.traitNames ?? [:]
             worldRewards = decoded.worldRewards ?? []
-            worldTerms = decoded.worldTerms ?? [:]
-            worldDescriptions = decoded.worldDescriptions ?? [:]
-            traitDescriptions = decoded.traitDescriptions ?? [:]
             // Each Generate row shows a reward the catalog still offers it.
             for group in HadesRewardGroup.allCases {
                 let offered = rewards(in: group)

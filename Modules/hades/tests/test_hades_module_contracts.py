@@ -15,7 +15,7 @@ from games.hades import (  # noqa: E402
     simulation_time_warp as hades_time_warp,
 )
 from games.hades.command_contract import command_metadata as hades_command_metadata  # noqa: E402
-from legacy_command_metadata_parity import check_legacy_command_metadata  # noqa: E402
+from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
@@ -50,7 +50,9 @@ assert module_support.load_manifest("hades").requirements.lua_scripts == ("runti
 
 # 4. Command contract codegen parity, Swift flag check, and watchdog aggregate budgets.
 check_command_contract_codegen("hades")
-check_legacy_command_metadata(ROOT / "Modules/hades/module.json")
+declared = load_command_rows(ROOT / "Modules/hades/module.json")
+assert "catalog" in {row["name"] for row in declared}
+assert [row for row in declared if row["name"] != "catalog"] == json.loads(json.dumps(hades_command_metadata()))
 check_command_budget_audit("hades")
 
 hades_timeouts = {row["name"]: float(row["timeoutSeconds"]) for row in hades_command_metadata()}
@@ -131,5 +133,18 @@ for selection in ("hades", "all"):
         for asset in data.iterdir():
             assert asset.read_bytes() == (ROOT / "Modules/hades/data" / asset.name).read_bytes()
         assert not (backend.parent / "resource_catalog.json").exists()
+
+# HadesManagement Profile manager uses Core's TrainerProfileManagerView directly.
+mg_source = (ROOT / "Modules/hades/frontend/HadesManagement.swift").read_text(encoding="utf-8")
+adapter_slice = mg_source[mg_source.index("struct HadesProfileManagerView") : mg_source.index("struct HadesDiagnosticsView")]
+assert "TrainerProfileManagerView(" in adapter_slice
+assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
+workbench = (ROOT / "Modules/hades/frontend/HadesTrainerView.swift").read_text(encoding="utf-8")
+profile_sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
+    assert command in profile_sheet
+assert "enabled: { model.canUseBackend && model.canAcceptRuntimeAction }" in profile_sheet
+assert "observationIssue: model.observationIssue" in profile_sheet
+assert "activity.error.map" in adapter_slice
 
 print("hades_module_contracts_ok")
