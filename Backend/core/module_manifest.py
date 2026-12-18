@@ -1,9 +1,11 @@
 """Compatibility imports and runtime layout for Python adapters."""
 
+from dataclasses import dataclass, replace
 import json
 import re
 import sys
 from pathlib import Path
+from typing import Optional, Tuple
 
 from core.module_location import current_module_location
 
@@ -20,7 +22,6 @@ try:
         AppResource as AppResource,
         GameModuleManifest as _GameModuleManifest,
         ManifestError as ManifestError,
-        SaveManagementSpec as SaveManagementSpec,
         SaveRootSpec as SaveRootSpec,
         product_version as product_version,
         read_module_manifest as _read_module_manifest,
@@ -29,6 +30,9 @@ try:
 finally:
     if _source_checkout:
         sys.path.pop(0)
+
+
+_PY_TARGET_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$')
 
 
 def module_manifest_path(package_name: str) -> Path:
@@ -89,9 +93,49 @@ def read_module_manifest(path):
     return declaration
 
 
+@dataclass(frozen=True)
+class SaveManagementSpec:
+    """Historical Python Save service constructor and provider reference."""
+
+    roots: Tuple[SaveRootSpec, ...]
+    provider: Optional[str]
+    hot_backup: bool
+    restore_policy: str
+    staged_restore: bool
+
+
+@dataclass(frozen=True)
 class GameModuleManifest(_GameModuleManifest):
-    _read_declaration = staticmethod(read_module_manifest)
+    adapter: str = ''
 
     @classmethod
     def load(cls, path, *, layout=None):
-        return super().load(path, layout=current_module_location().layout if layout is None else layout)
+        source = Path(path)
+        raw = read_module_manifest(source)
+        backend = raw.get('backend')
+        adapter = backend.get('adapter') if isinstance(backend, dict) else None
+        requirements = raw.get('buildRequirements')
+        if 'backend' not in raw and isinstance(requirements, dict) and requirements.get('swiftWorker') is True:
+            adapter = ''
+        elif not isinstance(adapter, str) or not _PY_TARGET_RE.fullmatch(adapter):
+            raise ManifestError('backend.adapter must be module.path:ClassName.')
+        raw.pop('backend', None)
+
+        save = raw.get('saveManagement')
+        provider = save.pop('provider', None) if isinstance(save, dict) else None
+        active_layout = current_module_location().layout if layout is None else layout
+        manifest = cls.from_declaration(source, raw, layout=active_layout)
+        if provider is not None:
+            if not isinstance(provider, str) or not _PY_TARGET_RE.fullmatch(provider):
+                raise ManifestError('saveManagement.provider must be module.path:ClassName or null.')
+            if not provider.startswith(f'games.{manifest.id}.'):
+                raise ManifestError('saveManagement.provider must stay inside the game package.')
+        spec = manifest.save_management
+        if spec is not None:
+            spec = SaveManagementSpec(spec.roots, provider, spec.hot_backup, spec.restore_policy, spec.staged_restore)
+        return replace(manifest, adapter=adapter, save_management=spec)
+
+    def validate_adapter_package(self) -> None:
+        required_adapter_prefix = f'games.{self.id}.'
+        if self.adapter and not self.adapter.startswith(required_adapter_prefix):
+            raise ManifestError(f'backend.adapter must stay inside the game package ({required_adapter_prefix}...).')

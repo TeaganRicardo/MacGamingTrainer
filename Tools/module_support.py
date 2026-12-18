@@ -207,13 +207,9 @@ def load_manifest(game_id: str) -> BuildManifest:
     req = raw.get('buildRequirements', {})
     if not isinstance(req, dict) or req.get('swiftWorker') is not True:
         raise ManifestError('buildRequirements.swiftWorker must be true.')
-    if 'backend' in raw:
-        raise ManifestError('backend is retired; declare module files in appResources.')
-    runtime = GameModuleManifest.load(path)
+    runtime = GameModuleManifest.from_declaration(path, raw, layout='source')
     if path.parent.name != runtime.id:
         raise ManifestError(f'Game module {runtime.id!r} must live at Modules/{runtime.id}/module.json.')
-    if runtime.save_management and 'provider' in raw['saveManagement']:
-        raise ManifestError('saveManagement.provider is a retired Python adapter field.')
     module_dir = path.parent.resolve()
     module_directory = module_dir.relative_to(resolved_root).as_posix()
     manifest_relative_path = path.resolve().relative_to(resolved_root).as_posix()

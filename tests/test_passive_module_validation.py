@@ -49,10 +49,10 @@ base = {
     "id": "example",
     "displayName": "Example Game",
     "protocolVersion": 1,
-    "backend": {"adapter": "games.example.adapter:ExampleAdapter"},
+    "buildRequirements": {"swiftWorker": True},
     "targetApplication": {"processName": "Example Game", "bundleIdentifier": "com.example.game"},
 }
-save = {"roots": [root], "provider": None, "hotBackup": True,
+save = {"roots": [root], "hotBackup": True,
         "restorePolicy": "hotPreferred", "stagedRestore": True}
 
 
@@ -73,9 +73,6 @@ defaults = load(dict(base, saveManagement={"roots": [root], "stagedRestore": Tru
 assert defaults.public_metadata()["saveManagement"] == public
 manifest = load(base)
 assert manifest.save_management is None and "saveManagement" not in manifest.public_metadata()
-manifest = load(dict(base, saveManagement=dict(save, provider=provider)))
-assert manifest.save_management.provider == provider
-assert manifest.public_metadata()["saveManagement"] == public
 
 for label, overrides, reason in (
     ("invalid root ID", {"roots": [dict(root, id="Bad-ID")]}, "root id must be a lowercase safe identifier"),
@@ -83,7 +80,7 @@ for label, overrides, reason in (
     ("empty includes", {"roots": [dict(root, include=[])]}, "root include must be a non-empty array"),
     ("parent include", {"roots": [dict(root, include=["../Profile1.sav"])]}, "patterns must stay inside"),
     ("absolute include", {"roots": [dict(root, include=["/tmp/Profile1.sav"])]}, "patterns must stay inside"),
-    ("foreign provider", {"provider": "other.pkg:Provider"}, "provider must stay inside"),
+    ("retired provider", {"provider": provider}, "provider is a retired Python adapter field"),
     ("integer hotBackup", {"hotBackup": 1}, "hotBackup must be boolean"),
     ("string stagedRestore", {"stagedRestore": "yes"}, "stagedRestore must be boolean"),
     ("unknown restorePolicy", {"restorePolicy": "alwaysHot"}, "restorePolicy must be hotPreferred"),

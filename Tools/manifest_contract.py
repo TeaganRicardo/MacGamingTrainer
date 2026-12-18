@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Optional, Tuple, Union
 
 _ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
-_PY_TARGET_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$')
 _RESTORE_POLICIES = frozenset({'hotPreferred', 'stoppedOnly'})
 _SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
 
@@ -118,13 +117,12 @@ class SaveRootSpec:
 @dataclass(frozen=True)
 class SaveManagementSpec:
     roots: Tuple[SaveRootSpec, ...]
-    provider: Optional[str]
     hot_backup: bool
     restore_policy: str
     staged_restore: bool
 
 
-def _parse_save_management(data, game_id):
+def _parse_save_management(data):
     raw = data.get('saveManagement')
     if raw is None:
         return None
@@ -168,12 +166,8 @@ def _parse_save_management(data, game_id):
             parsed_includes.append(pattern)
         parsed_roots.append(SaveRootSpec(root_id, root_path, tuple(parsed_includes)))
 
-    provider = raw.get('provider')
-    if provider is not None:
-        if not isinstance(provider, str) or not _PY_TARGET_RE.fullmatch(provider):
-            raise ManifestError('saveManagement.provider must be module.path:ClassName or null.')
-        if not provider.startswith('games.{}.'.format(game_id)):
-            raise ManifestError('saveManagement.provider must stay inside the game package.')
+    if 'provider' in raw:
+        raise ManifestError('saveManagement.provider is a retired Python adapter field.')
 
     hot_backup = raw.get('hotBackup', True)
     staged_restore = raw.get('stagedRestore', False)
@@ -187,7 +181,6 @@ def _parse_save_management(data, game_id):
 
     return SaveManagementSpec(
         roots=tuple(parsed_roots),
-        provider=provider,
         hot_backup=hot_backup,
         restore_policy=restore_policy,
         staged_restore=staged_restore,
@@ -206,7 +199,6 @@ class GameModuleManifest:
     id: str
     display_name: str
     module_protocol_version: int
-    adapter: str
     process_name: str
     bundle_identifier: str
     source_path: Path
@@ -216,14 +208,17 @@ class GameModuleManifest:
     app_resources: Tuple[AppResource, ...] = ()
     layout: str = 'source'
 
-    _read_declaration = staticmethod(read_module_manifest)
-
     @classmethod
     def load(cls, path: Union[str, Path], *, layout: str = 'source') -> 'GameModuleManifest':
+        source = Path(path)
+        return cls.from_declaration(source, read_module_manifest(source), layout=layout)
+
+    @classmethod
+    def from_declaration(cls, source: Path, data: dict, *, layout: str) -> 'GameModuleManifest':
         if layout not in ('source', 'packaged'):
             raise ManifestError(f'Unknown module layout: {layout!r}')
-        source = Path(path)
-        data = cls._read_declaration(source)
+        if 'backend' in data:
+            raise ManifestError('backend is retired; declare module files in appResources.')
 
         game_id = data.get('id')
         if not isinstance(game_id, str) or not _ID_RE.fullmatch(game_id):
@@ -234,15 +229,6 @@ class GameModuleManifest:
         protocol_version = data.get('protocolVersion')
         if type(protocol_version) is not int or not 1 <= protocol_version <= 1_000_000:
             raise ManifestError('protocolVersion must be a positive integer.')
-        backend = data.get('backend')
-        adapter = backend.get('adapter') if isinstance(backend, dict) else None
-        requirements = data.get('buildRequirements')
-        swift_only = isinstance(requirements, dict) and requirements.get('swiftWorker') is True
-        if swift_only and 'backend' not in data:
-            adapter = ''
-        elif not isinstance(adapter, str) or not _PY_TARGET_RE.fullmatch(adapter):
-            raise ManifestError('backend.adapter must be module.path:ClassName.')
-
         target_application = data.get('targetApplication')
         if not isinstance(target_application, dict):
             raise ManifestError('targetApplication must be an object.')
@@ -273,11 +259,10 @@ class GameModuleManifest:
             id=game_id,
             display_name=display_name.strip(),
             module_protocol_version=protocol_version,
-            adapter=adapter,
             process_name=process_name.strip(),
             bundle_identifier=bundle_identifier.strip(),
             source_path=source,
-            save_management=_parse_save_management(data, game_id),
+            save_management=_parse_save_management(data),
             executable_path_suffix=executable_suffix.strip(),
             steam_app_id=steam_app_id,
             app_resources=_parse_app_resources(data),
@@ -329,8 +314,3 @@ class GameModuleManifest:
                 'stagedRestore': self.save_management.staged_restore,
             }
         return metadata
-
-    def validate_adapter_package(self) -> None:
-        required_adapter_prefix = f'games.{self.id}.'
-        if self.adapter and not self.adapter.startswith(required_adapter_prefix):
-            raise ManifestError(f'backend.adapter must stay inside the game package ({required_adapter_prefix}...).')
