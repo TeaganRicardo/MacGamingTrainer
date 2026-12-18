@@ -30,6 +30,25 @@ def sign(app):
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True, capture_output=True)
 
 
+def normalize_packaged_modes(app):
+    """Set the modes build.sh sets after staging, whatever the umask.
+
+    stage_runtime copies with `cp -p`, so staged files keep the checkout's
+    modes. Under the self-hosted runner's umask 077 the checkout and every file
+    this fixture writes are 0600, and verify_module_build requires 0644 for
+    packaged module files. build.sh normalizes Backend, Modules and Info.plist
+    to 0644 before signing; do the same here so the fixture App is the one the
+    build would produce on any runner.
+    """
+    resources = app / "Contents/Resources"
+    for directory in (resources / "Backend", resources / "Modules"):
+        if directory.is_dir():
+            for item in directory.rglob("*"):
+                if item.is_file() and not item.is_symlink():
+                    item.chmod(0o644)
+    (app / "Contents/Info.plist").chmod(0o644)
+
+
 def staged_app(project, dist, selection):
     """Stage a small App with an optional Reference Python adapter."""
     app = dist / f"{selection.app.display_name}.app"
@@ -55,6 +74,7 @@ def staged_app(project, dist, selection):
             }
         )
     )
+    normalize_packaged_modes(app)
     if not selection.python_ids:
         return app
     python = resources / "Python"
@@ -125,10 +145,12 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             prior.write_bytes(b"previous")
             prior.chmod(0o600)
             with patch.object(verify_module_build, "WorkerSession", wraps=verify_module_build.WorkerSession) as session:
-                assert verify_delivery(dist, prior) == (0, "")
+                result = verify_delivery(dist, prior)
+                assert result == (0, ""), result
                 assert stat.S_IMODE(prior.stat().st_mode) == 0o600
                 session.assert_not_called()
-                assert verify_delivery(dist, root / "probed.zip", probe=True) == (0, "")
+                result = verify_delivery(dist, root / "probed.zip", probe=True)
+                assert result == (0, ""), result
                 session.assert_called_once()
                 (argv,) = session.call_args.args
                 resources = argv[0].parents[3]
@@ -191,7 +213,8 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             executable = app / "Contents/MacOS" / selection.app.executable
             compile_executable(executable, selection, sdk_path, selection.minimum_macos)
             sign(app)
-            assert verify_delivery(dist, root / "sdk-ok.zip", linked_sdk=sdk_version) == (0, "")
+            result = verify_delivery(dist, root / "sdk-ok.zip", linked_sdk=sdk_version)
+            assert result == (0, ""), result
 
             # Another validly signed App may still have incorrect Mach-O metadata.
             # Patch the compiled fixture to the linked-SDK regression (SDK equals deployment target).
