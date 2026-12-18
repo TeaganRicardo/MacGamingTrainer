@@ -312,8 +312,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
     @Published package private(set) var offset = 0
     @Published package private(set) var pageLimit = TrainerSaveEditorModel.pageSize
     @Published package private(set) var nextOffset = 0
-    @Published package private(set) var review = TrainerSaveEditorReview.empty
-    @Published package private(set) var queryLoading = false
+    @Published package private(set) var review = TrainerSaveEditorReview.empty {
+        didSet { if oldValue != review { closeRevision &+= 1 } }
+    }
+    @Published private var pendingPage: (offset: Int, history: [Int]?)?
+    package var queryLoading: Bool { pendingPage != nil }
     @Published package private(set) var applying = false
     package var recoveryUnresolved: Bool { client.recoveryUnresolved }
     @Published private var readyGeneration: String?
@@ -348,6 +351,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
     private var searchTask: DispatchWorkItem?
     private var started = false
     private var clientObserver: AnyCancellable?
+    private var quitAfterRequest: AnyCancellable?
+    private var closeDecision: ((Bool) -> Void)?
+    private(set) var closeRevision: UInt64 = 0
+    @Published private(set) var confirmingClose = false
+    @Published var confirmingRead = false
 
     package init(
         session: TrainerBackendSession,
@@ -361,7 +369,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         client.onLifecycleExpired = { [weak self] in
             guard let self else { return }
             self.searchTask?.cancel()
-            self.queryLoading = false
+            self.pendingPage = nil
             self.applying = false
             self.readyGeneration = nil
             self.failures["workspace"] = TrainerTextToken(key: "host.save.error.workspaceExpired")
@@ -374,13 +382,56 @@ package final class TrainerSaveEditorModel: ObservableObject {
         titleKey: String = "host.saveEditor.title",
         domainIcons: [String: TrainerSemanticIcon] = [:]
     ) -> TrainerToolWindowContent {
-        let model = TrainerSaveEditorModel(
-            session: session,
-            snapshotID: snapshotID
-        )
-        return TrainerToolWindowContent(canClose: { !model.busy }, onClose: model.close) {
-            TrainerSaveEditorView(model: model, titleKey: titleKey, domainIcons: domainIcons)
+        TrainerSaveEditorModel(session: session, snapshotID: snapshotID)
+            .windowContent(titleKey: titleKey, domainIcons: domainIcons)
+    }
+
+    func windowContent(
+        titleKey: String = "host.saveEditor.title",
+        domainIcons: [String: TrainerSemanticIcon] = [:]
+    ) -> TrainerToolWindowContent {
+        TrainerToolWindowContent(
+            canClose: { !self.busy }, approveClose: requestClose,
+            closeRevision: { self.closeRevision }, onClose: close
+        ) {
+            TrainerSaveEditorView(model: self, titleKey: titleKey, domainIcons: domainIcons)
         }
+    }
+
+    private func requestClose(_ reason: TrainerToolCloseReason, decide: @escaping (Bool) -> Void) -> Bool {
+        if confirmingRead {
+            if reason == .application { decide(false) }
+            return false
+        }
+        if confirmingClose {
+            // Quit adopts the existing window prompt; do not close this editor
+            // until the other windows have also voted.
+            if reason == .application { closeDecision = decide }
+            return false
+        }
+        if busy {
+            if reason == .application {
+                // An outstanding stage may be the first edit in this document.
+                quitAfterRequest = client.$activeLocks.filter(\.isEmpty).first()
+                    .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                        guard let self else { decide(true); return }
+                        self.quitAfterRequest = nil
+                        if self.requestClose(.application, decide: decide) { decide(true) }
+                    }
+            }
+            return false
+        }
+        guard review.count > 0 else { return true }
+        closeDecision = decide
+        confirmingClose = true
+        return false
+    }
+
+    func resolveClose(discard: Bool) {
+        let decide = closeDecision
+        closeDecision = nil
+        confirmingClose = false
+        decide?(discard)
     }
 
     private var canMutateDocument: Bool {
@@ -494,7 +545,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         let previousWorkspace = client.workspaceID
         let previousGeneration = client.documentBackendGeneration
         searchTask?.cancel()
-        queryLoading = false
+        pendingPage = nil
         perform(
             "open",
             params: params,
@@ -573,7 +624,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 self.failures["target"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
-            self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
+            let retiredQuery = self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
             self.failures.removeValue(forKey: "apply")
             self.selectedTargetID = summary.target?.id ?? ""
             self.domains = summary.domains
@@ -582,7 +633,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 path: summary.recoveryPath ?? summary.recoveryPaths?.first
             )
             self.receipt = nil
-            self.queryLoading = false
+            if retiredQuery, let request = self.pendingPage {
+                self.query(offset: request.offset, historyOnSuccess: request.history)
+            } else {
+                self.pendingPage = nil
+            }
         }
     }
 
@@ -647,14 +702,14 @@ package final class TrainerSaveEditorModel: ObservableObject {
         if let domainID = scope.domainID {
             params["domain"] = domainID
         }
-        queryLoading = true
+        pendingPage = (requestedOffset, historyOnSuccess)
         perform(
             "query",
             params: params,
             scope: "query",
             lock: .none,
             lane: .query,
-            onFinished: { [weak self] in self?.queryLoading = false }
+            onFinished: { [weak self] in self?.pendingPage = nil }
         ) { [weak self] result in
             guard let self else { return }
             guard let payload: QueryPayload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result) else {
@@ -933,7 +988,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         searchTask?.cancel()
         client.invalidate(.query)
         client.invalidate(.detail)
-        queryLoading = false
+        pendingPage = nil
         perform(
             "apply",
             scope: "apply",
@@ -978,9 +1033,12 @@ package final class TrainerSaveEditorModel: ObservableObject {
     }
 
     package func close() {
+        quitAfterRequest = nil
+        confirmingRead = false
+        if confirmingClose { resolveClose(discard: false) }
         searchTask?.cancel()
         started = false
-        queryLoading = false
+        pendingPage = nil
         applying = false
         readyGeneration = nil
         source = nil
