@@ -45,8 +45,8 @@ def foundation_path(path):
 
     Foundation resolves links and then drops a leading /private when the rest
     names the same file, so /private/var/x and /var/x both read /var/x. Python
-    keeps whichever spelling TMPDIR used, e.g. /private/var/... under the Mac
-    runner's LaunchDaemon, while hosted runners' /var/folders/... is already short.
+    keeps whichever spelling TMPDIR used, so the same directory can have two
+    spellings in fixture paths.
     """
     resolved = os.path.realpath(path)
     short = resolved.removeprefix("/private")
