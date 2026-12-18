@@ -139,7 +139,8 @@ Shared Hades consumers for #1528 (names under `tests/` and
   and checks each reply and on-disk document against independent fixed data.
   Invalid-version requests must leave the original bytes unchanged. Hades II
   uses the same receipt checker with its own expected data.
-  `save_transaction_fixture` still checks interrupted Apply and recovery copies.
+  The Swift Save replay checks interrupted Apply and verified recovery copies,
+  including non-replay after a failed rollback in a fresh worker.
 - Hades module contracts test the active Swift command flags and timeouts,
   every offline Save Editor route, supported-image metadata, and the staged
   Swift-only App. The retired adapter import and sidecar budget formulas are
@@ -193,12 +194,13 @@ comparisons; the native transaction tests do not replace their visual coverage.
 
 Remaining comparison-helper consumers (including non-entry helpers):
 `lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
-both Hades games. The retired transaction helper is no longer needed by
-the Hades I or Hades II Save cases: the existing Swift Save runners test
-the fault phases against disposable slots. The three module contract tests
-check the generated command contracts without a historical module adapter.
-The Reference command-budget audit uses independent expected metadata.
-Static consumers use `module_contract_helpers` without loading a retired backend.
+both Hades games. The remaining Hades I legacy workspace case uses
+`hades_save_comparison.environment` to seed its Python Save service. The
+independent Swift Save runners now verify the fault phases against disposable
+slots. The three module contract tests check generated command contracts
+without a historical module adapter, and the Reference command-budget audit
+uses independent expected metadata. Static consumers use
+`module_contract_helpers` without loading a retired backend.
 
 ### Passive module validation (#1728)
 
