@@ -35,7 +35,6 @@ from typing import Iterable, Iterator, Mapping, Sequence
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
 HOSTED_PROFILE = "macos-26"
 HOSTED_ARCH = "ARM64"
-SELF_HOSTED_PROFILE = "mgt-local-xcode-27-3"
 LOCAL_PROFILE = "local"
 
 # GitHub Actions exports this label from the owning workflow. A hosted run that
@@ -251,10 +250,6 @@ def resolve_profile(environ: Mapping[str, str] | None = None) -> str:
         return LOCAL_PROFILE
     label = env.get(PROFILE_VARIABLE, "").strip()
     architecture = env.get("RUNNER_ARCH", "").strip()
-    if label == SELF_HOSTED_PROFILE:
-        if env.get("RUNNER_ENVIRONMENT") != "self-hosted" or architecture != HOSTED_ARCH:
-            raise FixturePolicyError(f"{SELF_HOSTED_PROFILE} requires a self-hosted arm64 Actions runner")
-        return SELF_HOSTED_PROFILE
     if label != HOSTED_PROFILE:
         raise FixturePolicyError(
             f"unknown hosted macOS runner profile {label or '<unset>'!r}; declare "

@@ -54,49 +54,6 @@ def platform_for_source(source, filename):
     return platforms[0].value if platforms else 'linux'
 
 
-WINDOW_DECLARATIONS = ('none', 'gui-session')
-
-
-def windows_for_test(path):
-    """Read a test's literal window declaration; undeclared means it may use windows.
-
-    Returns 'none', 'may-use' (undeclared) or 'gui-session'.
-
-    ``MGT_MACOS_WINDOWS = 'none'`` states that the test and every process it
-    starts open no window, panel or menu, activate no app, need no focus, and
-    start no fixture game process that the Host finds system-wide by name.
-    Only such tests may run beside another job on the shared self-hosted Mac
-    without the machine-wide window lock (Tools/ci_runner/window_lock.py).
-
-    ``MGT_MACOS_WINDOWS = 'gui-session'`` states that the test needs a
-    logged-in GUI (Aqua) session on the console: an app that becomes active, a
-    key window, or AppKit services reached over XPC. It takes the window lock
-    like an undeclared test. A runner without such a session, like the
-    self-hosted Mac's LaunchDaemon, fails these tests although hosted runners
-    pass them, so the Mac worker (.github/workflows/macos-local-tests.yml)
-    leaves any test unit that selects one to its hosted twin; ask with
-    ``--needs-gui-session``. Declare it, with the evidence beside it, only
-    for a test seen to fail for that reason.
-    """
-    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-    values = [
-        node.value
-        for node in tree.body
-        if isinstance(node, (ast.Assign, ast.AnnAssign))
-        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
-        if isinstance(target, ast.Name) and target.id == 'MGT_MACOS_WINDOWS'
-    ]
-    if values and (len(values) != 1 or not isinstance(values[0], ast.Constant)
-                   or values[0].value not in WINDOW_DECLARATIONS):
-        raise ValueError(f"{path}: expected one literal MGT_MACOS_WINDOWS = 'none' or 'gui-session' declaration")
-    return values[0].value if values else 'may-use'
-
-
-def needs_gui_session(paths, root=ROOT):
-    """The given tests that declare they need a logged-in GUI session, in input order."""
-    return [path for path in paths if windows_for_test(Path(root) / path) == 'gui-session']
-
-
 def shard(paths, part, parts):
     """Return part ``part`` (1-based) of ``parts`` with similar hosted seconds, in input order."""
     loads = [0] * parts
@@ -159,8 +116,6 @@ def main():
                         help='select part K of N parts with similar hosted run time')
     parser.add_argument('--only', type=Path, metavar='FILE',
                         help='keep only the discovered tests listed in FILE, before sharding')
-    parser.add_argument('--needs-gui-session', action='store_true',
-                        help="after sharding, print only tests that declare MGT_MACOS_WINDOWS = 'gui-session'")
     args = parser.parse_args()
     scope = args.scope or os.environ.get('MGT_CI_SCOPE') or 'all'
     if scope not in ('all', 'core') and not (ROOT / 'Modules' / scope / 'module.json').is_file():
@@ -177,12 +132,6 @@ def main():
     selected = [path for path in selected if path not in args.exclude]
     if args.shard:
         selected = shard(selected, *args.shard)
-    if args.needs_gui_session:
-        try:
-            selected = needs_gui_session(selected)
-        except (OSError, SyntaxError, ValueError) as error:
-            print(f'Window declaration check failed: {error}', file=sys.stderr)
-            return 2
     if selected:
         print('\n'.join(selected))
     return 0
