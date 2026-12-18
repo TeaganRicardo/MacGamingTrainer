@@ -25,7 +25,7 @@ from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: 
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, REMOVE_AFFIX, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
-    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, PROGRESSION_FIELDS, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
+    REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     ACTIVATE_TELEPORTERS, TAKE_EXIT, SET_GEAR_LEVEL, SPAWN_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
     COLLECTOR_COMPLETE, DISCOVERABLE_BLUEPRINTS, DISCOVER_BLUEPRINT,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
@@ -1049,36 +1049,6 @@ class DeadCellsLiveTests(unittest.TestCase):
             session.change("money", 60)
             assert session.process.operations[-1] == (EDITABLE["money"][0], 60)
 
-    def test_area_kills_are_read_only_and_keep_native_biome_scope(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            session = live.DeadCellsLiveSession(None, root)
-            session.directory = root
-            game = GameFixture(root)
-            session.process = game
-
-            def kills():
-                return next((row for row in session.state()["rows"] if row["id"] == "areaKills"), None)
-
-            # A first observation can be a resumed mid-biome save.
-            assert kills()["value"] == 20
-            assert kills()["editable"] is False
-            with self.assertRaisesRegex(ValueError, "Unknown Dead Cells live control"):
-                session.change("areaKills", 99)
-
-            game.scene += 1  # Inner room; stock counters still describe the same biome.
-            assert kills()["value"] == 20
-            game.remaining_enemies -= 1
-            assert kills()["value"] == 21
-
-            game.biome = "Promenade"
-            game.scene += 1
-            game.remaining_enemies = game.total_enemies = 50
-            assert kills()["value"] == 0
-
-            game.remaining_enemies = game.total_enemies = "-"
-            assert kills() is None
-
     def test_malaise_is_editable_only_when_the_game_reports_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1156,40 +1126,6 @@ class DeadCellsLiveTests(unittest.TestCase):
             removed = session.affix("remove", item["slot"], session.process.token, "Pierce")
             assert removed["loadout"][0]["compatibleAffixes"] == ["Pierce"]
             assert session.process.operations[-3:] == [(ADD_AFFIX, 0), (ADD_AFFIX, 0), (REMOVE_AFFIX, 0)]
-
-    def test_compatible_affix_descriptors_appear_once_and_keep_per_slot_order(self):
-        context = GameAdapterContext("deadcells", "Dead Cells", 1, ROOT / "Modules/deadcells", {})
-        adapter = DeadCellsAdapter(context)
-        choices = {
-            key: {"id": key, "title": "Fixture Affix " + key, "category": "common",
-                  "names": {"en": "Fixture effect " * 9 + key, "zh-CN": "测试词条效果" * 10 + key}}
-            for key in (f"Affix{ordinal}" for ordinal in range(60))
-        }
-        adapter._live_catalog["affixes"] = choices
-        orders = [list(choices)[start:start + 35][::direction] for start, direction in enumerate((1, -1, 1, -1, 1))]
-        loadout = [
-            {"slot": slot, "token": 2, "itemId": "FixtureItem", "level": 3, "affixes": [],
-             "inactiveAffixes": [], "compatibleAffixes": order}
-            for slot, order in zip(("weapon1", "weapon2", "skill1", "skill2", "amulet"), orders)
-        ]
-        reply = adapter._live_payload({
-            "phase": "ready", "pid": 1234, "runId": 12, "encounter": {"levelId": "PrisonStart"},
-            "mutations": [], "ownedDlc": [], "loadout": loadout,
-        })["live"]
-        table = reply["compatibleAffixChoices"]
-        self.assertEqual(set(table), {key for order in orders for key in order})
-        for item, order in zip(reply["equipment"], orders):
-            self.assertEqual([table[key] for key in item["compatibleAffixes"]], [choices[key] for key in order])
-        repeated = {**reply, "equipment": [
-            {**item, "compatibleAffixes": [table[key] for key in item["compatibleAffixes"]]}
-            for item in reply["equipment"]
-        ]}
-        del repeated["compatibleAffixChoices"]
-
-        def encoded_bytes(value):
-            return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
-
-        self.assertLess(encoded_bytes(reply), encoded_bytes(repeated) // 2)
 
     def test_ground_equipment_is_one_scene_bound_preset_independent_of_loadout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1718,30 +1654,6 @@ class DeadCellsLiveTests(unittest.TestCase):
                     session.complete_collector_blueprint(12, 41, 66, "QuickSword")
                 assert error.exception.code == "outcome_unknown"
             assert game.collector_actions == ["QuickSword"]
-
-    def test_permanent_progress_reports_only_loaded_profile_values(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            session = live.DeadCellsLiveSession(None, root)
-            session.directory = root
-            session.process = game = GameFixture(root)
-            game.accepting = False
-            with patch.object(live, "STATE_REPLY_SECONDS", 0.05):
-                assert session.state() == {"phase": "waiting", "pid": game.pid, "rows": []}
-            game.accepting = True
-            for gold_reserves in (3, 0):
-                game.progression["goldReservesLevel"] = gold_reserves
-                rows = session.state()["rows"]
-                progress = [row for row in rows if row["category"] == "progression"]
-                assert [row["id"] for row in progress] == [field.name for field in PROGRESSION_FIELDS]
-                assert {row["id"]: row["value"] for row in progress} == game.progression
-                assert all(row["editable"] is False for row in progress)
-            status_requests = list(game.operations)
-            with self.assertRaises(ValueError):
-                session.change("bossStemCells", 5)
-            assert status_requests and all(request == (0, 0) for request in status_requests)
-            assert game.operations == status_requests
-
 
     def test_ammunition_is_per_main_item_and_not_part_of_gear_identity(self):
         with tempfile.TemporaryDirectory() as directory:

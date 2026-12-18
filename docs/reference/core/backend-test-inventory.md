@@ -370,7 +370,9 @@ control metadata, then projects the catalog-backed observation with
 localized exits, mutations, decorated equipment, compatible affixes, rune
 and blueprint choices, spawn choices and wardrobe selections. It checks
 the wardrobe owner cache, omitted Malaise and area counters, rejects
-incomplete and malformed records, and does not publish an unknown outcome as ready. On macOS it also reads the catalog from
+incomplete and malformed records, does not publish an unknown outcome as ready,
+and verifies that five equipment slots retain the order of bilingual affix
+choices while sharing one descriptor per affix. On macOS it also reads the catalog from
 both PAK variants. No legacy backend module or live route is involved.
 
 ### Dead Cells live commands over Direct (#1723, #1530)
@@ -381,7 +383,9 @@ legacy imports. It covers every live command family's request packet,
 readback, desired-settings sync and error code: scalar fields, ammunition,
 preferences packing, disable, encounter, mutations, shop, runes, collector,
 blueprint discovery, equipment level/quality/affix/reforge/legendary/spawn,
-wardrobe and stale-run fencing. `test_deadcells_direct_session.py` drives the
+wardrobe and stale-run fencing. Synthetic reads also verify that counters are
+absent until a profile loads, progression cannot be written, and area kills
+stay read-only as rooms and biomes change. `test_deadcells_direct_session.py` drives the
 same controller through the worker and the real Direct rendezvous against a
 full 82-token receipt fixture on macOS.
 
