@@ -101,15 +101,30 @@ def main():
             ROOT / "Sources/Backend/State/VersionedDocumentStore.swift",
             ROOT / "Sources/Backend/State/LinuxSHA256.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
+            ROOT / "ContractFixtures/reference_module/worker/Save/ReferenceSaveCodec.swift",
+            ROOT / "tests/fixtures/reference_fixture/AdditionalSaveRetention.swift",
+            ROOT / "tests/fixtures/reference_fixture/HistoricalReferenceSave.swift",
             ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
 
-        def run(home, action, expected=0):
-            result = launch_worker_fixture([str(binary), str(home), action], journey="native.swift_save_transactions",
-                                    budgets={"native.swift_save_transactions": 20.0})
+        def run(home, action, expected=0, *, operands=()):
+            result = launch_worker_fixture(
+                [str(binary), str(home), action, *map(str, operands)],
+                journey="native.swift_save_transactions",
+                budgets={"native.swift_save_transactions": 20.0},
+            )
             assert result.returncode == expected, (action, result.returncode)
 
+        run(
+            root / "reference-history",
+            "reference-history",
+            operands=(
+                ROOT / "tests/fixtures/reference_fixture/historical_reference_save",
+                ROOT / "ContractFixtures/reference_module/module.json",
+            ),
+        )
+        run(root / "retention-contracts", "retention-contracts")
         for mode, seconds in (("transactions", 30.0), ("versions", 15.0)):
             journey = f"native.swift_storage_{mode}"
             launch_worker_fixture(
