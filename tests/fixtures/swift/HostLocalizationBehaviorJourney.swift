@@ -1,23 +1,8 @@
-"""Compile and exercise Host localization on macOS with real Bundle tables."""
-
-MGT_PLATFORM = "macos"
-
-from pathlib import Path
-import shutil
-import subprocess
-import tempfile
-from swift_test_compiler import compile_swift_test
-
-ROOT = Path(__file__).resolve().parents[1]
-SWIFT = shutil.which("swiftc")
-assert SWIFT, "swiftc is required for the macOS localization behavior test"
-
-harness = r'''import Foundation
+import Foundation
 import Combine
 import SwiftUI
 
 @MainActor
-@main
 struct LocalizationBehaviorTest {
     static func main() {
         // InMemoryDefaults (tests/fixtures/swift) keeps this harness off the
@@ -242,33 +227,3 @@ struct LocalizationBehaviorTest {
         print("host_localization_behavior_ok")
     }
 }
-'''
-
-with tempfile.TemporaryDirectory(prefix="mgt-host-localization-") as temporary:
-    temp = Path(temporary)
-    for language in ("zh-CN", "en"):
-        (temp / f"{language}.lproj").mkdir()
-        shutil.copy2(ROOT / f"Resources/Localization/{language}.lproj/Host.strings", temp / f"{language}.lproj/Host.strings")
-    harness_path = temp / "LocalizationBehaviorTest.swift"
-    harness_path.write_text(harness, encoding="utf-8")
-    executable = temp / "localization-tests"
-    compile_swift_test(
-        harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", harness_path],
-        output=executable,
-        swiftc=SWIFT,
-        cwd=ROOT,
-    )
-    # No `check=True`. The harness runs the binary and re-raises
-    # CalledProcessError when it fails, and that exception's message is only
-    # `died with <Signals.SIGTRAP: 5>` -- the diagnostic the child actually
-    # printed is captured and then thrown away. So a genuine assertion failure
-    # and a genuine crash became indistinguishable from outside, and the gate had
-    # to fall back on the bare signal to recognise a Swift catch at all. The
-    # signal is not evidence: a force-unwrap nil produces exactly the same one.
-    # Asserting on the captured output instead keeps the reason, which is what
-    # lets the classifier tell an assertion from a crash.
-    result = subprocess.run([str(executable)], text=True, capture_output=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "host_localization_behavior_ok" in result.stdout
-
-print("host_localization_runtime_behavior_ok")
