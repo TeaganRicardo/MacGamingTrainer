@@ -50,6 +50,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             result["profile"] = Hades2SaveCodec.identity(path)!.profile
             result["relativePath"] = path
             result["domains"] = Hades2SaveCodec.projectedDomains
+            result["coverage"] = Hades2SaveCodec.discoveryCoverage
             result["pendingCount"] = (result.removeValue(forKey: "review") as! SaveObject)["count"]
             return result
         case "save_editor_detail" where (input["entryId"] as? String)?.hasPrefix("investigate:") == true:
