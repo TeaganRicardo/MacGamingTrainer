@@ -12,8 +12,6 @@ package struct TrainerSaveEditorView: View {
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @Environment(\.dismiss) private var dismiss
 
-    @State private var confirmingRead = false
-
     package init(model: TrainerSaveEditorModel, titleKey: String = "host.saveEditor.title",
                  domainIcons: [String: TrainerSemanticIcon] = [:]) {
         self.domainIcons = domainIcons
@@ -79,7 +77,7 @@ package struct TrainerSaveEditorView: View {
                 value: model.receipt?.installedSHA256
             )
         }
-        .trainerSaveEditorWindow()
+        .trainerSaveEditorWindow(protectsDrafts: hasReview)
         .animation(
             TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
             value: model.failures.keys.sorted()
@@ -111,9 +109,9 @@ package struct TrainerSaveEditorView: View {
                 model.selectedSourceID = loadedSourceID
                 return
             }
-            if model.review.count > 0 { confirmingRead = true } else { model.openSelection() }
+            if model.review.count > 0 { model.confirmingRead = true } else { model.openSelection() }
         }
-        .confirmationDialog(text("host.saveEditor.readConfirm"), isPresented: $confirmingRead) {
+        .confirmationDialog(text("host.saveEditor.readConfirm"), isPresented: $model.confirmingRead) {
             Button(text("host.saveEditor.read"), role: .destructive, action: model.openSelection)
             Button(text("host.cancel"), role: .cancel) { model.selectedSourceID = loadedSourceID }
         }
@@ -126,7 +124,23 @@ package struct TrainerSaveEditorView: View {
             }
         )) { row in
             TrainerSaveJSONSheet(model: model, row: row, workspace: model.workspaceID)
+                .background(closeConfirmation(presented: model.confirmingClose))
         }
+        .background(closeConfirmation(presented: model.confirmingClose && model.editingRow == nil))
+    }
+
+    private func closeConfirmation(presented: Bool) -> some View {
+        TrainerSaveEditorDiscardSheet(
+            presented: presented,
+            title: text("host.saveEditor.discardPrompt.title"),
+            message: text("host.saveEditor.discardPrompt.message"),
+            keep: text("host.saveEditor.discardPrompt.keep"),
+            discard: text("host.saveEditor.discardPrompt.discard"),
+            cancel: { model.resolveClose(discard: false) },
+            confirm: { model.resolveClose(discard: true) }
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var sourceOptions: [TrainerSaveEditorDocumentOption] {
@@ -140,7 +154,7 @@ package struct TrainerSaveEditorView: View {
     private func requestCurrentSourceRead() {
         guard !model.busy, !loadedSourceID.isEmpty else { return }
         model.selectedSourceID = loadedSourceID
-        if model.review.count > 0 { confirmingRead = true } else { model.openSelection() }
+        if model.review.count > 0 { model.confirmingRead = true } else { model.openSelection() }
     }
 
     private var headerBar: some View {
@@ -548,6 +562,7 @@ private struct TrainerSaveEditorFieldRow: View {
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: active)
                 },
                 onCommit: { completed in
+                    guard !model.confirmingClose else { return completed.text }
                     guard completed.changed else {
                         return model.hasFailedDraft(row) ? completed.text : (effectiveValue?.scalarText ?? "")
                     }
@@ -765,7 +780,7 @@ private struct TrainerSaveJSONSheet: View {
                 .disabled(staging)
                 .help(editorHelp)
                 .onChange(of: editing) { old, current in
-                    if old && !current && !discarding { commit() }
+                    if old && !current && !discarding && !model.confirmingClose { commit() }
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
                 }
                 if !valid {
