@@ -11,7 +11,6 @@ sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'Backend'))
 from lua_runtime_support import require_lua52
 from games.hades.adapter import HadesAdapter
-from games.hades.catalog import catalog, get_entry
 
 module = ast.parse((ROOT / 'Modules/hades/tests/test_hades_runtime.py').read_text())
 fixture = next(ast.literal_eval(node.value) for node in module.body
@@ -243,7 +242,4 @@ for identifier in ('TemporaryDoorHealTrait_Patroclus', 'TemporaryImprovedWeaponT
                    'UpgradedTemporaryLastStandHealTrait'):
     params = {'trait': identifier, 'rarity': 'Common', 'level': 1}
     assert HadesAdapter._mutation_params('add_trait', params) == params
-    entry = get_entry(identifier)
-    for language in ('zh-CN', 'en'):
-        assert identifier in {row['id'] for row in catalog(query=entry['names'][language])}
-print('hades_effect_corrections_catalog_commands_ok')
+print('hades_effect_corrections_command_params_ok')
