@@ -20,6 +20,7 @@ from hades_save_relationships import check_relationships
 from hades_save_resource_editor import check_resource_editor
 from hades_save_runs import check_runs
 from hades_save_scalar import check_scalar
+from hades_save_scope_native import check_scope
 
 
 def main(host, worker, module):
@@ -31,7 +32,8 @@ def main(host, worker, module):
 
     for case in (
         check_all, check_aspects, check_backups, check_balances, check_browse, check_mirror,
-        check_narrative, check_records, check_relationships, check_resource_editor, check_runs, check_scalar,
+        check_narrative, check_records, check_relationships, check_resource_editor, check_runs,
+        check_scalar, check_scope,
     ):
         home = module.parents[1] / "homes" / case.__name__
         saves = home / "saves"
