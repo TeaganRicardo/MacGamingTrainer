@@ -47,9 +47,9 @@
 # added by an older copy of this script whose LaunchDaemon crash-loops with
 # "spawn failed, last exit code 78"): it stops the job if loaded, rewrites its
 # plist from com.mgt.actions.macos.plist with the same verified edits as an
-# add, gives its log folder and runner folder to $RUNNER_USER again, and starts
-# it. It does not register anything, so it needs no token, and it keeps the
-# runner's registration, work folder and existing logs.
+# add, makes the logs writable by the service, and starts it. It does not
+# register anything, so it needs no token, and it keeps registration, work
+# and existing logs (archived privately if the service cannot use them).
 set -euo pipefail
 
 REPO="TeaganRicardo/MacGamingTrainer"
@@ -215,22 +215,39 @@ write_plist() {
   rm -f "$staged"
 }
 
-# The runner user must own its log folder and files: launchd opens
-# StandardOutPath/StandardErrorPath as that user, and a root-owned folder makes
-# the job fail to spawn (EX_CONFIG). Existing logs are kept.
+# log filenames are mutable by the service. Never open or change them as root.
+prepare_service_logs() {
+  sudo -u "$RUNNER_USER" /bin/bash -c '
+    umask 077
+    cd "$1" && chmod 0700 . || exit 1
+    for file in stdout.log stderr.log; do
+      [ ! -L "$file" ] || exit 1
+      if [ -e "$file" ]; then
+        [ -f "$file" ] || exit 1
+      else
+        (set -C; : > "$file") || exit 1
+      fi
+      chmod 0600 "$file" || exit 1
+      [ -w "$file" ] || exit 1
+    done
+  ' _ "$logs"
+}
+
 make_logs() {
+  local archive
   case "$logs" in "$SOURCE_LOG_DIR"-[2-3]) ;; *) die "refusing to change $logs" ;; esac
   [ ! -L "$logs" ] || die "$logs is a symlink; not following it"
-  install -d -o "$RUNNER_USER" -g "$RUNNER_USER" -m 0755 "$logs"
-  chown "$RUNNER_USER:$RUNNER_USER" "$logs"
-  chmod 0755 "$logs"
-  local file
-  for file in "$logs/stdout.log" "$logs/stderr.log"; do
-    [ ! -L "$file" ] || die "$file is a symlink; not following it"
-    [ -e "$file" ] || : > "$file"
-    chown "$RUNNER_USER:$RUNNER_USER" "$file"
-    chmod 0644 "$file"
-  done
+  if [ -e "$logs" ]; then
+    [ -d "$logs" ] || die "$logs is not a directory"
+    if prepare_service_logs; then return; fi
+    # The fixed log parent is root-owned. Rename the whole legacy directory
+    # without traversing its contents, keeping them under a private parent.
+    archive="$(mktemp -d "$logs.previous.XXXXXX")"
+    mv -- "$logs" "$archive/logs" || die "could not preserve $logs"
+    say "Previous logs preserved in $archive/logs (root access only)"
+  fi
+  install -d -o "$RUNNER_USER" -g "$RUNNER_USER" -m 0700 "$logs"
+  prepare_service_logs || die "$RUNNER_USER cannot prepare private logs in $logs"
 }
 
 # Sets $token: from the named variable, else one line of a non-terminal stdin,
@@ -303,15 +320,21 @@ grant_debugging() {
 # True when a Runner.Worker (a job) runs under the process tree of launchd
 # job $1. Unknown (no pid) counts as busy.
 runs_a_job() {
-  local root queue next=0 pid child
-  root="$(launchctl print "system/$1" 2>/dev/null | awk '/^[[:space:]]*pid = [0-9]+/ {print $3; exit}' || true)"
-  [[ "$root" =~ ^[0-9]+$ ]] || return 0
+  local status root queue next=0 pid child children command rc
+  status="$(launchctl print "system/$1" 2>/dev/null)" || return 0
+  root="$(job_pid "$status")"
+  [ -n "$root" ] || return 0
   queue=("$root")
   while [ "$next" -lt "${#queue[@]}" ]; do
     pid="${queue[$next]}"
     next=$((next + 1))
-    for child in $(pgrep -P "$pid" 2>/dev/null || true); do
-      case "$(ps -o comm= -p "$child" 2>/dev/null || true)" in *Runner.Worker*) return 0 ;; esac
+    rc=0
+    children="$(pgrep -P "$pid" 2>/dev/null)" || rc=$?
+    [ "$rc" -le 1 ] || return 0
+    for child in $children; do
+      command="$(ps -o comm= -p "$child" 2>/dev/null)" || return 0
+      [ -n "$command" ] || return 0
+      case "$command" in *Runner.Worker*) return 0 ;; esac
       queue+=("$child")
     done
   done
@@ -396,16 +419,28 @@ add_one() {
   print_undo "$name"
 }
 
+# Only launchctl's explicit missing-service response means not loaded.
+job_missing() {
+  [ "$2" -eq 113 ] &&
+    grep -Fxq "Could not find service \"$1\" in domain for system" <<< "$3"
+}
+
+job_pid() { awk '/^[[:space:]]*pid = [1-9][0-9]*$/ {print $3; exit}' <<< "$1"; }
+
 start_one() {
+  local status rc=0
   paths_for "$1"
   [ -f "$plist" ] && [ -f "$dir/.runner" ] || die "$name is not installed; add it first: sudo bash $SELF $1"
+  status="$(launchctl print "system/$job" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && ! job_missing "$job" "$rc" "$status"; then
+    die "cannot inspect $name in launchd: $status"
+  fi
   launchctl enable "system/$job"
-  if ! loaded "$job"; then
+  if [ "$rc" -ne 0 ]; then
     launchctl bootstrap system "$plist"
   fi
   sleep 5
-  local status
-  status="$(launchctl print "system/$job" 2>&1 || true)"
+  status="$(launchctl print "system/$job" 2>&1)" || die "cannot verify that $name started: $status"
   grep -E '^[[:space:]]*(state|job state|pid|last exit code) =' <<< "$status" || true
   if job_failed "$status"; then
     echo "ERROR: launchd could not start $name ($job)." >&2
@@ -413,8 +448,13 @@ start_one() {
     log show --last 10m --style compact --predicate 'process == "launchd" OR process == "xpcproxy"' 2>/dev/null |
       grep -F "$job" | tail -15 >&2 || true
     echo "--- end of $logs/stderr.log:" >&2
-    tail -n 15 "$logs/stderr.log" >&2 2>/dev/null || true
+    sudo -u "$RUNNER_USER" /bin/bash -c '
+      [ ! -L "$1" ] && [ -f "$1" ] && tail -n 15 "$1"
+    ' _ "$logs/stderr.log" >&2 2>/dev/null || true
     die "$name did not start; after fixing the cause: sudo bash $SELF --repair $1"
+  fi
+  if ! grep -qE '^[[:space:]]*state = running$' <<< "$status" || [ -z "$(job_pid "$status")" ]; then
+    die "cannot verify that $name started: launchd did not report a running process"
   fi
   echo "Started $name. Stop it with: sudo bash $SELF --stop $1"
 }
@@ -435,25 +475,35 @@ job_failed() {
 
 # Repairs an added runner in place: never registers, so no token.
 repair_one() {
-  local n="$1" pid
+  local n="$1" status pid rc=0
   paths_for "$n"
   say "Repairing $name ($job)"
   case "$dir" in "$CI_ROOT"/runner-[2-3]) ;; *) die "refusing to repair $dir" ;; esac
   [ ! -L "$dir" ] || die "$dir is a symlink; not following it"
   [ -f "$dir/.runner" ] || die "$name is not registered in $dir; add it instead: sudo bash $SELF $n"
   [ -f "$dir/runsvc.sh" ] || die "$dir/runsvc.sh is missing; remove and add it again: sudo bash $SELF --remove $n"
-  if loaded "$job"; then
-    pid="$(launchctl print "system/$job" 2>/dev/null | awk '/^[[:space:]]*pid = [0-9]+/ {print $3; exit}' || true)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && runs_a_job "$job"; then
-      die "$name is running a job; try again later: sudo bash $SELF --repair $n"
+  status="$(launchctl print "system/$job" 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    pid="$(job_pid "$status")"
+    if [ -n "$pid" ]; then
+      if runs_a_job "$job"; then
+        die "$name is running a job (or its state is unknown); try again later: sudo bash $SELF --repair $n"
+      fi
+    elif ! grep -qE '^[[:space:]]*(state = not running|job state = spawn failed)$' <<< "$status" ||
+         grep -qE '^[[:space:]]*state = running$' <<< "$status"; then
+      die "$name has no confirmed stopped or spawn-failed state; not repairing"
     fi
     launchctl bootout "system/$job" || die "could not stop $job"
+  elif ! job_missing "$job" "$rc" "$status"; then
+    die "cannot inspect $name in launchd; not repairing: $status"
   fi
-  write_plist
+  sudo -u "$RUNNER_USER" /bin/bash -c '
+    umask 077
+    [ ! -L "$1" ] && mkdir -p "$1" && chmod 0700 "$1" && [ -w "$1" ]
+  ' _ "$dir/tmp" || die "$RUNNER_USER cannot prepare $dir/tmp"
   make_logs
-  install -d -o "$RUNNER_USER" -g "$RUNNER_USER" -m 0700 "$dir/tmp"
-  chown -R "$RUNNER_USER:$RUNNER_USER" "$dir"
-  echo "Rewrote $plist, gave $logs and $dir to $RUNNER_USER; starting it."
+  write_plist
+  echo "Rewrote $plist and prepared private logs in $logs; starting it."
   start_one "$n"
 }
 
