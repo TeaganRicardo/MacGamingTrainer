@@ -60,6 +60,12 @@ struct SaveFailure: Error, CustomStringConvertible {
         self.recoveryPath = recoveryPath
     }
 
+    static func diagnostic(for error: Error) -> String {
+        if let failure = error as? Self { return failure.description }
+        let error = error as NSError
+        return "\(error.domain) (code \(error.code))"
+    }
+
     static func unsafe(_ text: String) -> Self { Self("save_unsafe", "host.save.error.unsafe", text) }
     static func invalid(_ text: String) -> Self { Self("snapshot_invalid", "host.save.error.invalidSnapshot", text) }
     static func request(_ text: String) -> Self { Self("invalid_request", "host.save.error.failed", text) }

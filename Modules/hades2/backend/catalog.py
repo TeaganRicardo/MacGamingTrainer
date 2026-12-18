@@ -48,36 +48,30 @@ _NATIVE_CHOICE_TITLE_IDS = {
 }
 
 _OLYMPIAN_BOON_TITLE_ID = 'Boon'
-_CHARACTER_REWARD_CATEGORY = '角色奖励'
-_CHARACTER_REWARD_CATEGORY_EN = 'Character Rewards'
-_OLYMPIAN_GROUP_TITLE = '奥林匹斯诸神'
-_OLYMPIAN_GROUP_TITLE_EN = 'Olympians'
 _OFFICIAL_CATEGORY_TITLE_IDS = {
     '卡戎之井': 'WellShop_Title',
 }
-_PRODUCT_LABEL_EN_BY_ZH = {
-    '角色奖励': _CHARACTER_REWARD_CATEGORY_EN,
-    '奖励选择界面': 'Reward Choice',
-    '奥林匹斯诸神': _OLYMPIAN_GROUP_TITLE_EN,
-    '资源与常规掉落': 'Resources & Standard Drops',
-    '局外资源奖励': 'Meta Resources',
-    '元素奖励': 'Element Rewards',
-    '其他房间奖励': 'Other Room Rewards',
-    '商店商品': 'Shop Items',
-    '资源': 'Resources',
-    '无敌模式': 'Invincibility',
-}
-
-# Resource grouping identity originates in the live game/runtime. These pairs are
-# Trainer-owned presentation fallbacks only when the current installed game does
-# not provide a localized title for the native section identity.
-_RESOURCE_SECTION_PRODUCT_LABELS = {
-    'resources': ('资源', 'Resources'),
-    'plants': ('植物与种子', 'Plants & Seeds'),
-    'gifts': ('赠礼', 'Gifts'),
-    'fish': ('鱼类', 'Fish'),
-    'ores': ('矿物', 'Minerals'),
-    'boss': ('首领素材', 'Boss Materials'),
+# Only these Trainer-owned terms are accepted as catalog labels. Their
+# bilingual values come from the same reference as the native titles.
+_PRODUCT_GROUP_KEYS = (
+    'characterRewards',
+    'rewardChoiceScreen',
+    'olympianGroup',
+    'pickupRewards',
+    'metaRewards',
+    'elementRewards',
+    'otherRoomRewards',
+    'shopItems',
+    'resources',
+    'invincibility',
+)
+_RESOURCE_SECTION_KEYS = {
+    'resources': 'resources',
+    'plants': 'resourcePlants',
+    'gifts': 'resourceGifts',
+    'fish': 'resourceFish',
+    'ores': 'resourceMinerals',
+    'boss': 'resourceBossMaterials',
 }
 
 # Supported-build snapshot mounted TraitData rows that do not
@@ -241,7 +235,7 @@ def _fallback_names(item, identifier, english_name, linked_zh, linked_en):
     return identifier, 'identifier', identifier, 'identifier'
 
 
-def _english_group_label(value, english_names):
+def _english_group_label(value, english_names, product_groups):
     if not isinstance(value, str) or not value:
         return ''
     official_id = _OFFICIAL_CATEGORY_TITLE_IDS.get(value)
@@ -249,7 +243,7 @@ def _english_group_label(value, english_names):
         official = _clean(english_names.get(official_id))
         if isinstance(official, str) and official:
             return official
-    return _PRODUCT_LABEL_EN_BY_ZH.get(value, '')
+    return product_groups.get(value, '')
 
 
 def _source_group(item, zh, en, reference_terms):
@@ -455,11 +449,18 @@ def localize_catalog(decoded, game_path=None):
         identifier = item.get('id')
         if isinstance(identifier, str) and identifier:
             _project_official_description(item, identifier, descriptions)
+    terminology = load_hades2_terminology()
     reference_terms = {
-        term.localization_id: term
-        for term in load_hades2_terminology().by_class(TermClass.NATIVE_GAME)
-        if term.localization_id
+        term.localization_id: term for term in terminology.by_class(TermClass.NATIVE_GAME) if term.localization_id
     }
+
+    def product_term(key):
+        return terminology.get(f'productTerms.{key}')
+
+    product_groups = {term.zh_cn: term.english for term in map(product_term, _PRODUCT_GROUP_KEYS)}
+    resource_sections = {kind: product_term(key) for kind, key in _RESOURCE_SECTION_KEYS.items()}
+    olympian = product_term('olympianGroup')
+    character_rewards = product_term('characterRewards')
     fallback_special = []
     for item in entries:
         if not isinstance(item, dict):
@@ -541,19 +542,19 @@ def localize_catalog(decoded, game_path=None):
                 fallback_special.append(identifier)
         category = item.get('category')
         section_title = item.get('sectionTitle')
-        item['englishCategory'] = _english_group_label(category, en)
-        item['englishSectionTitle'] = _english_group_label(section_title, en)
+        item['englishCategory'] = _english_group_label(category, en, product_groups)
+        item['englishSectionTitle'] = _english_group_label(section_title, en, product_groups)
         group = item.get('group')
         source_id = item.get('sourceId')
         if group == 'olympian':
             item['category'] = _clean(zh.get(_OLYMPIAN_BOON_TITLE_ID)) or '奥林匹斯的祝福'
             item['englishCategory'] = _clean(en.get(_OLYMPIAN_BOON_TITLE_ID)) or 'Boon of Olympus'
-            item['sectionTitle'] = _OLYMPIAN_GROUP_TITLE
-            item['englishSectionTitle'] = _OLYMPIAN_GROUP_TITLE_EN
+            item['sectionTitle'] = olympian.zh_cn
+            item['englishSectionTitle'] = olympian.english
         elif group in ('special', 'exact'):
             if group == 'special':
-                item['category'] = _CHARACTER_REWARD_CATEGORY
-                item['englishCategory'] = _CHARACTER_REWARD_CATEGORY_EN
+                item['category'] = character_rewards.zh_cn
+                item['englishCategory'] = character_rewards.english
             source_text_id = (
                 _HAMMER_TITLE_ID
                 if item.get('acquisitionMode') == 'hammerNative'
@@ -657,24 +658,24 @@ def localize_catalog(decoded, game_path=None):
         if not isinstance(section_id, str):
             section_id = ''
         section_kind = item.get('sectionKind')
-        if not isinstance(section_kind, str) or section_kind not in _RESOURCE_SECTION_PRODUCT_LABELS:
+        if not isinstance(section_kind, str) or section_kind not in resource_sections:
             section_kind = 'resources'
         item['sectionId'] = section_id
         item['sectionKind'] = section_kind
         section_zh = _clean(zh.get(section_id)) if section_id and section_id in zh else None
         section_en = _clean(en.get(section_id)) if section_id and section_id in en else None
-        fallback_zh, fallback_en = _RESOURCE_SECTION_PRODUCT_LABELS[section_kind]
+        fallback = resource_sections[section_kind]
         if isinstance(section_zh, str) and section_zh:
             item['sectionTitle'] = section_zh
             item['sectionTitleSource'] = 'official_zh'
         else:
-            item['sectionTitle'] = fallback_zh
+            item['sectionTitle'] = fallback.zh_cn
             item['sectionTitleSource'] = 'trainer_product_zh'
         if isinstance(section_en, str) and section_en:
             item['englishSectionTitle'] = section_en
             item['englishSectionTitleSource'] = 'official_en'
         else:
-            item['englishSectionTitle'] = fallback_en
+            item['englishSectionTitle'] = fallback.english
             item['englishSectionTitleSource'] = 'trainer_product_en'
 
     # Live trait rows keep runtime routing identity in `name`, but every row

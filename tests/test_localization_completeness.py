@@ -23,6 +23,7 @@ from module_contract_helpers import (  # noqa: E402
     verify_language_pair_parity,
     verify_source_keys,
 )
+from operator_diagnostic_checks import chinese_diagnostics  # noqa: E402
 
 TABLES = {
     "host": {
@@ -81,8 +82,28 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-scan-") as temporary:
 prefix_count = verify_source_keys(list(player_source_paths(ROOT)), TABLES, root=ROOT)
 assert prefix_count >= 5, prefix_count
 
-# Player text in Sources/Core UI comes from the tables (Core Runtime logs may contain diagnostics).
-check_swift_no_cjk(ROOT / "Sources/Core", root=ROOT, excluded_subdirs=(ROOT / "Sources/Core/Runtime",))
+# Operator templates are not player localization. Scan all literals in the
+# shared runtime (including intermediate constants) and direct diagnostic sinks
+# in mixed game sources, without banning translated and user-supplied content.
+check_swift_no_cjk(ROOT / "Sources/Core", root=ROOT)
+assert chinese_diagnostics('let fallback = "未知"\nonLog?("unknown: \\(fallback)")', fixed_only=True) == [1]
+assert chinese_diagnostics(r'NSLog("\u{8BF7}\u{6C42}")') == [1]
+assert chinese_diagnostics(r'log(#"\#u{8BF7}"#)') == [1]
+assert chinese_diagnostics('WorkerFailure(code, key,\n    diagnostic: "无效", arguments: ["保留"])') == [2]
+assert chinese_diagnostics('onLog?("error：code")') == [1]
+assert not chinese_diagnostics('let names = ["en": "Save", "zh-CN": "存档"]\nText(names[language])')
+assert not chinese_diagnostics('// log("中文")\nlog("user path: \\(path)")')
+assert not chinese_diagnostics(r'log(#"\u{8BF7}"#)')
+assert not chinese_diagnostics(r'log("\\u{8BF7}")')
+
+for scope in ("Sources", "Modules"):
+    for swift in sorted((ROOT / scope).rglob("*.swift")):
+        relative = swift.relative_to(ROOT)
+        if scope == "Modules" and relative.parts[2] not in ("frontend", "worker"):
+            continue
+        source = swift.read_text(encoding="utf-8")
+        hits = chinese_diagnostics(source, fixed_only=relative.parts[:3] == ("Sources", "Core", "Runtime"))
+        assert not hits, f"{relative} has authored Chinese operator messages at lines {hits}"
 
 
 # 4. Every CoreSaveError subclass & Core server protocol failure carries a Host key.

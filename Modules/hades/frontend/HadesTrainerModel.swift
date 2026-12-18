@@ -113,11 +113,9 @@ final class HadesTrainerModel: TrainerHostModel {
     var shortcutSettingsPresented = false
     var workbenchSearch = ""
     var numericControlsExpanded = false
-    var profilesPresented = false
+    let profileSection = HadesProfileSection()
     var diagnosticsPresented = false
-    private(set) var profiles: [TrainerProfileEntry] = []
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
-    private(set) var profileShortcutWarning: TrainerTextToken?
 
     private let services: TrainerModuleServices
     private let runLogDirectoryURL: URL?
@@ -371,7 +369,7 @@ final class HadesTrainerModel: TrainerHostModel {
         case .success(let definitions):
             workbenchDisplay.seedResources(definitions)
         case .failure(let error):
-            services.logSink.append("HadesResourceCatalog load_failed file=data/resource_catalog.json detail=\(error)")
+            services.logSink.append("HadesResourceCatalog load_failed file=data/resource_catalog.json detail=\(BackendDiagnostic.detail(for: error))")
         }
         services.backendStatusTransitions
             .sink { [weak self] previous, current in
@@ -1298,9 +1296,8 @@ final class HadesTrainerModel: TrainerHostModel {
     func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
         send(.saveProfile(name: name, shortcuts: shortcuts.payload()), operation: "hades.profile.save", completion: completion)
     }
-    func clearProfileShortcutWarning() { profileShortcutWarning = nil }
     func loadProfile(_ name: String) {
-        profileShortcutWarning = nil
+        profileSection.clearWarning()
         profileDraftGeneration &+= 1
         send(.loadProfile(name: name), operation: "hades.profile.load")
     }
@@ -1699,27 +1696,10 @@ final class HadesTrainerModel: TrainerHostModel {
 
     private func decode(_ payload: [String: Any], acceptsTargetObservation: Bool) throws {
         let data = try JSONSerialization.data(withJSONObject: payload)
-        if let rows = payload["profiles"] {
-            profiles = try JSONDecoder().decode([TrainerProfileEntry].self,
-                from: JSONSerialization.data(withJSONObject: rows))
-        }
-        if let profileShortcuts = payload["shortcuts"] as? [String: Any] {
-            switch shortcuts.applyProfile(profileShortcuts) {
-            case .applied:
-                profileShortcutWarning = nil
-                shortcutRevision += 1
-                installShortcuts()
-            case .unsupportedLayoutVersion(let version):
-                profileShortcutWarning = TrainerTextToken(
-                    key: "hades.error.profileShortcutLayoutUnsupported",
-                    arguments: [String(version)]
-                )
-            case .invalidLayoutVersion:
-                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
-            case .storageUnavailable:
-                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
-            }
-        }
+        try profileSection.applyReply(payload, applyShortcuts: { shortcuts.applyProfile($0) }, installShortcuts: {
+            shortcutRevision += 1
+            installShortcuts()
+        })
         if acceptsTargetObservation,
            let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]] {

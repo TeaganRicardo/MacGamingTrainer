@@ -462,6 +462,13 @@ struct Main {
         default:
             break
         }
+        do {
+            let profileSection = Hades2ProfileSection()
+            profileSection.applyShortcutResult(.storageUnavailable)
+            check(profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
+                  "Profile storage refusal warning was not projected")
+        }
+
         guard args.count == 3 else { fail("expected python + worker") }
         let python = URL(fileURLWithPath: args[1])
         let worker = URL(fileURLWithPath: args[2])
@@ -986,7 +993,7 @@ struct Main {
         logSink.flush()
         guard logSink.currentSessionURL() != nil else { fail("startup did not open a target log session") }
         let startupLog = try String(contentsOf: logSink.currentLogURL(), encoding: .utf8)
-        check(startupLog.contains("请求 scan · "), "startup request was not recorded in the target session")
+        check(startupLog.contains("request scan · "), "startup request was not recorded in the target session")
 
         // Runtime refresh is event-driven. A connected, idle model sends no
         // background requests. One observed reset/ready cycle in the game log
