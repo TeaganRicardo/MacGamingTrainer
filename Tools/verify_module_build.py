@@ -209,9 +209,11 @@ def _verify_module_files(module, module_dir, caches):
 
 def _verify_shipped_runtime(module, module_dir):
     lua_scripts = getattr(getattr(module, 'requirements', None), 'lua_scripts', ())
+    resources = {resource.destination: resource.source for resource in getattr(module, 'app_resources', ())}
     for relative in lua_scripts:
-        source = ROOT / module.backend_source_directory / relative
         packaged = _packaged_backend(module, module_dir) / relative
+        resource_source = resources.get(packaged.relative_to(module_dir).as_posix())
+        source = ROOT / resource_source if resource_source is not None else ROOT / module.backend_source_directory / relative
         if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
                 or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
             raise ValueError(f'Packaged resident Lua is missing, unsafe, or differs from source: {packaged}')

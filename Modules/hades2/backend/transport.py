@@ -72,7 +72,7 @@ class Hades2LuaTransport:
         self._cleanup_pending = False
         self._cleanup_failure = None
         self._pending_resume_pid = None
-        manifest = json.loads(Path(__file__).with_name('symbols.json').read_text())
+        manifest = json.loads((Path(__file__).parents[1] / 'runtime/symbols.json').read_text())
         from .config import SUPPORTED_BUILD
 
         self.symbols = manifest['symbols']

@@ -10,7 +10,7 @@ from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
 LUA = require_lua52("Hades II exact standalone effects")
-RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
 
 SCENARIO = r"""
 SessionState = {}

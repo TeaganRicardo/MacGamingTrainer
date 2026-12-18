@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-LUA = (ROOT / "Modules/hades2/backend/runtime/hades.lua").read_text()
+LUA = (ROOT / "Modules/hades2/runtime/hades.lua").read_text()
 CATALOG = (ROOT / "Modules/hades2/backend/catalog.py").read_text()
 TYPES = (ROOT / "Modules/hades2/frontend/Hades2Types.swift").read_text()
 
@@ -86,7 +86,7 @@ from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, terminal_case
 from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
 LUA = require_lua52("resident-runtime behavior tests")
 
 HARNESS = r'''

@@ -22,7 +22,7 @@
   "buildRequirements": {
     "swiftWorker": true,
     "debuggerEntitlement": true,
-    "entitlements": "backend/trainer-entitlements.plist",
+    "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
       "runtime.lua"
     ]
@@ -69,6 +69,14 @@
     }
   ],
   "appResources": [
+    {
+      "source": "runtime/hades.lua",
+      "destination": "backend/runtime.lua"
+    },
+    {
+      "source": "runtime/symbols.json",
+      "destination": "backend/symbols.json"
+    },
     {
       "source": "data/catalog.json",
       "destination": "data/catalog.json"

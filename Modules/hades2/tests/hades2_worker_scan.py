@@ -31,6 +31,10 @@ def compare_report(root, expected, actual, stale):
             # Foundation's resolved /tmp and Python's /private/tmp refer to the same fixture.
             assert Path(left["detail"]).resolve() == Path(right["detail"]).resolve()
             left["detail"] = right["detail"]
+        elif key == "symbols":
+            # Python uses the checkout resource while Swift uses the installed path.
+            assert Path(left["detail"]).resolve() == Path(right["detail"]).resolve()
+            left["detail"] = right["detail"]
         elif key == "python":
             assert right["id"] == "nativeRuntime" and right["detail"].startswith("Swift · ") and right["ok"]
             left.update(id="nativeRuntime", name="hades2.diagnostics.check.nativeRuntime", detail=right["detail"])
@@ -83,6 +87,9 @@ def check_scan(sandbox, run):
         subprocess.run(["xcrun", "lipo", "-create", root / "x86_64", root / "arm64", "-output", root / "fat"], check=True)
         build["uuid"] = preparation._uuid(root / "fat")
         (root / "module.json").write_text(json.dumps(expected))
+        source_symbols = root / "runtime/symbols.json"
+        source_symbols.parent.mkdir()
+        source_symbols.symlink_to(root / "backend/symbols.json")
         steam = root / "Library/Application Support/Steam/steamapps"
 
         def install(folder, version, build_id, binary="fat"):
