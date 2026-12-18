@@ -11,23 +11,23 @@ Download the App ZIP and its SHA-256 file from [GitHub Releases](https://github.
 | Published [v0.5.1 (build 10)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.5.1) | Apple silicon, macOS 14.0 or later | Hades, Hades II |
 | Builds from current source | Apple silicon, macOS 26.0 or later ([build manifest](app.json)) | Hades, Hades II, Dead Cells |
 
-The module notes below describe the current source build, not the published v0.5.1 ZIP. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
+The module notes below describe the current source build, not the published v0.5.1 ZIP. All three modules use Swift workers and Direct. Neither the unified App nor the standalone Apps ship a Python runtime or LLDB client. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
 ## Hades II
 
-Build the standalone App with `./build.sh hades2`. The Hades II module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
+Build the standalone App with `./build.sh hades2`.
 
 On Apple silicon, run Prepare once on the supported Hades II build so the game executable permits local Direct attachment, then launch from Steam or the trainer and connect. A new game process needs a first connection; a healthy session reconnects to the existing mailbox. Restart Hades II after an unknown outcome. See the [runtime checks and limitations](Modules/hades2/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Hades I
 
-Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
+Build the standalone App with `./build.sh hades`.
 
 On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the trainer and connect to the supported build. A new game process needs a first connection. A healthy session can reconnect to the existing mailbox. Restart Hades after an unknown outcome. See the [runtime checks and limitations](Modules/hades/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Dead Cells
 
-Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Build and test scripts still use Python.
+Build the standalone App with `./build.sh deadcells`.
 
 On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Restart Dead Cells after an unknown outcome. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
 
@@ -61,9 +61,9 @@ The packaged app is written under `dist/`; the exact path is printed by the buil
 - `Modules/hades2/frontend/` — Hades II frontend and game-owned presentation/state.
 - `Sources/Backend/` — shared Swift worker, persistence, Save, and Direct infrastructure.
 - `Native/CommandMailbox/` — shared native mailbox contract.
-- `Modules/hades/backend/` — remaining runtime assets and historical compatibility code.
 - `Modules/hades/worker/` — Hades Swift session, live controls and Save Editor.
-- `Modules/hades2/backend/` — remaining runtime assets and historical compatibility code.
+- `Modules/hades/runtime/`, `Modules/hades2/runtime/` — the modules’ shipped Lua and symbol data.
+- `Modules/deadcells/worker/` and `Modules/deadcells/data/` — Dead Cells Swift worker and module-owned data.
 - `Modules/hades2/worker/` — Hades II Swift session, Direct attach, live controls, Time Warp, and Save Editor.
 - `ContractFixtures/reference_module/` — Swift starter template and executable offline module contract.
 - `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.

@@ -64,7 +64,7 @@ offline. The CLI never starts a product Python backend.
   intervening commands, excluding build, fixture creation, startup and teardown.
   Per-step `elapsedMs` measures the exchange through the control frame. These
   replace `startupThroughHelloSeconds`, `warmSeconds` and per-step `seconds`.
-- Python also reports available correlated `phases`. Host and worker
+- The CLI includes correlated `phases` when the worker supplies profiling records. Host and worker
   `OperationProfile` records use schema 2 with `elapsed_ms`; archived schema 1
   records used `seconds`. The CLI normalizes old phases on read. Nested intervals
   are not additive. Timings are diagnostic, not machine-specific test gates.
@@ -93,8 +93,8 @@ expected and observed values. Expected refusals count as a match, not a CLI erro
   A read, a late receipt from an old binding and a new worker cannot clear the
   unknown outcome. The second context remains independent. A replacement with
   the same PID restores only the durable setting, never the one-shot.
-- Hades II runs its Python router and adapter against the shipped resident in
-  a local Lua pipe. Synthetic engine changes drive the Crossroads, first room,
+- The Hades II replay is a migration fixture, not the shipped Swift worker. It
+  checks game-state transitions with a local Lua pipe. Synthetic engine changes drive the Crossroads, first room,
   boon picker, Trait Tray, death, slot change and exit. The fixture records
   the tray close and the single edit in order. No runtime discovery, game,
   installed text, existing saves or captured Host replies are used.
