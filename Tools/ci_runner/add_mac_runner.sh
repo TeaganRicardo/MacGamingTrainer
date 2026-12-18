@@ -28,6 +28,7 @@
 #   sudo bash add_mac_runner.sh --start 2            # start it again
 #   sudo bash add_mac_runner.sh --remove 2           # unregister and delete it
 #   sudo bash add_mac_runner.sh --restart-idle 1     # restart mgt-mac-ci only if no job runs
+#   sudo bash add_mac_runner.sh --repair 2           # rewrite plist and log folder, restart; no token
 #
 # The registration token (Settings > Actions > Runners > New self-hosted
 # runner, or `gh api -X POST repos/OWNER/REPO/actions/runners/registration-token
@@ -41,6 +42,14 @@
 #
 # The script refuses to touch runner-live, com.mgt.actions.macos itself, or
 # any directory or plist that already exists, and prints undo steps.
+#
+# --repair N fixes an instance that is already registered (for example one
+# added by an older copy of this script whose LaunchDaemon crash-loops with
+# "spawn failed, last exit code 78"): it stops the job if loaded, rewrites its
+# plist from com.mgt.actions.macos.plist with the same verified edits as an
+# add, gives its log folder and runner folder to $RUNNER_USER again, and starts
+# it. It does not register anything, so it needs no token, and it keeps the
+# runner's registration, work folder and existing logs.
 set -euo pipefail
 
 REPO="TeaganRicardo/MacGamingTrainer"
@@ -64,6 +73,8 @@ usage: sudo bash $SELF N [N...] [--allow-debugging] [--no-start]
        sudo bash $SELF --stop N [N...]     stop them, now and after reboots
        sudo bash $SELF --remove N [N...]   remove mgt-mac-ci-N
        sudo bash $SELF --restart-idle N... restart runner N (1 = mgt-mac-ci) only if it runs no job
+       sudo bash $SELF --repair N [N...]   rewrite an added runner's plist and log folder and restart it
+                                           (keeps its registration; no token)
 EOF
   exit 2
 }
@@ -81,6 +92,7 @@ while (($#)); do
     --start) mode=start ;;
     --stop) mode=stop ;;
     --restart-idle) mode=restart-idle ;;
+    --repair) mode=repair ;;
     --allow-debugging) allow_debugging=true ;;
     --no-start) start_added=false ;;
     -h|--help) usage ;;
@@ -138,6 +150,88 @@ paths_for() {
 }
 
 loaded() { launchctl print "system/$1" >/dev/null 2>&1; }
+
+# The first runner's plist must have the layout this script knows how to copy:
+# ProgramArguments exactly [<shell>, runner-live/runsvc.sh], run as the runner
+# user. Sets $source_shell to ProgramArguments.0.
+check_source_plist() {
+  [ -f "$SOURCE_PLIST" ] || die "$SOURCE_PLIST is missing; set up the first runner first"
+  source_shell="$(plutil -extract ProgramArguments.0 raw -o - "$SOURCE_PLIST" 2>/dev/null || true)"
+  [[ "$source_shell" =~ ^/[A-Za-z0-9/._-]+$ ]] ||
+    die "$SOURCE_PLIST does not start a plain program path as ProgramArguments.0; not copying an unexpected layout"
+  [ "$(plutil -extract ProgramArguments.1 raw -o - "$SOURCE_PLIST" 2>/dev/null || true)" = "$SOURCE_DIR/runsvc.sh" ] ||
+    die "$SOURCE_PLIST does not start $SOURCE_DIR/runsvc.sh; not copying an unexpected layout"
+  ! plutil -extract ProgramArguments.2 raw -o - "$SOURCE_PLIST" >/dev/null 2>&1 ||
+    die "$SOURCE_PLIST has more than two ProgramArguments; not copying an unexpected layout"
+  [ "$(plutil -extract UserName raw -o - "$SOURCE_PLIST" 2>/dev/null || true)" = "$RUNNER_USER" ] ||
+    die "$SOURCE_PLIST does not run as $RUNNER_USER"
+}
+
+# Die unless string key path $2 of plist $1 is exactly $3.
+expect_plist_string() {
+  local actual
+  actual="$(plutil -extract "$2" raw -o - "$1" 2>/dev/null)" || die "$2 is missing from the new plist"
+  [ "$actual" = "$3" ] || die "$2 in the new plist is '$actual', expected '$3'"
+}
+
+# Writes $plist for runner $n (paths_for already called) from the first
+# runner's plist. Every edit is read back: plutil -replace with an array index
+# (ProgramArguments.1) inserts on macOS instead of replacing, which once left
+# [/bin/bash, runner-N/runsvc.sh, runner-live/runsvc.sh] and a job that never
+# started (EX_CONFIG), so the whole array is written and then compared.
+write_plist() {
+  say "Writing $plist from $SOURCE_PLIST"
+  case "$dir" in *[!A-Za-z0-9/._-]*) die "unexpected characters in $dir" ;; esac
+  local staged args_json actual_json
+  args_json="[\"$source_shell\",\"$dir/runsvc.sh\"]"
+  staged="$(mktemp /tmp/mgt-runner-plist.XXXXXX)"
+  cp "$SOURCE_PLIST" "$staged"
+  plutil -replace Label -string "$job" "$staged"
+  plutil -replace ProgramArguments -json "$args_json" "$staged"
+  plutil -replace WorkingDirectory -string "$dir" "$staged"
+  plutil -replace EnvironmentVariables.TMPDIR -string "$dir/tmp" "$staged"
+  plutil -replace StandardOutPath -string "$logs/stdout.log" "$staged"
+  plutil -replace StandardErrorPath -string "$logs/stderr.log" "$staged"
+  plutil -lint "$staged" >/dev/null || die "the new plist does not lint"
+  # plutil may print JSON with escaped slashes and spaces; compare without them.
+  actual_json="$(plutil -extract ProgramArguments json -o - "$staged" 2>/dev/null | tr -d '\n\t' |
+    sed -e 's#\\/#/#g' -e 's/^ *\[ */[/' -e 's/ *\] *$/]/' -e 's/" *, *"/","/g')" || true
+  [ "$actual_json" = "$args_json" ] ||
+    die "ProgramArguments in the new plist is $actual_json, expected $args_json"
+  expect_plist_string "$staged" ProgramArguments.0 "$source_shell"
+  expect_plist_string "$staged" ProgramArguments.1 "$dir/runsvc.sh"
+  ! plutil -extract ProgramArguments.2 raw -o - "$staged" >/dev/null 2>&1 ||
+    die "the new plist has more than two ProgramArguments"
+  expect_plist_string "$staged" Label "$job"
+  expect_plist_string "$staged" WorkingDirectory "$dir"
+  expect_plist_string "$staged" EnvironmentVariables.TMPDIR "$dir/tmp"
+  expect_plist_string "$staged" StandardOutPath "$logs/stdout.log"
+  expect_plist_string "$staged" StandardErrorPath "$logs/stderr.log"
+  expect_plist_string "$staged" UserName "$RUNNER_USER"
+  if grep -qF "$SOURCE_DIR" <<< "$(plutil -convert xml1 -o - "$staged" 2>/dev/null || true)"; then
+    echo "WARNING: the new plist still mentions $SOURCE_DIR somewhere else; check it: plutil -p $plist" >&2
+  fi
+  install -o root -g wheel -m 0644 "$staged" "$plist"
+  rm -f "$staged"
+}
+
+# The runner user must own its log folder and files: launchd opens
+# StandardOutPath/StandardErrorPath as that user, and a root-owned folder makes
+# the job fail to spawn (EX_CONFIG). Existing logs are kept.
+make_logs() {
+  case "$logs" in "$SOURCE_LOG_DIR"-[2-3]) ;; *) die "refusing to change $logs" ;; esac
+  [ ! -L "$logs" ] || die "$logs is a symlink; not following it"
+  install -d -o "$RUNNER_USER" -g "$RUNNER_USER" -m 0755 "$logs"
+  chown "$RUNNER_USER:$RUNNER_USER" "$logs"
+  chmod 0755 "$logs"
+  local file
+  for file in "$logs/stdout.log" "$logs/stderr.log"; do
+    [ ! -L "$file" ] || die "$file is a symlink; not following it"
+    [ -e "$file" ] || : > "$file"
+    chown "$RUNNER_USER:$RUNNER_USER" "$file"
+    chmod 0644 "$file"
+  done
+}
 
 # Sets $token: from the named variable, else one line of a non-terminal stdin,
 # else a hidden prompt on the terminal. Never echoed, never on disk.
@@ -292,23 +386,8 @@ add_one() {
     fi
   done
 
-  say "Writing $plist from $SOURCE_PLIST"
-  local staged
-  staged="$(mktemp /tmp/mgt-runner-plist.XXXXXX)"
-  cp "$SOURCE_PLIST" "$staged"
-  plutil -replace Label -string "$job" "$staged"
-  plutil -replace ProgramArguments.1 -string "$dir/runsvc.sh" "$staged"
-  plutil -replace WorkingDirectory -string "$dir" "$staged"
-  plutil -replace EnvironmentVariables.TMPDIR -string "$dir/tmp" "$staged"
-  plutil -replace StandardOutPath -string "$logs/stdout.log" "$staged"
-  plutil -replace StandardErrorPath -string "$logs/stderr.log" "$staged"
-  plutil -lint "$staged" >/dev/null
-  install -o root -g wheel -m 0644 "$staged" "$plist"
-  rm -f "$staged"
-
-  # Mirror the first runner's log folder owner and mode.
-  install -d -o "$(stat -f %Su "$SOURCE_LOG_DIR")" -g "$(stat -f %Sg "$SOURCE_LOG_DIR")" \
-    -m "$(stat -f %Lp "$SOURCE_LOG_DIR")" "$logs"
+  write_plist
+  make_logs
 
   # Installed disabled; start_one (unless --no-start) enables and loads it.
   launchctl disable "system/$job"
@@ -324,9 +403,58 @@ start_one() {
   if ! loaded "$job"; then
     launchctl bootstrap system "$plist"
   fi
-  sleep 3
-  launchctl print "system/$job" | grep -E '^[[:space:]]*(state|pid) =' || true
+  sleep 5
+  local status
+  status="$(launchctl print "system/$job" 2>&1 || true)"
+  grep -E '^[[:space:]]*(state|job state|pid|last exit code) =' <<< "$status" || true
+  if job_failed "$status"; then
+    echo "ERROR: launchd could not start $name ($job)." >&2
+    echo "--- launchd/xpcproxy log lines for $job (last 10 minutes):" >&2
+    log show --last 10m --style compact --predicate 'process == "launchd" OR process == "xpcproxy"' 2>/dev/null |
+      grep -F "$job" | tail -15 >&2 || true
+    echo "--- end of $logs/stderr.log:" >&2
+    tail -n 15 "$logs/stderr.log" >&2 2>/dev/null || true
+    die "$name did not start; after fixing the cause: sudo bash $SELF --repair $1"
+  fi
   echo "Started $name. Stop it with: sudo bash $SELF --stop $1"
+}
+
+# True when launchctl print output $1 shows a job that cannot run: "spawn
+# failed", or a nonzero last exit code while it is not running.
+job_failed() {
+  local code
+  grep -qE '^[[:space:]]*job state = spawn failed' <<< "$1" && return 0
+  code="$(awk -F' = ' '/^[[:space:]]*last exit code = / {print $2; exit}' <<< "$1")"
+  code="${code%%:*}"
+  if [[ "$code" =~ ^[0-9]+$ ]] && [ "$code" -ne 0 ] &&
+    ! grep -qE '^[[:space:]]*state = running' <<< "$1"; then
+    return 0
+  fi
+  return 1
+}
+
+# Repairs an added runner in place: never registers, so no token.
+repair_one() {
+  local n="$1" pid
+  paths_for "$n"
+  say "Repairing $name ($job)"
+  case "$dir" in "$CI_ROOT"/runner-[2-3]) ;; *) die "refusing to repair $dir" ;; esac
+  [ ! -L "$dir" ] || die "$dir is a symlink; not following it"
+  [ -f "$dir/.runner" ] || die "$name is not registered in $dir; add it instead: sudo bash $SELF $n"
+  [ -f "$dir/runsvc.sh" ] || die "$dir/runsvc.sh is missing; remove and add it again: sudo bash $SELF --remove $n"
+  if loaded "$job"; then
+    pid="$(launchctl print "system/$job" 2>/dev/null | awk '/^[[:space:]]*pid = [0-9]+/ {print $3; exit}' || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && runs_a_job "$job"; then
+      die "$name is running a job; try again later: sudo bash $SELF --repair $n"
+    fi
+    launchctl bootout "system/$job" || die "could not stop $job"
+  fi
+  write_plist
+  make_logs
+  install -d -o "$RUNNER_USER" -g "$RUNNER_USER" -m 0700 "$dir/tmp"
+  chown -R "$RUNNER_USER:$RUNNER_USER" "$dir"
+  echo "Rewrote $plist, gave $logs and $dir to $RUNNER_USER; starting it."
+  start_one "$n"
 }
 
 stop_one() {
@@ -367,6 +495,7 @@ remove_one() {
 
 partial=
 token=""
+source_shell=""
 on_exit() {
   local status=$?
   if [ "$status" -ne 0 ] && [ -n "$partial" ]; then
@@ -378,16 +507,15 @@ trap on_exit EXIT
 
 case "$mode" in
   add)
-    [ -f "$SOURCE_PLIST" ] || die "$SOURCE_PLIST is missing; set up the first runner first"
-    [ "$(plutil -extract ProgramArguments.1 raw -o - "$SOURCE_PLIST")" = "$SOURCE_DIR/runsvc.sh" ] ||
-      die "$SOURCE_PLIST does not start $SOURCE_DIR/runsvc.sh; not copying an unexpected layout"
-    [ "$(plutil -extract UserName raw -o - "$SOURCE_PLIST")" = "$RUNNER_USER" ] ||
-      die "$SOURCE_PLIST does not run as $RUNNER_USER"
+    check_source_plist
     [ -x "$SOURCE_DIR/config.sh" ] || die "$SOURCE_DIR/config.sh not found"
     [ -d "$SOURCE_LOG_DIR" ] || die "$SOURCE_LOG_DIR not found"
     # Check every requested slot is free before registering any.
     for n in "${indices[@]}"; do
       paths_for "$n"
+      if [ -f "$dir/.runner" ]; then
+        die "$name is already registered in $dir. To fix its LaunchDaemon and logs: sudo bash $SELF --repair $n; to start over: sudo bash $SELF --remove $n"
+      fi
       for existing in "$dir" "$plist" "$logs"; do
         [ ! -e "$existing" ] && [ ! -L "$existing" ] || die "$existing already exists; remove it first: sudo bash $SELF --remove $n"
       done
@@ -428,6 +556,10 @@ case "$mode" in
   start) for n in "${indices[@]}"; do start_one "$n"; done ;;
   stop) for n in "${indices[@]}"; do stop_one "$n"; done ;;
   restart-idle) for n in "${indices[@]}"; do restart_idle_one "$n"; done ;;
+  repair)
+    check_source_plist
+    for n in "${indices[@]}"; do repair_one "$n"; done
+    ;;
   remove)
     for n in "${indices[@]}"; do
       paths_for "$n"
