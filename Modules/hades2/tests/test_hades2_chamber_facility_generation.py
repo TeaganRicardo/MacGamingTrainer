@@ -51,7 +51,7 @@ def run(code):
         script = Path(directory) / "room.lua"
         script.write_text(PREFIX + code)
         result = subprocess.run(
-            [LUA, str(script), str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
+            [LUA, str(script), str(ROOT / "Modules/hades2/runtime/hades.lua"),
              str(RESIDENT_DISPATCH_CONTRACT)],
             capture_output=True, text=True, timeout=30,
         )

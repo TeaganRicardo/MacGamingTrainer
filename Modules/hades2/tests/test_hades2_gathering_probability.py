@@ -22,7 +22,7 @@ def run(code):
     with tempfile.TemporaryDirectory(prefix='mgt-gathering-probability-') as temporary:
         harness = Path(temporary) / 'room.lua'
         harness.write_text(code)
-        result = subprocess.run([LUA, str(harness), str(ROOT / 'Modules/hades2/backend/runtime/hades.lua'),
+        result = subprocess.run([LUA, str(harness), str(ROOT / 'Modules/hades2/runtime/hades.lua'),
                                  str(RESIDENT_DISPATCH_CONTRACT)], text=True, capture_output=True, timeout=30)
         if result.returncode:
             print(result.stdout, result.stderr)

@@ -74,7 +74,7 @@ def python_replies(root, pid, requests):
 
 def setup_resident(root):
     runtime = root / "runtime.lua"
-    runtime.write_text(resident_source((MODULE / "backend/runtime/hades.lua").read_text()))
+    runtime.write_text(resident_source((MODULE / "runtime/hades.lua").read_text()))
     setup = root / "setup.lua"
     setup.write_text(f'arg={{{lua_value(str(runtime))},"1","1","2","2","load"}}\n'
                      f'dofile({lua_value(str(RESIDENT_FIXTURE))})\n{SEED}\n')

@@ -446,7 +446,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-h1-ts-rdv-") as temp:
     host_bin = tmp / "h1_ts_host"
     # Model the supported game image from the same symbol map used by the
     # legacy speed controller, independently of the native C consumer.
-    symbol_map = ROOT / "Modules/hades/backend/symbols.json"
+    symbol_map = ROOT / "Modules/hades/runtime/symbols.json"
     symbols = json.loads(symbol_map.read_text(encoding="utf-8"))["symbols"]
     host_c.write_text(
         _HOST_TEMPLATE.format(

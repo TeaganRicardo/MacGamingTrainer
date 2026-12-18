@@ -286,7 +286,7 @@ def _prepare(root: Path) -> dict[str, Any]:
             "-",
             "--timestamp=none",
             "--entitlements",
-            str(MODULE / "backend/trainer-entitlements.plist"),
+            str(MODULE / "signing/trainer-entitlements.plist"),
             str(signed_worker),
         ],
         check=True,

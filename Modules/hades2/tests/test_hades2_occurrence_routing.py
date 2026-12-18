@@ -28,7 +28,7 @@ def run(code):
             [
                 LUA,
                 str(harness),
-                str(ROOT / "Modules/hades2/backend/runtime/hades.lua"),
+                str(ROOT / "Modules/hades2/runtime/hades.lua"),
                 str(RESIDENT_DISPATCH_CONTRACT),
             ],
             capture_output=True,

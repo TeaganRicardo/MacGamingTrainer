@@ -5,7 +5,7 @@ import subprocess
 
 from hades_lua_fixture import LUA, NATIVE
 
-RUNTIME = Path(__file__).resolve().parents[1] / "backend/runtime.lua"
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime/hades.lua"
 JOURNEY = r'''
 local run, hero = CurrentRun, CurrentRun.Hero
 MapState = {}
@@ -83,7 +83,7 @@ function RemoveTraitData(target, trait)
   return "removed"
 end
 
-local runtime = assert(loadfile("backend/runtime.lua"))()
+local runtime = assert(loadfile("runtime/hades.lua"))()
 local status = runtime.configure({ attackHitboxMultiplier = 2, specialHitboxMultiplier = 1.5, castDurationMultiplier = 2 })
 assert(status.activeFeatures.attackHitboxMultiplier and status.dormantFeatures.specialHitboxMultiplier)
 assert(status.dormantFeatures.castDurationMultiplier)

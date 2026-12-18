@@ -406,6 +406,19 @@ def test_shipped_module_lua_paths_are_verified_against_source():
                 verify_module_build._verify_shipped_runtime(synthetic, module_dir)
             expected_packaged = module_dir / "backend" / synthetic.requirements.lua_scripts[-1]
             assert observed[-1] == expected_packaged
+
+            backend_source = project / synthetic.backend_source_directory / "custom/resident.lua"
+            relocated_source = project / synthetic.module_directory / "runtime/resident.lua"
+            relocated_source.parent.mkdir()
+            backend_source.rename(relocated_source)
+            synthetic.app_resources = (
+                SimpleNamespace(source=relocated_source.relative_to(project).as_posix(),
+                                destination="backend/custom/resident.lua"),
+            )
+            observed.clear()
+            with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
+                verify_module_build._verify_shipped_runtime(synthetic, module_dir)
+            assert observed[-1] == expected_packaged
             expected_packaged.write_text("return { invalid = true }\n", encoding="utf-8")
             try:
                 verify_module_build._verify_shipped_runtime(synthetic, module_dir)

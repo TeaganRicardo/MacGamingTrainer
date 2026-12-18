@@ -5,13 +5,13 @@ import subprocess
 
 from hades_lua_fixture import LUA, NATIVE
 
-RUNTIME = Path(__file__).resolve().parents[1] / "backend/runtime.lua"
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime/hades.lua"
 JOURNEY = r'''
 local run = CurrentRun
 local unit = run.Hero
 run.CurrentRoom = {}
 run.BiomeTime, run.GameplayTime = 31, 7
-local runtime = assert(loadfile("backend/runtime.lua"))()
+local runtime = assert(loadfile("runtime/hades.lua"))()
 local status = runtime.configure({autoFishing = true, freezeTightDeadline = true})
 assert(status.dormantFeatures.autoFishing and status.dormantFeatures.freezeTightDeadline)
 

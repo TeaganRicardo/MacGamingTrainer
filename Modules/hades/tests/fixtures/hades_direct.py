@@ -43,7 +43,7 @@ def prepare(root):
     metadata["supportedBuild"]["uuid"] = uuid
     (root / "module.json").write_text(json.dumps(metadata))
     (root / "backend").mkdir()
-    shutil.copyfile(MODULE / "backend/runtime.lua", root / "backend/runtime.lua")
+    shutil.copyfile(MODULE / "runtime/hades.lua", root / "backend/runtime.lua")
     (root / "data").mkdir()
     for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
         shutil.copyfile(MODULE / "data" / name, root / "data" / name)

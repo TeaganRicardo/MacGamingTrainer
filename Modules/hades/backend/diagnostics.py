@@ -89,7 +89,7 @@ def build_diagnostics(adapter, state):
             detail_arguments=['; '.join(install['warnings'])],
         )
     # 5. symbols
-    symbols_path = config.MODULE_DIR / 'symbols.json'
+    symbols_path = config.MODULE_DIR.parent / 'runtime/symbols.json'
     symbol_detail = str(symbols_path)
     try:
         symbols_data = json.loads(symbols_path.read_text(encoding='utf-8'))

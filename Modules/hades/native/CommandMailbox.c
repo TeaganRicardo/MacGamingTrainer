@@ -53,7 +53,7 @@ enum {
 #define HADES_APP_VTABLE_RVA ((uintptr_t)UINT64_C(0x52e2c8))
 #define HADES_APP_UPDATE_VSLOT_RVA ((uintptr_t)UINT64_C(0x52e2f8))
 #define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x5430a8))
-/* Engine clock symbols from backend/symbols.json for this supported image. */
+/* Engine clock symbols from runtime/symbols.json for this supported image. */
 #define APP_INSTANCE_RVA ((uintptr_t)UINT64_C(0x2281ca8))
 #define AUTO_RESET_TIME_SCALE_RVA ((uintptr_t)UINT64_C(0x22813c4))
 #define NO_FIXED_STEP_RVA ((uintptr_t)UINT64_C(0x1b4aeb4))

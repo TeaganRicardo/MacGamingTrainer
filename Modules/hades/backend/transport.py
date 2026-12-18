@@ -32,7 +32,7 @@ class HadesLuaTransport:
         self.mailbox_mode = os.environ.get('MGT_HADES_TRANSPORT', DEFAULT_TRANSPORT_MODE)
         if self.mailbox_mode not in ('mailbox', 'lldb'):
             raise ValueError('MGT_HADES_TRANSPORT must be mailbox or lldb')
-        self.manifest = json.loads(Path(__file__).with_name('symbols.json').read_text())
+        self.manifest = json.loads((Path(__file__).parents[1] / 'runtime/symbols.json').read_text())
         self.supported_build = dict(config.SUPPORTED_BUILD)
         lldb.SBDebugger.Initialize()
         self.debugger = lldb.SBDebugger.Create()

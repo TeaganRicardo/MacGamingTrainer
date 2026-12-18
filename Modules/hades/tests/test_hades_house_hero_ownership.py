@@ -330,7 +330,7 @@ assert(GameState.LastAwardTrait == "KeepsakeTrait" and GameState.LastAssistTrait
 print("hades_house_hero_ownership_ok")
 '''
 
-source = resident_source((ROOT / 'Modules/hades/backend/runtime.lua').read_text())
+source = resident_source((ROOT / 'Modules/hades/runtime/hades.lua').read_text())
 result = subprocess.run([require_lua52('Hades House Hero ownership'), '-'],
                         input='local SOURCE=' + json.dumps(source) + '\n' + fixture + journey,
                         capture_output=True, text=True)

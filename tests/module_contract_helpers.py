@@ -154,6 +154,8 @@ def check_module_localization(
         for path in sorted(subtree.rglob("*"))
         if path.suffix in (".swift", ".py", ".lua") and path.is_file()
     ]
+    source_paths.extend(root / resource.source for resource in manifest.app_resources
+                        if Path(resource.source).suffix == ".lua")
     verify_source_keys(source_paths, tables, root=root)
     if check_swift_cjk:
         check_swift_no_cjk(root / manifest.frontend.source_directory, root=root)
@@ -183,10 +185,11 @@ def check_module_layout(
     assert root / build.backend_source_directory == module / "backend"
     assert root / build.frontend.source_directory == module / "frontend"
     assert build.frontend.swift_module == expected_swift_module
-    assert root / build.requirements.entitlements == module / "backend/trainer-entitlements.plist"
+    assert root / build.requirements.entitlements == module / "signing/trainer-entitlements.plist"
     assert build.requirements.lua_scripts == expected_lua
     for lua_rel in expected_lua:
-        assert (module / "backend" / lua_rel).is_file()
+        resource = next(resource for resource in build.app_resources if resource.destination == f"backend/{lua_rel}")
+        assert (root / resource.source).is_file()
     assert (module / "native/SupportedBuildIdentity.h").is_file()
     assert (module / "native/CommandMailbox.c").is_file()
     assert supported_reference_directory(game_id, root=root).is_relative_to(module / "evidence")
@@ -221,11 +224,11 @@ def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] =
     manifest_path = root / "Modules" / game_id / "module.json"
     declaration = json.loads(manifest_path.read_text(encoding="utf-8"))
     module_root = manifest_path.parent
-    backend_rel = declaration.get("backend", {}).get("sourceDirectory")
-    backend_dir = module_root / backend_rel if backend_rel else module_root
     supported = validate_supported_build(manifest_path)
     assert supported == declaration["supportedBuild"]
-    symbol_data = json.loads((backend_dir / "symbols.json").read_text(encoding="utf-8"))
+    resources = [item for item in declaration["appResources"] if item["destination"] == "backend/symbols.json"]
+    assert len(resources) == 1
+    symbol_data = json.loads((module_root / resources[0]["source"]).read_text(encoding="utf-8"))
     assert set(symbol_data).isdisjoint({"uuid", "steamBuildID", "architecture"})
     assert symbol_data["symbols"], game_id
     assert declaration["steamAppId"].isdigit()

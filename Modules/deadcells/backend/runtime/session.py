@@ -76,7 +76,7 @@ from .fields import (
 
 _INT32 = Struct("<i")
 _LOG = logging.getLogger(__name__)
-_LIVE_BOOT_RECIPE = Path(__file__).with_name("live_boot_patch.json")
+_LIVE_BOOT_RECIPE = Path(__file__).parents[2] / "tools/legacy/live_boot_patch.json"
 _ATTEMPT_ERRORS = {
     "stale_item": "staleItem",
     "stale_profile": "staleProfile",

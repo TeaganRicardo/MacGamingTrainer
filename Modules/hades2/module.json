@@ -26,7 +26,7 @@
     "swiftWorker": true,
     "processTimeWarp": true,
     "debuggerEntitlement": true,
-    "entitlements": "backend/trainer-entitlements.plist",
+    "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
       "runtime/hades.lua"
     ]
@@ -48,6 +48,14 @@
     }
   ],
   "appResources": [
+    {
+      "source": "runtime/hades.lua",
+      "destination": "backend/runtime/hades.lua"
+    },
+    {
+      "source": "runtime/symbols.json",
+      "destination": "backend/symbols.json"
+    },
     {
       "source": "@supportedBuild/ui_terminology.json",
       "destination": "ui_terminology.json"

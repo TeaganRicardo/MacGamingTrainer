@@ -10,7 +10,7 @@ from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
 from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
 LUA = require_lua52("Well/temporary owner lifecycle runtime tests")
 
 HARNESS = r'''

@@ -90,7 +90,7 @@ class HadesLLDBWorker:
 
             transport = HadesLuaTransport()
         self.transport = transport
-        raw_source = Path(__file__).with_name('runtime.lua').read_text()
+        raw_source = (Path(__file__).parents[1] / 'runtime/hades.lua').read_text()
         self.revision = hashlib.sha256(raw_source.encode('utf-8')).hexdigest()
         self.source = resident_source(raw_source)
         self.features = dict(_RUNTIME_FEATURE_DEFAULTS)

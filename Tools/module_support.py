@@ -329,6 +329,8 @@ def load_manifest(game_id: str) -> BuildManifest:
         raise ManifestError('buildRequirements.luaScripts must be a list of unique relative Lua script paths.')
     lua_scripts = []
     seen_lua_scripts = set()
+    backend_relative = backend_dir.relative_to(module_dir)
+    lua_resource_sources = {resource.destination: resource.source for resource in runtime.app_resources}
     for raw_lua in raw_lua_scripts:
         lua_rel = Path(_safe_relative_path(raw_lua, 'buildRequirements.luaScripts')).as_posix()
         if '\\' in lua_rel or Path(lua_rel).suffix != '.lua':
@@ -336,15 +338,21 @@ def load_manifest(game_id: str) -> BuildManifest:
         if lua_rel in seen_lua_scripts:
             raise ManifestError('buildRequirements.luaScripts must not contain duplicates.')
         seen_lua_scripts.add(lua_rel)
-        lua_candidate = backend_dir / lua_rel
-        cursor = backend_dir
-        for part in Path(lua_rel).parts:
+        destination = (backend_relative / lua_rel).as_posix()
+        source = lua_resource_sources.get(destination)
+        lua_candidate = (module_dir / source) if source is not None else (backend_dir / lua_rel)
+        cursor = module_dir
+        for part in lua_candidate.relative_to(module_dir).parts:
             cursor = cursor / part
             if cursor.is_symlink():
                 raise ManifestError(f'buildRequirements.luaScripts file must not use symlinks: {lua_rel!r}.')
         lua_path = lua_candidate.resolve()
-        if not lua_path.is_file() or backend_dir not in lua_path.parents:
+        if not lua_path.is_file() or module_dir not in lua_path.parents:
             raise ManifestError(f'buildRequirements.luaScripts file must exist inside the game module: {lua_rel!r}.')
+        if source is not None and (
+            lua_path.suffix != '.lua' or lua_path not in runtime_source_files(ROOT, lua_path.parent, include_python=False)
+        ):
+            raise ManifestError(f'buildRequirements.luaScripts resource must be a tracked Lua build input: {source!r}.')
         lua_scripts.append(lua_rel)
     resolved_app_resources = []
     for index, resource in enumerate(runtime.app_resources):
@@ -401,7 +409,7 @@ def load_manifest(game_id: str) -> BuildManifest:
 
     backend_files = _backend_files(backend_dir, entitlement_path, swift_worker=swift_worker)
     for lua_rel in lua_scripts:
-        if lua_rel not in backend_files:
+        if lua_rel not in backend_files and (backend_relative / lua_rel).as_posix() not in lua_resource_sources:
             raise ManifestError(f'buildRequirements.luaScripts file must be in the backend packaging inventory: {lua_rel!r}.')
 
     manifest = BuildManifest(
