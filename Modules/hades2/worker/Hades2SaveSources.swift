@@ -14,6 +14,7 @@ struct Hades2SaveSources {
 
     func questSearchTerms(_ id: String) -> [String] { quests.entries[id] ?? [] }
 
+    private(set) var resetTargets = Set<Data>()
     let verifiedStoryHash: String
     let sceneText: URL
     private(set) var sceneScripts = [(name: String, data: Data)]()
@@ -105,6 +106,7 @@ struct Hades2SaveSources {
             // Authored line sets are not confined to NPCData files. The
             // scene reader, not the filename, identifies eligible assignments.
             sceneScripts.append((name, data))
+            if name == "StoryResetData.lua" { resetTargets = Self.resetNames(script) }
             if script.contains("QuestData") || script.contains("ResourceData") {
                 Self.scan(script) { owner, id, body, _ in
                     if owner == "QuestData" { quests.entries[id, default: []].append(body) }
@@ -198,6 +200,51 @@ struct Hades2SaveSources {
         let raw = body as NSString
         return tokens.matches(in: body, range: NSRange(location: 0, length: raw.length))
             .map { raw.substring(with: $0.range) }.filter { !$0.hasPrefix("--") }
+    }
+
+    /// Only direct string items in the captured StoryResetData.TextLines table
+    /// are targets. Comments, other owners, nested tables and dynamic values are not.
+    static func resetNames(_ source: String) -> Set<Data> {
+        let tokens = words(source)
+        var depth = 0, blocks = 0, roots = 0, lists = 0
+        var rootLevel: Int?, listLevel: Int?
+        var ids = Set<Data>()
+        for i in tokens.indices {
+            let word = tokens[i]
+            if ["if", "function", "do", "repeat"].contains(word) { blocks += 1 }
+            else if word == "end" || word == "until" { blocks -= 1 }
+            if depth == 0, blocks == 0, word == "StoryResetData", i + 1 < tokens.count,
+               i == 0 || ![".", ":", "local"].contains(tokens[i - 1]) {
+                if tokens[i + 1] == "=" {
+                    roots += 1
+                    guard i + 2 < tokens.count, tokens[i + 2] == "{" else { return [] }
+                } else if i + 3 < tokens.count, tokens[(i + 1)...(i + 3)].elementsEqual([".", "TextLines", "="]) {
+                    return [] // A later replacement is not the captured literal list.
+                }
+            }
+            if word == "{" {
+                if depth == 0, blocks == 0, i >= 2, tokens[i - 2] == "StoryResetData", tokens[i - 1] == "=",
+                   i == 2 || ![".", ":", "local"].contains(tokens[i - 3]) {
+                    rootLevel = depth + 1
+                } else if rootLevel == depth, i >= 3, ["{", ",", ";"].contains(tokens[i - 3]),
+                          tokens[i - 2] == "TextLines", tokens[i - 1] == "=" {
+                    lists += 1
+                    listLevel = depth + 1
+                }
+                depth += 1
+            } else if word == "}" {
+                if depth == listLevel { listLevel = nil }
+                if depth == rootLevel { rootLevel = nil }
+                depth -= 1
+            } else if word == "(" || word == "[" { depth += 1 }
+            else if word == ")" || word == "]" { depth -= 1 }
+            else if depth == listLevel, i > 0, i + 1 < tokens.count,
+                    ["{", ",", ";"].contains(tokens[i - 1]), [",", ";", "}"].contains(tokens[i + 1]),
+                    word.wholeMatch(of: #/"[A-Za-z0-9_]+"|'[A-Za-z0-9_]+'/#) != nil {
+                ids.insert(Data(word.dropFirst().dropLast().utf8))
+            }
+        }
+        return roots == 1 && lists == 1 && depth == 0 && blocks == 0 ? ids : []
     }
 
     private static func scalar(_ token: String) -> String {

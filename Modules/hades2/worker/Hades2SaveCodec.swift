@@ -564,7 +564,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         for id in entryIDs where id.hasPrefix("dialogueReset:") {
             let name = String(id.dropFirst("dialogueReset:".count))
             let source = try? rewardSources()
-            let allowed = source != nil && (try? Hades2SaveDialogueReset.resolve(name,
+            let allowed = source?.resetTargets.contains(Data(name.utf8)) == true && (try? Hades2SaveDialogueReset.resolve(name,
                 Hades2SaveDialogueReset.capture(document.file)).get()) != nil
             let state = try document.file.gameState()
             let played: Bool
@@ -661,7 +661,8 @@ final class Hades2SaveCodec: SaveEditorCodec {
         }
         if let proof = value as? Hades2SaveDialogueReset.Intent {
             let name = String(entryID.dropFirst("dialogueReset:".count))
-            guard let source = try? rewardSources(), source.verifiedStoryHash == proof.sourceHash
+            guard let source = try? rewardSources(), source.verifiedStoryHash == proof.sourceHash,
+                  source.resetTargets.contains(Data(name.utf8))
             else { throw Hades2SaveDialogueReset.Denial.sourceUnavailable.failure }
             let plan = Hades2SaveDialogueReset.resolve(name, Hades2SaveDialogueReset.capture(draft.file))
             draft.dialogueResets.append(try plan.mapError(\.failure).get())

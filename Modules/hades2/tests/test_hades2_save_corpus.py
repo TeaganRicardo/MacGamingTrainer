@@ -2,8 +2,8 @@
 
 Keep each old script's __main__, temporary saves, and oracle intact while
 reusing Python's loaded save codec, catalog and workspace modules when safe.
-The workspace adoption/eviction and hot/cold Apply cases now run through
-the shipping codec in test_hades2_save_journeys_macos.py.
+Workspace adoption/eviction, hot/cold Apply, and dialogue reset ownership
+now run through the shipping codec in test_hades2_save_journeys_macos.py.
 """
 
 from pathlib import Path
@@ -16,7 +16,6 @@ from unittest.mock import patch
 
 CASES = (
     "container_edits",
-    "dialogue_ownership",
     "dialogue_presentation",
     "discovery",
     "edit_transaction",

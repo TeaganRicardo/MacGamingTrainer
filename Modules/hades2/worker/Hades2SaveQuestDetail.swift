@@ -214,6 +214,7 @@ private struct InvestigationEvidence {
     private var inputs = [String]()
     private var errors = [SaveObject]()
     private var reset: String?
+    private var resetTargets = Set<Data>()
     private var quests = [String: [Definition]]()
     private let expected: String
     enum Scope {
@@ -274,6 +275,9 @@ private struct InvestigationEvidence {
         }
         let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
         if case let .scenes(target) = scope {
+            if owner == "Scripts", name == "StoryResetData.lua", digest == expected {
+                resetTargets = Hades2SaveSources.resetNames(script)
+            }
             if owner != "Scripts" { scenes.read(script, language: owner) }
             else if target.map({ script.contains($0) }) ?? true { sceneScripts.append((name, script)) }
             return
@@ -351,7 +355,7 @@ private struct InvestigationEvidence {
     func page(file: Hades2SaveDocument, language: String, search: String, filter: String,
               offset: Int, limit: Int, includeUnobserved: Bool) -> SaveObject {
         var evidence = sourceContext
-        let result = scenes.investigation(file: file, language: language, source: evidence, search: search,
+        let result = scenes.investigation(file: file, language: language, source: evidence, resetTargets: resetTargets, search: search,
                                           filter: filter, offset: offset, limit: limit, includeUnobserved: includeUnobserved)
         evidence["items"] = result.items
         evidence["total"] = result.total
@@ -360,7 +364,7 @@ private struct InvestigationEvidence {
 
     func sceneDetail(_ name: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
         let evidence = context
-        guard let row = scenes.investigation(file: file, language: language, source: evidence, selected: name).items.first
+        guard let row = scenes.investigation(file: file, language: language, source: evidence, resetTargets: resetTargets, selected: name).items.first
         else { throw Hades2SaveAdvanced.invalid }
         let sources = scenes.definitions
         let definitions: [SaveObject] = try sources.map { item in

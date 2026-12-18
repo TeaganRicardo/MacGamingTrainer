@@ -176,8 +176,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             guard input["operation"] as? String == "set", saveBool(input["value"]) == false else {
                 throw Hades2SaveSources.invalid("Save Editor dialogue reset requires an explicit false value.")
             }
-            guard let source = try? codec.rewardSources() else { throw Hades2SaveDialogueReset.Denial.sourceUnavailable.failure }
             let name = String(id.dropFirst("dialogueReset:".count))
+            // Installed evidence cannot turn an unknown ID into a native reset;
+            // keep that specific refusal even if the installation is unavailable.
+            guard Hades2SaveNarrative.storyIDs.contains(Data(name.utf8)) else {
+                throw Hades2SaveDialogueReset.Denial.notResettable.failure
+            }
+            guard let source = try? codec.rewardSources() else { throw Hades2SaveDialogueReset.Denial.sourceUnavailable.failure }
+            guard source.resetTargets.contains(Data(name.utf8)) else { throw Hades2SaveDialogueReset.Denial.notResettable.failure }
             _ = try Hades2SaveDialogueReset.resolve(name, Hades2SaveDialogueReset.capture(document.file)).mapError(\.failure).get()
             input["value"] = Hades2SaveDialogueReset.Intent(sourceHash: source.verifiedStoryHash)
         }
