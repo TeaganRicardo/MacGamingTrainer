@@ -605,6 +605,39 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               window.makeFirstResponder(childField), childField.currentEditor() != nil,
               window.makeFirstResponder(nil) else { fail("could not focus and leave the child scalar field") }
         check(editor.textDrafts["row:child"] == nil, "unchanged scalar field created a text draft")
+        // Keep editing this numeric row while its older stage is awaiting a reply.
+        // The acknowledged value belongs in Review, not over the new invalid input.
+        guard let child = editor.rows.first(where: { $0.id == "row:child" }) else { fail("missing child") }
+        let holdChildStage = worker.deletingPathExtension().appendingPathExtension("hold-stage")
+        func enterChild(_ value: String) {
+            guard let field = findChildField(in: root), window.makeFirstResponder(field),
+                  let input = field.currentEditor() as? NSTextView else { fail("child editor unavailable") }
+            input.insertText(value, replacementRange: NSRange(location: 0, length: (input.string as NSString).length))
+            check(window.makeFirstResponder(nil), "could not complete child field edit")
+        }
+        try Data().write(to: holdChildStage)
+        enterChild("42")
+        wait("first numeric stage in flight") { editor.busy }
+        enterChild("oops")
+        check(editor.hasFailedDraft(child) && !editor.canApply, "invalid draft did not block Apply")
+        try FileManager.default.removeItem(at: holdChildStage)
+        wait("first numeric stage acknowledged") {
+            !editor.busy && !editor.queryLoading
+                && editor.review.actions.first(where: { $0.id == child.id })?.typedValue?.scalarText == "42"
+        }
+        let beforeBlockedApply = commands(at: commandLog).count
+        editor.apply(baseline: child.baselineGeneration)
+        check(editor.hasFailedDraft(child) && editor.textDrafts[child.id] == "oops" && !editor.canApply
+              && commands(at: commandLog).count == beforeBlockedApply,
+              "an older stage discarded the newer invalid draft or enabled Apply")
+        enterChild("7")
+        wait("corrected native child draft can be applied") {
+            !editor.busy && !editor.queryLoading && editor.canApply && !editor.hasFailedDraft(child)
+                && editor.textDrafts[child.id] == nil
+                && editor.review.actions.first(where: { $0.id == child.id })?.typedValue?.scalarText == "7"
+        }
+        editor.unstage(child.id, baseline: child.baselineGeneration)
+        wait("removed fixture numeric stage") { !editor.busy && !editor.queryLoading && editor.review.count == 1 }
         choose("hades.saveEditor.breadcrumb.root")
         wait("breadcrumb returned to root domain") { !editor.queryLoading && editor.parentID == nil }
 
