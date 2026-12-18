@@ -28,6 +28,7 @@ from fixtures.hades2_journey_reader import read_save
 from hades2_save_fixture_build import compile_save_fixture
 from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_save_command_contract import exercise as check_command_contract
+from hades2_save_discovery import exercise as check_discovery
 from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_narrative_edits import exercise as check_narrative_edits
@@ -339,6 +340,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
     for name, fn in (
         ("adoption", lambda ui: check_offline_adoption(ui.with_name("hades2-save-worker"))),
         ("command_contract", lambda ui: check_command_contract(ui.with_name("hades2-save-worker"))),
+        ("discovery", lambda ui: check_discovery(ui.with_name("hades2-save-worker"))),
         ("entity_workspace", lambda ui: check_entity_workspace(ui.with_name("hades2-save-worker"))),
         ("field_meanings", lambda ui: check_field_meanings(ui.with_name("hades2-save-worker"))),
         ("narrative_edits", lambda ui: check_narrative_edits(ui.with_name("hades2-save-worker"))),
