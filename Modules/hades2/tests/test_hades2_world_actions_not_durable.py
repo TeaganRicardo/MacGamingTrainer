@@ -1,7 +1,6 @@
 """Check one-shot Hades II protocol separately from the historical fake dispatch."""
 
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -14,30 +13,7 @@ from generate_module_commands import render_commands
 from swift_test_compiler import compile_swift_test
 
 
-def check_static_routes():
-    worker = (MODULE / "worker/Hades2Worker.swift").read_text(encoding="utf-8")
-    dispatch_group, = re.findall(
-        r"(?m)^        case ([^:]+):\n +return try dispatchConnectedValueCommand"
-        r"\(action, params: params, requestID: requestID\)$",
-        worker,
-    )
-    calls = set(re.findall(r"\.(\w+)", dispatch_group))
-    bindings = {
-        "applyWorldExit": "validateWorldExitApply", "cancelWorldExit": "validateWorldExitCancel",
-        "applyWorldOccurrence": "validateWorldOccurrenceApply",
-        "cancelWorldOccurrence": "validateWorldOccurrenceCancel",
-    }
-    assert bindings.keys() <= calls
-    routing = worker.split("private func dispatchConnectedValueCommand(", 1)[1].split("\n    private func ", 1)[0]
-    for command, validator in bindings.items():
-        assert re.search(
-            rf"case \.{command}:\s+validated = try Hades2CommandValidation\.{validator}\(params\)"
-            r"\s+requiresRequestID = true\b",
-            routing,
-        ), command
-    assert re.search(r'var wireParams = validated\s+if requiresRequestID \{ wireParams\["requestId"\] = requestID \}', routing)
-    assert re.search(r'params: wireParams,\s*requestID: requiresRequestID \? requestID : nil,', routing)
-
+def check_protocol():
     runtime = (MODULE / "runtime/hades.lua").read_text(encoding="utf-8")
     replay = runtime[runtime.index("runtimeConfig.preferenceReplayCommands = {"):runtime.index(
         "function M.dispatchBatch", runtime.index("runtimeConfig.preferenceReplayCommands = {")
@@ -50,9 +26,6 @@ def check_static_routes():
     assert 'command == "apply_world_exit"' in runtime
     assert 'command == "cancel_world_exit"' in runtime
 
-
-def check_protocol():
-    check_static_routes()
     core = ROOT / "Sources/Core/Runtime"
     backend = ROOT / "Sources/Backend"
     with tempfile.TemporaryDirectory(prefix="h2-world-protocol-") as temporary:

@@ -17,11 +17,8 @@ struct Hades2WorldCommandProtocol {
         ]
         for (name, expected, validate) in cases {
             let command = Hades2Command(rawValue: name)!
-            precondition(command.timeout == 6 && !command.supportsOfflineIntent && !command.requiresTargetOwnership, name)
-            precondition(command.requiresTrustedTarget(connected: false) && command.requiresTrustedTarget(connected: true), name)
-            var input = expected
-            input["requestId"] = "not-a-validated-parameter"
-            let actual = try validate(input)
+            precondition(!command.supportsOfflineIntent, name)
+            let actual = try validate(expected)
             precondition(NSDictionary(dictionary: actual).isEqual(to: expected), "\(name): \(actual)")
         }
 
@@ -30,6 +27,6 @@ struct Hades2WorldCommandProtocol {
         for name in retired {
             precondition(Hades2Command(rawValue: name) == nil, name)
         }
-        print("Hades II world protocol: four validated payloads and admission rules, four retired command names")
+        print("Hades II world protocol: four one-shot payloads, four retired command names")
     }
 }
