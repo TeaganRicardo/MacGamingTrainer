@@ -227,8 +227,10 @@ Shared Hades consumers for #1528 (names under `tests/` and
   detached catalog, large reply replay, reused request ID, explicit nulls and
   the moved package in an isolated interpreter without the Python adapter.
   Successful catalog reads and the profile roster in mixed batches also use
-  fixed expectations. Mixed diagnostics, error target state and recovery retain
-  their differential checks. Fixed vectors preserve the
+  fixed expectations. Nine no-owner diagnostic/observation batches now check
+  complete Host replies and unchanged settings against passive historical
+  vectors. Selected-target diagnostics and session recovery retain their own
+  differential checks. Fixed vectors preserve the
   complete catalog order, all historical preference versions, the original
   minimal v1 format, aliases and shortcuts, future bytes, lock-clearing and the
   valid/invalid Chaos and trait-use arguments. The native Lua combat cases run

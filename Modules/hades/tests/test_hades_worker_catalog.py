@@ -28,9 +28,10 @@ from games.hades.schema import ONE_SHOT_COMMANDS
 from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from manifest_contract import HOST_PROTOCOL_VERSION
+from manifest_contract import HOST_PROTOCOL_VERSION, product_version
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_catalog_contract import HadesCatalogContract, independent_reply
+from hades_detached_diagnostics import DetachedDiagnostics
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_profiles import check_profile_worker, preference_records
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
@@ -162,15 +163,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         )
         return json.loads(output.read_text())
 
+    detached_contract = DetachedDiagnostics(root, host, product_version(ROOT / "Info.plist"), metadata["supportedBuild"])
+
     def run(index, batch, preferences=None, journal=None, *, installed=False, selected=False):
         home = root / str(index)
-        context = GameAdapterContext.from_manifest(manifest, home=home)
-        context.data_dir.mkdir(parents=True)
-        marker = context.data_dir / "runtime-request.json"
+        data = home / "Library/Application Support/MacGamingTrainer/hades"
+        data.mkdir(parents=True)
+        marker = data / "runtime-request.json"
         if journal is not None:
             marker.write_text(json.dumps(journal))
         if preferences is not None:
-            (context.data_dir / "preferences.json").write_text(json.dumps(preferences))
+            (data / "preferences.json").write_text(json.dumps(preferences))
         launcher = host
         if installed:
             apps = home / "Library/Application Support/Steam/steamapps"
@@ -185,12 +188,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             (apps / f"appmanifest_{config.STEAM_APP_ID}.acf").write_text('AppState { buildid "synthetic" }')
             if selected:
                 launcher = exe
-        # Use the Python client's real offline branch. There is no live transport to release.
-        runtime = HadesRuntimeClient(SimpleNamespace(started=False), recovery=HadesRecoveryJournal(marker))
-        adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: None)
-        router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
         if preferences:
-            profile_root = context.data_dir / "profiles"
+            profile_root = data / "profiles"
             profile_root.mkdir()
             for name, fields in records.items():
                 document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
@@ -203,14 +202,30 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             save_root.symlink_to(root, target_is_directory=True)
 
         def snapshot():
-            return {p: p.read_bytes() for p in context.data_dir.rglob("*.json")}
+            return {p: p.read_bytes() for p in data.rglob("*.json")}
         before = snapshot()
         host_result = invoke(home, launcher, batch)
         assert snapshot() == before
-        if selected:
-            adapter.locate_process = lambda: (host_result["pid"], str(launcher))
-            # Replay the same in-place version change in the Python oracle.
-            text.write_text("synthetic-build")
+        if not selected:
+            dynamic = []
+            for request, actual in zip(batch, host_result["replies"], strict=True):
+                if request["command"] == "list_profiles":
+                    assert actual == independent_reply(identity, request["id"], {"profiles": profile_rows}), request
+                elif request["id"] == "valid":
+                    assert actual == independent_reply(identity, request["id"], catalog_contract.result(request["params"])), request
+                else:
+                    dynamic.append((request, actual))
+            detached_contract.check(index, dynamic)
+            print(f"Hades detached diagnostics: batch={index} {len(batch)} full Host replies match", flush=True)
+            return home, launcher
+
+        # Keep the legacy differential on the selected/in-use path.
+        context = GameAdapterContext.from_manifest(manifest, home=home)
+        runtime = HadesRuntimeClient(SimpleNamespace(started=False), recovery=HadesRecoveryJournal(marker))
+        adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: (host_result["pid"], str(launcher)))
+        router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
+        # Replay the same in-place version change in the Python oracle.
+        text.write_text("synthetic-build")
         for request, actual in zip(batch, host_result["replies"], strict=True):
             if request["id"] == "refresh-diagnose":
                 text.write_text("changed-build")
@@ -357,4 +372,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
         assert refused["error"]["presentation"] == "hades.error.directLibraryMissing"
         check_worker_session(root, launcher, invoke, metadata["steamAppId"])
-    print(f"Hades Swift worker: {11 * len(read) + 2 * len(detached) + 1} mixed Host receipt comparisons match")
+    print(f"Hades Swift worker: {2 * len(read) + len(detached) + 1} selected Host receipt comparisons match")
