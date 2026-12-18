@@ -71,8 +71,8 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
             return run.stdout.strip()
 
         assert build("unified") == "MGT_APP_ASSET_CACHE miss"
-        for game in ("hades", "hades2", "deadcells"):
-            assert build(game) == "MGT_APP_ASSET_CACHE hit"
+        for diagnostic in ("diagnostic-a", "diagnostic-b", "diagnostic-c"):
+            assert build(diagnostic) == "MGT_APP_ASSET_CACHE hit"
         assert count.read_text().splitlines() == ["compile"]
 
         assert build("new-asset", inputs=b"new bytes") == "MGT_APP_ASSET_CACHE miss"
