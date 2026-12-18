@@ -6,7 +6,15 @@ extension WorkerSave where Codec == Hades2SaveCodec {
     func hades2(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         var input = params
-        if input["language"] == nil { input["language"] = "zh-CN" }
+        guard let language = (input["language"] ?? "zh-CN") as? String, language == "en" || language == "zh-CN" else {
+            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
+        }
+        input["language"] = language
+        if command == "save_editor_stage" || command == "save_editor_unstage" {
+            guard let id = input["entryId"] as? String, !id.isEmpty else {
+                throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
+            }
+        }
         // An explicit null selection must not open the default live profile.
         if ["source", "target", "snapshotId"].contains(where: { input[$0] is NSNull }) {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
@@ -315,6 +323,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 reset = field
             }
             input["operation"] = "set"
+        }
+        // Domain verbs have been translated above. Preserve the module's error for
+        // an unknown edit instead of exposing a generic Core protocol error.
+        if verb == "save_editor_stage", !["set", "unset", "append"].contains(input["operation"] as? String ?? "") {
+            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
         }
         codec.review = (language, [], [])
         let review = try dispatch(verb, params: input)
