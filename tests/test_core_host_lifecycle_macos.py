@@ -386,6 +386,7 @@ struct Runner {
         guard raw.count >= 2 else { fail("expected subcommand") }
         switch raw[1] {
         case "text-field":
+            verifyRetainedHostPages()
             verifyTextFieldLifecycle()
             return
         case "lifecycle", "startup-crash":
@@ -1601,6 +1602,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            ROOT / "tests/fixtures/swift/HostPageJourney.swift",
             harness_swift,
         ],
         output=executable,
