@@ -1,6 +1,4 @@
 """Exercise the unified App's Swift routes with quiet, synthetic packaged peers."""
-MGT_PLATFORM = "macos"
-
 import json
 import os
 from pathlib import Path
@@ -11,6 +9,8 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 from generate_game_binding import descriptor_source
 from product_support import load_selection
+
+MGT_PLATFORM = "macos"
 
 HARNESS = r'''
 let args = CommandLine.arguments
@@ -62,6 +62,10 @@ if args.count == 4 && args[2] == "--game" {
     return
 }
 
+let requestedLocale = args[args.firstIndex(of: "-AppleLocale")! + 1]
+precondition(Locale.current.region?.identifier == String(requestedLocale.suffix(2)))
+precondition(Locale.preferredLanguages.first?.hasPrefix(String(requestedLocale.prefix(2))) == true)
+
 let root = URL(fileURLWithPath: args[1])
 let contents = root.appendingPathComponent("App/Contents")
 func wait(_ condition: () -> Bool) {
@@ -104,10 +108,12 @@ for descriptor in descriptors {
     }
     try run(["hello", "refuse", "status", "uncertain", "retired", "missing"])
     try run(["mismatch"])
-    let exported = sink.exportSnapshot().logs["backend.log"]
-    let file = sink.currentSessionURL()!.appendingPathComponent("backend.log")
-    let persisted = try String(contentsOf: file, encoding: .utf8)
-    precondition(exported == persisted)
+    let exported = sink.exportSnapshot().logs
+    for name in ["host.log", "backend.log"] {
+        let file = sink.currentSessionURL()!.appendingPathComponent(name)
+        let persisted = try String(contentsOf: file, encoding: .utf8)
+        precondition(exported[name] == persisted)
+    }
 }
 '''
 
@@ -116,13 +122,8 @@ routes = [module for module in selection.modules if module.id in selection.swift
 assert routes
 with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
     root = Path(tmp)
-    contents = root / "App/Contents"
-    (contents / "Helpers").mkdir(parents=True)
     declarations = ["import Foundation"]
     for module in routes:
-        manifest = contents / f"Resources/Modules/{module.id}/module.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text(json.dumps({"id": module.id}))
         declarations.append(f"enum {module.frontend.module_type} {{}}")
         declarations.append(descriptor_source(module, swift_worker=True))
     descriptors = ", ".join(f"{module.frontend.module_type}.descriptor" for module in routes)
@@ -130,26 +131,37 @@ with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
     source.write_text("\n".join(declarations) + main_actor_entrypoint(f"let descriptors = [{descriptors}]\n" + HARNESS))
     host = root / "Harness"
     compile_swift_test(harness_sources=[source], output=host)
-    launch_fixture([str(host), str(root), FixtureWorker(str(host))], check=True,
-                   env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp),
-                   journey="native.backend_request_outcomes", provisional=True)
 
     def outcomes(log):
         return [json.loads(line.split(" RequestOutcome ", 1)[1])
                 for line in log.splitlines() if " RequestOutcome " in line]
 
-    for module in routes:
-        directory = root / "Library/Application Support/MacGamingTrainer" / module.id
-        bundle, = (directory / "sessions").iterdir()
-        host_log = (bundle / "host.log").read_text()
-        backend = (bundle / "backend.log").read_text()
-        ids = dict(re.findall(r"request (\w+) · ([A-F0-9-]+)", host_log))
-        expected = {"hello": "success", "refuse": "error", "status": "success",
-                    "uncertain": "unknown", "missing": "unknown", "mismatch": "unknown"}
-        records = outcomes(backend)
-        print(module.id, [record["outcome"] for record in records])
-        assert records == [{"request_id": ids[name], "outcome": outcome} for name, outcome in expected.items()]
-        assert all(backend.count(record["request_id"]) == 1 for record in records)
-        unscoped = (directory / "trainer-host.log").read_text()
-        assert outcomes(unscoped) == [{"request_id": ids["retired"], "outcome": "success"}]
-        assert "PRIVATE-" not in backend + unscoped + host_log
+    for language, locale in (("en", "en_US"), ("zh-Hans", "zh_CN")):
+        home = root / locale
+        contents = home / "App/Contents"
+        (contents / "Helpers").mkdir(parents=True)
+        for module in routes:
+            manifest = contents / f"Resources/Modules/{module.id}/module.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"id": module.id}))
+        launch_fixture([str(host), str(home), FixtureWorker(str(host)),
+                        "-AppleLanguages", f"({language})", "-AppleLocale", locale], check=True,
+                       env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
+                       journey="native.backend_request_outcomes", provisional=True)
+
+        for module in routes:
+            directory = home / "Library/Application Support/MacGamingTrainer" / module.id
+            bundle, = (directory / "sessions").iterdir()
+            host_log = (bundle / "host.log").read_text()
+            backend = (bundle / "backend.log").read_text()
+            ids = dict(re.findall(r"request (\w+) · ([A-F0-9-]+)", host_log))
+            assert re.search(r"queued unsent · [A-F0-9-]+", host_log), host_log
+            expected = {"hello": "success", "refuse": "error", "status": "success",
+                        "uncertain": "unknown", "missing": "unknown", "mismatch": "unknown"}
+            records = outcomes(backend)
+            print(locale, module.id, [record["outcome"] for record in records])
+            assert records == [{"request_id": ids[name], "outcome": outcome} for name, outcome in expected.items()]
+            assert all(backend.count(record["request_id"]) == 1 for record in records)
+            unscoped = (directory / "trainer-host.log").read_text()
+            assert outcomes(unscoped) == [{"request_id": ids["retired"], "outcome": "success"}]
+            assert "PRIVATE-" not in backend + unscoped + host_log
