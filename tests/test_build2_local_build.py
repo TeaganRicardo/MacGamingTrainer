@@ -204,7 +204,9 @@ checkout = WORKER_TEXT[WORKER_TEXT.index("uses: actions/checkout@"):][:300]
 assert "ref: ${{ inputs.sha }}" in checkout and "persist-credentials: false" in checkout
 assert WORKER_TEXT.count("- *require_active_parent") == 3
 assert "name: Local macOS worker\n" in job_block(WORKER, "work")
-assert "runs-on: mgt-local-xcode-27-3" in job_block(WORKER, "work")
+# Slot 1 is mgt-mac-ci under mgt-local-xcode-27-3; slots 2 and 3 have labels of their own.
+assert ("runs-on: ${{ (inputs.worker == '2' && 'mgt-local-mac-2') || (inputs.worker == '3' && 'mgt-local-mac-3') || "
+        "'mgt-local-xcode-27-3' }}") in job_block(WORKER, "work")
 # The gate looks for exactly these names.
 assert 'select(.name == "Local macOS worker")' in PARENT_TEXT and 'ok_step("Run claimed units")' in PARENT_TEXT
 assert '("Local macOS worker for Build 2 run " + ($in.parent | tostring))' in PARENT_TEXT

@@ -30,12 +30,14 @@ from build2_workflow_support import (  # noqa: E402
     python_heredoc,
     run_step,
     step_script,
+    window_lock_fixtures,
 )
 
 UNITS_JQ = block_scalar(WORKFLOW, "MGT_RACE_UNITS_JQ")
 RUNNERS_JQ = block_scalar(WORKFLOW, "MGT_TRUSTED_RUNNERS_JQ")
 GATE_JQ = block_scalar(WORKFLOW, "MGT_RACE_GATE_JQ")
 GO_JQ = block_scalar(WORKER, "MGT_RACE_GO_JQ")
+PARENT_TEXT = WORKFLOW.read_text(encoding="utf-8")
 PARENT = 4242
 MERGE = "c" * 40
 
@@ -103,14 +105,56 @@ for broken in ({"id": "app", "kind": "app", "diagnostics": "a;b"},
                {"id": "rm", "kind": "shell", "command": "rm -rf /"}):
     assert not go_ok({**GO, "units": [broken]}), broken
 
-# Trusted runners: mgt-mac-ci always; optional ones only with a plain numeric id.
-assert json.loads(jq(RUNNERS_JQ, "--arg", "runner_2", "", "--arg", "runner_3", "", null_input=True).stdout) == \
-    [{"id": 22, "name": "mgt-mac-ci"}]
-assert json.loads(jq(RUNNERS_JQ, "--arg", "runner_2", "31", "--arg", "runner_3", "x", null_input=True).stdout) == \
-    [{"id": 22, "name": "mgt-mac-ci"}, {"id": 31, "name": "mgt-mac-ci-2"}]
-assert json.loads(jq(RUNNERS_JQ, "--arg", "runner_2", "22", "--arg", "runner_3", "40", null_input=True).stdout) == \
-    [{"id": 22, "name": "mgt-mac-ci"}, {"id": 40, "name": "mgt-mac-ci-3"}]
+# Trusted runner slots: mgt-mac-ci (slot 1) always; slot 2 or 3 only with a
+# plain numeric id of its own AND the window lock in the code under test.
+SLOT_1 = {"slot": 1, "id": 22, "name": "mgt-mac-ci", "label": "mgt-local-xcode-27-3"}
+
+
+def slots(runner_2: str, runner_3: str, window_lock: str = "true") -> list:
+    result = jq(RUNNERS_JQ, "--arg", "runner_2", runner_2, "--arg", "runner_3", runner_3,
+                "--arg", "window_lock", window_lock, null_input=True)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+assert slots("", "") == [SLOT_1]
+assert slots("31", "x") == [SLOT_1, {"slot": 2, "id": 31, "name": "mgt-mac-ci-2", "label": "mgt-local-mac-2"}]
+assert slots("22", "40") == [SLOT_1, {"slot": 3, "id": 40, "name": "mgt-mac-ci-3", "label": "mgt-local-mac-3"}]
+assert [r["slot"] for r in slots("31", "40")] == [1, 2, 3]
+# One runner cannot hold two slots; leading zeros, signs and spaces are no ids.
+assert [r["slot"] for r in slots("31", "31")] == [1, 2]
+for bad in ("031", "-31", "31 ", "3.1", "1e3", "12345678901234567890"):
+    assert slots(bad, "") == [SLOT_1], bad
+# Without the window lock only slot 1 exists, whatever the variables say.
+for lock in ("false", "", "True", "1"):
+    assert slots("31", "40", lock) == [SLOT_1], lock
 assert block_scalar(WORKER, "MGT_TRUSTED_RUNNERS_JQ") == RUNNERS_JQ
+
+# The window lock counts only when the lock file holds a flock and
+# run_macos_checks.sh calls it, read from contents API answers.
+LOCK_JQ = block_scalar(WORKFLOW, "MGT_WINDOW_LOCK_JQ")
+assert block_scalar(WORKER, "MGT_WINDOW_LOCK_JQ") == LOCK_JQ
+
+
+def lock_present(lock: object, checks: object) -> str:
+    """MGT_WINDOW_LOCK_JQ on two contents API answers (None: the call failed)."""
+    result = jq(LOCK_JQ, "-r", "--arg", "lock", "null" if lock is None else json.dumps(lock),
+                "--arg", "checks", "null" if checks is None else json.dumps(checks), null_input=True)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+FILES = window_lock_fixtures(MERGE)
+LOCK_FILE, CHECKS_FILE = (FILES[f"contents/Tools/{name}?ref={MERGE}"] for name in ("ci_runner/window_lock.py",
+                                                                                     "run_macos_checks.sh"))
+UNWIRED = window_lock_fixtures(MERGE, wired=False)[f"contents/Tools/run_macos_checks.sh?ref={MERGE}"]
+assert lock_present(LOCK_FILE, CHECKS_FILE) == "true"
+assert lock_present(None, CHECKS_FILE) == "false" and lock_present(LOCK_FILE, None) == "false"
+assert lock_present(LOCK_FILE, UNWIRED) == "false" and lock_present(CHECKS_FILE, CHECKS_FILE) == "false"
+for broken in ({"type": "dir"}, {"type": "file", "encoding": "none", "content": "x"},
+               {"type": "file", "encoding": "base64", "content": 7}, {"message": "Not Found"}, [1], "text"):
+    assert lock_present(broken, CHECKS_FILE) == "false", broken
+    assert lock_present(LOCK_FILE, broken) == "false", broken
 
 
 # ------------------------------------------------------------- gate verdicts
@@ -130,18 +174,20 @@ def twin(unit: dict, status: str = "completed", conclusion: str | None = "succes
 
 def worker(child: int, status: str = "completed", conclusion: str | None = "success", *,
            runner: tuple[int, str] = (22, "mgt-mac-ci"), step: str = "success", title: str | None = None,
-           path: str = ".github/workflows/macos-local-tests.yml") -> dict:
+           path: str = ".github/workflows/macos-local-tests.yml", label: str | None = None) -> dict:
+    if label is None:
+        label = "mgt-local-mac-" + runner[1].rsplit("-", 1)[1] if runner[1].startswith("mgt-mac-ci-") else "mgt-local-xcode-27-3"
     return {"run": {"id": child, "run_attempt": 1, "event": "workflow_dispatch", "path": path, "head_branch": "main",
                     "status": status, "display_title": title or f"Local macOS worker for Build 2 run {PARENT}"},
             "jobs": [{"name": "Local macOS worker", "status": status, "conclusion": conclusion,
-                      "runner_id": runner[0], "runner_name": runner[1], "labels": ["mgt-local-xcode-27-3"],
+                      "runner_id": runner[0], "runner_name": runner[1], "labels": [label],
                       "steps": [{"name": "Run claimed units", "conclusion": step}]}]}
 
 
 APP, CORE_1, CORE_2, ALPHA_1 = APP_PLAN
 HOSTED = {u["id"]: message(u["id"], "hosted", PARENT, job=f"race {u['id']}") for u in APP_PLAN}
 MAC = {u["id"]: message(u["id"], "mac", 501, runner="mgt-mac-ci") for u in APP_PLAN}
-RUNNERS = [{"id": 22, "name": "mgt-mac-ci"}, {"id": 31, "name": "mgt-mac-ci-2"}]
+RUNNERS = slots("31", "")
 
 
 def verdicts(claims: dict, jobs: list, children: dict | None = None, workers: list | None = None,
@@ -201,6 +247,10 @@ gone["jobs"] = []
 assert verdicts(MAC, [], {"501": gone})["app"] == "fail"
 assert verdicts(MAC, [], {"501": worker(501, runner=(99, "mgt-mac-ci"))})["app"] == "fail"
 assert verdicts(MAC, [], {"501": worker(501, runner=(22, "mgt-mac-ci-2"))})["app"] == "fail"
+# A runner passes only under its own slot's label.
+assert verdicts(MAC, [], {"501": worker(501, label="mgt-local-mac-2")})["app"] == "fail"
+assert verdicts(MAC, [], {"501": worker(501, runner=(31, "mgt-mac-ci-2"), label="mgt-local-xcode-27-3")})["app"] == "fail"
+assert verdicts(MAC, [], {"501": worker(501, runner=(40, "mgt-mac-ci-3"))})["app"] == "fail"
 assert verdicts(MAC, [], {"501": worker(501, title="Local macOS worker for Build 2 run 1")})["app"] == "fail"
 assert verdicts(MAC, [], {"501": worker(501, path=".github/workflows/other.yml")})["app"] == "fail"
 assert verdicts(MAC, [], {"501": worker(501)}, workers=[502])["app"] == "fail"
@@ -513,6 +563,15 @@ assert not ok and "did not dispatch" in out
 # No Mac worker at all (main's worker predates the race): hosted twins win everything.
 ok, out, _ = gate(api_fixtures(HOSTED, all_twins_won), WORKERS="")
 assert ok, out
+# A worker on the second runner counts only when offer_mac saw the window lock
+# (and so dispatched slot 2) and the runner's id variable is still set.
+on_second = {"501": worker(501, runner=(31, "mgt-mac-ci-2"))}
+ok, out, _ = gate(api_fixtures(MAC, [], on_second), RUNNER_2_ID="31", WINDOW_LOCK="true")
+assert ok and "app: pass, ran on the trusted Mac mgt-mac-ci-2 (Xcode 27.3)" in out, out
+for changes in ({"RUNNER_2_ID": "31"}, {"RUNNER_2_ID": "31", "WINDOW_LOCK": "false"},
+                {"RUNNER_2_ID": "", "WINDOW_LOCK": "true"}, {"RUNNER_2_ID": "32", "WINDOW_LOCK": "true"}):
+    ok, out, _ = gate(api_fixtures(MAC, [], on_second), **changes)
+    assert not ok and "app: fail" in out, (changes, out)
 
 # The attempt-1 gate logs each new set of claim commits for a later rerun.
 assert f"MGT_RACE_CLAIMS " in out
@@ -576,6 +635,12 @@ assert not any("/logs" in call["url"] for call in calls)
 ok, plan, text, calls = rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}, refs=False,
                                                log=gate_log(mixed_claims)))
 assert ok and plan == ALL_KEPT and "attempt 1 gate log" in text, (plan, text)
+# A second-runner win from attempt 1 is kept only with offer_mac's window lock.
+second = {"501": worker(501, runner=(31, "mgt-mac-ci-2"))}
+ok, plan, text, _ = rerun_plan(attempt_one(mixed_claims, won, second), RUNNER_2_ID="31", WINDOW_LOCK="true")
+assert ok and plan == ALL_KEPT, (plan, text)
+ok, plan, text, _ = rerun_plan(attempt_one(mixed_claims, won, second), RUNNER_2_ID="31")
+assert ok and plan["app"] == "true" and "app" not in json.loads(plan["passed"]), (plan, text)
 # The Mac failed its units: exactly those run hosted now (the App, and the alpha shard).
 dead_mac = {"501": worker(501, conclusion="failure", step="failure")}
 for fixtures in (attempt_one(mixed_claims, won, dead_mac),
@@ -679,14 +744,20 @@ def offer(fixtures: dict, **env: str) -> tuple[bool, dict, list, Path]:
     temp = Path(tempfile.mkdtemp(prefix="mgt-offer-", dir=TOOLS))
     base = {"GITHUB_RUN_ID": str(PARENT), "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": MERGE, "PR": "7",
             "BASE": "b" * 40, "UNITS": json.dumps(APP_PLAN), "RUNNER_2_ID": "", "RUNNER_3_ID": "",
-            "MGT_TRUSTED_RUNNERS_JQ": RUNNERS_JQ, "RUNNER_TEMP": str(temp)}
+            "MGT_TRUSTED_RUNNERS_JQ": RUNNERS_JQ, "MGT_WINDOW_LOCK_JQ": LOCK_JQ, "RUNNER_TEMP": str(temp)}
     ok, out, log, text = run_step(OFFER, {**base, **env}, fixtures)
     assert ok, text
     return ok, outputs(out), log, temp
 
 
+def dispatched(log: list) -> list:
+    return [json.loads(c["data"])["inputs"]["worker"] for c in log if c["url"].endswith(DISPATCH.split(" ", 1)[1])]
+
+
 _, out, log, temp = offer({DISPATCH: {"workflow_run_id": 501}})
-assert out["workers"] == "[501]", out
+assert out["workers"] == "[501]" and out["window_lock"] == "false", out
+# No extra runner variable: the window lock is not even looked up.
+assert len(log) == 1 and not any("/contents/" in c["url"] for c in log), log
 request = json.loads(log[0]["data"])
 assert request["ref"] == "main" and set(request["inputs"]) == {
     "parent", "attempt", "pr", "base", "sha", "deadline", "nonce", "worker"}
@@ -699,11 +770,26 @@ go_args = ["--arg", "parent", str(PARENT), "--arg", "attempt", "1", "--arg", "pr
 assert go_ok(go, *go_args)
 assert not go_ok(go, *go_args[:-4], "--arg", "nonce", "0" * 64, "--arg", "worker", "1")
 assert int(go["deadline"]) - time.time() <= 7200
-# One worker per trusted runner, never more than the units or three.
-_, out, log, _ = offer({DISPATCH: {"workflow_run_id": 501}}, RUNNER_2_ID="31", RUNNER_3_ID="40")
-assert len(log) == 3 and [json.loads(c["data"])["inputs"]["worker"] for c in log] == ["1", "2", "3"]
-_, out, log, _ = offer({DISPATCH: {"workflow_run_id": 501}}, RUNNER_2_ID="31", UNITS=json.dumps(APP_PLAN[:1]))
-assert len(log) == 1
+# One worker per trusted slot, never more than the units or three; a worker's
+# number is its slot (and so its runner label).
+WITH_LOCK = {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures(MERGE)}
+_, out, log, _ = offer(WITH_LOCK, RUNNER_2_ID="31", RUNNER_3_ID="40")
+assert dispatched(log) == ["1", "2", "3"] and out["window_lock"] == "true", (out, log)
+_, out, log, _ = offer(WITH_LOCK, RUNNER_3_ID="40")
+assert dispatched(log) == ["1", "3"], log
+_, out, log, _ = offer(WITH_LOCK, RUNNER_2_ID="31", UNITS=json.dumps(APP_PLAN[:1]))
+assert dispatched(log) == ["1"]
+# Runner variables set, but the merge commit has no window lock (or does not
+# call it), or GitHub cannot say: slot 1 only, exactly as with one runner.
+for fixtures in ({DISPATCH: {"workflow_run_id": 501}},
+                 {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures(MERGE, lock=False)},
+                 {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures(MERGE, wired=False)},
+                 {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures("e" * 40)}):
+    _, out, log, _ = offer(fixtures, RUNNER_2_ID="31", RUNNER_3_ID="40")
+    assert dispatched(log) == ["1"] and out["window_lock"] == "false", (out, log)
+# The gate and rerun_plan rebuild the slots from offer_mac's window_lock output.
+assert PARENT_TEXT.count("WINDOW_LOCK: ${{ needs.offer_mac.outputs.window_lock }}") == 2
+assert PARENT_TEXT.count('--arg window_lock "${WINDOW_LOCK:-false}"') == 2
 # main's worker refuses the dispatch (it predates the race): no GO, hosted twins run everything.
 _, out, log, temp = offer({})
 assert out["workers"] == "[]" and not (temp / "build2-race-go.json").exists()

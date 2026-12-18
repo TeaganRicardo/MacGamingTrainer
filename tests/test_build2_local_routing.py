@@ -26,6 +26,7 @@ from build2_workflow_support import (  # noqa: E402
     outputs,
     run_step,
     step_script,
+    window_lock_fixtures,
 )
 
 BASE_SHA = "b" * 40
@@ -262,19 +263,27 @@ PULL = {
     "base": {"ref": "main", "sha": BASE_SHA, "repo": {"full_name": REPO}},
 }
 AUTHORIZE = step_script(WORKER, "Verify the exact trusted parent without checking out PR code")
+WORKER_RUNNERS_JQ = block_scalar(WORKER, "MGT_TRUSTED_RUNNERS_JQ")
+WORKER_LOCK_JQ = block_scalar(WORKER, "MGT_WINDOW_LOCK_JQ")
+LAST_AUTHORIZE: dict = {}
 
 
 def authorized(parent: dict | None = None, pull: dict | None = None, compare: dict | None = None,
-               deadline: int | None = None, worker: str = "1") -> bool:
+               deadline: int | None = None, worker: str = "1", runner_2: str = "", runner_3: str = "",
+               lock: dict | None = None) -> bool:
     work = Path(tempfile.mkdtemp(prefix="mgt-event-", dir=TOOLS))
     (work / "event.json").write_text(json.dumps({"inputs": {"nonce": "a" * 64}}), encoding="utf-8")
     fixtures = {"actions/runs/42/attempts/1": parent or PARENT_RUN, "pulls/7": pull or PULL,
-                **(compare if compare is not None else BOTH_PAGES)}
+                **(compare if compare is not None else BOTH_PAGES), **(lock or {})}
     env = {"PARENT": "42", "PARENT_ATTEMPT": "1", "PR": "7", "BASE": BASE_SHA, "MERGE_SHA": MERGE_SHA,
            "DEADLINE": str(deadline or int(time.time()) + 7000), "WORKER": worker,
-           "GITHUB_RUN_ID": "99", "GITHUB_EVENT_PATH": str(work / "event.json")}
-    ok, _, log, _ = run_step(AUTHORIZE, env, fixtures)
+           "GITHUB_RUN_ID": "99", "GITHUB_EVENT_PATH": str(work / "event.json"),
+           "RUNNER_2_ID": runner_2, "RUNNER_3_ID": runner_3,
+           "MGT_TRUSTED_RUNNERS_JQ": WORKER_RUNNERS_JQ, "MGT_WINDOW_LOCK_JQ": WORKER_LOCK_JQ}
+    ok, out, log, _ = run_step(AUTHORIZE, env, fixtures)
     assert all(call["url"].endswith("?per_page=1&page=2") for call in log if "/compare/" in call["url"]), log
+    LAST_AUTHORIZE.clear()
+    LAST_AUTHORIZE.update(outputs=outputs(out), log=log)
     return ok
 
 
@@ -285,6 +294,21 @@ assert authorized(compare={f"{COMPARE}?per_page=1&page=2": COMPARE_PAGE_1})
 assert not authorized(deadline=int(time.time()) + 7300)
 assert not authorized(deadline=int(time.time()) - 1)
 assert not authorized(worker="4") and not authorized(worker="1; true")
+# Slot 1 never looks at the window lock, whatever the variables say.
+assert authorized(runner_2="31") and not any("/contents/" in c["url"] for c in LAST_AUTHORIZE["log"])
+assert LAST_AUTHORIZE["outputs"]["window_lock"] == "false"
+# Slot 2 or 3 needs its runner id variable AND the window lock in the merge commit.
+LOCK = window_lock_fixtures(MERGE_SHA)
+assert not authorized(worker="2", lock=LOCK)
+assert not authorized(worker="2", runner_3="40", lock=LOCK)
+assert not authorized(worker="2", runner_2="31")
+assert not authorized(worker="2", runner_2="31", lock=window_lock_fixtures(MERGE_SHA, lock=False))
+assert not authorized(worker="2", runner_2="31", lock=window_lock_fixtures(MERGE_SHA, wired=False))
+assert not authorized(worker="2", runner_2="22", lock=LOCK)
+assert not authorized(worker="2", runner_2="31", lock=window_lock_fixtures("e" * 40))
+assert authorized(worker="2", runner_2="31", lock=LOCK) and LAST_AUTHORIZE["outputs"]["window_lock"] == "true"
+assert authorized(worker="3", runner_3="40", lock=LOCK)
+assert not authorized(worker="3", runner_2="31", lock=LOCK)
 # Fork PRs, other authors, re-runs, main pushes and stale identities never are.
 assert not authorized(pull={**PULL, "head": {**PULL["head"], "repo": {"full_name": "someone/r"}}})
 assert not authorized(parent={**PARENT_RUN, "head_repository": {"full_name": "someone/r"}})
@@ -326,26 +350,40 @@ for program in checks:
 # The worker runs on a trusted Mac runner only: by name before anything, and by
 # GitHub's record of the job's runner id before any PR code.
 READY = step_script(WORKER, "Ready before checkout")
-assert '"$RUNNER_NAME_EXACT" =~ ^mgt-mac-ci(-[23])?$' in READY and "self-hosted" in READY
+assert '[ "$WORKER" = 1 ] || expected="mgt-mac-ci-$WORKER"' in READY
+assert '"$RUNNER_NAME_EXACT" == "$expected"' in READY and "self-hosted" in READY
 RUNNER_CHECK = step_script(WORKER, "Verify this job runs on a trusted Mac runner")
 RUNNERS_JQ = block_scalar(WORKER, "MGT_TRUSTED_RUNNERS_JQ")
 JOBS = "actions/runs/99/attempts/1/jobs?per_page=20"
+SLOT_LABEL = {"1": "mgt-local-xcode-27-3", "2": "mgt-local-mac-2", "3": "mgt-local-mac-3"}
 
 
-def on_trusted_runner(runner_id: int, name: str, runner_2: str = "", labels: tuple = ("mgt-local-xcode-27-3",)) -> bool:
+def on_trusted_runner(runner_id: int, name: str, runner_2: str = "", runner_3: str = "", *, worker: str = "1",
+                      window_lock: str = "true", labels: tuple | None = None) -> bool:
     job = {"name": "Local macOS worker", "status": "in_progress", "runner_id": runner_id, "runner_name": name,
-           "labels": list(labels)}
+           "labels": list(labels if labels is not None else (SLOT_LABEL[worker],))}
     ok, _, _, _ = run_step(RUNNER_CHECK, {"GITHUB_RUN_ID": "99", "RUNNER_NAME_EXACT": name, "RUNNER_2_ID": runner_2,
-                                          "RUNNER_3_ID": "", "MGT_TRUSTED_RUNNERS_JQ": RUNNERS_JQ},
+                                          "RUNNER_3_ID": runner_3, "WORKER": worker, "WINDOW_LOCK": window_lock,
+                                          "MGT_TRUSTED_RUNNERS_JQ": RUNNERS_JQ},
                            {JOBS: {"jobs": [{"name": "authorize", "status": "completed"}, job]}})
     return ok
 
 
 assert on_trusted_runner(22, "mgt-mac-ci")
-assert on_trusted_runner(31, "mgt-mac-ci-2", runner_2="31")
-assert not on_trusted_runner(31, "mgt-mac-ci-2")
+assert on_trusted_runner(22, "mgt-mac-ci", window_lock="false")
+assert on_trusted_runner(31, "mgt-mac-ci-2", runner_2="31", worker="2")
+assert on_trusted_runner(40, "mgt-mac-ci-3", runner_3="40", worker="3")
+assert not on_trusted_runner(31, "mgt-mac-ci-2", worker="2")
+assert not on_trusted_runner(31, "mgt-mac-ci-2", runner_2="31", worker="2", window_lock="false")
 assert not on_trusted_runner(23, "mgt-mac-ci")
 assert not on_trusted_runner(22, "mgt-mac-ci", labels=("macos-26",))
+# Each slot accepts exactly its own runner: id, name and label.
+assert not on_trusted_runner(31, "mgt-mac-ci-2", runner_2="31", worker="1", labels=("mgt-local-mac-2",))
+assert not on_trusted_runner(22, "mgt-mac-ci", runner_2="31", worker="2")
+assert not on_trusted_runner(31, "mgt-mac-ci-2", runner_2="31", worker="2", labels=("mgt-local-xcode-27-3",))
+assert not on_trusted_runner(31, "mgt-mac-ci-3", runner_2="31", worker="2")
+assert not on_trusted_runner(40, "mgt-mac-ci-3", runner_2="31", runner_3="40", worker="2", labels=("mgt-local-mac-2",))
+assert not on_trusted_runner(31, "mgt-mac-ci-2", runner_2="31", runner_3="40", worker="3")
 
 # The parent dispatches the worker from main, so a PR's edits to it never run
 # before merge; nothing limits the PR's size or .github edits.

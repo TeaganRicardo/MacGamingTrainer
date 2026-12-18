@@ -359,3 +359,25 @@ def no_proxy_env() -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
     return env
+
+
+# ------------------------------------------------- the window lock, as data
+WINDOW_LOCK_CALL = "window_lock=(python3 Tools/ci_runner/window_lock.py run)"
+
+
+def contents(text: str) -> dict:
+    """A contents API answer for a file, base64 wrapped at 60 columns as GitHub does."""
+    import base64
+    encoded = base64.b64encode(text.encode()).decode()
+    return {"type": "file", "encoding": "base64", "content": "\n".join(encoded[i:i + 60] for i in range(0, len(encoded), 60))}
+
+
+def window_lock_fixtures(sha: str, *, lock: bool = True, wired: bool = True) -> dict:
+    """The merge commit's window lock files for the contents API (absent: no answer, like a 404)."""
+    fixtures: dict = {}
+    if lock:
+        fixtures[f"contents/Tools/ci_runner/window_lock.py?ref={sha}"] = contents(
+            "import fcntl\n\ndef hold(fd):\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n")
+    fixtures[f"contents/Tools/run_macos_checks.sh?ref={sha}"] = contents(
+        "#!/bin/bash\nwindow_lock=()\n" + (f"  {WINDOW_LOCK_CALL}\n" if wired else "") + "python3 \"$test\"\n")
+    return fixtures

@@ -30,11 +30,25 @@ env:
   MERGE_SHA: ${{ inputs.sha }}
   DEADLINE: ${{ inputs.deadline }}
   WORKER: ${{ inputs.worker }}
-  # Same as Build 2's MGT_TRUSTED_RUNNERS_JQ.
+  # Same as Build 2's MGT_TRUSTED_RUNNERS_JQ: this worker's number is its slot.
   MGT_TRUSTED_RUNNERS_JQ: |
-    [{id: 22, name: "mgt-mac-ci"}] +
-    [[$runner_2, "mgt-mac-ci-2"], [$runner_3, "mgt-mac-ci-3"] |
-     select((.[0] | test("^[1-9][0-9]{0,18}$")) and .[0] != "22") | {id: (.[0] | tonumber), name: .[1]}]
+    ([{slot: 1, id: 22, name: "mgt-mac-ci", label: "mgt-local-xcode-27-3"}] +
+     (if $window_lock == "true" then
+        [[2, $runner_2], [3, $runner_3] |
+         select((.[1] | test("^[1-9][0-9]{0,18}$")) and .[1] != "22") |
+         {slot: .[0], id: (.[1] | tonumber), name: ("mgt-mac-ci-" + (.[0] | tostring)),
+          label: ("mgt-local-mac-" + (.[0] | tostring))}]
+      else [] end)) |
+    (reduce .[] as $runner ([]; if any(.[]; .id == $runner.id) then . else . + [$runner] end))
+  # Same as Build 2's MGT_WINDOW_LOCK_JQ.
+  MGT_WINDOW_LOCK_JQ: |
+    def text: (try (fromjson | select(type == "object" and .type == "file" and .encoding == "base64" and
+                                     (.content | type == "string")) | .content | gsub("\\s"; "") | @base64d)
+               catch null) // "";
+    (($lock | text) as $lock_text |
+     (($checks | text) as $checks_text |
+      ($lock_text | contains("fcntl.flock")) and
+      ($checks_text | contains("window_lock=(python3 Tools/ci_runner/window_lock.py run)"))))
 
 jobs:
   authorize:
@@ -49,10 +63,15 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
+    outputs:
+      window_lock: ${{ steps.parent.outputs.window_lock }}
     steps:
       - name: Verify the exact trusted parent without checking out PR code
+        id: parent
         env:
           GH_TOKEN: ${{ github.token }}
+          RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
+          RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
         shell: bash
         run: |
           [[ "$PARENT" =~ ^[1-9][0-9]{0,18}$ && "$PARENT" != "$GITHUB_RUN_ID" &&
@@ -94,12 +113,30 @@ jobs:
           # file and its gates always run from main. Page 2 omits the file list.
           api "compare/$BASE...$MERGE_SHA?per_page=1&page=2" |
             jq -e --arg base "$BASE" '.merge_base_commit.sha == $base' >/dev/null
+          # This worker's slot must be trusted now: slot 1 always; slot 2 or 3
+          # only with its runner id variable set and the window lock in the
+          # merge commit (the parent checked the same before dispatching).
+          window_lock=false
+          if [ "$WORKER" != 1 ]; then
+            lock="$(api "contents/Tools/ci_runner/window_lock.py?ref=$MERGE_SHA" 2>/dev/null)" || lock=null
+            checks="$(api "contents/Tools/run_macos_checks.sh?ref=$MERGE_SHA" 2>/dev/null)" || checks=null
+            window_lock="$(jq -rn --arg lock "$lock" --arg checks "$checks" "$MGT_WINDOW_LOCK_JQ" 2>/dev/null)" || window_lock=false
+            [ "$window_lock" = true ] || window_lock=false
+          fi
+          jq -en --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "$window_lock" \
+            --argjson slot "$WORKER" "$MGT_TRUSTED_RUNNERS_JQ"' | any(.[]; .slot == $slot)' >/dev/null || {
+            echo "Worker slot $WORKER is not a trusted Mac runner for this commit." >&2
+            exit 1
+          }
+          echo "window_lock=$window_lock" >> "$GITHUB_OUTPUT"
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
   work:
     needs: authorize
     name: Local macOS worker
-    runs-on: mgt-local-xcode-27-3
+    # Fixed per slot: 1 is mgt-mac-ci, 2 and 3 are mgt-mac-ci-2/-3, each with a
+    # label of its own (authorize already rejected any other worker number).
+    runs-on: ${{ (inputs.worker == '2' && 'mgt-local-mac-2') || (inputs.worker == '3' && 'mgt-local-mac-3') || 'mgt-local-xcode-27-3' }}
     # Several units in a row; each has its own limit inside "Run claimed units".
     timeout-minutes: 240
     permissions:
@@ -116,7 +153,9 @@ jobs:
           RUNNER_NAME_EXACT: ${{ runner.name }}
         shell: bash
         run: |
-          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" =~ ^mgt-mac-ci(-[23])?$ &&
+          expected=mgt-mac-ci
+          [ "$WORKER" = 1 ] || expected="mgt-mac-ci-$WORKER"
+          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" == "$expected" &&
              "$(uname -m)" == arm64 && "$(date +%s)" -lt "$DEADLINE" ]]
           echo "MGT_RACE_UNITS=$RUNNER_TEMP/build2-race-units.json" >> "$GITHUB_ENV"
 
@@ -127,17 +166,22 @@ jobs:
           RUNNER_NAME_EXACT: ${{ runner.name }}
           RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
           RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
+          WINDOW_LOCK: ${{ needs.authorize.outputs.window_lock }}
         shell: bash
         run: |
-          runners="$(jq -cn --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" "$MGT_TRUSTED_RUNNERS_JQ")"
+          runners="$(jq -cn --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "${WINDOW_LOCK:-false}" \
+            "$MGT_TRUSTED_RUNNERS_JQ")"
           jobs="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 500000 \
             --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/vnd.github+json' \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/1/jobs?per_page=20")"
-          jq -e --arg name "$RUNNER_NAME_EXACT" --argjson runners "$runners" '
-            [.jobs[] | select(.name == "Local macOS worker" and .status == "in_progress")] |
-            length == 1 and (.[0] | .runner_name == $name and any(.labels[]?; . == "mgt-local-xcode-27-3") and
-              (. as $job | $runners | any(.id == $job.runner_id and .name == $job.runner_name)))' <<< "$jobs" >/dev/null
+          # Exactly this worker's slot: its runner id, name and label, no other slot's.
+          jq -e --arg name "$RUNNER_NAME_EXACT" --argjson runners "$runners" --argjson slot "$WORKER" '
+            (([$runners[] | select(.slot == $slot)]) as $mine |
+             ([.jobs[] | select(.name == "Local macOS worker" and .status == "in_progress")]) as $jobs |
+             ($mine | length) == 1 and ($jobs | length) == 1 and
+             ($jobs[0] | .runner_name == $name and .runner_name == $mine[0].name and .runner_id == $mine[0].id and
+               any(.labels[]?; . == $mine[0].label)))' <<< "$jobs" >/dev/null
 
       - name: Wait for authenticated GO before checking out or running PR code
         env:
