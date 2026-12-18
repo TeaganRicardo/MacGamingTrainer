@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 struct DeadCellsEditor: SaveEditorCodec {
@@ -155,7 +160,7 @@ struct DeadCellsEditor: SaveEditorCodec {
         let name = labels.names[field]!
         let display: String
         if type == "boolean" { display = String(value.boolValue) }
-        else if CFNumberIsFloatType(value) { display = String(value.doubleValue) }
+        else if BackendFiles.isFloat(value) { display = String(value.doubleValue) }
         else { display = value.stringValue }
         return ["id": id, "domain": domain, "name": name.text(language), "englishName": name.en,
                 "group": group, "groupId": groupID, "owner": native ?? group, "ownerId": ownerID,
