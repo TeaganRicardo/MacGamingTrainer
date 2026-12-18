@@ -149,13 +149,24 @@ checkout is removed. The stage holds neither a Python adapter nor a copy of
 ## Remaining handoffs
 
 **Core/Reference (#1528).** The Reference adapter and its direct headless
-scenarios no longer depend on the Python backend. Keep Core's separate
-legacy Save/property oracles and generic macOS UI cases until their remaining
-direct or embedded imports have independent replacements.
-`test_backend_host_lifecycle.py` runs entirely without Backend: the independent
-stdlib peer sends the same numbered, file-framed or intentionally malformed
-replies, while the real Swift Host still owns request timeouts, cancellation,
-restart isolation and cleanup.
+scenarios no longer depend on the Python backend.
+`test_backend_host_lifecycle.py` runs without Backend: the independent stdlib
+peer emits the numbered, file-framed or malformed replies, while the Swift
+Host owns request timeouts, cancellation, restart isolation and cleanup.
+`test_swift_backend_save.py` keeps literal expected results for all 24 paired
+draft/review operations. It independently writes a staged restore intent, then
+uses the actual Swift worker to claim or cancel it. Recovery tests assert the
+original bytes, exact path and hash, and monotonic resolution across restarts.
+Localized command refusals run through the real Swift worker; catalog alias,
+collision, and shortcut checks run against the Swift catalog. A Swift-only
+manifest's localization scan reads its frontend, worker, and declared Lua
+sources, not every file under the module root.
+
+The macOS Save Manager retention journey uses the Swift Save worker and
+an independent Reference transport fixture. It retains the UI assertions for
+localized names, retention, interrupted restores, delayed replies and rename.
+The generic macOS Save Editor and old mailbox test still import legacy Core
+helpers. Passing portable Core does not cover those cases or the game tests.
 
 **Hades II (#1529, deferred).** The three test-helper-only candidates are
 `test_offline_replay` via shared framing, `hades2_worker_connect` via
