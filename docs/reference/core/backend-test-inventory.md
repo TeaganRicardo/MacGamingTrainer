@@ -106,6 +106,13 @@ The synthetic writer supplies the expected quest status, reward balances,
 lifetime totals, permanent traits and companion ranks. The comparison preserves
 duplicate and unknown entries and checks the current run stays untouched.
 
+The Hades I catch/objective record case executes 36 Save requests and checks
+the checkpoint inventory's bytes, sizes and hashes plus the full decompressed
+edited Lua. The ordinary-page case compares 22 complete English/Chinese query
+results against a fixed historical workspace, including all 236 rows and pages
+extended to preserve an owner's group. Both fixtures run without importing
+the retired implementation; other Hades I Save comparisons still use it.
+
 The typed-value and deep-details case now uses a stdlib wire oracle, not a
 legacy workspace. The existing Swift Save replay also reads and applies those
 same deep values through the worker and checks every decompressed Lua byte.
