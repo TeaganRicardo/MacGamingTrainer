@@ -229,8 +229,10 @@ Shared Hades consumers for #1528 (names under `tests/` and
   Successful catalog reads and the profile roster in mixed batches also use
   fixed expectations. Nine no-owner diagnostic/observation batches now check
   complete Host replies and unchanged settings against passive historical
-  vectors. Selected-target diagnostics and session recovery retain their own
-  differential checks. Fixed vectors preserve the
+  vectors. Independent no-target recovery keeps the absent, pending, confirmed
+  and invalid journal states, immutable disk bytes, and restart/replay semantics.
+  Selected-target diagnostics and session recovery retain their own differential
+  checks. Fixed vectors preserve the
   complete catalog order, all historical preference versions, the original
   minimal v1 format, aliases and shortcuts, future bytes, lock-clearing and the
   valid/invalid Chaos and trait-use arguments. The native Lua combat cases run

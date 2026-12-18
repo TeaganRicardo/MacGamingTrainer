@@ -32,6 +32,7 @@ from manifest_contract import HOST_PROTOCOL_VERSION, product_version
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 from hades_catalog_contract import HadesCatalogContract, independent_reply
 from hades_detached_diagnostics import DetachedDiagnostics
+from hades_detached_recovery import check_detached_recovery
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_profiles import check_profile_worker, preference_records
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
@@ -337,6 +338,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     run(4, read, records["Future"])
     for version in range(2, 7):
         run(version + 3, read, records[str(version)], installed=True)
+    check_detached_recovery(root, host, invoke, detached_contract, records)
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
     run(11, [*read, *detached], records["Current"], installed=True, selected=True)
     check_recovery_worker(root, manifest, host, invoke, suffix)
