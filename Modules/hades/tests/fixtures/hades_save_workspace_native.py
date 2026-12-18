@@ -46,6 +46,7 @@ def exercise(binary):
             "DiscardEarlierSibling": 9, "ImportedCounter": 55,
         }}))
         (saves / "Profile12.sav").write_bytes(build_save())
+        (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile12"))
         (saves / "Profile13.sav").write_bytes(build_save(90, "capture-target"))
         (saves / "Profile13.sjson").write_bytes(b"initial companion")
         (base / "external-target.sav").write_bytes(build_save(999, "external-newer-target"))
@@ -73,4 +74,5 @@ def exercise(binary):
             check_edited_save(base / f"header-{name}.sav", roots(state), header=bytes(header))
         check_edited_save(saves / "Profile13.sav", roots(root_state(55)))
         assert (saves / "Profile13.sjson").read_bytes() == b"external companion edit"
+        assert not (saves / "activeProfile").exists()
         assert (saves / "Profile1.sav").read_bytes() == (base / "external-source.sav").read_bytes()

@@ -439,3 +439,56 @@ func saveWorkspaceCaptureRace() throws {
     precondition(finalSource == original && finalSettings == settings)
     print("hades_swift_save_workspace_preserves_selected_target_changed_after_capture_ok")
 }
+
+private final class HadesActiveMarkerObserver: SaveProvider {
+    private var enumerations = 0
+    var armed = false
+    private(set) var removed = false
+
+    func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+        if armed, let marker = declared.first(where: { $0.key.relativePath == "activeProfile" }) {
+            enumerations += 1
+            if enumerations == 2 {
+                // A live marker can disappear after inventory lists it but
+                // before the service resolves it again for the advisory read.
+                try FileManager.default.removeItem(at: marker.url)
+                removed = true
+                return declared.map(\.key).filter { $0 != marker.key }
+            }
+        }
+        return declared.map(\.key)
+    }
+}
+
+func saveWorkspaceMarkerRotation() throws {
+    let base = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+    let key = SaveKey(rootID: "main", relativePath: "Profile12.sav")
+    let provider = HadesActiveMarkerObserver()
+    let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
+    let worker = try WorkerSave(dataDirectory: base.appendingPathComponent("marker-rotation-trainer"),
+                                codec: HadesSaveResources(catalog: catalog), provider: provider, running: { false })
+    let initial = try worker.hades("save_editor_inventory", params: [:])
+    precondition(initial["defaultSource"] as? [String: String] == key.identity)
+    let sources = initial["sources"] as! [[String: String]]
+    precondition(sources.contains { $0["relativePath"] == key.relativePath })
+
+    provider.armed = true
+    let partial = try worker.hades("save_editor_inventory", params: [:])
+    let encoded = try JSONSerialization.data(withJSONObject: partial)
+    let wire = try JSONSerialization.jsonObject(with: encoded) as! SaveObject
+    precondition(provider.removed, "The advisory marker was not removed between listing and reading.")
+    precondition(wire["defaultSource"] is NSNull && wire["sources"] as? [[String: String]] == sources,
+                 "Only the advisory default should be lost when its marker rotates.")
+    do {
+        _ = try worker.hades("save_editor_open", params: [:])
+        preconditionFailure("An automatic open guessed a slot after its marker was removed.")
+    } catch let failure as WorkerFailure {
+        precondition(failure.presentation == "hades.saveEditor.error.selectSource", "\(failure)")
+    }
+    let opened = try worker.hades("save_editor_open", params: ["source": key.identity])
+    let raw = try Data(contentsOf: base.appendingPathComponent("saves/" + key.relativePath))
+    precondition(opened["sourceSHA256"] as? String == saveHash(raw))
+    precondition(opened["source"] as? [String: String] ==
+                 ["kind": "currentFile", "rootId": key.rootID, "relativePath": key.relativePath])
+    print("hades_swift_save_workspace_advisory_marker_rotation_ok")
+}

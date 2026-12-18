@@ -101,7 +101,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             case "deep": try saveDeep()
             case "progress": try saveProgress()
             case "reward": try saveReward()
-            case "workspace": try saveWorkspace(); try saveWorkspaceConflicts(); try saveWorkspaceCaptureRace()
+            case "workspace":
+                try saveWorkspace()
+                try saveWorkspaceConflicts()
+                try saveWorkspaceCaptureRace()
+                try saveWorkspaceMarkerRotation()
             default: fatalError("Unknown Hades Save case: \(mode)")
             }
             return 0
