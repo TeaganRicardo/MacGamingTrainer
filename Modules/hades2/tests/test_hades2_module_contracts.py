@@ -87,6 +87,31 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-runtime-errors-") as tempora
     )
 
 
+def check_feature_bindings_codegen():
+    source = ROOT / "Modules/hades2"
+    generator = "tools/generate_hades2_feature_bindings.py"
+    data = "data/feature_bindings.json"
+    lua = "runtime/hades.lua"
+    swift = "frontend/Generated/Hades2Feature.generated.swift"
+    with tempfile.TemporaryDirectory(prefix="mgt-hades2-feature-bindings-") as temporary:
+        isolated = Path(temporary)
+        module = isolated / "Modules/hades2"
+        for relative in (generator, data, lua):
+            staged = module / relative
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / relative, staged)
+        subprocess.run(
+            [sys.executable, "-I", "-B", "-S", str(module / generator),
+             "--swift-output", str(module / swift), "--lua-source", str(module / lua)],
+            cwd=isolated, check=True,
+        )
+        for relative in (swift, lua):
+            assert (module / relative).read_bytes() == (source / relative).read_bytes(), relative
+
+
+check_feature_bindings_codegen()
+
+
 # 4. Generated Swift admission flags, deadlines, and every offline Save route.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
 check_command_contract_codegen("hades2")
