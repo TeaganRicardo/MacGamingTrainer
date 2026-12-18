@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/deadcells"
 BACKEND = ROOT / "Sources/Backend"
 RUNTIME = ROOT / "Sources/Core/Runtime"
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
+sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import pak  # noqa: E402
 from workshop_cases import check_workshop_goldens  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402

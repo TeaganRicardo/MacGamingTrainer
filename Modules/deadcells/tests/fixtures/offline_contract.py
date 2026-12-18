@@ -267,9 +267,9 @@ def check_interrupted_target_scope(exchange, roots, app_id, home):
     }
 
 
-def pak(content, version):
+def pak(content, version, name=b"data.cdb"):
     stamp = bytes(64) if version else b""
-    directory = stamp + bytes.fromhex("00010100000008") + b"data.cdb" + bytes((2 if version else 0,))
+    directory = stamp + bytes.fromhex("000101000000") + bytes((len(name),)) + name + bytes((2 if version else 0,))
     directory += struct.pack("<QII" if version else "<III", 0, len(content), zlib.adler32(content)) + b"DATA"
     return struct.pack("<3sBII", b"PAK", version, 12 + len(directory), len(content)) + directory + content
 
