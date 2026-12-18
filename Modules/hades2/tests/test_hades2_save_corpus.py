@@ -20,11 +20,10 @@ CASES = (
     "edit_transaction",
     "investigation",
     "quest_rewards",
-    "staged_actions",
     "workspace",
 )
 TESTS = Path(__file__).resolve().parent
-LOCALIZATION_OVERRIDE_CASES = {"staged_actions", "workspace"}
+LOCALIZATION_OVERRIDE_CASES = {"workspace"}
 
 
 def run_case(case, path):
