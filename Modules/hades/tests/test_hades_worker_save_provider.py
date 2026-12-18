@@ -80,7 +80,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
         if marker is not None:
             (case / "activeProfile").write_bytes(marker)
         files = tuple(ResolvedSaveFile("main", name, case / name) for name in NAMES)
-        expected.append({"editor": editor_files(files), "snapshot": provider.describe_snapshot(files, CREATED),
+        snapshot = provider.describe_snapshot(files, CREATED)
+        # The shipped worker uses English for the unlocalized manifest fields.
+        if "localizedPresentation" in snapshot:
+            english = snapshot["localizedPresentation"]["en"]
+            snapshot.update(defaultName=english["name"], nameDetails=english["details"])
+        expected.append({"editor": editor_files(files), "snapshot": snapshot,
                          "members": [name for _, name in provider.resolve({"main": case}, files)]})
     documents = root / "documents"
     documents.mkdir()

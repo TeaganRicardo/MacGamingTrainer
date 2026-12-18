@@ -8,6 +8,7 @@ import tempfile
 
 from macos_fixture_watchdog_reporting import main as check_watchdog_reporting
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
+from swift_test_compiler import PACKAGE_FLAGS
 
 sys.path.insert(0, str(ROOT / "Backend"))
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
@@ -94,7 +95,8 @@ def main():
         root = Path(temporary).resolve()
         binary = root / "SaveProbe"
         subprocess.run([
-            "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+            "swiftc", "-swift-version", "6", *PACKAGE_FLAGS, *LINUX_FLAGS,
+            ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
             ROOT / "Sources/Backend/State/VersionedDocumentStore.swift",
             ROOT / "Sources/Backend/State/LinuxSHA256.swift",

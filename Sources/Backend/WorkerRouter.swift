@@ -101,7 +101,7 @@ final class WorkerRouter {
                 diagnostic: "Backend returned a non-JSON-safe result."), state: adapter.stateForError(), terminal: true)
         } catch {
             reply = try errorReply(id, WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                diagnostic: String(describing: error)), state: adapter.stateForError())
+                diagnostic: BackendDiagnostic.detail(for: error)), state: adapter.stateForError())
         }
         receipts[key] = (stamp, reply)
         order.append(key)
