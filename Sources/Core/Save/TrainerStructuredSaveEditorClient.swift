@@ -97,10 +97,12 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         }
     }
 
-    package func bind(workspaceID: String, baselineGeneration: String) {
-        requests.bind(workspaceID: workspaceID, baselineGeneration: baselineGeneration)
+    @discardableResult
+    package func bind(workspaceID: String, baselineGeneration: String) -> Bool {
+        let retiredQuery = requests.bind(workspaceID: workspaceID, baselineGeneration: baselineGeneration)
         self.workspaceID = workspaceID
         self.baselineGeneration = baselineGeneration
+        return retiredQuery
     }
 
     package func invalidateDocument() {
@@ -239,7 +241,8 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
                 if lock != .none {
                     self.activeLocks.removeValue(forKey: requestID)
                 }
-                onCompletion?(self.requests.accepts(ticket))
+                let current = self.requests.complete(ticket)
+                onCompletion?(current)
             }
         )
     }

@@ -564,17 +564,14 @@ final class HadesSaveEditorModel: ObservableObject {
               let target = targets.first(where: { $0.id == id }) else { return }
         perform("target", params: ["target": target.identity], scope: "target", workspace: workspaceID, baseline: baseline) { [weak self] result in
             guard let self, let summary: Summary = self.decode(result, scope: "target"), summary.baselineGeneration == baseline else { return }
-            self.client.bind(workspaceID: workspaceID, baselineGeneration: summary.baselineGeneration)
+            let retiredQuery = self.client.bind(workspaceID: workspaceID, baselineGeneration: summary.baselineGeneration)
             if let previous = self.receipt, let accepted = summary.target, previous.target.id != accepted.id {
                 self.receipt = nil
             }
             self.selectedTargetID = summary.target?.id ?? ""
             self.updateRecovery(summary)
             self.failures.removeValue(forKey: "apply")
-            // Binding the target retires outstanding replies, not the user's
-            // pending source browse request. Reissue only that read; staged
-            // edits and the just-acknowledged target must not be replayed.
-            if let request = self.pendingPageRequest {
+            if retiredQuery, let request = self.pendingPageRequest {
                 self.query(offset: request.offset, historyOnSuccess: request.historyOnSuccess)
             }
         }
