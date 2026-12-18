@@ -1,4 +1,4 @@
-"""Drive the real Reference worker on both platforms and both production Host pipes on macOS."""
+"""Drive the real Reference worker and both production Host pipes."""
 
 import json
 import os
@@ -16,8 +16,6 @@ from reference_module_project import MODULE_ID, create_project, tool
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
-
-MGT_PLATFORM = "both"
 
 
 # Exercise unusual receipts and abrupt exits without adding test commands to
@@ -345,8 +343,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     home.mkdir()
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
     manifest = module / "module.json"
-    if sys.platform == "darwin":
-        exercise_host(root, checkout, worker, manifest, env)
+    exercise_host(root, checkout, worker, manifest, env)
 
     # Kill the worker after reserving a mutation, then restart with the same
     # home and synthetic lifetime. Unknown is a durable receipt, not a replay.

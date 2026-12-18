@@ -16,8 +16,6 @@ from core.save_service import CoreSaveService
 from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
 from core.structured_save_edit import StructuredSaveEligibility
 
-MGT_PLATFORM = "both"
-
 
 def service(home):
     spec = SaveManagementSpec(

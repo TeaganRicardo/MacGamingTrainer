@@ -84,8 +84,7 @@ def snapshot(slot):
             }}
 
 
-def check(root):
-    output = json.loads((root / "results.json").read_bytes())
+def check_provider(output):
     expected_editor = [
         {"rootId": "main", "relativePath": path, "profile": profile, "variant": suffix}
         for path, profile, suffix in [
@@ -93,13 +92,17 @@ def check(root):
             ("Profile1.v2.sav", "Profile1", ".v2"), ("Profile4__.sav", "Profile4", "__"),
         ]
     ]
-    assert output["cases"] == [
+    assert output == [
         {"editor": expected_editor, "members": NAMES, "snapshot": snapshot(slot)} for slot in SLOTS
-    ], output["cases"]
+    ], output
+    print(f"Hades independent Save provider: {len(SLOTS)} markers")
+
+
+def check_codec(root, statuses):
     runs_offset = struct.calcsize("<IQ") + len(sized(b"RoomPreRun\xff"))
     header_end = len(container(b"", compressed=b"")) - 4
     documents = cases()
-    for index, ((original, expected), status) in enumerate(zip(documents, output["statuses"], strict=True)):
+    for index, ((original, expected), status) in enumerate(zip(documents, statuses, strict=True)):
         path = root / "documents" / f"{index:02}"
         assert path.read_bytes() == original
         header, edited = path.with_suffix(".header"), path.with_suffix(".edited")
@@ -112,8 +115,15 @@ def check(root):
         struct.pack_into("<I", body, runs_offset, 3)
         assert header.read_bytes() == b"SGB1" + struct.pack("<I", zlib.adler32(body)) + body, index
         check_edited_save(edited, expected, header=body[:header_end - 8])
-    print(f"Hades independent Save provider/codec: {len(SLOTS)} markers, {len(documents)} documents")
+    print(f"Hades independent Save codec: {len(documents)} documents")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]))
+    mode, root = sys.argv[1], Path(sys.argv[2])
+    output = json.loads((root / "results.json").read_bytes())
+    if mode == "provider":
+        check_provider(output)
+    elif mode == "codec":
+        check_codec(root, output)
+    else:
+        raise ValueError(mode)

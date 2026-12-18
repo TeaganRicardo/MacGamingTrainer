@@ -14,6 +14,7 @@ from core.save_resolution import ResolvedSaveFile, SaveProviderContext
 from games.hades2.save_document import Hades2SaveHeader, _encode_container
 from games.hades2.save_provider import Hades2SaveProvider, editor_default_source
 from macos_fixture_policy import launch_fixture
+from swift_test_compiler import compile_swift_test
 
 def saves():
     def make(version, where, current_map):
@@ -78,3 +79,25 @@ def exercise(binary):
             assert left == right, (index, left, right)
         print(f"Hades II Swift Save: {len(actual)} active-source and snapshot label cases match; "
               "112-field owner pagination and bilingual relationship labels passed")
+
+if __name__ == "__main__":
+    worker = ROOT / "Modules/hades2/worker"
+    with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-provider-") as temporary:
+        root = Path(temporary)
+        harness, binary = root / "main.swift", root / "save-provider"
+        harness.write_text("try saveProvider()\n")
+        sources = [
+            ROOT / "Sources/Backend/Save/SaveFiles.swift",
+            *(worker / name for name in (
+                "Hades2SaveHeader.swift", "Hades2SaveProvider.swift", "Hades2SaveEntityPage.swift",
+                "Hades2SaveRelationshipLabels.swift", "Hades2SaveRelationships.generated.swift",
+                "Hades2TextIndex.swift", "Hades2TextRendering.swift",
+            )),
+            Path(__file__).with_name("fixtures") / "SaveProviderProbe.swift",
+        ]
+        flags = []
+        if sys.platform == "linux":
+            sources.append(ROOT / "Sources/Backend/State/LinuxSHA256.swift")
+            flags = ["-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux-headers"]
+        compile_swift_test(modules=[], flags=flags, output=binary, harness_sources=[*sources, harness])
+        exercise(binary)

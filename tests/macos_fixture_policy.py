@@ -35,6 +35,7 @@ from typing import Iterable, Iterator, Mapping, Sequence
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
 HOSTED_PROFILE = "macos-26"
 HOSTED_ARCH = "ARM64"
+LINUX_PROFILE = "ubuntu-latest"
 LOCAL_PROFILE = "local"
 
 # GitHub Actions exports this label from the owning workflow. A hosted run that
@@ -44,9 +45,8 @@ SOURCE_VARIABLE = "HEAD_SHA"
 TIMINGS_VARIABLE = "MGT_FIXTURE_TIMINGS"
 
 MAXIMUM_BUDGET_SECONDS = 300.0
-# Local development has no verified profile. A bounded floor replaces the
-# retired global multiplier: a loaded laptop is not a CI failure, and a genuine
-# hang still reports within the ceiling instead of running forever.
+# On Linux and local runs, the domain budgets have not been calibrated.
+# Use a bounded floor rather than applying macOS-specific timings.
 LOCAL_MINIMUM_SECONDS = 90.0
 # New native journeys may launch with `provisional=True` at this documented floor
 # before hosted timings are measured, then record a verified per-journey budget.
@@ -250,6 +250,8 @@ def resolve_profile(environ: Mapping[str, str] | None = None) -> str:
         return LOCAL_PROFILE
     label = env.get(PROFILE_VARIABLE, "").strip()
     architecture = env.get("RUNNER_ARCH", "").strip()
+    if env.get("RUNNER_OS") == "Linux" and architecture == "X64" and not label:
+        return LINUX_PROFILE
     if label != HOSTED_PROFILE:
         raise FixturePolicyError(
             f"unknown hosted macOS runner profile {label or '<unset>'!r}; declare "

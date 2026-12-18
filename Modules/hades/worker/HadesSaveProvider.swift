@@ -24,8 +24,8 @@ struct HadesSaveProvider: SaveProvider {
         }
         guard let main = member(".sav") else { return nil }
         guard let temp = member("_Temp.sav"), let marker = member(".v.sav") else { return main.key }
-        guard let validation = try? saveStat(marker.url)?.st_mtimespec,
-              let saved = try? saveStat(main.url)?.st_mtimespec else { return nil }
+        guard let validation = try? saveStat(marker.url)?.saveModificationTime,
+              let saved = try? saveStat(main.url)?.saveModificationTime else { return nil }
         return (validation.tv_sec, validation.tv_nsec) > (saved.tv_sec, saved.tv_nsec) ? temp.key : main.key
     }
 
