@@ -23,6 +23,7 @@ from hades_save_runs import check_runs
 from hades_save_scalar import check_scalar
 from hades_save_scope_native import check_mixed_workspace, check_scope, check_workspace_edges
 from hades_save_wire_errors import check_wire_errors
+from hades_save_workspace_tails import check_workspace_tails
 
 
 def main(host, worker, module):
@@ -35,7 +36,7 @@ def main(host, worker, module):
     for case in (
         check_all, check_aspects, check_backups, check_balances, check_browse, check_interrupted_apply, check_mirror,
         check_narrative, check_records, check_relationships, check_resource_editor, check_runs,
-        check_scalar, check_scope, check_workspace_edges, check_mixed_workspace, check_wire_errors,
+        check_scalar, check_scope, check_workspace_edges, check_mixed_workspace, check_wire_errors, check_workspace_tails,
     ):
         home = module.parents[1] / "homes" / case.__name__
         saves = home / "saves"
@@ -57,6 +58,8 @@ def main(host, worker, module):
 
         if case is check_all:
             case(saves, request, run)
+        elif case is check_workspace_tails:
+            case(saves, snapshots, request, run, worker=worker, manifest=manifest)
         else:
             case(saves, snapshots, request, run)
     assert not any(name.partition(".")[0] in {"core", "games", "debugger"} for name in sys.modules)

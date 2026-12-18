@@ -27,7 +27,7 @@ def host_receipts(worker, host, root):
     copies.mkdir(parents=True)
     src = ROOT / "Modules/hades"
     cases = ("all", "aspects", "backups", "balances", "browse", "interrupted", "mirror", "narrative", "records",
-             "relationships", "resource_editor", "runs", "scalar", "scope_native", "wire_errors")
+             "relationships", "resource_editor", "runs", "scalar", "scope_native", "wire_errors", "workspace_tails")
     for name in (
         "hades_save.py", "hades_save_evidence.py", "hades_save_host_receipts.py",
         *(f"hades_save_{case}.py" for case in cases),
@@ -38,6 +38,8 @@ def host_receipts(worker, host, root):
         )),
     ):
         shutil.copy2(src / "tests/fixtures" / name, copies / name)
+    for name in ("headless_worker.py", "manifest_contract.py"):
+        shutil.copy2(ROOT / "Tools" / name, copies / name)
     (module / "tools").mkdir()
     for name in ("generate_hades_catalog.py", "generate_hades_save_catalog.py"):
         shutil.copy2(src / "tools" / name, module / "tools" / name)
