@@ -40,6 +40,19 @@ from hades_worker_session import check_worker_session
 from unittest.mock import patch
 
 
+def foundation_path(path):
+    """Spell a path as the Swift worker's URL.resolvingSymlinksInPath() does.
+
+    Foundation resolves links and then drops a leading /private when the rest
+    names the same file, so /private/var/x and /var/x both read /var/x. Python
+    keeps whichever spelling TMPDIR used, e.g. /private/var/... under the Mac
+    runner's LaunchDaemon, while hosted runners' /var/folders/... is already short.
+    """
+    resolved = os.path.realpath(path)
+    short = resolved.removeprefix("/private")
+    return short if short != resolved and os.path.realpath(short) == resolved else resolved
+
+
 def queries():
     yield {}
     yield {"language": "en"}
@@ -255,6 +268,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                         reference["detail"] = check["detail"]
                     if reference["id"] in ("nativeMailbox", "rosetta"):
                         reference["status"] = "unknown"
+                    # A selected game is named by its resolved kernel path;
+                    # an unselected install keeps the HOME spelling.
+                    if selected and reference["id"] == "install" and reference["ok"]:
+                        reference["detail"] = foundation_path(reference["detail"])
+                    if selected and reference["id"] == "process" and reference["ok"]:
+                        pid, executable = reference["detailArguments"]
+                        reference["detailArguments"] = [pid, foundation_path(executable)]
                 assert report == oracle, (index, request, {k: (v, oracle[k]) for k, v in report.items() if oracle[k] != v})
             assert actual == expected, (index, request, actual, expected)
         return home, launcher

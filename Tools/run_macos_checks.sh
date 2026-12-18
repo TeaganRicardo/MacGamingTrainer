@@ -39,6 +39,15 @@ if [ "${MGT_MAC_WINDOW_LOCK:-1}" != 0 ] &&
 fi
 
 LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
+# Foundation (URL.resolvingSymlinksInPath) spells /private/var/... and
+# /private/tmp/... without "/private", and hosted runners hand out
+# /var/folders/.... A runner whose TMPDIR starts with /private (the Mac's
+# LaunchDaemon uses /private/var/mgt-ci/...) would otherwise give Python and
+# the Swift workers two spellings of one fixture path. Use the short spelling
+# whenever it names the same directory.
+case "$LANE_TMP" in
+  /private/*) [ "${LANE_TMP#/private}" -ef "$LANE_TMP" ] && LANE_TMP="${LANE_TMP#/private}" ;;
+esac
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
