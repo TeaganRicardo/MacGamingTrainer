@@ -424,7 +424,7 @@ WORKER_PROGRAM = WORKER_SCRIPT  # the whole step: it checks HEAD, then runs the 
 
 
 def run_worker(github: FakeGitHub, repo: Path, merge: str, units: list, *, fail_on: str = "-",
-               child: int = 501, parent_status: str = "in_progress") -> tuple[int, str]:
+               child: int = 501, parent_status: str = "in_progress", archive_profile: str = "") -> tuple[int, str]:
     work = Path(tempfile.mkdtemp(prefix="mgt-worker-", dir=TOOLS))
     (work / "units.json").write_text(json.dumps(units), encoding="utf-8")
     github.runs[f"actions/runs/{PARENT}/attempts/1"] = {"id": PARENT, "run_attempt": 1, "status": parent_status}
@@ -432,7 +432,7 @@ def run_worker(github: FakeGitHub, repo: Path, merge: str, units: list, *, fail_
            "PARENT": str(PARENT), "PARENT_ATTEMPT": "1", "MERGE_SHA": merge, "MGT_RACE_TOKEN": "secret-token",
            "MGT_RACE_UNITS": str(work / "units.json"), "MGT_RACE_PAUSE": "0.01", "MGT_RACE_POLL": "0.2",
            "RUNNER_TEMP": str(work), "RUNNER_NAME": "mgt-mac-ci", "GITHUB_STEP_SUMMARY": str(work / "summary"),
-           "FAIL_ON": fail_on}
+           "FAIL_ON": fail_on, "MGT_ARCHIVE_PROFILE": archive_profile}
     result = subprocess.run(["bash", "-eo", "pipefail", "-c", WORKER_PROGRAM], cwd=repo, env=env, text=True,
                             capture_output=True, timeout=120)
     return result.returncode, result.stdout + result.stderr
@@ -466,6 +466,26 @@ assert claimed_by(github, "tests-alpha-1of1") == PARENT
 log.write_text("", encoding="utf-8")
 code, out = run_worker(github, repo, head, plan, child=502)
 assert code == 0 and log.read_text(encoding="utf-8") == "", out
+
+# A strict-capable worker verifies a fresh ZIP for each package before it succeeds.
+github.close()
+github = FakeGitHub(head)
+os.environ["GITHUB_API_URL"] = github.url
+log.write_text("", encoding="utf-8")
+strict_plan = [*plan[:1], {"id": "diagnostic-gamma", "kind": "diagnostic", "game": "gamma"}]
+code, out = run_worker(github, repo, head, strict_plan, archive_profile="strict-python-lldb-v1")
+assert code == 0, out
+verifier_calls = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("verify ")]
+for call, name in zip(verifier_calls, ("all", "beta", "alpha", "gamma"), strict=True):
+    assert call.startswith(f"verify {name} --archive "), call
+    assert ("MacGamingTrainer.zip" if name == "all" else f"MacGamingTrainer-{name}.zip") in call, call
+    assert call.endswith("--require-python-free --require-lldb-free sdk=27.3"), call
+assert claimed_by(github, "app") == 501 and claimed_by(github, "diagnostic-gamma") == 501
+strict_claims = {unit["id"]: github.commits[github.refs[f"refs/{PREFIX}/{unit['id']}"]]["message"]
+                 for unit in strict_plan}
+assert decided(verdicts(strict_claims, [], {"501": worker(501)}, workers=[501], units=strict_plan)) == "pass"
+assert decided(verdicts(strict_claims, [], {"501": worker(501, step="failure")}, workers=[501],
+                        units=strict_plan)) == "fail"
 
 # A failure fails the step and stops claiming: the rest stays for hosted twins.
 github.close()
@@ -574,7 +594,7 @@ for changes in ({"RUNNER_2_ID": "31"}, {"RUNNER_2_ID": "31", "WINDOW_LOCK": "fal
     assert not ok and "app: fail" in out, (changes, out)
 
 # The attempt-1 gate logs each new set of claim commits for a later rerun.
-assert f"MGT_RACE_CLAIMS " in out
+assert "MGT_RACE_CLAIMS " in out
 ok, out, _ = gate(api_fixtures(mixed_claims, mixed_jobs, {"501": worker(501)}))
 logged_lines = [line for line in out.splitlines() if line.startswith("MGT_RACE_CLAIMS ")]
 assert len(logged_lines) == 1, out
@@ -760,7 +780,8 @@ assert out["workers"] == "[501]" and out["window_lock"] == "false", out
 assert len(log) == 1 and not any("/contents/" in c["url"] for c in log), log
 request = json.loads(log[0]["data"])
 assert request["ref"] == "main" and set(request["inputs"]) == {
-    "parent", "attempt", "pr", "base", "sha", "deadline", "nonce", "worker"}
+    "parent", "attempt", "pr", "base", "sha", "deadline", "nonce", "worker", "archive_profile"}
+assert request["inputs"]["archive_profile"] == "strict-python-lldb-v1"
 go = json.loads((temp / "build2-race-go.json").read_text(encoding="utf-8"))
 assert go["units"] == APP_PLAN and go["workers"] == [{"child": "501", "nonce": request["inputs"]["nonce"], "worker": "1"}]
 # The GO the parent writes is exactly what that worker accepts, and no other.
@@ -790,9 +811,19 @@ for fixtures in ({DISPATCH: {"workflow_run_id": 501}},
 # The gate and rerun_plan rebuild the slots from offer_mac's window_lock output.
 assert PARENT_TEXT.count("WINDOW_LOCK: ${{ needs.offer_mac.outputs.window_lock }}") == 2
 assert PARENT_TEXT.count('--arg window_lock "${WINDOW_LOCK:-false}"') == 2
-# main's worker refuses the dispatch (it predates the race): no GO, hosted twins run everything.
+# A tests-only plan does not require a newer worker.
+tests_only = [unit for unit in APP_PLAN if unit["kind"] == "tests"]
+_, out, log, temp = offer({DISPATCH: {"workflow_run_id": 501}}, UNITS=json.dumps(tests_only))
+assert out["workers"] == "[501]"
+assert "archive_profile" not in json.loads(log[0]["data"])["inputs"]
+assert json.loads((temp / "build2-race-go.json").read_text(encoding="utf-8"))["units"] == tests_only
+# An older worker refuses the new dispatch input: no registered worker or GO;
+# hosted twins retain the original plan.
 _, out, log, temp = offer({})
+assert json.loads(log[0]["data"])["inputs"]["archive_profile"] == "strict-python-lldb-v1"
 assert out["workers"] == "[]" and not (temp / "build2-race-go.json").exists()
+assert decided(verdicts(MAC, [], {"501": worker(501)}, workers=json.loads(out["workers"]))) == "fail"
+assert decided(verdicts(HOSTED, all_twins_won, workers=json.loads(out["workers"]))) == "pass"
 _, out, _, _ = offer({DISPATCH: {"workflow_run_id": PARENT}})
 assert out["workers"] == "[]"
 
