@@ -3,7 +3,6 @@
 from dataclasses import replace
 import json
 import math
-from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
@@ -171,10 +170,6 @@ class DeadCellsAdapter(GameAdapter):
             return {'profiles': profiles}
         if command.startswith('live_'):
             return self._live_command(command, params)
-        if command == 'workshop_catalog':
-            return self._workshop_catalog(params)
-        if command == 'export_workshop':
-            return self._export_workshop(params)
         if command == 'diagnostics':
             report = DiagnosticReportBuilder()
             report.add(
@@ -515,34 +510,6 @@ class DeadCellsAdapter(GameAdapter):
         ):
             raise AdapterError('affix_unavailable', 'deadcells.live.affixUnavailable')
         return self.live.affix(action, slot, token, identifier)
-
-    @staticmethod
-    def _workshop_catalog(params):
-        from .workshop import WorkshopError, catalog
-
-        source = params.get('source')
-        if not isinstance(source, str):
-            raise _invalid_value()
-        try:
-            return catalog(Path(source))
-        except (WorkshopError, OSError) as error:
-            raise AdapterError(
-                'workshop_read_failed', 'deadcells.workshop.readFailed', diagnostic=str(error)
-            ) from error
-
-    @staticmethod
-    def _export_workshop(params):
-        from .workshop import WorkshopError, export
-
-        source, destination, changes = (params.get(key) for key in ('source', 'destination', 'changes'))
-        if not isinstance(source, str) or not isinstance(destination, str) or not isinstance(changes, dict):
-            raise _invalid_value()
-        try:
-            return export(Path(source), Path(destination), changes)
-        except (WorkshopError, OSError) as error:
-            raise AdapterError(
-                'workshop_export_failed', 'deadcells.workshop.exportFailed', diagnostic=str(error)
-            ) from error
 
     def close(self):
         if self._live is not None:

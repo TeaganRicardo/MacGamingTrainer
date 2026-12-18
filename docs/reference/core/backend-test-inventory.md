@@ -48,9 +48,9 @@ and numeric bits, depth and size bounds, bad headers and checksums. Malformed
 documents must emit their exact refusal and produce no edited copy. The old
 Python comparison runs separately over the same outputs.
 
-The Swift editor tests `test_hades_worker_save_reward.py` and
-`test_hades_worker_save_progress.py` now check the written SGB1 header, checksum
-and complete decompressed Lua bytes without the Python backend (#1728).
+The Swift editor progression and reward cases, run separately by
+`test_hades_worker_save_replay.py` after a shared compile, check the written SGB1
+header, checksum and complete decompressed Lua bytes without the Python backend (#1728).
 The synthetic writer supplies the expected quest status, reward balances,
 lifetime totals, permanent traits and companion ranks. The comparison preserves
 duplicate and unknown entries and checks the current run stays untouched.
@@ -197,13 +197,13 @@ and receipt expectations instead of calling the deleted Python Save path.
 | Detached profile compatibility | Hand-authored historical partial profiles load with the old speed bounds normalized and originals unchanged. Three unknown versions, including versions larger than signed and unsigned machine integers, list their exact version and refuse load, overwrite and deletion. A Unicode schema-1 profile with shortcuts reloads after a fresh worker starts. Diagnostics count valid and future rows without treating a corrupt profile as available. |
 | Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
 | `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
-| `test_deadcells_workshop` export rules | Ten rules give hand-computed CastleDB values in one verified `data.cdb`. A no-op value, an unknown rule and a rule with nothing to change refuse with no output and an unchanged source. |
+| Swift Workshop catalog and export parity | Retained 49 independent results, including 18 full archive hashes across two PAK layouts. An in-memory NaN, an exact destination collision, and interrupted export refuse without leaving any new file or changing source bytes. |
 
 The independent Save receipt and profile checks remain in place. Item
-descriptions are Swift-only; the independent offline replay covers the
-retired Python tooltip reader. This does not make the build legacy-free
-or cover the post-#1359 connected lifecycle and real-game acceptance
-needed for #1517.
+descriptions, Workshop catalog and Workshop export use the Swift path.
+The shared CastleDB parser is retained for other Python data readers.
+This does not make the build legacy-free or cover post-#1359 connected
+lifecycle and real-game acceptance needed for #1517.
 
 ### Dead Cells Save codec vectors (#1530)
 

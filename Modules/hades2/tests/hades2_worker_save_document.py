@@ -6,7 +6,6 @@ import struct
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
@@ -14,48 +13,6 @@ from core import lz4_block
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, HadesSaveError, LuaTable, _encode_luabins
 import hades2_raw_corpus as corpus
 from macos_fixture_policy import launch_fixture
-from swift_test_compiler import compile_swift_test
-
-HARNESS = r"""
-import Foundation
-
-let dir = URL(fileURLWithPath: CommandLine.arguments[1])
-let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
-for name in names.sorted() {
-    let file = dir.appendingPathComponent(name)
-    let raw = try Data(contentsOf: file)
-    do {
-        var doc = try Hades2SaveDocument(raw)
-        precondition(!name.hasPrefix("reject-"), name)
-        let original = try doc.encoded()
-        precondition(raw == original, name)
-        if name.hasPrefix("physical-") {
-            let range = doc.header.scalarRanges["timestamp"]!
-            let stamped = try doc.encoded(headerEdits: [range: Data(repeating: 0xff, count: 8)])
-            precondition(raw[8..<12] == stamped[8..<12] && raw[20...] == stamped[20...])
-            let reopened = try Hades2SaveDocument(stamped)
-            precondition(reopened.header.timestamp == UInt64.max)
-            for key in ["Echo", 1] as [Any] {
-                do {
-                    try doc.setScalar(.boolean(false), path: [key], createParent: false)
-                    fatalError("Accepted ambiguous key")
-                } catch Hades2SaveDocument.Lookup.ambiguous {}
-            }
-            let afterRefusals = try doc.encoded()
-            precondition(afterRefusals == raw)
-            try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
-            try doc.encoded().write(to: file.appendingPathExtension("edited"))
-        } else if name.hasPrefix("edit-") {
-            try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
-            try doc.setNumber(53, path: ["GameState", "TotalRequiredEnemyKills"])
-            try doc.encoded().write(to: file.appendingPathExtension("edited"))
-        }
-    } catch {
-        if !name.hasPrefix("reject-") { throw error }
-    }
-}
-"""
-
 
 def header(version):
     return Hades2SaveHeader(version, 0xffff, 2**64 - 1, "Home", 7, 6, 5, 4,
@@ -73,19 +30,13 @@ def synthetic(version):
     return Hades2SaveDocument(header(version), [root, None, -0.0, nan, "\udc80", table([(False, "abc")])])
 
 
-if __name__ == "__main__":
+def exercise(binary):
     with tempfile.TemporaryDirectory(prefix="mgt-h2-save-document-") as directory:
         base = Path(directory)
         cases = base / "cases"
         cases.mkdir()
         for version in (17, 18):
             (cases / f"edit-{version}").write_bytes(synthetic(version).to_bytes())
-        main, binary = base / "main.swift", base / "codec"
-        main.write_text(HARNESS)
-        compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
-            ROOT / "Sources/Backend/Save/SaveFiles.swift", MODULE / "worker/Hades2SaveHeader.swift",
-            MODULE / "worker/Hades2SaveDocument.swift", main,
-        ])
         # A copied stdlib driver generates and exercises this corpus without
         # importing either save implementation. Keep Python's comparison afterward.
         raw = base / "raw"
