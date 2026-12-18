@@ -244,7 +244,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
         capture_output=True,
     )
 
-    shutil.copyfile(MODULE / "backend/runtime/hades.lua", runtime_dir / "hades.lua")
+    shutil.copyfile(MODULE / "runtime/hades.lua", runtime_dir / "hades.lua")
     shutil.copyfile(
         MODULE / supported["referenceDirectory"] / "ui_terminology.json",
         module_dir / "ui_terminology.json",

@@ -66,7 +66,7 @@ for _, case in ipairs({
 end
 print("hades_exit_reroll_ownership_ok")
 '''
-harness = (fixture + journey).replace("RUNTIME", lua_literal(str(ROOT / "Modules/hades/backend/runtime.lua")))
+harness = (fixture + journey).replace("RUNTIME", lua_literal(str(ROOT / "Modules/hades/runtime/hades.lua")))
 harness = harness.replace("DEFINITIONS", lua_literal(runtime_definitions()))
 result = subprocess.run([require_lua52("Hades exit reroll ownership"), "-"],
                         input=harness, text=True, capture_output=True)

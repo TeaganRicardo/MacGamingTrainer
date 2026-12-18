@@ -49,6 +49,10 @@
   ],
   "appResources": [
     {
+      "source": "runtime/hades.lua",
+      "destination": "backend/runtime/hades.lua"
+    },
+    {
       "source": "runtime/symbols.json",
       "destination": "backend/symbols.json"
     },

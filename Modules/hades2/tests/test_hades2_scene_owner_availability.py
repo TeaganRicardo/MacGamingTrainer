@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/backend/runtime/hades.lua"
+RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
 LUA = require_lua52("scene owner availability runtime tests")
 
 HARNESS = r'''

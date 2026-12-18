@@ -60,7 +60,7 @@ for _, retirement in ipairs({ "reassigned", "removed", "same-id" }) do
 end
 print("hades_occurrence_door_ownership_ok")
 '''
-harness = (fixture + journey).replace("RUNTIME", lua_literal(str(ROOT / "Modules/hades/backend/runtime.lua")))
+harness = (fixture + journey).replace("RUNTIME", lua_literal(str(ROOT / "Modules/hades/runtime/hades.lua")))
 harness = harness.replace("DEFINITIONS", lua_literal(runtime_definitions()))
 result = subprocess.run([require_lua52("Hades occurrence door ownership"), "-"],
                         input=harness, text=True, capture_output=True)
