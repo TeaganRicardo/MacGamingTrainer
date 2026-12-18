@@ -2,13 +2,15 @@
 
 import json
 from pathlib import Path
+import shutil
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
 
 from reference_module_project import MODULE_ID, create_project, stage_project, tool
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "Tools"))
 from package_app import app_build_identity
 
 
@@ -170,9 +172,55 @@ def test_swift_build_data_does_not_require_a_python_package():
         assert payload.name in invalid.stderr
 
 
+def test_command_codegen_without_legacy_backend() -> None:
+    """Run the generator with no Backend and no module adapter Python packages."""
+    with TemporaryDirectory(prefix="mgt-cmd-json-") as tmp:
+        bare = Path(tmp)
+        tools = bare / "Tools"
+        tools.mkdir()
+        for name in ("generate_module_commands.py", "module_inventory.py", "command_metadata.py"):
+            shutil.copyfile(ROOT / "Tools" / name, tools / name)
+        modules = bare / "Modules"
+        sources = [*sorted((ROOT / "Modules").glob("*/module.json")),
+                   ROOT / "ContractFixtures/reference_module/module.json"]
+        checked_in = {}
+        for manifest in sources:
+            raw = json.loads(manifest.read_text())
+            module = modules / raw["id"]
+            frontend = Path(raw["frontend"]["sourceDirectory"])
+            filename = raw["commandContract"]["enumName"] + ".generated.swift"
+            target = module / frontend / "Generated" / filename
+            target.parent.mkdir(parents=True)
+            checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
+            shutil.copyfile(manifest, module / "module.json")
+            shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
+            locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
+            for asset in raw.get("appResources", ()):
+                if asset["destination"] in locale_files:
+                    locale = Path(asset["source"])
+                    (module / locale).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(manifest.parent / locale, module / locale)
+        assert not (bare / "Backend").exists() and not list(modules.rglob("*.py"))
+
+        def generate(*args):
+            return subprocess.run([sys.executable, "-I", "-B", tools / "generate_module_commands.py", *args],
+                                  cwd=bare, capture_output=True, text=True)
+
+        result = generate("--all")
+        assert result.returncode == 0, result.stderr
+        assert {path: path.read_bytes() for path in checked_in} == checked_in
+        assert generate("--check").returncode == 0
+
+        metadata = modules / MODULE_ID / "commands.json"
+        metadata.unlink()
+        missing = generate("--all")
+        assert missing.returncode == 2 and "commands.json" in missing.stderr, missing
+
+
 if __name__ == "__main__":
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()
     test_swift_build_data_does_not_require_a_python_package()
+    test_command_codegen_without_legacy_backend()
     print("build_input_contract_ok")

@@ -120,6 +120,10 @@ private func checkProvider() throws {
         ]
         for (key, bytes) in originals { try bytes.write(to: service.live(key).url) }
         let doc = try presets.dispatch("save_editor_open", params: ["source": source.identity, "target": target.identity])
+        let sourceIdentity = source.identity.merging(["kind": "currentFile"]) { _, new in new }
+        // SHA-256 of the independently authored source bytes above.
+        let sourceSHA = "05cb49d1fb8429e6bfed1a4ead2625a7adb154f933cc1acb0c9f6217ff0a4c72"
+        precondition(doc["source"] as? [String:String] == sourceIdentity && doc["sourceSHA256"] as? String == sourceSHA)
         let context = doc.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
         func command(_ action: String, _ params: SaveObject = [:]) throws -> SaveObject {
             try presets.dispatch("save_editor_" + action, params: context.merging(params) { _, new in new })
@@ -149,11 +153,22 @@ private func checkProvider() throws {
         let receipt = try command("apply")
         precondition(receipt["verified"] as? Bool == true && receipt["target"] as? [String:String] == target.identity)
         precondition(receipt["hot"] as? Bool == true && receipt["runtimeReloaded"] as? Bool == false)
+        precondition(receipt["applied"] as? Bool == true && receipt["fileCount"] as? Int == 1
+            && receipt["changeCount"] as? Int == 1)
+        precondition(receipt["source"] as? [String:String] == sourceIdentity && receipt["sourceSHA256"] as? String == sourceSHA)
         let checkpoint = receipt["previousSnapshotId"] as! String
         let saved = try service.read(target, snapshotID: checkpoint)
         precondition(saved == originals[target])
         let expected = Data(#"{"startingMoney":321,"opaque":18446744073709551617}"#.utf8)
+        // SHA-256 of the expected installed bytes, not a digest taken from the receipt.
+        let installedSHA = "515dff271fc9eff95690de93d7ade4b3c7a4e491793cf6bb94cf97b4f9abb787"
+        precondition(receipt["installedSHA256"] as? String == installedSHA)
         try checkFiles(targetBytes: expected)
+        let reopened = try presets.dispatch("save_editor_open", params: ["source": target.identity])
+        precondition(reopened["sourceSHA256"] as? String == installedSHA)
+        let archived = try presets.dispatch("save_editor_open", params: ["source": target.identity, "snapshotId": checkpoint])
+        precondition(archived["target"] is NSNull && archived["sourceSHA256"] as? String ==
+            "1cfbbb82f5a0128e3ca2dfbfb91c6d645f222583e6aecd5b86f78321c297cc6b")
     }
     let inventory = try run("inventory")
     precondition(inventory["defaultSource"] as? [String:String] == slot)
