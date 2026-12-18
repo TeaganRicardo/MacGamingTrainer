@@ -47,10 +47,15 @@ def exercise(binary):
         }}))
         (base / "external-target.sav").write_bytes(build_save(999, "external-newer-target"))
         (base / "external-source.sav").write_bytes(build_save(88, "later-live-source"))
+        (base / "external-target-second.sav").write_bytes(build_save(700, "do-not-rebase"))
 
         launch_fixture([binary, base, "workspace"], journey="hades.save_workspace", provisional=True,
                        env=dict(os.environ, HOME=str(base)), check=True)
         check_edited_save(base / "first-write.sav", roots(root_state(18)))
+        for name, balance in (("second-write", 18), ("cold-write", 19), ("hot-retry", 32)):
+            continued = root_state(balance)
+            continued["GameState"]["Resources"]["GiftPoints"] = 7
+            check_edited_save(base / f"{name}.sav", roots(continued))
         check_edited_save(saves / "Profile2.sav", roots(root_state(81)))
         check_edited_save(base / "after-unset.sav", roots(authority({"B": 2, "C": 3})))
         check_edited_save(saves / "Profile4.sav", roots(authority({"Replacement": 17})))

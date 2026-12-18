@@ -3,8 +3,16 @@ import Foundation
 func saveWorkspace() throws {
     let base = WorkerConfiguration.manifestURL.deletingLastPathComponent()
     let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
+    let saves = base.appendingPathComponent("saves")
+    var hot = true, launchAfterStaging = false
+    func hasStagedReplacement() throws -> Bool {
+        try FileManager.default.contentsOfDirectory(atPath: saves.path).contains { $0.hasPrefix(".trainer-hot-save-") }
+    }
     let worker = try WorkerSave(dataDirectory: base.appendingPathComponent("trainer"),
-                                codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { true })
+                                codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: {
+        if launchAfterStaging, try hasStagedReplacement() { hot = true }
+        return hot
+    })
     let sourceKey = SaveKey(rootID: "main", relativePath: "Profile1.sav")
     let targetKey = SaveKey(rootID: "main", relativePath: "Profile2.sav")
     let sourceURL = base.appendingPathComponent("saves/\(sourceKey.relativePath)")
@@ -21,8 +29,8 @@ func saveWorkspace() throws {
         input["baselineGeneration"] = session["baselineGeneration"]
         return try worker.hades("save_editor_" + operation, params: input)
     }
-    func stage(_ session: SaveObject, _ amount: Double) throws -> SaveObject {
-        try request("stage", session, ["entryId": resource, "operation": "set",
+    func stage(_ session: SaveObject, _ amount: Double, entry: String = "resource:MetaPoints") throws -> SaveObject {
+        try request("stage", session, ["entryId": entry, "operation": "set",
                                       "value": HadesLuaValue.number(bits: amount.bitPattern).typed])
     }
 
@@ -75,19 +83,71 @@ func saveWorkspace() throws {
         precondition(failure.code == "stale_baseline" && failure.presentation == "host.saveEditor.staleBaseline")
     }
 
-    // A backup workspace remains independent of the live source and first editor.
+    // Keep the first edit in the workspace even if both live files changed.
     try newerSource.write(to: sourceURL)
+    let foreign = try Data(contentsOf: base.appendingPathComponent("external-target-second.sav"))
+    try foreign.write(to: targetURL)
+    _ = try stage(receipt, 7, entry: "resource:GiftPoints")
+    let invalidFlags: [Any] = [NSNull(), 1, "true", [Int](), [String: String]()]
+    for invalid in invalidFlags {
+        do {
+            _ = try request("apply", receipt, ["allowRunning": invalid])
+            preconditionFailure("A non-boolean allowRunning was accepted.")
+        } catch let failure as WorkerFailure {
+            precondition(failure.code == "invalid_request" && failure.diagnostic == "Invalid allowRunning.", "\(failure)")
+        }
+    }
+    let retained = try request("review", receipt)
+    let beforeSecond = try Data(contentsOf: targetURL)
+    precondition(retained["count"] as? Int == 1 && beforeSecond == foreign)
+    let second = try request("apply", receipt)
+    let secondBytes = try Data(contentsOf: targetURL)
+    let secondID = second["previousSnapshotId"] as! String
+    let secondCheckpoint = try worker.service.read(targetKey, snapshotID: secondID)
+    precondition(second["verified"] as? Bool == true && second["hot"] as? Bool == true)
+    precondition(second["sourceSHA256"] as? String == saveHash(original) && secondCheckpoint == foreign)
+    try secondBytes.write(to: base.appendingPathComponent("second-write.sav"))
+
+    hot = false
+    _ = try stage(second, 19)
+    let cold = try request("apply", second)
+    let coldBytes = try Data(contentsOf: targetURL)
+    precondition(cold["verified"] as? Bool == true && cold["hot"] as? Bool == false)
+    try coldBytes.write(to: base.appendingPathComponent("cold-write.sav"))
+
+    _ = try stage(cold, 32)
+    launchAfterStaging = true
+    do {
+        _ = try request("apply", cold)
+        preconditionFailure("A cold Apply published after a simulated late launch.")
+    } catch let failure as WorkerFailure {
+        precondition(failure.code == "save_target_running" && hot, "\(failure)")
+    }
+    launchAfterStaging = false
+    let untouched = try Data(contentsOf: targetURL)
+    let pendingAfterLaunch = try request("review", cold)
+    let stageRemains = try hasStagedReplacement()
+    precondition(untouched == coldBytes && !stageRemains)
+    precondition(pendingAfterLaunch["count"] as? Int == 1 &&
+                 pendingAfterLaunch["baselineGeneration"] as? String == cold["baselineGeneration"] as? String)
+    let retry = try request("apply", cold)
+    let retryBytes = try Data(contentsOf: targetURL)
+    precondition(retry["verified"] as? Bool == true && retry["hot"] as? Bool == true &&
+                 retry["runtimeReloaded"] as? Bool == false && retry["sourceSHA256"] as? String == saveHash(original))
+    try retryBytes.write(to: base.appendingPathComponent("hot-retry.sav"))
+
+    // A backup workspace remains independent of the live source and first editor.
     let backupBytes = try worker.service.read(sourceKey, snapshotID: backupID)
     let backupReview = try stage(backupSession, 81)
     precondition(backupBytes == original && backupReview["count"] as? Int == 1)
     let selected = try request("target", backupSession, ["target": target])
     let restored = try request("apply", selected)
     let previousID = restored["previousSnapshotId"] as! String
-    let capturedFirst = try worker.service.read(targetKey, snapshotID: previousID)
+    let capturedRetry = try worker.service.read(targetKey, snapshotID: previousID)
     let liveSource = try Data(contentsOf: sourceURL)
     precondition(restored["verified"] as? Bool == true && restored["sourceSHA256"] as? String == saveHash(original))
     precondition(restored["source"] as? [String: String] == backupSession["source"] as? [String: String])
-    precondition(capturedFirst == installed && liveSource == newerSource)
+    precondition(capturedRetry == retryBytes && liveSource == newerSource)
     let input = SaveKey(rootID: "main", relativePath: "Profile3.sav")
     let output = SaveKey(rootID: "main", relativePath: "Profile4.sav")
     func openAuthority() throws -> SaveObject {
