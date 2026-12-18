@@ -14,7 +14,6 @@ from reference_module_project import MODULE_ID, ROOT, create_project, tool
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import runtime_source_files
 
-MGT_PLATFORM = "both"
 
 
 def validate(checkout, *arguments, save_contract=False):

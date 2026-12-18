@@ -71,4 +71,5 @@ def exercise(binary):
         assert len(actual) == len(expected)
         for index, (left, right) in enumerate(zip(actual, expected)):
             assert left == right, (index, left, right)
-        print(f"Hades II Swift Save: {len(actual)} active-source and snapshot label cases match")
+        print(f"Hades II Swift Save: {len(actual)} active-source and snapshot label cases match; "
+              "112-field owner pagination and bilingual relationship labels passed")

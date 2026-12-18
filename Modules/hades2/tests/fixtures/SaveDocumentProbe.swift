@@ -27,6 +27,21 @@ func saveDocument() throws {
                 precondition(afterRefusals == raw)
                 try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
                 try doc.encoded().write(to: file.appendingPathExtension("edited"))
+            } else if name.hasPrefix("named-") {
+                // Header-only reads and full documents must expose the same fields.
+                let version: UInt16 = name == "named-17" ? 17 : 18
+                for header in [try Hades2SaveHeader(raw), doc.header] {
+                    precondition(header.version == version && header.flags == 3, name)
+                    precondition(header.timestamp == 0x0102030405060708 && header.location == "Crossroads", name)
+                    precondition(header.completedRuns == 42 && header.metaPoints == 314, name)
+                    precondition(header.shrinePoints == 9 && header.grasp == 30, name)
+                    precondition(header.cosmetics == (version == 18 ? 17 : nil), name)
+                    precondition(header.cosmeticsSlot.count == (version == 18 ? 4 : 0), name)
+                    precondition(header.easyMode == 0 && header.hardMode == 1, name)
+                    precondition(header.notable == ["GameState", "CurrentRun"], name)
+                    precondition(header.mapName == "Hub_Main" && header.nextMapName == "F_Opening01", name)
+                }
+                print("\(name): checked golden SGB1 fields and exact round trip")
             } else if name.hasPrefix("edit-") {
                 try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
                 try doc.setNumber(53, path: ["GameState", "TotalRequiredEnemyKills"])

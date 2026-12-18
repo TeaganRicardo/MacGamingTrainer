@@ -8,7 +8,7 @@ from core.protocol import JsonlRequestRouter
 from games.hades2.adapter import Hades2Adapter
 from games.hades2.recovery import Hades2RecoveryJournal
 from hades2_adapter_fixture import hades2_adapter_context
-from test_hades2_durable_recovery import FixtureTransport
+from hades2_durable_recovery_fixture import FixtureTransport
 from hades2_worker_recovery import change, failed_observation, receipt, replacement, snapshot
 
 

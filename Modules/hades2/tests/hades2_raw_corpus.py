@@ -12,6 +12,25 @@ def header(version):
     return struct.pack("<HHQ", version, 3, 42) + bytes(20) + (bytes(4) if version == 18 else b"") + bytes(14)
 
 
+def named_header(version):
+    # Non-zero golden fields that expose misaligned v17/v18 counters and names.
+    def text(value):
+        return struct.pack("<I", len(value)) + value
+
+    return (
+        struct.pack("<HHQ", version, 3, 0x0102030405060708)
+        + text(b"Crossroads")
+        + struct.pack("<IIII", 42, 314, 9, 30)
+        + (struct.pack("<I", 17) if version == 18 else b"")
+        + b"\x00\x01"
+        + struct.pack("<I", 2)
+        + text(b"GameState")
+        + text(b"CurrentRun")
+        + text(b"Hub_Main")
+        + text(b"F_Opening01")
+    )
+
+
 def payload(seconds):
     # Two roots. The first allocates one array slot + five hash entries.
     # Keep duplicate strings, boolean vs numeric keys, NaN payload, binary string
@@ -73,6 +92,8 @@ def bounded_document(size):
 def accepted():
     for version in (17, 18):
         yield f"physical-{version}", original(version)
+        block = literal_lz4(payload(7.25))
+        yield f"named-{version}", with_checksum(named_header(version) + struct.pack("<I", len(block)) + block)
     yield "empty-root", container(17, literal_lz4(b"\x01" + EMPTY_TABLE))
     yield "max-roots", container(18, literal_lz4(b"\xff" + EMPTY_TABLE + b"1" * 254))
     yield "max-length", bounded_document(MAX_DECODED_BYTES)

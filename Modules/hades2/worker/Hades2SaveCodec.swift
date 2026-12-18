@@ -647,7 +647,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
             // Two scenery IDs have no conversation. They are visible only if
             // stored; zero removes the key even though its value is raw-typed.
             // Retain the typed zero solely for this transaction's readback.
-            if entryID.hasPrefix("interaction:"), Hades2SaveRelationships.storedOnly.contains(record.path[2] as! String),
+            if entryID.hasPrefix("interaction:"), Hades2SaveRelationshipLabels.storedOnly.contains(record.path[2] as! String),
                let value = record.value, Hades2SaveRelationships.removesStored(value) {
                 removedInteractions[entryID] = value
                 draft.writes.append((entryID, record.path, nil, false))

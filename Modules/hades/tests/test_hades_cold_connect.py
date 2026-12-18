@@ -13,7 +13,6 @@ from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_swift_worker import worker_inputs  # noqa: E402
 
-MGT_PLATFORM = "both"
 
 
 class Captured(PersistentGameLua):

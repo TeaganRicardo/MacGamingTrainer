@@ -34,7 +34,7 @@ PYTHONPATH=tests python3 -B -c 'from reference_module_project import create_proj
 python3 "$scratch/project/Tools/build_swift_worker.py" reference_fixture --output "$scratch/reference-worker"
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-smoke
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-save
-python3 tests/test_headless_backend.py "$scratch/reference-worker"
+python3 tests/headless_backend_fixture.py "$scratch/reference-worker"
 ```
 
 A development build at the same output path works without changing the runner.
