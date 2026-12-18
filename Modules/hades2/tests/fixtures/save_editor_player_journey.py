@@ -13,13 +13,44 @@ import sys
 import time
 from pathlib import Path
 
-from core.adapter import GameAdapterContext
+from core.adapter import GameAdapter, GameAdapterContext
 from core.module_manifest import SaveManagementSpec, SaveRootSpec
 from core.protocol import JsonlRequestRouter
+from games.hades2.adapter import Hades2Adapter
+from games.hades2.command_contract import Hades2CommandContract
 from games.hades2.config import MODULE_MANIFEST
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hades2_save import SaveOnlyAdapter, document
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fixtures.hades2_save import document
+
+
+class SaveOnlyAdapter(Hades2Adapter):
+    def __init__(self, context, game_path=None):
+        # Deliberately skip Hades runtime/debugger initialization. Inherited
+        # Save methods still use the real command/workspace/service owners.
+        GameAdapter.__init__(self, context)
+        self._explicit_game_path = Path(game_path) if game_path is not None else None
+        self._game_path = self._explicit_game_path
+        self.command_contract = Hades2CommandContract(self)
+        self.save_workspaces = self._create_save_workspaces()
+
+    def dispatch(self, command, params, request_id):
+        if not command.startswith("save_editor_"):
+            raise AssertionError("native Save fixture attempted a non-Save command")
+        return self.command_contract.dispatch(command, params, request_id)
+
+    def metadata(self):
+        return GameAdapter.metadata(self)
+
+    def state_for_error(self):
+        # This fixture has no target runtime state to project on a Save error.
+        return None
+
+    def reply_replayed(self):
+        pass
+
+    def close(self):
+        self.save_workspaces.clear()
 
 
 def main():
@@ -31,12 +62,14 @@ def main():
         raise RuntimeError("native Save fixture requires its disposable root marker")
     saves = base / "saves"
     saves.mkdir()
-    original = document(10, "fixed-source")
-    target = document(900, "initial-target")
+    variants = dict(records=os.environ.get("MGT_SAVE_JOURNEY_RECORDS") == "1",
+                    container=os.environ.get("MGT_SAVE_CONTAINER_FIXTURE") == "1")
+    original = document(10, "fixed-source", **variants)
+    target = document(900, "initial-target", **variants)
     (saves / "Profile1.sav").write_bytes(original)
     (saves / "Profile2.sav").write_bytes(target)
     (base / "source-original.sav").write_bytes(original)
-    (base / "target-newer.sav").write_bytes(document(999, "external-newer-target"))
+    (base / "target-newer.sav").write_bytes(document(999, "external-newer-target", **variants))
     profile = b"Profile1"
     (saves / "activeProfile").write_bytes(b"SGB1" + struct.pack("<I", len(profile)) + profile)
     (base / "initial.json").write_text(json.dumps({

@@ -26,7 +26,8 @@ from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, Lua
 from games.hades2.save_provider import Hades2SaveProvider  # noqa: E402
 from games.hades2.save_workspace import Hades2SaveWorkspace  # noqa: E402
 from hades2_adapter_fixture import hades2_adapter_context  # noqa: E402
-from hades2_save import SaveOnlyAdapter, document  # noqa: E402
+from hades2_save import document  # noqa: E402
+from save_editor_player_journey import SaveOnlyAdapter  # noqa: E402
 
 assert issubclass(Hades2SaveWorkspace, CoreSaveWorkspace)
 
