@@ -183,10 +183,17 @@ extension CoreSaveService {
         try verifyTargets()
         _ = try ensureStorage(create: true)
         _ = try saveDirectory(transactions, create: true)
-        let root = URL(fileURLWithPath: transactions.savePhysicalPath)
-            .appendingPathComponent(".rollback-" + saveNonce(), isDirectory: true)
+        let parent = URL(fileURLWithPath: transactions.savePhysicalPath)
+        let nonce = saveNonce()
+        // A partial capture has not touched a live save. Only publish a rollback
+        // folder once the complete baseline and selected targets are durable.
+        var root = parent.appendingPathComponent(".capture-" + nonce, isDirectory: true)
+        let published = parent.appendingPathComponent(".rollback-" + nonce, isDirectory: true)
         guard mkdir(root.path, 0o700) == 0 else { throw savePOSIXError() }
-        let marker = root.appendingPathComponent("unresolved-targets.json")
+        let owner = try SaveDirectory(root: root)
+        guard flock(owner.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        defer { withExtendedLifetime(owner) {} }
+        var marker: URL { root.appendingPathComponent("unresolved-targets.json") }
         var changes = [SaveChange]()
         var checkpoint: SaveSnapshot?
         var paths = [SaveKey: String]()
@@ -205,7 +212,6 @@ extension CoreSaveService {
             if let owned, !owned.isSubset(of: baseline.keys) {
                 throw SaveFailure.changed("The selected save is no longer present.")
             }
-            let sources = Dictionary(uniqueKeysWithValues: (snapshot?.files ?? capture.files).map { ($0.key, $0) })
             for key in desired.keys.sorted() + keys.subtracting(desired.keys).sorted() {
                 changes.append(try SaveChange(file: live(key), baseline: baseline[key], desired: desired[key]))
             }
@@ -226,7 +232,13 @@ extension CoreSaveService {
             try writeSaveJSON(recoveryMarker(paths: paths, baseline: baseline), at: marker)
             try writeSaveJSON(["reason": "Interrupted save transaction.", "files": changes.map(\.note)],
                               at: root.appendingPathComponent("hot-files.json"))
+            try saveMove(AT_FDCWD, root.path, published.path)
+            root = published
             BackendFiles.syncDirectory(transactions)
+            let sourceFiles = snapshot?.files ?? capture.files.map { copy in
+                SaveFile(key: copy.key, url: root.appendingPathComponent("files/" + copy.key.rootID + "/" + copy.key.relativePath))
+            }
+            let sources = Dictionary(uniqueKeysWithValues: sourceFiles.map { ($0.key, $0) })
             for change in changes {
                 let key = change.file.key
                 if let source = sources[key] { try change.stage(source, data: edits[key]) }

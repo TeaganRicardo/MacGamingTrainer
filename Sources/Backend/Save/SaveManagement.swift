@@ -3,6 +3,10 @@ import Foundation
 extension CoreSaveService {
     private var staged: URL { saveRoot.appendingPathComponent("staged-restore.json") }
 
+    private func withStagedLock<T>(_ body: () throws -> T) throws -> T {
+        try BackendFiles.withLock(at: saveRoot.appendingPathComponent(".staged-restore.lock"), body)
+    }
+
     private func claims() throws -> [URL] {
         guard try ensureStorage() else { return [] }
         return try FileManager.default.contentsOfDirectory(at: saveRoot, includingPropertiesForKeys: nil)
@@ -65,21 +69,25 @@ extension CoreSaveService {
         guard spec.stagedRestore else {
             throw SaveFailure("staged_unavailable", "host.save.error.stagedUnavailable", "Staging is unavailable.")
         }
-        guard try claims().isEmpty else {
-            throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
-        }
         _ = try snapshot(id)
-        var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
-        try writeSaveJSON(intent, at: staged)
-        intent["staged"] = true
-        return intent
+        return try withStagedLock {
+            guard try claims().isEmpty else {
+                throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
+            }
+            var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
+            try writeSaveJSON(intent, at: staged)
+            intent["staged"] = true
+            return intent
+        }
     }
 
     func restore(_ id: String, preserve: Bool) throws -> SaveObject {
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id, preserve: preserve) }
-        if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
+        try withStagedLock {
+            if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
+        }
         do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
         catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
             guard try hot || running() else { throw failure }
@@ -98,8 +106,19 @@ extension CoreSaveService {
         }
         let source = try snapshot(id)
         let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
-        try FileManager.default.moveItem(at: staged, to: claim)
-        BackendFiles.syncDirectory(saveRoot)
+        // A different worker may have restaged while readiness or the snapshot
+        // was checked. A stale apply must not consume that replacement.
+        let claimed = try withStagedLock {
+            guard try claims().isEmpty, try saveStat(staged) != nil else { return false }
+            let marker = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
+            guard marker["snapshotId"] as? String == id,
+                  saveBool(marker["preserveCurrent"]) == saveBool(intent["preserveCurrent"]),
+                  marker["stagedAt"] as? String == intent["stagedAt"] as? String else { return false }
+            try FileManager.default.moveItem(at: staged, to: claim)
+            BackendFiles.syncDirectory(saveRoot)
+            return true
+        }
+        guard claimed else { return ["applied": false] }
         let result: SaveObject
         do {
             result = try transact(snapshot: source, preserve: intent["preserveCurrent"] as! Bool, record: { previous in
@@ -109,7 +128,7 @@ extension CoreSaveService {
         } catch let failure as SaveFailure where failure.code == "rollback_failed" {
             throw failure
         } catch {
-            try FileManager.default.moveItem(at: claim, to: staged)
+            try withStagedLock { try FileManager.default.moveItem(at: claim, to: staged) }
             throw error
         }
         // A committed write is still a success when durable acknowledgement
@@ -175,12 +194,15 @@ extension CoreSaveService {
             answer["operation"] = try restore(id(), preserve: preserve)
         case "core.save.cancel_staged":
             try empty()
-            var markers = try claims()
-            if try saveStat(staged) != nil { markers.append(staged) }
-            for url in markers {
-                guard unlink(url.path) == 0 else { throw savePOSIXError() }
+            guard try ensureStorage() else { answer["operation"] = ["cancelled": false]; break }
+            answer["operation"] = try withStagedLock {
+                var markers = try claims()
+                if try saveStat(staged) != nil { markers.append(staged) }
+                for url in markers {
+                    guard unlink(url.path) == 0 else { throw savePOSIXError() }
+                }
+                return ["cancelled": !markers.isEmpty]
             }
-            answer["operation"] = ["cancelled": !markers.isEmpty]
         case "core.save.apply_staged":
             answer["operation"] = try applyStaged(expected: params.isEmpty ? nil : id())
         default: throw SaveFailure.request("Unknown save command.")
