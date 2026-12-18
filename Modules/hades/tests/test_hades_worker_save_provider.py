@@ -1,21 +1,15 @@
-"""Compare the Hades Swift provider and SGB1 codec with Python in a single fixture."""
+"""Verify the Hades Swift Save provider and SGB1 codec against an independent byte oracle."""
 
-import json
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 MGT_PLATFORM = "macos"
-ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
-from core import lz4_block
-from save_conformance import check_bytes
-from core.save_resolution import ResolvedSaveFile, SaveProviderContext
-from games.hades.save_provider import HadesSaveProvider, editor_files
-from games.hades.save_document import HadesSaveDocument, SaveFormatError, encode_lua
-from hades_save import container, lua
-from hades_save_provider_contract import APPENDED, CREATED, EXTRA_ROOTS, MARKERS, NAMES, PHYSICAL, PHYSICAL_SAVE, cases
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parents[2]
+sys.path[:0] = [str(ROOT / "tests"), str(TESTS), str(TESTS / "fixtures")]
+from hades_save_provider_contract import CREATED, MARKERS, NAMES, cases
 from macos_fixture_policy import launch_fixture
 from hades_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test
@@ -72,16 +66,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
         ROOT / "Sources/Backend/Save/SaveFiles.swift",
         ROOT / "Modules/hades/worker/HadesSaveProvider.swift", ROOT / "Modules/hades/worker/HadesSaveDocument.swift", harness,
     ])
-    expected = []
-    provider = HadesSaveProvider(SaveProviderContext(ROOT / "Modules/hades"))
     for index, marker in enumerate(MARKERS):
         case = slots / f"{index:02}"
         case.mkdir(parents=True)
         if marker is not None:
             (case / "activeProfile").write_bytes(marker)
-        files = tuple(ResolvedSaveFile("main", name, case / name) for name in NAMES)
-        expected.append({"editor": editor_files(files), "snapshot": provider.describe_snapshot(files, CREATED),
-                         "members": [name for _, name in provider.resolve({"main": case}, files)]})
     documents = root / "documents"
     documents.mkdir()
     paths = [documents / f"{index:02}" for index in range(len(inputs))]
@@ -92,31 +81,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
     independent = root / "oracle"
     independent.mkdir()
     for name in ("hades_save.py", "hades_save_provider_contract.py"):
-        shutil.copy2(Path(__file__).parent / "fixtures" / name, independent)
+        shutil.copy2(TESTS / "fixtures" / name, independent)
     (root / "results.json").write_bytes(result.stdout)
     launch_fixture([sys.executable, "-I", "-S", str(independent / "hades_save_provider_contract.py"), root],
                    cwd=independent, journey="hades.save_provider", budgets=JOURNEY_BUDGETS, check=True)
-    output = json.loads(result.stdout)
-    assert output["cases"] == expected
-    print(f"Hades Swift Save: {len(MARKERS)} active-profile cases match")
-    for data, path, status in zip(inputs, paths, output["statuses"], strict=True):
-        try:
-            document = HadesSaveDocument.from_bytes(data)
-        except SaveFormatError as error:
-            assert data != PHYSICAL_SAVE, error
-            assert status == f"{error.code} {error.presentation}", (path.name, status, error)
-            continue
-        assert status == "ok", (path.name, status)
-        document.header.completed_runs += 1
-        assert path.with_suffix(".header").read_bytes() == document.to_bytes()
-        document.lua_values.append(APPENDED.decode("utf-8", "surrogateescape"))
-        edited = path.with_suffix(".edited").read_bytes()
-        if data == PHYSICAL_SAVE:
-            offset = len(container(b"", compressed=b""))
-            roots = (PHYSICAL, *EXTRA_ROOTS, APPENDED)
-            expected_lua = bytes([len(roots)]) + b"".join(lua(root) for root in roots)
-            check_bytes("preserved roots and append", lz4_block.decompress(edited[offset:], 4096), expected_lua)
-        actual = HadesSaveDocument.from_bytes(edited)
-        assert actual.header == document.header
-        assert encode_lua(actual.lua_values) == encode_lua(document.lua_values)
-    print(f"Hades Swift SGB1: {len(inputs)} full roundtrip and rejection cases match")

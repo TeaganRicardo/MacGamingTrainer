@@ -1,4 +1,4 @@
-"""Hades I native save members use generic verified hot backup and restore."""
+"""Hades I save members use generic verified hot backup and restore."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -10,14 +10,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'Backend'))
 
 from core.module_manifest import GameModuleManifest
-from core.save_resolution import ResolvedSaveFile, SaveProviderContext
 from core.save_service import CoreSaveService
-from games.hades.save_provider import HadesSaveProvider
 
 
 manifest = GameModuleManifest.load(ROOT / 'Modules/hades/module.json')
 assert manifest.module_protocol_version == 10
-assert manifest.save_management.provider == 'games.hades.save_provider:HadesSaveProvider'
+assert manifest.save_management.provider is None
 assert manifest.save_management.restore_policy == 'hotPreferred'
 assert manifest.save_management.staged_restore
 
@@ -43,7 +41,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-') as directory:
     assert {row.relative_path for row in service.resolved_files()} == set(files)
     target = service.backup()
     assert service.list_state()['snapshots'][0]['valid']
-    assert target['localizedPresentation']['en']['details'] == ['Save Slot 1']
     for name in files:
         if name != 'activeProfile':
             (saves / name).write_bytes(b'changed:' + name.encode())
@@ -58,14 +55,5 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-') as directory:
     previous = service.store.load_verified_snapshot(restored['previousSnapshotId'])
     assert (previous['root'] / 'files/main/Profile1.sav').read_bytes() == b'changed:Profile1.sav'
 
-    provider = HadesSaveProvider(SaveProviderContext(manifest.source_path.parent))
-    rows = (ResolvedSaveFile('main', 'activeProfile', saves / 'activeProfile'),)
-    description = provider.describe_snapshot(rows, '2026-10-25T15:42:00')
-    assert description['defaultName'] == '2026-10-25 15:42 · 存档 1'
-    assert description['localizedPresentation']['en']['name'] == '2026-10-25 15:42 · Save Slot 1'
-    (saves / 'activeProfile').write_bytes(b'not-an-active-profile')
-    assert provider.describe_snapshot(rows, '2026-10-25T15:42:00')['defaultName'] is None
-    (saves / 'activeProfile').write_bytes(b'SGB1' + struct.pack('<I', 10) + b'../Profile')
-    assert provider.describe_snapshot(rows, '2026-10-25T15:42:00')['defaultName'] is None
 
 print('hades_save_provider_ok')

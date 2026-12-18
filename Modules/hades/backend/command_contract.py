@@ -63,7 +63,6 @@ _COMMAND_SPECS = (
         trusted=False,
         owner=True,
     ),
-    _spec("catalog", inner=0.0, trusted=False),
     _spec("diagnostics"),
     _spec("list_profiles", inner=0.0, trusted=False),
     _spec("manage_newer_profile", inner=0.0, trusted=False),
