@@ -6,21 +6,23 @@ name: Build 2 macOS
 on:
   push:
     branches: [main]
-  # Run on main to seed shared caches for subsequent PRs.
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
   pull_request:
     types: [opened, reopened, synchronize, labeled]
 
 env:
   MGT_PACKAGING_SDK: "27.2"
-  MGT_CI_FULL: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  MGT_CI_FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
   contents: read
 
 concurrency:
-  # Keep each main push independently runnable; a newer push must not replace a queued full check.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  # A main push replaces only a waiting push. Its scope is its own before..head,
+  # not a receipt for skipped SHAs; nightly and manual runs check every scope.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -35,17 +37,26 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Decide what to run
         id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           base=HEAD
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # A pull_request checkout is the merge commit, so HEAD^1 is the base.
             base=HEAD^1
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE" != "$GITHUB_SHA" ] &&
+               [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] && git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
+              base="$PUSH_BEFORE"
+            else
+              export MGT_CI_FULL=1
+            fi
           fi
-          plan="$(python3 Tools/ci_scope.py --base "$base" --plan)"
+          plan="$(python3 Tools/ci_scope.py --base "$base" --macos-plan)"
           run="$(jq -r '.run' <<< "$plan")"
           app="$(jq -r '.app' <<< "$plan")"
           diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
@@ -58,28 +69,6 @@ jobs:
             echo "diagnostics=$diagnostics"
             echo "macos_jobs=$macos_jobs"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Report candidate main scope without applying it
-        if: github.event_name == 'push'
-        continue-on-error: true
-        env:
-          MGT_CI_FULL: '0'
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          {
-            printf '\n### Main CI routing shadow\n\nCurrent checks remain full. This candidate does not select jobs.\n\n'
-            if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
-              echo "Fallback: full (checkout did not match the push head)."
-            elif [[ ! "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ || "$PUSH_BEFORE" == "$GITHUB_SHA" ]]; then
-              echo "Fallback: full (no comparable before SHA)."
-            elif ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
-              echo "Fallback: full (before SHA unavailable or not an ancestor)."
-            elif plan="$(timeout 15s python3 Tools/ci_scope.py --base "$PUSH_BEFORE" --plan)"; then
-              printf 'Base `%s`, head `%s`:\n\n```json\n%s\n```\n' "$PUSH_BEFORE" "$GITHUB_SHA" "$plan"
-            else
-              echo "Fallback: full (scope planner failed or timed out)."
-            fi
-          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   app:
     needs: scope
@@ -136,7 +125,7 @@ jobs:
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: env.MGT_CI_FULL == '1'
+        if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
         with:
           name: MacGamingTrainer-${{ github.sha }}
           path: ${{ runner.temp }}/MacGamingTrainer.zip
@@ -258,7 +247,7 @@ jobs:
           echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
   # The required check. It passes only when every planned test and App build passes,
-  # or for documentation-only changes.
+  # or when the plan needs no macOS work.
   build:
     needs: [scope, app, diagnostics, tests]
     if: always()
@@ -278,7 +267,7 @@ jobs:
         run: |
           echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
-          [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
+          [ "$RUN" = true ] || { echo "No macOS work planned."; exit 0; }
           if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
           if [ "$APP_PLANNED" = true ]; then
             [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]
