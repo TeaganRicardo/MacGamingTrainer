@@ -12,7 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(Path(__file__).resolve().parent / "fixtures")]
 
-from core.adapter import GameAdapterContext  # noqa: E402
+from core.adapter import GameAdapter, GameAdapterContext  # noqa: E402
 from core.module_manifest import GameModuleManifest, SaveManagementSpec, SaveRootSpec  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 from core.save_editor import CoreSaveWorkspace  # noqa: E402
@@ -21,15 +21,44 @@ from core.save_restore import SaveRestoreTransaction  # noqa: E402
 from core.save_service import CoreSaveService  # noqa: E402
 import core.structured_save_edit as sse  # noqa: E402
 from core.structured_save_edit import StructuredSaveEditWorkspaceLimitError  # noqa: E402
-from games.hades2.adapter import Hades2Adapter  # noqa: E402
+from games.hades2.adapter import Hades2Adapter
+from games.hades2.command_contract import Hades2CommandContract  # noqa: E402
 from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable  # noqa: E402
 from games.hades2.save_provider import Hades2SaveProvider  # noqa: E402
 from games.hades2.save_workspace import Hades2SaveWorkspace  # noqa: E402
 from hades2_adapter_fixture import hades2_adapter_context  # noqa: E402
 from hades2_save import document  # noqa: E402
-from save_editor_player_journey import SaveOnlyAdapter  # noqa: E402
 
 assert issubclass(Hades2SaveWorkspace, CoreSaveWorkspace)
+
+
+class SaveOnlyAdapter(Hades2Adapter):
+    def __init__(self, context, game_path=None):
+        # Deliberately skip Hades runtime/debugger initialization. Inherited
+        # Save methods still use the real command/workspace/service owners.
+        GameAdapter.__init__(self, context)
+        self._explicit_game_path = Path(game_path) if game_path is not None else None
+        self._game_path = self._explicit_game_path
+        self.command_contract = Hades2CommandContract(self)
+        self.save_workspaces = self._create_save_workspaces()
+
+    def dispatch(self, command, params, request_id):
+        if not command.startswith("save_editor_"):
+            raise AssertionError("native Save fixture attempted a non-Save command")
+        return self.command_contract.dispatch(command, params, request_id)
+
+    def metadata(self):
+        return GameAdapter.metadata(self)
+
+    def state_for_error(self):
+        # This fixture has no target runtime state to project on a Save error.
+        return None
+
+    def reply_replayed(self):
+        pass
+
+    def close(self):
+        self.save_workspaces.clear()
 
 
 class _DummyWorkspace:

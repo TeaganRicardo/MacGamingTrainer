@@ -24,7 +24,7 @@ enum SaveContainerPlayerJourney {
         }
         func text(_ key: String) -> String { localization.string(key) }
         let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
-            executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: ["-u"])))
+            executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: [])))
         try session.start(descriptor: Hades2GameModule.descriptor,
             backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
             applyPayload: { _ in }, resetGameState: {}, log: { _ in })
