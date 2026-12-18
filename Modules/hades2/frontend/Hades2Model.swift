@@ -384,16 +384,14 @@ final class Hades2TrainerModel: TrainerHostModel {
     /// durable identifier the runtime has not proven.
     var currentRunTraitScope: CurrentRunTraitScope = .currentRun
     private(set) var elements = ElementCount.inDisplayOrder([])
-    var profiles: [TrainerProfileEntry] = []
+    let profileSection = Hades2ProfileSection()
     var diagnostics: [TrainerDiagnosticCheck] = []
     var resources: [MaterialResource] = []
     let materialDisplay = Hades2MaterialDisplayCatalog()
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
-    private(set) var profileShortcutWarning: TrainerTextToken?
     var exiting = false { didSet { projectRequests() } }
     var shortcutSettingsPresented = false
-    var profilesPresented = false
     var diagnosticsPresented = false
 
     @ObservationIgnored private lazy var runLogWatcher = Hades2RunLogWatcher(directoryURL: runLogDirectoryURL) { [weak self] event in
@@ -1321,7 +1319,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func applyManagementPatch(_ patch: Hades2StatePatch) {
-        if let value = patch.profiles { profiles = value }
+        if let value = patch.profiles { profileSection.applyEntries(value) }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }
     }
 
@@ -2113,13 +2111,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         send(.saveProfile(name: name, shortcuts: shortcutPayload()), title: "hades2.op.saveProfile", completion: completion)
     }
 
-    func clearProfileShortcutWarning() {
-        profileShortcutWarning = nil
-    }
-
     func loadProfile(_ name: String) {
         guard !name.isEmpty else { return }
-        profileShortcutWarning = nil
+        profileSection.clearWarning()
         sendBarrier(.loadProfile(name), title: "hades2.op.loadProfile")
     }
 
@@ -2569,23 +2563,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func applyProfileShortcuts(_ values: [String: Any]) {
-        switch shortcutStore.applyProfile(values) {
-        case .applied:
-            profileShortcutWarning = nil
-            installHotkeys()
-        case .unsupportedLayoutVersion(let version):
-            // Other Profile settings have already been applied. Keep the current
-            // shortcuts intact and explain the partial compatibility result where
-            // the user initiated the load.
-            profileShortcutWarning = presentation(
-                "hades2.error.profileShortcutLayoutUnsupported",
-                arguments: [String(version)]
-            )
-        case .invalidLayoutVersion:
-            profileShortcutWarning = presentation("host.hotkeys.profileLayoutInvalid")
-        case .storageUnavailable:
-            profileShortcutWarning = presentation("host.hotkeys.layoutUnavailable")
-        }
+        let result = shortcutStore.applyProfile(values)
+        profileSection.applyShortcutResult(result)
+        if result == .applied { installHotkeys() }
     }
 
     var shortcutEditingUnavailableKey: String? {

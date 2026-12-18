@@ -3,31 +3,32 @@ import AppKit
 import TrainerCore
 
 struct Hades2ProfileManagerView: View {
-    let model: Hades2TrainerModel
+    let section: Hades2ProfileSection
+    let activity: () -> Hades2ProfileSection.Activity
+    let enabled: () -> Bool
+    let loadEnabled: () -> Bool
+    let actions: TrainerProfileManagerActions
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Binding var isPresented: Bool
 
     private func text(_ key: String) -> String {
         localization.string(key)
     }
 
     var body: some View {
+        let activity = activity()
         TrainerProfileManagerView(
             labels: .init(title: text("hades2.manage.profiles"), explanation: text("hades2.profile.explanation"),
                 name: text("hades2.profile.namePlaceholder"), picker: text("hades2.profile.picker"),
                 save: text("hades2.profile.saveCurrent"), load: text("hades2.profile.load"), empty: text("hades2.profile.empty")),
-            entries: model.profiles,
-            busy: model.busy,
-            enabled: model.canUseLocalManagement,
-            loadEnabled: model.canEditDesired,
-            warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
-            error: hades2ManagementError(model, localization: localization),
-            actions: .init(refresh: model.listProfiles,
-                save: { name, completion in model.saveProfile(name, completion: completion) }, load: model.loadProfile,
-                delete: model.deleteProfile, manageNewer: model.manageNewerProfile,
-                dismiss: { isPresented = false })
+            entries: section.entries,
+            busy: activity.busy,
+            enabled: enabled(),
+            loadEnabled: loadEnabled(),
+            warning: section.warning.map { localization.string($0) } ?? "",
+            error: activity.error.map { localization.string($0) } ?? "",
+            actions: actions
         )
-        .onDisappear { model.clearProfileShortcutWarning() }
+        .onDisappear { section.clearWarning() }
     }
 }
 

@@ -23,7 +23,7 @@ enum Hades2ManagementCatalog {
                               action: { model.disableAll() }),
             profiles: .init(id: "profiles", title: text("hades2.manage.profiles"),
                             icon: TrainerSemanticIcon.Tool.profiles, enabled: canStartBackendAction) {
-                model.profilesPresented = true
+                model.profileSection.isPresented = true
                 model.listProfiles()
             },
             shortcuts: .init(.shortcuts, localization: localization,
