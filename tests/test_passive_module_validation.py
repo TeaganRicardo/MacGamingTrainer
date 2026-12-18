@@ -1,7 +1,6 @@
 """Run the real build-manifest validator without the top-level Backend or imports."""
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,13 +13,14 @@ sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import runtime_source_files
 
 
-
 def validate(checkout, *arguments, save_contract=False):
     # -I disables the script path and environment; add only our copied tools.
     setup = """
 from pathlib import Path
 import sys
 assert not Path("Backend").exists()
+assert not list(Path("Modules").glob("*/backend"))
+assert not list(Path("Modules").glob("*/tests"))
 sys.path.insert(0, str(Path("Tools").resolve()))
 import validate_game_module
 status = validate_game_module.main(sys.argv[1:])
@@ -103,7 +103,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         shutil.copy2(ROOT / name, checkout / name)
     for directory in ("Tools", "Modules"):
         for source in runtime_source_files(ROOT, ROOT / directory):
-            destination = checkout / source.relative_to(ROOT)
+            relative = source.relative_to(ROOT)
+            if directory == "Modules" and len(relative.parts) > 2 and relative.parts[2] in {"backend", "tests"}:
+                continue
+            destination = checkout / relative
             destination.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(source, destination)
 
