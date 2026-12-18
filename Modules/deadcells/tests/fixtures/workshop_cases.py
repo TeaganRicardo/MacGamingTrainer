@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 import zlib
 
-from games.deadcells.workshop.archive import Pak, workshop_pak
+from offline_contract import pak
 
 WORKSHOP_SETTINGS = b'{"name":"Mac Gaming Trainer","category":"Gameplay","visibility":"Private"}\n'
 
@@ -119,7 +119,7 @@ def check_workshop_goldens(root, rules_path, invoke):
     add("export", source=str(source), destination=str(target), changes=[])
     add("catalog", source=None)
     for i, payload in enumerate((
-        workshop_pak("data.cdb", database()), workshop_pak("other", b"{}"), original[:-1] + b"!",
+        pak(database(), 0), pak(b"{}", 0, name=b"other"), original[:-1] + b"!",
         stamped_pak(b"{}", 2**64 - 1), b"PAK", stamped_pak(b"{"), stamped_pak(b'{"sheets":[]}'),
         stamped_pak(b'{"sheets":[{"name":"a","lines":[]},{"name":"a","lines":[]}]}'),
     )):
@@ -157,7 +157,7 @@ def check_workshop_goldens(root, rules_path, invoke):
         for change in changes:
             add("export", source=str(sample), changes=change, destination=str(swift_target))
 
-    for version, raw in enumerate((workshop_pak("data.cdb", data), stamped_pak(data))):
+    for version, raw in enumerate((pak(data, 0), stamped_pak(data))):
         workshop_sample(f"wide-{version}", raw, [
             {"health": 2}, {"normalScrolls": 1}, {"health": 0.5},
             {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True},
@@ -183,7 +183,7 @@ def check_workshop_goldens(root, rules_path, invoke):
             assert folder not in published
             published.add(folder)
             if params["changes"] == {"health": 2}:
-                assert Pak(folder / "res.pak").read("data.cdb") == exact + b"\n"
+                assert (folder / "res.pak").read_bytes() == pak(exact + b"\n", 0)
     assert set(swift_target.iterdir()) == published
     assert (previous / "res.pak").read_bytes() == b"keep me"
     assert all(path.read_bytes() == original for path, original in archives.items())
