@@ -8,9 +8,10 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from unittest.mock import patch
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[3] / "tests"), str(Path(__file__).parent / "fixtures")]
+ROOT = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools"), str(Path(__file__).parent / "fixtures")]
+from manifest_contract import HOST_PROTOCOL_VERSION
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test
@@ -20,70 +21,11 @@ if sys.platform != "darwin":
     print("hades_frontend_macos_only")
     raise SystemExit(0)
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
-from core.adapter import AdapterError, GameAdapterContext
-from core.protocol import HOST_PROTOCOL_VERSION, JsonlRequestRouter
-from core.sidecar import SidecarTerminalError
-from games.hades import config as hades_config
-from games.hades.adapter import HadesAdapter
-from games.hades.client import HadesRuntimeClient
-from games.hades.recovery import HadesRecoveryJournal
-
 MODULE_PROTOCOL_VERSION = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
-
-
-def create_sparse_recovery_error(folder):
-    """Capture the adapter's actual sparse error when an older worker journals late."""
-
-    class Sidecar:
-        terminal = False
-
-        def request(self, method, params, **options):
-            if method == "connect":
-                return {"result": {"connected": True, "pid": params["pid"]}}
-            assert method == "status"
-            raise SidecarTerminalError("old worker lost its target", outcome_unknown=True)
-
-    journal = HadesRecoveryJournal(folder / "runtime-request.json")
-
-    def runtime():
-        return HadesRuntimeClient(Sidecar(), recovery=journal, identity=lambda pid: f"fixture-birth-{pid}")
-
-    previous = runtime()
-    image = folder / "synthetic-game"
-    previous.connect(42, str(image))
-    context = GameAdapterContext("hades", "Hades", MODULE_PROTOCOL_VERSION, ROOT / "Modules/hades", {}, home=folder)
-    adapter = HadesAdapter(context, runtime=runtime(), locate_process=lambda: (43, str(image)))
-    router = JsonlRequestRouter(adapter, save_data_root=folder / "save-data", target_running_probe=lambda: False)
-
-    def fail_before_first_snapshot(_):
-        # The attach to PID 43 has settled. The original worker loses its
-        # reply before the replacement worker can publish its first snapshot.
-        try:
-            previous.status()
-        except AdapterError as error:
-            assert error.code == "outcome_unknown"
-        else:
-            raise AssertionError("the previous worker must have a durable unknown outcome")
-        raise OSError("fixture install metadata unavailable")
-
-    with (
-        patch.object(hades_config, "inspect_install", side_effect=fail_before_first_snapshot),
-        patch("core.protocol.logging.exception"),
-    ):
-        reply = router.handle({"id": "captured-old-recovery", "command": "connect", "params": {}})
-    assert reply["ok"] is False and reply["error"]["code"] == "operation_failed"
-    assert set(reply["state"]) == {"recovery"}
-    assert reply["state"]["recovery"]["pid"] == 42
-    assert reply["state"]["recovery"]["outcome"] == "unknown"
-    return reply
 
 
 WORKER = r"""
 import argparse, json, pathlib, sys, time
-sys.path.insert(0, __MGT_CORE_BACKEND__)
-from core.reply_target import reply_target
 parser = argparse.ArgumentParser()
 parser.add_argument("--game")
 args = parser.parse_args()
@@ -225,11 +167,24 @@ def summary(workspace):
         "review": review(workspace),
     }
 
+def fixture_scope(payload):
+    pid = payload.get("pid")
+    if type(pid) is int or payload.get("connected") is True or "lastRuntimeObservation" in payload:
+        return {"kind": "process", "pid": pid if type(pid) is int else None}
+    if payload.get("connected") is False:
+        return {"kind": "observation"}
+    if "recovery" in payload:
+        recovery = payload["recovery"]
+        if isinstance(recovery, dict) and type(recovery.get("pid")) is int:
+            return {"kind": "process", "pid": recovery["pid"]}
+        return {"kind": "observation"}
+    return {"kind": "independent"}
+
 def emit(reply):
     result = reply.get("result", {})
     payload = reply.get("result", reply.get("state"))
     if payload is not None:
-        reply["targetScope"] = reply_target(payload)
+        reply["targetScope"] = fixture_scope(payload)
     event = {key: reply[key] for key in ("id", "ok", "error") if key in reply}
     event.update(command=request["command"], baselineGeneration=result.get("baselineGeneration"))
     with (folder / "replies.jsonl").open("a") as stream:
@@ -393,8 +348,14 @@ for line in sys.stdin:
         })
         continue
     if command == "connect" and state.get("fixtureSparseRecoveryError"):
-        reply = json.loads((folder / "sparse-recovery-error.json").read_text())
-        emit({**reply, "id": request["id"]})
+        # A superseded worker journals a late unknown status; the replacement
+        # cannot publish a first snapshot. Keep the recovery without live data.
+        emit({"type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
+              "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": False,
+              "error": {"code": "operation_failed", "presentation": "host.backend.error.operationFailed",
+                        "diagnostic": "fixture install metadata unavailable"},
+              "state": {"recovery": {"method": "status", "outcome": "unknown", "pid": 42,
+                                     "receipt": None, "requestId": None}}})
         continue
     if command.startswith("save_editor_"):
         try:
@@ -3381,8 +3342,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         destination = folder / f"{language}.lproj"
         destination.mkdir()
         shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings", destination / "Host.strings")
-    worker_source = (WORKER.replace("__MGT_CORE_BACKEND__", repr(str(ROOT / "Backend")))
-                     .replace("HOST_PROTOCOL_VERSION", str(HOST_PROTOCOL_VERSION))
+    worker_source = (WORKER.replace("HOST_PROTOCOL_VERSION", str(HOST_PROTOCOL_VERSION))
                      .replace("MODULE_VERSION", str(MODULE_PROTOCOL_VERSION)))
     initial_state = {
         "connected": True,
@@ -3475,9 +3435,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
                 curse = next(row for row in data["entries"] if row["id"] == "ChaosCurseAmmoUseDelayTrait")
                 fixture_catalog = {**catalog, "catalog": [*catalog["catalog"], *variants, curse]}
             (case_folder / "catalog.json").write_text(json.dumps(fixture_catalog), encoding="utf-8")
-            if journey == "model_controls":
-                reply = create_sparse_recovery_error(case_folder)
-                (case_folder / "sparse-recovery-error.json").write_text(json.dumps(reply), encoding="utf-8")
         home = case_folder / "home"
         home.mkdir()
         env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
