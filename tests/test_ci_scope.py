@@ -63,9 +63,9 @@ def check_scenarios(root: Path) -> None:
     write("Modules/alpha/evidence/build1/packaged.md", "Initial packaged resource\n")
     packaged_fixture = "Modules/alpha/tests/fixtures/packaged.json"
     write(packaged_fixture, '{"version": 1}\n')
-    write("Modules/alpha/backend/code.py", "value = 1\n")
+    write("Modules/alpha/frontend/State.swift", "let value = 1\n")
     write("Modules/beta/module.json", json.dumps({"id": "beta"}))
-    write("Modules/beta/backend/code.py", "value = 1\n")
+    write("Modules/beta/frontend/State.swift", "let value = 1\n")
     write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
     for test in FULL:
         write(test, "pass\n")
@@ -73,7 +73,7 @@ def check_scenarios(root: Path) -> None:
     base = commit()
 
     # A change inside one module runs ONLY that module's tests and diagnostic build (no Core/sibling tests, no unified App).
-    write("Modules/alpha/backend/code.py", "value = 2\n")
+    write("Modules/alpha/frontend/State.swift", "let value = 2\n")
     alpha_change = commit()
     assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
     assert builds(base) == (False, ["alpha"])
@@ -124,8 +124,8 @@ def check_scenarios(root: Path) -> None:
     assert builds(core_test_change) == NO_BUILD, "a shared test helper builds no App"
 
     # Mixed module build inputs run both module scopes (no core) and full App build.
-    write("Modules/alpha/backend/code.py", "value = 3\n")
-    write("Modules/beta/backend/code.py", "value = 3\n")
+    write("Modules/alpha/frontend/State.swift", "let value = 3\n")
+    write("Modules/beta/frontend/State.swift", "let value = 3\n")
     mixed_change = commit()
     assert proposed_tests(shared_change, FULL, root)[0] == [ALPHA, BETA]
     assert builds(shared_change) == FULL_BUILD
@@ -135,7 +135,7 @@ def check_scenarios(root: Path) -> None:
     assert proposed_tests(mixed_change, FULL, root)[0] == FULL
     assert builds(mixed_change) == FULL_BUILD, "a folder without a manifest is an uncertain build input"
 
-    # Swift worker sources follow the same ownership as Python backend sources.
+    # Module worker sources stay in the module scope; shared worker sources affect all modules.
     write("Modules/alpha/worker/Adapter.swift", "struct Adapter {}\n")
     worker_change = commit()
     assert proposed_tests(unknown_change, FULL, root)[0] == ALPHA_ONLY
@@ -159,7 +159,7 @@ def check_scenarios(root: Path) -> None:
 
     # Test change in alpha + build input in beta run [alpha, beta] tests (no core) and build only beta's diagnostic App.
     write("Modules/alpha/tests/sample_helper.py", "changed = True\n")
-    write("Modules/beta/backend/code.py", "value = 4\n")
+    write("Modules/beta/frontend/State.swift", "let value = 4\n")
     split_change = commit()
     assert proposed_tests(previous, FULL, root)[0] == [ALPHA, BETA]
     assert builds(previous) == (False, ["beta"])
@@ -175,7 +175,7 @@ def check_scenarios(root: Path) -> None:
     assert builds(shared_input) == NO_BUILD, "documentation and tests build no App"
 
     # Deleting or renaming inside one module stays scoped to it.
-    (root / "Modules/alpha/backend/code.py").unlink()
+    (root / "Modules/alpha/frontend/State.swift").unlink()
     module_deletion = commit()
     assert proposed_tests(previous, FULL, root)[0] == ALPHA_ONLY
     assert builds(previous) == (False, ["alpha"])
@@ -195,13 +195,13 @@ def check_scenarios(root: Path) -> None:
     assert builds(alpha_rename) == NO_BUILD
 
     # Moving code into a module's tests changes only that module's diagnostic App input.
-    write("Modules/beta/backend/fixture_data.py", "value = 1\n")
+    write("Modules/beta/data/fixture.json", '{"value": 1}\n')
     before_move = commit()
-    (root / "Modules/beta/backend/fixture_data.py").rename(root / "Modules/beta/tests/fixture_data.py")
+    (root / "Modules/beta/data/fixture.json").rename(root / "Modules/beta/tests/fixture.json")
     commit()
     assert builds(before_move) == (False, ["beta"])
 
-    # Known non-build docs and non-packaged evidence markdown skip CI; packaged evidence markdown and backend docs do not.
+    # Known non-build docs and non-packaged evidence markdown skip CI; packaged evidence and module data files do not.
     before_docs = git("rev-parse", "HEAD")
     write("README.md", "Documentation")
     write("docs/development/guide.md", "Documentation")
@@ -214,10 +214,10 @@ def check_scenarios(root: Path) -> None:
     write("Modules/alpha/evidence/build1/packaged.md", "Packaged resource doc")
     packaged_evidence = commit()
     assert not documentation_only(docs, root)
-    write("Modules/alpha/backend/NOTICE.md", "Packaged license")
+    write("Modules/alpha/data/NOTICE.md", "Module data notice")
     packaged_doc = commit()
     assert not documentation_only(packaged_evidence, root)
-    (root / "Modules/alpha/backend/NOTICE.md").rename(root / "docs/development/notice.md")
+    (root / "Modules/alpha/data/NOTICE.md").rename(root / "docs/development/notice.md")
     commit()
     assert not documentation_only(packaged_doc, root)
     assert not documentation_only("missing-base", root)
@@ -365,7 +365,7 @@ def check_scenarios(root: Path) -> None:
     with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "pull_request"}):
         assert not ci_plan(prior, root, macos=True)["run"]
         assert ci_plan(prior, root)["run"], "Linux must still select its checks"
-        write("Modules/alpha/backend/code.py", "value = 3\n")
+        write("Modules/alpha/frontend/State.swift", "let value = 3\n")
         commit()
         scoped = ci_plan(prior, root, macos=True)
         assert scoped["scopes"] == ["alpha"] and scoped["diagnostics"] == ["alpha"] and not scoped["app"]
