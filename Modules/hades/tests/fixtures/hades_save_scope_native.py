@@ -264,3 +264,83 @@ def check_scope(saves, snapshots, request, run):
     hero["Health"] = 41
     check_written(receipts, native, raw, previous, 3)
     print("Hades Swift Save: installed bilingual owner identity, hidden metadata and Advanced physical edits verified")
+
+
+def check_workspace_edges(saves, snapshots, request, run):
+    source = saves / SOURCE["relativePath"]
+    target = saves / TARGET["relativePath"]
+    native = root_state()
+    unknown = native["GameState"]["UnknownFutureField"]
+    unknown["Precise"] = 1.0
+    original, previous = build_save(state=native), build_save(923)
+    source.write_bytes(original)
+    target.write_bytes(previous)
+    target.chmod(0o600)
+    precise = occurrence(native, "GameState", "UnknownFutureField", "Precise")
+    physical_balance = occurrence(native, "GameState", "Resources", "MetaPoints")
+    next_value = 1.0000000000000002
+
+    def opened(label):
+        return request(label, "save_editor_open", source=SOURCE, target=TARGET)
+
+    def edit(label, command, workspace="open", **params):
+        ref = "$" + workspace
+        return request(label, "save_editor_" + command, workspaceId=ref, baselineGeneration=ref, **params)
+
+    def stage(label, workspace, entry, value):
+        return edit(label, "stage", workspace, entryId=entry, operation="set", value=typed_counter(value))
+
+    def result(reply):
+        assert reply["ok"], reply
+        return reply["result"]
+
+    opened_reply, staged, installed = map(result, run(
+        opened("open"), stage("stage", "open", precise, next_value),
+        edit("apply", "apply", draftEntryIds=["resource:Gems", physical_balance, precise]),
+        stopped=True,
+    ))
+    action, = staged["actions"]
+    assert (action["before"], action["after"], action["effects"]) == ("1", "1.0000000000000002", [])
+    assert action["owner"] and action["group"] and "set" in action["operations"]
+    assert installed["applied"] and installed["verified"] and not installed["hot"] and not installed["runtimeReloaded"]
+    assert installed["changeCount"] == 1 and installed["continuousDraftEntryIds"] == ["resource:Gems"]
+    assert installed["baselineGeneration"] != opened_reply["baselineGeneration"]
+    assert installed["sourceSHA256"] == sha256(original).hexdigest()
+    assert source.read_bytes() == original and (target.stat().st_mode & 0o777) == 0o600
+    unknown["Precise"] = next_value
+    check_edited_save(target, roots(native))
+    backup = verified_checkpoint(snapshots, installed["previousSnapshotId"])
+    assert (backup / "main" / TARGET["relativePath"]).read_bytes() == previous
+    print("Hades Swift Save: one-ULP physical change and mixed-draft generation continuity verified")
+
+    current = target.read_bytes()
+    inventory = sorted(snapshots.iterdir())
+    workspaces = [f"open-{i}" for i in range(8)]
+    batch = [
+        *(item for i, ws in enumerate(workspaces)
+          for item in (opened(ws), stage(f"dirty-{i}", ws, "resource:MetaPoints", 30 + i))),
+        opened("full"),
+        *(edit(f"retained-{i}", "review", ws) for i, ws in enumerate(workspaces)),
+        edit("released", "close", workspaces[0]), opened("new"),
+        edit("closed", "review", workspaces[0]), edit("new-review", "review", "new"),
+    ]
+    replies = {reply["id"]: reply for reply in run(*batch, stopped=True)}
+    ids = {result(replies[ws])["workspaceId"] for ws in workspaces}
+    assert len(ids) == 8
+    full = replies["full"]
+    assert not full["ok"] and full["error"]["code"] == "workspace_limit", full
+    assert full["error"]["presentation"] == "host.save.error.workspaceLimit"
+    for i in range(8):
+        dirty = result(replies[f"dirty-{i}"])
+        assert dirty == result(replies[f"retained-{i}"])
+        assert dirty["count"] == 1 and dirty["actions"][0]["after"] == str(30 + i)
+    assert result(replies["released"]) == {"closed": True}
+    active = result(replies["new"])["workspaceId"]
+    assert active not in ids and result(replies["new-review"])["count"] == 0
+    for expired in (replies["closed"], run(
+        request("restart", "save_editor_review", workspaceId=active), stopped=True,
+    )[0]):
+        assert not expired["ok"] and expired["error"]["presentation"] == "host.save.error.workspaceExpired", expired
+    assert source.read_bytes() == original and target.read_bytes() == current
+    assert sorted(snapshots.iterdir()) == inventory
+    print("Hades Swift Save: all eight dirty workspaces retained, explicit close frees capacity, restart clears sessions")

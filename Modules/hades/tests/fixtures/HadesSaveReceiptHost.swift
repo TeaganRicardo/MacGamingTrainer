@@ -22,8 +22,8 @@ struct HadesSaveReceiptHost {
         }
         for var request in requests {
             var params = request["params"] as! [String: Any]
-            for field in ["workspaceId", "baselineGeneration", "parentId", "entryId", "confirmationId"] {
-                guard let raw = params[field] as? String, raw.hasPrefix("$") || raw.hasPrefix("p:$") else { continue }
+            func resolve(_ raw: String, field: String) -> String {
+                guard raw.hasPrefix("$") || raw.hasPrefix("p:$") else { return raw }
                 let marker = raw.hasPrefix("$") ? raw : String(raw.split(separator: ":")[1])
                 let label = String(marker.dropFirst())
                 func receipt() -> [String: Any]? {
@@ -31,7 +31,13 @@ struct HadesSaveReceiptHost {
                 }
                 wait { receipt() != nil }
                 let key = field == "parentId" || field == "entryId" ? "baselineGeneration" : field
-                params[field] = raw.replacingOccurrences(of: marker, with: receipt()![key] as! String)
+                return raw.replacingOccurrences(of: marker, with: receipt()![key] as! String)
+            }
+            for field in ["workspaceId", "baselineGeneration", "parentId", "entryId", "confirmationId"] {
+                if let raw = params[field] as? String { params[field] = resolve(raw, field: field) }
+            }
+            if let drafts = params["draftEntryIds"] as? [String] {
+                params["draftEntryIds"] = drafts.map { resolve($0, field: "entryId") }
             }
             request["params"] = params
             process.send(request) { error in precondition(error == nil) }
