@@ -4,9 +4,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import tempfile
 
-from hades_save import build_save, check_edited_save, root_state, roots
+from hades_save import Entries, build_save, check_edited_save, container, root_state, roots, sized
 from macos_fixture_policy import launch_fixture
 
 
@@ -29,6 +30,21 @@ def exercise(binary):
 
         (saves / "Profile3.sav").write_bytes(build_save(state=authority({"A": 1, "B": 2, "C": 3})))
         (saves / "Profile4.sav").write_bytes(build_save(100, "authority-target"))
+        def ownership(key, value, sibling):
+            return authority(Entries([(Entries([("KeyLeaf", key)]), Entries([("ValueLeaf", value)])), ("Sibling", sibling)]))
+
+        (saves / "Profile5.sav").write_bytes(build_save(state={"GameState": {
+            "Resources": {"MetaPoints": 12}, "UnknownFutureField": {"Marker": "original"},
+        }}))
+        (saves / "Profile6.sav").write_bytes(build_save(100, "physical-owner-target"))
+        (saves / "Profile7.sav").write_bytes(build_save(state=ownership(1, 2, 3)))
+        cache = "CompletedRunsCache"
+        for slot in (8, 9, 10):
+            state = {"GameState": Entries([(cache, 1), (cache, 2)])}
+            (saves / f"Profile{slot}.sav").write_bytes(build_save(state=state))
+        (saves / "Profile11.sav").write_bytes(build_save(state={"GameState": {
+            "DiscardEarlierSibling": 9, "ImportedCounter": 55,
+        }}))
         (base / "external-target.sav").write_bytes(build_save(999, "external-newer-target"))
         (base / "external-source.sav").write_bytes(build_save(88, "later-live-source"))
 
@@ -38,4 +54,13 @@ def exercise(binary):
         check_edited_save(saves / "Profile2.sav", roots(root_state(81)))
         check_edited_save(base / "after-unset.sav", roots(authority({"B": 2, "C": 3})))
         check_edited_save(saves / "Profile4.sav", roots(authority({"Replacement": 17})))
+        check_edited_save(base / "physical-edits.sav", roots(ownership(11, 22, 33)))
+        for name, values, completed in (
+            ("non-effective", [77, 2], 2), ("effective", [1, 77], 77),
+            ("remove-effective", [1], 1), ("rename", [55], 55),
+        ):
+            header = bytearray(container(b"", compressed=b"")[8:-4])
+            struct.pack_into("<I", header, 12 + len(sized(b"RoomPreRun\xff")), completed)
+            state = {"GameState": Entries([(cache, count) for count in values])}
+            check_edited_save(base / f"header-{name}.sav", roots(state), header=bytes(header))
         assert (saves / "Profile1.sav").read_bytes() == (base / "external-source.sav").read_bytes()

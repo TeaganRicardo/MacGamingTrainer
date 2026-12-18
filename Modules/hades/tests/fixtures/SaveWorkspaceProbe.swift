@@ -149,3 +149,157 @@ func saveWorkspace() throws {
     precondition(independentReview["count"] as? Int == 1 && finalReview["count"] as? Int == 0)
     print("hades_swift_save_workspace_preserves_source_draft_and_exact_target_checkpoints_ok")
 }
+
+func saveWorkspaceConflicts() throws {
+    let base = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+    let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
+    let worker = try WorkerSave(dataDirectory: base.appendingPathComponent("conflict-trainer"),
+                                codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { false })
+    let source = SaveKey(rootID: "main", relativePath: "Profile5.sav")
+    let target = SaveKey(rootID: "main", relativePath: "Profile6.sav")
+    let sourceURL = base.appendingPathComponent("saves/Profile5.sav")
+    let targetURL = base.appendingPathComponent("saves/Profile6.sav")
+    let original = try Data(contentsOf: sourceURL)
+    let destination = try Data(contentsOf: targetURL)
+
+    func open(_ key: SaveKey = source) throws -> SaveObject {
+        try worker.hades("save_editor_open", params: ["source": key.identity, "target": target.identity])
+    }
+    func request(_ operation: String, _ session: SaveObject, _ fields: SaveObject = [:]) throws -> SaveObject {
+        var input = fields
+        input["workspaceId"] = session["workspaceId"]
+        input["baselineGeneration"] = session["baselineGeneration"]
+        return try worker.hades("save_editor_" + operation, params: input)
+    }
+    func physical(_ session: SaveObject, _ path: String) -> String {
+        "p:\(session["baselineGeneration"] as! String):" + path
+    }
+    func edit(_ entry: String, _ operation: String, _ value: HadesLuaValue? = nil) -> SaveObject {
+        var fields: SaveObject = ["entryId": entry, "operation": operation]
+        fields["value"] = value?.typed
+        return fields
+    }
+    func assertOverlap(_ session: SaveObject, _ left: SaveObject, _ right: SaveObject) throws {
+        _ = try request("stage", session, left)
+        let before = try request("review", session)
+        precondition(before["count"] as? Int == 1)
+        do {
+            _ = try request("stage", session, right)
+            preconditionFailure("An ancestor key and its descendant entered the same basket.")
+        } catch let failure as WorkerFailure {
+            precondition(failure.presentation == "hades.saveEditor.error.overlappingActions", "\(failure)")
+        }
+        let after = try request("review", session)
+        let beforeBytes = try JSONSerialization.data(withJSONObject: before, options: .sortedKeys)
+        let afterBytes = try JSONSerialization.data(withJSONObject: after, options: .sortedKeys)
+        precondition(beforeBytes == afterBytes, "Rejected overlap changed the retained draft.")
+        _ = try request("close", session)
+    }
+
+    let marker = HadesLuaValue.string(Data("retained-child-edit".utf8))
+    let name = HadesLuaValue.string(Data("RenamedOwner".utf8))
+    for operation in ["unset", "set"] {
+        for parentFirst in [false, true] {
+            let session = try open()
+            let ownerKey = edit(physical(session, "0/1/2"), operation, operation == "set" ? name : nil)
+            let child = edit(physical(session, "0/1/3/1"), "set", marker)
+            try assertOverlap(session, parentFirst ? ownerKey : child, parentFirst ? child : ownerKey)
+        }
+    }
+    for owner in ["0/0", "0/1/0"] {
+        for parentFirst in [false, true] {
+            let session = try open()
+            let ownerKey = edit(physical(session, owner), "unset")
+            let balance = edit("resource:MetaPoints", "set", .number(bits: Double(20).bitPattern))
+            try assertOverlap(session, parentFirst ? ownerKey : balance, parentFirst ? balance : ownerKey)
+        }
+    }
+
+    let unchangedSource = try Data(contentsOf: sourceURL)
+    let unchangedTarget = try Data(contentsOf: targetURL)
+    precondition(unchangedSource == original && unchangedTarget == destination)
+
+    // Neither edit addresses the containing entry. The table key and table
+    // value can therefore also be changed together with a sibling.
+    let independent = try open(SaveKey(rootID: "main", relativePath: "Profile7.sav"))
+    for (path, value) in [("0/1/1/0/1", 11.0), ("0/1/1/1/1", 22.0), ("0/1/1/3", 33.0)] {
+        _ = try request("stage", independent, edit(physical(independent, path), "set", .number(bits: value.bitPattern)))
+    }
+    let staged = try request("review", independent)
+    precondition(staged["count"] as? Int == 3)
+    let receipt = try request("apply", independent)
+    precondition(receipt["applied"] as? Bool == true && receipt["verified"] as? Bool == true &&
+                 receipt["changeCount"] as? Int == 3)
+    try Data(contentsOf: targetURL).write(to: base.appendingPathComponent("physical-edits.sav"))
+    print("hades_swift_save_workspace_physical_key_and_value_overlap_ok")
+
+    let header = "h:completed_runs"
+    let completed = "CompletedRunsCache"
+    let counter = HadesLuaValue.number(bits: Double(77).bitPattern)
+    func assertHeaderEffect(_ reviewed: SaveObject, entry: String, after: String?) {
+        let actions = reviewed["actions"] as! [SaveObject]
+        let selected = actions.first { $0["id"] as? String == entry }!
+        let effects = selected["effects"] as! [SaveObject]
+        if let after {
+            precondition(effects.count == 1 && effects[0]["id"] as? String == header &&
+                         effects[0]["before"] as? String == "2" && effects[0]["after"] as? String == after)
+        } else {
+            precondition(effects.isEmpty)
+        }
+    }
+    func assertHeaderRefusal(_ session: SaveObject, _ edit: SaveObject) throws {
+        func reviewBytes() throws -> Data {
+            try JSONSerialization.data(withJSONObject: request("review", session), options: .sortedKeys)
+        }
+        let before = try reviewBytes()
+        do {
+            _ = try request("stage", session, edit)
+            preconditionFailure("A contradictory header and Lua value entered the same basket.")
+        } catch let failure as WorkerFailure {
+            precondition(failure.presentation == "hades.saveEditor.error.headerConflict", "\(failure)")
+        }
+        let after = try reviewBytes()
+        precondition(before == after, "A header conflict replaced the retained draft.")
+    }
+    func applyAndCapture(_ name: String, _ session: SaveObject) throws {
+        let applied = try request("apply", session)
+        precondition(applied["verified"] as? Bool == true)
+        try Data(contentsOf: targetURL).write(to: base.appendingPathComponent("header-\(name).sav"))
+        _ = try request("close", session)
+    }
+
+    for (slot, name, after) in [(8, "non-effective", nil), (9, "effective", "77"), (10, "remove-effective", "1")]
+        as [(Int, String, String?)] {
+        let input = SaveKey(rootID: "main", relativePath: "Profile\(slot).sav")
+        let session = try open(input)
+        let page = try request("query", session, ["domain": "advanced", "parentId": physical(session, "0/1"), "query": completed])
+        let rows = page["rows"] as! [SaveObject]
+        func occurrence(_ digits: String) -> String {
+            rows.first { $0["valueType"] as? String == "number" && $0["displayValue"] as? String == digits }!["id"] as! String
+        }
+        let id = occurrence(slot == 8 ? "1" : "2")
+        let reviewed = try request("stage", session, slot == 10 ? edit(id, "unset") : edit(id, "set", counter))
+        precondition(reviewed["count"] as? Int == 1)
+        assertHeaderEffect(reviewed, entry: id, after: after)
+        if slot == 9 {
+            let other = try open(input)
+            let contradictory = edit(header, "set", .number(bits: Double(99).bitPattern))
+            _ = try request("stage", other, contradictory)
+            try assertHeaderRefusal(session, contradictory)
+            try assertHeaderRefusal(other, edit(physical(other, "0/1/3"), "set", counter))
+            let matching = try request("stage", session, edit(header, "set", counter))
+            precondition(matching["count"] as? Int == 2)
+            _ = try request("close", other)
+        }
+        try applyAndCapture(name, session)
+    }
+
+    let rename = try open(SaveKey(rootID: "main", relativePath: "Profile11.sav"))
+    let discard = physical(rename, "0/1/1"), imported = physical(rename, "0/1/2")
+    _ = try request("stage", rename, edit(discard, "unset"))
+    let renamed = try request("stage", rename, edit(imported, "set", .string(Data(completed.utf8))))
+    assertHeaderEffect(renamed, entry: discard, after: nil)
+    assertHeaderEffect(renamed, entry: imported, after: "55")
+    try applyAndCapture("rename", rename)
+    print("hades_swift_save_workspace_effective_header_projection_ok")
+}

@@ -10,6 +10,6 @@ case "codec": try saveDocument()
 case "deep": try saveDeep()
 case "progress": try saveProgress()
 case "reward": try saveReward()
-case "workspace": try saveWorkspace()
+case "workspace": try saveWorkspace(); try saveWorkspaceConflicts()
 default: fatalError("Unknown Hades Save case")
 }
