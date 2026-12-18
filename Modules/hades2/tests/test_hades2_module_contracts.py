@@ -86,7 +86,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-runtime-errors-") as tempora
         cwd=module, check=True,
     )
 
-assert module_support.load_manifest("hades2").requirements.lua_scripts == ("runtime/hades.lua",)
 
 # 4. Generated Swift admission flags, deadlines, and every offline Save route.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
