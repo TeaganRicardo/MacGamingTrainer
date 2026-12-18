@@ -13,6 +13,11 @@ from swift_test_compiler import compile_swift_test
 HARNESS = r'''
 import Foundation
 
+if CommandLine.arguments.count == 2 {
+    try verifyOfflineRecordedProjection(URL(fileURLWithPath: CommandLine.arguments[1]))
+    exit(0)
+}
+
 typealias Object = [String: Any]
 let data = FileHandle.standardInput.readDataToEndOfFile()
 let fixtures = try JSONSerialization.jsonObject(with: data) as! [Object]
@@ -160,19 +165,113 @@ def fixtures():
         yield case(name, dict(pages=broken, limit=limit, expired=False), state=unicode, events=events, error=error)
 
 
+def check_cached_catalog_receipts(first, replayed, conflict, *, request_id, host_version, module_version):
+    identity = dict(id=request_id, type="result", gameID="hades2",
+                    protocolVersion=host_version, moduleProtocolVersion=module_version)
+    assert all(first[key] == value for key, value in identity.items())
+    assert first["ok"] is True and replayed == first
+    assert conflict == dict(identity, ok=False, error={
+        "code": "duplicate_conflict", "presentation": "host.backend.error.invalidRequest",
+        "diagnostic": "request id was reused with different content",
+    }), conflict
+
+
+def check_recorded_projection(binary, root):
+    """Replay the read-only part of RecordedReads through the real projection and router."""
+    module = ROOT / "Modules/hades2"
+    manifest = json.loads((module / "module.json").read_bytes())
+    terms = module / manifest["supportedBuild"]["referenceDirectory"] / "ui_terminology.json"
+
+    def text(english, chinese, emoji):
+        return {language: f'Id="Leaf" InheritFrom="Root" Id="Root" DisplayName="{title}" Description="{title} {emoji}"'
+                for language, title in (("en", english), ("zh-CN", chinese))}
+
+    def read(request, command="status", **params):
+        return {"id": request, "command": command, "params": params}
+
+    first = text("Root", "树根", "🌱")
+    replacement = text("Ripe", "熟成", "🌾")
+    # The same resident read supplies both resource and mounted-trait labels.
+    rows = dict(resources=[{"id": "Leaf", "count": 12}], currentRunTraits=[{"name": "Leaf"}], elements=[])
+    catalog = dict(catalogGeneration="A", rewards=[{"kind": "trait", "trait": "Leaf", "group": "exact"}],
+                   boons=[], nativeRarityOrder=[], occurrenceTargets=[])
+    catalog_a = read("catalog-a", "catalog", generation="A")
+    frames = [
+        dict(command="status", payload=observation("A", 1, **rows)["wire"]),
+        dict(command="catalog", payload=catalog),
+        dict(command="status", payload=observation("A", 2, tuple(rows), money=None)["wire"], text=replacement),
+        dict(command="status", payload=observation("B", 1, **rows)["wire"]),
+        dict(command="catalog", payload=dict(catalog, catalogGeneration="B")),
+    ]
+    requests = [read("hello", "hello"), read("status-a"), catalog_a, catalog_a,
+                read("catalog-a", "catalog", generation="B"), read("status-retained"),
+                read("status-b"), read("catalog-b", "catalog", generation="B")]
+    fixture = root / "recorded-projection.json"
+    fixture.write_text(json.dumps(dict(terminology=str(terms), text=first, frames=frames, requests=requests),
+                                  ensure_ascii=False), encoding="utf-8")
+    actual = json.loads(subprocess.check_output([binary, fixture]))
+    assert actual["replayedBytes"] and actual["replays"] == 1 and actual["revalidations"] == 2
+    assert actual["dispatched"] == ["status-a", "catalog-a", "status-retained", "status-b", "catalog-b"]
+    replies = actual["replies"]
+    assert [r["id"] for r in replies] == [r["id"] for r in requests]
+    for response in replies:
+        assert response["type"] == "result" and response["gameID"] == "hades2"
+        assert response["protocolVersion"] == 6 and response["moduleProtocolVersion"] == 25
+    assert replies[0]["ok"] is True and replies[0]["targetScope"] == {"kind": "independent"}
+    check_cached_catalog_receipts(replies[2], replies[3], replies[4],
+                                 request_id="catalog-a", host_version=6, module_version=25)
+    for i in (1, 2, 3, 5, 6, 7):
+        assert replies[i]["ok"] is True and replies[i]["targetScope"] == {"kind": "process", "pid": 4242}
+    original, retained, fresh = (replies[i]["result"] for i in (1, 5, 6))
+    assert all(retained[key] == original[key] for key in rows)
+    assert retained["money"] is None
+    for projected, names, emoji in ((original, ("Root", "树根"), "🌱"), (fresh, ("Ripe", "熟成"), "🌾")):
+        en, zh = names
+        resource, = projected["resources"]
+        trait, = projected["currentRunTraits"]
+        description = {language: {"text": f"{label} {emoji}", "textId": "Root", "unavailableValues": False}
+                       for language, label in (("en", en), ("zh-CN", zh))}
+        assert (resource["id"], resource["count"], resource["englishName"], resource["name"]) == ("Leaf", 12, en, zh)
+        assert (trait["name"], trait["englishName"], trait["displayName"]) == ("Leaf", en, zh)
+        assert resource["officialDescription"] == trait["officialDescription"] == description
+        assert "__trainerObservation" not in projected
+    for i, generation in ((2, "A"), (7, "B")):
+        payload = replies[i]["result"]
+        assert payload["catalogGeneration"] == generation and payload["boons"] == payload["nativeRarityOrder"] == []
+        reward, = payload["rewards"]
+        assert reward["trait"] == "Leaf"
+        expected = original if generation == "A" else fresh
+        assert reward["officialDescription"] == expected["resources"][0]["officialDescription"]
+    print(f"Hades II worker: {len(replies)} recorded read-only receipt and projection controls passed")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="mgt-h2-observation-") as temporary:
         fixture = Path(temporary) / "main.swift"
         fixture.write_text(HARNESS)
         binary = Path(temporary) / "observe"
-        compile_swift_test(modules=[], flags=(), output=binary,
-                           harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift", fixture])
+        module = ROOT / "Modules/hades2"
+        worker = module / "worker"
+        shared = ROOT / "Sources/Backend"
+        wire = ROOT / "Sources/Core/Runtime"
+        # Pure projection, text and router types only; no worker entry or transport.
+        compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
+            *(worker / f"{name}.swift" for name in (
+                "Hades2ResidentObservation", "Hades2CatalogLocalization", "Hades2CatalogRules",
+                "Hades2TextIndex", "Hades2TextRendering",
+            )),
+            wire / "TrainerJSON.swift", wire / "BackendWire.swift",
+            shared / "WorkerAdapter.swift", shared / "WorkerRouter.swift",
+            module / "tests/fixtures/Hades2OfflineRecordedProjection.swift",
+            fixture,
+        ])
         names, inputs, expected = zip(*fixtures())
         actual = json.loads(subprocess.check_output([binary], input=json.dumps(inputs, ensure_ascii=False).encode()))
         assert len(actual) == len(expected)
         for name, received, baseline in zip(names, actual, expected):
             assert received == baseline, (name, str(received)[:240], str(baseline)[:240])
         print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
+        check_recorded_projection(binary, fixture.parent)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,9 @@ from hades2_owned_mailbox import verify_owned_mailbox
 from hades2_session_contract import fixture_text, run
 from hades2_swift_diagnostic_oracle import expected_swift_reply
 from hades2_worker_scenes import scene_replies
+from manifest_contract import HOST_PROTOCOL_VERSION
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+from test_hades2_worker_observation import check_cached_catalog_receipts
 
 HOST = r"""
 let args = CommandLine.arguments
@@ -122,7 +124,9 @@ def fixture(root):
     reply("status:0", observation(a, 1, **rows, pageText=large, pid=1))
     request("catalog", generation=a)
     reply("catalog:A", dict(catalog, pageText=large, pid=1))
+    replay = len(requests)
     requests.append(requests[-1])
+    conflict = len(requests)
     requests.append(dict(requests[-1], params={"generation": b}))
     request("status")
     reply("status:1", observation(a, 2, money=4, retained=list(rows)))
@@ -154,6 +158,7 @@ def fixture(root):
                       frames=frames)
     (root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False))
     (root / "requests.json").write_text(json.dumps(requests))
+    return replay, conflict
 
 
 def failed_page_release(root):
@@ -293,14 +298,31 @@ if __name__ == "__main__":
         from hades2_worker_legacy_settings_backup import check_legacy_settings_backup
         check_legacy_settings_backup(root, run)
         check_profiles(root, run)
-        fixture(root)
-        expected, actual = run(root, "python"), run(root, "swift")
-        for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
+        replay, conflict = fixture(root)
+        request_path = root / "requests.json"
+        authored = request_path.read_bytes()
+        requests = json.loads(authored)
+        # A conflicting ID returns before dispatch and does not touch the
+        # projection. Keep the replay input on both sides: it resets the
+        # baseline for the next observed reply.
+        request_path.write_text(json.dumps(requests[:conflict] + requests[conflict + 1:]))
+        expected = run(root, "python")
+        request_path.write_bytes(authored)
+        actual = run(root, "swift")
+        check_cached_catalog_receipts(
+            actual[replay - 1], actual[replay], actual[conflict],
+            request_id=requests[replay]["id"],
+            host_version=HOST_PROTOCOL_VERSION,
+            module_version=json.loads((root / "module.json").read_bytes())["protocolVersion"],
+        )
+        compared = actual[:conflict] + actual[conflict + 1:]
+        for index, (left, right) in enumerate(zip(expected, compared, strict=True)):
+            if index == replay:
+                continue
             left = expected_swift_reply(left)
             assert left == right, (index, str(left)[:250], str(right)[:250])
         assert actual[2]["targetScope"] == {"kind": "process", "pid": 4242}
         assert actual[2]["result"]["resources"][0]["officialDescription"]["en"]["text"] == "Root 🌱"
-        assert actual[3] == actual[4] and actual[5]["error"]["code"] == "duplicate_conflict"
         assert actual[6]["result"]["resources"] == actual[2]["result"]["resources"]
         assert all(actual[i]["result"] == {} for i in (1, 7, 8, 9, 12, 14, 16))
         assert actual[13]["result"]["catalogGeneration"] == "B"
@@ -308,7 +330,7 @@ if __name__ == "__main__":
         assert actual[18]["error"]["code"] == "restart_required"
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
-        print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
+        print(f"Hades II diagnostic worker: {len(expected) - 1} Host replies match Python; replay and conflict are independent")
         # The independent replay consumes only the staged Host and Swift worker.
         # Keep the old full differential as a separate check until retirement.
         limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES

@@ -106,6 +106,17 @@ macOS CI entry reaches this set indirectly; its own file is not in the 50.
   scene and refusal assertions; the separate Swift mode does not prove that
   deleting the Python branch preserves them. The Dead Cells lifecycle's
   embedded comparison reaches both its live and transitions fixtures.
+  The portable [Hades II observation entry](../../../Modules/hades2/tests/test_hades2_worker_observation.py)
+  now checks the independent read-only subset with the shipping receipt
+  router, observation and text projection: byte-identical replay, conflicting
+  ID refusal, inherited bilingual names and descriptions, retained rows,
+  explicit null and new-generation refresh. The main RecordedReads matrix
+  shares the independent replay/conflict assertions. Python no longer receives
+  the stateless conflict request; it still receives the replay to preserve the
+  following observation's baseline. The other 18 replies, scene comparison
+  and recovery/owner cases keep their existing oracle. The text inputs and
+  scope in the portable entry are authored fixtures, not evidence for live
+  owner lookup, installed-source watching or lost transport acknowledgements.
 - **Opt-in, not CI discovery:** `Tools/run_backend.py` selects the offline
   registry lazily; `Tools/offline_replay.py` routes its Hades II replay to
   `replay_journey.py`. Ordinary Reference smoke/Save scenarios do not use
