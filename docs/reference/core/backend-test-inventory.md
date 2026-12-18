@@ -114,10 +114,10 @@ macOS CI entry reaches this set indirectly; its own file is not in the 50.
   validator/tool chain as separately owned evidence. `hades2_offline_rollback.py`
   uses the explicit pre-switch checkout, not this tree's `Backend/`, for its
   old worker. Keep that comparison even when this tree's legacy code goes.
-- **Unreached candidate:** `tests/mailbox_rendezvous_control_fixture.py` has
-  no actual caller in this tree. The old Hades control-failures entry named
-  below is absent. It is a helper-retirement candidate, not proof that its
-  previous boundary assertions have current coverage.
+- **Dormant at this pin, since removed:** [#1802](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1802)
+  removed both Hades games' control-publication failure entrypoints, the only
+  callers of the shared legacy control fixture. The helper cleanup removes
+  no discovered entrypoint and does not claim replacement of those assertions.
 - **Not legacy imports:** the `games` strings in `test_cross_game_isolation.py`
   are source text for deliberately rejected synthetic modules, not a load of
   the retired tree. Packaging/layout checks that mention `Backend` or a
@@ -208,9 +208,9 @@ Shared Hades consumers for #1528 (names under `tests/` and
   checks correlated chamber refusals and unresolved journals on the active
   Swift receipt path; the retired LLDB expression-text parser is no longer
   exercised.
-- `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
-  `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
-  Retain durable unknown after restart, explicit clears and no resend.
+- The former Hades recovery and control-failure entrypoints are historical.
+  Current recovery coverage must still distinguish durable unknown outcomes
+  after restart, explicit clears and no resend.
 - `hades_worker_profiles` drives the Swift worker through historical schemas
   and checks each reply and on-disk document against independent fixed data.
   Invalid-version requests must leave the original bytes unchanged. Hades II
@@ -273,9 +273,10 @@ source-layout and static checks for their distinct tooling contracts.
 The embedded Core Save manager and generic editor workers remain useful UI
 comparisons; the native transaction tests do not replace their visual coverage.
 
-Remaining comparison-helper consumers (including non-entry helpers):
-`lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
-both Hades games. The Hades I Save runner now verifies workspace, pinned
+Among the comparison helpers, `lua_recovery_contract_helper.py` is still used
+by `test_hades2_runtime_recovery_contract.py`. The declared Core macOS
+`test_mailbox_rendezvous_macos.py` remains independently scheduled.
+The Hades I Save runner now verifies workspace, pinned
 source, recovery and actual file transactions in Swift against disposable slots.
 The old workspace entry retains only the unavailable error from opening an
 unbound Python adapter. That is not a Swift wire contract: Swift requires a
