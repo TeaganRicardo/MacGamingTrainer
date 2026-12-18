@@ -1,9 +1,10 @@
 """Additional Hades I workspace invariants through the offline Save Host."""
 
 from hashlib import sha256
+import struct
 import sys
 
-from hades_save import Entries, build_save, check_edited_save, root_state, roots
+from hades_save import Entries, build_save, check_edited_save, container, root_state, roots, sized
 from hades_save_evidence import typed_counter, verified_checkpoint
 from hades_save_scope_native import SOURCE, TARGET, occurrence
 from headless_worker import WorkerSession
@@ -12,6 +13,17 @@ from headless_worker import WorkerSession
 def result(reply):
     assert reply["ok"], reply
     return reply["result"]
+
+
+def save_session(worker, manifest, home, *, running=False):
+    # Give the watchdog's launcher the private group BackendProcess normally creates.
+    private_group = (
+        "import os, sys; os.setpgid(0, 0); os.environ['MGT_TEST_HADES_RUNNING'] = sys.argv[1]; "
+        "os.execv(sys.argv[2], sys.argv[2:])"
+    )
+    argv = [sys.executable, "-I", "-S", "-c", private_group, "1" if running else "0",
+            worker, manifest, "--game", "hades"]
+    return WorkerSession(argv, home=home, manifest=manifest)
 
 
 def check_workspace_tails(saves, snapshots, request, run, *, worker, manifest):
@@ -122,11 +134,7 @@ def check_workspace_tails(saves, snapshots, request, run, *, worker, manifest):
     (owned_saves / target.name).write_bytes(owner_target)
     before_other = (source.read_bytes(), target.read_bytes())
     checkpoint_ids = {path.name for path in snapshots.iterdir()}
-    # The watchdog's fixture-worker launcher expects the same private process
-    # group that BackendProcess provides. Give the headless session one too.
-    private_group = "import os, sys; os.setpgid(0, 0); os.execv(sys.argv[1], sys.argv[1:])"
-    owned_worker = [sys.executable, "-I", "-S", "-c", private_group, worker, manifest, "--game", "hades"]
-    with WorkerSession(owned_worker, home=owned_home, manifest=manifest) as owner:
+    with save_session(worker, manifest, owned_home) as owner:
         session = result(owner.send(opened("owner-open")))
         token = {"workspaceId": session["workspaceId"], "baselineGeneration": session["baselineGeneration"]}
         mutation = {"entryId": "resource:MetaPoints", "operation": "set", "value": typed_counter(77)}
@@ -151,3 +159,104 @@ def check_workspace_tails(saves, snapshots, request, run, *, worker, manifest):
     assert (owned_saves / source.name).read_bytes() == owner_source and (owned_saves / target.name).read_bytes() == owner_target
     assert {path.name for path in snapshots.iterdir()} == checkpoint_ids
     print("Hades Swift Save: path rejection, typed append after Apply, both Mirror conflict orders and live worker isolation")
+    check_external_mixed_apply(saves.parent / "external-mixed-worker", request, worker, manifest)
+
+
+def check_external_mixed_apply(home, request, worker, manifest):
+    saves = home / "saves"
+    saves.mkdir(parents=True)
+    source, target = (saves / key["relativePath"] for key in (SOURCE, TARGET))
+    marker = saves / "activeProfile"
+    snapshots = home / "Library/Application Support/MacGamingTrainer/hades/saves/snapshots"
+    native = root_state()
+    game = native["GameState"]
+    original = build_save(state=native)
+    source.write_bytes(original)
+    target.write_bytes(build_save(920, "target-at-open"))
+    target.chmod(0o600)
+    marker.write_bytes(b"SGB1" + sized("Profile1"))
+    target_first = build_save(999, "external-before-first")
+    target_second = build_save(700, "external-before-second")
+    marker_value = "edited-fixed-source"
+    binary = {"luaType": "string", "encoding": "base64", "value": "/wA="}
+
+    def archive(receipt):
+        return verified_checkpoint(snapshots, receipt["previousSnapshotId"]) / "main" / target.name
+
+    def header():
+        raw = bytearray(container(b"", compressed=b"")[8:-4])
+        struct.pack_into("<I", raw, struct.calcsize("<IQ") + len(sized(b"RoomPreRun\xff")), 6)
+        return bytes(raw)
+
+    with save_session(worker, manifest, home, running=True) as session:
+        def call(label, command, **params):
+            return result(session.send(request(label, "save_editor_" + command, **params)))
+
+        opened = call("open-pinned", "open", source=SOURCE, target=TARGET)
+        ref = {key: opened[key] for key in ("workspaceId", "baselineGeneration")}
+
+        def physical(*keys):
+            return occurrence(native, *keys).replace("$open", ref["baselineGeneration"])
+
+        for label, key, value in (
+            ("balance", "resource:MetaPoints", 18),
+            ("mirror", "mirror:1", True),
+            ("rank", "aspectRank:SwordWeapon:2", 3),
+            ("clears", physical("GameState", "TimesCleared"), 50),
+            ("cache", physical("GameState", "CompletedRunsCache"), 6),
+            ("gift", physical("GameState", "Gift", "NPC_Nyx_01", "Value"), 4),
+            ("dialogue", physical("TextLinesRecord", "NyxFirstMeeting"), False),
+            ("marker", physical("GameState", "UnknownFutureField", "Marker"), marker_value),
+        ):
+            wire = {"luaType": "string", "value": value} if isinstance(value, str) else typed_counter(value)
+            call(label, "stage", **ref, entryId=key, operation="set", value=wire)
+
+        marker.write_bytes(b"SGB1" + sized("Profile2"))
+        target.write_bytes(target_first)
+        first = call("first-mixed-apply", "apply", **ref, allowRunning=True)
+        assert first["changeCount"] == 8
+        assert first["baselineGeneration"] != ref["baselineGeneration"]
+        assert archive(first).read_bytes() == target_first
+
+        game["Resources"]["MetaPoints"] = 18
+        game["TimesCleared"], game["CompletedRunsCache"] = 50, 6
+        game["UnknownFutureField"]["Marker"] = marker_value
+        game["Gift"]["NPC_Nyx_01"]["Value"] = 4
+        native["TextLinesRecord"]["NyxFirstMeeting"] = False
+        game["MetaUpgradesUnlocked"] = {"BackstabMetaUpgrade": True, "FirstStrikeMetaUpgrade": True}
+        game["WeaponUnlocks"]["SwordWeapon"] = {2: 3}
+        game["LastWeaponUpgradeData"]["SwordWeapon"] = {"Index": 2}
+        game["LastInteractedWeaponUpgrade"] = {"WeaponName": "SwordWeapon", "ItemIndex": 2}
+        check_edited_save(target, roots(native), header=header())
+        assert first["installedSHA256"] == sha256(target.read_bytes()).hexdigest()
+
+        ref["baselineGeneration"] = first["baselineGeneration"]
+        assert call("empty-after-first", "review", **ref)["count"] == 0
+        call("next-selection", "stage", **ref, entryId="aspectSelection:SwordWeapon", operation="set",
+             value=typed_counter(1))
+        drafted = call("next-append", "stage", **ref, entryId=physical("GameState", "UnknownFutureField"),
+                       operation="append", value={"key": typed_counter(True), "value": binary})
+        action = next(item for item in drafted["actions"] if item["operation"] == "append")
+        assert action["typedKey"] == typed_counter(True) and action["typedValue"] == binary
+
+        target.write_bytes(target_second)
+        assert call("review-after-external-write", "review", **ref) == drafted
+        assert drafted["count"] == 2 and target.read_bytes() == target_second
+        second = call("second-mixed-apply", "apply", **ref, allowRunning=True)
+        assert second["changeCount"] == 2 and second["baselineGeneration"] != ref["baselineGeneration"]
+        assert archive(second).read_bytes() == target_second
+        assert {path.name for path in snapshots.iterdir()} == {first["previousSnapshotId"], second["previousSnapshotId"]}
+        for receipt in (first, second):
+            assert receipt["workspaceId"] == opened["workspaceId"] and receipt["target"] == TARGET
+            assert receipt["source"] == dict(SOURCE, kind="currentFile")
+            assert receipt["sourceSHA256"] == opened["sourceSHA256"] == sha256(original).hexdigest()
+            assert receipt["applied"] and receipt["verified"] and receipt["hot"] and not receipt["runtimeReloaded"]
+
+        game["LastWeaponUpgradeData"]["SwordWeapon"]["Index"] = 1
+        game["LastInteractedWeaponUpgrade"]["ItemIndex"] = 1
+        game["UnknownFutureField"] = Entries([*game["UnknownFutureField"].items(), (True, b"\xff\x00")])
+        check_edited_save(target, roots(native), header=header())
+        assert second["installedSHA256"] == sha256(target.read_bytes()).hexdigest()
+        assert source.read_bytes() == original and marker.read_bytes() == b"SGB1" + sized("Profile2")
+        assert target.stat().st_mode & 0o777 == 0o600
+    print("Hades Swift Save: one pinned workspace preserves both mixed Apply rounds across external target writes")
