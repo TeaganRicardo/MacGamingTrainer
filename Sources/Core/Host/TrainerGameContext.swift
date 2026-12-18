@@ -170,7 +170,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             guard self?.terminationRequested == false else { return }
             self?.connectionPolicy.targetActivated()
         }.store(in: &subscriptions)
-        saveManager.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+        // Save Manager data belongs to its tool window. Only its busy state
+        // affects Host termination and needs to update the Host.
+        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
