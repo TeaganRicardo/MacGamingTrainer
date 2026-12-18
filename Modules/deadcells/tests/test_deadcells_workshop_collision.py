@@ -96,7 +96,7 @@ def main():
         flags = []
         if sys.platform == "linux":
             sources.append(BACKEND / "State/LinuxSHA256.swift")
-            flags = ["-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux-headers"]
+            flags = ["-I", ROOT / "Native/LinuxWorker"]
         compile_swift_test(modules=[], flags=flags, harness_sources=[harness, *sources], output=binary)
 
         document = b'{"sheets":[{"name":"hero","lines":[{"props":{"heroLife":%d}}]}]}'

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Decode each slot once, then edit only proven typed spans. Never rebuild a
@@ -193,7 +194,7 @@ extension DeadCellsSlot {
             guard selected[id] == nil else { throw DeadCellsSaveError("Duplicate Dead Cells edit: \(id).") }
             let boolean = CFGetTypeID(value) == CFBooleanGetTypeID()
             if let bounds = entry.bounds {
-                guard !boolean, !CFNumberIsFloatType(value), let number = Int(exactly: value) else {
+                guard !boolean, !BackendFiles.isFloat(value), let number = Int(exactly: value) else {
                     throw DeadCellsSaveError("\(entry.fieldName) requires a integer.")
                 }
                 guard bounds.contains(number) else {

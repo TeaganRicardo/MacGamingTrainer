@@ -81,14 +81,18 @@ enum BackendFiles {
         return document
     }
 
+    static func isFloat(_ number: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        return CFNumberIsFloatType(number)
+        #else
+        return ["f", "d"].contains(String(cString: number.objCType))
+        #endif
+    }
+
     // Foundation will otherwise bridge true or 1.0 to an Int.
     static func integer(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        #if canImport(Darwin)
-        guard !CFNumberIsFloatType(number) else { return nil }
-        #else
-        guard !["f", "d"].contains(String(cString: number.objCType)) else { return nil }
-        #endif
+        guard !isFloat(number) else { return nil }
         return Int(exactly: number)
     }
 

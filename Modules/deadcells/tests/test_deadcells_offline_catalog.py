@@ -223,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     )]
     sources += [WORKER / "DeadCellsJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
                 ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
-    flags = ("-I", ROOT / "tests/fixtures/linux-headers") if sys.platform == "linux" else ()
+    flags = ("-I", ROOT / "Native/LinuxWorker") if sys.platform == "linux" else ()
     compile_swift_test(modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
 
     def read(name, data):

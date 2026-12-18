@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// The provider chooses the family from the selected Save member. A custom
@@ -17,7 +18,7 @@ struct DeadCellsSettings {
             let boolean = CFGetTypeID(value) == CFBooleanGetTypeID()
             switch kind {
             case .boolean: return boolean
-            case .integer: return !boolean && !CFNumberIsFloatType(value)
+            case .integer: return !boolean && !BackendFiles.isFloat(value)
             case .number: return !boolean
             }
         }

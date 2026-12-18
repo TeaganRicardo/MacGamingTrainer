@@ -137,6 +137,6 @@ if __name__ == "__main__":
         flags = []
         if sys.platform == "linux":
             sources.append(ROOT / "Sources/Backend/State/LinuxSHA256.swift")
-            flags = ["-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux-headers"]
+            flags = ["-I", ROOT / "Native/LinuxWorker"]
         compile_swift_test(modules=[], flags=flags, output=binary, harness_sources=[*sources, harness])
         exercise(binary)
