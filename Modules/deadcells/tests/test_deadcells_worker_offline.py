@@ -20,7 +20,7 @@ from core.adapter import GameAdapterContext  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
-from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
+from fixtures.offline_contract import pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
@@ -436,7 +436,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     send("export_workshop", source=str(source), destination=str(target), changes=[])
     send("workshop_catalog", source=None)
     for i, payload in enumerate((
-        workshop_pak("data.cdb", database()), workshop_pak("other", b"{}"), original[:-1] + b"!",
+        pak(database(), 0), pak(b"{}", 0, name=b"other"), original[:-1] + b"!",
         stamped_pak(b"{}", 2**64 - 1), b"PAK", stamped_pak(b"{"), stamped_pak(b'{"sheets":[]}'),
         stamped_pak(b'{"sheets":[{"name":"a","lines":[]},{"name":"a","lines":[]}]}'),
     )):
@@ -596,7 +596,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         for change in changes:
             send("export_workshop", source=str(sample), changes=change, destination=str(swift_target))
 
-    for version, raw in enumerate((workshop_pak("data.cdb", data), stamped_pak(data))):
+    for version, raw in enumerate((pak(data, 0), stamped_pak(data))):
         workshop_sample(f"wide-{version}", raw, [
             {"health": 2}, {"normalScrolls": 1}, {"health": 0.5},
             {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True},
@@ -629,7 +629,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             published.add(folder)
             if params["changes"] == {"health": 2}:
                 assert actual["result"]["changed"] == {"health": 1}
-                assert Pak(folder / "res.pak").read("data.cdb") == exact + b"\n"
+                assert (folder / "res.pak").read_bytes() == pak(exact + b"\n", 0)
     assert set(swift_target.iterdir()) == published
     assert (previous / "res.pak").read_bytes() == b"keep me"
 

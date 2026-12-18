@@ -201,7 +201,7 @@ independently authored bytes. The mixed parity entry remains scheduled.
 | Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
 | `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
 | Swift Workshop catalog and export parity | The standalone passive case checks 49 results, including 18 complete archive hashes across two PAK layouts, plus exact destination collision and in-memory NaN refusal without a new file or source change. The retained mixed parity and independent offline Host checks cover request IDs, duplicate replay and interrupted export. |
-| Shared Python archive and catalog readers | The existing `test_deadcells_workshop` retains ranged exclusions, pinned blueprint and outfit rules, and corrupt archive refusal. It does not call the retired Python exporter. |
+| Independent Swift archive and catalog readers | `test_deadcells_offline_catalog` covers ranged exclusions, pinned blueprint and outfit rules, and corrupt archive refusal. Both Workshop suites now generate expected archive bytes independently of the backend. |
 
 The independent Save receipt and profile checks remain in place. Item
 descriptions, Workshop catalog and Workshop export use the Swift path.
@@ -311,10 +311,8 @@ These tests still import `Modules/deadcells/backend`:
 - The Python adapter still contains non-Save services. The offline contract
   above covers their Swift-implemented parts. Not replayed: a
   profile listing that fails after a successful decode (Python's listing skips
-  an unreadable profile folder, so there is no shared vector). The
-  ranged-weapon and Blueprint discovery catalogs remain separate Python
-  reader checks in `test_deadcells_workshop`; the standalone Swift Workshop
-  fixture covers collision and NaN refusals.
+  an unreadable profile folder, so there is no shared vector). The ranged-weapon and blueprint discovery cases now run against the Swift catalog;
+  the standalone Swift Workshop fixture covers collision and NaN refusals.
 - `test_deadcells_module_contracts` and `test_deadcells_standard_controls`
   check what is generated from the command contract and cheat catalog. Both
   are defined only in the backend, and the Worker build renders its command
