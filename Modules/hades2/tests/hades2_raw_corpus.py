@@ -66,14 +66,76 @@ def original(version):
     return container(version, literal_lz4(payload(7.25)))
 
 
-def check_edit(version, encoded, *, decompress):
-    fixed = header(version)
+def _check_lua_edit(encoded, fixed, expected, *, decompress):
     assert encoded[:4] == b"SGB1", "signature changed"
     assert encoded[8:8 + len(fixed)] == fixed, "unrelated header bytes changed"
     assert struct.unpack_from("<I", encoded, 4)[0] == zlib.adler32(encoded[8:]), "checksum differs"
     block = encoded[12 + len(fixed):]
     assert struct.unpack_from("<I", encoded, 8 + len(fixed))[0] == len(block), "compressed size differs"
-    assert decompress(block, 1024) == payload(1.25), "edit changed unrelated Lua bytes, ordering or values"
+    assert decompress(block, len(expected) + 1) == expected, "edit changed unrelated Lua bytes, ordering or values"
+
+
+def check_edit(version, encoded, *, decompress):
+    _check_lua_edit(encoded, header(version), payload(1.25), decompress=decompress)
+
+
+LARGE_TEXT = "🦄".encode() * 14_000
+
+
+def edit_header(version):
+    def text(value):
+        return struct.pack("<I", len(value)) + value
+
+    return (
+        struct.pack("<HHQ", version, 0xffff, 2**64 - 1)
+        + text(b"Home") + struct.pack("<IIII", 7, 6, 5, 4)
+        + (struct.pack("<I", 0xffffffff) if version == 18 else b"")
+        + b"\xff\x01" + struct.pack("<I", 2)
+        + text(b"GameState") + text("🌙".encode()) + text(b"Hub_Main") + text(b"End")
+    )
+
+
+def edit_payload(seconds, kills=None):
+    def str_value(data):
+        return b"S" + struct.pack("<I", len(data)) + data
+
+    def number(value):
+        return b"N" + struct.pack("<d", value)
+
+    game = (
+        b"T" + struct.pack("<ii", 0, 3 if kills is None else 4)
+        + str_value(b"Unknown") + str_value(LARGE_TEXT)
+        + str_value(b"GameplayTime") + number(seconds)
+        + str_value(b"Future") + str_value(b"\xff\x00")
+    )
+    if kills is not None:
+        game += str_value(b"TotalRequiredEnemyKills") + number(kills)
+    return (
+        b"\x06T" + struct.pack("<ii", 1, 4)
+        + str_value(b"GameState") + game
+        + (str_value(b"Echo") + number(7.25)) * 2
+        + number(1) + b"1" + b"10"  # Numeric 1 → true; boolean true → false.
+        + b"-" + number(-0.0) + b"N" + bytes.fromhex("121234560000f87f")
+        + str_value(b"\x80") + b"T" + struct.pack("<ii", 0, 1) + b"0" + str_value(b"abc")
+    )
+
+
+def compressed_edit(version):
+    # Encode the repeated UTF-8 character as one real LZ4 match with offset 4.
+    # The golden itself never depends on an implementation's compression output.
+    def extra(length):
+        runs, tail = divmod(length - 15, 255)
+        return b"\xff" * runs + bytes([tail])
+
+    lua = edit_payload(7.25)
+    start = lua.index(LARGE_TEXT)
+    literals = lua[:start + 4]
+    match_length_code = len(LARGE_TEXT) - 4 - 4
+    block = (
+        b"\xff" + extra(len(literals)) + literals + b"\x04\x00" + extra(match_length_code)
+        + literal_lz4(lua[start + len(LARGE_TEXT):])
+    )
+    return with_checksum(edit_header(version) + struct.pack("<I", len(block)) + block)
 
 
 # Fixed decoded-byte boundary of the Save codec contract. Do not take it
@@ -94,6 +156,7 @@ def accepted():
         yield f"physical-{version}", original(version)
         block = literal_lz4(payload(7.25))
         yield f"named-{version}", with_checksum(named_header(version) + struct.pack("<I", len(block)) + block)
+        yield f"edit-{version}", compressed_edit(version)
     yield "empty-root", container(17, literal_lz4(b"\x01" + EMPTY_TABLE))
     yield "max-roots", container(18, literal_lz4(b"\xff" + EMPTY_TABLE + b"1" * 254))
     yield "max-length", bounded_document(MAX_DECODED_BYTES)
@@ -160,7 +223,10 @@ def replay(binary, root):
     subprocess.run([binary.resolve(), root], cwd=root, check=True, timeout=15)
     for version in (17, 18):
         check_edit(version, (root / f"physical-{version}.edited").read_bytes(), decompress=unpack)
-    print(f"Hades II independent SGB1: {tests} valid, {refusals} refused, v17/v18 exact Lua edit bytes")
+        edited = (root / f"edit-{version}.edited").read_bytes()
+        assert len(edited) < 5000, "structured edit did not keep the Unicode payload compressed"
+        _check_lua_edit(edited, edit_header(version), edit_payload(1.25, 53), decompress=unpack)
+    print(f"Hades II independent SGB1: {tests} valid, {refusals} refused, v17/v18 exact Lua and compressed edit bytes")
 
 
 if __name__ == "__main__":
