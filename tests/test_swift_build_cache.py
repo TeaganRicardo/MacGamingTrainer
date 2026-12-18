@@ -200,6 +200,67 @@ class SwiftBuildCacheTests(unittest.TestCase):
         self.assertEqual(link("header")[1], 6)
         self.assertEqual(link("unchanged")[1], 6)
 
+    def test_executable_reuses_cache_across_output_names(self):
+        linker = self.root / "linker.py"
+        linker.write_text(FAKE_LINKER, encoding="utf-8")
+        header = self.root / "Native.h"
+        header.write_text("int native(void);\n", encoding="utf-8")
+
+        def link(run, output_name):
+            generated = self.root / run
+            generated.mkdir()
+            (generated / "Binding.swift").write_text("let binding = 1\n", encoding="utf-8")
+            output = generated / output_name
+            stdout = io.StringIO()
+            with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(stdout):
+                compile_executable(
+                    self.cache, output, toolchain_identity(sys.executable, "/example/SDK"),
+                    [sys.executable, str(linker), "-O"],
+                    [str(self.repo_source), "Binding.swift"], [str(header)], generated,
+                )
+            return output, stdout.getvalue(), len(self.journal.read_text().splitlines())
+
+        first, first_out, first_count = link("run-a", "example-worker-unsigned")
+        second, second_out, second_count = link("run-b", "worker")
+        self.assertIn(" miss ", first_out)
+        self.assertIn("module=example-worker-unsigned", first_out)
+        self.assertIn(" hit ", second_out)
+        self.assertIn("module=worker", second_out)
+        self.assertEqual((first_count, second_count), (1, 1))
+        self.assertEqual(second.read_bytes(), first.read_bytes())
+
+    def test_worker_source_overrides_share_cache_and_validate_names(self):
+        native = self.root / "Native"
+        native.mkdir()
+        (native / "module.modulemap").write_text("module Native {}\n", encoding="utf-8")
+        compiler = self.root / "swiftc"
+        compiler.write_text(f"#!{sys.executable}\n{FAKE_LINKER}", encoding="utf-8")
+        compiler.chmod(0o755)
+
+        def build(output_name, overrides):
+            stdout = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, self.env, SDKROOT="/example/SDK"),
+                mock.patch.multiple(build_swift_worker, ROOT=self.root, NATIVE_ROOT=native),
+                mock.patch.object(build_swift_worker, "worker_inputs", lambda _: ([self.repo_source], "binding")),
+                contextlib.redirect_stdout(stdout),
+            ):
+                build_swift_worker.build_worker(
+                    "example", self.root / output_name, compiler=str(compiler),
+                    cache=self.cache, source_overrides=overrides,
+                )
+            return stdout.getvalue(), len(self.journal.read_text().splitlines())
+
+        first_out, first_count = build("unavailable", {"Core.swift": "let core = 10\n"})
+        second_out, second_count = build("unavailable-copy", {"Core.swift": "let core = 10\n"})
+        changed_out, changed_count = build("variant", {"Core.swift": "let core = 20\n"})
+        self.assertIn(" miss ", first_out)
+        self.assertIn(" hit ", second_out)
+        self.assertIn(" miss ", changed_out)
+        self.assertEqual((first_count, second_count, changed_count), (1, 1, 2))
+        with self.assertRaises(ValueError):
+            build("invalid", {"Missing.swift": "let missing = 1\n"})
+
     def test_worker_is_rebuilt_when_an_imported_header_changes(self):
         native = self.root / "Native"
         client = native / "SwiftClient"
