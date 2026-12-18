@@ -18,7 +18,7 @@ private func checkCodec() throws {
         }
     }
     let layouts = try DeadCellsHXS.EnumLayouts(data: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[3])))
-    let changes = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("edits"))) as! [[[Any]]]
+    let changes = try TrainerJSON.object(with: Data(contentsOf: directory.appendingPathComponent("edits"))) as! [[[Any]]]
     var reports = [[String: Any]]()
     for (i, edits) in changes.enumerated() {
         let original = try Data(contentsOf: directory.appendingPathComponent("slot-\(i)"))
@@ -34,7 +34,7 @@ private func checkCodec() throws {
     }
     let fieldData = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[4]))
     let fields = try JSONDecoder().decode(DeadCellsSettings.Fields.self, from: fieldData)
-    let requests = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("changes"))) as! [[Any]]
+    let requests = try TrainerJSON.object(with: Data(contentsOf: directory.appendingPathComponent("changes"))) as! [[Any]]
     var settings = [[String: Any]]()
     for (i, request) in requests.enumerated() {
         let original = try Data(contentsOf: directory.appendingPathComponent("settings-\(i)"))

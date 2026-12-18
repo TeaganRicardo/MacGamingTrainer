@@ -6,7 +6,6 @@ import sys
 import tempfile
 import unittest
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/deadcells"
 sys.path.insert(0, str(ROOT / "tests"))
@@ -21,15 +20,22 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
         cls.addClassCleanup(scratch.cleanup)
         cls.binary = Path(scratch.name) / "save-probe"
         worker = MODULE / "worker"
-        compile_swift_test(modules=[], output=cls.binary, harness_sources=[
-            ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-            ROOT / "Sources/Backend/State/BackendFiles.swift",
-            *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
-            *sorted((worker / "Save").glob("*.swift")),
-            worker / "DeadCellsJSON.swift",
-            worker / "DeadCellsSaveProvider.swift",
-            Path(__file__).with_name("fixtures") / "OfflineSaveProbe.swift",
-        ])
+        linux = sys.platform == "linux"
+        compile_swift_test(
+            modules=[],
+            flags=("-I", ROOT / "Native/LinuxWorker") if linux else (),
+            output=cls.binary,
+            harness_sources=[
+                ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+                ROOT / "Sources/Backend/State/BackendFiles.swift",
+                *([ROOT / "Sources/Backend/State/LinuxSHA256.swift"] if linux else []),
+                *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
+                *sorted((worker / "Save").glob("*.swift")),
+                worker / "DeadCellsJSON.swift",
+                worker / "DeadCellsSaveProvider.swift",
+                Path(__file__).with_name("fixtures") / "OfflineSaveProbe.swift",
+            ],
+        )
 
     def test_codec(self):
         driver = Path(__file__).with_name("deadcells_save_vectors.py")

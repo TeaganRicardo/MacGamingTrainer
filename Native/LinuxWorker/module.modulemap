@@ -3,3 +3,9 @@ module MGTLinuxWorker [system] {
     link "crypto"
     export *
 }
+
+module zlib [system] {
+    header "LinuxZlib.h"
+    link "z"
+    export *
+}
