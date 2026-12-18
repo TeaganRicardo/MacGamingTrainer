@@ -154,7 +154,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     for name in ("Profile1.sav", "Profile1_Temp.sav"):
         assert (checkpoint["root"] / "files/main" / name).read_bytes() == files[name]
     check_resource_editor(home, saves, router.save_service, request, run)
-    check_browse(home, saves, request, run)
+    check_browse(saves, context.data_dir / "saves/snapshots", request, run)
     check_scalar(saves, context.data_dir / "saves/snapshots", request, run)
     check_mirror(saves, context.data_dir / "saves/snapshots", request, run)
     check_aspects(saves, context.data_dir / "saves/snapshots", request, run)
