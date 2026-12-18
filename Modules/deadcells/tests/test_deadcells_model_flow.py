@@ -4,6 +4,7 @@ The player can set desired values and profiles, discover the Save tools, and
 use Workshop while live actions and observations are disconnected.
 """
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -11,13 +12,14 @@ import tempfile
 
 MGT_PLATFORM = "macos"
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from cheat_catalog_contract import catalog_contract  # noqa: E402
+ROOT = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
+from build_swift_worker import build_worker  # noqa: E402
+from cheat_catalog_contract import catalog_rows_contract  # noqa: E402
 from deadcells_flow_journey_budgets import JOURNEY_BUDGETS  # noqa: E402
+from fixtures.offline_contract import DEFAULTS  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
-
-ROOT = Path(__file__).resolve().parents[3]
 
 JOURNEY = r"""
 func fail(_ message: String) -> Never {
@@ -38,7 +40,7 @@ let args = CommandLine.arguments
 let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
 localization.language = .en
 let session = TrainerBackendSession(client: BackendClient(process:
-    BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"])))
+    BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [])))
 let shortcutDefaults = InMemoryDefaults()
 let speedKey = "deadcells.shortcut.decreaseGameSpeed"
 let layoutKey = "deadcells.shortcut.layoutVersion"
@@ -181,6 +183,12 @@ guard let doorShortcut = model.runShortcutText("ignoreDoorConditions"),
 model.toggleLiveFeature("ignoreDoorConditions")
 wait("Door setting was not staged independently") {
     model.liveTogglePresentation("ignoreDoorConditions") == desiredOnly && !model.busy
+}
+model.toggleLiveFeature("invincibility")
+model.toggleLiveFeature("infiniteFlasks")
+wait("the aliased settings were not acknowledged") {
+    !model.busy && model.liveTogglePresentation("invincibility") == desiredOnly
+        && model.liveTogglePresentation("infiniteFlasks") == desiredOnly
 }
 model.toggleFreezeTimer()
 wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
@@ -340,7 +348,7 @@ for check in model.diagnostics {
     if check.status != expected { fail("\(check.id) is \(check.status)") }
 }
 // Save actions are discoverable from this workbench. Actual Save transactions
-// use the independent Swift provider fixture, not this legacy profile peer.
+// run in the independent Swift provider fixture.
 let saveManagementTitle = localization.localized("host.saveManagement")
 let saveEntry = search.search(saveManagementTitle, localization).first { $0.id == "deadcells.search.saveManagement" }
 if saveEntry?.isAvailable != true || saveEntry?.sectionID != DeadCellsWorkbenchSection.management.id {
@@ -387,12 +395,12 @@ def main() -> None:
         home = temp / "home"
         home.mkdir()
         harness = temp / "main.swift"
-        sys.path.insert(0, str(ROOT / "Backend"))
-        from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG
-
-        contract = catalog_contract(
-            DEAD_CELLS_CHEAT_CATALOG, "DeadCells", "deadcells", ["disableAll", "decreaseGameSpeed", "increaseGameSpeed"]
-        )
+        controls = json.loads(Path(__file__).with_name("fixtures").joinpath("ui_controls.json").read_bytes())
+        contract = catalog_rows_contract(controls, "DeadCells", "deadcells", [
+            "disableAll", "decreaseGameSpeed", "increaseGameSpeed",
+        ])
+        worker = temp / "worker"
+        build_worker("deadcells", worker, optimize=False)
         harness.write_text("import AppKit\nimport SwiftUI\n" + contract + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         binary = temp / "deadcells-flow"
         compile_swift_test(
@@ -406,7 +414,7 @@ def main() -> None:
             cwd=temp,
         )
         result = launch_fixture(
-            [str(binary), FixtureWorker(sys.executable), str(ROOT / "Backend/core/server.py"), str(temp)],
+            [str(binary), FixtureWorker(str(worker)), str(ROOT / "Modules/deadcells/module.json"), str(temp)],
             journey="deadcells.model_flow",
             budgets=JOURNEY_BUDGETS,
             cwd=temp,
@@ -415,7 +423,6 @@ def main() -> None:
                 "HOME": str(home),
                 "CFFIXED_USER_HOME": str(home),
                 "TMPDIR": str(temp),
-                "PYTHONDONTWRITEBYTECODE": "1",
             },
             text=True,
             capture_output=True,
@@ -426,6 +433,11 @@ def main() -> None:
             result.stderr,
             log.read_text(encoding="utf-8") if log.exists() else "",
         )
+        profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
+        records = [json.loads(path.read_bytes()) for path in profiles.glob("*.json")]
+        settings = {item["name"]: item["features"] for item in records}
+        assert settings["Stock"] == DEFAULTS
+        assert all(settings["Speedrun"][key] is True for key in ("invincible", "unlimitedFlasks", "stopGameTime"))
     print("deadcells_model_flow_test_ok")
 
 

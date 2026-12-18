@@ -200,7 +200,13 @@ The build still inventories `Modules/deadcells/backend/` but the driver
 receives no backend tree. This independent Host/Worker contract is unchanged
 by retiring the Python Save provider. The standalone Save provider case
 below verifies Steam Apply, reopened and checkpoint receipts against
-independently authored bytes. The mixed parity entry remains scheduled.
+independently authored bytes. The scheduled `test_deadcells_worker_offline`
+uses the same Swift host and worker, not a Python adapter. Its 120 detached
+replies (including one replay) retain the prior comparison for every setting,
+boundary, refusal, profile and poll. `fixtures/offline_receipts.json` stores
+the expected replies with complete desired states expressed as changes from
+the preceding state. Only generated profile timestamps are stripped; the
+hello version and metadata are checked against the current manifest.
 
 | Legacy-backed coverage kept | Independent Swift Host assertion |
 | --- | --- |
@@ -215,8 +221,8 @@ independently authored bytes. The mixed parity entry remains scheduled.
 | Detached profile compatibility | Hand-authored historical partial profiles load with the old speed bounds normalized and originals unchanged. Three unknown versions, including versions larger than signed and unsigned machine integers, list their exact version and refuse load, overwrite and deletion. A Unicode schema-1 profile with shortcuts reloads after a fresh worker starts. Diagnostics count valid and future rows without treating a corrupt profile as available. |
 | Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
 | `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
-| Swift Workshop catalog and export parity | The standalone passive case checks 49 results, including 18 complete archive hashes across two PAK layouts, plus exact destination collision and in-memory NaN refusal without a new file or source change. The retained mixed parity and independent offline Host checks cover request IDs, duplicate replay and interrupted export. |
-| Shared Python archive and catalog readers | The existing `test_deadcells_workshop` retains ranged exclusions, pinned blueprint and outfit rules, and corrupt archive refusal. It does not call the retired Python exporter. |
+| Swift Workshop catalog and export parity | The standalone passive case checks 49 results, including 18 complete archive hashes across two PAK layouts, plus exact destination collision and in-memory NaN refusal without a new file or source change. The independent offline Host checks cover request IDs, duplicate replay and interrupted export. |
+| Independent Swift archive and catalog readers | `test_deadcells_offline_catalog` covers ranged exclusions, pinned blueprint and outfit rules, and corrupt archive refusal. Both Workshop suites now generate expected archive bytes independently of the backend. |
 
 The independent Save receipt and profile checks remain in place. Item
 descriptions, Workshop catalog and Workshop export use the Swift path.
@@ -321,23 +327,19 @@ state the wire inputs their patchers take (wardrobe operations 141 and 145, a
 20-byte request header and the slot order). They and the three tests that
 borrow the head-selector builder load no backend module.
 
-These tests still import `Modules/deadcells/backend`:
+The detached contract no longer needs the Python adapter. The ranged-weapon
+and blueprint discovery cases run against the Swift catalog, and the standalone
+Swift Workshop fixture covers collision and NaN refusals. The old implementation
+could not produce the post-decode profile-listing error, so it has no parity vector.
 
-- The Python adapter still contains non-Save services. The offline contract
-  above covers their Swift-implemented parts. Not replayed: a
-  profile listing that fails after a successful decode (Python's listing skips
-  an unreadable profile folder, so there is no shared vector). The
-  ranged-weapon and Blueprint discovery catalogs remain separate Python
-  reader checks in `test_deadcells_workshop`; the standalone Swift Workshop
-  fixture covers collision and NaN refusals.
-- `test_deadcells_module_contracts` and `test_deadcells_standard_controls`
-  check what is generated from the command contract and cheat catalog. Both
-  are defined only in the backend, and the Worker build renders its command
-  enum from them. They need a module-owned source first.
-- `test_deadcells_outfit_discovery`: `tools/discover_blueprint.py` imports
-  runtime fields itself.
-- Connected tests (`live*`, `mailbox`, `transitions`, and the lazy cheat import
-  in `model_flow`) wait for the post-#1359 transport.
+Module command checks use `commands.json` and verify the generated Swift
+bindings, admission flags and timeouts. The detached model-flow journey compares
+the compiled Swift catalog with 38 independently stored UI rows. It verifies
+all 25 defaults and the three aliased keys in profiles written by the shipping worker.
+
+Remaining backend imports include the connected lifecycle fixture and its
+transition model, command-mailbox and Direct receipt/overlay cases, and host
+tools that still consume the runtime field definitions.
 
 ## Reproduce the file list
 

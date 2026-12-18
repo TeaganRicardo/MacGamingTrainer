@@ -1,4 +1,4 @@
-"""Exercise the Swift Worker and Python adapter against generated assets and profiles."""
+"""Exercise the Swift Worker against generated assets and independent profile receipts."""
 
 import hashlib
 import json
@@ -14,17 +14,13 @@ import zlib
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Tools"))
-sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "tests"))
-from core.adapter import GameAdapterContext  # noqa: E402
-from core.protocol import JsonlRequestRouter  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
-from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
-from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
+from fixtures.offline_contract import DEFAULTS, FLAGS, pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
+from manifest_contract import HOST_PROTOCOL_VERSION, product_version  # noqa: E402
 from module_support import load_manifest  # noqa: E402
-from package_app import stage_runtime  # noqa: E402
-from product_support import load_selection  # noqa: E402
+from package_app import package_app_resources  # noqa: E402
 from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
 
 
@@ -109,8 +105,12 @@ def assert_export(actual, request, destination):
     return folder
 
 
-def seed_profiles(adapter):
-    adapter.profiles.root.mkdir(parents=True)
+def profile_path(directory, name):
+    return directory / (hashlib.sha256(name.encode()).hexdigest() + ".json")
+
+
+def seed_profiles(directory):
+    directory.mkdir(parents=True)
     for name, version, features in (
         ("Older", 1, {"infiniteHealth": True, "gameSpeed": 7.0}),
         ("Slow", 1, {"infiniteHealth": False, "gameSpeed": 0}),
@@ -121,16 +121,18 @@ def seed_profiles(adapter):
     ):
         raw = {"name": name, "schemaVersion": version, "gameID": "deadcells", "features": features,
                "updatedAt": "2026-01-01T00:00:00+00:00"}
-        adapter.profiles.path(name).write_text(json.dumps(raw))
+        profile_path(directory, name).write_text(json.dumps(raw))
 
 
 def profile_requests(send):
     send("status")
-    send("restore_desired", **{**DESIRED_DEFAULTS, "infiniteHealth": True})
+    send("restore_desired", **{**DEFAULTS, "infiniteHealth": True})
     send("restore_desired", gameSpeed=1.5)
-    send("restore_desired", **{**DESIRED_DEFAULTS, "cellsMultiplier": False})
+    send("restore_desired", **{**DEFAULTS, "cellsMultiplier": False})
     send("status")
-    for key, initial in DESIRED_DEFAULTS.items():
+    # Keep the historical parity request order: health, numeric settings, other flags.
+    for key in ("infiniteHealth", *(k for k in DEFAULTS if k not in FLAGS), *FLAGS[1:]):
+        initial = DEFAULTS[key]
         value = True if isinstance(initial, bool) else 2.675 if isinstance(initial, float) else 5
         send("set_desired", feature=key, value=value)
         send("set_desired", feature=key, value=0 if isinstance(initial, bool) else True)
@@ -169,13 +171,9 @@ def normalize_generated_dates(reply):
 
 
 def stage(root):
-    # Give the Swift worker only the packaged metadata and shared data, never the Python package.
-    with tempfile.TemporaryDirectory(dir=root, prefix="package-") as package:
-        resources = Path(package) / "Contents/Resources"
-        stage_runtime(load_selection("deadcells").normalized(), ROOT, resources)
-        module = resources / "Modules/deadcells"
-        shutil.copyfile(module / "module.json", root / "module.json")
-        shutil.copytree(module / "data", root / "data")
+    module = ROOT / "Modules/deadcells"
+    package_app_resources(module / "module.json", module, root)
+    shutil.copyfile(module / "module.json", root / "module.json")
     build_offline_fixture(root)
 
 
@@ -436,7 +434,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     send("export_workshop", source=str(source), destination=str(target), changes=[])
     send("workshop_catalog", source=None)
     for i, payload in enumerate((
-        workshop_pak("data.cdb", database()), workshop_pak("other", b"{}"), original[:-1] + b"!",
+        pak(database(), 0), pak(b"{}", 0, name=b"other"), original[:-1] + b"!",
         stamped_pak(b"{}", 2**64 - 1), b"PAK", stamped_pak(b"{"), stamped_pak(b'{"sheets":[]}'),
         stamped_pak(b'{"sheets":[{"name":"a","lines":[]},{"name":"a","lines":[]}]}'),
     )):
@@ -449,12 +447,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for invalid in (False, 1, None, "true"):
         send("live_state", readOnly=invalid)
     send("live_state", readOnly=True, pid=17)
-    send("restore_desired", **{**DESIRED_DEFAULTS, "infiniteHealth": True})
+    send("restore_desired", **{**DEFAULTS, "infiniteHealth": True})
     send("live_state", readOnly=True)
     first_poll = requests[-1]
     send("set_desired", feature="gameSpeed", value=1.5)
     requests.append(first_poll)  # Replay the original receipt, not the newer intent.
-    send("restore_desired", **DESIRED_DEFAULTS)  # Too late, even with no target.
+    send("restore_desired", **DEFAULTS)  # Too late, even with no target.
     send("live_state")
     send("live_state", readOnly=True)
     send("diagnostics")
@@ -478,15 +476,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         journey="native.deadcells_headless_refusal", provisional=True,
     )
     assert blocked.returncode == 2 and "steps" not in json.loads(blocked.stdout)
-    native = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root))
-    oracle = DeadCellsAdapter(GameAdapterContext.from_manifest(manifest, home=root / "baseline"))
-    for adapter in (native, oracle):
-        seed_profiles(adapter)
-    router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
-    for adapter in (native, oracle):
-        adapter.game_directory.mkdir(parents=True)
-    saves = native.game_directory / "save"
-    saves.mkdir()
+    profiles = root / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
+    seed_profiles(profiles)
+    seeded = {file: file.read_bytes() for file in profiles.glob("*.json")}
+    local = next(spec for spec in manifest.save_management.roots if spec.id == "local")
+    saves = root / Path(local.path).relative_to("~")
+    saves.mkdir(parents=True)
     (saves / "user_0.dat").write_bytes(slot(active_scene=True, forge=((1, 2),)))
     (saves / "dc_options.json").write_text('{"showModsUI":false,"savedAssistMode":{"revealMap":true}}')
     (saves / "customGameData_0.json").write_text('{"startingMoney":123}')
@@ -504,6 +499,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     clear_rules = {"openFountains": True, "openDifficultyExits": True, "removeCarriedMalaise": True}
     assert all(replies[2]["result"]["changed"][name] == 2 for name in clear_rules)
     assert len(list(target.iterdir())) == 3 and (previous / "res.pak").read_bytes() == b"keep me"
+    fixtures = Path(__file__).with_name("fixtures")
+    captured = iter(json.loads((fixtures / "offline_receipts.json").read_bytes()))
+    previous_desired = DEFAULTS.copy()
     for i, (request, actual) in enumerate(zip(requests, replies)):
         if i == 3:
             continue
@@ -536,17 +534,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             receipt = json.dumps(opened, sort_keys=True, separators=(",", ":")).encode()
             assert hashlib.sha256(receipt).hexdigest() == expected_hashes[case], (request, opened)
             continue
-        with patch("logging.exception"), patch.dict(os.environ, {"HOME": temporary, "CFFIXED_USER_HOME": temporary}):
-            expected = router.handle(request)
-        if request["command"] == "hello":
-            # The same product manifest still enables Save for the Swift worker.
-            expected["result"]["game"]["saveManagement"] = manifest.public_metadata()["saveManagement"]
+        command, expected = next(captured)
+        assert command == request["command"], (request, command)
+        expected.update(id=request["id"], type="result", gameID=manifest.id,
+                        protocolVersion=HOST_PROTOCOL_VERSION, moduleProtocolVersion=manifest.module_protocol_version)
+        payload = expected.get("result", {})
+        if command == "hello":
+            payload.update(game=manifest.public_metadata(), hostProtocolVersion=HOST_PROTOCOL_VERSION,
+                           backendVersion=product_version(ROOT / "Info.plist"))
+        if "desiredChanges" in payload:
+            previous_desired = {**previous_desired, **payload.pop("desiredChanges")}
+            payload["desired"] = previous_desired
         normalize_generated_dates(actual)
-        normalize_generated_dates(expected)
         assert actual == expected, (i, request, actual, expected)
-    assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
-    for name in ("Broken", "Newer", "BeyondInt", "BeyondUInt"):
-        assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
+    assert next(captured, None) is None
+    saved = json.loads(profile_path(profiles, "试验").read_bytes())
+    assert saved["features"] == {
+        **dict.fromkeys(FLAGS, True), "gameSpeed": 3, "movementSpeed": 2.67, "damageMultiplier": 2.67,
+        "cellsMultiplier": 20, "equipmentDropChance": 5, "extraFoodDropChance": 5, "extraGemDropChance": 5,
+        "blueprintDropChance": 100,
+    }
+    assert all(file.read_bytes() == data for file, data in seeded.items())
     assert source.read_bytes() == original
     # Read a different member family from the same pre-edit snapshot and verify
     # that the save replacement changed no unrelated member.
@@ -596,7 +604,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         for change in changes:
             send("export_workshop", source=str(sample), changes=change, destination=str(swift_target))
 
-    for version, raw in enumerate((workshop_pak("data.cdb", data), stamped_pak(data))):
+    for version, raw in enumerate((pak(data, 0), stamped_pak(data))):
         workshop_sample(f"wide-{version}", raw, [
             {"health": 2}, {"normalScrolls": 1}, {"health": 0.5},
             {"weaponDamage": 2, "dualScrolls": 1, "openFountains": True},
@@ -629,7 +637,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             published.add(folder)
             if params["changes"] == {"health": 2}:
                 assert actual["result"]["changed"] == {"health": 1}
-                assert Pak(folder / "res.pak").read("data.cdb") == exact + b"\n"
+                assert (folder / "res.pak").read_bytes() == pak(exact + b"\n", 0)
     assert set(swift_target.iterdir()) == published
     assert (previous / "res.pak").read_bytes() == b"keep me"
 

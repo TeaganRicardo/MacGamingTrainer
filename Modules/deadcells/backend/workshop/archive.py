@@ -73,13 +73,3 @@ def _read(stream, fmt):
     if len(data) != size:
         raise WorkshopError("Truncated PAK header.")
     return struct.unpack(fmt, data)
-
-
-def workshop_pak(name: str, contents: bytes) -> bytes:
-    file_name = name.encode("utf-8")
-    if not 0 < len(file_name) <= 255 or "/" in name or "\\" in name:
-        raise WorkshopError("Expected a Workshop archive root file.")
-    root = b"\0\1" + struct.pack("<I", 1)
-    entry = bytes((len(file_name),)) + file_name + b"\0" + struct.pack("<III", 0, len(contents), zlib.adler32(contents))
-    index = root + entry + b"DATA"
-    return struct.pack("<3sBII", b"PAK", 0, 12 + len(index), len(contents)) + index + contents

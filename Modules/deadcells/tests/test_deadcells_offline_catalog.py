@@ -250,6 +250,23 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     assert ids(read("pinned.json", json.dumps({"rows": full, "names": {}}).encode())["blueprintChoices"]) == (
         pinned_gear + pinned_outfits
     )
+    # Alter eligible rows one condition at a time. In particular, a paid
+    # enemy cannot supply a stock item and an outfit needs its own skin row.
+    denied = {"BarrelLauncher", "CupidityDagger", "OilSword", "PrisonerSkeleton", "PrisonerCrossbowMan"}
+    for row in full["item"]:
+        if row["id"] == "CupidityDagger":
+            row["tags"] = [{"tag": "AutoUnlocked"}]
+        if row["id"] == "PrisonerSkeleton":
+            row["tags"] = [{"tag": "NeedManualUnlock"}]
+        if row["id"] == "OilSword":
+            row["group"] = 13
+    full["skin"] = [row for row in full["skin"] if row["item"] != "PrisonerCrossbowMan"]
+    enemy = full["mob"][0]
+    enemy["blueprints"] = [row for row in enemy["blueprints"] if row["item"] != "BarrelLauncher"]
+    full["mob"].append({**enemy, "dlc": "Paid", "blueprints": [drop("BarrelLauncher")]})
+    restricted = read("restricted.json", json.dumps({"rows": full, "names": {}}).encode())
+    assert ids(restricted["blueprintChoices"]) == [i for i in pinned_gear + pinned_outfits if i not in denied]
+
     for version in (0, 1):
         result = read(f"v{version}.pak", archive(rows, names, version))
         verify(result)
