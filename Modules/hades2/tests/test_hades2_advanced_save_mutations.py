@@ -58,6 +58,11 @@ class AdvancedSaveMutationTests(unittest.TestCase):
             self.service, game_path=self.service.store.data_root / "AbsentGame.app",
             source=selection, target=selection)
 
+    def open_generated_root(self, root):
+        header = self.workspace.document.header
+        self.path.write_bytes(Hades2SaveDocument(header, [root]).to_bytes())
+        self.open_workspace()
+
     def rows(self, path=("GameState", "Raw")):
         return self.workspace.query(domain="advanced", path=list(path), language="en")["items"]
 
@@ -147,6 +152,45 @@ class AdvancedSaveMutationTests(unittest.TestCase):
         self.assertEqual(saved["Level"], 1)
         self.assertEqual(saved["UnknownNote"], "new")
 
+    def test_typed_and_delimited_paths_round_trip_through_apply(self):
+        root = self.workspace.document.lua_state
+        state = root["GameState"]
+        state["MixedKeys"] = table([
+            (1.0, "numeric"), ("1.0", "text"), (True, "boolean"), ("True", "textual boolean"),
+        ])
+        state["a/b"] = table({"c": "first"})
+        state["a"] = table({"b/c": "second"})
+        self.open_generated_root(root)
+
+        mixed_path = ["GameState", "MixedKeys"]
+        page = self.workspace.query(domain="advanced", path=mixed_path)
+        rows = page["items"]
+        self.assertEqual(page["total"], 4)
+        self.assertEqual(len({row["id"] for row in rows}), 4)
+        self.assertEqual({type(row["path"][-1]) for row in rows}, {float, str, bool})
+        self.assertTrue(all(row["editable"] and "set" in row["mutationKinds"] for row in rows))
+        self.assertEqual(self.workspace.query(domain="advanced", path=mixed_path)["items"], rows)
+        paged = self.workspace.query(domain="advanced", path=mixed_path, offset=1, limit=2)
+        self.assertEqual([row["id"] for row in paged["items"]], [row["id"] for row in rows[1:3]])
+
+        first, = self.rows(("GameState", "a/b"))
+        second, = self.rows(("GameState", "a"))
+        self.assertEqual(first["path"], ["GameState", "a/b", "c"])
+        self.assertEqual(second["path"], ["GameState", "a", "b/c"])
+        self.assertNotEqual(first["id"], second["id"])
+
+        before = self.path.read_bytes()
+        changed = [f"changed {index}" for index in range(len(rows))]
+        for row, value in zip(rows, changed):
+            self.workspace.stage(row["id"], "set", value)
+        self.assertEqual(self.workspace.review()["actionCount"], 4)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertTrue(self.workspace.apply()["applied"])
+        state = Hades2SaveDocument.load(self.path).lua_state["GameState"]
+        self.assertEqual([state["MixedKeys"][row["path"][-1]] for row in rows], changed)
+        self.assertEqual(state["a/b"]["c"], "first")
+        self.assertEqual(state["a"]["b/c"], "second")
+
     def test_members_have_independent_revisable_actions_and_real_key_types(self):
         members = self.row("Members")
         self.workspace.stage(members["id"], "addMembership", {"key": node("string", "New"), "value": node("number", 8)})
@@ -203,11 +247,98 @@ class AdvancedSaveMutationTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             raw["Nil"]
 
+    def test_physical_duplicate_reads_sets_and_removals_never_choose_an_entry(self):
+        duplicate = table([("MetaCurrency", 5.0), ("MetaCurrency", 99.0), ("SafeUnrelated", 7.0)])
+        before = duplicate.entries()
+        for name, operation in (
+            ("read", lambda: duplicate["MetaCurrency"]),
+            ("set", lambda: duplicate.__setitem__("MetaCurrency", 8.0)),
+            ("remove", lambda: duplicate.__delitem__("MetaCurrency")),
+        ):
+            with self.subTest(operation=name), self.assertRaisesRegex(ValueError, "(?i)ambiguous"):
+                operation()
+            self.assertEqual(duplicate.entries(), before)
+        duplicate["SafeUnrelated"] = 8.0
+        self.assertEqual(duplicate["SafeUnrelated"], 8.0)
+        self.assertEqual(duplicate.entries()[:2], before[:2])
+
+        numeric = table([(1, "integer"), (1.0, "float"), (True, "boolean")])
+        with self.assertRaisesRegex(ValueError, "(?i)ambiguous"):
+            numeric[1]
+        self.assertEqual(numeric[True], "boolean")
+
+    def test_semantic_owners_refuse_duplicate_root_leaves_and_linked_fields(self):
+        def state_root(state):
+            return table({"GameState": table(state), "CurrentRun": table({})})
+
+        def duplicate(key, left, right):
+            return table([(key, left), (key, right)])
+
+        def refuse(entry_id, value):
+            with self.assertRaisesRegex(ValueError, "(?i)ambiguous"):
+                self.workspace.stage(entry_id, "set", value)
+
+        def resources(amount):
+            return table({"Resources": table({"MetaCurrency": amount})})
+
+        self.open_generated_root(duplicate("GameState", resources(5.0), resources(99.0)))
+        refuse("resource:MetaCurrency", 10)
+        self.assertEqual(self.workspace.review()["count"], 0)
+
+        balances = table([("MetaCurrency", 5.0), ("MetaCurrency", 99.0), ("GiftPoints", 1.0)])
+        self.open_generated_root(state_root([
+            ("Resources", balances), ("GameplayTime", 10.0), ("GameplayTime", 20.0),
+        ]))
+        self.workspace.stage("resource:GiftPoints", "set", 2)
+        before = self.path.read_bytes()
+        pinned = self.workspace.document.to_bytes()
+        refuse("resource:MetaCurrency", 42)
+        refuse("playerStat:GameplayTime", 300.0)
+        review = self.workspace.review()
+        self.assertEqual(review["count"], 1)
+        self.assertEqual(review["changes"][0]["id"], "resource:GiftPoints")
+        self.assertEqual(self.workspace.document.to_bytes(), pinned)
+        self.assertEqual(self.path.read_bytes(), before)
+
+        weapons = [("WorldUpgrades", table({})), ("WorldUpgradesAdded", table({}))]
+        arcana = table({"ChanneledCast": table([("Unlocked", True), ("Level", 2.0), ("Level", 3.0)])})
+        cases = (
+            ([("Flags", table({})), ("Flags", table({"HasPinnedAnyBoon": True})),
+              ("Resources", table({"MetaCurrency": 5.0}))], "flag:HasPinnedAnyBoon", True),
+            ([("NPCInteractions", duplicate("NPC_Nemesis_01", 1.0, 8.0)),
+              ("Resources", table({"MetaCurrency": 5.0}))], "interaction:NPC_Nemesis_01", 4),
+            ([("QuestStatus", table({})), ("MetaUpgradeState", arcana)], "card:ChanneledCast:Level", 3),
+            ([*weapons, ("WeaponsUnlocked", duplicate("WeaponDagger", True, False))],
+             "weapon:WeaponDagger", False),
+            ([*weapons, ("WeaponsUnlocked", table({})), ("FamiliarsUnlocked", duplicate("CatFamiliar", True, False))],
+             "familiar:CatFamiliar", False),
+        )
+        for state, entry, value in cases:
+            with self.subTest(entry=entry):
+                self.open_generated_root(state_root(state))
+                refuse(entry, value)
+                self.assertEqual(self.workspace.review()["count"], 0)
+
     def test_duplicate_paths_are_specific_read_only_and_do_not_block_other_fields(self):
-        raw = self.workspace.document.lua_state["GameState"]["Raw"]
-        raw["Duplicates"] = table([("same", 1), ("same", 2)])
-        rows = self.rows(("GameState", "Raw", "Duplicates"))
-        self.assertTrue(all(not row["editable"] and row["readOnlyReason"] for row in rows))
+        state = self.workspace.document.lua_state["GameState"]
+        state["Raw"] = table([
+            *state["Raw"].entries(),
+            ("Duplicates", table([("same", 1), ("same", 2)])),
+            ("Twice", table({"Name": "first"})), ("Twice", table({"Name": "second"})),
+        ])
+        duplicate_path = ("GameState", "Raw", "Duplicates")
+        rows = self.rows(duplicate_path)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({row["id"] for row in rows}), 2)
+        self.assertEqual(self.rows(duplicate_path), rows)
+        self.assertTrue(all(row["pathAmbiguous"] and not row["editable"] and row["readOnlyReason"] for row in rows))
+        containers = [row for row in self.rows() if row["rawId"] == "Twice"]
+        self.assertEqual(len(containers), 2)
+        self.assertEqual(len({row["id"] for row in containers}), 2)
+        self.assertTrue(all(row["pathAmbiguous"] and row["childCount"] == 1 for row in containers))
+        with self.assertRaisesRegex(ValueError, "(?i)ambiguous"):
+            self.rows(("GameState", "Raw", "Twice"))
+        self.assertEqual(len(self.rows(("GameState", "Raw", "Unknown"))), 1)
         with self.assertRaises(ValueError):
             self.workspace.stage(rows[0]["id"], "set", 4)
         self.workspace.stage(self.row("Number")["id"], "set", 4)

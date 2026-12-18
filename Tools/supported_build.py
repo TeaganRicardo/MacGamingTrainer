@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-from manifest_contract import module_backend_directory
+from manifest_contract import module_build_data_directory
 from manifest_contract import resolved_resource_source as resolved_resource_source
 from module_inventory import ModuleInventoryError, discover_module_manifests, find_module_manifest
 
@@ -74,7 +74,7 @@ def validate_supported_build(module: Path, *, verify_generated: bool = True) -> 
     raw = json.loads(module.read_text(encoding="utf-8"))
     game_id = raw["id"]
     build = raw.get("supportedBuild")
-    backend = module_backend_directory(module, raw)
+    backend = module_build_data_directory(module, raw)
     symbols_path = backend / "symbols.json"
     catalog_path = module.parent / "data/catalog.json"
     for path in (symbols_path, catalog_path):

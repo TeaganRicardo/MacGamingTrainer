@@ -28,11 +28,7 @@ struct HadesResourcesSection: View {
     private static let currencyResourceIDs: Set<String> = ["MetaPoints", "Gems", "LockKeys", "GiftPoints"]
 
     private var filteredResources: [HadesResourceDefinition] {
-        model.resourceCatalog.filter { resource in
-            resourceSearch.isEmpty
-                || resource.id.localizedCaseInsensitiveContains(resourceSearch)
-                || resource.names.values.contains { $0.localizedCaseInsensitiveContains(resourceSearch) }
-        }
+        model.workbenchDisplay.matchingResources(resourceSearch)
     }
 
     private func resourceGroups(_ options: [HadesResourceDefinition]) -> [TrainerPickerSection<HadesResourceDefinition>] {
