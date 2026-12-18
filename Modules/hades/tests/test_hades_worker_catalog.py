@@ -168,7 +168,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
 
     def run(index, batch, preferences=None, journal=None, *, installed=False, selected=False):
         home = root / str(index)
-        data = home / "Library/Application Support/MacGamingTrainer/hades"
+        if selected:
+            context = GameAdapterContext.from_manifest(manifest, home=home)
+            data = context.data_dir
+        else:
+            data = home / "Library/Application Support/MacGamingTrainer/hades"
         data.mkdir(parents=True)
         marker = data / "runtime-request.json"
         if journal is not None:
@@ -189,6 +193,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             (apps / f"appmanifest_{config.STEAM_APP_ID}.acf").write_text('AppState { buildid "synthetic" }')
             if selected:
                 launcher = exe
+        if selected:
+            # Keep the historical selected-side initialization before the Swift run.
+            runtime = HadesRuntimeClient(SimpleNamespace(started=False), recovery=HadesRecoveryJournal(marker))
+            adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: None)
+            router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
         if preferences:
             profile_root = data / "profiles"
             profile_root.mkdir()
@@ -220,11 +229,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             print(f"Hades detached diagnostics: batch={index} {len(batch)} full Host replies match", flush=True)
             return home, launcher
 
-        # Keep the legacy differential on the selected/in-use path.
-        context = GameAdapterContext.from_manifest(manifest, home=home)
-        runtime = HadesRuntimeClient(SimpleNamespace(started=False), recovery=HadesRecoveryJournal(marker))
-        adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: (host_result["pid"], str(launcher)))
-        router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
+        adapter.locate_process = lambda: (host_result["pid"], str(launcher))
         # Replay the same in-place version change in the Python oracle.
         text.write_text("synthetic-build")
         for request, actual in zip(batch, host_result["replies"], strict=True):
