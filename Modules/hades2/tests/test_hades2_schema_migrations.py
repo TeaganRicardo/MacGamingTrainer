@@ -20,6 +20,7 @@ def check_durable_rules():
         binding.write_text(render_commands("hades2", worker=True) + "\ntypealias SelectedWorkerCommand = Hades2Command\n")
         core = ROOT / "Sources/Core/Runtime"
         backend = ROOT / "Sources/Backend"
+        worker = ROOT / "Modules/hades2/worker"
         binary = work / "preferences"
         flags = ["-parse-as-library"]
         if sys.platform == "linux":
@@ -29,15 +30,16 @@ def check_durable_rules():
             *(backend / "State" / f"{name}.swift" for name in (
                 "BackendFiles", "VersionedDocumentStore", "ProfileStore", "OpaqueProfile", "LinuxSHA256",
             )),
-            ROOT / "Modules/hades2/worker/Hades2Preferences.swift", binding, TESTS / "fixtures/Hades2PreferenceRules.swift",
+            *(worker / f"{name}.swift" for name in ("Hades2Preferences", "Hades2DesiredReconciler", "Hades2CommandValidation")),
+            binding, TESTS / "fixtures/Hades2PreferenceRules.swift",
         ])
         subprocess.run([str(binary), str(work)], check=True)
 
 
 def check_connected_schema():
-    # Two service-level behaviors are not demonstrated by detached preferences:
-    # filtering malformed fields before reconnect, and one teardown despite a
-    # future-version persistence refusal. Keep their old witnesses until replaced.
+    # The Swift fixture checks the compatible input and resulting replay plan.
+    # Keep the adapter's forced reconnect handoff and exactly-once teardown on
+    # future schema refusal until a connected witness replaces them.
     sys.path.insert(0, str(ROOT / "Backend"))
     from games.hades2.adapter import Hades2Adapter
     from games.hades2.desired_reconciliation import DesiredReconciliationOutcome
@@ -143,13 +145,7 @@ def check_connected_schema():
         adapter.desired_reconciler = recorder
         adapter._replay_preferences(dict(adapter.state), force_full=True)
         assert len(recorder.calls) == 1
-        canonical_desired, _, force_full = recorder.calls[0]
-        assert force_full is True
-        assert "gardenQoL" not in canonical_desired
-        assert canonical_desired["resourceLocks"] == {}
-        assert canonical_desired["elementLocks"] == {}
-        assert canonical_desired["statLocks"] == {}
-        assert canonical_desired["rerollsLock"] is None
+        assert recorder.calls[0][2] is True
 
         adapter_base = base / "future-adapter"
         context = hades2_adapter_context(adapter_base)

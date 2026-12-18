@@ -49,7 +49,62 @@ import Foundation
         let rerolls = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteRerolls", "value": true], to: enabled)
         precondition(NSDictionary(dictionary: rerolls).isEqual(to: current))
 
-        try checkRetiredWorldFields(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+        let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        try checkRetiredWorldFields(directory)
+        try checkCompatibleReplay(directory)
+    }
+
+    static func checkCompatibleReplay(_ directory: URL) throws {
+        // The malformed pre-versioned document used by the old fake connection.
+        let original = Data("""
+            {"gardenQoL":true,"resourceLocks":{"Money":"oops"},"elementLocks":{"Fire":"oops"},
+            "statLocks":{"grasp":12.5},"rerollsLock":2.9}
+            """.utf8) + Data("\r\n".utf8)
+        let store = VersionedDocumentStore(path: directory.appendingPathComponent("compatible.json"),
+                                           versions: Hades2Preferences.versions)
+        try original.write(to: store.path)
+        let opened = try store.load()!
+        precondition(opened.version == 0)
+        let desired = Hades2Preferences.normalize(opened.document, opened.version)
+        precondition(desired["gardenQoL"] == nil)
+        for key in ["resourceLocks", "elementLocks", "statLocks"] {
+            precondition((desired[key] as! Fields).isEmpty, key)
+        }
+        precondition(desired["rerollsLock"] is NSNull)
+
+        let disabled = Dictionary(uniqueKeysWithValues: Hades2Preferences.toggles.map { ($0, false) })
+        var observed: Fields = [
+            "capabilities": ["setFeature": true, "setStats": true, "setResource": true,
+                             "setElements": true, "setRerolls": true],
+            "desiredFeatures": disabled, "statAvailable": ["grasp": true],
+            "stats": ["grasp": ["value": 20, "locked": false] as Fields],
+            "resources": [["id": "Money", "count": 7, "locked": false] as Fields],
+            "elements": [["id": "Fire", "count": 1, "locked": false] as Fields],
+            "rerolls": 2, "rerollsLocked": false,
+            "damageMultiplier": 1, "moneyMultiplier": 2, "resourceMultiplier": 2,
+            "boonRarity": ["target": "Heroic", "multiplier": 100, "forceLegendary": false, "forceDuo": false] as Fields,
+        ]
+        let forced = Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: true)
+        precondition(Set(forced.map(\.command)) == [
+            "set_feature", "set_boon_rarity", "set_gathering_probabilities", "set_chaos_gate_probability",
+        ], "\(forced)")
+        precondition(Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: false).isEmpty)
+
+        var compatible = opened.document
+        compatible["godMode"] = true
+        let wanted = Hades2Preferences.normalize(compatible, opened.version)
+        let calls = Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false)
+        precondition(calls.count == 1 && calls[0].command == "set_feature", "\(calls)")
+        precondition(Hades2DesiredReconciler.objectsEqual(calls[0].params, ["feature": "invincibility", "value": true]))
+        let notApplied = Hades2DesiredReconciler.evaluate(desired: wanted, after: observed, executedBatch: true)
+        precondition(!notApplied.confirmed && notApplied.mismatches == ["feature:invincibility"])
+        observed["desiredFeatures"] = disabled.merging(["invincibility": true]) { _, current in current }
+        let accepted = Hades2DesiredReconciler.evaluate(desired: wanted, after: observed, executedBatch: true)
+        precondition(accepted.confirmed && accepted.mismatches.isEmpty)
+        precondition(Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false).isEmpty)
+        let unchanged = try Data(contentsOf: store.path)
+        precondition(unchanged == original)
+        print("Hades II compatible input: invalid locks excluded from forced replay, alias plan and fake readback verified")
     }
 
     static func checkRetiredWorldFields(_ directory: URL) throws {
