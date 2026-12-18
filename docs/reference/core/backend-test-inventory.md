@@ -39,14 +39,14 @@ These are not counts of assertions or estimates of porting effort.
 
 ### Hades Save provider and byte fixtures (#1527)
 
-`test_hades_worker_save_provider.py` runs its independent oracle with only the
-synthetic writer and the copied fixture driver under `-I -S`. Eleven active
-profile markers have fixed expectations for membership, editor variants and
-bilingual slot labels. Twenty-two SGB1 inputs cover literal and match-based
+On Linux, `test_hades_worker_save_provider.py` checks eleven active-profile
+markers for membership, editor variants and bilingual slot labels. On macOS,
+`test_hades_worker_save_replay.py` reuses its native binary for the codec corpus.
+Both invoke the independent oracle under `-I -S` with only the copied fixture
+driver and synthetic writer. Twenty-two SGB1 inputs cover literal and match-based
 LZ4, exact header-only edits, ordered Lua bytes after mutation, raw strings
 and numeric bits, depth and size bounds, bad headers and checksums. Malformed
-documents must emit their exact refusal and produce no edited copy. This
-provider and codec entry now uses the independent byte oracle alone. Hades
+documents must emit their exact refusal and produce no edited copy. Hades
 snapshot naming is Swift-only; the shared Python transaction fixture still
 checks verified backup/restore and the legacy editor still has separate tests.
 
