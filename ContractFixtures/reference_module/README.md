@@ -17,10 +17,9 @@ Use `$work/Modules/reference_fixture/module.json` and a new private home and ses
 | Run with `python3 tests/` | Both Linux and macOS | macOS only |
 | --- | --- | --- |
 | `test_reference_swift_worker.py` | Hello, observation, mutation, duplicate and conflicting IDs, malformed and framed controls, explicit null, profile persistence, killed worker and unknown receipt after restart | Python/Swift Host pipe and session parity, real Host cleanup, cross-worker Save editing |
-| `test_swift_backend_state.py` | Synthetic identity changes, lost receipt, durable settings, real file locking, quarantine races, opaque profiles | Kernel start time and executable path |
-| `test_swift_backend_save.py` | Staging, snapshots, metadata, atomic exchange, rollback, interrupted transactions, recovery evidence | Finder tags and Darwin file flags |
+| `test_swift_backend_save.py` | Staging, snapshots, metadata, atomic exchange, rollback, interrupted transactions, recovery evidence, and Swift preference-version compatibility | Finder tags and Darwin file flags |
 
-`bash Tools/run_linux_checks.sh --scope core` includes all three; so does the macOS core lane. Both use the standard scoped test discovery. Shared backend sources select all scopes; a module worker edit selects only that module. The clean worker and direct probes rebuild from source rather than restoring executables from the Host test-module cache.
+`bash Tools/run_linux_checks.sh --scope core` includes both entrypoints; so does the macOS core lane. Both use the standard scoped test discovery. Shared backend sources select all scopes; a module worker edit selects only that module. The clean worker and direct probes rebuild from source rather than restoring executables from the Host test-module cache.
 
 Only the Reference template supplies a stopped synthetic target on Linux. Real process discovery fails closed there. macOS retains the kernel probes, native mailbox, LLDB, signing and App lifecycle tests; offline results do not establish live-game behavior.
 
@@ -36,7 +35,7 @@ Pass that stable output path to an offline runner. For an installed source modul
 
 The development path keeps Swift's dependency graph and per-file objects under `.build/swift-worker/<id>/` in this checkout. The JSON report names the executed compile jobs, whether the builder linked, and the published path. An unchanged build skips both compilation and linking. A module body edit can rebuild one file; shared interfaces invalidate their callers. Manifest and command changes feed the same generated binding as the optimized build. Source-list, toolchain, SDK, native-header or build-configuration changes start cold. Use `--development --clean` to force this. A failed compile or link leaves the previous executable in place.
 
-Run `python3 tests/test_swift_worker_development.py --benchmark` for 20 warm edits with real Reference readbacks. Timings start at builder entry, include input generation, and end at compile completion or atomic executable publication; they exclude Python startup and worker execution. The clean optimized CLI run is timed separately. Compare on the same machine, not against a CI timeout.
+Run `python3 tests/swift_worker_development_fixture.py --benchmark` for 20 warm edits with real Reference readbacks. Timings start at builder entry, include input generation, and end at compile completion or atomic executable publication; they exclude Python startup and worker execution. The clean optimized CLI run is timed separately. Compare on the same machine, not against a CI timeout.
 
 ### Replace the selected worker in a development Host
 
@@ -56,13 +55,6 @@ JSON and declared JSON resources, so editing the checkout cannot change a retain
 worker's launch inputs. Neither action retries an unknown write or
 clears the target restart requirement.
 
-For a repeatable, windowless run: `python3 tests/test_development_worker_restart.py`.
-`worker_restart` reports seconds for four idle replacements (one adapter edit, then
-three unchanged builds with fresh output paths). Build includes the Python driver
-and link; preflight includes the disposable hello and exit. Handoff ends when the old
-worker exits, hello ends at the new worker's validated receipt, and ready measures
-the subsequent synthetic connect and observation. None measures a rendered frame.
-
 ## Standard controls
 
 Start with the existing cheat catalog, not another list of controls.
@@ -81,4 +73,4 @@ python3 "$work/Tools/generate_module_commands.py" reference_fixture "$work/Modul
 python3 "$work/Tools/build_swift_worker.py" reference_fixture --development --output "$work/DevWorker"
 ```
 
-Copy the generated Host file back with the template change. The worker compiles its own binding and never runs Python to get it. Custom pickers, special validation and one-shot commands stay outside this projection. Run `python3 tests/test_standard_controls.py` for a changed-range/default comparison and `python3 tests/test_reference_fixture_session_integration.py` on macOS for pending and observed controls. The Dead Cells module's `test_deadcells_standard_controls.py` feeds generated requests into its actual preference adapter without changing the product worker.
+Copy the generated Host file back with the template change. The worker compiles its own binding and never runs Python to get it. Custom pickers, special validation and one-shot commands stay outside this projection. Run `python3 tests/test_reference_fixture_session_integration.py` on macOS for pending and observed controls.

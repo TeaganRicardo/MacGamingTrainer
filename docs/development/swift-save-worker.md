@@ -18,14 +18,14 @@ After an interrupted operation, inspect `recoveryPaths` and the physical target 
 
 For a large-file sample, compile the transaction journey in the second test with `-O -whole-module-optimization`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json` and run `/usr/bin/time -l SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
 
-## Migration conformance corpus
+## Migration conformance evidence
 
-Run the existing Linux and macOS checks from `AGENTS.md`. The portable tests check
+This section records the migration evidence, including historical test names; it is not a list of current CI entrypoints. Run the existing Linux and macOS checks from `AGENTS.md` for the current suite. The portable tests check
 fixture-owned expectations; the macOS module tests also exercise the native codecs.
 These are generated inputs, not player data. No comparison needs two workers attached
 to a game. A codec passing a case is not a product switch.
 
-- **Core (#1367).** `tests/test_swift_worker_development.py` reuses its clean Reference
+- **Core (#1367).** `tests/swift_worker_development_fixture.py` reuses its clean Reference
   executable for `reference_save_conformance.py`. Starting with identical JSON in
   separate homes, Python → Swift → Python and the reverse each stage one top-level
   Gold edit, repeat Apply, reject an old generation, restore the other worker's
@@ -35,11 +35,12 @@ to a game. A codec passing a case is not a product switch.
   errors and repeated results. IDs and generations are local: compare their identity
   within a journey, not their spelling across roots. Diagnostics may describe the
   parser differently; error code and presentation must agree.
-- **State and recovery.** `tests/test_swift_backend_state.py` covers previous-version
-  preferences, future refusal and desired versus observed state.
-  `tests/test_swift_backend_save.py` and `tests/test_reference_offline_replay.py`
-  cover unresolved transactions and lost receipts. A repeated response in one
-  session does not authorize reissuing a write after restart.
+- **State and recovery.** Run `python3 tests/test_swift_backend_save.py` for
+  transaction and portable Swift preference checks, including loading an earlier
+  settings format and refusing a newer one without changing its bytes. The
+  historical `test_swift_backend_state.py` and `test_reference_offline_replay.py`
+  supplied separate desired/observed state and lost-receipt evidence. A repeated
+  response in one session does not authorize reissuing a write after restart.
 - **Hades (#1370).** `test_hades_save_document.py` and
   `test_hades_worker_save_provider.py` compare decoded Lua streams to the independent
   writer in `fixtures/hades_save.py`. Preserve duplicate and type-distinct keys,
@@ -53,8 +54,9 @@ to a game. A codec passing a case is not a product switch.
   with `python -I -S` and only a prebuilt Swift Host and fixture Worker. It checks
   mixed header, scalar and membership edits, hot rollback and retry, checkpoint
   bytes, generation rotation, and exact untouched data without the Python backend.
-  The broader differential journey still runs alongside it.
-  `test_hades2_public_mutation_patches.py` checks the Python distinction
+  Run `python3 Modules/hades2/tests/test_hades2_offline_save_contracts.py` for
+  the retained synthetic offline comparison cases.
+  The retired `test_hades2_public_mutation_patches.py` checked the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.
 - **Dead Cells (#1372).** The independent codec case in
