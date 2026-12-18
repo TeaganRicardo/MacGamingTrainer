@@ -46,7 +46,7 @@ def compare_report(root, expected, actual, stale):
 
 
 
-def expected_swift_scan_reply(reply, command, plist):
+def expected_swift_scan_reply(reply, command, unreadable_plist):
     """Project only the intentional diagnostic differences in this detached oracle."""
     error = reply.get("error")
     if error is None:
@@ -72,7 +72,7 @@ def expected_swift_scan_reply(reply, command, plist):
     elif identity == ("set_resource", "disconnected", "hades2.error.notConnected") and error.get("diagnostic"):
         expected["diagnostic"] = "The game is not connected."
     elif identity == ("scan", "operation_failed", "host.backend.error.operationFailed"):
-        assert str(plist) in error["diagnostic"], error
+        assert str(unreadable_plist()) in error["diagnostic"], error
         expected["diagnostic"] = "NSCocoaErrorDomain (code 257)"
     else:
         return reply
@@ -156,7 +156,7 @@ def check_scan(sandbox, run):
             for index, (left, right) in enumerate(zip(replies, actual, strict=True)):
                 if requests[index]["command"] == "diagnostics":
                     compare_report(root, left["result"], right["result"], index in stale)
-                left = expected_swift_scan_reply(left, requests[index]["command"], plist)
+                left = expected_swift_scan_reply(left, requests[index]["command"], lambda: plist)
                 assert left == right, (index, {k: (left.get(k), right.get(k)) for k in left.keys() | right.keys()
                                               if left.get(k) != right.get(k)})
             total += len(actual)
