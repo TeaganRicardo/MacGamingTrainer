@@ -5,12 +5,12 @@ by this test. Only manifest build and validated save timestamps vary. The byte-p
 exports, error fields, sparse replies and committed documents remain independently comparable.
 """
 
-from datetime import datetime
 import errno
-import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
+
+from offline_profile_contract import OfflineProfileContract
 
 TOGGLES = ("invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls",
            "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
@@ -25,10 +25,9 @@ def check_profiles(root, run):
     directory = root / "Library/Application Support/MacGamingTrainer/hades2"
     folder = directory / "profiles"
     folder.mkdir(parents=True, exist_ok=True)
-    with gzip.open(Path(__file__).with_name("fixtures") / "hades2_profile_contract.json.gz", "rt", encoding="utf-8") as f:
-        expected = iter(json.load(f)["batches"])
-    game_version = "1." + json.loads((root / "module.json").read_text())["supportedBuild"]["bundleVersion"]
-    stamps = {}
+    version = "1." + json.loads((root / "module.json").read_text())["supportedBuild"]["bundleVersion"]
+    fixture = Path(__file__).with_name("fixtures") / "hades2_profile_contract.json.gz"
+    contract = OfflineProfileContract(fixture, directory, game_version=version)
     total = 0
 
     def profile(name):
@@ -43,18 +42,6 @@ def check_profiles(root, run):
             params["name"] = name
         return {"command": command, "params": params}
 
-    def expand(value):
-        if isinstance(value, list):
-            return [expand(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        fields = {key: expand(item) for key, item in value.items()}
-        if fields.get("updatedAt") == "$save-time":
-            fields["updatedAt"] = stamps[fields["name"]]
-        if fields.get("version") == "$game-version":
-            fields["version"] = game_version
-        return fields
-
     def compare(*batch):
         nonlocal total
         total += len(batch)
@@ -62,23 +49,7 @@ def check_profiles(root, run):
             item.setdefault("id", str(index))
         (root / "requests.json").write_text(json.dumps(batch))
         actual = run(root, "swift", journey="hades2.worker.profiles")
-        contract = next(expected)
-        for item, row, vector in zip(batch, actual, contract["replies"], strict=True):
-            if item["command"] == "save_profile" and row["ok"]:
-                name = row["result"]["name"]
-                stamp = next(r["updatedAt"] for r in row["result"]["profiles"] if r["name"] == name)
-                assert datetime.fromisoformat(stamp).tzinfo
-                stamps[name] = stamp
-            # Machine error codes, arguments and localized presentation are stable.
-            # The OS diagnostic is checked separately on the actual write-failure path.
-            reply = row
-            if "error" in reply:
-                reply = {**reply, "error": {key: val for key, val in row["error"].items() if key != "diagnostic"}}
-            wanted = expand(vector)
-            assert reply == wanted, (item, {k: (reply.get(k), wanted.get(k)) for k in reply.keys() | wanted.keys()
-                                            if reply.get(k) != wanted.get(k)})
-        docs = {p.relative_to(directory).as_posix(): json.loads(p.read_bytes()) for p in directory.rglob("*.json")}
-        assert docs == expand(contract["documents"]), (item, docs)
+        contract.check(batch, actual)
         return actual
 
     desired = dict.fromkeys(TOGGLES, True)
@@ -140,7 +111,7 @@ def check_profiles(root, run):
         ])
     compare(*operations, request(manage, action="copy", profileId="../bad"), request("load_profile", "预设"))
     check_desired(directory, request, compare, desired, wide)
-    assert next(expected, None) is None, "Unexercised profile contract batches"
+    contract.finish()
     print(f"Hades II offline profiles and desired settings: {total} worker replies and persisted documents match the independent contract")
 
 
