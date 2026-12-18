@@ -12,9 +12,9 @@ from unittest.mock import patch
 from time import perf_counter
 
 from portable_worker_fixture import worker_exchange
-from reference_module_project import MODULE_ID, create_project, tool
+from reference_module_project import MODULE_ID, create_swift_project, tool
 from headless_backend_fixture import journeys as headless_journeys
-from reference_save_conformance import check_migrations
+from reference_save_conformance import check_reopen
 
 MGT_PLATFORM = "both"
 BUILDER = "build_swift_worker.py"
@@ -87,7 +87,7 @@ runpy.run_module("build_swift_worker", run_name="__main__")
 
 
 def run(project, repeats):
-    module = create_project(project)
+    module = create_swift_project(project)
     output = project / "reference-worker"
     adapter = module / "worker/ReferenceWorker.swift"
     original = adapter.read_text()
@@ -103,7 +103,7 @@ def run(project, repeats):
     assert expected[-1]["result"]["gold"] == 17
     # Exercise the CLI with the existing clean Reference artifact, before any edits.
     headless_journeys(project.parent, "--implementation", "swift", "--worker", str(output))
-    check_migrations(project, output)
+    check_reopen(project, output)
     start = perf_counter()
     tool(project, BUILDER, MODULE_ID, "--output", project / "optimized")
     print(f"clean optimized build: {perf_counter() - start:.3f}s")
@@ -176,7 +176,7 @@ def run(project, repeats):
 
     # Distinct checkouts use distinct driver records, even for the same module.
     second = project.parent / "other checkout"
-    create_project(second)
+    create_swift_project(second)
     with ThreadPoolExecutor(max_workers=2) as pool:
         a = pool.submit(build, project, "--clean")
         b = pool.submit(build, second)

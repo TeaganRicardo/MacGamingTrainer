@@ -1,8 +1,7 @@
-"""Verify shipped native slices, resident Lua and Python startup bytecode."""
+"""Verify packaged workers, native slices, resident Lua and archive refusal."""
 from contextlib import redirect_stderr
 import io
 import json
-import os
 import plistlib
 import stat
 import subprocess
@@ -66,7 +65,7 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
 
         def verify():
             verify_module_build._verify_swift_workers(contents, selection, None)
-            verify_module_build._verify_python_backend(resources, selection)
+            verify_module_build._verify_no_python_backend(resources, selection)
 
         def codesign(argv, **options):
             assert argv[0] == "codesign" and Path(argv[-1]) == helper
@@ -370,12 +369,16 @@ def test_archive_cli_only_publishes_verified_bytes():
             check.assert_not_called()
 
         legacy = SimpleNamespace(
+            python_ids=(),
             modules=(SimpleNamespace(id="legacy", requirements=SimpleNamespace(lldb_python=True)),),
         )
         with patch.object(verify_module_build, "load_selection", return_value=legacy), \
              patch.object(verify_module_build, "write_archive") as pack, redirect_stderr(io.StringIO()) as diagnostic:
             assert verify_module_build.main([*command, "--require-lldb-free"]) == 2
             assert "still requires LLDB for: legacy" in diagnostic.getvalue()
+            legacy.python_ids = ("legacy",)
+            assert verify_module_build.main(command) == 2
+            assert "still requires Python for: legacy" in diagnostic.getvalue()
             pack.assert_not_called()
 
 
@@ -462,72 +465,6 @@ def test_real_lua_parses_unicode_paths_without_executing_the_runtime():
             raise AssertionError("malformed Lua at a Unicode path was accepted")
 
 
-def test_startup_bytecode_is_relocatable_and_source_bound():
-    from startup_bytecode import compile_startup, verify_startup_bytecode
-
-    version = ".".join(str(value) for value in sys.version_info[:3])
-    with tempfile.TemporaryDirectory(prefix="mgt-bytecode-") as temporary:
-        root = Path(temporary).resolve()
-        resources = root / "original"
-        relative = Path("Modules/example/backend/adapter.py")
-        source = resources / relative
-        source.parent.mkdir(parents=True)
-        (resources / "Python").mkdir()
-        source.write_text("answer = 42\n")
-        compile_startup(resources, [relative])
-        resources = resources.rename(root / "moved App")
-
-        def verify():
-            return verify_startup_bytecode(resources, version, ["arm64"], {relative})
-
-        def rejected(reason):
-            try:
-                verify()
-            except ValueError as error:
-                assert reason in str(error), error
-            else:
-                raise AssertionError(f"expected rejection: {reason}")
-
-        (cache,) = verify()
-        original = cache.read_bytes()
-        assert os.fsencode(root) not in original
-        source = resources / relative
-        probe = """
-import sys
-sys.path.insert(0, sys.argv[1])
-compiled = []
-sys.addaudithook(lambda event, args: compiled.append(args[1]) if event == "compile" else None)
-import adapter
-print(adapter.answer, adapter.__file__ in compiled)
-"""
-
-        def read():
-            return subprocess.check_output(
-                [sys.executable, "-I", "-B", "-u", "-c", probe, source.parent], text=True,
-            ).strip()
-
-        assert read() == "42 False"
-        os.utime(source, (1, 1))
-        compile_startup(resources, [relative])
-        assert cache.read_bytes() == original
-        source.write_text("answer = 43\n")
-        os.utime(source, (1, 1))
-        rejected("Stale")
-        assert read() == "43 True" and cache.read_bytes() == original
-        compile_startup(resources, [relative])
-        verify()
-        assert cache.read_bytes() != original and read() == "43 False"
-        wrong = cache.with_name("adapter.cpython-999.pyc")
-        cache.rename(wrong)
-        rejected("Missing")
-        wrong.rename(cache)
-        wrong.write_bytes(original)
-        rejected("Unexpected")
-        wrong.unlink()
-        cache.write_bytes(original)
-        rejected("Stale")
-
-
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_swift_worker_requires_selected_helper_and_never_falls_back()
@@ -538,5 +475,4 @@ if __name__ == "__main__":
     test_shipped_module_lua_paths_are_verified_against_source()
     test_lua_syntax_verifier_checks_the_packaged_file()
     test_real_lua_parses_unicode_paths_without_executing_the_runtime()
-    test_startup_bytecode_is_relocatable_and_source_bound()
     print("module_build_artifacts_ok")

@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from Tools.run_backend import difference  # noqa: E402
-from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
+from Tools.manifest_contract import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
 def run(root, *args, code=0):
@@ -46,10 +46,6 @@ def journeys(root, *options):
     assert steps[-1]["reply"]["targetScope"] == {"kind": "observation"}
     assert steps[-1]["reply"]["result"]["gold"] == 42
     assert all(step["elapsedMs"] >= 0 and "seconds" not in step for step in steps)
-    if not options:
-        phases = steps[3]["phases"]
-        assert "backend.adapter_dispatch" in {p["phase"] for p in phases}
-        assert all(p["schema"] == 2 and p["elapsed_ms"] >= 0 and "seconds" not in p for p in phases)
 
     report = run(root, *options, "--scenario", "reference-save")
     opened, query, close = report["steps"][2:5]
@@ -159,10 +155,17 @@ def main():
     }
     with tempfile.TemporaryDirectory(prefix="mgt-runner-test-") as directory:
         root = Path(directory).resolve()
-        journeys(root)
-        receipt_contract(root)
         if len(sys.argv) > 1:
-            journeys(root, "--implementation", "swift", "--worker", str(Path(sys.argv[1]).resolve()))
+            worker = Path(sys.argv[1]).resolve()
+        else:
+            from reference_module_project import MODULE_ID, create_swift_project, tool
+
+            checkout = root / "project"
+            create_swift_project(checkout)
+            worker = root / "reference-worker"
+            tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
+        journeys(root, "--worker", worker)
+        receipt_contract(root)
 
         dead = root / "abrupt"
         dead.write_text("#!/bin/sh\nexit 7\n")
@@ -175,12 +178,13 @@ echo '{"type":"result","id":"unrelated","ok":true,"result":{}}'
 """)
         mismatch = run(root, "--implementation", "swift", "--worker", dead, "--scenario", "reference-smoke", code=2)
         assert "mismatched" in mismatch["failure"] and len(mismatch["steps"]) == 1
+        assert "supply --worker" in run(root, "--scenario", "reference-smoke", code=2)["failure"]
         for raw in (
             '{"command":"status","type":"mgt.file"}',
             '{"command":"status","params":NaN}',
             '{"command":"bogus"}',
         ):
-            assert not run(root, "--request", raw, code=2).get("steps")
+            assert not run(root, "--worker", worker, "--request", raw, code=2).get("steps")
 
 
 if __name__ == "__main__":

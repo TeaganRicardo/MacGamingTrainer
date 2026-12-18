@@ -10,18 +10,16 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_ID = "reference_fixture"
+TEMPLATE = ROOT / "ContractFixtures/reference_module"
 
 
-def create_project(checkout: Path) -> Path:
-    for relative in ("Backend/core", "Sources/Core", "Sources/Backend", "Tools", "Native", "Resources"):
+def create_swift_project(checkout: Path) -> Path:
+    for relative in ("Sources/Core", "Sources/Backend", "Tools", "Native", "Resources"):
         shutil.copytree(ROOT / relative, checkout / relative, ignore=shutil.ignore_patterns("__pycache__"))
-    for relative in ("Backend/games/__init__.py", "Sources/App.swift", "Info.plist", "build.sh"):
-        target = checkout / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / relative, target)
-
+    for relative in ("Sources/App.swift", "Info.plist", "build.sh"):
+        shutil.copy2(ROOT / relative, checkout / relative)
     module = checkout / "Modules" / MODULE_ID
-    shutil.copytree(ROOT / "ContractFixtures/reference_module", module)
+    shutil.copytree(TEMPLATE, module)
     return module
 
 

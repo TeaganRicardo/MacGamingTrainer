@@ -13,22 +13,17 @@ from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
-BACKEND = ROOT / 'Backend'
 sys.path.insert(0, str(TOOLS_DIR))
-sys.path.insert(0, str(BACKEND))
 
-from build_inputs import runtime_source_files
 from build_module_native import process_time_warp_architectures
 from headless_worker import WorkerSession
 from manifest_contract import ManifestError
 from module_inventory import ModuleInventoryError
-from package_app import MANIFEST_CONTRACT_RUNTIME, MANIFEST_CONTRACT_SOURCE, verify_python_runtime_metadata
 from product_support import load_selection
-from startup_bytecode import verify_startup_bytecode
 
 HOST_RESOURCE_ROOTS = {
     'ACTIVE_GAME_ID', 'GAME_MODULES.json', 'Assets.car', 'AppIcon.icns',
-    'Backend', 'Python', 'Modules', 'en.lproj', 'zh-CN.lproj',
+    'Backend', 'Modules', 'en.lproj', 'zh-CN.lproj',
 }
 
 PYTHON_RUNTIME_PATH = re.compile(
@@ -56,7 +51,7 @@ OTOOL_LINK = re.compile(
 
 def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False, require_lldb_free=False):
     manifest = load_selection(game_id, swift_worker=swift_worker)
-    if require_python_free and manifest.python_ids:
+    if manifest.python_ids:
         consumers = ', '.join(manifest.python_ids)
         raise ValueError(f'{game_id} still requires Python for: {consumers}')
     if require_lldb_free:
@@ -64,33 +59,6 @@ def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_fr
         if consumers:
             raise ValueError(f'{game_id} still requires LLDB for: {consumers}')
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
-
-
-def verify_python_runtime(resources, manifest):
-    source_path = ROOT / 'Tools/python_runtime.json'
-    runtime_root = resources / 'Python'
-    metadata_path = runtime_root / 'runtime.json'
-    if runtime_root.is_symlink() or not metadata_path.is_file() or metadata_path.is_symlink():
-        raise ValueError(f'Python runtime metadata is missing or unsafe: {metadata_path}')
-    source = json.loads(source_path.read_text(encoding='utf-8'))
-    packaged = json.loads(metadata_path.read_text(encoding='utf-8'))
-    architectures = list(manifest.architectures)
-    try:
-        verify_python_runtime_metadata(source, packaged, expected_architectures=architectures)
-    except ValueError as error:
-        raise ValueError(f'Python runtime metadata differs from pinned build input: {metadata_path}: {error}') from error
-    for arch in architectures:
-        executable = runtime_root / arch / 'bin/python3'
-        if not executable.is_file():
-            raise ValueError(f'Python runtime interpreter is missing or unsafe: {executable}')
-        try:
-            executable.resolve().relative_to(runtime_root.resolve())
-        except ValueError as error:
-            raise ValueError(f'Python runtime interpreter escapes package: {executable}') from error
-        if executable.stat().st_mode & 0o111 == 0:
-            raise ValueError(f'Python runtime interpreter is not executable: {executable}')
-    return source['version']
-
 
 
 def _lua52_executable():
@@ -158,13 +126,12 @@ def _packaged_backend(module, module_dir):
     return module_dir / Path(module.backend_source_directory).relative_to(module.module_directory)
 
 
-def _verify_module_files(module, module_dir, caches):
+def _verify_module_files(module, module_dir):
     packaged_backend = _packaged_backend(module, module_dir)
     package = packaged_backend.relative_to(module_dir).as_posix()
     expected = {'module.json', *(f'{package}/{relative}' for relative in module.backend_files)}
     expected.update(f'native/{library.filename}' for library in module.native_libraries)
     expected.update(resource.destination for resource in module.app_resources)
-    expected.update(cache.relative_to(module_dir).as_posix() for cache in caches if cache.is_relative_to(module_dir))
     actual = set()
     for item in module_dir.rglob('*'):
         if item.is_symlink():
@@ -386,61 +353,21 @@ def _verify_swift_only_host_layout(app, executable):
             raise ValueError(f'Unexpected Swift-only App paths in {directory}: {extra}')
 
 
-def _verify_python_backend(resources, manifest):
-    if not manifest.python_ids:
-        python = resources / 'Python'
-        if python.exists() or python.is_symlink():
-            raise ValueError(f'Unexpected Python payload in Swift-only App: {python}')
-        # A shared native library still lives under Backend/core/native even
-        # when no selected module ships a Python adapter.
-        backend = resources / 'Backend'
-        allowed = set()
-        if any(module.requirements.process_time_warp for module in manifest.modules):
-            allowed = {'core', 'core/native', 'core/native/libMGTTimeWarp.dylib', 'core/native/LICENSE.fishhook'}
-        if backend.is_symlink() or (backend.exists() and (not allowed or not backend.is_dir())):
-            raise ValueError(f'Unexpected Python payload in Swift-only App: {backend}')
-        for path in backend.rglob('*'):
-            if path.is_symlink() or path.relative_to(backend).as_posix() not in allowed:
-                raise ValueError(f'Unexpected Python payload in Swift-only App: {path}')
-        return set()
-    contract = resources / MANIFEST_CONTRACT_RUNTIME
-    if (contract.is_symlink() or not contract.is_file()
-            or contract.read_bytes() != (ROOT / MANIFEST_CONTRACT_SOURCE).read_bytes()):
-        raise ValueError(f'Packaged manifest contract is missing or differs from source: {contract}')
-    version = verify_python_runtime(resources, manifest)
-    layout = resources / 'Backend/MODULE_LAYOUT'
-    if layout.is_symlink() or not layout.is_file() or layout.read_bytes() != b'packaged\n':
-        raise ValueError(f'Invalid packaged module layout: {layout}')
-    # This directory is only the manifest-driven namespace resolver. Reject
-    # legacy packages even when no matching source module still exists.
-    games = resources / 'Backend/games'
-    if games.is_symlink() or not games.is_dir() or {entry.name for entry in games.iterdir()} != {'__init__.py'}:
-        raise ValueError(f'Unexpected packaged game backend paths: {games}')
-    resolver = games / '__init__.py'
-    if (resolver.is_symlink() or not resolver.is_file()
-            or resolver.read_bytes() != (ROOT / 'Backend/games/__init__.py').read_bytes()):
-        raise ValueError(f'Packaged game backend resolver differs from source: {resolver}')
-    backend_sources = {
-        path.relative_to(ROOT.resolve()) for path in runtime_source_files(ROOT, ROOT / 'Backend/core')
-        if path.suffix == '.py'
-    }
-    backend_sources.add(Path(MANIFEST_CONTRACT_RUNTIME))
-    if any(module.requirements.lldb_python for module in manifest.modules):
-        source = ROOT / 'Backend/debugger'
-        packaged = resources / 'Backend/debugger'
-        expected = {path.relative_to(source.resolve()): path for path in runtime_source_files(ROOT, source)
-                    if path.suffix == '.py'}
-        actual = {path.relative_to(packaged): path for path in packaged.rglob('*.py')}
-        if packaged.is_symlink() or not expected or actual.keys() != expected.keys():
-            raise ValueError(f'Packaged debugger backend is missing or differs from source: {packaged}')
-        for relative, path in actual.items():
-            if path.is_symlink() or path.read_bytes() != expected[relative].read_bytes():
-                raise ValueError(f'Packaged debugger backend differs from source: {path}')
-        backend_sources.update(Path("Backend/debugger") / relative for relative in expected)
-    for module in manifest.modules:
-        package = _packaged_backend(module, Path("Modules") / module.id)
-        backend_sources.update(package / relative for relative in module.backend_files)
-    return verify_startup_bytecode(resources, version, manifest.architectures, backend_sources)
+def _verify_no_python_backend(resources, manifest):
+    python = resources / 'Python'
+    if python.exists() or python.is_symlink():
+        raise ValueError(f'Unexpected Python payload in Swift-only App: {python}')
+    # A shared native library still lives under Backend/core/native even
+    # when no selected module ships a Python adapter.
+    backend = resources / 'Backend'
+    allowed = set()
+    if any(module.requirements.process_time_warp for module in manifest.modules):
+        allowed = {'core', 'core/native', 'core/native/libMGTTimeWarp.dylib', 'core/native/LICENSE.fishhook'}
+    if backend.is_symlink() or (backend.exists() and (not allowed or not backend.is_dir())):
+        raise ValueError(f'Unexpected Python payload in Swift-only App: {backend}')
+    for path in backend.rglob('*'):
+        if path.is_symlink() or path.relative_to(backend).as_posix() not in allowed:
+            raise ValueError(f'Unexpected Python payload in Swift-only App: {path}')
 
 
 def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None,
@@ -475,8 +402,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     executable = contents / 'MacOS' / manifest.app.executable
     if not executable.is_file() or executable.is_symlink():
         raise ValueError(f'Expected packaged executable is missing or unsafe: {executable}')
-    if not manifest.python_ids:
-        _verify_swift_only_host_layout(app, executable)
+    _verify_swift_only_host_layout(app, executable)
     if require_python_free:
         _verify_no_python_payload(app)
     if require_lldb_free:
@@ -498,7 +424,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
     expected_images = [executable, *_verify_swift_workers(contents, manifest, linked_sdk)]
-    caches = _verify_python_backend(resources, manifest)
+    _verify_no_python_backend(resources, manifest)
     time_warp_native = resources / 'Backend/core/native'
     if any(module.requirements.process_time_warp for module in manifest.modules):
         helper = time_warp_native / 'libMGTTimeWarp.dylib'
@@ -532,7 +458,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     for module in manifest.modules:
         module_dir = modules_dir / module.id
         _verify_shipped_runtime(module, module_dir)
-        _verify_module_files(module, module_dir, caches)
+        _verify_module_files(module, module_dir)
         supported_architecture = module.raw.get('supportedBuild', {}).get('architecture')
         for library in module.native_libraries:
             native = module_dir / 'native' / library.filename
@@ -564,39 +490,27 @@ def write_archive(app, archive):
     subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(archive)], check=True)
 
 
-def _probe_local_workers(app, selection, *, swift_only=False):
+def _probe_local_workers(app, selection):
     """Run only hello, from a trusted local build, never from the source checkout."""
     resources = app / 'Contents/Resources'
-    server = resources / 'Backend/core/server.py'
     for module in selection.modules:
-        if swift_only and module.id not in selection.swift_ids:
-            continue
         manifest = resources / 'Modules' / module.id / 'module.json'
-        # The Swift worker has one executable. Its slices were checked
-        # statically; hello exercises only the slice chosen by the local OS.
-        architectures = (None,) if module.id in selection.swift_ids else selection.architectures
-        for architecture in architectures:
-            if architecture is None:
-                argv = [app / 'Contents/Helpers' / f'{module.id}-worker', manifest, '--game', module.id]
-                label = 'Swift, local slice'
-            else:
-                python = resources / 'Python' / architecture / 'bin/python3'
-                argv = [python, '-I', '-B', '-u', server, '--game', module.id]
-                label = architecture
-            try:
-                with tempfile.TemporaryDirectory(prefix='mgt-hello-') as home, WorkerSession(
-                    argv, home=Path(home), manifest=manifest,
-                ) as worker:
-                    reply = worker.send({'id': 'hello', 'command': 'hello'})
-                    result = reply.get('result', {})
-                    game = result.get('game')
-                    host = result.get('hostProtocolVersion')
-                    if (not reply['ok'] or type(host) is not int or host != worker.identity['protocolVersion']
-                            or game != module.runtime.public_metadata() or type(game['protocolVersion']) is not int):
-                        raise ValueError('hello did not identify the selected module and protocol')
-            except (OSError, RuntimeError, ValueError) as error:
-                raise ValueError(f'{module.id} ({label}): extracted worker failed: {error}') from error
-            print(f'{module.id} ({label}): extracted worker hello and shutdown verified')
+        # Artifact verification checked all slices; this hello exercises only the OS's local slice.
+        argv = [app / 'Contents/Helpers' / f'{module.id}-worker', manifest, '--game', module.id]
+        try:
+            with tempfile.TemporaryDirectory(prefix='mgt-hello-') as home, WorkerSession(
+                argv, home=Path(home), manifest=manifest,
+            ) as worker:
+                reply = worker.send({'id': 'hello', 'command': 'hello'})
+                result = reply.get('result', {})
+                game = result.get('game')
+                host = result.get('hostProtocolVersion')
+                if (not reply['ok'] or type(host) is not int or host != worker.identity['protocolVersion']
+                        or game != module.runtime.public_metadata() or type(game['protocolVersion']) is not int):
+                    raise ValueError('hello did not identify the selected module and protocol')
+        except (OSError, RuntimeError, ValueError) as error:
+            raise ValueError(f'{module.id} (Swift, local slice): extracted worker failed: {error}') from error
+        print(f'{module.id} (Swift, local slice): extracted worker hello and shutdown verified')
 
 
 def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False,
@@ -614,7 +528,7 @@ def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=Fal
                              f'{signature.stderr.strip()}')
         if probe_local_workers or probe_local_swift_workers:
             selection = load_selection(game_id, swift_worker=swift_worker)
-            _probe_local_workers(app, selection, swift_only=probe_local_swift_workers)
+            _probe_local_workers(app, selection)
 
 
 def _archive_destination_permissions(archive):

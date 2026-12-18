@@ -74,7 +74,7 @@ final class ReferenceWorker: WorkerAdapter {
         return observation()
     }
 
-    // Reference's Python adapter applies bool(value), including for nonboolean JSON.
+    // Preserve the Reference control's established truthiness for nonboolean JSON.
     private static func truthy(_ value: Any?) -> Bool {
         switch value {
         case let number as NSNumber: return number.doubleValue != 0

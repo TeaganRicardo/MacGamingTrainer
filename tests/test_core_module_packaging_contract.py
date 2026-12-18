@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -10,13 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT), str(ROOT / "Tools"), str(ROOT / "tests")]
 
-from package_app import build_python_runtime_metadata, smoke_packaged_adapters, verify_python_runtime_metadata  # noqa: E402
-from reference_module_project import MODULE_ID, create_project, stage_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool  # noqa: E402
 
 
 def test_reference_module_manifest_bindings_and_purity() -> None:
@@ -28,7 +25,7 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
 
     with tempfile.TemporaryDirectory(prefix="mgt-module-contract-") as td:
         project = Path(td) / "project"
-        module = create_project(project)
+        module = create_swift_project(project)
         frontend = module / "frontend"
         tools = project / "Tools"
 
@@ -74,7 +71,7 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         }
         assert normalized["nativeLibraries"] == []
         assert normalized["buildRequirements"] == {
-            "swiftWorker": False,
+            "swiftWorker": True,
             "lldbPython": False,
             "processTimeWarp": False,
             "debuggerEntitlement": False,
@@ -112,34 +109,9 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         check_reference_editor_budgets(project)
 
         resources = Path(td) / "Reference.app/Contents/Resources"
-        runtime = stage_project(project, resources)
+        assert not stage_project(project, resources).exists()
         assert (resources / "Modules" / MODULE_ID / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
-        assert not (resources / "Modules" / MODULE_ID / "backend/command_contract.py").exists()
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                """
-import sys
-sys.path.insert(0, sys.argv[1])
-from core.registry import create_adapter
-from core.protocol import JsonlRequestRouter
-adapter = create_adapter('reference_fixture')
-router = JsonlRequestRouter(adapter)
-request = {'id': 'enable', 'command': 'set_enabled', 'params': {'value': True}}
-first = router.handle_encoded(request)
-router.handle({'id': 'disable', 'command': 'set_enabled', 'params': {'value': False}})
-assert router.handle_encoded(request) == first
-assert adapter.enabled is False
-assert router.handle({'id': 'observe', 'command': 'status', 'params': {}})['result']['enabled'] is False
-router.close()
-""",
-                str(runtime),
-            ],
-            check=True,
-            cwd=project,
-            env=env,
-        )
+        assert not (resources / "Modules" / MODULE_ID / "backend").exists()
 
         original_manifest = manifest_path.read_text()
         manifest_path.write_text(json.dumps({**json.loads(original_manifest), "steamAppId": "42/invalid"}))
@@ -261,10 +233,10 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
         assert "expectedModuleProtocolVersion: 1" in text
         assert "supportsSaveManagement: true" in text
         assert "import ReferenceFixture\n" in catalog.read_text()
-        assert "swiftWorker: false" in text
+        assert "swiftWorker: true" in text
         tool(project, "generate_game_binding.py", MODULE_ID, "--module-sources", generated,
              "--swift-worker", MODULE_ID)
-        assert binding.read_text() == text.replace("swiftWorker: false", "swiftWorker: true")
+        assert binding.read_text() == text
         invalid = tool(project, "generate_game_binding.py", MODULE_ID, "--module-sources", generated,
                        "--swift-worker", "absent", check=False)
         assert invalid.returncode == 2 and "absent" in invalid.stderr
@@ -282,7 +254,7 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
             + "\n"
             + "\n".join(path.read_text() for path in (project / "Sources/Core").rglob("*.swift"))
             + "\n"
-            + "\n".join(path.read_text() for path in (project / "Backend/core").rglob("*.py"))
+            + "\n".join(path.read_text() for path in (project / "Sources/Backend").rglob("*.swift"))
             + "\n"
             + (ROOT / "build.sh").read_text()
             + "\n"
@@ -305,7 +277,7 @@ def test_host_copy_uses_the_explicit_runtime_layout() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-host-copy-") as temporary:
         base = Path(temporary)
         project = base / "project"
-        create_project(project)
+        create_swift_project(project)
         # Both shapes can physically exist; use the active layout rather than trying paths by presence.
         for language in ("en", "zh-CN"):
             relative = Path(f"{language}.lproj/Host.strings")
@@ -313,108 +285,40 @@ def test_host_copy_uses_the_explicit_runtime_layout() -> None:
                 f'"host.fixture.label" = "{language} source";\n', encoding="utf-8"
             )
         resources = base / "Reference.app/Contents/Resources"
-        staged_backend = stage_project(project, resources)
+        assert not stage_project(project, resources).exists()
         for language in ("en", "zh-CN"):
             relative = Path(f"{language}.lproj/Host.strings")
             assert (resources / relative).read_text(encoding="utf-8") == f'"host.fixture.label" = "{language} source";\n'
-            (resources / relative).write_text(
-                f'"host.fixture.label" = "{language} packaged";\n', encoding="utf-8"
-            )
-            for shadow in (project / relative, resources / "Resources/Localization" / relative):
-                shadow.parent.mkdir(parents=True)
-                shadow.write_text('"host.fixture.label" = "wrong layout";\n', encoding="utf-8")
-        for backend, layout in ((project / "Backend", "source"), (staged_backend, "packaged")):
-            subprocess.run(
-                [sys.executable, "-I", "-B", "-c", """
-import sys
-sys.path.insert(0, sys.argv[1])
-from core.cheats import CheatLabel
-layout = sys.argv[2]
-assert CheatLabel.from_host('host.fixture.label') == CheatLabel(zh_cn=f'zh-CN {layout}', en=f'en {layout}')
-""", str(backend), layout],
-                check=True,
-            )
+            assert not (resources / "Resources/Localization" / relative).exists()
 
 
-def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
-    fixture = ROOT / "ContractFixtures/reference_module"
-    runtime_source = json.loads((ROOT / "Tools/python_runtime.json").read_text())
-    architecture = next(iter(runtime_source["distributions"]))
-    runtime_metadata = build_python_runtime_metadata(runtime_source, [architecture])
-    assert verify_python_runtime_metadata(runtime_source, runtime_metadata) == runtime_metadata
-    for field in ("schemaVersion", "provider", "release", "version"):
-        invalid = deepcopy(runtime_source)
-        del invalid[field]
-        try:
-            build_python_runtime_metadata(invalid, [architecture])
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"missing runtime {field} was accepted")
-    for field, value in (("target", ""), ("url", ""), ("sha256", "invalid")):
-        invalid = deepcopy(runtime_source)
-        invalid["distributions"][architecture][field] = value
-        copied_invalid = {**runtime_metadata, "distributions": {architecture: invalid["distributions"][architecture]}}
-        try:
-            verify_python_runtime_metadata(invalid, copied_invalid)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"invalid matching runtime {field} was accepted")
+def test_packaged_module_runtime_staging() -> None:
+    from Tools.headless_worker import WorkerSession
 
     with tempfile.TemporaryDirectory(prefix="mgt-packaged-module-") as temporary:
-        package = Path(temporary) / "MacGamingTrainer.app/Contents/Resources"
-        backend = package / "Backend"
-        reference = package / "Modules/reference_fixture"
+        root = Path(temporary)
+        checkout = root / "project"
+        create_swift_project(checkout)
+        package = root / "Relocated.app/Contents/Resources"
+        assert not stage_project(checkout, package).exists()
+        binary = root / "Relocated.app/Contents/Helpers/reference_fixture-worker"
+        binary.parent.mkdir()
+        tool(checkout, "build_swift_worker.py", MODULE_ID, "--development", "--output", binary)
+        version_plist = checkout / "Info.plist"
+        import plistlib
+        version = plistlib.loads(version_plist.read_bytes())["CFBundleShortVersionString"]
+        shutil.rmtree(checkout)
+        manifest = package / "Modules" / MODULE_ID / "module.json"
 
-        (backend / "games").mkdir(parents=True)
-        shutil.copytree(ROOT / "Backend/core", backend / "core")
-        shutil.copy2(ROOT / "Tools/manifest_contract.py", backend / "manifest_contract.py")
-        shutil.copy2(ROOT / "Backend/games/__init__.py", backend / "games/__init__.py")
-        (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
-        shutil.copytree(fixture / "backend", reference / "backend")
-        shutil.copy2(fixture / "module.json", reference / "module.json")
-        for resource in json.loads((reference / "module.json").read_text())["appResources"]:
-            shutil.copy2(fixture / resource["source"], reference / resource["destination"])
-
-        empty_backend = Path(temporary) / "empty-backend"
-        empty_backend.mkdir()
-        with patch.dict(os.environ, {"HOME": str(Path(temporary) / "smoke-home")}):
-            smoke_packaged_adapters(backend, False, ["reference_fixture"])
-            try:
-                smoke_packaged_adapters(empty_backend, False, ["reference_fixture"])
-            except ValueError as error:
-                assert "core" in str(error)
-            else:
-                raise AssertionError("empty staged backend reused the preceding adapter imports")
-
-        shadow = Path(temporary) / "shadow/core"
-        shadow.mkdir(parents=True)
-        (shadow / "__init__.py").write_text('raise RuntimeError("unexpected shadow core")\n')
-        proc = subprocess.Popen(
-            [sys.executable, "-u", str(backend / "core/server.py"), "--game", "reference_fixture"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env={
-                **os.environ,
-                "HOME": str(package.parent.parent.parent / "home"),
-                "PYTHONPATH": os.pathsep.join((str(shadow.parent), str(backend.resolve()))),
-            },
-        )
-        try:
-            assert proc.stdin and proc.stdout
-
+        with WorkerSession([binary, manifest, "--game", MODULE_ID], home=root / "home", manifest=manifest) as session:
             def request(request_id, command, params=None):
-                proc.stdin.write(json.dumps({"id": request_id, "command": command, "params": params or {}}) + "\n")
-                proc.stdin.flush()
-                return json.loads(proc.stdout.readline())
+                return session.send({"id": request_id, "command": command, "params": params or {}})
 
             hello = request("hello", "hello")
             assert hello["ok"] is True
             assert hello["gameID"] == "reference_fixture"
-            assert hello["moduleProtocolVersion"] == 1
+            assert hello["protocolVersion"] == 6 and hello["moduleProtocolVersion"] == 1
+            assert hello["result"]["backendVersion"] == version
             assert hello["result"]["game"]["displayName"] == "Reference Fixture"
             assert "saveManagement" in hello["result"]["game"]
 
@@ -439,6 +343,8 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
             disabled = request("disable", "disable_all")
             assert disabled["ok"] is True
             assert disabled["result"] == {"connected": True, "enabled": False, "gold": 100}
+            assert request("enable", "set_enabled", {"value": True}) == enabled
+            assert request("after-replay", "status")["result"]["enabled"] is False
 
             profiles = request("profiles-list", "list_profiles")
             assert profiles["ok"] is True
@@ -479,76 +385,9 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
             status = request("status", "status")
             assert status["ok"] is True
             assert status["result"] == {"connected": True, "enabled": False, "gold": 100}
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
-
-    with tempfile.TemporaryDirectory(prefix="mgt-packaged-debugger-") as temporary:
-        project = Path(temporary) / "project"
-        create_project(project)
-        shutil.copytree(
-            ROOT / "Backend/debugger", project / "Backend/debugger", ignore=shutil.ignore_patterns("__pycache__")
-        )
-        app_data = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
-        app_data["modules"] = [MODULE_ID]
-        (project / "app.json").write_text(json.dumps(app_data), encoding="utf-8")
-        manifest_path = project / "Modules" / MODULE_ID / "module.json"
-        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest_data["buildRequirements"]["lldbPython"] = True
-        manifest_data["buildRequirements"]["processTimeWarp"] = True
-        manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
-        contents = Path(temporary) / "Contents"
-        backend = contents / "Resources/Backend"
-        source = (ROOT / "build.sh").read_text()
-        stage_line = '"$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"'
-        assert stage_line in source, "build.sh must stage backend through Tools/package_app.py stage-runtime"
-        selection_manifest = Path(temporary) / "selection.json"
-        selection_json = subprocess.check_output(
-            [sys.executable, str(project / "Tools/product_support.py"), MODULE_ID],
-            cwd=project,
-            text=True,
-        )
-        selection_manifest.write_text(selection_json, encoding="utf-8")
-        subprocess.run(
-            ["bash", "-eu", "-c", stage_line],
-            env={
-                **os.environ,
-                "PYTHON": sys.executable,
-                "PACKAGE_APP": str(project / "Tools/package_app.py"),
-                "NORMALIZED_MANIFEST": str(selection_manifest),
-                "ROOT": str(project),
-                "CONTENTS": str(contents),
-            },
-            check=True,
-        )
-        imported = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-c",
-                """
-import pathlib, sys
-backend = pathlib.Path(sys.argv[1]).resolve()
-sys.path.insert(0, str(backend))
-import debugger.lldb_time_warp as driver
-assert pathlib.Path(driver.__file__).resolve() == backend / 'debugger/lldb_time_warp.py'
-assert 'lldb' not in sys.modules, 'Importing a packaged driver should not attach or load LLDB'
-""",
-                str(backend),
-            ],
-            cwd=temporary,
-            text=True,
-            capture_output=True,
-        )
-        assert imported.returncode == 0, imported.stdout + "\n" + imported.stderr
-
 
 if __name__ == "__main__":
     test_reference_module_manifest_bindings_and_purity()
-    test_packaged_module_runtime_staging_and_debugger_imports()
+    test_packaged_module_runtime_staging()
     test_host_copy_uses_the_explicit_runtime_layout()
     print("core_module_packaging_contract_ok")

@@ -4,18 +4,14 @@ import argparse
 import json
 import shutil
 import subprocess
-import sys
 from pathlib import Path
+
+from macho_uuid import MH_DYLIB, macho_slice_uuid
 
 # Core native headers every module library may include, such as the command
 # mailbox protocol shared by producer and game-side consumer.
 ROOT = Path(__file__).resolve().parents[1]
 CORE_NATIVE_INCLUDE = ROOT / 'Native' / 'CommandMailbox'
-BACKEND = str(ROOT / 'Backend')
-if BACKEND not in sys.path:
-    sys.path.insert(0, BACKEND)
-
-from core.macho import MH_DYLIB, macho_slice_uuid
 
 PROCESS_TIME_WARP_LIBRARY = {
     'source': 'ProcessTimeWarp.c',

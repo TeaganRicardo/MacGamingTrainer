@@ -48,16 +48,26 @@ if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
   fi
 fi
 
+compile_host_python() {
+  local listing
+  listing="$(python3 Tools/python_static_checks.py --list --scope "$scope")" || return
+  printf '%s\n' "$listing" | python3 -c '
+import json
+import sys
+from pathlib import Path
+
+for path in json.load(sys.stdin)["sources"]:
+    compile(Path(path).read_bytes(), path, "exec")
+'
+}
+
+run "Compile host Python ($scope)" compile_host_python
 case "$scope" in
   all)
-    run "Compile backend" python3 -m compileall -q Backend Modules
     run "Validate game modules" python3 Tools/validate_game_module.py --all
     ;;
-  core)
-    run "Compile backend" python3 -m compileall -q Backend
-    ;;
+  core) ;;
   *)
-    run "Compile backend ($scope)" python3 -m compileall -q "Modules/$scope"
     run "Validate game module ($scope)" python3 Tools/validate_game_module.py "$scope"
     ;;
 esac

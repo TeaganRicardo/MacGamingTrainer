@@ -3,10 +3,6 @@
   "id": "reference_fixture",
   "displayName": "Reference Fixture",
   "protocolVersion": 1,
-  "backend": {
-    "sourceDirectory": "backend",
-    "adapter": "games.reference_fixture.adapter:ReferenceFixtureAdapter"
-  },
   "commandContract": {
     "metadata": "commands.json",
     "enumName": "ReferenceFixtureCommand",
@@ -20,8 +16,7 @@
     "minimumMacOS": "26.0"
   },
   "buildRequirements": {
-    "lldbPython": false,
-    "debuggerEntitlement": false
+    "swiftWorker": true
   },
   "app": {
     "bundleIdentifier": "com.gao.macgamingtrainer.reference-fixture",
@@ -36,7 +31,9 @@
       {
         "id": "main",
         "path": "~/ReferenceFixture/Saves",
-        "include": ["Slot1.json"]
+        "include": [
+          "Slot1.json"
+        ]
       }
     ],
     "hotBackup": true,

@@ -8,40 +8,22 @@ it is not a sandbox for arbitrary executables.
 
 ## Reference
 
-```sh
-python3 Tools/run_backend.py --request '{"command":"status"}'
-python3 Tools/run_backend.py --scenario reference-smoke
-python3 Tools/run_backend.py --scenario reference-save
-python3 Tools/run_backend.py --request '{"id":"c","command":"connect"}' \
-  --request '{"id":"edit","command":"set_gold","params":{"value":0}}' \
-  --request '{"id":"edit","command":"set_gold","params":{"value":0}}'
-# Expected exit 1, with an invalid_request receipt for "bad":
-python3 Tools/run_backend.py --request '{"id":"bad","command":"status","params":null}'
-```
-
-The default is the Python Reference worker. Its `connect` changes synthetic state
-only. The smoke case connects and changes gold, then reads it back. The Save
-case generates a disposable Reference document, opens it, queries inventory using
-the returned workspace and generation, closes it and checks the original bytes.
-No input path, existing session or user profile is needed.
-
-For Swift, point the same CLI at the Reference executable. To make a clean build
-where the Swift worker toolchain is supported:
+Build the Swift Reference worker in a disposable project and run the CLI against it:
 
 ```sh
 scratch=$(mktemp -d)
-PYTHONPATH=tests python3 -B -c 'from reference_module_project import create_project; from pathlib import Path; import sys; create_project(Path(sys.argv[1]))' "$scratch/project"
+PYTHONPATH=tests python3 -B -c 'from reference_module_project import create_swift_project; from pathlib import Path; import sys; create_swift_project(Path(sys.argv[1]))' "$scratch/project"
 python3 "$scratch/project/Tools/build_swift_worker.py" reference_fixture --output "$scratch/reference-worker"
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-smoke
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-save
 python3 tests/headless_backend_fixture.py "$scratch/reference-worker"
 ```
 
-A development build at the same output path works without changing the runner.
-The test command exercises both implementations, including large file-framed
-requests and replies, historical receipts, invalid input, worker exit and cleanup.
-Remove the temporary build tree when finished. Installed offline replay cases
-select their own implementation: use `--scenario NAME` alone.
+The smoke scenario connects to a synthetic target, sets Gold, and reads it back.
+The Save scenario opens a generated document, queries its workspace and
+generation, closes it and checks the original bytes. A development build at the
+same path works with the same runner. The CLI accepts only Swift workers for direct requests.
+Installed offline replay cases select their own worker: use `--scenario NAME` alone.
 
 ## A module example (macOS)
 
