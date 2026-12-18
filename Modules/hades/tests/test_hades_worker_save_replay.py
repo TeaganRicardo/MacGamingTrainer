@@ -26,14 +26,14 @@ def host_receipts(worker, host, root):
     copies = module / "tests/fixtures"
     copies.mkdir(parents=True)
     src = ROOT / "Modules/hades"
-    cases = ("all", "aspects", "backups", "balances", "browse", "mirror", "narrative", "records",
+    cases = ("all", "aspects", "backups", "balances", "browse", "interrupted", "mirror", "narrative", "records",
              "relationships", "resource_editor", "runs", "scalar", "scope_native")
     for name in (
         "hades_save.py", "hades_save_evidence.py", "hades_save_host_receipts.py",
         *(f"hades_save_{case}.py" for case in cases),
         "hades_save_all_pages.json.gz",
         *(f"hades_save_{name}_receipts.json.gz" for name in (
-            "aspect", "backup", "balance", "browse", "mirror", "narrative", "relationship",
+            "aspect", "backup", "balance", "browse", "interrupted", "mirror", "narrative", "relationship",
             "resource_editor", "runs", "scalar",
         )),
     ):
@@ -41,6 +41,11 @@ def host_receipts(worker, host, root):
     (module / "tools").mkdir()
     for name in ("generate_hades_catalog.py", "generate_hades_save_catalog.py"):
         shutil.copy2(src / "tools" / name, module / "tools" / name)
+    locale = Path("frontend/Presentation/Localization")
+    (module / locale).mkdir(parents=True)
+    for language in ("en", "zh-CN"):
+        name = f"hades.{language}.json"
+        shutil.copy2(src / locale / name, module / locale / name)
     (module / "data").mkdir()
     for name in ("catalog.json", "resource_catalog.json", "save_catalog.json", "world_catalog.json"):
         shutil.copy2(src / "data" / name, module / "data" / name)

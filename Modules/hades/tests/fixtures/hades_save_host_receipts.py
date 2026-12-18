@@ -13,6 +13,7 @@ from hades_save_aspects import check_aspects
 from hades_save_backups import check_backups
 from hades_save_balances import check_balances
 from hades_save_browse import check_browse
+from hades_save_interrupted import check_interrupted_apply
 from hades_save_mirror import check_mirror
 from hades_save_narrative import check_narrative
 from hades_save_records import check_records
@@ -31,7 +32,7 @@ def main(host, worker, module):
         return {"id": label, "command": command, "params": params}
 
     for case in (
-        check_all, check_aspects, check_backups, check_balances, check_browse, check_mirror,
+        check_all, check_aspects, check_backups, check_balances, check_browse, check_interrupted_apply, check_mirror,
         check_narrative, check_records, check_relationships, check_resource_editor, check_runs,
         check_scalar, check_scope, check_workspace_edges,
     ):
