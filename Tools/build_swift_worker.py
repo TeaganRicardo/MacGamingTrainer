@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +15,7 @@ from build_inputs import runtime_source_files
 from generate_module_commands import render_commands
 from module_support import HOST_PROTOCOL_VERSION, ROOT, load_manifest, swift_string
 from manifest_contract import product_version
+from swift_build_cache import compile_executable, toolchain_identity
 
 
 def worker_inputs(game_id: str) -> tuple[list[Path], str]:
@@ -41,11 +44,14 @@ enum WorkerConfiguration {{
 
 
 NATIVE = ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient")
+# SwiftClient's headers include their neighbours in Native/CommandMailbox.
+NATIVE_ROOT = NATIVE if sys.platform == "linux" else NATIVE.parent
 FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NATIVE)]
 
 
 def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,
-                 typecheck: bool = False, compiler: str = "swiftc") -> None:
+                 typecheck: bool = False, compiler: str = "swiftc", cache: Path | None = None) -> None:
+    """Compile one worker. With ``cache``, reuse the executable that the same inputs already produced."""
     sources, binding = worker_inputs(game_id)
     with TemporaryDirectory(prefix="mgt-worker-") as directory:
         generated = Path(directory) / "WorkerBinding.swift"
@@ -58,6 +64,20 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: s
         else:
             if optimize:
                 flags.extend(["-O", "-whole-module-optimization"])
+            # Only hosted test lanes opt into this cache. Packaged workers use
+            # their explicit build cache; releases and normal local builds stay cold.
+            test_cache = os.environ.get("MGT_SWIFT_TEST_WORKER_CACHE_DIR")
+            if cache is None and target is None and compiler == "swiftc" and test_cache:
+                cache = Path(test_cache)
+            if cache is not None:
+                headers = [path for path in runtime_source_files(ROOT, NATIVE_ROOT) if path.suffix in {".h", ".modulemap"}]
+                sdk = os.environ.get("SDKROOT") or os.environ["MGT_SWIFT_TEST_WORKER_SDK"]
+                toolchain = toolchain_identity(shutil.which(compiler) or compiler, sdk)
+                compile_executable(
+                    cache, output, toolchain, [compiler, *flags],
+                    [*map(str, sources), generated.name], [str(path) for path in headers], generated.parent,
+                )
+                return
             flags.extend(["-o", output])
         subprocess.run([compiler, *flags, *sources, generated], check=True)
 
@@ -81,8 +101,7 @@ if __name__ == "__main__":
             parser.error("packaged compiler options cannot be combined with --development")
         from swift_worker_development import build_incrementally
 
-        native_root = NATIVE if sys.platform == "linux" else NATIVE.parent
-        build_incrementally(args.game_id, args.output, args.clean, worker_inputs, FLAGS, native_root,
+        build_incrementally(args.game_id, args.output, args.clean, worker_inputs, FLAGS, NATIVE_ROOT,
                             snapshot_runtime=args.snapshot_runtime)
     elif args.clean:
         parser.error("--clean requires --development; optimized builds are always clean")

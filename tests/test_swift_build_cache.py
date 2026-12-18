@@ -1,17 +1,21 @@
-"""Exercise the App library cache without needing an Apple SDK."""
+"""Exercise the App build cache without needing an Apple SDK."""
 
 import concurrent.futures
+import contextlib
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
-from swift_build_cache import CACHE_DIR_ENV, KEY_FILE
+import build_swift_worker
+from swift_build_cache import CACHE_DIR_ENV, KEY_FILE, compile_executable, toolchain_identity
 
 HELPER = ROOT / "Tools/swift_build_cache.py"
 FAKE_COMPILER = """
@@ -30,6 +34,17 @@ module.with_suffix(".swiftdoc").write_bytes(b"compiled docs")
 module.with_suffix(".swiftsourceinfo").write_bytes(b"compiled source info")
 if "-o" in args:
     Path(args[args.index("-o") + 1]).write_bytes(b"compiled library")
+"""
+
+FAKE_LINKER = """
+import os
+from pathlib import Path
+import sys
+
+binary = Path(sys.argv[sys.argv.index("-o") + 1])
+with open(os.environ["COMPILE_LOG"], "a") as journal:
+    journal.write(binary.name + "\\n")
+binary.write_bytes(Path(sys.argv[-1]).read_bytes())
 """
 
 
@@ -148,6 +163,103 @@ class SwiftBuildCacheTests(unittest.TestCase):
         self.assertEqual(sum(" miss " in line for line in results), 1)
         self.assertEqual(sum(" hit " in line for line in results), 1)
         self.assertEqual(self.journal.read_text().splitlines(), ["Core", "Core"])
+
+    def test_executable_is_reused_until_an_input_changes(self):
+        linker = self.root / "linker.py"
+        linker.write_text(FAKE_LINKER, encoding="utf-8")
+        header = self.root / "Native.h"
+        header.write_text("int native(void);\n", encoding="utf-8")
+
+        def link(run, *, binding="1", flags=("-O",), sdk="sdk-version-a"):
+            generated = self.root / run
+            generated.mkdir()
+            (generated / "Binding.swift").write_text(f"let binding = {binding}\n", encoding="utf-8")
+            output = generated / "worker.arm64"
+            environment = mock.patch.dict(os.environ, self.env, MGT_SWIFT_BUILD_SDK_VERSION=sdk)
+            with environment, contextlib.redirect_stdout(io.StringIO()):
+                compile_executable(
+                    self.cache, output, toolchain_identity(sys.executable, "/example/SDK"),
+                    [sys.executable, str(linker), *flags],
+                    [str(self.repo_source), "Binding.swift"], [str(header)], generated,
+                )
+            return output, len(self.journal.read_text().splitlines())
+
+        original, count = link("original")
+        self.assertEqual(count, 1)
+        reused, count = link("reused")
+        self.assertEqual(count, 1)
+        self.assertEqual(reused.read_bytes(), original.read_bytes())
+        self.assertTrue(os.access(reused, os.X_OK))
+
+        self.assertEqual(link("binding", binding="2")[1], 2)
+        self.assertEqual(link("flags", flags=("-Onone",))[1], 3)
+        self.assertEqual(link("sdk", sdk="sdk-version-b")[1], 4)
+        self.repo_source.write_text("let core = 2\n", encoding="utf-8")
+        self.assertEqual(link("source")[1], 5)
+        header.write_text("int native(int);\n", encoding="utf-8")
+        self.assertEqual(link("header")[1], 6)
+        self.assertEqual(link("unchanged")[1], 6)
+
+    def test_worker_is_rebuilt_when_an_imported_header_changes(self):
+        native = self.root / "Native"
+        client = native / "SwiftClient"
+        client.mkdir(parents=True)
+        # Like MailboxClient.h, the imported header includes one from the parent directory.
+        (client / "Client.h").write_text('#include "../Protocol.h"\n', encoding="utf-8")
+        (client / "module.modulemap").write_text('module Client { header "Client.h" }\n', encoding="utf-8")
+        protocol = native / "Protocol.h"
+        protocol.write_text("#define PROTOCOL 1\n", encoding="utf-8")
+        compiler = self.root / "swiftc"
+        compiler.write_text(f"#!{sys.executable}\n{FAKE_LINKER}", encoding="utf-8")
+        compiler.chmod(0o755)
+
+        def build(run):
+            with (
+                mock.patch.dict(os.environ, self.env, SDKROOT="/example/SDK"),
+                mock.patch.multiple(build_swift_worker, ROOT=self.root, NATIVE_ROOT=native),
+                mock.patch.object(build_swift_worker, "worker_inputs", lambda _: ([self.repo_source], "binding")),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                build_swift_worker.build_worker("example", self.root / run, compiler=str(compiler), cache=self.cache)
+            return len(self.journal.read_text().splitlines())
+
+        self.assertEqual(build("worker"), 1)
+        self.assertEqual(build("worker"), 1)
+        for count, header in enumerate((protocol, client / "Client.h", client / "module.modulemap"), start=2):
+            with self.subTest(header=header.name):
+                header.write_text(header.read_text() + "// changed\n", encoding="utf-8")
+                self.assertEqual(build("worker"), count)
+
+    def test_worker_cli_reuses_ci_test_cache_without_enabling_release_cache(self):
+        swiftc = self.root / "swiftc"
+        swiftc.write_text(f"#!{sys.executable}\n{FAKE_LINKER}", encoding="utf-8")
+        swiftc.chmod(0o755)
+        env = dict(self.env, PATH=f"{self.root}{os.pathsep}{os.environ['PATH']}",
+                   MGT_SWIFT_TEST_WORKER_CACHE_DIR=str(self.cache),
+                   MGT_SWIFT_TEST_WORKER_SDK="/example/MacOSX.sdk")
+        env.pop("SDKROOT", None)
+        env.pop(CACHE_DIR_ENV, None)
+        from module_inventory import discover_module_ids
+        game = discover_module_ids(ROOT)[0]
+
+        def build(directory, *flags):
+            destination = self.root / directory / "worker"
+            destination.parent.mkdir()
+            result = subprocess.run([sys.executable, ROOT / "Tools/build_swift_worker.py", game,
+                                     "--output", destination, *flags],
+                                    cwd=ROOT, env=env, text=True, capture_output=True, check=True)
+            return result.stdout, destination.read_bytes()
+
+        cold, original = build("cold")
+        self.assertIn(" miss ", cold)
+        warm, restored = build("warm")
+        self.assertIn(" hit ", warm)
+        self.assertEqual(restored, original)
+        self.assertEqual(len(self.journal.read_text().splitlines()), 1)
+        # An explicit packaging target does not implicitly consume the test cache.
+        output, _ = build("packaged", "--target", "arm64-apple-macosx26.0")
+        self.assertNotIn("MGT_SWIFT_BUILD_CACHE", output)
+        self.assertEqual(len(self.journal.read_text().splitlines()), 2)
 
     def test_unset_cache_runs_compiler_without_creating_entries(self):
         env = dict(self.env)

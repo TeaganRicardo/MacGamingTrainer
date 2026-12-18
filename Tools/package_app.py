@@ -66,7 +66,9 @@ def prepare_swift_inputs(manifest_path: Path, root: Path, generated_dir: Path, l
 def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typecheck: bool) -> None:
     """Build only the selected workers, with a private slice set per executable."""
     from build_swift_worker import build_worker
+    from swift_build_cache import CACHE_DIR_ENV
 
+    cache = os.environ.get(CACHE_DIR_ENV)
     frontend = selection["frontend"]
     for game_id in selection["swiftWorkerIDs"]:
         worker = contents / "Helpers" / f"{game_id}-worker"
@@ -75,7 +77,8 @@ def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typec
             for arch in frontend["architectures"]:
                 binary = Path(staging) / f"{worker.name}.{arch}"
                 build_worker(game_id, binary, target=f"{arch}-apple-macosx{frontend['minimumMacOS']}",
-                             typecheck=typecheck, compiler=compiler)
+                             typecheck=typecheck, compiler=compiler,
+                             cache=Path(cache) if cache else None)
                 slices.append(binary)
             if typecheck:
                 continue

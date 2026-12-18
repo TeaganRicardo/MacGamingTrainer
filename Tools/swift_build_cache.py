@@ -1,8 +1,9 @@
-"""Cache build.sh's Swift library outputs within a checkout."""
+"""Cache build.sh's compiled Swift libraries and worker executables by their exact inputs."""
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import fcntl
 import hashlib
 import json
@@ -68,11 +69,14 @@ def cache_key(
 
 
 def artifact_manifest(directory: Path, name: str, mode: str, key: str) -> dict:
-    required = {f"{name}.{suffix}" for suffix in ("swiftmodule", "swiftdoc", "swiftsourceinfo")}
-    if mode == "optimized":
-        required.add(f"lib{name}.a")
-    # Newer Swift toolchains can also emit an ABI descriptor.
-    artifacts = required | {f"{name}.abi.json"}
+    if mode == "executable":
+        required = artifacts = {name}
+    else:
+        required = {f"{name}.{suffix}" for suffix in ("swiftmodule", "swiftdoc", "swiftsourceinfo")}
+        if mode == "optimized":
+            required.add(f"lib{name}.a")
+        # Newer Swift toolchains can also emit an ABI descriptor.
+        artifacts = required | {f"{name}.abi.json"}
     files = {path.name for path in directory.iterdir()} - {MANIFEST}
     if not required <= files <= artifacts:
         raise ValueError(f"Unexpected Swift {mode} artifacts for {name}: {sorted(files)}")
@@ -96,17 +100,33 @@ def restore(entry: Path, output: Path, name: str, mode: str, key: str) -> bool:
         return False
     for filename in manifest["artifacts"]:
         shutil.copyfile(entry / filename, output / filename)
+    # CI saves only the entries that its build used, by modification time.
+    os.utime(entry)
     return True
 
 
-def compile_library(
-    cache: Path, output: Path, name: str, mode: str, toolchain: dict,
-    command: list[str], source_count: int, generated: Path,
-) -> None:
-    compiler_and_flags = command[:-source_count]
-    sources = compile_sources(command[-source_count:], generated)
-    flags = normalized_flags(compiler_and_flags[1:])
-    key = cache_key(name, mode, toolchain, flags, sources, generated)
+def toolchain_identity(compiler: str, sdk: str) -> dict:
+    """The compiler, SDK and environment of this build; build.sh exports both versions."""
+    return {
+        "compiler": str(Path(compiler).resolve()),
+        "version": os.environ["MGT_SWIFT_BUILD_COMPILER_VERSION"],
+        "sdk": str(Path(sdk).resolve()),
+        "sdk_build": os.environ["MGT_SWIFT_BUILD_SDK_VERSION"],
+        "environment": {
+            variable: os.environ.get(variable)
+            for variable in (
+                "DEVELOPER_DIR", "TOOLCHAINS", "SWIFT_EXEC", "SWIFT_DRIVER_SWIFT_FRONTEND_EXEC",
+                "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
+            )
+        },
+    }
+
+
+def restore_or_compile(
+    cache: Path, output: Path, name: str, mode: str, key_inputs: Callable[[], str], compiler: Callable[[], None],
+) -> str:
+    """Fill the output directory from the cache, or compile into it and cache the result. Return the key."""
+    key = key_inputs()
     locks = cache / ".locks"
     locks.mkdir(parents=True, exist_ok=True)
     entry = cache / key
@@ -115,8 +135,8 @@ def compile_library(
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         hit = restore(entry, output, name, mode, key)
         if not hit:
-            subprocess.run([*compiler_and_flags, *sources], cwd=generated, check=True)
-            if key != cache_key(name, mode, toolchain, flags, sources, generated):
+            compiler()
+            if key != key_inputs():
                 raise ValueError(f"Swift sources for {name} changed during compilation")
             with tempfile.TemporaryDirectory(prefix=".staging-", dir=cache) as temporary:
                 staged = Path(temporary) / "entry"
@@ -128,9 +148,40 @@ def compile_library(
                 elif entry.exists():
                     shutil.rmtree(entry)
                 staged.rename(entry)
-    (output / KEY_FILE).write_text(key + "\n", encoding="utf-8")
     status = "hit" if hit else "miss"
     print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={name}", flush=True)
+    return key
+
+
+def compile_library(
+    cache: Path, output: Path, name: str, mode: str, toolchain: dict,
+    command: list[str], source_count: int, generated: Path,
+) -> None:
+    compiler_and_flags = command[:-source_count]
+    sources = compile_sources(command[-source_count:], generated)
+    flags = normalized_flags(compiler_and_flags[1:])
+    key = restore_or_compile(
+        cache, output, name, mode,
+        lambda: cache_key(name, mode, toolchain, flags, sources, generated),
+        lambda: subprocess.run([*compiler_and_flags, *sources], cwd=generated, check=True),
+    )
+    (output / KEY_FILE).write_text(key + "\n", encoding="utf-8")
+
+
+def compile_executable(
+    cache: Path, output: Path, toolchain: dict, command: list[str],
+    sources: list[str], headers: list[str], generated: Path,
+) -> None:
+    """Link one executable. The key covers only the sources and C headers named here."""
+    with tempfile.TemporaryDirectory(prefix="mgt-executable-") as temporary:
+        directory = Path(temporary)
+        restore_or_compile(
+            cache, directory, output.name, "executable",
+            lambda: cache_key(output.name, "executable", toolchain, command[1:], [*sources, *headers], generated),
+            lambda: subprocess.run([*command, "-o", str(directory / output.name), *sources], cwd=generated, check=True),
+        )
+        shutil.copyfile(directory / output.name, output)
+    output.chmod(0o755)
 
 
 def main() -> int:
@@ -148,19 +199,7 @@ def main() -> int:
         if not cache:
             subprocess.run(command, check=True)
             return 0
-        toolchain = {
-            "compiler": str(Path(command[0]).resolve()),
-            "version": os.environ["MGT_SWIFT_BUILD_COMPILER_VERSION"],
-            "sdk": str(Path(command[command.index("-sdk") + 1]).resolve()),
-            "sdk_build": os.environ["MGT_SWIFT_BUILD_SDK_VERSION"],
-            "environment": {
-                variable: os.environ.get(variable)
-                for variable in (
-                    "DEVELOPER_DIR", "TOOLCHAINS", "SWIFT_EXEC", "SWIFT_DRIVER_SWIFT_FRONTEND_EXEC",
-                    "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
-                )
-            },
-        }
+        toolchain = toolchain_identity(command[0], command[command.index("-sdk") + 1])
         compile_library(
             Path(cache), args.output, args.name, args.mode, toolchain,
             command, args.source_count, args.generated,

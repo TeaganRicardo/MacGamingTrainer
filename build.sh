@@ -227,15 +227,17 @@ compile_swift_modules() {
     done < "$SWIFT_MODULE_ORDER"
 }
 
-# The lightweight command still checks every frontend independently. A full
-# build checks those same inputs in its strict optimized compile instead.
+# A cached full CI build checks worker inputs in its optimized compile.
+# Preserve the standalone typecheck and the cold Release build path.
 if [[ "$BUILD_MODE" == "typecheck" ]]; then
     for arch in "${ARCHITECTURES[@]}"; do
         compile_swift_modules typecheck "$arch"
     done
 fi
-"$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
-record_build_timing "swift-typecheck"
+if [[ "$BUILD_MODE" == "typecheck" || -z "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
+    "$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
+    record_build_timing "swift-typecheck"
+fi
 
 if [[ "$BUILD_MODE" == "typecheck" ]]; then
     printf 'Validated Swift product catalog and typechecked %s for %s (%s).\n' \
