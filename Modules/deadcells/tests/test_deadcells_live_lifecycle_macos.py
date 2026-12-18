@@ -35,8 +35,8 @@ from games.deadcells.adapter import DeadCellsAdapter
 from games.deadcells.runtime.fields import FIELDS
 from games.deadcells.runtime.session import _observation
 sys.path.insert(0, str(root / "Modules/deadcells/tests"))
-from test_deadcells_live import GameFixture
-from test_deadcells_transitions import TransitionGame
+from deadcells_live_fixture import GameFixture
+from deadcells_transitions_fixture import TransitionGame
 
 home = Path.home()
 pid = 1234
@@ -86,6 +86,9 @@ class LifecycleFixture(DeadCellsAdapter):
     delayed_recheck = False
 
     def dispatch(self, command, params, request_id):
+        # The frontend uses the Swift-only catalog; this Python fixture has no archive.
+        if command == "item_description_catalog" and not params:
+            return ScopedReply({"itemDescriptions": {}}, {"kind": "independent"})
         if native_fixture():
             # Replace only launch and the game process. The real adapter,
             # mailbox and readback verification run through the Host.
@@ -1058,13 +1061,13 @@ def main() -> None:
                 assert sets == [{"field": "money", "value": 73}], sets
                 continue
             if mode == "transitions":
-                from test_deadcells_live import EDITABLE
+                from deadcells_live_fixture import EDITABLE
 
                 operations = json.loads((home / "native-operations.json").read_text())
                 assert [op for op in operations if op[0]] == [[EDITABLE["money"][0], 73]], operations
                 continue
             if mode.startswith("restore-"):
-                from test_deadcells_live import APPLY_PREFERENCES, DISABLE_EFFECTS
+                from deadcells_live_fixture import APPLY_PREFERENCES, DISABLE_EFFECTS
 
                 if mode in ("restore-lost", "restore-read-lost"):
                     receipt = json.loads((home / "lost-receipt.json").read_text())
@@ -1082,7 +1085,7 @@ def main() -> None:
                 assert not (home / "live-requests.log").exists()
                 continue
             if mode.startswith("scroll-unknown"):
-                from test_deadcells_live import APPLY_PREFERENCES, DISABLE_EFFECTS, DESIRED_DEFAULTS
+                from deadcells_live_fixture import APPLY_PREFERENCES, DISABLE_EFFECTS, DESIRED_DEFAULTS
 
                 restored, = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
                 assert restored == {**DESIRED_DEFAULTS, "movementSpeed": 1.75}

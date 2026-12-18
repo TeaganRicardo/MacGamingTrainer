@@ -6,8 +6,26 @@ import Foundation
         if try !test() { fatalError(label) }
     }
 
+    static func verifyPreferenceVersions(_ home: URL) throws {
+        let settings = VersionedDocumentStore(path: home.appendingPathComponent("settings.json"), versions: 1...2)
+        let old = try settings.load()!
+        try require(old.version == 1 && old.document["enabled"] as? Bool == true, "old preference did not load")
+        try settings.save(["enabled": false])
+        let before = try Data(contentsOf: settings.path)
+        do {
+            try BackendFiles.write(Data("oops".utf8), to: settings.path) { throw BackendStorageError.fileChanged }
+            fatalError("published a refused preference update")
+        } catch BackendStorageError.fileChanged {}
+        try require(try Data(contentsOf: settings.path) == before, "refused publication changed the preferences")
+        let future = VersionedDocumentStore(path: home.appendingPathComponent("future.json"), versions: 1...2)
+        do { try future.save([:]); fatalError("overwrote future preferences") }
+        catch BackendStorageError.unsupportedVersion(3) {}
+    }
+
     static func main() throws {
         let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let action = CommandLine.arguments[2]
+        if action == "versions" { return try verifyPreferenceVersions(home) }
         let root = home.appendingPathComponent("fixture")
         let spec = SaveManagement(roots: [.init(id: "main", path: root.path, include: ["*.json", "extras/*.json"])],
                                   hotBackup: true, restorePolicy: "stoppedOnly", stagedRestore: true)
@@ -24,7 +42,6 @@ import Foundation
         func replace(_ number: Int, verify: () throws -> Void = {}) throws -> SaveObject {
             try service.replace([key: value(number)], expectedPaths: [key: file.physicalPath], verify: verify)
         }
-        let action = CommandLine.arguments[2]
         if action == "paired" { return try exercisePairedDraft(service, home: home) }
         if action == "retention-future" {
             do {

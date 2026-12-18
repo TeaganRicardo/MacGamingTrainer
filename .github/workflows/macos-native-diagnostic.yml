@@ -1,6 +1,12 @@
-name: Native Hades diagnostic
-run-name: Native Hades diagnostic for Build 2 run ${{ inputs.parent }}
+name: Native build
+run-name: Native build ${{ inputs.row }} for Build 2 run ${{ inputs.parent }}
 
+# Build 2 offers an owner PR's planned build to the trusted Mac: the unified App
+# with its planned diagnostics (row "app"), or one standalone diagnostic App
+# (row = module id). This workflow only ever runs from main: it re-verifies the
+# parent run and PR, claims, waits for the parent's exact GO, and only then
+# checks out and builds the PR's merge commit with Xcode 27.3. It uploads no
+# build output; uploaded Apps (full-ci, main, releases) are always built hosted.
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +18,7 @@ on:
       deadline: {type: string, required: true}
       nonce: {type: string, required: true}
       row: {type: string, required: true}
+      diagnostics: {type: string, required: true}
 
 permissions: {}
 
@@ -22,6 +29,8 @@ env:
   BASE: ${{ inputs.base }}
   MERGE_SHA: ${{ inputs.sha }}
   DEADLINE: ${{ inputs.deadline }}
+  ROW: ${{ inputs.row }}
+  DIAGNOSTICS: ${{ inputs.diagnostics }}
 
 jobs:
   authorize:
@@ -29,7 +38,7 @@ jobs:
       vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.repository_id == '1375794280' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' &&
-      inputs.attempt == '1' && inputs.row == 'hades'
+      inputs.attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -44,7 +53,9 @@ jobs:
         run: |
           [[ "$PARENT" =~ ^[1-9][0-9]{0,18}$ && "$PARENT" != "$GITHUB_RUN_ID" &&
              "$PR" =~ ^[1-9][0-9]{0,9}$ && "$BASE" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ &&
-             "$DEADLINE" =~ ^[1-9][0-9]{9}$ ]]
+             "$DEADLINE" =~ ^[1-9][0-9]{9}$ &&
+             ( "$ROW" == app || "$ROW" =~ ^[a-z][a-z0-9_]{0,39}$ ) &&
+             "$DIAGNOSTICS" =~ ^[a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39}){0,7}$ ]]
           now="$(date +%s)"
           (( now < DEADLINE && DEADLINE - now <= 60 ))
           # Read the nonce from the event file only, never from logged step env.
@@ -53,37 +64,56 @@ jobs:
             curl --fail --silent --show-error --max-time 4 --max-filesize 8000000 \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
-              --header 'X-GitHub-Api-Version: 2026-03-10' \
+              --header "X-GitHub-Api-Version: ${2:-2026-03-10}" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
           }
+          # Active means "queued" or "in_progress": a run reads "queued" whenever any of
+          # its jobs waits for a runner. Build 2 has no environments or job concurrency,
+          # so "waiting"/"pending"/"requested" never describe a parent that dispatched us.
           parent="$(api "actions/runs/$PARENT/attempts/1")"
           jq -e --arg id "$PARENT" --arg pr "$PR" --arg repo "$GITHUB_REPOSITORY" '
             (.id | tostring) == $id and .workflow_id == 361592077 and
             .path == ".github/workflows/build2-macos.yml" and .run_attempt == 1 and .event == "pull_request" and
-            .status == "in_progress" and .actor.id == 38710244 and .triggering_actor.id == 38710244 and
+            (.status == "queued" or .status == "in_progress") and .actor.id == 38710244 and .triggering_actor.id == 38710244 and
             .head_repository.full_name == $repo and
             (all(.pull_requests[]?; (.number | tostring) == $pr))' <<< "$parent" >/dev/null
           head="$(jq -er '.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$parent")"
           branch="$(jq -er '.head_branch | select(type == "string" and length > 0)' <<< "$parent")"
-          pr="$(api "pulls/$PR")"
+          # The PR identity check needs merge_commit_sha, omitted in newer API versions.
+          pr="$(api "pulls/$PR" 2022-11-28)"
           jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$head" --arg branch "$branch" \
             --arg base "$BASE" --arg merge "$MERGE_SHA" '
             .state == "open" and .user.id == 38710244 and
             .head.sha == $head and .head.ref == $branch and .head.repo.full_name == $repo and
             .base.ref == "main" and .base.repo.full_name == $repo and .base.sha == $base and
             .merge_commit_sha == $merge' <<< "$pr" >/dev/null
-          api "compare/$BASE...$MERGE_SHA?per_page=1&page=1" | jq -e --arg base "$BASE" '
-            def hades_path: type == "string" and startswith("Modules/hades/");
-            .merge_base_commit.sha == $base and
-            (.files | type == "array" and length > 0 and length < 300 and all(.[]; (.filename | hades_path) and
-              (.previous_filename == null or (.previous_filename | hades_path))))' >/dev/null
+          # Any size of owner PR, .github changes included, may build here: its
+          # parent workflow and composite actions are the owner's own code. This
+          # file always runs from main. Page 2 omits the file list.
+          api "compare/$BASE...$MERGE_SHA?per_page=1&page=2" |
+            jq -e --arg base "$BASE" '.merge_base_commit.sha == $base' >/dev/null
+          # Build only product modules that the exact merge commit declares, read
+          # as data: "app" builds the unified App plus every product diagnostic
+          # (the plan for any App build), otherwise exactly one product module.
+          # Each "as" binding sits in its own parentheses: jq 1.8 changed how a
+          # binding parses after "and" (jqlang/jq#3053), and this must read the
+          # same on every jq.
+          api "contents/app.json?ref=$MERGE_SHA" | jq -e --arg row "$ROW" --arg diagnostics "$DIAGNOSTICS" '
+            (.type == "file" and .encoding == "base64" and (.content | type == "string")) and
+            ((.content | gsub("\\s"; "") | @base64d | fromjson | .modules) as $modules |
+              ($modules | type == "array" and length > 0 and length <= 8 and
+                all(.[]; type == "string" and test("^[a-z][a-z0-9_]{0,39}$") and . != "app") and
+                (unique | length) == length) and
+              (($diagnostics | split(",")) as $planned |
+                if $row == "app" then $planned == $modules
+                else $planned == [$row] and ($modules | index([$row])) != null end))' >/dev/null
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
-  diagnostic:
+  build:
     needs: authorize
-    name: Claim native Hades diagnostic
+    name: Claim native build
     runs-on: mgt-local-xcode-27-3
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       actions: read
       contents: read
@@ -112,8 +142,8 @@ jobs:
               --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
           }
           nonce="$(jq -er '.inputs.nonce | select(test("^[a-f0-9]{64}$"))' "$GITHUB_EVENT_PATH")"
-          name="native-hades-go-$PARENT_ATTEMPT-$GITHUB_RUN_ID"
-          zip="$(mktemp "$RUNNER_TEMP/native-hades-go.XXXXXXXX")"
+          name="native-build-go-$PARENT_ATTEMPT-$GITHUB_RUN_ID"
+          zip="$(mktemp "$RUNNER_TEMP/native-build-go.XXXXXXXX")"
           trap 'rm -f "$zip"' EXIT
           # The parent must have observed Ready in the original 60s. Give that
           # pickup a separate 30s after the cutoff to complete the GO handoff.
@@ -125,16 +155,16 @@ jobs:
                  select(length == 1) | first | .id' <<< "$listing")" &&
                [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]] &&
                api --location "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip" &&
-               unzip -p "$zip" native-diagnostic-go.json | head -c 1024 |
+               unzip -p "$zip" native-build-go.json | head -c 2048 |
                  jq -e --arg parent "$PARENT" --arg attempt "$PARENT_ATTEMPT" --arg pr "$PR" \
                    --arg sha "$MERGE_SHA" --arg child "$GITHUB_RUN_ID" --arg deadline "$DEADLINE" \
-                   --arg nonce "$nonce" \
+                   --arg nonce "$nonce" --arg row "$ROW" --arg diagnostics "$DIAGNOSTICS" \
                    '(.claimed_at | type == "number" and . == floor and
                      . >= (($deadline | tonumber) - 60) and . < ($deadline | tonumber)) and
-                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,row:"hades"}' >/dev/null &&
+                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$row,$diagnostics}' >/dev/null &&
                parent="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/1" 2>/dev/null)" &&
                jq -e --arg id "$PARENT" '(.id | tostring) == $id and .run_attempt == 1 and
-                 .status == "in_progress"' <<< "$parent" >/dev/null &&
+                 (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null &&
                [ "$(date +%s)" -lt "$handoff_deadline" ]; then
               exit 0
             fi
@@ -159,8 +189,8 @@ jobs:
           if ! jq -e --arg id "$PARENT" --arg attempt "$PARENT_ATTEMPT" '
             (.id | tostring) == $id and (.run_attempt | tostring) == $attempt and
             .workflow_id == 361592077 and .path == ".github/workflows/build2-macos.yml" and
-            .status == "in_progress"' <<< "$parent" >/dev/null; then
-            echo 'Parent attempt is no longer confirmed active; skipping native preparation.' >&2
+            (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null; then
+            echo 'Parent attempt is no longer confirmed active; skipping the native build.' >&2
             exit 1
           fi
 
@@ -170,6 +200,16 @@ jobs:
         run: |
           xcodebuild -version | grep -Fx 'Xcode 27.3'
           test "$(xcrun --sdk macosx --show-sdk-version)" = '27.3'
+          {
+            if [ "$ROW" = app ]; then
+              printf 'Build: unified App and diagnostics %s\n' "$DIAGNOSTICS"
+            else
+              printf 'Build: diagnostic App %s\n' "$ROW"
+            fi
+            printf 'Commit: %s\nRunner: %s (arm64)\n' "$MERGE_SHA" "$RUNNER_NAME"
+            xcodebuild -version
+            printf 'SDK: %s\nRequired linked SDK: %s\n' "$(xcrun --sdk macosx --show-sdk-version)" "$MGT_PACKAGING_SDK"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - *require_active_parent
 
@@ -184,14 +224,28 @@ jobs:
       - uses: ./.github/actions/macos-python
         timeout-minutes: 5
 
-      - name: Build and verify diagnostic App
+      # Its own step, as in the hosted App job: lua52.sh publishes MGT_LUA52
+      # through GITHUB_ENV for later steps.
+      - name: Install Lua 5.2
+        timeout-minutes: 10
+        shell: bash
+        run: bash Tools/ci_prerequisites/lua52.sh
+
+      - *require_active_parent
+
+      - name: Build and verify planned Apps
         env:
           MGT_PARENT_STATUS_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+          [[ ( "$ROW" == app || "$ROW" =~ ^[a-z][a-z0-9_]{0,39}$ ) &&
+             "$DIAGNOSTICS" =~ ^[a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39}){0,7}$ ]]
+          [ "$ROW" = app ] || [ "$DIAGNOSTICS" = "$ROW" ]
+          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
+          export MGT_LOCAL_ARCHIVE="$RUNNER_TEMP/MacGamingTrainer.zip"
           started=$SECONDS
-          trap 'echo "Diagnostic App (hades): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          trap 'echo "Native build ($ROW) on the local Mac: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           python3 -I - <<'PY'
           import json
           import os
@@ -240,16 +294,27 @@ jobs:
               work.wait()
 
           if parent_finished():
-              raise SystemExit("Parent PR attempt already finished; not starting the diagnostic.")
+              raise SystemExit("Parent PR attempt already finished; not starting the build.")
 
           def terminate(signum, _frame):
               raise SystemExit(128 + signum)
 
           signal.signal(signal.SIGTERM, terminate)
+          # The hosted App job's recipe; ROW and DIAGNOSTICS come from env only.
+          # The archive is verified on a fresh extraction and never uploaded.
           work = subprocess.Popen(["/bin/bash", "-ec", """
-          bash Tools/ci_prerequisites/lua52.sh
-          ./build.sh hades
-          python3 Tools/verify_module_build.py hades --linked-sdk "$MGT_PACKAGING_SDK"
+          if [ "$ROW" = app ]; then
+            ./build.sh --all
+            python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+            shasum -a 256 "$MGT_LOCAL_ARCHIVE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          IFS=, read -ra games <<< "$DIAGNOSTICS"
+          for game in "${games[@]}"; do
+            echo "==> Diagnostic App ($game)"
+            ./build.sh "$game"
+            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+          done
+          echo "Verified linked macOS SDK $MGT_PACKAGING_SDK for: $ROW ($DIAGNOSTICS)" >> "$GITHUB_STEP_SUMMARY"
           """], start_new_session=True)
           try:
               while True:
@@ -259,7 +324,7 @@ jobs:
                   except subprocess.TimeoutExpired:
                       if parent_finished():
                           stop_group(work)
-                          raise SystemExit("Parent PR attempt finished; stopped this diagnostic.")
+                          raise SystemExit("Parent PR attempt finished; stopped this build.")
           finally:
               if work.poll() is None:
                   stop_group(work)
