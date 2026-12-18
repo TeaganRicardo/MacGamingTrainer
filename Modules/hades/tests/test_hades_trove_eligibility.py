@@ -1,18 +1,13 @@
-"""Hades I trove eligibility and clean unsupportedRuntime transport handling."""
+"""Hades I trove eligibility and native pre/post-effect Lua outcomes."""
 
 from pathlib import Path
 import subprocess
 import sys
-import types
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
-from core.adapter import AdapterError
-from games.hades.lldb_worker import lua_literal
-from games.hades.world import runtime_definitions
+from hades_native_lua_fixture import lua_literal, resident_asset, world_definitions
 from lua_runtime_support import require_lua52
 
 lua = require_lua52('Hades trove eligibility regression')
@@ -193,90 +188,9 @@ end)
 SetPlayerInvulnerable = savedInvulnerable
 print("hades_trove_eligibility_lua_ok")
 '''
-harness = harness.replace('RUNTIME', lua_literal(str(ROOT / 'Modules/hades/runtime/hades.lua')))
-harness = harness.replace('DEFINITIONS', lua_literal(runtime_definitions()))
+harness = harness.replace('RUNTIME', lua_literal(str(resident_asset())))
+harness = harness.replace('DEFINITIONS', lua_literal(world_definitions()))
 result = subprocess.run([lua, '-'], input=harness, text=True, capture_output=True)
 assert result.returncode == 0, result.stdout + result.stderr
 assert 'hades_trove_eligibility_lua_ok' in result.stdout
-
-# Clean pre-mutation hades.error.unsupportedRuntime must raise runtime_not_ready
-# without tainting the transport, whereas hades.error.outcomeUnknown must taint.
-fake_lldb = types.SimpleNamespace(
-    SBError=lambda: types.SimpleNamespace(Fail=lambda: False, Success=lambda: True),
-    eStateStopped=5, eStateRunning=6, eStateExited=10,
-    ePermissionsReadable=1, ePermissionsWritable=2,
-)
-with patch.dict(sys.modules, {'lldb': fake_lldb}), patch('subprocess.check_output', return_value=''):
-    from games.hades import transport as module
-
-
-class Options:
-    def __getattr__(self, name):
-        return lambda *args: None
-
-
-def make_transport(error_text):
-    transport = module.HadesLuaTransport.__new__(module.HadesLuaTransport)
-    transport.pid = 42
-    transport._tainted_pid = None
-    transport._unsafe_vm_pid = None
-    transport.focus_original = None
-    transport._cleanup_pending = False
-    transport._cleanup_failure = None
-    transport.addresses = {
-        name: idx + 100
-        for idx, name in enumerate((
-            '_ZN3sgg13ConfigOptions20RequireFocusToUpdateE',
-            '_ZN3sgg3App6UpdateEf',
-            'lua_gettop', 'luaL_loadbufferx', 'lua_pcallk', 'lua_tolstring', 'lua_settop',
-        ))
-    }
-    transport.alive = lambda: True
-    transport._stop = lambda deadline: None
-    transport._resume = lambda deadline, **kwargs: None
-    transport._restore_focus = lambda: None
-    transport.target = types.SimpleNamespace(DeleteAllBreakpoints=lambda: None)
-    frame = types.SimpleNamespace(
-        EvaluateExpression=lambda *args: types.SimpleNamespace(
-            GetError=lambda: types.SimpleNamespace(Fail=lambda: False),
-            GetValueAsSigned=lambda: 2,
-        )
-    )
-    transport._boundary = lambda: (types.SimpleNamespace(GetFrameAtIndex=lambda i: frame), 123)
-    transport.process = types.SimpleNamespace(
-        AllocateMemory=lambda *args: 1000,
-        WriteMemory=lambda addr, payload, err: len(payload),
-        ReadCStringFromMemory=lambda output, cap, err: error_text,
-        DeallocateMemory=lambda addr: None,
-    )
-    return transport
-
-
-with patch.object(module.lldb, 'SBExpressionOptions', Options, create=True), \
-        patch.object(module.lldb, 'eLanguageTypeC_plus_plus', 4, create=True):
-    for key in ('unsupportedRuntime', 'chamberObjectExists', 'chamberObjectPlacement', 'chamberObjectData'):
-        clean_transport = make_transport('runtime.lua:232: hades.error.' + key)
-        try:
-            clean_transport.execute('return "{}"', mutating=True)
-        except AdapterError as error:
-            assert error.code == 'runtime_not_ready', f'expected runtime_not_ready, got {error.code}'
-            assert error.presentation == 'hades.error.' + key, error.presentation
-        else:
-            raise AssertionError(f'{key} unexpectedly succeeded')
-        assert clean_transport.tainted is False, f'clean {key} refusal tainted the target'
-
-    for wrapped_error in (
-        'runtime.lua:2299: hades.error.outcomeUnknown',
-        'runtime.lua:2323: hades.error.outcomeUnknown: runtime.lua:101: hades.error.unsupportedRuntime',
-    ):
-        uncertain_transport = make_transport(wrapped_error)
-        try:
-            uncertain_transport.execute('return "{}"', mutating=True)
-        except AdapterError as error:
-            assert error.code == 'outcome_unknown', f'expected outcome_unknown, got {error.code}'
-            assert error.presentation == 'hades.error.outcomeUnknown', error.presentation
-        else:
-            raise AssertionError('outcomeUnknown unexpectedly succeeded')
-        assert uncertain_transport.tainted is True
-
-print('hades_trove_eligibility_and_unsupported_runtime_ok')
+print(result.stdout.strip())

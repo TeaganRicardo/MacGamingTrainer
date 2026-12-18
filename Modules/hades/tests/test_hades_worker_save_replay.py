@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 
 from hades_save_deep_details import exercise as deep
+from hades_save_workspace_native import exercise as workspace
 from hades_worker_save_codec import exercise as codec
 from hades_worker_save_progress import exercise as progress
 from hades_worker_save_reward import exercise as reward
@@ -37,10 +38,11 @@ def main():
             fixtures / "SaveDeepProbe.swift",
             fixtures / "SaveProgressProbe.swift",
             fixtures / "SaveRewardProbe.swift",
+            fixtures / "SaveWorkspaceProbe.swift",
             harness,
         ])
         failures = []
-        for case in (progress, reward, codec, deep):
+        for case in (progress, reward, codec, deep, workspace):
             try:
                 case(binary)
             except Exception:

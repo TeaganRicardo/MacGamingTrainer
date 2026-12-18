@@ -5,6 +5,44 @@ A Swift test can still require the old Python implementation before its first
 assertion. Start with Hades and its shared helpers, not a rewrite of the Python
 test drivers. No test or product selection changes here.
 
+## Phase 5.3 closeout (#1729)
+
+Status at `145d25fc`. The shipped Swift Apps and the Swift Reference
+template do not include a Python worker or an LLDB payload. The Reference C
+mailbox is synthetic; these checks are not a real-game qualification.
+
+| Landed work | Evidence |
+| --- | --- |
+| Swift product signing and runtime asset ownership | [#1854](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1854) (`6c30074c`); [macOS App check](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50323812218). |
+| Swift-only Reference, Headless Host tooling and strict delivered ZIP verification | [#1855](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1855) (`2406bc82`); [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796821) and [macOS, including Core/Reference and the signed archive](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796804). |
+| Independent Hades I/II Save and connected-state fixtures; Dead Cells offline and Swift host-flow fixtures | [#1856](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1856) (`48daaed6`) and [#1857](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1857) (`145d25fc`); [Hades macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50326359598) and [Dead Cells macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50337647707). |
+
+The shipping manifests still declare compatibility layout fields, and the
+top-level `Backend/` and three game `backend/` trees remain tracked. Remaining
+consumers include the Hades II synthetic replay, Core Save comparison cases,
+and Dead Cells connected legacy lifecycle cases. The Reference tree does not
+have a Python backend. Distinguish source trees from the packaged
+`Contents/Resources/Backend/MODULE_LAYOUT` marker and from `Sources/Backend/`,
+which is active Swift worker code.
+
+[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) owns
+the remaining manifest/layout decoupling. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
+owns the remaining callers and physical source deletion. The CI planner and
+build-input discovery already route active source and fixture paths; no
+legacy-root rules need a separate removal there at this revision.
+[#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
+complete for the [historical measured baseline](../../development/worker-loop.md).
+Shard weights are estimates, not pass criteria; refresh them from
+representative successful post-cleanup shards, not from queue or cancellation
+times. The hosted checks above establish behavior, not new timing baselines.
+
+Of the predecessor trackers listed in #1729, #1499, #1509 and #1530 remain
+open. The merged fixture replacements do not close their remaining scope.
+[#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
+its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718)
+stay open while the remaining cleanup is tracked. The inventory below is
+historical where it cites earlier revisions or superseded controls.
+
 ## Snapshot
 
 The first two numeric columns count tracked Python files and the subset discovered by
@@ -32,7 +70,7 @@ These are not counts of assertions or estimates of porting effort.
 
 | Existing evidence | What must survive without the old implementation |
 | --- | --- |
-| `test_hades_scene_replay.py` has **no** direct match. The launcher is independent, but the `hades_scene_replay.py` child uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
+| `test_hades_resident_scene.py` supersedes the retired `hades_scene_replay.py` adapter-dependent journey. | Fourteen disposable, shipped-Lua observations pass through the Swift Connect/status route. Independently check owner and visible scene, bilingual catalog and diagnostics, no stale chamber on an unnamed House, no effects from polling, and fresh ownership when another slot reuses the object ID. The connected-state fixture checks repeated mutating requests without a second submission. |
 | `test_hades_cold_connect.py`, `hades_worker_recovery.py`, `test_hades_worker_mailbox_clock.py` and the embedded child in `test_hades_recovery.py` | Preserve unsupported-build refusal, first ready vs mere reply, confirmed vs unknown, reconnect, stale responses, speed reset and zero duplicate effects after replacement (#1492, #1497). Keep portable replay distinct from owned macOS/Rosetta runs. Retire LLDB-specific discovery assertions only with the corresponding consumer, not the failure behavior. |
 | `test_hades_worker_catalog.py` calls `hades_worker_profiles.py` and `hades_worker_saves.py`. The synthetic SGB1 writer in `hades_save.py` is stdlib-only; comparison suites opt into `hades_save_comparison.py` separately. | Separate input construction from interpretation. Keep safe byte generators; verify preference migration, profile selection, hot Apply, interrupted writes, backup/restore and unchanged companion bytes against fixed independent inputs (#1498). Preserve rejected, accepted and uncertain outcomes separately. |
 | `test_hades_save_error_presentation.py` passes three real Swift Save decode errors through the Host's Hades resolver in English and Simplified Chinese. The frontend and workbench peers use standalone Python. | Keep the independent localized Save errors and the frontend's sparse late-recovery reply. The macOS time-scale rendezvous still has legacy imports. |
@@ -70,20 +108,33 @@ payloads, and the untouched source at depths 169 to 249.
 Shared Hades consumers for #1528 (names under `tests/` and
 `Modules/hades/tests/`, suffix `.py` omitted):
 
-- `portable_worker_fixture` → `test_hades_cold_connect`, `test_hades_resident_scene`,
-  `test_hades_scene_replay`. Launch/watchdog and valid fixture exchanges no
-  longer import the old framing module. The raw controls below still cover
-  malformed frames and duplicate request correlation.
+- `test_hades_cold_connect` uses independent receipt scenarios and checks the
+  persisted unknown/confirmed journals directly. `test_hades_resident_scene`
+  uses native Lua without a Python adapter. The existing Lua-only ownership,
+  world, combat, fishing, projectile, effect and runtime cases use passive
+  fixtures; the three Patroclus grant arguments are checked by the active
+  Swift planner, with the native acquisitions still checked in Lua.
+  Trove keeps its native eligibility/effect cases. The cold-connect fixture
+  checks correlated chamber refusals and unresolved journals on the active
+  Swift receipt path; the retired LLDB expression-text parser is no longer
+  exercised.
 - `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
   `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
   Retain durable unknown after restart, explicit clears and no resend.
 - `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
   `save_transaction_fixture` → `test_hades_save_workspace` / `check_recovery`.
   Exercise older/newer schemas, interruption, recovery copies and exact disk state.
-- `module_contract_helpers` keeps the static layout, localization and isolation
-  checks separate from `legacy_module_contract_helpers`. Module contract tests
-  explicitly opt into the retained Python adapter resolution and budget
-  comparisons; static helper imports no longer load a Python adapter.
+- Hades module contracts test the active Swift command flags and timeouts,
+  every offline Save Editor route, supported-image metadata, and the staged
+  Swift-only App. The retired adapter import and sidecar budget formulas are
+  no longer Hades acceptance criteria. Other legacy contract comparisons are
+  still tracked separately.
+- Hades's old catalog and combat request parity checks use the active Swift
+  catalog, grant planner and preferences worker. Fixed vectors preserve the
+  complete catalog order, all historical preference versions, the original
+  minimal v1 format, aliases and shortcuts, future bytes, lock-clearing and the
+  valid/invalid Chaos and trait-use arguments. The native Lua combat cases run
+  unchanged against the declared resident asset.
 - `swift_test_compiler` can start a separate interpreter to derive the layout.
   Check `test_hades_{profile_shortcuts,run_log_watcher,save_editor_frontend,shortcut_semantics}`
   even though none imports a backend directly. Verify which call actually asks
@@ -149,13 +200,27 @@ checkout is removed. The stage holds neither a Python adapter nor a copy of
 ## Remaining handoffs
 
 **Core/Reference (#1528).** The Reference adapter and its direct headless
-scenarios no longer depend on the Python backend. Keep Core's separate
-legacy Save/property oracles and generic macOS UI cases until their remaining
-direct or embedded imports have independent replacements.
-`test_backend_host_lifecycle.py` runs entirely without Backend: the independent
-stdlib peer sends the same numbered, file-framed or intentionally malformed
-replies, while the real Swift Host still owns request timeouts, cancellation,
-restart isolation and cleanup.
+scenarios no longer depend on the Python backend.
+`test_backend_host_lifecycle.py` runs without Backend: the independent stdlib
+peer emits the numbered, file-framed or malformed replies, while the Swift
+Host owns request timeouts, cancellation, restart isolation and cleanup.
+`test_swift_backend_save.py` keeps literal expected results for all 24 paired
+draft/review operations. It independently writes a staged restore intent, then
+uses the actual Swift worker to claim or cancel it. Recovery tests assert the
+original bytes, exact path and hash, and monotonic resolution across restarts.
+Localized command refusals run through the real Swift worker; catalog alias,
+collision, and shortcut checks run against the Swift catalog. A Swift-only
+manifest's localization scan reads its frontend, worker, and declared Lua
+sources, not every file under the module root.
+
+The macOS Save Manager retention journey uses the Swift Save worker and
+an independent Reference transport fixture. It retains the UI assertions for
+localized names, retention, interrupted restores, delayed replies and rename.
+The generic macOS Save Editor uses an independent sample JSON codec on the
+real Swift worker. Its write-target and rollback cases check the actual disk
+contents and Core's retained original/recovery marker. The old mailbox test
+still imports legacy Core helpers. Passing portable Core does not cover
+these macOS UI or mailbox journeys or the game tests.
 
 **Hades II (#1529, deferred).** The three test-helper-only candidates are
 `test_offline_replay` via shared framing, `hades2_worker_connect` via
@@ -266,6 +331,7 @@ comes from those resources.
 `test_deadcells_live_lifecycle_macos.py` runs the same Swift Host assertions
 twice: `transitions` keeps the adapter comparison; `host-transitions` uses
 handwritten, delayed replies from an isolated stdlib-only Python worker.
+The occupied-admission case uses that same peer and rejects any live request.
 The Host sees discovery choices change, retires the replaced slot's action
 and keeps the backpack selected. Only the same-owner Gold edit (73) is sent.
 Changes of profile, run and process exit discard drafts 74, 75 and 76; the
@@ -305,7 +371,9 @@ control metadata, then projects the catalog-backed observation with
 localized exits, mutations, decorated equipment, compatible affixes, rune
 and blueprint choices, spawn choices and wardrobe selections. It checks
 the wardrobe owner cache, omitted Malaise and area counters, rejects
-incomplete and malformed records, and does not publish an unknown outcome as ready. On macOS it also reads the catalog from
+incomplete and malformed records, does not publish an unknown outcome as ready,
+and verifies that five equipment slots retain the order of bilingual affix
+choices while sharing one descriptor per affix. On macOS it also reads the catalog from
 both PAK variants. No legacy backend module or live route is involved.
 
 ### Dead Cells live commands over Direct (#1723, #1530)
@@ -316,7 +384,9 @@ legacy imports. It covers every live command family's request packet,
 readback, desired-settings sync and error code: scalar fields, ammunition,
 preferences packing, disable, encounter, mutations, shop, runes, collector,
 blueprint discovery, equipment level/quality/affix/reforge/legendary/spawn,
-wardrobe and stale-run fencing. `test_deadcells_direct_session.py` drives the
+wardrobe and stale-run fencing. Synthetic reads also verify that counters are
+absent until a profile loads, progression cannot be written, and area kills
+stay read-only as rooms and biomes change. `test_deadcells_direct_session.py` drives the
 same controller through the worker and the real Direct rendezvous against a
 full 82-token receipt fixture on macOS.
 

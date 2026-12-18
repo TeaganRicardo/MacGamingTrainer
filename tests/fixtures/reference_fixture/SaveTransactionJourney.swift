@@ -98,6 +98,20 @@ import Foundation
             try require(service.read(key, snapshotID: latest) == value(12), "lost verified recovery floor")
             return
         }
+        if action == "list" || action == "resolve-recovery" || action == "cancel-staged" {
+            let state: SaveObject
+            switch action {
+            case "resolve-recovery":
+                try require(service.unresolved(for: [key]).isEmpty, "restored bytes still block this target")
+                state = try service.listState()
+            case "cancel-staged":
+                state = try service.manage("core.save.cancel_staged", params: [:])
+            default:
+                state = try service.listState()
+            }
+            FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: state))
+            return
+        }
         if action == "claim" || action == "indeterminate" {
             hot = false
             let result = try service.applyStaged(expected: nil)

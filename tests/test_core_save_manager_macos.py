@@ -4,6 +4,7 @@ MGT_PLATFORM = "macos"
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from reference_retention_worker import prepare_retention_worker
 import os
 from pathlib import Path
 import shutil
@@ -1117,69 +1118,6 @@ enum RenameCompletionJourney {
 }
 '''.replace("__CORE_MODULE__", SWIFT_CORE_MODULE)
 
-RETENTION_WORKER = r'''
-import argparse, json, pathlib, sys, time
-sys.path.insert(0, BACKEND_PATH)
-from core.adapter import GameAdapter, GameAdapterContext
-from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.protocol import JsonlRequestRouter
-from core.save_resolution import ResolvedSaveFile, DefaultSaveProvider, SaveProviderContext
-
-p = argparse.ArgumentParser(); p.add_argument('--game', required=True); args = p.parse_args()
-folder = pathlib.Path(__file__).parent.resolve()
-saves = folder / 'saves'; saves.mkdir()
-(saves / 'Profile1.sav').write_bytes(b'original temporary fixture')
-replacement = folder / 'replacement.sav'; replacement.write_bytes(b'edited temporary fixture')
-
-running = [False]
-
-
-class Provider(DefaultSaveProvider):
-    def describe_snapshot(self, files, created_at):
-        return {
-            'defaultName': '自动快照',
-            'nameDetails': ['默认详情'],
-            'localizedPresentation': {
-                'en': {'name': 'Auto Snapshot', 'details': ['Localized detail']},
-            },
-        }
-
-
-class FixtureAdapter(GameAdapter):
-    def dispatch(self, command, params, request_id):
-        if command == 'fixture.interrupted_restore':
-            claim = self.save_service.store.ensure_storage_root() / '.staged-restore-applying-invalid.json'
-            claim.write_text('{interrupted', encoding='utf-8')
-        elif command == 'fixture.set_running':
-            running[0] = bool(params.get('running', False))
-        elif command == 'fixture.seed_recovery':
-            recovery_dir = self.save_service.store.ensure_storage_root() / 'transactions' / '.rollback-fixture'
-            recovery_dir.mkdir(parents=True, exist_ok=True)
-            (recovery_dir / 'save.bak').write_bytes(b'recovery')
-        else:
-            assert command == 'fixture.observe_policy'
-            self.save_service.configure_retention(9, 8 * 1024 * 1024)
-        return {}
-    def close(self):
-        pass
-
-spec = SaveManagementSpec((SaveRootSpec('main', str(saves), ('*.sav',)),), None,
-                          True, 'stoppedOnly', True)
-adapter = FixtureAdapter(GameAdapterContext(args.game, 'Fixture', 1, folder, {}, save_management=spec))
-data_root = pathlib.Path.home() / 'Library/Application Support/MacGamingTrainer'
-router = JsonlRequestRouter(adapter, save_data_root=data_root, target_running_probe=lambda: running[0])
-router.save_service.provider = Provider(SaveProviderContext(folder))
-router.save_service.replace_files((ResolvedSaveFile('main', 'Profile1.sav', replacement),))
-for raw in sys.stdin:
-    request = json.loads(raw)
-    with (folder / 'commands.jsonl').open('a') as log:
-        log.write(json.dumps(request) + '\n')
-    reply = router.handle_encoded(request)
-    if request['command'] in ('core.save.set_retention', 'core.save.protect', 'core.save.rename'):
-        time.sleep(0.35 if request['command'] == 'core.save.rename' else 0.25)  # Prove UI waits / renders optimistic rename before reply.
-    print(reply, flush=True)
-'''
-
 RETENTION_SWIFT = r'''
 import AppKit
 import SwiftUI
@@ -1312,12 +1250,12 @@ private struct HostSupportedSaveModule: TrainerGameModule {
 enum RetentionJourney {
     @MainActor
     static func run(_ args: [String]) throws {
-        check(args.count == 3, "expected python and worker")
+        check(args.count == 3, "expected Swift worker and module manifest")
         _ = NSApplication.shared
         enableNativeAccessibility()
         let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
-            executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.1)))
-        let descriptor = GameModuleDescriptor(id: "fixture", displayName: "Fixture",
+            executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [], forceKillDelay: 0.1)))
+        let descriptor = GameModuleDescriptor(id: "reference_fixture", displayName: "Fixture",
             targetProcessName: "", targetBundleIdentifier: "", expectedHostProtocolVersion: 6,
             expectedModuleProtocolVersion: 1, supportsSaveManagement: true)
         try session.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[2]),
@@ -1871,12 +1809,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-manager-suite-") as build_dir:
 
     with tempfile.TemporaryDirectory(prefix="mgt-retention-controls-") as td:
         base = Path(td)
-        worker_path = base / "worker.py"
+        worker_path, manifest = prepare_retention_worker(base)
         home = base / "home"
         home.mkdir()
-        worker_path.write_text("BACKEND_PATH = " + repr(str(ROOT / "Backend")) + "\n" + RETENTION_WORKER, encoding="utf-8")
         _run_journey(
-            [str(binary), "retention", FixtureWorker(PYTHON), str(worker_path)],
+            [str(binary), "retention", FixtureWorker(str(worker_path)), str(manifest)],
             journey="native.core_save_retention_controls",
             home=home,
             failures=failures,
