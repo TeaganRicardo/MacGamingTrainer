@@ -2,10 +2,8 @@
 
 Keep each old script's __main__, temporary saves, and oracle intact while
 reusing Python's loaded save codec, catalog and workspace modules when safe.
-The Save journeys use the shipping codec for the command contract, entity
-workspace, field meanings, quest lifecycle, adoption/eviction, hot/cold
-Apply, dialogue ownership and the narrative basket. The portable Swift Save
-provider fixture verifies entity field pagination independently.
+Migrated cases use the independent Swift Save journeys. The portable Swift
+Save provider fixture verifies entity field pagination separately.
 """
 
 from pathlib import Path
@@ -18,7 +16,6 @@ from unittest.mock import patch
 CASES = (
     "discovery",
     "edit_transaction",
-    "investigation",
     "quest_rewards",
     "workspace",
 )

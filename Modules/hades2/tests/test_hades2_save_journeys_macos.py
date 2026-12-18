@@ -37,6 +37,7 @@ from hades2_save_native_source_refresh import exercise as check_source_refresh
 from hades2_save_advanced_contract import exercise as check_advanced_contract
 from hades2_save_permanent_progression import exercise as check_permanent_progression
 from hades2_save_staged_actions import exercise as check_staged_actions
+from hades2_save_investigation import exercise as check_investigation
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 
 
@@ -318,7 +319,8 @@ def _run_container_journey(binary: Path) -> None:
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
-    compile_save_fixture(binary.with_name("hades2-save-worker"), [FIXTURES / "Hades2JourneyWorker.swift"], jsonl=True)
+    compile_save_fixture(binary.with_name("hades2-save-worker"),
+                         [FIXTURES / "Hades2JourneyWorker.swift", FIXTURES / "Hades2InvestigationProbe.swift"], jsonl=True)
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
@@ -342,6 +344,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("narrative_edits", lambda ui: check_narrative_edits(ui.with_name("hades2-save-worker"))),
         ("quest_workflow", lambda ui: check_quest_workflow(ui.with_name("hades2-save-worker"))),
         ("container_contract", lambda ui: check_container_contract(ui.with_name("hades2-save-worker"))),
+        ("investigation", lambda ui: check_investigation(ui.with_name("hades2-save-worker"))),
         ("source_refresh", lambda ui: check_source_refresh(ui.with_name("hades2-save-worker"))),
         ("advanced_contract", lambda ui: check_advanced_contract(ui.with_name("hades2-save-worker"))),
         ("permanent_progression", lambda ui: check_permanent_progression(ui.with_name("hades2-save-worker"))),

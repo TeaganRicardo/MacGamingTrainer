@@ -282,6 +282,9 @@ The [native-source refresh](../../../Modules/hades2/tests/hades2_save_native_sou
 fixture counts actual file reads: unchanged typeahead reuses the parsed sources,
 file replacement or membership changes refresh them, and each explicit Detail
 rereads the sources. The index is independent of the selected save workspace.
+The [investigation journey](../../../Modules/hades2/tests/hades2_save_investigation.py)
+checks bilingual source evidence, page output and projection counts, refusal
+reasons from the write owner, and recorded-to-absent state after a real Apply.
 
 **Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
 borrow a builder from `test_deadcells_head_selector`, which no longer imports
