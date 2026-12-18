@@ -1,0 +1,70 @@
+finding	source	fixture_case	observed_synthetic_values_json
+B01	7ae5f136	writer-only	{"barrierAfter":false,"barrierBefore":false,"liveAfterRestart":81,"liveAtLoss":81,"markerAfterLoss":false,"writeAfterRestart":"rollback_failed"}
+B01	7ae5f136	overlapping-open	{"barrierAfter":true,"barrierBefore":false,"liveAfterRestart":93,"liveAtLoss":81,"markerAfterLoss":true,"writeAfterRestart":"published"}
+B02	7ae5f136	same-intent	{"laterAttemptApplied":false,"originalApplied":true,"targetAfterLaterAttempt":10}
+B02	7ae5f136	restage-while-applying	{"laterAttemptApplied":false,"originalApplied":true,"targetAfterLaterAttempt":10}
+B02	7ae5f136	restaged-before-apply	{"originalApplied":false,"replacementPending":true,"target":30}
+B03	7ae5f136	interrupted-before-publication	{"independentSlotWrite":"rollback_failed","restartFlaggedUnresolved":true,"selectedWrite":"rollback_failed"}
+B03	7ae5f136	uninterrupted-control	{"independentSlotWrite":"published","restartFlaggedUnresolved":false,"selectedWrite":"published"}
+B01	7e4588d7 (equivalent tested patch)	writer-only	{"barrierAfter":false,"barrierBefore":false,"liveAfterRestart":81,"liveAtLoss":81,"markerAfterLoss":false,"writeAfterRestart":"rollback_failed"}
+B01	7e4588d7 (equivalent tested patch)	overlapping-open	{"barrierAfter":false,"barrierBefore":false,"liveAfterRestart":81,"liveAtLoss":81,"markerAfterLoss":false,"writeAfterRestart":"rollback_failed"}
+B02	7e4588d7 (equivalent tested patch)	same-intent	{"laterAttemptApplied":false,"originalApplied":true,"targetAfterLaterAttempt":10}
+B02	7e4588d7 (equivalent tested patch)	restage-while-applying	{"laterAttemptApplied":true,"originalApplied":false,"targetAfterLaterAttempt":20}
+B02	7e4588d7 (equivalent tested patch)	restaged-before-apply	{"originalApplied":false,"replacementPending":true,"target":30}
+B03	7e4588d7 (equivalent tested patch)	interrupted-before-publication	{"independentSlotWrite":"published","restartFlaggedUnresolved":false,"selectedWrite":"published"}
+B03	7e4588d7 (equivalent tested patch)	uninterrupted-control	{"independentSlotWrite":"published","restartFlaggedUnresolved":false,"selectedWrite":"published"}
+C01	7ae5f136	clean	{"decisionCallbacks":0,"immediateApproval":true,"reviewAfter":0,"workspaceGone":true}
+C01	7ae5f136	close	{"decisionCallbacks":0,"immediateApproval":true,"reviewAfter":0,"workspaceGone":true}
+C02	7ae5f136	overlap	{"displayAfterExplicitQuery":["Fresh"],"displayBeforeExplicitQuery":["Original"],"queryLoading":false}
+C01	7ae5f136	quit	{"decisionCallbacks":0,"immediateApproval":true,"reviewAfter":0,"workspaceGone":true}
+C02	7ae5f136	serial	{"displayAfterExplicitQuery":["Fresh"],"displayBeforeExplicitQuery":["Fresh"],"queryLoading":false}
+C01	252c6d0e (equivalent tested patch)	clean	{"firstImmediate":true,"initialDirty":0,"keptAfterCancel":false,"pendingDecision":false,"secondConfirmed":false,"workspaceGone":true}
+C01	252c6d0e (equivalent tested patch)	close	{"firstImmediate":false,"initialDirty":1,"keptAfterCancel":true,"pendingDecision":true,"secondConfirmed":true,"workspaceGone":true}
+C02	252c6d0e (equivalent tested patch)	overlap	{"displayAfterExplicitQuery":["Fresh"],"displayBeforeExplicitQuery":["Fresh"],"queryLoading":false}
+C01	252c6d0e (equivalent tested patch)	quit	{"firstImmediate":false,"initialDirty":1,"keptAfterCancel":true,"pendingDecision":true,"secondConfirmed":true,"workspaceGone":true}
+C02	252c6d0e (equivalent tested patch)	serial	{"displayAfterExplicitQuery":["Fresh"],"displayBeforeExplicitQuery":["Fresh"],"queryLoading":false}
+C03	7ae5f136	overlap	{"applyAllowed":true,"applyObserved":true,"draftAfter":"<nil>","failureFlagAfter":false,"stagedValue":"42"}
+C03	7ae5f136	serial	{"applyAllowed":false,"applyObserved":false,"draftAfter":"oops","failureFlagAfter":true,"stagedValue":"42"}
+C03	089d720b (equivalent tested patch)	overlap	{"applyAllowed":false,"applyObserved":false,"draftAfter":"oops","failureFlagAfter":true,"stagedValue":"42"}
+C03	089d720b (equivalent tested patch)	serial	{"applyAllowed":false,"applyObserved":false,"draftAfter":"oops","failureFlagAfter":true,"stagedValue":"42"}
+A01	7ae5f136 product lock	bundle/normal	{"afterFirstOwnerExit":"got","otherTarget":"got","reportedActualOwner":true,"sameTarget":"busy"}
+A01	7ae5f136 product lock	suffix/terminated	{"afterFirstOwnerExit":"got","otherTarget":"got","reportedActualOwner":true,"sameTarget":"busy"}
+A01	7ae5f136 product lock	name/normal	{"afterFirstOwnerExit":"got","otherTarget":"got","reportedActualOwner":true,"sameTarget":"busy"}
+F02	7ae5f136	baseline	{"app":false,"diagnostics":[],"linux":[],"mac":false}
+F02	861506c9 (equivalent tested patch)	fixed	{"app":false,"diagnostics":[],"linux":["hades"],"mac":false}
+F02	861506c9 (equivalent tested patch)	fixed-other	{"app":false,"diagnostics":[],"linux":["deadcells"],"mac":false}
+F02	861506c9 (equivalent tested patch)	mixed	{"app":false,"diagnostics":[],"linux":["hades","hades2"],"mac":false}
+F02	861506c9 (equivalent tested patch)	ordinary	{"app":false,"diagnostics":[],"linux":[],"mac":false}
+E01	7ae5f136	intact/hades	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"61acfa2e93a66c9ea93f70b86872fcc72c4abd890a2aab46636e643ea6a447ea","stagedFiles":12}
+E01	7ae5f136	intact/hades2	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"4a362879a320a724606cdc4d25c7db8a0bad191272a3ed2e2222f8210d89c368","stagedFiles":11}
+E01	7ae5f136	intact/deadcells	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"4894c50c8427c6b465c86f9a2ea1066a365ddaae4c58c5cc160f7f636448500e","stagedFiles":12}
+E01	7ae5f136	intact/hades,hades2	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"22c4e8fc4f7fab832c5a5171ff846a89c449ffb7e4427f1e10777608de172a77","stagedFiles":21}
+E01	7ae5f136	intact/hades,deadcells	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"09c9a987e5df367850e146f6a4f08bf170e95fe0a95cc54af1f7d8a8de4a12ea","stagedFiles":22}
+E01	7ae5f136	intact/hades2,deadcells	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"05c275131de0c5b925f4a86921d430100a3cb4e2b7c6ea1703e65a90a8b14583","stagedFiles":21}
+E01	7ae5f136	intact/hades,hades2,deadcells	{"comparisonToBaseline":null,"planExit":0,"stageExit":0,"stagedDigest":"92185f8ea1449b817e2a9448b6d3f6478faa5adb22921c4936c78c68dc21140e","stagedFiles":31}
+E01	7ae5f136	shared-absent/hades	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"61acfa2e93a66c9ea93f70b86872fcc72c4abd890a2aab46636e643ea6a447ea","stagedFiles":12}
+E01	7ae5f136	shared-absent/hades2	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"4a362879a320a724606cdc4d25c7db8a0bad191272a3ed2e2222f8210d89c368","stagedFiles":11}
+E01	7ae5f136	shared-absent/deadcells	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"4894c50c8427c6b465c86f9a2ea1066a365ddaae4c58c5cc160f7f636448500e","stagedFiles":12}
+E01	7ae5f136	shared-absent/hades,hades2	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"22c4e8fc4f7fab832c5a5171ff846a89c449ffb7e4427f1e10777608de172a77","stagedFiles":21}
+E01	7ae5f136	shared-absent/hades,deadcells	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"09c9a987e5df367850e146f6a4f08bf170e95fe0a95cc54af1f7d8a8de4a12ea","stagedFiles":22}
+E01	7ae5f136	shared-absent/hades2,deadcells	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"05c275131de0c5b925f4a86921d430100a3cb4e2b7c6ea1703e65a90a8b14583","stagedFiles":21}
+E01	7ae5f136	shared-absent/hades,hades2,deadcells	{"comparisonToBaseline":true,"planExit":0,"stageExit":0,"stagedDigest":"92185f8ea1449b817e2a9448b6d3f6478faa5adb22921c4936c78c68dc21140e","stagedFiles":31}
+E01	7ae5f136	all-absent/hades	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+E01	7ae5f136	all-absent/hades2	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+E01	7ae5f136	all-absent/deadcells	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+E01	7ae5f136	all-absent/hades,hades2	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+E01	7ae5f136	all-absent/hades,deadcells	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+E01	7ae5f136	all-absent/hades2,deadcells	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+E01	7ae5f136	all-absent/hades,hades2,deadcells	{"comparisonToBaseline":null,"planExit":2,"stageExit":null,"stagedDigest":null,"stagedFiles":null}
+B02-ABA	7e4588d7 (equivalent tested patch)	unchanged	{"markerIdentityEqual":true,"newerIntentStillPending":false,"oldAndReplacementTimeEqual":true,"oldClaimApplied":true,"siblingOK":true,"slot1":10}
+B02-ABA	7e4588d7 (equivalent tested patch)	ABA-same-second	{"markerIdentityEqual":true,"newerIntentStillPending":false,"oldAndReplacementTimeEqual":true,"oldClaimApplied":true,"siblingOK":true,"slot1":10}
+B02-ABA	7e4588d7 (equivalent tested patch)	ABA-different-second	{"freshApplyOfReplacementSucceeded":true,"markerIdentityEqual":false,"newerIntentStillPending":true,"oldAndReplacementTimeEqual":false,"oldClaimApplied":false,"siblingOK":true,"slot1":30}
+B02-ABA	8a42ba67	unchanged	{"markerIdentityEqual":true,"newerIntentStillPending":false,"oldAndReplacementTimeEqual":true,"oldClaimApplied":true,"siblingOK":true,"slot1":10}
+B02-ABA	8a42ba67	ABA-same-second	{"freshApplyOfReplacementSucceeded":true,"markerIdentityEqual":true,"newerIntentStillPending":true,"oldAndReplacementTimeEqual":true,"oldClaimApplied":false,"siblingOK":true,"slot1":30}
+B02-ABA	8a42ba67	ABA-different-second	{"freshApplyOfReplacementSucceeded":true,"markerIdentityEqual":false,"newerIntentStillPending":true,"oldAndReplacementTimeEqual":false,"oldClaimApplied":false,"siblingOK":true,"slot1":30}
+B/C-H2	7ae5f136 Save sources (offline fixture)	accepted	{"bothSlotBytesUnchanged":true,"editableResetNames":{},"retainedActions":0}
+B/C-H2	7ae5f136 Save sources (offline fixture)	playback-first	{"bothSlotBytesUnchanged":true,"editableResetNames":{},"retainedActions":1}
+B/C-H2	d69f6869 (separate #1718 source candidate)	accepted	{"bothSlotBytesUnchanged":true,"editableResetNames":{"en":"Reset scene","zh-CN":"重置剧情"},"unknownRefused":true}
+B/C-H2	d69f6869 (separate #1718 source candidate)	playback-first	{"bothSlotBytesUnchanged":true,"conflictingActionRefused":"dialogueReset:HecatePostTrueEnding01","editableResetNames":{"en":"Reset scene","zh-CN":"重置剧情"},"retainedSingleAction":"dialogue:HecatePostTrueEnding01"}
+B/C-H2	d69f6869 (separate #1718 source candidate)	reset-first	{"bothSlotBytesUnchanged":true,"conflictingActionRefused":"dialogue:HecatePostTrueEnding01","editableResetNames":{"en":"Reset scene","zh-CN":"重置剧情"},"retainedSingleAction":"dialogueReset:HecatePostTrueEnding01"}
+B/C-H2	d69f6869 (separate #1718 source candidate)	source-changed	{"bothSlotBytesUnchanged":true,"editableResetNames":{"en":"Reset scene","zh-CN":"重置剧情"},"staleSourceRefused":true}

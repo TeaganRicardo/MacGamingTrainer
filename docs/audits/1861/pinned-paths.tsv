@@ -1,0 +1,1138 @@
+path	pinned_git_blob	classifier_lane_not_review_signoff	modified_during_355	modified_during_post_window	mechanical	additional_structural_checks	targeted_source_read_not_whole_file	direct_test_or_command_evidence
+.github/actions/macos-python/action.yml	031bebbb389ec0cac3e5927851f21cadb44aea13	C+F	0	0	Git object identity:indexed	YAML syntax	F/E: manual source inspection	-
+.github/workflows/build2-macos.yml	702ac2c0b4bccc37f6ac05919f368cbfd1ca2f0b	E+F	1	1	Git object identity:indexed	YAML syntax	F/E: manual source inspection	-
+.github/workflows/linux-contracts.yml	3e13f35dcbee93d9e9e3d7f5a602b6ddb7187934	F	1	1	Git object identity:indexed	YAML syntax	F/E: manual source inspection	-
+.github/workflows/release.yml	f3a819368bba30b4941ec87861e7e979bb16b71a	E+F	1	0	Git object identity:indexed	YAML syntax	F/E: manual source inspection	-
+.gitignore	3613e7c1a82ec13e684bb13a7c3a35df644ed08a	E	0	0	Git object identity:indexed	-	-	-
+AGENTS.md	88f3f3980532832fb19c39f107658fa59bedf60e	E	1	1	document relative links:scanned	-	-	-
+AppIcon.icns	c97fc9038d280ffc524dcab9a775df78159c1a77	E	0	0	Git object identity:indexed	ICON container	-	-
+Backend/core/__init__.py	bd8d3d27b9976640b5dedbdacbcc946d9514b159	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/adapter.py	b962c25d5cf66274a99300a445d396c1285fadcf	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/cheats.py	a7c236216413f688f03005623ccb5fce495ea14b	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/command_contract.py	fbcf3f2a403c54ac8835a0c0c9e746fb3038f39f	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/command_mailbox.py	5594bc691860a64cd3a31b675214047a25f8095d	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/diagnostics.py	6b7442c86a9b8aaead66b6cc4c31950704ceadd5	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/errors.py	a0e91f3ed9052aeaaf53110011d49ef9c77a18e3	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/framing.py	46385f01cd7c7641a184fa06bd8967d98010149d	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/log_paths.py	e003fb65d4b2ef8452b63c6dff7b0a4e4facb4eb	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/lz4_block.py	b505dae22ccc46875be7fa8b664f2b1e3a30d54d	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/macho.py	0e6ae9c3caea8a734b3ae2294aa29fdc5f865fc5	D+E	0	1	Python syntax:pass	-	-	-
+Backend/core/mailbox_rendezvous.py	f3a28e407cee886292cd8c0361fb89e2d9cb3bec	A+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/module_location.py	7793fa9d083ce38adf2c90d5f8bf017b8b113aa5	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/module_manifest.py	f471d03c9c50c6de427fae7e1938e0bd78833b62	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/operation_profile.py	4f84ce57c67902203a34b925f03d56b34602ffcb	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/persistence.py	a89023976c11e36f063d8a38448c84196ec21d93	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/process_time_warp.py	96f9a800ca0171e61aa3cfdef1cdba8a78d6fe15	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/protocol.py	ba325169fee3fd4d5b7b9c8b83f392add23efaa6	D+E	1	0	Python syntax:pass	-	-	-
+Backend/core/registry.py	01f3aa986db4ef8b38f23a8219d865a100ca4b85	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/reply_target.py	d4cc557aaddaa1f7c27e919e314fc1cd44668ad9	A+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/resident_source.py	a2419ff6f741a43213279242a115a784455f43a9	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/runtime_recovery.py	da9b23f06b32eeb0abbc455d00572f7542474e4a	A+B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_editor.py	a0cc2f1ad70763ea0e24b7ec52473a9a7d7c818e	B+C+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_metadata.py	ca7db5979eda4abae3260bfa523c01d9e14a556b	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_resolution.py	2a4da52800133a47dd6e628bddc923e9b601b9c7	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_restore.py	04da7a43f18730c0bdd2c7facebc4e8cc18efc2c	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_retention.py	391a4ddd6c5785f1326d2fb1d9f221a044f8e56d	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_service.py	5d8df9dfa182629c3138d4ca446f677ea5d68773	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/save_snapshots.py	cc13e1e478325a6d31f8577f5c9796740187cb27	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/server.py	87104e0f7d613c993512fe5fd0ac6d65da80c692	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/sidecar.py	27ce39bbb96f427f02785fc2a5f83ad05919f911	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/steam_install.py	b07fdbe7f06f58124fc77ecb7677268f25003367	D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/structured_save_edit.py	e43e1d70cdb587d32acc3238109845bc68f4fc41	B+D+E	0	0	Python syntax:pass	-	-	-
+Backend/core/target_probe.py	3c24f35a48dcefbc2eb006871be4cad6b6b646af	A+D+E	0	0	Python syntax:pass	-	-	-
+Backend/debugger/__init__.py	6781071245ba889568f770c79fb2cc36c41adcda	D+E	0	0	Python syntax:pass	-	-	-
+Backend/debugger/expression.py	0d99af43e3b881aaad4b956881469465ca10a5ee	D+E	0	0	Python syntax:pass	-	-	-
+Backend/debugger/lldb_python.py	fa4e858e65d240e5808faa64c6bfb3703038e01c	D+E	0	0	Python syntax:pass	-	-	-
+Backend/debugger/lldb_time_warp.py	986b6177e815b558459c5c5aa05e5464084cb018	D+E	0	0	Python syntax:pass	-	-	-
+Backend/debugger/native_image.py	5c7c4c016d5e4963e615994235da5e1bf8000704	D+E	0	0	Python syntax:pass	-	-	-
+Backend/games/__init__.py	a2dd4d4e0f629e61201b92e625c9adac45361fad	D+E	0	0	Python syntax:pass	-	-	-
+ContractFixtures/host_protocol_v6.json	d0586caf68288664bc433c4a35b6020746ec4dd2	A+D+F	0	0	JSON:pass	-	-	-
+ContractFixtures/reference_module/README.md	1267591861313f92a627b9a1ed1611f54e2d1c86	D+F	1	1	document relative links:scanned	-	-	-
+ContractFixtures/reference_module/commands.json	10065217d8c52e2843ae60db91cef08031e0976f	D+F	1	0	JSON:pass	-	-	-
+ContractFixtures/reference_module/frontend/Generated/ReferenceFixtureCommand.generated.swift	a621365ca3a264067278856ea75ef51e94a9a4ca	C+D+E+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/Presentation/Localization/reference_fixture.en.json	d3af5b6613edd35df01bd58c19ed6c2932c8b63c	C+D+F	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+ContractFixtures/reference_module/frontend/Presentation/Localization/reference_fixture.zh-CN.json	11b83ff4bacff97d1535167f4627600dde52af4d	C+D+F	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+ContractFixtures/reference_module/frontend/Presentation/ReferenceFixturePresentation.swift	609ce280356f5d400adc98026f75e336c751afca	C+D+F	0	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/ReferenceFixtureCheats.swift	fe145fd5824b6d37df6adf491dec3c056cb438be	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/ReferenceFixtureModel.swift	078d26c7c39954994f4d9a133f2c4a5d5b11651b	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/ReferenceFixtureModule.swift	5548c8f58fdaa6af3e0e35212274e3713166ba71	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/ReferenceFixtureTypes.swift	a6171305be9c4790f1201388bede9f4e73f4766e	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/ReferenceFixtureView.swift	7c7509c54fc284d2276955792b63ed76722c117d	C+D+F	0	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/Services/ReferenceFixtureShortcutStore.swift	8e2960d352fd831c73fc90282d66df7d523048d6	C+D+F	0	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/Views/ReferenceFixtureCommonControlsSection.swift	7eb43e9817b9fc847d5f5fc1308b0297f2897bf1	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/Views/ReferenceFixtureManagementViews.swift	3ffa8a8402fb10983b5cf7add05308bc76dee640	C+D+F	0	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/frontend/Views/ReferenceFixtureValuesSection.swift	f281b725d38a9748a2d96d1adeda3660ecde4562	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/module.json	25d2fdfb1e01914bfff0ca9785b147993ecf3afa	D+E+F	1	1	JSON:pass	-	-	-
+ContractFixtures/reference_module/native/CommandMailbox.c	1781625f2d2bf2beeb177b256a82237e1610497b	D+F	0	0	Git object identity:indexed	-	-	-
+ContractFixtures/reference_module/worker/ReferenceWorker.swift	cf01f946ac337fdba29e978d892b39a80c0938be	A+D+F	1	1	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/worker/Save/ReferenceSaveCodec.swift	b0f5416f7268847aa8bac8d4ea542fd68f919992	A+B+D+F	1	0	Swift import declarations:indexed	-	-	-
+ContractFixtures/reference_module/worker/State/ReferenceProfiles.swift	98195e70f16020c8c69bc5ab167feada39d8723c	A+D+F	1	0	Swift import declarations:indexed	-	-	-
+Info.plist	1e1f8d42d30feeffb593e512240763c033d97b87	E	0	0	plist:pass	-	-	-
+LICENSE	191f8fa8084f4f103629b35769d82795befa16f7	E	0	0	Git object identity:indexed	-	-	-
+Modules/deadcells/backend/__init__.py	07fad9475922b49f9b76ab272040458b05a4dac0	D+E	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/adapter.py	a56b162b4ce0de75227b035c7ba53c6b1c47ff47	D+E	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/cheats.py	6619568a5d032b1c63c5771a7beb1dceea1df8b4	D+E	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/command_contract.py	ee6f42873922daa7bc045974d4bf676026ae6672	D+E	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/config.py	462bda7510a3a1c74a7f1c5b2f37c4698da426ae	D+E	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/runtime/__init__.py	f2bfa9c2f8c4c27ae085783358db1336521726db	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/runtime/fields.py	2502dc6a35cb6bd8d10eaff7038950e11fdb7d63	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/runtime/session.py	3550aaca0f57f5f4ccfc96b35a4a1560547cb8f1	A+D+E	1	1	Python syntax:pass	-	-	-
+Modules/deadcells/backend/workshop/__init__.py	4c7e1864d31448b089e486a7e76fcd45af5e16a9	D+E	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/backend/workshop/archive.py	123fe0fe3dbf2543aaa47d6320397e7b7c906332	D+E	0	1	Python syntax:pass	-	-	-
+Modules/deadcells/backend/workshop/live_catalog.py	34c9c0343763c56c1e1f076e780e1e9b8ec22156	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/commands.json	dac38c7f3b12333a246aed7ac587e65d6018f4a1	D	1	0	JSON:pass	-	-	-
+Modules/deadcells/data/SAVE_FORMAT_NOTICE.md	6a2fac7cbabc04232142a471327bc4f6d9a92df2	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/deadcells/data/direct_overlay_patch.json	bf8071064a9d99defcbdfa143ab96a92597f8ad5	A+D+E	1	0	JSON:pass	-	-	-
+Modules/deadcells/data/editor/binary/enum_layouts.json	0e7def2a4b270a59b5798924d507f47a04b32f8b	C+D+E	1	0	JSON:pass	-	-	-
+Modules/deadcells/data/editor/labels.json	1e814103b7616f7774df99e50e6bc1c244f6478e	C+D+E	1	0	JSON:pass	-	-	-
+Modules/deadcells/data/editor/settings_fields.json	154b0854d3b68bb3cbb560901eac3f5518d025ac	C+D+E	1	0	JSON:pass	-	-	-
+Modules/deadcells/data/workshop/rules.json	20dacf9f406f1f7212e7682c22396eaa4ca0220f	D+E	1	0	JSON:pass	-	-	-
+Modules/deadcells/evidence/20260616-23762174/README.md	9a2d01dbc82dcdc1d97085b4c01d470d7516c569	D+E	0	0	document relative links:scanned	-	-	-
+Modules/deadcells/evidence/20260616-23762174/direct-overlay-abi.md	a8ea7491e0d8aeda0b40e3c3cf73f700cf5348e8	A+D+E	1	0	document relative links:scanned	-	-	-
+Modules/deadcells/evidence/20260616-23762174/official-picker-descriptions.md	f26725d8ed8c07c52af4dfd3eb4a15d6148df0e1	D+E	0	0	document relative links:scanned	-	-	-
+Modules/deadcells/evidence/direct-inventory.md	61277415beb04efced3c5aa3d7139ec0d69bb1f6	A+D+E	1	0	document relative links:scanned	-	-	-
+Modules/deadcells/evidence/direct-live-test.md	c799299e861a6f021e2bbc1c9b27f199d97c3376	A+D+E	1	0	document relative links:scanned	-	-	-
+Modules/deadcells/evidence/offline-unified-rollback.md	334e107807587037ea9f39fe070806a89e3ebfbd	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/deadcells/evidence/offline-worker-rollback.md	402109933f6ac3d64dfab7aaade6f7cc98887df4	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/deadcells/frontend/DeadCellsCheats.swift	c9f505b94d163658101656721ebbc9ec17d5ee71	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsLaunchRequest.swift	19e8b6ad2bd6562464405c3e539e45592fa36e53	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsLiveLoadout.swift	f9cc83a6f709435884080013eab9b2f52a35d07b	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsLiveObservation.swift	ac7c834e407631656f4ff17d1de66a352136518d	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsModel.swift	e45ec2f97ecc25e305e18fd9f3c4cddd2fdd8dd5	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsModule.swift	9dbfeab801049ff8d8498a411cb2ed3ff24b62ab	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsProfileSection.swift	c6cb4690b55417fafc23f0a994fb7873be14ab1d	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsTypes.swift	6fd0b4901a1d8a40ed21afa38e66466f8477dc07	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsView.swift	a510604d7f7f59813f02fc9f5c0a8f57c3ead100	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsWorkbench.swift	301f1535c546347e0038f4d0fd188473329940f8	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/DeadCellsWorkshopCatalog.swift	130e666f071c9e1d582b5e4f7ec6114f82472fa6	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Generated/DeadCellsCommand.generated.swift	1ac9db6c003f1727a98cd2ab13a133c2a388b4ed	C+D+E	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Presentation/DeadCellsPresentation.swift	05bb68fdff428b2ff62608754977ac0bff9daa76	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Presentation/Localization/deadcells.en.json	fe62680468c97ad2c32cf920a50b78a1489c76d4	C+D	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+Modules/deadcells/frontend/Presentation/Localization/deadcells.zh-CN.json	55f4ecfc68802cd1ac7b8245bfcfd4695d9750a2	C+D	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+Modules/deadcells/frontend/Presentation/SidebarIcon.icns	27a61e0e8528780da2b9025d3a2468e66cfd4e24	C+D+E	0	0	Git object identity:indexed	ICON container	-	-
+Modules/deadcells/frontend/Services/DeadCellsShortcutStore.swift	b8c22d67b9de54b9efa8a2b653eb2154b99a6d08	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Services/DeadCellsWorkbenchNavigation.swift	065707ec6901878d029eb53740f7d38edf392c58	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsCommonControlsSection.swift	8c9d464c427692c089fdbe62255be1ffa3c10f36	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsEquipmentSection.swift	f5a06ee23d1911a6879cc23d31e1bf785d85b738	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsManagementViews.swift	2c6c20c0f6e1c80dab647ed079d73c653f303513	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsMutationsSection.swift	78b6c11bc6b799b001a808847b82a16b64e40c1c	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsProgressionSection.swift	65411cc9e1611e57264e29b34d8a6d4da0895f2e	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsRunActionsSection.swift	7a6b9ce19e867ff1aeed1fd046620e8b3dadd5f8	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsToggleGroup.swift	3f3f3164a96d8b43d10d270292a4cc81d4263cef	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsValuesSection.swift	d9d4d9b0141e3c4191a446cf9262693804249f42	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsWorkshopExportView.swift	1164c72091988a2b5d01c9159fc1e07ecc98f235	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/frontend/Views/DeadCellsWorkshopWindow.swift	9aecf98af823e4f3f322d50654a01e94fca94537	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/module.json	7e9951c000dab30472d82840aaf0b8e2365c0291	D+E	1	1	JSON:pass	-	-	-
+Modules/deadcells/native/CommandMailbox.c	22350fed1caa7de769a0a022691499c679ecad81	D	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/native/DirectOverlayABI.h	4c54c68fb35aa8532218d310cb0f2ae33d9e3a0d	A+D	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/native/HashLinkABI.h	60c0546699ce28a330da326832c99ce833010c7f	D	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/native/SupportedBuildIdentity.h	c1edd32724b8b7c0f4610c2f11286d4244d7fb49	D+E	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/native/SupportedRuntimeImages.h	d8ccbebb662416ba153f69a37da757a0d5d97aba	D	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/signing/trainer-entitlements.plist	e21c9ad863690c22e9814bac199a98207ed702c1	D+E	0	1	plist:pass	-	-	-
+Modules/deadcells/tests/deadcells_editor_vectors.py	52b4e2c8927762a4bec83a7d10cde76c833b18ea	C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/tests/deadcells_flow_journey_budgets.py	07573ab1737677f57444503dd0b043589f014258	D+F	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tests/deadcells_live_fixture.py	e79ce28208c9c3fd816c7863e7ee430502b88f9e	D+F	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/tests/deadcells_save_vectors.py	d14c5c959fc897a6732e9177c6a9f28c6fb00a37	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/tests/deadcells_transitions_fixture.py	ed01f79325211116005741930364efb47ecf2e4b	D+F	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/tests/fixtures/OfflineSaveProbe.swift	279a3710cdcbe59d03a74ad9394d1e02d48932f8	B+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/tests/fixtures/deadcells_direct.py	8e75b2b1f720ce1c4c08e2a42d5924ffd394958a	D+F	1	1	Python syntax:pass	-	-	-
+Modules/deadcells/tests/fixtures/direct_consumer.c	09185a372b68b3c49a01af94f681cf60546ec34e	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tests/fixtures/direct_session_consumer.c	3cc4d0ab3578b95855b3456ec2ce2af1cebfebe4	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tests/fixtures/direct_session_sdl.c	d5ebdbeb559dec26730205e73faa5db1c45b91b5	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tests/fixtures/direct_session_target.c	24b91be23f52355bfccd24bdf0f93335a093926d	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tests/fixtures/headless.json	3f0188f7f3f5c0d29bbff0680bb9910c2737e7f1	D+F	1	0	JSON:pass	-	-	-
+Modules/deadcells/tests/fixtures/mailbox_consumer.c	a06d8f08d03d5bd9d918fce392706944ccc67ca0	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tests/fixtures/offline_contract.py	e355726f1c62a039ef4214fb47ba19d86d52da09	D+F	1	1	Python syntax:pass	-	-	-
+Modules/deadcells/tests/fixtures/offline_receipts.json	2817938ad9ffc17b33bcbc3ac5a44fa5d42b71e2	D+F	0	1	JSON:pass	-	-	-
+Modules/deadcells/tests/fixtures/ui_controls.json	3c5c74137a78d02ea50bc846430aae913e02688f	D+F	0	1	JSON:pass	-	-	-
+Modules/deadcells/tests/fixtures/workshop_cases.py	cc919b129472c61db6488e7aab875fa2b6b09f0d	D+F	1	1	Python syntax:pass	-	-	-
+Modules/deadcells/tests/fixtures/workshop_goldens.json	13d9850b17bf58aec421d08d20816624a7e40def	D+F	1	0	JSON:pass	-	-	-
+Modules/deadcells/tests/test_deadcells_direct_consumer.py	1ccaead91b84f86572cf0b08bc881f75fb81577d	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_direct_overlay.py	553e238d88412933c0ce682918e592c213c0ef27	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_direct_receipt.py	5c4868442e0ac1c1db8e526d51489bea261f5958	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_direct_session.py	dc9ff983ac7942bac4e7a919ff485715cf8fea67	D+F	1	0	Python syntax:pass	-	-	PIN hosted macos NO COMPLETION
+Modules/deadcells/tests/test_deadcells_launch_request.py	ea597fbd1b5b0d65c291be6c8cd9f547c9305e4a	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_live_commands.py	db5b9b12ff1efeb7aaa02f445530928d723fa64b	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py	a58e36f2400a1939298d266ae832453c519a03c1	A+D+F	1	0	Python syntax:pass	-	-	PIN hosted macos NO COMPLETION
+Modules/deadcells/tests/test_deadcells_live_observation.py	93089bc22bae3114bbe1860915d9f40ba500b82d	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_model_flow.py	ed77e93913981b6834f08b820b3ac84a7789d1c6	D+F	1	1	Python syntax:pass	-	-	PIN hosted macos NO COMPLETION
+Modules/deadcells/tests/test_deadcells_module_contracts.py	3480fb540e63e2a62c2cdc0a1aab2858b178dbc6	D+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_offline_catalog.py	4f6d2af08347fc6c4e7e6668c9b9012f2528d273	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tests/test_deadcells_save_refresh_macos.py	d3b3c11f86c7ea59024ffe9d96fd9a5350b565ac	B+D+F	1	0	Python syntax:pass	-	B/C: synthetic RPC worker, rendered default settings slot and close	PIN hosted macos NO COMPLETION; PIN local command/entrypoint PASS
+Modules/deadcells/tests/test_deadcells_worker_offline.py	1a6b0cd8fb2a02e1e8a6308ad43c4c01fc3cbe03	D+F	1	1	Python syntax:pass	-	-	PIN hosted macos NO COMPLETION
+Modules/deadcells/tests/test_deadcells_worker_offline_contract.py	ddf738a527b2e8e75b2dcf62bd9b218492fde280	D+F	1	0	Python syntax:pass	-	-	PIN hosted macos NO COMPLETION
+Modules/deadcells/tests/test_deadcells_worker_save_provider.py	f78fb6e9b60604bcdd5e6161ff44fee858e1212c	B+D+F	1	0	Python syntax:pass	-	B: actual compile input limited to Save; synthetic codec and provider vectors	PIN hosted macos NO COMPLETION; PIN local command/entrypoint PASS
+Modules/deadcells/tests/test_deadcells_workshop_collision.py	7e6469914daef3aa2c6921a2322b2488de5b5ea8	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/deadcells/tools/air_jump.py	83e2ad6dadf58a76c140c183123818847e7483dc	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/ammo_consume.py	9c82f8c64366ff07e1075c9c2e7b039b26186eac	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/ammunition_observation.py	cf19103cb393eb0f97f2d14726aff7b50d208142	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/blueprint_drop.py	8b85014f21e9953094ce5b3593a06b80ca5e4689	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/build_live_boot.py	1ec007facd907e8d631339d7cda879f56e7664e6	D+E	1	1	Python syntax:pass	-	-	-
+Modules/deadcells/tools/cell_investments.py	f8f8dcec643cb1f924b3f98b735a5ba125764a82	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/collector_progress.py	35a72f9575f201ea3f414bd9b76e9f5c6ab60067	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/discover_blueprint.py	4db4964d6b7a72aea2f38871daedf001a921d48b	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/enemy_cell_drops.py	d677b4b6115100fd04cf2d04923453760a1b6b04	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/equipment_drop.py	a9bcf7c61472ff27c170dc643d795c50be887cbe	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/equipment_legendary.py	f22f33e5a57b28c4c68cba175e10836025d4ee94	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/equipment_quality.py	e83954479f4d5846568121a73ebedb4227231408	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/extra_gem_drop.py	0070ddf4eed5836aa2d1d4a8909b816289183096	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/food_drop.py	e575edb1bd3f51995a7a4fce6bfee121019ae353	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/free_movement.py	f89d8e9c3cdab050f28203f79104d966a79165df	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/free_shop_purchases.py	4d9042239b111db8f082c59c35aee45a8937cc38	D	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/hit_knockback.py	40b98f8da917260553652c3aed647dfb07ec82cf	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/hl110_hotpatch_fixture.c	fd5e08fbfa5326b167888b140781e124df450add	D+F	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tools/hl110_jit_smoke.c	8a69f6ae9dd958c969468f658edb7981c5e8f202	D	1	0	Git object identity:indexed	-	-	-
+Modules/deadcells/tools/hl_bytecode.py	fcd8aa7c0e066e4fa7499ecd2459a95174c62e8c	D	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/legacy/live_boot_patch.json	52c5f37f1a593bf7ac970fe144cad574df13d0bb	A+D	0	1	JSON:pass	-	-	-
+Modules/deadcells/tools/live_appearance.py	cf84a86a1a53c9dd62d4083cf1e6b276c0c92763	A+D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/malaise_effect.py	f137ad3662814510c2350a4ae3ca5975f3475962	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/no_skill_cooldown.py	fb4993061f3860402aad95ee11c6cf0cd28667b1	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/opcode_patch.py	081fb39c4e9618375841a1425a5e07bb7814f334	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/player_damage.py	d5d786fe18c53e6f624aea79b90b82f5a0c0c4ef	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/rapid_fire.py	2c2d3d8991f7b871d50f9d041062467dbc37ed6f	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/reveal_hidden.py	b4a5a66e06f0936966862715961e89dab49fe568	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/shop_restock.py	bab44265155c7ebe5d963b24af7b3633be0c2cb5	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/traversal.py	49915e78d82b43ddf59ec3d310508116c142b934	D	0	0	Python syntax:pass	-	-	-
+Modules/deadcells/tools/validate_direct_overlay_jit.py	efcd7844671bac816815d6964a3908c68922f0cf	D	1	0	Python syntax:pass	-	-	-
+Modules/deadcells/worker/DeadCellsDirect.swift	a7992d26977dd7c549ba807e3b304ae63b952584	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsJSON.swift	1642061a3b10992fa9e39e4a526a92e86346ad8b	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLiveCommands.swift	3fdac1d915a80c34249b22c5b47921aa4c7bec03	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLiveFields.swift	ea208750c5f4624dc21af39aef0a1c06e63f2b75	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLiveObservation.swift	c44b33395f202b9f72ff2dd06bdfa2d5218cd675	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLivePayload.swift	2a317703ec8a6ab485fffcfae19e6b3c830f1595	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLiveReceipt.swift	9ebe0aa5611b813f74fb9fa372d761812e0362ec	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLiveSession.swift	52e427edd73f7b33c2424a697e164f7ebdedbf72	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsLiveTest.swift	13c786933697ca1ec8aab391ee0e82290ffbb567	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsPreferences.swift	b2fe90d500133fc200a808ae1460fb9db86f516d	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsSaveProvider.swift	2c771649cf554ae45425e36080be2d1144a04f31	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/DeadCellsWorker.swift	2bfb565db20400d52bb48926a7f788d5cb9f9b81	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Save/DeadCellsEditor.swift	81d33526fd7ab6997c5d7001813466b827020d84	A+B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Save/DeadCellsHXS.swift	ddd880233af412e9314250ded7c93f903c92ff3c	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Save/DeadCellsSaveContainer.swift	a296ef36819fa63782350de3eed3b912297a0c7e	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Save/DeadCellsSettings.swift	b135f3010a56c264aabbdb95c54b82caec96230f	A+B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Save/DeadCellsSlot.swift	7dadc1cd77ac08b7334e24acce43b897baac791f	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/CastleDatabase.swift	110005248a67f457f2cca57520aaf5d98e40ac40	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/DeadCellsCatalogArchive.swift	7a955b6c43b9b9777601c1ac964dd0c57224fcd2	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/DeadCellsDescriptions.swift	403c03375d10a892677e5e413e4249a632448a58	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/DeadCellsLiveCatalog.swift	aad706ac7ecf266892121ccdab4cfd509aedefba	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/DeadCellsLocalization.swift	f61822d69188f47a277b2b4b655c1abefd718d6d	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/DeadCellsPak.swift	39086bda58a4dda2f9349c1909f67ca51c42e27a	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/DeadCellsWorkshop.swift	98946e4be9c367ead0f0a2757f632f9c6adca1f9	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/deadcells/worker/Workshop/WorkshopRule.swift	f5588eee788ddf2803050e486822a92bb833ce0a	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/backend/__init__.py	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/adapter.py	26c5c06bfd5507bb4341a6ab6d8fb7a07289b60f	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/backend/cheats.py	e452555543da8d6d2ea232cbc3774c762d2de37c	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/backend/client.py	a9c6002958b640f694c359e5ca0bd1d3723f707c	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/command_contract.py	3493358db0247a6fa04738eeb5538891ce364f97	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/backend/config.py	5c26a3f4e9a69d509c3ac6bd639479e3bd6b32c2	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/debugger_toolchain.py	ea1510e26e1fb76a7bab61e552f9a4e9fb1258e4	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/diagnostics.py	a7c4ceaa2dd17ddb01ef2c1fb20e541bf7dd1266	D+E	0	1	Python syntax:pass	-	-	-
+Modules/hades/backend/direct_mailbox.py	62f8886ebe20a3ed5caa338208907e9e0ba3f72f	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/lldb_diagnostics.py	ebfe36bd8b494a421a6f01549b52f12cc1ce48a4	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/lldb_worker.py	644af7b9d9979245dfd959ffd7d38182b5e7e183	D+E	0	1	Python syntax:pass	-	-	-
+Modules/hades/backend/mailbox.py	bc169a78df6b1e4594233d3b87d43b75e1155db8	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/native_mailbox.py	e96a917b15f480c136c1097f6ec808dd8c55ef06	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/operation_budgets.py	0ccf9e7661b301fa2e78c71295823cfe141d5ee7	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/preferences.py	d78c92961a674c584b83d67c4c171b7b32a3698e	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/profiles.py	badd9ee3a86ce6149a8c0c7c71ac4096228c13ef	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/recovery.py	3482343793547703e3c0760c20be1ff225865416	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/resources.py	9769be8679566f1d69b75964ab71c9dbde443c76	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/backend/save_document.py	416c23908ec7b8e4135a96d7e862b2d6eb5cd867	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/save_owners.py	56b3b18fc63b539ed9db53ff217888e873b138a8	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/save_values.py	2e380b5fb585c7059f0641fe20e5b77fbc475d30	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/save_workspace.py	e8c2fcc1f98653c8ea4f74c61cde42adfe5c4bed	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/backend/schema.py	074407eab2ef3898607de1e8b41b3f292ee8c715	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/backend/simulation_time_warp.py	74924cfb261367685def3e6898a6444b290b18e2	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/time_warp_worker.py	64401d03e1829fd7868e01c4dbf7e993026a4de1	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades/backend/transport.py	07439f1f62e998fd274e4642eb441fb0b5ea799f	A+D+E	0	1	Python syntax:pass	-	-	-
+Modules/hades/backend/world.py	971fe5ac15232712cb2f163928d3692912b77ca5	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades/commands.json	8a5dad567ec17434c67dd3573879720fa5c5301a	D	1	0	JSON:pass	-	-	-
+Modules/hades/data/catalog.json	6c4cdd9f9c3e66597ee4027084b5dc2bb9539f00	D+E	1	0	JSON:pass	-	-	-
+Modules/hades/data/resource_catalog.json	12dfee06882eb7b7af197dc9950280b56008ed04	D+E	1	0	JSON:pass	-	-	-
+Modules/hades/data/save_catalog.json	a1a3adce8cd54ea2c20b7b7f093abc7be8ac15da	B+D+E	1	0	JSON:pass	-	-	-
+Modules/hades/data/world_catalog.json	9062992c9b98260cf9c658d3905b2d0f39ac96d7	D+E	1	0	JSON:pass	-	-	-
+Modules/hades/evidence/1263-rosetta-cache/README.md	664f665b50459482c820062acfd4427b1ae53ff1	D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/1263-rosetta-cache/llvm-23.1.7-attach-latency.patch	d5ca81fbce553115947879aa3545020da1fdd2f3	D+E	0	0	Git object identity:indexed	-	-	-
+Modules/hades/evidence/1263-rosetta-cache/llvm-23.1.7-rosetta-cache.patch	dab15450b1169faa826cec12b627d8d1b2b6f7f5	D+E	0	0	Git object identity:indexed	-	-	-
+Modules/hades/evidence/38284-10929685/README.md	e83b5a42118193e441cd0b57a8fea9254798f5ea	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/38284-10929685/combat_effects.md	697a3973087875de78f3dd46c3e9bbba7f83f9a4	D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/38284-10929685/rooms_resources.md	b29c767c90cec148f073b2f7c3d954316735083d	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/38284-10929685/save_editor.md	4f51346f6a3a2cd4b907cecbd0529782129489cc	B+C+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/boon_save_corruption.md	fc81bb5c403c68ef13d59e7591dd7cbb903be843	B+D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/combat_effects.md	79c4a4c4930b14dcec34c46ac5156df5209d1f55	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/direct-runtime.md	933eda6c58c60db02fc5f8cf422ae29f2b499383	A+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/management-parity.md	92cd207ecb0a89b2d0f7179479e48fad77d64350	D+E	1	0	document relative links:scanned	-	D/E: historical acceptance link to retired packaged-worker test	-
+Modules/hades/evidence/module.md	3cb8f1acabdab14bc50c2bf8ec968d0b6858b002	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/rooms_resources.md	58c4b289ad17700a0d27e0c6dd276edba0bd50ec	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/save-slot-recovery.md	9c77f967f330ae6fedda45f271eb096ee5f51eb4	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades/evidence/save_editor.md	86952f70d090bb48a4f58d3b65993757edf252dd	B+C+D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades/frontend/Generated/HadesCommand.generated.swift	165d11edc899e10feb4a1f0109cc22f3bf51b5ae	C+D+E	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesAPI.swift	c358d36edef22acbea821af0516d6253d28e0847	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesBoonLifecycle.swift	84292c0130f681917254d696444554bf76f7aef0	A+C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesCheats.swift	0c6d006dbc5fc378bc316933c29745aae2881b0e	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesCurrentIssues.swift	6f7f8f50fd232165a7044c6ab422bb7b7a8fb96b	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesDescriptionPopup.swift	3290c57c2bc63b72e1534147fc393875600424b5	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesManagement.swift	e20f4db2963475f527a08bf65f49850d88c27685	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesManagementActions.swift	11851a9966ffa2fb8125d21b0bffa7fee46de9f9	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesModule.swift	95150f126e3bc4613e9b937877a6310f8cba67bc	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesPresentation.swift	d5cb1fe8dba85f2030a9c2d94e09c66a0f3f5988	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesProfileSection.swift	41f60726dfea24ef0b013117d8f494699d07dc35	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesResourceIcon.swift	8ee864faef4b4560076d9f610c985be7af57957a	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesRoomsPanel.swift	0624a226f3e4c19ad4cd55c1f79d98f37cf0f108	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesSaveEditorModel.swift	64840faa5d90e6af7e3789ce5aae3401095155f4	B+C+D	1	0	Swift import declarations:indexed	-	C: independent per-game draft and target state, historical targeted compare	-
+Modules/hades/frontend/HadesSaveEditorView.swift	14cb441d4477af5a62b8bad903f435244e1b49f3	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesSaveRecovery.swift	18cc3be2d9695a39880691889a40357b894db186	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesSaveRecoveryView.swift	2dbe739588b619a8b4191d47106fb29504d718c3	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesScenePolicy.swift	d5ae98fdee4909c06d187b9374d85fcfbfffb0ee	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesTrainerModel.swift	3ecbf2d54e95c1b75044757f6e106538e59e4636	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesTrainerView.swift	2a98b1d26c8481215ec95bf48645fd847f26a8b1	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesTypes.swift	1cfb9fc5a6aa892135c902863316383a3a76c155	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesWorkbenchDisplayCatalog.swift	53803771592193651f04b2d7175c65c8cbebf0f7	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/HadesWorkbenchNavigation.swift	9a878e8fee1a17049bec26575ae074da0ed47ee4	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Presentation/Localization/hades.en.json	f53a433730d36d6ad4c0c5322e9deff608db05d5	C+D	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+Modules/hades/frontend/Presentation/Localization/hades.zh-CN.json	88481a65cd8f767ef4af2fb8803f9d3b2c68c6c6	C+D	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+Modules/hades/frontend/Presentation/SidebarIcon.icns	0551f29db287666d93b89671c7d3dc3a6784b497	C+D+E	0	0	Git object identity:indexed	ICON container	-	-
+Modules/hades/frontend/Services/HadesRunLogRefreshGate.swift	5368a8b70848394b310c3cf364c8137468726743	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Services/HadesRunLogWatcher.swift	886a8a22b29e6cb6220aa3a1bf458e1a080397c6	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesBoonAcquisitionPanel.swift	272d1b9177da2d1c12f2f2914e12dbf2d54b0c7c	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesBoonsSection.swift	d7a625706bbe15c9f80ad3e169c3d972a686cdc9	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesCommonControlsSection.swift	acbc53a5268f9422f13b6bbc93bae7c039b92888	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesCurrentEffectsPanel.swift	4aee18f7523ec32b1e59edef744f6a3cd2a8caf3	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesManagementSection.swift	a93827cbdf4fdec3bfb8e06194fbc49c5b97a3ad	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesResourcesSection.swift	3e6628807c77c96087d55e8475c888f28047d36e	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesValuesSection.swift	33cb3f1d76e8be2d4ecc1c27f517313f88737f30	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/frontend/Views/HadesWorkbenchDraftCompletion.swift	571f44ca8846a0a6076d535f73fbbcaee38a877d	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades/module.json	a54602a8063cad133addf992150d4e892456f4c7	D+E	1	1	JSON:pass	-	-	-
+Modules/hades/native/CommandMailbox.c	d8b436ca5467863a53b254a49e9f1f6b21bb6a38	D	1	1	Git object identity:indexed	-	-	-
+Modules/hades/native/SupportedBuildIdentity.h	6397be66fd01a4b703bd206afaa16d1fd2b6e731	D+E	0	0	Git object identity:indexed	-	-	-
+Modules/hades/runtime/hades.lua	5a661cec0326a24d1367ea91a77d6718ada775a8	A+D+E	0	1	Git object identity:indexed	-	-	-
+Modules/hades/runtime/symbols.json	1e72d3a754fe7b5152f06e9f844cc677e4fc018b	A+D+E	0	1	JSON:pass	-	-	-
+Modules/hades/signing/trainer-entitlements.plist	e21c9ad863690c22e9814bac199a98207ed702c1	D+E	0	1	plist:pass	-	-	-
+Modules/hades/tests/fixtures/ColdConnect.swift	fcd0b1ea001acaabf93c3f0624e095aac9e4f12c	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/ConnectedLocks.swift	e55d5117a3d11332250baca954b9cf954dc20be5	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/ConnectedPreferences.swift	6da6ecf0c3f6f5cef60c94361d1ff2e1b9400fcc	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/ConnectedState.swift	1c78758344b8bb773da8a2a31a3ffebc6554c658	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/Equipment.swift	5d5cc93ae8ea95e3cfbecf3a17b9cda308c06602	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/HeroValues.swift	398192251f42d35f6a98f57fceff49318d9beaf8	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/InterruptedApply.swift	427d1600c1c1934e656c671cdcd60272329742a2	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/MailboxClock.swift	44e37ec95e06e377a79f54579e4b9d340a647436	A+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/Occurrence.swift	f72b8233ecc2f3df8fbd11a6f16a24bb186aa963	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/OwnedHandoff.swift	5526947e316bf372c6af0937925b332b6527d0cb	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/OwnedPeer.swift	69137adf4431a783de77684ca6a7f5d4c12149fa	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/ResidentScene.swift	2890a145985bdb85dbe35aedd74b406cf31123f4	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/SaveDeepProbe.swift	cc7adc57322c8f5d919f2aeb2049a39d94da708a	B+D+F	0	1	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/SaveDocumentProbe.swift	dcda476956e4dbb1fa8f89911ebeac6e39974c1a	B+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/SaveProgressProbe.swift	64d27780c2d3096601300d65e5924ed1f830ef88	B+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/SaveReplayMain.swift	dc544140c936cfb86fa9f37207ff301c7730efd1	B+D+F	1	1	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/SaveRewardProbe.swift	72038225e2f82a5d19398989540f315d1164e787	B+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/WorkerSession.swift	f3dad30779f156495b22f4846c91bdc4db9177ec	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/tests/fixtures/direct_consumer.c	d6c78a08ae30325c514e53e75ec4dfc09980c995	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades/tests/fixtures/direct_target.c	69887c44f1f998967db5aa09117e12e8fc1cbdeb	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades/tests/fixtures/hades_clock_exit.py	e1201f4f4c9e1603c44fda56faafd59c8e51c87a	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_connected_locks_case.py	5378005fc6ba07d796ebd5968463d97f024d5048	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_connected_preferences_case.py	dbf7cb0bbb85780a7c4c384a74538ba14bca1084	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_connected_vectors.py	a91a181cf3b91f01e07091d68232225457a1650a	D+F	0	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_direct.py	79f760622a7cc5941dfb343f82f1536ca6523608	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_hero_values_case.py	bcfb5b41fe926aab1096133c37fcb1613ada2400	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_interrupted_apply.py	eeb7543bcb32e04462606809a2f2369f01915cce	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save.py	7b5a0041ae63c73a6a04eaea0efb351c16434e4b	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_all.py	5e26f34c866cc8a1d327d7a0b6fd5781f6b2b3b8	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_aspects.py	71578522df7144965476def193ab07d557304616	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_balances.py	612c74ff36b240211ea1b0b9827fabf36d4cc438	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_browse.py	61e5de33d411c38c46b1d4b36b59b42f14cd226d	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_comparison.py	3edab5d999259b770a718cda2469526e343cc3a9	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_deep_details.py	33d1d935d81458336ac8a04905e946112b67bc1b	B+D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_editor_ui.py	0b38aa4eb36b6b1540929493e1cde1c78e3951df	B+C+D+F	1	0	Python syntax:pass	-	C: overlapping native edits versus older stage acknowledgement	-
+Modules/hades/tests/fixtures/hades_save_mirror.py	92c49174a92a8605250f5df7a5721c9289696b90	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_model_cases.py	cb5892fa2c20e47707f059ad3e58600f0a641663	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_narrative.py	fdd1df06d9c0814a43e7dacce7893ba018f539b6	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_provider_contract.py	5684e3cfec1db6913c3b5f1eb38f77400ddfebfa	B+D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_records.py	73e255317cede32f024b1419ed59a31ec755ac2d	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_relationships.py	4e34ce36621c602103f5b151416370e5d3bad075	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_runs.py	db284547314924dd241000f5a7ed44d3e7272c31	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_scalar.py	90fca75c29f1b8c081bf9c76cbe0ac710b9bd429	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_save_transaction_cases.py	9f0aab38256151ff6748828f721a0016d10add3c	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_storage_contract.py	95b2d12d6c5756d79604ee5d3c263d7c94eda8c8	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/hades_worker_session.py	8daa5038a31a3cdc4a0bb8b3e8eb6640b805f2ee	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/fixtures/mailbox_runtime.c	413f2dd11a492d72d2e57136d13a511e9f328ec8	A+D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades/tests/hades_catalog_contract.py	1e2a54f09f048e3bc570677d8144d7f07ef43dc9	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_chamber_journey.py	fcf7090e0bc5dcfea6d86db8678e7f80aca965c0	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_exit_choices.py	54739684b63f563fc8beca27ba7302fb477ccbe1	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_journey_budgets.py	3852386a2bb9983516f0114b12fd8755c1bef8e7	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_lua_fixture.py	612bfbb1b5bf72da8bdbc4f2113d4abe6451977e	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_reward_contract.py	0d8850788f34b7e2efea34004303007cbfdaae91	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_reward_journey.py	ab38c115c4a6538e50789a60e383f1cc6c645bda	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_room_generation.py	7015e9b10cded7845ebc9ffa10de9edd14fbed67	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_scene_contract.py	19f5679f86d109eab7b87b2ffe75fc74bbcbb88b	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_scene_replay.py	3139b5d97d718d84225b0573f3dec3399f2b343a	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_legacy_settings_backup.py	5e6b186577ea3b6aafda98914696ea2025fa606d	C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_profiles.py	a06f3477ce7b5a75405a6e7cc2780af619585515	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_recovery.py	1c6adf703a87136dfe9c0f9d4612d4438f3f3e35	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_save_codec.py	b3a7ea0e77a1afc5d16afa108a11754d65ee38f8	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_save_progress.py	1892a1baf7fc0e493333f9bcb32133e17c35f74e	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_save_reward.py	64905ac839476c970dce4024fb95c2d011715661	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/hades_worker_saves.py	363ff9022398194f4417a3f666ffa79b230e0482	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades/tests/test_hades_boon_edit_lifecycle.py	4b6deb593221abb59e71c44e8cf35517106f7087	A+D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_cheats.py	10ad553dd0839b18863a74c56254ab0288ea744f	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_cold_connect.py	35b49ce80215aa38fedf97cf0fac7a8e84d13738	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_combat_parity.py	99396382b0a5e12a40d0dbff905c64e3cb93e7cd	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_connected_state.py	459ed9be3120d3101ba45ab8d6302893d11ef66f	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_direct_session.py	f5c3d13fa7879059b025e1e2538cad3709fcca84	D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_effect_corrections.py	4ba9308682022d21852f6e1b7643da2dd8d61cd6	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_enemy_combat.py	bb88925012386c78fa94c863b550899186bdbfc8	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_exit_reroll_ownership.py	8ca7c6f01a77708566635cbfdba35a27ae778092	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_fishing_deadline.py	97f0b71789cf5063b9ef0f3152366c8ffa733390	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_frontend.py	1f2c4ad3bab5be3127ea534fa47acd553c4e398d	D+F	1	1	Python syntax:pass	-	C: synthetic UI peer and fixture ownership	PIN hosted macos PASS; BUNDLE 089d720b local PASS: Save Editor native case only
+Modules/hades/tests/test_hades_house_hero_ownership.py	5fb680004071fbde2bf3f00bcd5e957c93afb690	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_mailbox_runtime.py	12f8491e58b72455b98f40719d7fcb45a828ead5	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_module_contracts.py	5d5a858e9a8e0b162081ea38cf57dc0b41bd90e6	D+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log	PIN hosted linux PASS
+Modules/hades/tests/test_hades_occurrence.py	18c714fc4d333036f8ae93c1dec45ea181121918	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_occurrence_door_ownership.py	621590dc6403746cca1be5beeb20345fd273e0f8	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_projectile_tuning.py	395f22c2d8a5e932dfa03c2b219cbb923f62346a	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_rendezvous_time_scale_macos.py	4af02e391e4dda8cd7e0833ac6686ae36e59c44a	D+F	0	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_resident_scene.py	53645530312a071afe2420d4405fd145fd9aba4d	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_resource_owner.py	826965f91d056d650e2bae327eaa4a619a0ea8d7	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_rosetta_mailbox_macos.py	8628eb954d443e1d468b6337d4c73abdebac22fe	D+F	0	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_runtime.py	f7c9f35d1300b1123fb3e48618147be2a7c5f495	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_save_error_presentation.py	41f92da4e81ef5aca705fe16adcf4a10fac54404	B+D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_save_value_wire.py	f3673bd7f9fbfc5793574b06483a5ed875605418	B+D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_save_workspace.py	191e7375ce297a8afa7f187fb96a5ae68fc9d4e0	B+D+F	1	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log	PIN hosted linux PASS
+Modules/hades/tests/test_hades_trove_eligibility.py	379e1f583a9b9468c6f66ad1ce0e827f1dc410b8	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_workbench_availability.py	07ce08f0e073971fd2aabdeb79f314320961262d	C+D+F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_worker_catalog.py	7ad3f515a8c4c97f490551be68fc68a01f0bce4b	D+F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_worker_save_provider.py	123c3332e2b79996d6895fe1d9130a17c54cf2a8	B+D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tests/test_hades_worker_save_replay.py	0e98b9fdf2f03075102b58bf9b079bd4d624ebab	B+D+F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades/tests/test_hades_world_workflows.py	055c6935a7e7ec4fb427e0b5d9330026c0baa90a	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades/tools/generate_hades_catalog.py	e54f62cd325cfde5bf86976d5cbb66da23ba6c47	D	1	0	Python syntax:pass	-	-	-
+Modules/hades/tools/generate_hades_save_catalog.py	fd424b5b3c1f2f144e26b12f1d2fbfe947b17e6a	B+D	1	0	Python syntax:pass	-	-	-
+Modules/hades/tools/generate_hades_world_catalog.py	f9397c83395420abf6d9c74f9977175cf8026e3a	D	1	0	Python syntax:pass	-	-	-
+Modules/hades/worker/HadesCatalog.swift	e98395615a52f1a7328e54c509fab43ba9c6d11b	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesColdConnect.swift	d3b4b8ab26962f2c8ee68f4af40bc067b2acbef5	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesConnectedPreferences.swift	2c0328132a8c05fa342896285229c353ce2736b9	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesDetachedDiagnostics.swift	847305940e29d167a9d34c6bbcfd24520cbb00e0	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesDirect.swift	b2e19a99abed2f97f046d41d633bf726ad443567	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesEquipment.swift	375a6bd8fa4d7a9646960bcc5115994245ec713b	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesExitChoice.swift	f1e2a13c615bc256550ab10aa435d494ce592d2a	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesHeroValues.swift	b9e6c20c3296e5638ffaaaab34078594b9d79288	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesLockRestoration.swift	63e17941a3303cd2f43a2b958bbf28480ecc66df	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesLuaBrowser.swift	eb2c5b5e88044bf0b5a0d306af688cd521f8c659	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesMailboxClock.swift	940df686e6fdf4b8467b34f0268adc39344812d5	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesPermanentResource.swift	e80f9ea9dc05441c83ab512247ac4919d9dcd086	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesPreferences.swift	2d64f1c1421b75f061bedea40cc364e620727e7c	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesPresence.swift	f71fb4c5c67ba43caf23fde85de51291b5a8d203	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesResidentMailbox.swift	b96a11948ca5c45580684823cf4a07ce70533cf7	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesResidentProgram.swift	0f2c9d0abd821d89cd90321d7a67fe77ca97ff9f	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesResidentScene.swift	ca79af40c5919720ec3ae8a63c8c9c6e39378fb1	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesRoomChoice.swift	32a1697822244d71b7e28ca636816c11b103f672	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveAdvanced.swift	6bdc751f6d8bc180b8f72698db40cc45bba03c43	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveAspects.swift	0ae6ba86713cc12732db635d2b4bb855b942194a	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveDocument.swift	788c66fb96d2ea977fe249b859eb5095cbf27e1b	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveInventory.swift	b107b11d6b47d4f378ea07704466673f020fdabe	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveMirror.swift	92832c39e11a868f50c082cd40c0062fff4aa93d	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveNarrative.swift	30ac072d799583387eedf8b2c6977d077ec6405c	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSavePlan.swift	6948629dde37a3c0c30229ae211b3f7827802249	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveProgress.swift	286ecc28558733637da67d503cd8e45834be8f55	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveProvider.swift	f7204522da67d4de3ce5f561358a9f5a46c66189	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveRecords.swift	11168e66b4a368f52b95e035591b9cf14165e492	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveRelationships.swift	3ba6524a6ff0ba1d7ed1a845166a94aa2c0519c4	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveResources.swift	8227398c112df4e58ae3993a15a0b1f1cc84d4dc	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveReward.swift	d1122997f32e181f509f25cda2c7afda25bf4dac	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesSaveRuns.swift	17b8377255573818b17cb72ceca078e6fb4f0abf	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesTraitEdit.swift	132267b56d6fb7eb4bb228b04ec2748a7bede36d	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesWorker.swift	0c5adeab7529e59107f150f184acab858a20602e	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesWorkerRuntime.swift	2ff9c7b2d7d55ba43fc51046449bf88223b8e297	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades/worker/HadesWorkerSession.swift	5bc62836b052018ffbea0924a1d24f07390df808	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/backend/__init__.py	4412b6ca0ac1ff3b761429df45ef427b27d6d546	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/adapter.py	25e4e6ba6e43cf22dc5d9a7603b8ebec9a53b79f	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/catalog.py	5ae3dd815e9c7136e94c74fba1acea59c7b86164	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/cheats.py	314f35be7cd596d019079b9574ac7a408ae097fa	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/command_contract.py	d4617bcee5b170a9c9572be5cc331160ae0d3dab	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/config.py	e3d7dabc972d33031c28b001a48301478e7a89a1	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/desired_reconciliation.py	90c3552cafe1a5230bc19720a9d91756edd5d1d0	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/diagnostics.py	5125c20d760a637244d3a39ec8cf643c9cf910b4	D+E	1	1	Python syntax:pass	-	-	-
+Modules/hades2/backend/error_presentation.py	331ef47e01813fedb621f0234c999d2aabb46584	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/lldb_worker.py	b67984ee757d79d49698bdcd0b11a6d594943f35	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/localization.py	631ecf5caf2e50c202d924d6ba6fa13afe82a9c9	D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/mailbox.py	bfad9daf887950e997fb507e1f0196916158153e	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/native_effect_query.py	722e6e0eb0c03946613bdc87113698f89314e0f1	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/native_library.py	fcde51b617bd38b31ada5b4fc048d4c46692b5ec	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/native_mailbox.py	d54dcddfe03ca36015e3079823b7909ab3340a37	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/operation_budgets.py	8e3dcc45af01fbf090600ef5fd753a22585458d9	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/persistence.py	f756320fb5a637fc8dd1aace208bd61b44cb382a	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/preferences.py	db232c09a16583708874cf4e8be4a376ee5c6e39	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/preparation.py	73b86170cbc11d425da0e7d1e08b54c464cd27e4	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/profile_service.py	b2ae3264588733a41ebda3279dbcefdf620517df	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/recovery.py	110ec7b56093379bf3f8dc22d344636073a2f5c3	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/reply_projection.py	15d000108cb0eb7a86c4aef9f645fc55c72b9591	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/resident_session.py	91e9ceb22e0293bc19197e4d6563ae8779053433	D+E	1	1	Python syntax:pass	-	-	-
+Modules/hades2/backend/runtime_error_presentation.py	69d22315e976b533200f9162bc99cdcb922010be	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_advanced.py	8758007c72f31879eb40ca64c8277c7df61f5f65	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_arcana.py	b4bf6bc053319fb6f04c5d8452b406f4d174efb0	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_container.py	eef55dec0c52b774f2c8959ced62e395c1ade894	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_document.py	617aca73a3ca6f0dd0b93177333c80bcdfa77cc6	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_entities.py	eb87f5a8b5a766f6a05c656ce88122f49de15341	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_equipment.py	657680c43ff6bc29d1fed283637e8a50ced98b18	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_history.py	d2c4dda9da9ba357830fd2a9cdf067aaf6cb41e6	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_id_catalog.py	ca24c706f2e25dbe1b2f5b7303be76989cd97a59	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_investigation.py	4e2f5b31e6d7038e2cd4c601a00574ac146b19ba	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_long_term.py	79df9b174c2c7dcf89bceff767399170635e63cb	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_mutation_utils.py	d504bc08be3c0ba58fa09b1a00d5f5ed44ffe243	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_narrative.py	f0fc9676afacbc4428d53bf8a9d6efc3348a0cb5	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_provider.py	916cc2ffa3bba7e971f50634faaec6ad8960d964	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_quest_rewards.py	b1718f4eed32cb2cb731cf5ce1dea640dbc47950	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_relationships.py	5e71644376760b8cca70a288c72cf94835b77d7a	B+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/save_workspace.py	5f4a6ac382fa4cbf74c22b63582f050eb8306b71	B+D+E	1	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/schema.py	14e7d14df0d73f1a646d900c63f9922973f9ce12	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/terminology.py	36dc6840a9eb3d1051e4fd68bdbbd8e9493c6e94	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/transport.py	e9b881f128a8d3179dbfc3c6d5cc49d78c3ee849	A+D+E	1	1	Python syntax:pass	-	-	-
+Modules/hades2/backend/transport_client.py	8fa87ae73f1ff82242fc2b7ebb4a90124f96bea2	A+D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/backend/vital_state.py	5823da81f73b88920770182755d2dec0eb706bba	D+E	0	0	Python syntax:pass	-	-	-
+Modules/hades2/commands.json	b3f20a2c17d7a9756ec2c587c9691acc9fca8932	D	1	0	JSON:pass	-	-	-
+Modules/hades2/data/SAVE_FORMAT_NOTICE.md	e1ed2576ca1dd66f30b5a0788b2a8bb6df55bc11	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/data/save_editor_metadata.json	35c61d60820027c0a2e4b09eece76b9f62d8a448	B+C+D+E	1	0	JSON:pass	-	-	-
+Modules/hades2/data/save_native_ids.json	81cc96b68c097074f35928f1fae4190eadfc2830	B+D+E	1	0	JSON:pass	-	-	-
+Modules/hades2/data_tools/source_tables.py	e4fd5e6cde693823ce20ed5b0e17063ac3ba3d05	D	1	0	Python syntax:pass	-	-	-
+Modules/hades2/evidence/1.139672-24556151/buff_operation_matrix.md	57692cd6e2b85fb3ccc05078fc85ee7ca39eeaef	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.139672-24556151/catalog_legality.csv	c1dc5f118a33d78a646591d6a6f571a8cf2f38b8	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/catalog_legality_policy.json	eca6a138a5b1460b8b340e367584673e585a475e	D+E	0	0	JSON:pass	-	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/aliases.csv	1a9c36fd73022ad84361e923f9416b53df7ad15b	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/consumables.csv	07b26bafc8aed2b5e79a0bc1a2e9dad346de92ef	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/encounters.csv	d34f9120cc9533472c865ebb332ca44c743acf31	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/loot.csv	0ff12baba351b3fa8b52bf05efa92b8556d7ce71	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/other_data.csv	afc8a786cb4785ae2a4d2e812bdb663906ddac1d	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/progression.csv	8bfcf33dc318036b57782af340aafee374e53511	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/projectiles.csv	eea04817648a39d9513e2c574c6ca5c0e10a0b76	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/requirements.csv	d076af09ce79ff4e410ac52f9443763d90e632a9	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/resources.csv	728cd5645a27cbb4236fbad16cf52c9427b93bb4	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/rooms.csv	5c5df5752bb271890a6a7fee9f6b130c4d8b0737	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/static_room_links.csv	75837911bf17d9c64c07ec2d2ea1a546fa7ab658	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/store_references.csv	b3b63b1e3b0b037bec086cc59a34d8e66e0cf5b4	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/stores.csv	caf0711d7efc04c39217fd046d5933574bccf281	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/table_registry.csv	8b47dbed72927b3ae53b6cf589cad12ab16c1b89	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/trait_references.csv	36429b203cea45786db0be540d004d4eda2d8134	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/traits.csv	0aebf56e277a797e9efd401903c1894609853c11	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/ui.csv	00cb8c4fe1803de86ce31123bc0f231f51167e8c	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/units.csv	c8ff1f4e9874780d72c5eae66865e6d324f3ec02	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/generated/weapons.csv	e5d0e828f7d3c1a7f021483b6d0b54ca941d540d	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/manifest.json	d36ec85d2fe6ce4df17e87b49db2482ecb823e14	D+E	0	0	JSON:pass	-	-	-
+Modules/hades2/evidence/1.139672-24556151/native_interactions.csv	6168cb64e35264f4c2bb702d3d6bd31926f88f5c	C+D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/provisional_catalog_names.md	5399b36ac3dc77da5c1b20d6c1ea4b40f35cb7bf	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.139672-24556151/reroll_ledger.csv	ca10addcef993b789ec9571ebeca930c962dfaf3	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.139672-24556151/ui_terminology.json	8090793565a6b8bc1365d9e81f5703c558c733ed	D+E	0	0	JSON:pass	-	-	-
+Modules/hades2/evidence/1.139672-24556151/well_shop.csv	e05d7ca625f3ee9d2a3e95b37db8e3f38dea1575	D+E	0	0	Git object identity:indexed	CSV table	-	-
+Modules/hades2/evidence/1.143476-25481925/boon_management_effect_naming.md	2b32b368d1e4af4dba72ad5c0bcfbf25aa396bdb	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/current_room_facility_matrix.md	83249968f7c78cdd2d7ff52d66b29993df356b86	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/installed_source_hashes.json	0750b592c61389f571f01186db94081e6fa10053	D+E	0	0	JSON:pass	-	-	-
+Modules/hades2/evidence/1.143476-25481925/narrative_workflow_owners.md	f5ca0dd15ac17b1de96ce69b8b56cd5c45511f4a	D+E	1	0	document relative links:scanned	-	B: delivered edit and qualified reset explicitly differ	-
+Modules/hades2/evidence/1.143476-25481925/operation_revalidation.md	4997120a8631f6b983b6c6ded0bc7b5b84bc7d89	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/permanent_progression_owners.md	0e3fdcc507e102ed604e04730d8f4ceca07f32fd	D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/player_history.md	41d4714cb896fe804feb48097786127f9bbfb660	D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/resource_picker_coverage.json	28c2eed0c315d0c4596fe77808d5008a05587e4a	D+E	0	0	JSON:pass	-	-	-
+Modules/hades2/evidence/1.143476-25481925/save_container_editability.md	c5473821646a00981a2718de3521abc9e8edc055	B+D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/save_editor_field_meanings.md	673be62eff8b1aed19e37780e5a48bd071195820	B+C+D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/save_editor_product_evidence.md	dac00a1e46361fd7d6d62736a8c1ed2d4e741610	B+C+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/selected_boon_removal.md	9a34e0a2083e24577b45f92fdc2078a2f296ab26	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/special_npc_shop_routing.md	57a27f1ab5e52ebf7cc3caab5c8a9d91e69cb363	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/1.143476-25481925/ui_terminology.json	654fe14a2b8ae5b068a58250bec3657516cd8a9b	D+E	0	0	JSON:pass	-	-	-
+Modules/hades2/evidence/1238-bundled-lldb/README.md	d1759e42d507255268168666286e9ee7729f9a26	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/README.md	bd7c3cda7563d3e3c5cd43758c31ed7ecedc71a6	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/advanced-typed-save-editing.md	d1a12715e142b81e2f15f6b35dbe4f22c6194b76	B+D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/boon-source-grouping.md	7afab6b62279ae1a39aed942d992026fee5a1868	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/direct-runtime.md	21e52ca20e6ea97f95c516a2b52cb2b1d4c31f28	A+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/offline-release-rollback.md	773b79e7139cd3ccd15fc0f12154e5026e7e5d2a	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/save-slot-recovery.md	eb76b084769fdd23092f1cd9f7eca20871e43e03	B+D+E	1	0	document relative links:scanned	-	-	-
+Modules/hades2/evidence/shared_ui_controls.md	afee31890b3192b241ca8d07e8aab960b5a4b2b5	D+E	0	0	document relative links:scanned	-	-	-
+Modules/hades2/frontend/Generated/Hades2Command.generated.swift	79022142d5c2772d3fe56b7398bcad7e08206364	C+D+E	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Generated/Hades2Feature.generated.swift	a8df2126f54d1a6b012675285e8a174cfce1bd95	C+D+E	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2API.swift	e0c959464b2ce1541d09ba3c0223cf878e35c7a4	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2BackendState.swift	768efdb2cdd4a8f8d80a0a62140ea21ab8eec4a6	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2Cheats.swift	b9514705498a00676794be8c4b91e54882ae06ed	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2CurrentIssues.swift	9aaa44fcf501a164b42ed9aaa00ce8009532b282	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2MaterialDisplayCatalog.swift	3940f13b874d41181d7db77a404975749d9b7a9b	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2Model.swift	da148ec859b33b5e4cbb714d40705839e2586412	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2Module.swift	1e202863a8011e2a0b1fc0ffdc3e160cb6523db5	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2ProfileSection.swift	38ae85e8781708beef4ddd46c52996e965e985fa	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2SaveAdvancedValue.swift	02c3171ff4dfdfe62b266ee70318b38f414b552a	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2SaveEditorModel.swift	3e198358c9d90aa9d49080db8ae8f07afa22b926	B+C+D	1	0	Swift import declarations:indexed	-	C: independent per-game draft and pending query, historical targeted compare	-
+Modules/hades2/frontend/Hades2Types.swift	065488e22eb8646820c84746770aed474417d92a	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Hades2View.swift	3fa18a9a1b310bc54a700d4a4442a23d5e0b0e1c	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Presentation/Hades2FeaturePresentation.swift	5652c76c894137dcc8b46c58717be5e4a9620a96	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Presentation/Hades2Presentation.swift	9eb41801af1549855f6c399eccfa4e04bb9ed1c6	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Presentation/Localization/hades2.en.json	f49256cc4fd3a6946796fff57c6df52ec17f3ccb	C+D	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+Modules/hades2/frontend/Presentation/Localization/hades2.zh-CN.json	179d8e2fe68dad565f3b550a74ca1e57effd2294	C+D	1	0	JSON:pass	en / zh-CN key & format parity	-	-
+Modules/hades2/frontend/Presentation/SidebarIcon.icns	5d24fd6e417bc938653b4e292384d1ed53d015fa	C+D+E	0	0	Git object identity:indexed	ICON container	-	-
+Modules/hades2/frontend/Services/Hades2ManagementActions.swift	ae6f2526e2653702125ef351c2dfcdc3c6badce0	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Services/Hades2RunLogRefreshGate.swift	d235f926f3caad58cccbcd999207592386905346	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Services/Hades2RunLogWatcher.swift	c6601dcd065703c10b45c2f384a8b8119ad4b997	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Services/Hades2ShortcutStore.swift	1ca089e9fcca26241ebcc7fda931ab0abfe5b63b	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Services/Hades2WorkbenchNavigation.swift	222cb25981729f429a1081665003a226c4e44872	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2BoonAcquisitionPanel.swift	9aa809a7162ee0198c491fa1c5fbdeb23b205e51	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2BoonRarityPanel.swift	fa2e4163d939567858ee58a53d71dcc631d17c8d	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2BoonsSection.swift	71f1752d13f94282590f87072408211a5d5dcfbf	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ChamberFacilityPanel.swift	54bcf490741acc8baa3778691626d3991aeabab3	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ChaosGatePanel.swift	abfb6187ebdad1d006f66f5e6c97834dde4faf7a	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2CommonControlsSection.swift	6c91abdbeba48f65b99724b20371f5521963a0e1	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2CurrentRunEffectsPanel.swift	3c7574c27532b0c0616af80002460368e4dbb31e	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2DraftEditing.swift	521fb24e0b45d4637a6cb90d92699a818033cb55	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ElementsPanel.swift	c6e40ff9c1debc68fe35310c435dd2034bc3cb05	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2GatheringPanel.swift	3c7c6bab5ec043d1f72672938594cbf22ff1c4f1	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ManagementViews.swift	b1ae93d9bbf47d876d6eae95882474b7d76e1ddb	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2OccurrenceSetting.swift	3e317ba3ff350434423bb0968dae2d451f3109c9	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ResourcesSection.swift	f4aa8356f5d1444159c0b92a209c893abc64eecc	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2RoomsSection.swift	5a75de3a8b19b6b75d88b4d3eacb8d83d44000fd	C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2SaveAdvancedValueView.swift	b0656231e1b6d82ac79c41446be5de479a9464b3	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2SaveEditorEntityGrouping.swift	f1f2e09cbcdb226873df2a22588b70c7a6388f94	B+C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2SaveEditorView.swift	6810d4c76c3388537757c7eeeeac1de03d76456e	B+C+D	1	0	Swift import declarations:indexed	-	C: separate reset action versus playback toggle	-
+Modules/hades2/frontend/Views/Hades2SaveRecoveryView.swift	d1a9eeb64008882c2d1542bceaa08852ae4c655b	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ValuesSection.swift	be3f699d0b1e5b3e642bb3d5ef7e4936e5291d98	C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/frontend/Views/Hades2ViewSnapshots.swift	20f8ee40ae095cbdf4ab67f9b72e34864be0c34b	B+C+D	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/module.json	358eb5a794d3f789b5546ac8e0ce922e63845159	D+E	1	1	JSON:pass	-	-	-
+Modules/hades2/native/CommandMailbox.c	58bbac246b554853876a96cc047f94cabb127bc1	D	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/native/DebuggerWorker.cpp	6e4a9e9767e8e3421003ea37b1f163e1b495dbc6	D	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/native/DebuggerWorker.h	e9bd7a6be8fbd1898d0b668ddde6b092d37f0e32	D	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/native/EffectBlockQuery.c	80d45e0f37de3fdc96c07ca3272f735aeb82c294	D	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/native/SupportedBuildIdentity.h	0a11ec3929e87b54bf65efcd40848f8b99622cfe	D+E	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/native/TimeWarpControl.h	3df75d6960e0d7a22bd70f69e637e1e7f8b2fbac	D	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/runtime/hades.lua	4c642bf9590a578854b982a7a6007ad0f00586ed	A+D+E	0	1	Git object identity:indexed	-	-	-
+Modules/hades2/runtime/symbols.json	005ef1a3f8f10fd219b0171b1c77d5f38e659e72	A+D+E	0	1	JSON:pass	-	-	-
+Modules/hades2/signing/trainer-entitlements.plist	3d60e8bd0b94dc3eac1135394bf7229b246a45c0	D+E	0	1	plist:pass	-	-	-
+Modules/hades2/tests/fixtures/Hades2LiveLuaFixture.swift	7331f66b65410a376652fcb532608ff7b05c2a9b	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/Hades2RecordedReads.swift	820ff81bdee07b3a9cd1b98087564acd43337364	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/Hades2SaveEntry.swift	ae01c949f2f6085b625cded9fbb537475fd9e413	B+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/HeartbeatOwner.cpp	9246fa5f48422215f5086575efca0dca9e67b8bc	D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/InvincibilityShortcutMigration.swift	4713342c8ca262eea6f038d39c5229cc8ed57612	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/OwnedHeartbeat.c	eca272189f9d0fdec66639a14f4b28883de5d3df	D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/OwnedMailbox.c	e019833ce0ba0b7ef93feea3ed8c43e0d55a6938	D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/OwnedSpeed.swift	10c5878e1db939f6bed1f359ee45d89d5a6b7df3	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveAdvancedPlayerJourney.swift	8912054f706d4316368102c58174dc0edae24e35	B+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveContainerPlayerJourney.swift	ab062b93425d492cb25eed640ed59fa4c5954110	B+D+F	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveDocumentProbe.swift	a00d5b48a49e5757bd80ff2f5085ac9e61ec4ac9	B+D+F	1	1	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveEditorPlayerJourney.swift	ec887058deb77619b9392bd638bcc6a9c6781398	B+C+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveJourneysMain.swift	e78a4c9f6ae00eb06cb58372c5dbc8c8d006fdcd	B+D+F	0	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveProviderProbe.swift	165aa1e0f8e863b718dde018bffde3e39e8a6f88	B+D+F	1	1	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/SaveRecordPlayerJourney.swift	016f1fee2530dd7010af9f481858d620f41076db	B+D+F	1	0	Swift import declarations:indexed	-	B/C: existing native editor receipt checks	-
+Modules/hades2/tests/fixtures/ShortcutSemantics.swift	0ea919a615c22d364a9c5da712a26409557fa37c	D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/WorkbenchNavigation.swift	c7b5f61daa0426622fa9be0fc86d7ab04a4d1717	C+D+F	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/tests/fixtures/challenge_facility_room_model.lua	f82ed35d02bfdd677f0cf8af7d460f09f25868f6	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/chamber_facility_room_model.lua	d8aa62506806e15b1238621adc6087d66dc63eae	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/chaos_gate_room_model.lua	3d47199d293940f0c83919c0cda2d796a52ad9bf	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/direct_query.c	53ebe19ac0dbb867afe1bbb7f5367224e7aa1a91	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/direct_session_target.c	85672cdec203174199505bd514775c129d3ad888	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/direct_target.c	bb214f7f96544e260d4d8d58973b9e038c3e7fec	A+D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/gathering_room_model.lua	42d751a888038471ba02d2b8a2757888fe039b28	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/gift_of_night_room_model.lua	ddd033d2851262797cf20f51b77164333df64cfb	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/hades2_panels_ui.py	8be05ea0ba71a686e9685c6c257f52bb393e119a	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/hades2_recorded_reads.py	ff285f8fe81028f6792fba918838c359a83f2070	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/hades2_save.py	c5a986848b86f8d8e4a074cccffe9b83e16d926e	B+D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/hades2_save_editor_ui.py	2dc1ac230b0800ba2730b28aae0a551ddbad1d34	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/mailbox_client.c	2d9d2e27a6d89a5f52a5b9114f00971392a3fe7e	A+D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/mailbox_protocol.c	50500a7a4e16c5f0ccbb578d99dfd2bd5d4c31d6	A+D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/mailbox_runtime.c	ae141d71dc55b5d76f18e527932878f0a34146d4	A+D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/native_effect_query.c	05edbd4e2567a33e5cc4eba318f13413572def9f	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/occurrence_routing_model.lua	da294d948f1891984fd34b0b4f9ac3f054830281	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/offline_resident.lua	2825a8d0534224177d01abc762d06536084a1421	D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/owned_hades2_mailbox.c	038b4b4698b1a13983537f92d90ec0b50eb2ca90	D+F	1	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/prewarm_worker.py	8e9397dff604f1ffa9622450cb2612d0de83fa54	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/profiles/profile-v3-0.1.json	3ec118d2d8e0f12010066926366d8e8ccfcc7892	D+F	0	0	JSON:pass	-	-	-
+Modules/hades2/tests/fixtures/profiles/profile-v4-desired-v3.json	06ab8ce28aa61c76fa925e0c087fce73dd5da3e9	D+F	0	0	JSON:pass	-	-	-
+Modules/hades2/tests/fixtures/profiles/profile-v4-desired-v4.json	8d19c2bb859b4a3f55dae4ab3d0c093f6b2d658a	D+F	0	0	JSON:pass	-	-	-
+Modules/hades2/tests/fixtures/profiles/profile-v5-desired-v4.json	00072e7ba8782957800f9d9b23b97b0bbcc8942e	D+F	0	0	JSON:pass	-	-	-
+Modules/hades2/tests/fixtures/profiles/profile-v6-desired-v13.json	9dc2605a6ce48331db5b67e4b2b70b1eb3104026	D+F	0	0	JSON:pass	-	-	-
+Modules/hades2/tests/fixtures/resident_dispatch_contract.lua	1223b63b34ca921b3730a16c0907f89e61a03d21	D+F	0	0	Git object identity:indexed	-	-	-
+Modules/hades2/tests/fixtures/save_editor_player_journey.py	985596bfe0a82da1214fba49356cdd8ef05ae725	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/save_offline_arcana_equipment.py	f6c026233514353235b59f6cac8b7d5621d96518	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/save_offline_history.py	5026d9b454d797bad152f1fd6850214a021aaf3e	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/save_offline_history_mutations.py	b2b79e051b633c6730917c7a386dbd6f6865eab8	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/save_offline_history_scaling.py	0784321c462e35994dd52424b7692bd4a1c78da1	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/save_offline_relationship_transactions.py	5576738461dbd2f6984b3869c3ee5e6377c019a6	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/save_offline_resource_mutations.py	5c9734f26a2b9671ae6f2857d4a2df18b62d3a6e	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/fixtures/speed_worker.py	4013704b5924db88acd3a4864b528f31037d1f67	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_adapter_fixture.py	7e5af2d6ed272b6ac01fd2dd9adaa39e1007ae6b	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_durable_recovery_fixture.py	db44e8cc69c4bb76846618311347ab0741df849e	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_flow_journey_budgets.py	8a0d75efd675bb1249a9278a230b11f1a405cc1b	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_lua_observation_fixture.py	a3b8c0761f02c6bd2c85a696eee2a7da80c326eb	D+F	0	1	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_lua_runtime_support.py	bf3386bfb91dd2d50c32137ae91d3d33cee19d3a	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_native_effect_query_journey_budgets.py	ed6955039f9ce4efa9295121cc526781363842f4	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_offline_rollback.py	4e7b1d0bb9a3de6d51d2b1d9effcc35a2cf49737	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_owned_mailbox.py	1fcd1a1092f116a525fd835313b60827bd70e56c	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_panels_journey_budgets.py	d17b93c074965665b4be6e6bf8772ab0dfd7e228	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_raw_corpus.py	4056cccb2369f8348df9c912b2329cd33d28cefc	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_recovery_oracle.py	24aca399b7193de36e371859140b2c7521e2eacb	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_resident_session_fakes.py	ab2b882bf5ec35a27dda9aad7db7a2b96085791f	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_save_journey_budgets.py	ff5d377aa34e0d66a5b68fc8bd338e83457ef341	B+D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_save_transaction.py	28eacd77733a449da92eee989e1ca3d0f9f71516	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_session_contract.py	482898914d457451fbe51d028deb6bc10479a67d	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_swift_diagnostic_oracle.py	af5b688797078868e3421a1a1a1c80112fc21115	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_connect.py	dc86471679d1642842f6602a53439ff2330c5808	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_legacy_settings_backup.py	4129e2e83b29ce7ea19a013e79cf3914b80bc576	C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_profiles.py	ae9abec56865b06f1079cf639e5c14132932c347	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_recovery.py	b2ba14bf1d444b97475d13d1d90c93a77adb93c0	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_scan.py	c8eb4fab2662c1e4089023d7c3a2c1fa56e74ee4	D+F	1	1	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_scenes.py	225f8b68503cc053c445fd5ab86694935264d953	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/hades2_worker_status_recovery.py	768a62da9f322b2fb9b146602484f65e62f37f32	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/lua_local_reserve.py	f3949aa5b36b48c350f83f2f974e95a2f1c74cc1	D+F	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/offline_lua_transport.py	2325876336feeba51a307ad0889cd1f75ede0edd	A+D+F	0	1	Python syntax:pass	-	-	-
+Modules/hades2/tests/profile_resident_commands.py	29c8aef4c633e71bbcc5d9dbfcd0382c45a4aa29	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/replay_journey.py	4b0027001ef5ca29300003b7a82534dfbce77186	D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_container_edits.py	c8d9e9b744bbdf7d0a5d8d1b8063845aaa614df0	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_dialogue_ownership.py	43bfd061e3c9c8948e0c05380dd60febd076085e	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_dialogue_presentation.py	dd92725b66ea17fcdf070ccfd3368a130865bfe0	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_discovery.py	68b14c805f3acb03d7398938592fb381f14b2aaa	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_edit_transaction.py	ad964cfbde5444be9fa53b59f24ec8b175ca4586	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_editor_adoption.py	043a8407ed3457c59f0dbb6d6ec4d8d6bc9b1935	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_editor_command_contract.py	2d627e7e52979c487acede4f1b9f0d8a6d9ad8c3	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_entity_query.py	4b4260d246a1fc563cdf879b51e4520542c09c14	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_entity_workspace.py	59429f48c1242a99033ffd6cc7c5d1644994b6bf	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_field_meanings.py	66100c34c280895be19d1ac500459af3f02a934c	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_investigation.py	5122995c99b122c3a5a4f4210f3bf0a9af312140	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_narrative_editing.py	34387d545272fda91c7fe3f67e311b36b9ed7a51	B+D+F	1	0	Python syntax:pass	-	B: former positive, ineligible action, basket and preserved bytes	-
+Modules/hades2/tests/save_case_native_ids.py	46fa5c69cfb4fddf3ef61dee76eca4f07f23f6eb	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_native_source_refresh.py	f0cad3628d21aeaa0786509e67065a2e411f902b	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_progression_workflows.py	618abc6b8328641a8b91152a5497e1c5b6ce3531	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_quest_rewards.py	b817012ca02007800e7c423e5755d19dbd5a997b	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_quest_workflow.py	a9bd96a89b343733d800071afeb5e06cb55844ad	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_staged_actions.py	bc61215c949572423a61d07510c604761870480a	B+C+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/save_case_workspace.py	4c8467b1a71f16f89b1adbcf8df4977765c48f7a	B+D+F	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tests/test_hades2_action_observation.py	41153ef1903aa62db02a1a43587c136a572cd8cc	C+D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_advanced_save_mutations.py	912192dc4564bbaffdf91dc3e439d88cff195e5d	B+D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_arachne_costume_runtime.py	8d4b72ef31645af5b2e8a5333a5dbc31b3dca33e	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_cage_reward_index.py	0359f5ff81e3ce1cdb7880594e484aa0ad0ec456	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_cast_recast_variants.py	e05b907988f50f70ecfcccc5e97eb5b78aafc7ad	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_cast_stats.py	c2e17b5074b4a37c3a3ecd463be6e36c45d9a00e	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_chamber_challenge_generation.py	bc2a3731a8123512b8adfa275b06aa245e24c781	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_chamber_facility_generation.py	d817eb9f0f8fc476a81b0b8145b22eb4ba4a33c5	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_chaos_exact_acquisition.py	26a42c7a3640a8b8dc8fba0615071bc964e19a33	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_chaos_gate_generation.py	05b16d0f330abfe78ca925e81bee25b9f972a997	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_chaos_gate_occurrence.py	4961586e3ae369a25dc9cdfa922a22d20a2606b7	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_chaos_management.py	60cbd2d3a2a3a641d947322def67f675d696a9ac	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_cheats.py	28871a8bb576d7fff2b3e25bcc788c5589d45fac	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_combat_stats.py	74cfb61536ff11bd03dc00995bee63666c70816c	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_direct_attach_macos.py	a8419c93f1946e37dcf6106255d73f084d8d8dd1	D+F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_direct_mutation_outcomes.py	e719076f88596ca5fcd19b65e3f66ae910d9408e	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_direct_session_macos.py	db9f20a5b2cef175c06bc6099c002593b6aaf17d	D+F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_echo_last_run_runtime.py	051210b1ac0bad1cf66bda9bda7b5fda8989e946	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_exact_boon_acquisition.py	1a223e5b66323ce9734f5102b18d20ac21e0291d	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_exact_exit_world_actions.py	eb2826b1e347e2abae5c04e0abe1cf83cd1a2290	C+D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_exact_standalone_effects.py	e8cd1fa83c5a22f96f75628664a33b26adab106f	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_force_enable_rerolls.py	11f44b21122c2cb210720a94dae8fe748de3f715	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_force_enable_rerolls_doors.py	360bd1c947d7debb10904717baed4a8fcd33aa03	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_force_enable_rerolls_nemesis.py	d188b5b45717bf217e3a0c647c7a28c577c4c73c	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_force_enable_rerolls_selene.py	4d39aca22ab729cf6fe61deb80834dae23813c7d	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_force_enable_rerolls_store_panels.py	664ddec1fc10ef45facc8fc454d4d9673dfbfdb1	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_garden_maturity.py	98e51bbbb5a6f0173e9163b3b0b0d43296c43a80	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_gathering_generation.py	263e5e29023696a4bf2c6bf6cf54250008879024	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_gathering_probability.py	b8d14ef10a79d1e394c3ee3472ab0313e4dc9cb1	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_gift_of_night_generation.py	f1c5c4e1bc410fa3e5a908684e782ea51a4ab5cf	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_hammer_runtime.py	470fa675fd883d96aceea2d6e60e95e6ef01ec35	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_installed_source_hashes.py	d65e0633f55ddf42589dad9fe600951cfa1fbeb2	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_live_trait_capability_gating.py	5414a35e052597bc0fa85603ff9cae8b8558a50d	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_live_trait_management.py	167f7230a5b06d0a44b896e93542216735d46f1d	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_mailbox_protocol.py	2b3ad33ae0f3452db5781f31089eb8ad04873569	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_mailbox_runtime.py	adf8bf4e622571fb48493765ed2b927de18783b9	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_model_flow.py	bd36a3754d863dae2a148f5e8726e058fa859c6d	D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_modify_exit_allow_and_warn.py	c79b059bfb7cb7afb53fd756f8d462cb1e051fde	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_module_contracts.py	16d9eb4571a328b63c6f318feaa03932a149f4e6	D+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_native_operation_outcomes.py	9f8eec0895e5956fcabc72d04181edea50cdd97c	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_non_consuming_currencies.py	0e095ef518b3a30d32e31af09d1437f5781ac2ad	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_nullable_runtime_observation.py	ee5d45b641862b841ec477940c06082e8e48f1fe	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_occurrence_routing.py	efbd227925bbff89b6c8c41b0ace4d268dcdb860	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_offline_save_contracts.py	f80504ea183e1028795e02f69ff0c66e8f732bb1	B+D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_rendezvous_time_warp_macos.py	2467f8c72d2dc5d81abd14a5cebf6b99ad999b11	D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_reroll_presentation.py	45f5c7e0b9b9b05fc6b6e2047722dcf0fe89320f	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_resident_content_identity.py	e05a876f5419b2eef26014461ff5c0fec9a543e8	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_runtime_compile.py	9f26e200c057325fb8d76c5569e29a14ab0c11c2	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_runtime_recovery_contract.py	be55f32fc7414ed1def2be568f6c0b90995b4243	B+D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_save_corpus.py	934fe37af2bbb2f9e43a3edf7ed8bc4fa9610a89	B+D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_save_journeys_macos.py	1aab51737c861f37eb5db96c7a21c26c269e6bfd	B+D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_scene_owner_availability.py	6dda27af9b29f154c2235757b8240d11261062aa	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_scene_owner_transport.py	73fbc407d0c9e473dbf7326934f1bfa9f12e5380	A+D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_schema_migrations.py	e4395a847113b49f39baeb5534940b4d0adc9c86	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_selene_runtime.py	09acca5a79403e37fa7ab065967e93e4c2532179	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_shortcut_semantics.py	f0545525d4d43c8a0ac798051d959d9eb70ddff2	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_store_reward_spawn_semantics.py	f0aa145ea8e0ed0aa05224ae97590ad8a0c6c290	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_temporary_effect_runtime.py	e01a861302834fbbe0983611f7a5615ea980d598	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_vital_lock_observation.py	e56a7cb2abbda9a4797e69a2d6a3be64a480dbe8	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_worker_observation.py	7b1a75296bb18eb712eb48f24e10c310c6007a38	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_worker_reads.py	0db489d59ada6170210598b38aeae7b8258ef0a3	D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_worker_save_provider.py	33b20b8963938e2cdd1b7ee30b8af2768453b9b5	B+D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_hades2_worker_save_replay.py	dcf778317dfb862dc83522066e3271a7e161e1f4	B+D+F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_worker_save_selection.py	c561d01937501cf0e5071aa16a014ade90b649cb	B+D+F	1	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted macos PASS from real workflow log	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_worker_settings_oracle.py	373e06793bc25692f3a986115b8e83089134c6d4	C+D+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+Modules/hades2/tests/test_hades2_world_actions_not_durable.py	0fb1eb38e6f2ab8b6bd74700c06c9792528bddbf	C+D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_invincibility_hostile_effects.py	28bfc4308a92a86f080bc776a3ca6995f3ef6861	D+F	0	1	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tests/test_native_effect_query.py	fb6d08f38ab2598f45f225ee457248c5dbb4edc0	D+F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+Modules/hades2/tools/generate_hades2_feature_bindings.py	0350581078a348e5a218b798144a56f3b6799f06	D	0	0	Python syntax:pass	-	-	-
+Modules/hades2/tools/generate_hades2_runtime_errors.py	682821d7e0a8ff4dae0329082d285cf460b9c30f	D	1	0	Python syntax:pass	-	-	-
+Modules/hades2/tools/generate_hades2_save_ids.py	e546a40275a25f1c1fb6adeb5ab7ece543394f65	B+D	1	0	Python syntax:pass	-	-	-
+Modules/hades2/worker/Hades2CatalogLocalization.swift	329ad40580d5c3db8fb2b9f68e01506bb87b592b	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2CatalogRules.swift	dc8ff51a3f7e17dc13f4e9bbf857579bdc2345da	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2CommandValidation.swift	75afe6868994354c42336369204ec242345da5bd	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2ConnectedPreferences.swift	d5121601aa8a108837806da7a474fff367865af2	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Connection.swift	b828deae4f714d0a2aaba0132da939d3d9ba3b03	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2DesiredReconciler.swift	b82bb6d68aeef519dea2c40a2b991f7f6a4a07d6	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2DetachedDiagnostics.swift	412efcf06dee7ef69bbf07231ec630dc26b26371	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2DetachedScan.swift	2213a3dbc6f1dff561e768c17da8fdebbb5d69fc	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Direct.swift	254164d9d90a5234488c3d2d21f03bf60736fdbf	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2DirectPeer.swift	a6fa3946fb261a855ac9bd0f96476a70cb62a3ec	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Installation.swift	d518dadf4f7187b44be79a7e5e7ee898232cbb8d	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2InstalledText.swift	f332310fd95710455f5881494009e97cc128e877	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2LegacyData.swift	1a01d958c3cfcf5bd1afecffcc3ea6248da88a30	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2LegacySettingsBackup.swift	41b58bd3f416d29b32ac88ac9f3386c5193c18e9	A+C+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2LuaCodec.swift	74d6b995c93e94328c55d8d1ea2cbb2383fdb2bb	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Mailbox.swift	8aa1a76c9805237368add89623a786a1ac1ff5ab	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Preferences.swift	6c9f9d8ec46430a12be31704089fb3c4819651de	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Preparation.swift	76b7ba02fa0de39db1c9e7bb7d131cfaa95312cb	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Presence.swift	6a95522cd6e1d37759da6d6f45dbf5ccb6be21be	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Profiles.swift	f26066257af42b42bd818b490792b93b84c5f54d	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2ResidentObservation.swift	df98cea0e7555bda12daf43c208aa321b8e5fae3	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2ResidentProgram.swift	b45606999dee360bc57fc6b4f7d37eba31c865f5	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2RuntimeErrorPresentation.generated.swift	6f02886936ccc0929bcbb64f9cf293cae3fe7530	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveAdvanced.swift	c105a95e3752f4f18d4573bb7bca0117b18a4206	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveArcana.generated.swift	36be379f83814cca6301b0c5e82e689cc07c37ad	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveArcana.swift	ab066ca0efe894f86ad24a76d060ad40a1508118	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveArcanaEffects.swift	3d86807b16820f0fca1e1a1b088f98642cc59849	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveArcanaLoadout.swift	18681b15a14a778caf3a9cc8a8d580c29cb13e4d	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveCodec.swift	6a2356547e4f03084b0255b71069046807258756	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveDetail.swift	5acf2394c5f443f6e35e57f5a1166310057b0810	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveDocument.swift	06ec128e28eaf7464e449e9afb52df68f644d9e4	A+B+D	1	1	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveEditor.swift	20513a83150c9cf29573809273a323f36381d1c6	A+B+C+D	1	0	Swift import declarations:indexed	-	B: checked isolated editor query and stage routing	-
+Modules/hades2/worker/Hades2SaveEntityPage.swift	bc02e19e6bbb74a1b5fb6d775266cc121722fd93	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveEquipment.generated.swift	b22e6cb4de07e9bd6677377fbaa6e68e267cd2bd	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveEquipment.swift	91cd85618244ab428af5cb86dd4d8b6f2648be5e	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveEquipmentEffects.swift	19bcfbb1a98936dada50cd55a581f65151680166	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveEquipmentRows.swift	d77d1480dd0f321f4a19d8dc07616ccfd27045d6	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveEquipmentWrites.swift	2b15e8681e393e26444adaca5f58ed9c68628b9c	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveGift.swift	c1ae0c47c3b8489fe7b31ea8293ffa68dbae2f27	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveHeader.swift	5b4fa0a77869a871fc2c2740e93db7dbe4bd20b3	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveHistory.generated.swift	820b563351bb759559a3b0b44b043dc085e8a156	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveHistory.swift	4b18782d0b6556c8af52d243be28cb100b423769	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveNarrative.generated.swift	1f8673310269c15cd017dbcd6f3a23aaa5acbe07	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveNarrative.swift	ea26c0b6df658e9ec866f414897840a7267c3ede	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SavePayload.swift	bc24c107e78bf4ce1f24e10d9478f553f3b06022	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SavePhysical.swift	5697a3f7a36fd4722794fcefd4fbf86aef6229ae	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveProjection.swift	750b8e4d82372b12c0a9f82794c5ad44e14ea36c	A+B+D	1	0	Swift import declarations:indexed	-	B/C: entities, source availability, and independent domains	-
+Modules/hades2/worker/Hades2SaveProvider.swift	4a0b7156b6374ac90dbf950d2732e5dde5d492a1	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveQuest.swift	3059fa863b5b98f391ae8d98cb1a0587de9b4f4a	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveQuestDetail.swift	929e97c29f49c577a0d15f341b60c7072df0c6ed	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveRelationshipLabels.swift	89d00d8bef0bc9fe32399a31cc20fc1519d8754b	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveRelationships.generated.swift	e65402e5f2ac73a2e82bcadae9d34ebbb664ae86	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveRelationships.swift	7321012daf20a6c7039e69ef5e173b6f2cd0dd69	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveResources.generated.swift	094a5597addbbba15dabc4b3c7a55f69fcaacb27	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveReward.swift	97fa54902ab887651c311b139f51a01b8c65ebb6	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SaveScenes.swift	e167e3e74d6ffc7632e423b2d545106ebd2f36db	A+B+D	1	0	Swift import declarations:indexed	-	B/C: qualified dialogue search remains read-only	-
+Modules/hades2/worker/Hades2SaveSources.swift	f05741ea1d15765d05cc60e9db83415de71749e5	A+B+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2SpeedControl.swift	ac812fd04b047a7d8f53e135996eabe74956558d	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2TextIndex.swift	d4722eac396cb7b60db7a5192a7f699736398af6	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2TextRendering.swift	9eacce7db1fc49cdd0a21a3f9dc0119ccc982e9e	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2Worker.swift	ddd606b90939d39b5bc93f30cea306689ff669a4	A+D	1	0	Swift import declarations:indexed	-	-	-
+Modules/hades2/worker/Hades2WorkerEntry.swift	e8d4c1a36a223716b3583cf5e0e843d569cd5b24	A+D	1	0	Swift import declarations:indexed	-	-	-
+Native/CommandMailbox/MailboxConsumer.h	938e71da112195f2b5aad479b4ca5ce35253c55d	A+D	0	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/MailboxExports.h	4e4956972e7d08f492480ec12ef4ac134af123ed	A+D	0	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/MailboxImageUUID.h	90d4336cd2cc35b67546bb61e8fc138ffc968261	A+D	1	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/MailboxProtocol.h	de658fc06e0bf549c39a71cd9beff2280d23068e	A+D	0	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/MailboxRendezvous.h	d32881b1a6b5aeba59c8857a09bc75d23c9a9873	A+D	1	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/MailboxRendezvousProtocol.h	c9f491a26a4f25beec4787168f912579f1c77883	A+D	1	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/SwiftClient/MailboxClient.h	932cd343f6b76bffd9ca63a0500dc58d442f138b	A+D	1	0	Git object identity:indexed	-	-	-
+Native/CommandMailbox/SwiftClient/module.modulemap	59e28e0f0a816f6dcc3cf5f6074f760fb8c4a8bc	D	1	0	Git object identity:indexed	module map	-	-
+Native/LinuxWorker/LinuxWorker.h	a22af0726639b1b1d1cc040b60a2fcec48457314	D	1	0	Git object identity:indexed	-	-	-
+Native/LinuxWorker/module.modulemap	9dad3f8e11b0586706187685b1038100163c7b52	D	1	0	Git object identity:indexed	module map	-	-
+Native/ProcessTimeWarp/ProcessTimeWarp.c	43a6957334eff49b14a86b077926715e5009473b	D	0	0	Git object identity:indexed	-	-	-
+Native/ProcessTimeWarp/README.md	f29ff00dc1c14d261d1884f09e214e2b12d4a2d9	D	0	0	document relative links:scanned	-	-	-
+Native/ProcessTimeWarp/TimeWarpMath.h	78c507ffa8f92ed691f4da9a2c1a02997bb55b7c	D	0	0	Git object identity:indexed	-	-	-
+Native/ProcessTimeWarp/vendor/fishhook/LICENSE	c45bb7c0ffffa506eeb9ea4b93d46f755d235fe4	D	0	0	Git object identity:indexed	-	-	-
+Native/ProcessTimeWarp/vendor/fishhook/UPSTREAM	c9f825530488b7c1e7df6e25d91f5feeb9c18ca5	D	0	0	Git object identity:indexed	-	-	-
+Native/ProcessTimeWarp/vendor/fishhook/fishhook.c	6ba59b2e6b109905ec9b74cfd815b52841038ca5	D	0	0	Git object identity:indexed	-	-	-
+Native/ProcessTimeWarp/vendor/fishhook/fishhook.h	196f03103d2a55f0cec7241134ccb8fb7f5143d1	D	0	0	Git object identity:indexed	-	-	-
+README.md	e6dbfaf97d6c69a30b7ba47bd71854e44d7623c2	E	1	1	document relative links:scanned	-	-	-
+Resources/Assets.xcassets/AccentColor.colorset/Contents.json	8c2d01959d02245110336106234083c520c7fb6b	D+E	0	0	JSON:pass	-	-	-
+Resources/Assets.xcassets/Contents.json	73c00596a7fca3f3d4bdd64053b69d86745f9e10	D+E	0	0	JSON:pass	-	-	-
+Resources/Localization/en.lproj/Host.strings	6a3623ceb123500471e576d04df90cd8690159b1	A+D+E	1	0	Git object identity:indexed	Apple strings resource; en / zh-CN key & format parity	-	-
+Resources/Localization/zh-CN.lproj/Host.strings	cd8e2ab4c56a6835f8e79dd89bdbec26d9309ca8	A+D+E	1	0	Git object identity:indexed	Apple strings resource; en / zh-CN key & format parity	-	-
+Sources/App.swift	12dfb2566a12584e0f6b3f7e83c3ac1eb743e74e	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Direct/Arm64MachBootstrap.swift	06b82a5968179240d4f43b8c1848b9f971813a77	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Direct/DirectBootstrap.swift	f33526b9d446abe963adb2f0d38a24f4feb429ac	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Direct/RosettaDebugserver.swift	eb69df652eee20ca56b3c1640dce63654d408274	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Direct/RosettaDirectBootstrap.swift	f269f4e4179a1207eea906f9c1b83d7ee7ee341f	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Mailbox/CommandMailbox.swift	afa4832674ca9d3e2591ca0270584aae43983572	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Mailbox/MailboxRendezvous.swift	00d0c0d64ab94334d3ca92d576685c104b395bc3	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Save/SaveBackup.swift	26ee8bcbaaa62381b28ac13547326216d15ef657	B+D+E	1	0	Swift import declarations:indexed	-	B: pre-write verified copies and publication	-
+Sources/Backend/Save/SaveEditor.swift	99f603b2facf3b2c0038a4c07ebf9d8617f62388	B+C+D+E	1	0	Swift import declarations:indexed	-	B: active workspace, selected physical target, preview and one-use recovery	-
+Sources/Backend/Save/SaveFiles.swift	064985604c6734ba872c7370a8dffec044b4efda	B+D+E	1	0	Swift import declarations:indexed	-	B: physical file identity, detected regular files and target selection	-
+Sources/Backend/Save/SaveManagement.swift	7d49e1372aa4550d3dd518db1f23a491ce6ae826	B+D+E	1	0	Swift import declarations:indexed	-	B02: staged-state snapshots, claim and cancel	-
+Sources/Backend/Save/SaveRecovery.swift	f2dc4dca9bc0d8ea8f8418a595a7e2f2b3a12972	B+D+E	1	0	Swift import declarations:indexed	-	B01,B03: recovery marker creation, equality resolution and selected paths	-
+Sources/Backend/Save/SaveRetention.swift	2204278008bef7d88484f36823a323f59b26b127	B+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/Save/SaveSnapshots.swift	0d4c6c24884ac474f7833c39b8de1c52520f3ef6	B+D+E	1	0	Swift import declarations:indexed	-	B: manifest and file membership on reload	-
+Sources/Backend/Save/SaveTransaction.swift	44278776658ebc36dc1e1daa2d4b7872553bba2e	B+C+D+E	1	0	Swift import declarations:indexed	-	B01,B03: capture, verified checkpoint, installation, rollback and handoff	-
+Sources/Backend/State/BackendFiles.swift	a9288dde8d8997633461d284b791ba249db43ccf	D+E	1	0	Swift import declarations:indexed	-	B: shared lock and atomic marker replacement contract	-
+Sources/Backend/State/BackendTargetProbe.swift	32c81411c5915709e940ab67c284bd6c97192ff8	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/JournalFormat.swift	f613aac963514bb62181ada62865109805c4d888	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/LinuxSHA256.swift	2ef8895ae86b082ae60f8a3fdb3ab04b31dd0d02	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/MailboxBootstrapPipes.swift	211ad32e8f73abbd88767f21b8e4db69fd3e14ff	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/OpaqueProfile.swift	81f9f98115d199154d3049c2660e2d7e78680355	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/ProfileStore.swift	3b1035f97c11693b5a200247ed5ed7d9aa4ee47e	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/RuntimeRecovery.swift	1d81ce1de5b87bb2b6f3919d215db83d00b89667	A+B+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/RuntimeTargetSession.swift	56a96186eb79193c44c689b08d77a7f7dc894ffd	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/SteamBundleInstall.swift	679b7e8ac32752282cda2b03e6b874638d50b801	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/State/VersionedDocumentStore.swift	51b9317ae248f47012d182cfd648dbfa5d4e4e70	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/WorkerAdapter.swift	5d9231f1958a03a2e34da0338f5c76bbafce6aeb	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/WorkerMain.swift	7399b57c0981e0f50ef039ace838e66343eca883	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/WorkerRouter.swift	d8bfcfe273bb7a34bad0097431d2edfa98080b8a	D+E	1	0	Swift import declarations:indexed	-	A: post-dispatch reply encoding and one-result caching	-
+Sources/Backend/WorkerRuntimeSupport.swift	83ffaa84b5ee87e77224f803c1d39a67cac6a6f1	D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Backend/WorkerSave.swift	5070e038eb58567044f968e0005463e7ec790067	B+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Cheats/TrainerCheatDefinition.swift	a348b12ca243058b1e3323b1971a81d63014925a	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Cheats/TrainerCheatRenderer.swift	6ac2303b2a2e7905c718b1d4bc299976b8c520ce	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerConnectionPolicy.swift	98c2f500521e221022b3f894a97de0c79534e3fe	A+C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerDiagnosticsService.swift	c0fc1bcb558f938bc8756a780507c25deb54bc5d	A+C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerFeedbackCenter.swift	5b1c4d5136ffdd7c7b6faa030cdfd01d44f7007e	A+C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerGameContext.swift	23ce32b49ba765f652b4c02ed6041c0fc9435b7a	A+C+D	1	0	Swift import declarations:indexed	-	A/D: target ownership, stale replies, projection	-
+Sources/Core/Host/TrainerGameModule.swift	3b7291e1cccc64ee27cbfd7ff89f84693e7e344d	A+C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerGamePages.swift	e3ad9460d1a4108426c9a3973385fdd93e2c540c	A+C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerHost.swift	49db892ced3190845e6d569726bad3240fcb0294	A+C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerLocalization.swift	208a1eae4f801c20cb1319b00052e14ae63e2b74	A+C+D	0	0	Swift import declarations:indexed	-	D: Host strings dispatch and argument substitution	-
+Sources/Core/Host/TrainerModuleResources.swift	1fb3af68297c69add8403083fa8c1611c0ea4398	A+C+D	0	0	Swift import declarations:indexed	-	D: actual indexed-placeholder grammar used by bilingual tables	-
+Sources/Core/Host/TrainerRefreshEdit.swift	59912b31df159eef570f11b5863da853ce13dd87	A+C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Host/TrainerTargetOwnership.swift	90a5629e3196db2fe25749075f94ccce40f0c7c9	A+C+D	0	0	Swift import declarations:indexed	-	A: ownership key, process lock, reported PID and descriptor lifetime	-
+Sources/Core/Input/GlobalHotkeys.swift	2ea27f8f757553c831e92b6185a1626301748c1c	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Input/HotkeyChord.swift	efc2b5c7119ffb640c589f126d22f7cc7ca26b93	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Input/TrainerHotkeyFeedback.swift	b2683a1e6e5d43db0236836f7f8f230156d2fb7e	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Input/TrainerJSONNumericInput.swift	76ad646c4609a2da40bf56cbcbbb52b352ad9247	D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Input/TrainerShortcutCapture.swift	53175bafd02d9f0ed0dff0349520a4aaa3b80830	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Input/TrainerShortcutStore.swift	22e3d550425574353d08a0f9163ad968bd36ac24	D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/BackendClient.swift	77fe07031fdeca4754229856d21e65ba03b627dd	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/BackendProcess.swift	cf208b2384142e35c40f4665046e5ffdf54ab8e3	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/BackendWire.swift	fb0aac36760960f2f16ca5f8aab1380d4717c0f1	A+D+E	1	0	Swift import declarations:indexed	-	A: reply framing and ownership	-
+Sources/Core/Runtime/DevelopmentWorker.swift	3a05b48201b1db8f51855c7cefebccc0b39d2beb	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/TrainerBackendSession.swift	70aba19a7da6845a70392f87b4733218c87d4ecd	A+D+E	1	0	Swift import declarations:indexed	-	A: ownership admission and restarting the worker versus the target	-
+Sources/Core/Runtime/TrainerDeferredReadinessGate.swift	f84580512cc673f24fd5e18e96a472393d35a6d4	A+D+E	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/TrainerDesiredIntents.swift	fec5c47f0481b8ce13740b12ba73b277659d6db0	A+D+E	0	0	Swift import declarations:indexed	-	A: latest-intent queue and cancellation	-
+Sources/Core/Runtime/TrainerFileLogWatcher.swift	ab7a6a7ebd9cb6751cc6d46bcbe38572e9e0b781	A+D+E	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/TrainerJSON.swift	f1520801149de4bd40ddee588a06190d0eb496fb	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/TrainerLogSink.swift	940b0b3cb14587c60568ab6e1d45f44816eac154	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/TrainerTargetExecutable.swift	0d6272682a3bcfb776bbfa82d3daf192c1f11eaa	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Runtime/TrainerTargetProcessMonitor.swift	177c1c67a515926e4825394c591625f0ed0212a3	A+D+E	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerSaveEditorModel.swift	36fe7d23b1c2cb755dad2ddb8ae4b6b507952c39	B+C+D	0	0	Swift import declarations:indexed	-	C: close interlock, selection and outstanding query state	-
+Sources/Core/Save/TrainerSaveEditorReplyCoordinator.swift	92cced8928613a7096fe6335de628c656d938ae4	B+C+D	1	0	Swift import declarations:indexed	-	C: retired in-flight query versus unissued debounce	-
+Sources/Core/Save/TrainerSaveEditorView.swift	eaee71526824836053d69d60f615991d33081a47	B+C+D	0	0	Swift import declarations:indexed	-	C: dirty-state dialog, confirmation and close callback	-
+Sources/Core/Save/TrainerSaveManagerModel.swift	42f0b734dfb902eb35cfd554e71fdd73ffc4a7d7	B+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerSaveManagerView.swift	d1a750ab15c19f7dbe66c38cca6c64dbc2008a7d	B+C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerSavePathValidator.swift	26e5fd4f2aaeb388e517483cec61bc40a53e4ef3	B+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerSaveRecovery.swift	d667064940b1877ab94a6916c239172023a7bc89	B+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerSaveRetentionSettings.swift	8e82107a1210085f9f2ed6526453a1064941c3b9	B+C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerSaveTypes.swift	b1920bfd4b0d297f915926f2d297fed93aa03f4e	B+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/Save/TrainerStructuredSaveEditorClient.swift	b8096939b888ff93147cc0df2c1b5a97d2b51d0f	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerAcquisitionPanel.swift	a10d7d56d4b9fd264eeec7e51711248a4021cf72	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerDiagnosticsView.swift	499191ab8b64e0b4d13fd5d05cbcd5a302f10837	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerDisclosure.swift	c60b4c688be42dc8f9f844d8f1a79d39e6795076	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerDualInlinePickerLayout.swift	163b62591786c592847457f2f3ebe07a7440be9b	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerDualPickerActionRow.swift	c84d4d010693283979ae272f44575c16d3571422	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerFeatureControls.swift	997943050247db9f759fae1ba3f60894603e8662	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerListControls.swift	2dcff32d49c9450c93c6de2ac9aa2a11344e1dd4	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerManagedRowLayout.swift	4c8d6a95a44fe40f1fb9b3c0575143e5c51c8778	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerManagementGroups.swift	3d34fee28ec30ef0dcf974eaef8c94932e847b37	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerMetricGrid.swift	8b1123300612ef81546386c91cbe649b439a3ca4	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerPercentageSettingRow.swift	9a501fe5afd9ca27fd9b085018b70161f561d369	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerProfileManagerView.swift	ffa4c6e8e084a66f93d43791525a57d56b4b8afd	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerProfileSelection.swift	cb14a27f3a3e495600111dfb8a573f79822c303e	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerResourceControls.swift	ba48efa42ce15c7bc966d1c5f10cc647873141ab	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerSaveEditorShell.swift	0ecfeefa199a966e5e8d362bf0d8215a360af45d	B+C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerSearchField.swift	275604cc011bbb3af50bb16921f6866c58e197ab	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerSheetLifetime.swift	20a7ba4590992485183b42ee0ddd9b74fd82c810	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerSheetScaffold.swift	5655f922d75945d4e0f74e9e3d8693455dbebf19	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerShortcutSettingsView.swift	86878bd8d3c55769f6d3e0d1bfc65ffef3364110	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerStatControls.swift	2976754dddad88a8c3440b702d288847d48e2c09	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerStatusControls.swift	d74bba79141d20371e8a8db71d608b2932dca7b5	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerTimeWarpRow.swift	cd7b67519004494b8c3f991ef5662c2837aa6033	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Components/TrainerWorkbenchSearchField.swift	ad271b0751b74dedcea1c45778cdc3f4d6b56241	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerBadge.swift	9880b42961c5da47ef24c8662e238087926a83bd	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerCard.swift	36519c37d88a32ea23e991ea673119358b7cc322	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerField.swift	a65d00da0dd8f67231b465dda1540048f51cd9db	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerGlyph.swift	48f659fe7ee57e8e8c38dbfbfe2067241ccb0ab6	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerGlyphPath.swift	85ab24b4b1f321a5926d1b226de5af628797c8a7	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerMappedSlider.swift	80dfb8d9f845905c55c5c118738f3f3e31bc3235	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerMessageBanner.swift	e5516de0a180b0fb741a1c88816a1b8bcc417c42	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift	4f7fbd47944df8e88057361abb5789f3d1a4dde6	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerPicker.swift	3808735761dc1b9a665e2ce52014af75e85235b0	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerPopupDescriptionHover.swift	4e6e2a222d5950091ae4f68383851ba76b0a7b7e	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerRow.swift	5ce94c23d12e99eb4397a782dd12598401105d22	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerSliderMapping.swift	5ce69d7398b70fdece6bf0891cfd5f48cd86b94a	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerTextField.swift	5a8042ab4f2c3a7191d0626da81840a6360f4d9b	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/Primitives/TrainerToggleControl.swift	8c53f5af49ce7d1d0268d9ca8221509f33bc5fb0	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/StatusComponents.swift	1eef4e132befefb2f61c71585f4747a622c4af7a	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerCurrentIssues.swift	fe857f7bec9156f898523eb6be18f053c3eb648a	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerFeedbackOverlay.swift	4447fb201733f759e3091ab70749bbf769bfe976	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerFeedbackTiming.swift	3f13a6a3f3a99fe805efdd1f227a1068e16fac89	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerMotion.swift	ac4368f6e5249327baaaa0fcea57a34b216de1f4	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerObservedDrafts.swift	0fdf6c310d02131a9b99464008f03df2679fe7d7	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerOrderedOptionReconciler.swift	adf54a45fcd1df64c6bc8cdd2996a524b2f7b8c4	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerPickerActionLayout.swift	68c3ee0bd1859e09bd59e19bcc35692e7c4a6b31	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerPickerActionSizing.swift	910981bf1afeac073e03ca7335e6e04619ba20c9	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerSectionNavigation.swift	c6d3fa896d70d59dda09fbae63367c8d95453248	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerSectionScroll.swift	9eae9948ad661cbca0a1c6169e525af22b0c5398	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerSemanticIcon.swift	9d882590c44a7a9c6f796265994e55dce1fd5efe	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerShell.swift	dfaa3f50134a083011cc424ae8a897cda05a02ef	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerSidebar.swift	8af208a44f87efc1f78e356b5fe15e21818b3bab	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerTheme.swift	eb1f6d983b0a3b8b44f125d58cba1fbe0b3b445c	C+D	0	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerToolWindows.swift	3ad12869451d4f8c65c74dbaf732dda3b6d8076d	C+D	1	0	Swift import declarations:indexed	-	-	-
+Sources/Core/UI/TrainerWorkbenchSearch.swift	7aceb85c5ecad755af61f5f4739e6f1a27b80981	C+D	0	0	Swift import declarations:indexed	-	-	-
+Tools/build_inputs.py	27bd201e750e24e9a61dedaeb6853d64ea8f1e89	D+E	1	0	Python syntax:pass	-	F/E: manual source inspection	-
+Tools/build_module_native.py	691bcd308e7f616ba8823a61d34b6d1077a776c8	D+E	0	1	Python syntax:pass	-	-	-
+Tools/build_swift_worker.py	f5297865b485dc3cc4c3c812bc249dc3a5ff993f	D+E	1	0	Python syntax:pass	-	-	-
+Tools/bundled_lldb_runtime.py	2261df1a3348e36b8e6790bb2ff6d59ebeae1a83	D	0	0	Python syntax:pass	-	-	-
+Tools/ci_linux_only_tests.json	ff9e90d5d1cf708abd57711ccbbc9b6aa47ff6d7	D+F	1	1	JSON:pass	-	F/E: manual source inspection	-
+Tools/ci_prerequisites/lua52.sh	d0af6f5b79c3ffb79b26d89da4f8f1b9a9b90399	D+F	0	0	shell syntax:pass	-	F/E: manual source inspection	-
+Tools/ci_prerequisites/python.sh	97eff88ae755135aa1311b32d3c53b9ca7148387	D+F	1	0	shell syntax:pass	-	F/E: manual source inspection	-
+Tools/ci_scope.py	3cb26f344b4c79e2d728439be2293142acecffa7	D+F	1	0	Python syntax:pass	-	F/E: manual source inspection	-
+Tools/clean_signing_metadata.py	d5ca05702ffb22e4aadb0426ecff1d88c0b32135	D	0	0	Python syntax:pass	-	-	-
+Tools/command_metadata.py	44e436a7ec7741806a554054a52a2022daecf65a	D	1	0	Python syntax:pass	-	D: command structure and generated contract ownership	-
+Tools/generate_game_binding.py	a4301a16a0d507eca0d9b5d51e083fc571aa4316	D	1	0	Python syntax:pass	-	D: selected products and Reference binding	-
+Tools/generate_module_commands.py	6a8a1deea1536d9edbde3ca7881a240a6ac1dc31	D	1	0	Python syntax:pass	-	D: check mode and declared owner of generated files	PIN local command/entrypoint PASS
+Tools/headless_worker.py	18da09c014b0334c0088bcb12790a703ddd5ed2d	D	1	1	Python syntax:pass	-	A: disposable worker receiving immutable command receipts	-
+Tools/lldb_deployment.cmake	27b48536bcc062abd084c02d078b7fc3b9b17e2d	D	1	0	Git object identity:indexed	-	-	-
+Tools/macho_uuid.py	3daec8d00c6b05a3cac5585c07d085d4dad51e8d	D	0	1	Python syntax:pass	-	-	-
+Tools/manifest_contract.py	fa41d15422ffe0ee75f69c7986c247ce150465bd	D	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line)	-
+Tools/module_inventory.py	20955a34bf5a9a99a12546fb0026dd6a79d2e521	D	0	1	Python syntax:pass	-	-	-
+Tools/module_support.py	632d7b4cf845bdea11f2b1b8bbf1cfd0901dbc1c	D	1	1	Python syntax:pass	-	-	-
+Tools/native_lldb_candidate.py	d59016c98840a9a700de48a67ef1a233c0f65f8a	D	1	0	Python syntax:pass	-	-	-
+Tools/native_lldb_sources.json	411e2c47a5d733bca5057416a2e313268f9ad85a	D	1	0	JSON:pass	-	-	-
+Tools/offline_replay.py	604bd9481034a15b7a079fa439f1ec225ed15a3d	D	1	0	Python syntax:pass	-	-	-
+Tools/package_app.py	a4fce346509d949c8d2dbe91fe7c89459ebfe525	D	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line)	-
+Tools/product_support.py	3c3cac927bd4f02596c6523fcfceb579bf2223eb	D	1	0	Python syntax:pass	-	D: declared product dependency graph and normalized source ownership	-
+Tools/publish_module_build.py	dfc0c7db3461a86d609a1fb0dd1203469cdff7df	D+E	1	0	Python syntax:pass	-	-	-
+Tools/python_runtime.json	14e5a792f8271a69574322d194ea135798e151ab	D	0	0	JSON:pass	-	F/E: manual source inspection	-
+Tools/python_static_checks.py	b6448d268b37fdbb0c0884e215dbb7182924dcd5	D+F	1	1	Python syntax:pass	-	-	-
+Tools/python_static_requirements.txt	7f4e684ff4b0aa8e44d291a80e5f76fa7ed4bb19	D	0	0	Git object identity:indexed	-	-	-
+Tools/run_backend.py	401da5e4a812d896690a2b42ca134d7e5c4fe125	D	1	1	Python syntax:pass	-	-	-
+Tools/run_linux_checks.sh	5c8f8c5e31e33351527615c5b7a2164e377c37e3	D+F	0	1	shell syntax:pass	-	F/E: manual source inspection	-
+Tools/run_macos_checks.sh	bcc50910a3c3868024a2b943f0b7b6c9885f5546	D+F	1	0	shell syntax:pass	-	F/E: manual source inspection	-
+Tools/supported_build.py	98b2e4f5ccb65dc578d2afc56900b00aed1f88b1	D+E	1	1	Python syntax:pass	-	-	-
+Tools/swift_build_cache.py	5df0be275c91aaa707a22bd1ea42c74c602bb527	D+E	1	0	Python syntax:pass	-	F/E: manual source inspection	-
+Tools/swift_module_layout.py	53f15c513cc09cdb31ee3fb5f0577e32c9e2c1d3	D	0	0	Python syntax:pass	-	-	-
+Tools/swift_worker_development.py	1a0fb9fb006f52d8977522b81ab1f172b3abb36c	D	1	0	Python syntax:pass	-	-	-
+Tools/test_platform.py	4f69237dfc1778846c6d3617d8e50b5b6618a298	D+F	1	0	Python syntax:pass	-	F/E: manual source inspection	-
+Tools/validate_game_module.py	29b57ef0cb88ca3f58498dcb1e38a0519d5630ec	D	1	0	Python syntax:pass	-	D: manifest validation and command contract render	PIN local command/entrypoint PASS
+Tools/verify_module_build.py	5660b10b8e55d704f28698dc451ded0d6a610b4f	D+E	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line)	-
+Tools/verify_release_handoff.py	118e43e2b307bdc8b5dd62aeeaf035bce69b6e1f	D+E	1	0	Python syntax:pass	-	F/E: manual source inspection	-
+app.json	2af3609849a805a2e28b1e151e1aac33046adbe5	E	0	0	JSON:pass	-	-	-
+build.sh	5a5ff0ed98cbb14eeaf3551ddc6ff455dd52b9bc	E	1	0	shell syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line); D: declared product imports only (lines 161-211)	-
+docs/development/game-module-standard.md	d6d4ce3c0e14a71b3a9ac4d64766f9106a8647fc	D+E	1	1	document relative links:scanned	-	D/E: former ownership-entrypoint link	-
+docs/development/hard-ui-specification.md	5b0bd8d71eb631844776a9423e73342781273034	D+E	1	0	document relative links:scanned	-	-	-
+docs/development/headless-backend.md	e05899b451bf3303f2ae17d9b70f0f1998be3d2f	D+E	1	1	document relative links:scanned	-	-	-
+docs/development/official-picker-description-audit.md	ad9674702c6a48789d3e96718554c9bb953dd59c	D+E	0	0	document relative links:scanned	-	-	-
+docs/development/release-checklist.md	8c6fb07e1f811f1d0290318d728579cd08ee0ed4	D+E	1	0	document relative links:scanned	-	-	-
+docs/development/supported-game-build-update.md	007a5d93782368d112640f92ff4e4cf9feb16867	D+E	1	0	document relative links:scanned	-	-	-
+docs/development/swift-save-worker.md	ca6cafe136bbe2023651cf0e55c70563d2bc01c3	B+D+E	1	1	document relative links:scanned	-	-	-
+docs/development/worker-loop.md	b9af735f5d2dce39325edd3423fe219da74cee1b	D+E	1	1	document relative links:scanned	-	-	-
+docs/reference/core/automatic-backup-retention.md	463056ad912d20d372a3b769fed40e1faab0c344	B+D+E	0	0	document relative links:scanned	-	-	-
+docs/reference/core/backend-test-inventory.md	893b04a4360c8ee5a98c0e1a23da5d0a8e8c81be	D+E	1	1	document relative links:scanned	-	-	-
+docs/reference/core/lldb-worker-feasibility.md	42ef4ade374afb11bc18e46899e6bd93f519261d	D+E	1	0	document relative links:scanned	-	-	-
+docs/reference/core/management-workflows.md	5f25a32f927108bc10e4a2443df0f4723030bddb	D+E	0	0	document relative links:scanned	-	-	-
+docs/reference/core/release-candidate-smoke-2026-12-16.md	4b4ab6b63453276e9c572e2097d4f7057070bda5	D+E	1	0	document relative links:scanned	-	-	-
+docs/reference/core/shipped-python-footprint.md	a1d00a7af445023ccf7359da33a61d5c8e297dc1	D+E	1	0	document relative links:scanned	-	-	-
+pyproject.toml	ed53827898e28c173a462a46275eee434efa6145	E	1	1	Git object identity:indexed	TOML syntax	-	-
+tests/cheat_catalog_contract.py	12a211a5571d625f0bef3f16b16ab8ca0824db1d	F	0	1	Python syntax:pass	-	-	-
+tests/core_journey_budgets.py	bb0a14612e47d00ece0f440e0d631b839826e8d5	F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/backend_receipts.json	68d25eef8415a28897443c184fa992c833fe447b	F	1	0	JSON:pass	-	-	-
+tests/fixtures/linux-headers/zlib/module.modulemap	1034e5090aa0391633ada8f13ecde2fb1e4991df	D+F	1	0	Git object identity:indexed	module map	-	-
+tests/fixtures/linux-headers/zlib/zlib_shim.h	4470a1fd4e59600a6fc98fff51ca226499212b05	F	1	0	Git object identity:indexed	-	-	-
+tests/fixtures/lldb_worker/baseline.py	2b3f3c1a73a2cd507a4c42ccf91c22583bd1a526	F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/lldb_worker/heartbeat.c	9c9a7f261bc036ff716291110d8483f564987cc7	F	1	0	Git object identity:indexed	-	-	-
+tests/fixtures/lldb_worker/measure.py	63bea2836e5be261a2beb3f3e505fa7ce396e633	F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/lldb_worker/survival.py	be7a90fa48f3b8b6527da6d86bdbe439e0db0c0d	F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/lldb_worker/worker.cpp	8a858297fd32d0e68d5d7d29e946a1ab87adb7c8	F	1	0	Git object identity:indexed	-	-	-
+tests/fixtures/reference_fixture/AdditionalSaveRetention.swift	3d620964027cdbf8c406b63d4343b18bc5b6a849	B+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/reference_fixture/BootstrapProbe.swift	9b25376f54d58cb6d850a24fb45d1aa81dedd6ae	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/reference_fixture/HistoricalReferenceSave.swift	60f2dbfd57f4036289213cbb8b4766e0466972a9	B+F	1	0	Swift import declarations:indexed	-	B: byte-oriented Python-era goldens and restore	-
+tests/fixtures/reference_fixture/HostProbe.swift	a89b0e8e42446acff42e910c7d2587baeb6a73db	A+F	0	1	Swift import declarations:indexed	-	-	-
+tests/fixtures/reference_fixture/PairedSaveDraft.swift	db36573d903e96b4aaebb36bf7aa6602923d78c6	B+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/reference_fixture/ReplayAdapter.swift	e22545b3cd56f3b32caf1ac016acc7c136b3e6fc	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/reference_fixture/SaveTransactionJourney.swift	b4ecb82c7f35ccabb72f92342d21d26563f33c56	B+C+F	1	0	Swift import declarations:indexed	-	B: existing killed/interrupted cases vs fresh observation and early capture; F/E: manual targeted source inspection (not full manual review of every line)	-
+tests/fixtures/reference_fixture/WorkerSaveJourney.swift	d75d97b08d89f5215705500ca92f9c39c37934ee	B+F	1	1	Swift import declarations:indexed	-	F/E: manual targeted source inspection (not full manual review of every line)	-
+tests/fixtures/reference_fixture/historical_reference_save/README.md	64e0d5230537b9688f9bbf9bfc6e32934ede9c22	B+F	1	0	document relative links:scanned	-	-	-
+tests/fixtures/reference_fixture/historical_reference_save/provenance.json	b2a5c0a5ef8e3012373b5a407b9dcb997e955a4c	B+F	1	0	JSON:pass	-	-	-
+tests/fixtures/reference_fixture/historical_reference_save/python-pre-apply/files/main/Slot1.json	6464dd98cef310b81a09abc8255f326488b7bdab	B+F	1	0	JSON:pass	-	-	-
+tests/fixtures/reference_fixture/historical_reference_save/python-pre-apply/manifest.json	6878baae9386e8d1b8ebd823babd0a45fa59c274	B+F	1	0	JSON:pass	-	-	-
+tests/fixtures/reference_fixture/historical_reference_save/python-pre-restore/files/main/Slot1.json	2dcf525ca6222fab6ba82198f16b1861d87d0b5d	B+F	1	0	JSON:pass	-	-	-
+tests/fixtures/reference_fixture/historical_reference_save/python-pre-restore/manifest.json	89a8a004011961489c038c85d0e4db24d7fb18cf	B+F	1	0	JSON:pass	-	-	-
+tests/fixtures/reference_fixture/mailbox_target.c	54ad007e0e46916aa7cefd01578939318b2aa75b	A+F	0	0	Git object identity:indexed	-	-	-
+tests/fixtures/reference_fixture/worker_exchange_probe.py	aa40d0399c49874f87aec74ae7e50d7c4ccb816e	F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/reference_fixture/worker_framing.py	d3496d6f75cd3843a612e207000426c32f3944d9	F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/reference_fixture/worker_recovery.py	b9638e612fee9858518a67b6f2bf6b2dd9140fc6	B+F	1	0	Python syntax:pass	-	-	-
+tests/fixtures/reference_fixture/worker_storage.py	e6490db003f7b160cc45f61321a76d571a7bd9cb	F	1	0	Python syntax:pass	-	B: exact target and neighboring bytes after process loss; F/E: manual targeted source inspection (not full manual review of every line)	-
+tests/fixtures/swift/BackendHostLifecycle.swift	8852d7d41919b26fb22d74b39953047fe3a86894	A+F	1	0	Swift import declarations:indexed	-	A: actual mocked owner branch, session epoch, offline admission	-
+tests/fixtures/swift/BackendProcessLifecycle.swift	84a0bbb000e2d5c12ac9ef24c53347be2ba57f82	A+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/BackendTransportLimits.swift	beaced8cababf384329680aa7df722f002bf0ae1	A+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/BootstrapChild.swift	39c88012b1c044f0286cddbc71961eda350d8642	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/BootstrapPipeProbe.swift	cbdf993d84dbf6475223da3ab8a59ace180a5181	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/CoreShortcutContract.swift	633dee9e1115117a49d4aac9e2d50a746d708718	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/DevelopmentWorkerRestart.swift	e972635c6512d54752b663bf4a1793de010f0fb8	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/GameModuleDescriptorStub.swift	778507111a7e348d4e5409abd5b31f47ec739473	D+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/HostFeedbackDiagnosticsJourney.swift	fc144804aaa260119893bb49726b37dac8f8922e	A+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/HostLocalizationBehaviorJourney.swift	5de3cd95fcf082baf3a1077baf1e25776b9d2623	A+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/InMemoryDefaults.swift	deb7b38b632a6659a5a07dd1982fbd06ad606ed7	F	0	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/MailboxClient.swift	51b1946baa8793bacccbfc1ae272e8da681d19ba	A+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/NativeAccessibility.swift	cbcee01122d5f2cfebc6ce92bb5b8a42943648b2	F	0	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/RuntimeLifecycle.swift	e09688cc184229c37b82f1cf25e5b78862a2def3	A+E+F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/SettingEditPaint.swift	a33a511594dcfcbf4a4dfcbf767b81df5084e686	F	1	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift/TrainerBackendFixture.swift	d2b9af9abf36f0ee67c1a3cc1fdae23dd2213d2e	F	0	0	Swift import declarations:indexed	-	-	-
+tests/fixtures/swift_host_transport_peer.py	4de4c04e2ff969ac3e00c95aa1d940336b24c3ba	A+F	0	1	Python syntax:pass	-	-	-
+tests/headless_backend_fixture.py	18af6a5d560cdef0fcc2db3f87444685769c91e0	F	1	1	Python syntax:pass	-	-	-
+tests/legacy_command_metadata_parity.py	31038ccedcea8d4068e1ad330bf4feb0b5528e58	F	1	0	Python syntax:pass	-	-	-
+tests/legacy_module_contract_helpers.py	7903790a5fe2a86304e88f24b7bf8f026ad71bb6	D+F	1	0	Python syntax:pass	-	-	-
+tests/lua_native_prerequisites.py	2f3f1c031375e602d20650c205b858c823f9f7e9	F	0	0	Python syntax:pass	-	-	-
+tests/lua_recovery_contract_helper.py	260b45ccfa932ee4148b2547849e571a9e921068	B+F	0	0	Python syntax:pass	-	-	-
+tests/lua_runtime_support.py	5eab02704af656e5f37e96eb3870837a55144620	F	0	0	Python syntax:pass	-	-	-
+tests/macos_fixture_policy.py	2b792e8fd22c90f7d0f26734d79100577f9b60ea	F	1	0	Python syntax:pass	-	-	-
+tests/macos_fixture_watchdog_reporting.py	b7968375c6411855803262d3906447ddcdf0de0b	F	1	0	Python syntax:pass	-	-	-
+tests/macos_fixture_worker.py	51e47edf801a636df8aeccaf2fc9cbbbe797165f	F	0	0	Python syntax:pass	-	-	-
+tests/mailbox_rendezvous_control_fixture.py	7d11e918aa32ce9c29e654149db32097aafa9f1d	A+F	0	0	Python syntax:pass	-	-	-
+tests/measure_worker_loop.py	18d8d0f62c333323da703901a7db88ff8132f923	F	1	1	Python syntax:pass	-	-	-
+tests/module_contract_helpers.py	4a363135931ef4030b335839faf2dd66eecc9db4	D+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line)	-
+tests/multi_game_context_harness.py	80873c26cd922104d859c951a850132980e82b06	F	1	1	Python syntax:pass	-	C: previously dormant cross-module mounting and view identity journey	-
+tests/operator_diagnostic_checks.py	5a2d5adc1974a4a5d6daa290424a7c6928d3273f	F	1	0	Python syntax:pass	-	-	-
+tests/persistence_test_helpers.py	179c5607f8bbdfc53770d69fe8fe4d516a732246	F	0	0	Python syntax:pass	-	-	-
+tests/portable_worker_fixture.py	33acb0273031a3ba95d67708ed5b6736776612bc	F	1	0	Python syntax:pass	-	-	-
+tests/reference_command_metadata_checks.py	0e2f3413bf5dc60be573a7642688ac3d88658b3e	F	1	1	Python syntax:pass	-	-	-
+tests/reference_module_project.py	a01444e48a91ca1b21190ad62c52200b9c514293	D+F	1	1	Python syntax:pass	-	-	-
+tests/reference_replay.py	9ee9b5ccdcc525f4291b55c41dfbcdb311a5d1a5	F	1	1	Python syntax:pass	-	-	-
+tests/reference_save_conformance.py	808a33811d35eb667e952f0010d6e6b01407d07c	B+F	1	1	Python syntax:pass	-	-	-
+tests/reference_save_data.py	edd5af165532fdd6b9b79c396e5c4eb6fac69f54	B+F	0	1	Python syntax:pass	-	-	-
+tests/replay_trace.py	cdbe2a1cf207431874c21cecfa5dbdabd4713eb8	F	1	0	Python syntax:pass	-	-	-
+tests/save_conformance.py	4714f7ff9383bf887560b4cfc1c4f843624f841f	B+F	1	0	Python syntax:pass	-	-	-
+tests/save_transaction_fixture.py	33b25ef64cd6af5c77d26339186482cc7666eaba	B+C+F	0	0	Python syntax:pass	-	-	-
+tests/swift_test_compiler.py	4b46c582329ccaea49da57b6aafb2fb79c8b479c	F	1	0	Python syntax:pass	-	-	-
+tests/swift_worker_development_fixture.py	b047f4257a4a289f70a7958dab9a0d61c38b1f28	F	1	1	Python syntax:pass	-	-	-
+tests/test_backend_host_lifecycle.py	e3d9359c17b6859ff802e9b74a60115359edf4d2	A+F	1	1	Python syntax:pass	-	A: actual logged command counts, no replay and no live backend dependency	BUNDLE 827152b9 local PASS; PIN hosted linux PASS
+tests/test_backend_request_outcomes.py	7adc7373fb46287d2bd4fe324134ca2f9ec95077	F	1	1	Python syntax:pass	-	A/C: correlated receipt, actionable result and bilingual diagnostic	PIN hosted macos PASS
+tests/test_build_input_contract.py	91db681f02df3daa9bee599bf55e632aee40e5e1	E+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | fresh isolated pinned fixture execution: exit 0 | hosted linux PASS from real workflow log	PIN hosted linux PASS; PIN local synthetic packaging test PASS
+tests/test_build_publication.py	1d1fc4e80ea290f29503377d095170d0a7f70fb9	E+F	1	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | fresh isolated pinned fixture execution: exit 0 | hosted linux PASS from real workflow log	PIN hosted linux PASS; PIN local synthetic packaging test PASS
+tests/test_ci_scope.py	27e6a0ff4e2ad56074c0b1f00f6b392337e690e6	F	1	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log	BUNDLE 827152b9 local PASS; PIN hosted linux PASS
+tests/test_core_cheat_definitions.py	39f8866a6ef9ac60974229a0df3e701f795f7d47	F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_core_control_presentation.py	f48ae99b8752daa792afb93e133b5ee1c39c9b14	F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_core_deferred_refresh_gate.py	bd002494c515afc6e576f4c9eeb716f3e36e1a84	F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_core_desired_intents.py	4100b837da3f58f3dbca33c301e123e827180c5a	F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_core_generic_save_editor_macos.py	cecd1d3513d5e37c0b72b2472910d6156a0206e5	B+C+F	0	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted macos PASS from real workflow log	PIN hosted macos PASS
+tests/test_core_host_lifecycle_macos.py	7c3fce2aae67bb76d8dab3638eebb2ad953eac64	A+F	1	0	Python syntax:pass	-	C: scroll-height test is not a two-module persistence test	PIN hosted macos PASS; BUNDLE 089d720b local PASS: full entrypoint
+tests/test_core_module_layout.py	080b7ef2be7057dfaf5402ab589818561c267b12	D+F	1	1	Python syntax:pass	-	D: synthetic second module and expansion from passive manifests	PIN hosted linux PASS; PIN local command/entrypoint PASS
+tests/test_core_module_packaging_contract.py	1ac7d3144e0885e6e1885a9cc1a28526997b6946	D+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | fresh isolated pinned fixture execution: exit 0 | hosted linux PASS from real workflow log; D/E: declared ownership and Reference case controls	PIN hosted linux PASS; PIN local synthetic packaging test PASS
+tests/test_core_save_editor_offline_macos.py	9d7980956a068aa53b9691ea68bce7028f824d1a	B+C+F	1	0	Python syntax:pass	-	C: fixture-backed stale query and staged draft controls	BUNDLE 827152b9 local PASS; PIN hosted macos PASS
+tests/test_core_save_manager_macos.py	86d80885f566248b0dedda3fd80b200e3646e348	B+F	1	0	Python syntax:pass	-	B/C: staged restore after worker startup, not lazy marker startup	PIN hosted macos PASS
+tests/test_cross_game_isolation.py	d130f23777eacbc51cf0010100bc88fe23cec483	F	0	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_delivered_archive_macos.py	b46dd30074aa7b0878ffbfbd7619fb7c5b123a3f	F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted macos PASS from real workflow log	PIN hosted macos PASS
+tests/test_host_module_resources.py	0d3febe2c0069f9a080fdd4066973e8c678508ed	D+F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_host_presentation_macos.py	19f18d46b5b9388e304e3cd2ed6cc8cc6c7759ea	F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
+tests/test_json_numeric_input.py	8bc91dd396a3331682aa2ade29a110b3ad1a8143	F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_localization_completeness.py	5db32d3557143e3618f4a6b7a91c122812fa1db2	F	1	0	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_mailbox_rendezvous_macos.py	95c1853e84653d39d443c2c2fe3d158106b0a21f	F	1	1	Python syntax:pass	-	-	PIN hosted macos PASS
+tests/test_module_build_artifacts.py	2ea8f8d611c82f9460c5a63f577b54aa2f9ff291	D+E+F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | fresh isolated pinned fixture execution: exit 0 | hosted linux PASS from real workflow log	PIN hosted linux PASS; PIN local synthetic packaging test PASS
+tests/test_passive_module_validation.py	338ea1b0836cb33ccc295b47f7e76c3d0b0d25c9	D+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_process_time_warp_bindings_macos.py	2b168f91689b4148982e5e5c3f3916727acdbf78	F	0	0	Python syntax:pass	-	-	PIN hosted macos PASS
+tests/test_python_static_checks.py	46752fb37773c650f7aeacd19a0d4b126b2c5678	F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_reference_fixture_session_integration.py	0f0564f638e3e6ef784b9dbd05f88814fd4fbd20	F	1	1	Python syntax:pass	-	A/D: fixture ownership, independent receipt and unknown outcome	PIN hosted macos PASS
+tests/test_reference_module_save_editor.py	12c304abbd6619a5eef92255c3ec7ec540cacb3d	B+C+D+F	0	1	Python syntax:pass	-	B/D: Reference editor contract	PIN hosted linux PASS
+tests/test_reference_swift_worker.py	b42d4267cf20cba5d40aa902c0e7bd3e6f0ad8be	F	1	1	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log; A/D: independent Reference replay and settled receipt samples	PIN hosted linux PASS
+tests/test_reference_template.py	6ab0b571fcd110369397b84a01cdead433604c62	F	0	1	Python syntax:pass	-	D/E: selected members and reference layout	PIN hosted linux PASS
+tests/test_release_handoff.py	bea02e965f4f68a19c176383d17a74bb983191b6	E+F	1	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | fresh isolated pinned fixture execution: exit 0 | hosted linux PASS from real workflow log	PIN hosted linux PASS; PIN local synthetic packaging test PASS
+tests/test_supported_build_governance.py	4a9fcd7c3876c33051bcdfef5c4a96029767ac30	E+F	1	1	Python syntax:pass	-	-	PIN hosted linux PASS
+tests/test_swift_backend_save.py	542168442478d59d03626e2a71712601f405b9bf	B+F	1	0	Python syntax:pass	-	B: actual Swift probes, persisted interoperability and negative controls; F/E: manual targeted source inspection (not full manual review of every line) | hosted linux PASS from real workflow log	BUNDLE 827152b9 local PASS; PIN hosted linux PASS; PIN local command/entrypoint PASS
+tests/test_swift_build_cache.py	d1f371648ef23f73a22684bea0367a8c0fdd6d06	E+F	1	0	Python syntax:pass	-	F/E: manual targeted source inspection (not full manual review of every line) | fresh isolated pinned fixture execution: exit 0 | hosted linux PASS from real workflow log	PIN hosted linux PASS; PIN local synthetic packaging test PASS
+tests/test_swift_build_cache_macos.py	f722b9ff8b20a7c25ef93f70fb27298891b82619	E+F	1	0	Python syntax:pass	-	-	PIN hosted macos PASS
