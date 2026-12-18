@@ -1,45 +1,59 @@
-"""Compare offline Hades II profile replies and persisted documents against the Python worker."""
+"""Check offline profiles and durable settings against frozen pre-migration replies and documents.
+
+The gzip file holds plain JSON captured from Python at f5a07cd9, not output regenerated
+by this test. Only manifest build and validated save timestamps vary. The byte-preserving
+exports, error fields, sparse replies and committed documents remain independently comparable.
+"""
 
 from datetime import datetime
 import errno
+import gzip
+from hashlib import sha256
 import json
-from unittest.mock import patch
+from pathlib import Path
 
-from core.protocol import JsonlRequestRouter
-from games.hades2.adapter import Hades2Adapter
-from games.hades2.profile_service import Hades2ProfileService
-from games.hades2.schema import STAT_RULES, TOGGLES
-from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
-from hades2_resident_session_fakes import FakeResidentSession
+TOGGLES = ("invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls",
+           "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
+           "forceEnableRerolls", "moneyMultiplierEnabled", "resourceMultiplierEnabled")
+STAT_MINIMUMS = {"grasp": 0, "dodge": 0, "crit": 0, "chargeSpeed": 10, "moveSpeed": 10, "sprintSpeed": 10,
+                 "dashSpeed": 10, "attackSpeed": 10, "castRadius": 10, "castDuration": 0.3, "attackRange": 10,
+                 "specialRange": 10, "dashInterval": 0.05, "manaCost": 0, "enemyProjectileSpeed": 10,
+                 "manaRegen": 0, "enemyDamage": 0, "enemyHealth": 10}
 
 
 def check_profiles(root, run):
-    native = hades2_adapter_context(root)
-    oracle = hades2_adapter_context(root / "oracle")
-    service = Hades2ProfileService(oracle.data_dir / "profiles")
+    directory = root / "Library/Application Support/MacGamingTrainer/hades2"
+    folder = directory / "profiles"
+    folder.mkdir(parents=True, exist_ok=True)
+    with gzip.open(Path(__file__).with_name("fixtures") / "hades2_profile_contract.json.gz", "rt", encoding="utf-8") as f:
+        expected = iter(json.load(f)["batches"])
+    game_version = "1." + json.loads((root / "module.json").read_text())["supportedBuild"]["bundleVersion"]
+    stamps = {}
     total = 0
+
+    def profile(name):
+        return folder / (sha256(name.encode()).hexdigest()[:24] + ".json")
 
     def seed(name, **fields):
         document = dict(fields, name=name, updatedAt="2026-12-13")
-        for context in (native, oracle):
-            target = Hades2ProfileService(context.data_dir / "profiles").path(name)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(json.dumps(document))
-
-    def documents(context):
-        folder = context.data_dir
-        return {p.relative_to(folder): json.loads(p.read_text()) for p in folder.rglob("*.json")}
+        profile(name).write_text(json.dumps(document))
 
     def request(command, name=None, **params):
         if name is not None:
             params["name"] = name
         return {"command": command, "params": params}
 
-    def machine_reply(reply):
-        if "error" not in reply:
-            return reply
-        error = {key: value for key, value in reply["error"].items() if key != "diagnostic"}
-        return {**reply, "error": error}
+    def expand(value):
+        if isinstance(value, list):
+            return [expand(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        fields = {key: expand(item) for key, item in value.items()}
+        if fields.get("updatedAt") == "$save-time":
+            fields["updatedAt"] = stamps[fields["name"]]
+        if fields.get("version") == "$game-version":
+            fields["version"] = game_version
+        return fields
 
     def compare(*batch):
         nonlocal total
@@ -48,31 +62,30 @@ def check_profiles(root, run):
             item.setdefault("id", str(index))
         (root / "requests.json").write_text(json.dumps(batch))
         actual = run(root, "swift", journey="hades2.worker.profiles")
-        session = FakeResidentSession()
-        session.detach()
-        with (patch("logging.exception"), patch("logging.error"), patch("logging.warning"),
-              patch("games.hades2.adapter.locate_target", return_value=None)):
-            adapter = Hades2Adapter(context=oracle, resident_session=session, time_warp_controller=FakeTimeWarpController())
-            router = JsonlRequestRouter(adapter, save_data_root=root / "save", target_running_probe=lambda: False)
-            for item, result in zip(batch, actual, strict=True):
-                if item["command"] == "save_profile" and result["ok"]:
-                    name = result["result"]["name"]
-                    stamp = next(row["updatedAt"] for row in result["result"]["profiles"] if row["name"] == name)
-                    assert datetime.fromisoformat(stamp).tzinfo
-                    adapter.profile_service._store._timestamp = lambda stamp=stamp: stamp
-                expected = router.handle(item)
-                result, expected = machine_reply(result), machine_reply(expected)
-                assert result == expected, (item, {k: (result.get(k), expected.get(k)) for k in result.keys() | expected.keys()
-                                                   if result.get(k) != expected.get(k)})
-        assert not session.calls and not adapter.time_warp.calls
-        assert documents(native) == documents(oracle)
+        contract = next(expected)
+        for item, row, vector in zip(batch, actual, contract["replies"], strict=True):
+            if item["command"] == "save_profile" and row["ok"]:
+                name = row["result"]["name"]
+                stamp = next(r["updatedAt"] for r in row["result"]["profiles"] if r["name"] == name)
+                assert datetime.fromisoformat(stamp).tzinfo
+                stamps[name] = stamp
+            # Machine error codes, arguments and localized presentation are stable.
+            # The OS diagnostic is checked separately on the actual write-failure path.
+            reply = row
+            if "error" in reply:
+                reply = {**reply, "error": {key: val for key, val in row["error"].items() if key != "diagnostic"}}
+            wanted = expand(vector)
+            assert reply == wanted, (item, {k: (reply.get(k), wanted.get(k)) for k in reply.keys() | wanted.keys()
+                                            if reply.get(k) != wanted.get(k)})
+        docs = {p.relative_to(directory).as_posix(): json.loads(p.read_bytes()) for p in directory.rglob("*.json")}
+        assert docs == expand(contract["documents"]), (item, docs)
         return actual
 
     desired = dict.fromkeys(TOGGLES, True)
     desired.update(
         godMode=False, gardenQoL=True, damageEnabled=False, damageMultiplier=3.25, gameSpeed=1.125,
         boonRarity={"target": "Epic", "allowLegendary": True, "forceDuo": True, "multiplier": 45},
-        statLocks={k: rule["min"] for k, rule in STAT_RULES.items()},
+        statLocks=dict(STAT_MINIMUMS),
         vitalLocks={"health": {"current": 40, "max": 20}, "armor": {"current": 42}, "mana": {"current": 0, "max": 3}},
         elementLocks={"Water": 100.0, "Fire": True, "Unknown": 10}, rerollsLock=7, biomeTimerFrozen=True,
         resourceLocks={"Money": 7, "Ashes": 9, "": 1, "bad": 1.5}, chaosGateProbability=45.5,
@@ -116,7 +129,7 @@ def check_profiles(root, run):
     manage = "manage_newer_profile"
     operations = []
     for name in ("Future", "Nested", "Wide", "Both", "Outer"):
-        source, copy = service.path(name).stem, service.path("Copy").stem
+        source, copy = profile(name).stem, profile("Copy").stem
         operations.extend([
             *(request(action, name) for action in ("load_profile", "save_profile", "delete_profile")),
             request(manage, action="export", profileId=source),
@@ -126,11 +139,12 @@ def check_profiles(root, run):
             request(manage, action="delete", profileId=copy),
         ])
     compare(*operations, request(manage, action="copy", profileId="../bad"), request("load_profile", "预设"))
-    check_desired((native, oracle), request, compare, desired, wide)
-    print(f"Hades II offline profiles and desired settings: {total} Host replies and persisted documents match Python")
+    check_desired(directory, request, compare, desired, wide)
+    assert next(expected, None) is None, "Unexercised profile contract batches"
+    print(f"Hades II offline profiles and desired settings: {total} worker replies and persisted documents match the independent contract")
 
 
-def check_desired(contexts, request, compare, desired, wide):
+def check_desired(directory, request, compare, desired, wide):
     def setting(feature, value):
         return request("set_desired", feature=feature, value=value)
 
@@ -147,8 +161,7 @@ def check_desired(contexts, request, compare, desired, wide):
     # A visible lock is not the same as an enabled feature. Enabling one unlimited
     # counter removes only its own desired lock; detached active values stay false.
     initial = dict(desired, schemaVersion=14, infiniteMoney=False, infiniteRerolls=False)
-    for context in contexts:
-        (context.data_dir / "desired-state.json").write_text(json.dumps(initial))
+    (directory / "desired-state.json").write_text(json.dumps(initial))
     first = dict(setting("infiniteMoney", True), id="first")
     replies = compare(
         first, setting("infiniteMoney", True), setting("infiniteRerolls", True),
@@ -193,10 +206,9 @@ def check_desired(contexts, request, compare, desired, wide):
     assert all(not row["ok"] for row in replies[4:-1])
 
     # Simulate a failed durable write for both stores; no in-memory edit should leak.
-    for context in contexts:
-        lock = context.data_dir / "desired-state.json.lock"
-        lock.unlink()
-        lock.mkdir()
+    lock = directory / "desired-state.json.lock"
+    lock.unlink()
+    lock.mkdir()
     failures = compare(request("reload_preferences"), setting("gameSpeed", 4), request("reset_desired"))
     assert all(
         row["error"]["code"] == "persistence_failed"
@@ -205,20 +217,16 @@ def check_desired(contexts, request, compare, desired, wide):
         and row["state"] == failures[0]["result"]
         for row in failures[1:]
     )
-    for context in contexts:
-        (context.data_dir / "desired-state.json.lock").rmdir()
+    lock.rmdir()
 
     pending = {"schemaVersion": 1, "pid": 123, "identity": "fixture",
                "requests": [{"id": "a", "method": "set_feature", "requestId": "pending",
                              "outcome": "unknown", "receipt": None}]}
-    for context in contexts:
-        (context.data_dir / "runtime-recovery.json").write_text(json.dumps(pending))
+    (directory / "runtime-recovery.json").write_text(json.dumps(pending))
     for version in (2, 14, 15, wide, True):
-        for context in contexts:
-            (context.data_dir / "desired-state.json").write_text(json.dumps(dict(desired, schemaVersion=version)))
+        (directory / "desired-state.json").write_text(json.dumps(dict(desired, schemaVersion=version)))
         rows = compare(request("reload_preferences"), request("load_profile", "V4"), setting("gameSpeed", 3),
                        gathering("flora", None), chaos(None), rarity(), request("reset_desired"), request("reload_preferences"))
         assert rows[-1]["result"]["status"] == "restart_required"
         assert all(row["ok"] == (version not in (15, wide)) for row in rows[1:-1])
-    for context in contexts:
-        assert json.loads((context.data_dir / "runtime-recovery.json").read_text()) == pending
+    assert json.loads((directory / "runtime-recovery.json").read_text()) == pending
