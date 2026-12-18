@@ -32,26 +32,18 @@ enum Hades2CatalogRules {
         "卡戎之井": "WellShop_Title",
     ]
 
-    static let englishGroups: [String: String] = [
-        "角色奖励": "Character Rewards",
-        "奖励选择界面": "Reward Choice",
-        "奥林匹斯诸神": "Olympians",
-        "资源与常规掉落": "Resources & Standard Drops",
-        "局外资源奖励": "Meta Resources",
-        "元素奖励": "Element Rewards",
-        "其他房间奖励": "Other Room Rewards",
-        "商店商品": "Shop Items",
-        "资源": "Resources",
-        "无敌模式": "Invincibility",
+    static let productGroupKeys = [
+        "characterRewards", "rewardChoiceScreen", "olympianGroup", "pickupRewards",
+        "metaRewards", "elementRewards", "otherRoomRewards", "shopItems", "resources", "invincibility",
     ]
 
-    static let resourceSections: [String: Labels] = [
-        "resources": ("资源", "Resources"),
-        "plants": ("植物与种子", "Plants & Seeds"),
-        "gifts": ("赠礼", "Gifts"),
-        "fish": ("鱼类", "Fish"),
-        "ores": ("矿物", "Minerals"),
-        "boss": ("首领素材", "Boss Materials"),
+    static let resourceSectionKeys = [
+        "resources": "resources",
+        "plants": "resourcePlants",
+        "gifts": "resourceGifts",
+        "fish": "resourceFish",
+        "ores": "resourceMinerals",
+        "boss": "resourceBossMaterials",
     ]
 
     // These two direct ids label characters. Only their linked ids describe the reward.

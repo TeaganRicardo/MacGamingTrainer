@@ -39,6 +39,8 @@ def transactions(base, run):
         assert record == {"rootId": "main", "relativePath": slot.name, "path": str(slot),
                           "sha256": sha256(original).hexdigest(), "resolved": False}
         assert (marker.parent / "files/main/Slot1.json").read_bytes() == original
+        if action == "killed":
+            run(home, "retention-after-interruption")
     retention(base, run)
 
 

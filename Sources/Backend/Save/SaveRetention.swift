@@ -129,7 +129,7 @@ extension CoreSaveService {
             }
         } catch {
             retentionWarning = "cleanup_failed"
-            NSLog("Save backup maintenance failed: %@", String(describing: error))
+            NSLog("Save backup maintenance failed: %@", SaveFailure.diagnostic(for: error))
         }
         return ["deletedIds": deleted, "warning": retentionWarning]
     }

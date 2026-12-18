@@ -83,10 +83,7 @@ struct Hades2ResourcesSection: View {
     }
 
     private var filtered: [MaterialResource.Definition] {
-        model.materialDefinitions.filter {
-            $0.id != "Money" && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
-                || $0.englishName.localizedCaseInsensitiveContains(search) || $0.id.localizedCaseInsensitiveContains(search))
-        }
+        model.materialDisplay.matching(search, connected: model.connected, observed: model.resources)
     }
 
     private var material: MaterialResource? {
@@ -95,17 +92,9 @@ struct Hades2ResourcesSection: View {
     }
 
     private func resourceGroups(_ options: [MaterialResource.Definition]) -> [TrainerPickerSection<MaterialResource.Definition>] {
-        var order: [String] = []
-        var groups: [String: [MaterialResource.Definition]] = [:]
-        for item in options.sorted(by: { $0.sortOrder < $1.sortOrder }) {
-            if groups[item.sectionID] == nil { order.append(item.sectionID) }
-            groups[item.sectionID, default: []].append(item)
-        }
-        return order.enumerated().compactMap { index, id in
-            guard let items = groups[id], let item = items.first else { return nil }
-            let localizedSection = localization.language == .en ? item.englishSectionTitle : item.sectionTitle
-            let title = localizedSection.isEmpty ? text("hades2.resource.sectionDefault") : localizedSection
-            return TrainerPickerSection(id: index, title: title, items: items)
+        model.materialDisplay.groups(options, language: localization.language,
+                                     fallback: text("hades2.resource.sectionDefault")).enumerated().map { index, group in
+            TrainerPickerSection(id: index, title: group.title, items: group.items)
         }
     }
 

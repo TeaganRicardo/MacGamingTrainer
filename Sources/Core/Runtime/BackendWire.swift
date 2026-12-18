@@ -77,14 +77,14 @@ class BackendFileChannel {
     deinit { close(descriptor) }
 
     static func failure(_ message: String) -> NSError {
-        NSError(domain: "BackendProcess", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        BackendDiagnostic.fixedError(message, domain: "BackendProcess", code: 1)
     }
 
     static func posixError() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 
     func encode(_ object: [String: Any]) throws -> Data {
         guard JSONSerialization.isValidJSONObject(object) else {
-            throw Self.failure("后端请求包含无法编码的 JSON 值。")
+            throw Self.failure("Backend request contains an unencodable JSON value.")
         }
         let payload = try JSONSerialization.data(withJSONObject: object)
         return try frame(payload, id: object["id"] as? String)
@@ -130,7 +130,7 @@ class BackendFileChannel {
               name.range(of: #"^payload-[0-9a-f]{32}\.json\z"#, options: .regularExpression) != nil,
               let number = envelope["bytes"] as? NSNumber, String(cString: number.objCType) != "d",
               let bytes = envelope["bytes"] as? Int, bytes >= inlineBytes else {
-            throw Self.failure("私有消息描述无效。")
+            throw Self.failure("Invalid private message descriptor.")
         }
         let file = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else { throw Self.posixError() }
@@ -142,13 +142,13 @@ class BackendFileChannel {
         var metadata = stat()
         guard fstat(file, &metadata) == 0 else { throw Self.posixError() }
         guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
-            throw Self.failure("私有消息文件类型或长度无效。")
+            throw Self.failure("Invalid private message file type or length.")
         }
         let payload = try handle.readToEnd() ?? Data()
         guard payload.count == bytes,
               let object = try parse(payload) as? [String: Any],
               let actual = object["id"] as? String, actual.utf8.elementsEqual(id.utf8) else {
-            throw Self.failure("私有消息内容或请求标识无效。")
+            throw Self.failure("Invalid private message body or request ID.")
         }
         return object
     }

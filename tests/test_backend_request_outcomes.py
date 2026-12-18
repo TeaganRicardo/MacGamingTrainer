@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
         bundle, = (directory / "sessions").iterdir()
         host_log = (bundle / "host.log").read_text()
         backend = (bundle / "backend.log").read_text()
-        ids = dict(re.findall(r"请求 (\w+) · ([A-F0-9-]+)", host_log))
+        ids = dict(re.findall(r"request (\w+) · ([A-F0-9-]+)", host_log))
         expected = {"hello": "success", "refuse": "error", "status": "success",
                     "uncertain": "unknown", "missing": "unknown", "mismatch": "unknown"}
         records = outcomes(backend)

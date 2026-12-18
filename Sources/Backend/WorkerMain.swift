@@ -27,7 +27,8 @@ enum WorkerMain {
         do {
             try run()
         } catch {
-            fputs("Worker failed: \(error)\n", stderr)
+            let detail = (error as? WorkerFailure)?.diagnostic ?? BackendDiagnostic.detail(for: error)
+            fputs("Worker failed: \(detail)\n", stderr)
             exit(1)
         }
     }
@@ -76,7 +77,7 @@ enum WorkerMain {
             var id: String?
             let response: Data
             do {
-                guard !oversized else { throw WorkerFailure.invalid("请求过长。") }
+                guard !oversized else { throw WorkerFailure.invalid("Request is too long.") }
                 let envelope = try TrainerJSON.request(with: line) as? [String: Any] ?? [:]
                 id = WorkerRouter.validID(envelope["id"])
                 var payload = line
@@ -88,7 +89,7 @@ enum WorkerMain {
             } catch let failure as WorkerFailure {
                 response = try router.errorReply(id, failure)
             } catch {
-                response = try router.errorReply(id, .invalid(error.localizedDescription))
+                response = try router.errorReply(id, .invalid(BackendDiagnostic.detail(for: error)))
             }
             if stopping.load(ordering: .relaxed) { return }
             try FileHandle.standardOutput.write(contentsOf: channel.frame(response, id: id))

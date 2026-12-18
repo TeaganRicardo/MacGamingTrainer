@@ -384,23 +384,14 @@ final class Hades2TrainerModel: TrainerHostModel {
     /// durable identifier the runtime has not proven.
     var currentRunTraitScope: CurrentRunTraitScope = .currentRun
     private(set) var elements = ElementCount.inDisplayOrder([])
-    var profiles: [TrainerProfileEntry] = []
+    let profileSection = Hades2ProfileSection()
     var diagnostics: [TrainerDiagnosticCheck] = []
     var resources: [MaterialResource] = []
-    // Only a versioned native snapshot provides definitions for detached browsing.
-    private var cachedMaterialDefinitions: [MaterialResource.Definition] = []
-    @ObservationIgnored private var materialDefinitionsVersion: String?
-    @ObservationIgnored private var materialObservationVersion: String?
-    var materialDefinitions: [MaterialResource.Definition] {
-        if connected && !resources.isEmpty { return resources.map(\.definition) }
-        return cachedMaterialDefinitions
-    }
+    let materialDisplay = Hades2MaterialDisplayCatalog()
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
-    private(set) var profileShortcutWarning: TrainerTextToken?
     var exiting = false { didSet { projectRequests() } }
     var shortcutSettingsPresented = false
-    var profilesPresented = false
     var diagnosticsPresented = false
 
     @ObservationIgnored private lazy var runLogWatcher = Hades2RunLogWatcher(directoryURL: runLogDirectoryURL) { [weak self] event in
@@ -1043,7 +1034,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         runtimeIssuePresentations = []
         runtimeFeatureErrors = [:]
         runtimeFeaturePresentationTokens = [:]
-        materialObservationVersion = nil
+        materialDisplay.retireObservation()
         retireLiveBoonCatalog()
         retireObservedValues()
     }
@@ -1177,7 +1168,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.pid.isPresent { pid = patch.pid.value }
         if patch.connected == false || targetChanged {
             resources = []
-            materialObservationVersion = nil
+            materialDisplay.retireObservation()
             retireRoomActionTargets()
             retireLiveBoonCatalog()
         } else if !connected {
@@ -1203,12 +1194,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         }
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
         if let value = patch.version {
-            if connected && !value.isEmpty { materialObservationVersion = value }
-            if !value.isEmpty, let cached = materialDefinitionsVersion, cached != value {
-                cachedMaterialDefinitions = []
-                materialDefinitionsVersion = nil
-                resources = []
-            }
+            if materialDisplay.observeVersion(value, connected: connected) { resources = [] }
             version = value
         }
         // Disconnect replies may echo decoded rows; those are not current observations.
@@ -1333,7 +1319,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func applyManagementPatch(_ patch: Hades2StatePatch) {
-        if let value = patch.profiles { profiles = value }
+        if let value = patch.profiles { profileSection.applyEntries(value) }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }
     }
 
@@ -1402,11 +1388,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if let observed = patch.elements { elements = ElementCount.inDisplayOrder(observed) }
         if let observed = patch.resources {
             resources = observed
-            if connected, let materialObservationVersion, !observed.isEmpty {
-                materialDefinitionsVersion = materialObservationVersion
-                let definitions = observed.map(\.definition)
-                if cachedMaterialDefinitions != definitions { cachedMaterialDefinitions = definitions }
-            }
+            materialDisplay.observeRows(observed, connected: connected)
         }
     }
 
@@ -2129,13 +2111,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         send(.saveProfile(name: name, shortcuts: shortcutPayload()), title: "hades2.op.saveProfile", completion: completion)
     }
 
-    func clearProfileShortcutWarning() {
-        profileShortcutWarning = nil
-    }
-
     func loadProfile(_ name: String) {
         guard !name.isEmpty else { return }
-        profileShortcutWarning = nil
+        profileSection.clearWarning()
         sendBarrier(.loadProfile(name), title: "hades2.op.loadProfile")
     }
 
@@ -2585,23 +2563,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func applyProfileShortcuts(_ values: [String: Any]) {
-        switch shortcutStore.applyProfile(values) {
-        case .applied:
-            profileShortcutWarning = nil
-            installHotkeys()
-        case .unsupportedLayoutVersion(let version):
-            // Other Profile settings have already been applied. Keep the current
-            // shortcuts intact and explain the partial compatibility result where
-            // the user initiated the load.
-            profileShortcutWarning = presentation(
-                "hades2.error.profileShortcutLayoutUnsupported",
-                arguments: [String(version)]
-            )
-        case .invalidLayoutVersion:
-            profileShortcutWarning = presentation("host.hotkeys.profileLayoutInvalid")
-        case .storageUnavailable:
-            profileShortcutWarning = presentation("host.hotkeys.layoutUnavailable")
-        }
+        let result = shortcutStore.applyProfile(values)
+        profileSection.applyShortcutResult(result)
+        if result == .applied { installHotkeys() }
     }
 
     var shortcutEditingUnavailableKey: String? {

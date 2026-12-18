@@ -347,6 +347,15 @@ for selection in ("hades2", "all"):
         )
         assert not any((resources / "Modules/hades2/backend").rglob("*.py"))
 
+# The Materials picker passes the workbench locale to its read-only grouping projection.
+resource_view = (ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
+picker_groups = resource_view[resource_view.index("private func resourceGroups(") : resource_view.index("private var gainMultipliers")]
+assert "model.materialDisplay.groups(options, language: localization.language," in picker_groups
+material_display = (ROOT / "Modules/hades2/frontend/Hades2MaterialDisplayCatalog.swift").read_text(encoding="utf-8")
+group_projection = material_display[material_display.index("func groups(") :]
+assert "options.sorted(by: { $0.sortOrder < $1.sortOrder })" in group_projection
+assert "language == .en ? item.englishSectionTitle : item.sectionTitle" in group_projection
+
 projection = Hades2ReplyProjection()
 projection.publish({"connected": True, "pid": 42, "health": 80}, "snapshot")
 sparse = projection.publish({"connected": True, "pid": 42, "health": 81}, "patch")
@@ -354,5 +363,25 @@ assert sparse == {"health": 81} and reply_target(sparse) == {"kind": "process", 
 explicit_null = projection.publish({"connected": True, "pid": None, "health": 82}, "patch")
 assert "pid" in explicit_null and reply_target(explicit_null) == {"kind": "process", "pid": None}
 assert reply_target(projection.publish({"profiles": []}, "independent")) == {"kind": "independent"}
+
+def test_hades2_management_views_contract() -> None:
+    # Hades2ManagementViews Profile manager binds TrainerProfileManagerView and shortcut warnings.
+    hades2 = (ROOT / "Modules/hades2/frontend/Views/Hades2ManagementViews.swift").read_text(encoding="utf-8")
+    adapter_slice = hades2[hades2.index("struct Hades2ProfileManagerView") : hades2.index("struct Hades2DiagnosticsView")]
+    assert "TrainerProfileManagerView(" in adapter_slice
+    assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
+    workbench = (ROOT / "Modules/hades2/frontend/Hades2View.swift").read_text(encoding="utf-8")
+    sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+    for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
+        assert command in sheet
+    assert "enabled: { model.canUseLocalManagement }" in sheet
+    assert "loadEnabled: { model.canEditDesired }" in sheet
+    assert "entries: section.entries" in adapter_slice
+    assert "activity.error.map" in adapter_slice
+    assert "section.warning.map" in adapter_slice
+    assert ".onDisappear { section.clearWarning() }" in adapter_slice
+
+
+test_hades2_management_views_contract()
 
 print("hades2_module_contracts_ok")

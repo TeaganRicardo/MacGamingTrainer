@@ -15,6 +15,7 @@ from core.target_probe import AmbiguousTargetError, LocatedTarget
 from games.hades2 import config, diagnostics, preparation, transport_client
 from games.hades2.adapter import Hades2Adapter
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
+from hades2_swift_diagnostic_oracle import expected_swift_reply
 
 
 def compare_report(root, expected, actual, stale):
@@ -43,6 +44,30 @@ def compare_report(root, expected, actual, stale):
             left.update(status="unknown", ok=False, detail="hades2.diagnostics.detail.unavailable")
         assert left == right, (left, right)
     expected["passed"] = sum(row["ok"] for row in expected["checks"])
+
+
+def expected_swift_scan_reply(reply, command, unreadable_plist):
+    """Project only the intentional diagnostic differences in this detached oracle."""
+    error = reply.get("error")
+    if error is None:
+        return reply
+    identity = command, error["code"], error["presentation"]
+    arguments = error.get("arguments", [])
+    expected = dict(error)
+    if identity == ("scan", "invalid_request", "hades2.error.uuidLookupFailed"):
+        assert arguments == ["（arm64）"], error
+        expected.update(diagnostic="No Mach-O UUID matched the arm64 architecture.", arguments=[" (arm64)"])
+    elif identity == ("set_resource", "invalid_request", "hades2.error.amountRange"):
+        [limit] = arguments
+        expected["diagnostic"] = f"Quantity must be an integer from 0 to {limit}."
+    elif identity == ("set_resource", "invalid_request", "hades2.error.selectResource"):
+        expected["diagnostic"] = "Select a resource."
+    elif identity == ("scan", "operation_failed", "host.backend.error.operationFailed"):
+        assert str(unreadable_plist()) in error["diagnostic"], error
+        expected["diagnostic"] = "NSCocoaErrorDomain (code 257)"
+    else:
+        return expected_swift_reply(reply)
+    return {**reply, "error": expected}
 
 
 def check_scan(sandbox, run):
@@ -122,10 +147,7 @@ def check_scan(sandbox, run):
             for index, (left, right) in enumerate(zip(replies, actual, strict=True)):
                 if requests[index]["command"] == "diagnostics":
                     compare_report(root, left["result"], right["result"], index in stale)
-                if left.get("error", {}).get("code") == "operation_failed":
-                    # POSIX and Foundation describe a failed read in different words.
-                    for row in (left, right):
-                        assert str(plist) in row["error"].pop("diagnostic")
+                left = expected_swift_scan_reply(left, requests[index]["command"], lambda: plist)
                 assert left == right, (index, {k: (left.get(k), right.get(k)) for k in left.keys() | right.keys()
                                               if left.get(k) != right.get(k)})
             total += len(actual)
