@@ -88,7 +88,15 @@ def _may_be_packaged_resource(module_dir: Path, relative_path: str) -> bool:
     return any(module_path == source or module_path.startswith(source + "/") for source in sources)
 
 
+def reference_layout_owner(path: str, modules: set[str]) -> str | None:
+    """A module's portable layout contract checks the absence of its old reference directory."""
+    parts = path.split("/", 3)
+    return parts[2] if parts[:2] == ["docs", "reference"] and len(parts) >= 3 and parts[2] in modules else None
+
+
 def non_build_documentation(path: str, modules: set[str] | None = None, root: Path | None = None) -> bool:
+    if modules is not None and reference_layout_owner(path, modules) is not None:
+        return False
     if path in {"README.md", "AGENTS.md"} or (path.startswith("docs/") and path.endswith(".md")):
         return True
     if not (path.startswith("Modules/") and path.endswith(".md")):
@@ -106,7 +114,7 @@ def non_build_documentation(path: str, modules: set[str] | None = None, root: Pa
 def build_input(path: str, modules: set[str], root: Path | None = None) -> bool:
     """Exclude ordinary tests and docs while keeping declared package inputs."""
     parts = path.split("/")
-    if parts[0] == "tests":
+    if parts[0] == "tests" or reference_layout_owner(path, modules) is not None:
         return False
     module = path_owner(path, modules)
     if module is not None and len(parts) > 3 and parts[2] == "tests":
@@ -309,7 +317,7 @@ def classify_scopes(paths: list[str], modules: set[str], root: Path | None = Non
     for path in paths:
         if non_build_documentation(path, modules, root):
             continue
-        owner = path_owner(path, modules)
+        owner = path_owner(path, modules) or reference_layout_owner(path, modules)
         if owner is not None:
             touched.add(owner)
             continue

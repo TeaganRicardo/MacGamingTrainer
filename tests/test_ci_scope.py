@@ -211,6 +211,19 @@ def check_scenarios(root: Path) -> None:
     with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
         assert ci_plan(before_docs, root)["run"] is False
     assert not documentation_only(docs, root)
+    # A game-specific legacy reference directory is checked by its portable layout contract.
+    legacy_doc = "docs/reference/alpha/README.md"
+    write(legacy_doc, "Misplaced module reference")
+    legacy = commit()
+    assert not documentation_only(docs, root)
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        assert ci_plan(docs, root)["scopes"] == ["alpha"]
+        assert not ci_plan(docs, root, macos=True)["run"]
+    assert builds(docs) == NO_BUILD
+    (root / legacy_doc).unlink()
+    docs = commit()
+    assert proposed_tests(legacy, FULL, root)[0] == ALPHA_ONLY
+
     write("Modules/alpha/evidence/build1/packaged.md", "Packaged resource doc")
     packaged_evidence = commit()
     assert not documentation_only(docs, root)
