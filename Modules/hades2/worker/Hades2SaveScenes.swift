@@ -196,7 +196,7 @@ struct Hades2SaveScenes {
 
     // Detail and paginated searches must agree on status, speaker and why
     // this observation cannot authorize a reset. Keys retain save-byte identity.
-    func investigation(file: Hades2SaveDocument, language: String, source: SaveObject, selected: String? = nil,
+    func investigation(file: Hades2SaveDocument, language: String, source: SaveObject, resetTargets: Set<Data>, selected: String? = nil,
                        search: String = "", filter: String = "all", offset: Int = 0, limit: Int = 1,
                        includeUnobserved: Bool = false) -> (items: [SaveObject], total: Int) {
         let state = try? file.gameState()
@@ -252,7 +252,7 @@ struct Hades2SaveScenes {
             let english = lines["en"]?[npc]?.first ?? person
             let content = orderedCues(key).flatMap { lines[language]?[Data($0.utf8)] ?? [] }
             let block = Self.block(status, name: scene, available: source["sourceStatus"] as? String == "available",
-                                   authority: authority)
+                                   target: resetTargets.contains(key), authority: authority)
             return [
                 "id": "investigate:" + scene, "domain": "investigate", "rawId": scene,
                 "path": ["GameState", "TextLinesRecord", scene],
@@ -284,12 +284,16 @@ struct Hades2SaveScenes {
     }
 
     private static func block(_ status: String, name: String, available: Bool,
-                              authority: Result<Hades2SaveDialogueReset.Authority, Hades2SaveDialogueReset.Denial>) -> (String?, String) {
+                              target: Bool, authority: Result<Hades2SaveDialogueReset.Authority, Hades2SaveDialogueReset.Denial>) -> (String?, String) {
         switch status {
         case _ where !available:
             let reason = Hades2SaveDialogueReset.Denial.sourceUnavailable
             return (reason.rawValue, reason.reason)
         case "recorded":
+            guard target else {
+                let denied = Hades2SaveDialogueReset.Denial.notResettable
+                return (denied.rawValue, denied.reason)
+            }
             switch Hades2SaveDialogueReset.resolve(name, authority) {
             case .success: return (nil, "Native dialogue reset and companion owners validated.")
             case .failure(let reason): return (reason.rawValue, reason.reason)
@@ -394,7 +398,7 @@ struct Hades2SaveScenes {
                 row["_search"] = [search]
             }
             for index in indices[key] ?? [] { present(&result[index]) }
-            if played.contains(key), let authority, case .success = Hades2SaveDialogueReset.resolve(id, authority) {
+            if played.contains(key), source.resetTargets.contains(key), let authority, case .success = Hades2SaveDialogueReset.resolve(id, authority) {
                 var field = Hades2SaveDialogueReset.row(id, played: true, editable: true, zh: zh)
                 present(&field)
                 result.append(field)

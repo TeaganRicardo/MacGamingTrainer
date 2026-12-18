@@ -65,6 +65,23 @@ func installedSourceHashes() throws {
         try Hades2SaveSources(game: noReset, reference: valid)
     }
     let sources = try Hades2SaveSources(game: game, reference: valid)
+    precondition(sources.resetTargets.isEmpty)
+    let resetScript = """
+        Other = { TextLines = { "NotOurOwner" } }
+        StoryResetData = {
+            Nested = { TextLines = { "NestedOwner" } },
+            TextLines = { "HecatePostTrueEnding01", -- "CommentedOut",
+                --[=[ "BlockComment", ]=]
+                'HecatePostEpilogue01'; { "NestedItem" }, factory("Dynamic"), ["Alias"] = "NotAnItem",
+            },
+            Other = { "NotTextLines" },
+        }
+        """
+    let verified = Set(["HecatePostTrueEnding01", "HecatePostEpilogue01"].map { Data($0.utf8) })
+    precondition(Hades2SaveSources.resetNames(resetScript) == verified)
+    precondition(Hades2SaveSources.resetNames(resetScript + "\nStoryResetData = {}").isEmpty)
+    precondition(Hades2SaveSources.resetNames("StoryResetData = { TextLines = {'A'}, TextLines = {'B'} }").isEmpty)
+    precondition(Hades2SaveSources.resetNames("Other = { StoryResetData = { TextLines = {'Nested'} } }").isEmpty)
     let reward = try sources.reward(for: "QuestCatchFish")
     precondition(reward.resource == "MetaCurrency" && reward.amount == 7 && reward.ignoreLast)
     precondition(reward.callbackPaths.isEmpty && reward.evidence["owners"] == expected)

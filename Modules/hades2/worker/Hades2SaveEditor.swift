@@ -183,6 +183,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 throw Hades2SaveDialogueReset.Denial.notResettable.failure
             }
             guard let source = try? codec.rewardSources() else { throw Hades2SaveDialogueReset.Denial.sourceUnavailable.failure }
+            guard source.resetTargets.contains(Data(name.utf8)) else { throw Hades2SaveDialogueReset.Denial.notResettable.failure }
             _ = try Hades2SaveDialogueReset.resolve(name, Hades2SaveDialogueReset.capture(document.file)).mapError(\.failure).get()
             input["value"] = Hades2SaveDialogueReset.Intent(sourceHash: source.verifiedStoryHash)
         }
