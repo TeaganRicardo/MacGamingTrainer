@@ -227,6 +227,21 @@ assert decided(verdicts(partial, [*[twin(u) for u in APP_PLAN if u is not CORE_2
 assert decided(verdicts(partial, [*[twin(u) for u in APP_PLAN if u is not CORE_2],
                                   twin(CORE_2, "completed", "cancelled", False)])) == "fail"
 assert decided(verdicts({}, [])) == "wait"
+# What the waiting line says about an unclaimed unit: its twin not listed yet or
+# queued for a hosted Mac, or running on one but not claimed yet.
+def why(claims: dict, jobs: list, unit: str) -> str:
+    result = jq(GATE_JQ, data={"parent": PARENT, "units": APP_PLAN, "claims": claims, "jobs": jobs,
+                               "children": {}, "workers": [501], "runners": RUNNERS})
+    assert result.returncode == 0, result.stderr
+    return next(v["why"] for v in json.loads(result.stdout) if v["id"] == unit)
+
+
+assert why({}, [], "tests-core-2of2") == "waiting for a hosted Mac"
+for queued in ("queued", "waiting", "pending", "requested"):
+    assert why(partial, [twin(CORE_2, queued, None, False)], "tests-core-2of2") == "waiting for a hosted Mac", queued
+assert why(partial, [twin(CORE_2, "in_progress", None, False)], "tests-core-2of2") == "hosted Mac starting"
+assert why(partial, [twin(CORE_2, "completed", "cancelled", False)], "tests-core-2of2") == (
+    "never claimed, and its hosted twin ended without claiming it")
 
 # Never passes when the winner did not succeed.
 for broken_twin in (twin(CORE_1, "completed", "failure"), twin(CORE_1, "completed", "cancelled"),
@@ -740,6 +755,9 @@ OFFER = step_script(WORKFLOW, "Dispatch trusted Mac workers")
 DISPATCH = "POST actions/workflows/macos-local-tests.yml/dispatches"
 
 
+STARTED = {"status": 200, "body": {"workflow_run_id": 501}}
+
+
 def offer(fixtures: dict, **env: str) -> tuple[bool, dict, list, Path]:
     temp = Path(tempfile.mkdtemp(prefix="mgt-offer-", dir=TOOLS))
     base = {"GITHUB_RUN_ID": str(PARENT), "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": MERGE, "PR": "7",
@@ -747,14 +765,18 @@ def offer(fixtures: dict, **env: str) -> tuple[bool, dict, list, Path]:
             "MGT_TRUSTED_RUNNERS_JQ": RUNNERS_JQ, "MGT_WINDOW_LOCK_JQ": LOCK_JQ, "RUNNER_TEMP": str(temp)}
     ok, out, log, text = run_step(OFFER, {**base, **env}, fixtures)
     assert ok, text
+    OFFER_TEXT[0] = text
     return ok, outputs(out), log, temp
+
+
+OFFER_TEXT = [""]
 
 
 def dispatched(log: list) -> list:
     return [json.loads(c["data"])["inputs"]["worker"] for c in log if c["url"].endswith(DISPATCH.split(" ", 1)[1])]
 
 
-_, out, log, temp = offer({DISPATCH: {"workflow_run_id": 501}})
+_, out, log, temp = offer({DISPATCH: STARTED})
 assert out["workers"] == "[501]" and out["window_lock"] == "false", out
 # No extra runner variable: the window lock is not even looked up.
 assert len(log) == 1 and not any("/contents/" in c["url"] for c in log), log
@@ -772,7 +794,7 @@ assert not go_ok(go, *go_args[:-4], "--arg", "nonce", "0" * 64, "--arg", "worker
 assert int(go["deadline"]) - time.time() <= 7200
 # One worker per trusted slot, never more than the units or three; a worker's
 # number is its slot (and so its runner label).
-WITH_LOCK = {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures(MERGE)}
+WITH_LOCK = {DISPATCH: STARTED, **window_lock_fixtures(MERGE)}
 _, out, log, _ = offer(WITH_LOCK, RUNNER_2_ID="31", RUNNER_3_ID="40")
 assert dispatched(log) == ["1", "2", "3"] and out["window_lock"] == "true", (out, log)
 _, out, log, _ = offer(WITH_LOCK, RUNNER_3_ID="40")
@@ -781,20 +803,32 @@ _, out, log, _ = offer(WITH_LOCK, RUNNER_2_ID="31", UNITS=json.dumps(APP_PLAN[:1
 assert dispatched(log) == ["1"]
 # Runner variables set, but the merge commit has no window lock (or does not
 # call it), or GitHub cannot say: slot 1 only, exactly as with one runner.
-for fixtures in ({DISPATCH: {"workflow_run_id": 501}},
-                 {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures(MERGE, lock=False)},
-                 {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures(MERGE, wired=False)},
-                 {DISPATCH: {"workflow_run_id": 501}, **window_lock_fixtures("e" * 40)}):
+for fixtures in ({DISPATCH: STARTED},
+                 {DISPATCH: STARTED, **window_lock_fixtures(MERGE, lock=False)},
+                 {DISPATCH: STARTED, **window_lock_fixtures(MERGE, wired=False)},
+                 {DISPATCH: STARTED, **window_lock_fixtures("e" * 40)}):
     _, out, log, _ = offer(fixtures, RUNNER_2_ID="31", RUNNER_3_ID="40")
     assert dispatched(log) == ["1"] and out["window_lock"] == "false", (out, log)
 # The gate and rerun_plan rebuild the slots from offer_mac's window_lock output.
 assert PARENT_TEXT.count("WINDOW_LOCK: ${{ needs.offer_mac.outputs.window_lock }}") == 2
 assert PARENT_TEXT.count('--arg window_lock "${WINDOW_LOCK:-false}"') == 2
-# main's worker refuses the dispatch (it predates the race): no GO, hosted twins run everything.
+# main's worker refuses the dispatch (it predates the race): no GO, hosted twins
+# run everything, and the run says so in a warning instead of silently.
+REFUSED = "GitHub refused to start Mac workers (HTTP 422); this run uses hosted Macs only."
+_, out, log, temp = offer({DISPATCH: {"status": 422, "body": {"message": "Unexpected inputs provided"}}})
+assert out["workers"] == "[]" and not (temp / "build2-race-go.json").exists()
+assert f"::warning title=No Mac workers::{REFUSED}" in OFFER_TEXT[0], OFFER_TEXT[0]
+# GitHub did not answer at all: hosted only, with its own warning.
 _, out, log, temp = offer({})
 assert out["workers"] == "[]" and not (temp / "build2-race-go.json").exists()
-_, out, _, _ = offer({DISPATCH: {"workflow_run_id": PARENT}})
-assert out["workers"] == "[]"
+assert "::warning title=No Mac workers::GitHub did not answer" in OFFER_TEXT[0], OFFER_TEXT[0]
+# A success answer that names no usable worker run (or names this run) starts nothing.
+for body in ({"workflow_run_id": PARENT}, None, {}):
+    _, out, _, _ = offer({DISPATCH: {"status": 200, "body": body}})
+    assert out["workers"] == "[]" and "::warning title=No Mac workers::" in OFFER_TEXT[0], (body, OFFER_TEXT[0])
+# A started worker raises no warning.
+_, out, _, _ = offer({DISPATCH: STARTED})
+assert out["workers"] == "[501]" and "::warning" not in OFFER_TEXT[0], OFFER_TEXT[0]
 
 
 # ------------------------------------------------------------------ cleanup

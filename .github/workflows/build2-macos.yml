@@ -86,10 +86,13 @@ env:
     def trusted($runners):
       (. as $job | $runners |
        any(.id == $job.runner_id and .name == $job.runner_name and (.label as $wanted | any($job.labels[]?; . == $wanted))));
+    # No claim yet: its hosted twin (if listed) is still queued for a hosted Mac,
+    # or has a hosted Mac and is about to claim.
     def unclaimed($twins):
       if ($twins | any(.status == "completed")) then
         verdict("fail"; "never claimed, and its hosted twin ended without claiming it")
-      else verdict("wait"; "not claimed yet") end;
+      elif ($twins | any(.status == "in_progress")) then verdict("wait"; "hosted Mac starting")
+      else verdict("wait"; "waiting for a hosted Mac") end;
     def hosted($in; $unit; $claim; $twin_name; $twins):
       if $claim.run != $in.parent or $claim.job != $twin_name or ($twins | length) > 1 then
         verdict("fail"; "claimed by a hosted job that is not its twin")
@@ -340,27 +343,56 @@ jobs:
           # One worker per trusted slot, never more than the units or three; a
           # worker's number is its slot, which fixes the runner label it targets.
           slots="$(jq -r --argjson units "$UNITS" '.[:([length, ($units | length), 3] | min)] | .[].slot' <<< "$runners")"
+          # The dispatch answer's HTTP status; 000 when GitHub gave none.
+          dispatch() {
+            curl --silent --show-error --max-time 5 --max-filesize 2000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2026-03-10' \
+              --header 'Content-Type: application/json' --data "$1" \
+              --output "$RUNNER_TEMP/build2-race-dispatch.json" --write-out '%{http_code}' -X POST \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches"
+          }
           deadline="$(( $(date +%s) + 7200 ))"
           workers='[]'
+          refused=''
           for worker in $slots; do
             nonce="$(openssl rand -hex 32)"
             request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$PR" \
               --arg base "$BASE" --arg sha "$GITHUB_SHA" --arg deadline "$deadline" --arg nonce "$nonce" \
               --arg worker "$worker" '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$worker}}')"
             # main's worker decides which inputs it accepts; an older worker
-            # rejects these, and then the hosted twins run every unit.
-            if response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
-                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches")" &&
-               child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" &&
+            # rejects these (HTTP 422), and then the hosted twins run every unit.
+            rm -f "$RUNNER_TEMP/build2-race-dispatch.json"
+            code="$(dispatch "$request" 2>/dev/null)" || true
+            [[ "$code" =~ ^[0-9]{3}$ ]] || code=000
+            if [[ "$code" =~ ^2[0-9][0-9]$ ]] &&
+               child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' \
+                 "$RUNNER_TEMP/build2-race-dispatch.json" 2>/dev/null)" &&
                [[ "$child" =~ ^[1-9][0-9]{0,18}$ && "$child" != "$GITHUB_RUN_ID" ]]; then
               workers="$(jq -c --arg child "$child" --arg nonce "$nonce" --arg worker "$worker" \
                 '. + [{$child, $nonce, $worker}]' <<< "$workers")"
               echo "Mac worker $worker: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$child" >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "Mac worker $worker was not dispatched." >> "$GITHUB_STEP_SUMMARY"
+              echo "Mac worker $worker was not dispatched (HTTP $code)." >> "$GITHUB_STEP_SUMMARY"
+              refused="$code"
             fi
           done
-          [ "$workers" != '[]' ] || { echo 'No Mac worker; hosted twins run every unit.' >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          if [ "$workers" = '[]' ]; then
+            if [ "$refused" = 000 ]; then
+              why="GitHub did not answer the request to start Mac workers; this run uses hosted Macs only."
+            elif [[ "$refused" =~ ^2[0-9][0-9]$ ]]; then
+              why="GitHub started no Mac worker it could name (HTTP $refused); this run uses hosted Macs only."
+            elif [ -n "$refused" ]; then
+              why="GitHub refused to start Mac workers (HTTP $refused); this run uses hosted Macs only. On a PR that changes the worker workflow this is expected until it reaches main."
+            else
+              why="No Mac worker to start; this run uses hosted Macs only."
+            fi
+            [ -z "$refused" ] || echo "::warning title=No Mac workers::$why"
+            { echo "$why"; echo 'No Mac worker; hosted twins run every unit.'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ -z "$refused" ] || echo "::warning title=Fewer Mac workers::GitHub did not start every Mac worker (last HTTP $refused); the rest run on hosted Macs."
           jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$PR" \
             --arg base "$BASE" --arg sha "$GITHUB_SHA" --arg deadline "$deadline" \
             --argjson workers "$workers" --argjson units "$UNITS" \
@@ -922,8 +954,9 @@ jobs:
     needs: [scope, race, offer_mac, rerun_plan, app, diagnostics, tests]
     if: always()
     runs-on: ubuntu-latest
-    # A race waits for its slowest unit (queue time included); otherwise seconds.
-    timeout-minutes: 300
+    # A race waits for its slowest unit, hosted Mac queue time included, so it
+    # gets GitHub's maximum job time (360 minutes); otherwise it takes seconds.
+    timeout-minutes: 360
     permissions:
       actions: read
       contents: read
