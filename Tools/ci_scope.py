@@ -356,7 +356,7 @@ def proposed_tests(base: str, full: list[str], root: Path = ROOT) -> tuple[list[
     return proposed, reason
 
 
-def artifact_plan(base: str, root: Path = ROOT) -> dict:
+def artifact_plan(base: str, root: Path = ROOT, *, paths: list[str] | None = None) -> dict:
     """Decide App builds from build inputs only; single-module changes build only their diagnostic App."""
     modules = set(discover_module_ids(root))
     product = json.loads((root / "app.json").read_text(encoding="utf-8"))
@@ -371,7 +371,8 @@ def artifact_plan(base: str, root: Path = ROOT) -> dict:
     if os.environ.get("MGT_CI_FULL") == "1":
         return {**full, "reason": "full run"}
     try:
-        paths = changed_paths(base, root)
+        if paths is None:
+            paths = changed_paths(base, root)
         inputs = [path for path in paths if build_input(path, modules, root)]
     except _SCOPE_ERRORS as error:
         return {**full, "reason": f"build inputs could not be determined ({error})"}
@@ -437,30 +438,43 @@ def _registered_linux_candidate(base: str, paths: list[str], modules: set[str], 
     return False
 
 
-def ci_plan(base: str, root: Path = ROOT) -> dict:
+# These tools are consumed only by linux-contracts.yml, not by macOS builds.
+_LINUX_ONLY_CI_INPUTS = {
+    ".github/workflows/linux-contracts.yml",
+    "Tools/run_linux_checks.sh",
+    "Tools/python_static_checks.py",
+    "Tools/python_static_requirements.txt",
+}
+
+
+def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
     """Compute the full CI plan (scopes, App builds, and macOS sharding) for base..HEAD."""
     modules = set(discover_module_ids(root))
     all_scopes = ["core", *sorted(modules)]
     full_run = os.environ.get("MGT_CI_FULL") == "1"
-    if not full_run and documentation_only(base, root):
-        return {
-            "run": False,
-            "scopes": [],
-            "macos_jobs": [],
-            "app": False,
-            "diagnostics": [],
-            "reason": "documentation-only change",
-        }
     paths = []
+    artifacts_paths = None
     if full_run:
         scopes, reason = all_scopes, "full run"
     else:
         try:
-            paths = changed_paths(base, root)
+            changed = changed_paths(base, root)
+            paths = [path for path in changed if not (
+                non_build_documentation(path, modules, root)
+                or (macos and (path.startswith("docs/") or path in _LINUX_ONLY_CI_INPUTS))
+            )]
+            if changed and not paths:
+                return {
+                    "run": False, "scopes": [], "macos_jobs": [], "app": False, "diagnostics": [],
+                    "reason": "no macOS inputs" if macos else "documentation-only change",
+                }
+            artifacts_paths = paths
             scopes, reason = classify_scopes(paths, modules, root)
         except _SCOPE_ERRORS as error:
             scopes, reason = all_scopes, f"full suite because scope could not be determined ({error})"
-    artifacts = artifact_plan(base, root)
+    artifacts = artifact_plan(base, root, paths=artifacts_paths)
+    if macos and not full_run and os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and artifacts["app"]:
+        artifacts["diagnostics"] = []
     if (
         not full_run and not artifacts["app"] and not artifacts["diagnostics"]
         and _registered_linux_candidate(base, paths, modules, root)
@@ -543,6 +557,7 @@ def main() -> None:
     mode.add_argument("--artifacts", action="store_true")
     mode.add_argument("--documentation-only", action="store_true")
     mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--macos-plan", action="store_true")
     parser.add_argument("--results", type=Path)
     parser.add_argument("--scheduled", type=Path)
     args = parser.parse_args()
@@ -551,8 +566,8 @@ def main() -> None:
     if args.artifacts:
         print(json.dumps(artifact_plan(args.base)))
         return
-    if args.plan:
-        print(json.dumps(ci_plan(args.base)))
+    if args.plan or args.macos_plan:
+        print(json.dumps(ci_plan(args.base, macos=args.macos_plan)))
         return
     if args.full is None:
         parser.error("test selection and reporting require --full")

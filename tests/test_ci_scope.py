@@ -356,6 +356,31 @@ def check_scenarios(root: Path) -> None:
             single_plan = ci_plan(before_shards, root)
             assert [job["shard"] for job in single_plan["macos_jobs"] if job["scope"] == "alpha"] == ["1/1"]
 
+    # Pure Linux CI/docs changes never book a Mac, but mixed changes still cover their owner.
+    prior = git("rev-parse", "HEAD")
+    write(".github/workflows/linux-contracts.yml", "name: Linux\n")
+    write("Tools/run_linux_checks.sh", "true\n")
+    write("docs/illustrations/guide.svg", "<svg/>\n")
+    linux_change = commit()
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "pull_request"}):
+        assert not ci_plan(prior, root, macos=True)["run"]
+        assert ci_plan(prior, root)["run"], "Linux must still select its checks"
+        write("Modules/alpha/backend/code.py", "value = 3\n")
+        commit()
+        scoped = ci_plan(prior, root, macos=True)
+        assert scoped["scopes"] == ["alpha"] and scoped["diagnostics"] == ["alpha"] and not scoped["app"]
+        write(".github/workflows/build2-macos.yml", "name: Build 2 macOS\n")
+        commit()
+        unified = ci_plan(linux_change, root, macos=True)
+        assert unified["app"] and unified["diagnostics"] == [] and unified["scopes"] == ["core", "alpha", "beta"]
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "push"}):
+        assert ci_plan(linux_change, root, macos=True)["diagnostics"] == ["alpha", "beta"]
+    for event in ("pull_request", "workflow_dispatch", "schedule"):
+        with patch.dict(os.environ, {"MGT_CI_FULL": "1", "GITHUB_EVENT_NAME": event}):
+            plan = ci_plan("HEAD", root, macos=True)
+            assert plan["app"] and plan["diagnostics"] == ["alpha", "beta"]
+            assert plan["scopes"] == ["core", "alpha", "beta"]
+
     run = compare_test_run(FULL, ALPHA_ONLY, {path: "pass" for path in ALPHA_ONLY}, ALPHA_ONLY)
     assert not run["missing_from_plan"] and not run["unexpected_in_run"]
 
@@ -405,7 +430,7 @@ def check_closed_linux_group(root: Path) -> None:
         assert ci_plan("missing-base", root)["macos_jobs"] == expected_mac
 
     with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-        assert ci_plan(base, root)["macos_jobs"] == expected_mac, "full-ci and main retain macOS"
+        assert ci_plan(base, root)["macos_jobs"] == expected_mac, "full-ci and full runs retain macOS"
 
     # Existing consumers are checked even when they are not touched by the PR.
     for outside_use in ("from portable_case import value\n", "path = 'PORTABLE_CASE.py'\n"):
@@ -573,7 +598,7 @@ def check_shared_inputs(root: Path) -> None:
         assert plan["scopes"] == ALL and len(plan["macos_jobs"]) == 3, (case, plan)
         assert "full suite because" in plan["reason"], (case, plan)
 
-    # main pushes and full-ci keep every scope.
+    # Nightly, manual and full-ci runs keep every scope.
     plan = plan_after(("tests/core_helper.py", "value = 2\n"), full="1")
     assert plan["scopes"] == ALL and plan["reason"].startswith("full run"), plan
 
