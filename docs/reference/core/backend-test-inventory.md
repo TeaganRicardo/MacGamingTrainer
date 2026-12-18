@@ -96,9 +96,9 @@ without importing the retired Python adapters or starting Lua.
 
 ## Core and Reference exit checks (#1528)
 
-The original table is historical. Keep the old differential checks running.
-The following oracles do not import the old implementation, including in
-their children. Tooling can still build the executables before this boundary.
+The original table is historical. The Swift Reference tests now use explicit
+wire, state, and byte assertions rather than an executable Python peer. Other
+Core and game comparisons remain until their own coverage is migrated.
 
 | Behavior retained | Independent check |
 | --- | --- |
@@ -114,8 +114,13 @@ and run with `-I -S`. The shared `worker_exchange` also runs from a copied
 helper set with no Backend available under `-I -S`: the prebuilt Reference
 worker round-trips a wide Unicode file payload twice, then returns a small
 inline reply. Each response is checked and no payload file remains.
-Keep the Reference project builder and Python package,
-source-import, static-check and compiler-layout tests for their own toolchains.
+The project helper builds a Swift worker without copying `Backend/`. The
+packaging witness removes its source checkout and checks the relocated worker's
+hello, command receipts, duplicate responses and profile persistence. The Save
+witness rejects a disposable installation after write, verifies rollback to
+the original bytes, retries, and checks the checkpoint hash. The Host journey
+uses fresh Swift processes to reopen and restore the checkpoint. Keep the
+source-layout and static checks for their distinct tooling contracts.
 The embedded Core Save manager and generic editor workers remain useful UI
 comparisons; the native transaction tests do not replace their visual coverage.
 
@@ -125,7 +130,7 @@ both Hades games; `persistence_test_helpers` also serves atomic persistence.
 `save_transaction_fixture` serves both games' editor recovery, Hades I's
 interrupted Apply, and Core generic editing, retention, restore, service and
 structured edits. `legacy_module_contract_helpers` is called by the three
-module contract tests and Reference's explicit command budget comparison.
+module contract tests. The Reference command budget audit uses independent expected metadata.
 The remaining static consumers can use `module_contract_helpers` without
 loading those comparisons. `test_passive_module_contract_helpers.py`
 runs localization-key and Swift storage checks under `-I -S` with no
@@ -136,26 +141,21 @@ runs localization-key and Swift storage checks under `-I -S` with no
 `test_passive_module_validation.py` copies the module declarations and build
 inputs with only the passive validation tools. The validator runs under
 `-I -B -S` with no top-level Backend; an invalid protocol declaration is
-still refused. A separate staged Python adapter answers `hello` after its
-checkout is removed. Both read the same manifest contract; staging copies it
-only for a selection with a Python worker. Command metadata generation and
-other tools can still intentionally use the old backend.
+still refused. `test_core_module_packaging_contract.py` checks the generated
+build version and manifest from a staged Swift worker after its source
+checkout is removed. The stage holds neither a Python adapter nor a copy of
+`Backend/`.
 
 ## Remaining handoffs
 
-**Core/Reference (#1528).** Keep build-validation and Python harness tests.
-Headless/replay tooling still depends on shared framing:
-`reference_replay` uses `Tools/headless_worker.py`, which imports
-`core.framing` and `core.protocol`. The direct Swift worker exchange no
-longer has either dependency; the build and comparison paths are separate. Preserve raw exchanges and state changes via
-the headless and replay paths (#1388, #1389, #1391); compare independent roots,
-never simultaneous writers. Embedded-only matches are
-the large-message case in `test_backend_host_lifecycle`, `test_core_generic_save_editor_macos`,
-`test_core_module_packaging_contract`, `test_core_save_manager_macos`,
-`test_python_static_checks` and `test_source_module_import`. The static-check
-case generates provider source; don't count it as a live worker. Preserve the
-other behaviors through actual worker/Host contracts or packaging fixtures.
-The Reference helper copies `Backend/core` even before it launches tools.
+**Core/Reference (#1528).** The Reference adapter and its direct headless
+scenarios no longer depend on the Python backend. Keep Core's separate
+legacy Save/property oracles and generic macOS UI cases until their remaining
+direct or embedded imports have independent replacements.
+`test_backend_host_lifecycle.py` runs entirely without Backend: the independent
+stdlib peer sends the same numbered, file-framed or intentionally malformed
+replies, while the real Swift Host still owns request timeouts, cancellation,
+restart isolation and cleanup.
 
 **Hades II (#1529, deferred).** The three test-helper-only candidates are
 `test_offline_replay` via shared framing, `hades2_worker_connect` via

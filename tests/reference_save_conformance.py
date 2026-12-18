@@ -2,14 +2,13 @@
 
 from hashlib import sha256
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 
 from reference_module_project import MODULE_ID
 from reference_replay import receipt
 from save_conformance import check_bytes, check_reply, require_mismatch
 from Tools.headless_worker import WorkerSession
-from test_reference_module_save_editor import ORIGINAL, UPDATED
+from reference_save_data import ORIGINAL, UPDATED
 
 SOURCE = {"rootId": "main", "relativePath": "Slot1.json"}
 INDEPENDENT = {"ok": True, "targetScope": {"kind": "independent"}}
@@ -90,11 +89,9 @@ def migration(home, manifest, first, second):
             check_bytes(name, slot.read_bytes(), raw)
 
 
-def check_migrations(project, worker):
+def check_reopen(project, worker):
     manifest = project / "Modules" / MODULE_ID / "module.json"
-    python = [sys.executable, "-I", "-B", "-u", project / "Backend/core/server.py"]
     swift = [worker, manifest]
     with TemporaryDirectory(prefix="mgt-save-handoff-") as root:
-        migration(Path(root) / "python-first", manifest, python, swift)
-        migration(Path(root) / "swift-first", manifest, swift, python)
+        migration(Path(root), manifest, swift, swift)
     require_mismatch("unknown lost", check_bytes, UPDATED.replace(b', "n":1.20', b""), UPDATED)

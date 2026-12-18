@@ -11,7 +11,7 @@ import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from reference_module_project import stage_project
+from reference_module_project import stage_project, tool
 from swift_test_compiler import compile_swift_test
 
 if sys.platform != "darwin":
@@ -134,15 +134,21 @@ func navigationPump(_ seconds: TimeInterval) {
         verifySaveEditorReplies("Alpha Game")
         verifySaveEditorReplies("Beta Game")
 
-        let server = URL(fileURLWithPath: CommandLine.arguments[1])
-        let python = URL(fileURLWithPath: CommandLine.arguments[2])
-        let firstSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
-        let secondSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
-        let logFolder = server.deletingLastPathComponent()
+        let resources = URL(fileURLWithPath: CommandLine.arguments[1])
+        let firstWorker = URL(fileURLWithPath: CommandLine.arguments[2])
+        let secondWorker = URL(fileURLWithPath: CommandLine.arguments[3])
+        let firstManifest = resources.appendingPathComponent("Modules/first_fixture/module.json")
+        let secondManifest = resources.appendingPathComponent("Modules/second_fixture/module.json")
+        func makeSession(_ worker: URL) -> TrainerBackendSession {
+            TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: worker, argumentsPrefix: [])))
+        }
+        let firstSession = makeSession(firstWorker)
+        let secondSession = makeSession(secondWorker)
+        let logFolder = resources
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         let firstContext = TrainerGameContext<FirstFixtureGameModule>(
             session: firstSession,
-            backendScriptURL: server,
+            backendScriptURL: firstManifest,
             logSink: TrainerLogSink(url: logFolder.appendingPathComponent("first.log")),
             localization: localization,
             startsBackendOnDemand: true,
@@ -150,7 +156,7 @@ func navigationPump(_ seconds: TimeInterval) {
         )
         let secondContext = TrainerGameContext<SecondFixtureGameModule>(
             session: secondSession,
-            backendScriptURL: server,
+            backendScriptURL: secondManifest,
             logSink: TrainerLogSink(url: logFolder.appendingPathComponent("second.log")),
             localization: localization,
             startsBackendOnDemand: true,
@@ -291,10 +297,10 @@ func navigationPump(_ seconds: TimeInterval) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         func makeContext(_ name: String, _ target: @escaping () -> TrainerTargetObservation)
             -> (TrainerGameContext<FirstFixtureGameModule>, TrainerBackendSession) {
-            let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+            let session = makeSession(firstWorker)
             let context = TrainerGameContext<FirstFixtureGameModule>(
                 session: session,
-                backendScriptURL: server,
+                backendScriptURL: firstManifest,
                 logSink: TrainerLogSink(url: logFolder.appendingPathComponent("\(name).log")),
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: target),
                 startsBackendOnDemand: true,
@@ -374,10 +380,10 @@ func navigationPump(_ seconds: TimeInterval) {
                 try! Data("enabled".utf8).write(to: settings)
             }
             let (quitFirst, quitFirstSession) = makeContext("quit-first") { stopped }
-            let quitSecondSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+            let quitSecondSession = makeSession(secondWorker)
             let quitSecond = TrainerGameContext<SecondFixtureGameModule>(
                 session: quitSecondSession,
-                backendScriptURL: server,
+                backendScriptURL: secondManifest,
                 logSink: TrainerLogSink(url: logFolder.appendingPathComponent("quit-second.log")),
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: { stopped }),
                 startsBackendOnDemand: true,
@@ -412,11 +418,10 @@ def run_context_journey(*, state_only=True):
     assert state_only
     with tempfile.TemporaryDirectory(prefix="mgt-multi-context-") as directory:
         project = Path(directory)
-        shutil.copytree(ROOT / "Backend/core", project / "Backend/core")
+        shutil.copytree(ROOT / "Sources/Backend", project / "Sources/Backend")
+        shutil.copytree(ROOT / "Native", project / "Native")
         shutil.copytree(ROOT / "Sources/Core", project / "Sources/Core")
         shutil.copytree(ROOT / "Resources", project / "Resources")
-        (project / "Backend/games").mkdir()
-        shutil.copy2(ROOT / "Backend/games/__init__.py", project / "Backend/games/__init__.py")
         shutil.copytree(ROOT / "Tools", project / "Tools")
         shutil.copy2(ROOT / "Info.plist", project / "Info.plist")
         for language in ("en", "zh-CN"):
@@ -427,33 +432,38 @@ def run_context_journey(*, state_only=True):
         for word, name in (("First", "first_fixture"), ("Second", "second_fixture")):
             localization_prefix = word.lower() + "Fixture."
             module = project / "Modules" / name
-            backend_package = module / "backend"
-            shutil.copytree(FIXTURE / "backend", backend_package)
-            cheats = backend_package / "cheats.py"
-            cheats.write_text(cheats.read_text().replace("referenceFixture.", localization_prefix))
-            adapter = backend_package / "adapter.py"
-            adapter.write_text(
-                "import os\n"
-                + adapter.read_text()
-                .replace("referenceFixture.", localization_prefix)
-                .replace(
-                    "        if command == 'status':\n            return self._state_payload()\n",
-                    "        if command == 'status':\n            return self._state_payload(workerPID=os.getpid())\n",
-                )
-                .replace(
-                    "        if command == 'disable_all':\n            self.enabled = False\n",
-                    "        if command == 'disable_all':\n            self.enabled = False\n"
-                    "            settings = self.context.data_dir / 'preferences.json'\n"
-                    "            if settings.is_file():\n"
-                    "                settings.write_text('disabled', encoding='utf-8')\n",
-                )
-            )
+            worker_root = module / "worker"
+            shutil.copytree(FIXTURE / "worker", worker_root)
+            for worker_source in worker_root.rglob("*.swift"):
+                worker_source.write_text(worker_source.read_text().replace("referenceFixture.", localization_prefix))
+            adapter = worker_root / "ReferenceWorker.swift"
+            source = adapter.read_text()
+            edits = {
+                "    init(dataDirectory: URL) throws {": (
+                    "    private let settingsPath: URL\n"
+                    "    init(dataDirectory: URL) throws {\n"
+                    '        settingsPath = dataDirectory.appendingPathComponent("preferences.json")'
+                ),
+                "        case .status: break": '        case .status: return observation(["workerPID": Int(getpid())])',
+                "        case .disableAll: enabled = false": (
+                    "        case .disableAll:\n"
+                    "            enabled = false\n"
+                    "            if FileManager.default.fileExists(atPath: settingsPath.path) {\n"
+                    '                try Data("disabled".utf8).write(to: settingsPath)\n'
+                    "            }"
+                ),
+            }
+            for old, new in edits.items():
+                assert source.count(old) == 1, old
+                source = source.replace(old, new)
+            adapter.write_text(source)
             manifest = json.loads((FIXTURE / "module.json").read_text())
             manifest["id"] = name
             manifest["displayName"] = word + " Fixture"
-            manifest["backend"]["adapter"] = f"games.{name}.adapter:ReferenceFixtureAdapter"
-            # These peers use the retagged checked-in Swift commands below.
-            manifest.pop("commandContract", None)
+            manifest["commandContract"]["enumName"] = word + "FixtureCommand"
+            # Non-Reference IDs still require this declaration spelling; the
+            # builder reads sibling commands.json, not a Python module.
+            manifest["commandContract"]["metadata"] = f"games.{name}.contract:commands"
             manifest["frontend"]["swiftModule"] = word + "Fixture"
             manifest["frontend"]["moduleType"] = word + "FixtureGameModule"
             manifest["targetApplication"]["processName"] = word + "InertTarget"
@@ -535,7 +545,13 @@ def run_context_journey(*, state_only=True):
         product = json.loads((ROOT / "app.json").read_text())
         product["modules"] = modules
         (project / "app.json").write_text(json.dumps(product))
-        backend = stage_project(project, project / "Fixture.app/Contents/Resources", "all")
+        resources = project / "Fixture.app/Contents/Resources"
+        assert not stage_project(project, resources, "all").exists()
+        workers = []
+        for name in modules:
+            worker = project / f"{name}-worker"
+            tool(project, "build_swift_worker.py", name, "--development", "--output", worker)
+            workers.append(FixtureWorker(str(worker)))
         main = project / "Harness.swift"
         main.write_text(HARNESS)
         binary = project / "test"
@@ -548,7 +564,7 @@ def run_context_journey(*, state_only=True):
         env = {**os.environ, "HOME": str(project / "home"), "CFFIXED_USER_HOME": str(project / "home"), "PYTHONDONTWRITEBYTECODE": "1"}
         Path(env["HOME"]).mkdir()
         launch_fixture(
-            [str(binary), str(backend / "core/server.py"), FixtureWorker(sys.executable)],
+            [str(binary), str(resources), *workers],
             journey="multi_game.context_state",
             budgets=JOURNEY_BUDGETS,
             cwd=project,

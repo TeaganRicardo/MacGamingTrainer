@@ -1,105 +1,82 @@
-"""The reference module exercises the public Core Save contract on temporary files."""
+"""Preserve exact bytes, hot rollback and the staged snapshot through the real Swift worker."""
 
-import json
+from hashlib import sha256
 from pathlib import Path
-import sys
 import tempfile
-from unittest.mock import patch
+import sys
 
-from reference_module_project import MODULE_ID, create_project, stage_project
+from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
+from reference_save_conformance import request
+from reference_save_data import ORIGINAL, UPDATED
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from Tools.headless_worker import WorkerSession
 
-ORIGINAL = b' { "formatVersion":1, "unknown" : { "gold":12, "raw":"\\u00e9", "n":1.20 }, "gold" : 12 }\n'
-UPDATED = ORIGINAL.replace(b'"gold" : 12', b'"gold" : 46')
 
-
-def main() -> None:
-    with tempfile.TemporaryDirectory(prefix="mgt-reference-save-") as temp:
-        base = Path(temp)
-        checkout = base / "checkout"
-        module = create_project(checkout)
-        home = base / "home"
-        saves = home / "ReferenceFixture/Saves"
-        saves.mkdir(parents=True)
-        slot = saves / "Slot1.json"
+def main():
+    with tempfile.TemporaryDirectory(prefix="mgt-reference-save-") as temporary:
+        root = Path(temporary)
+        checkout = root / "project"
+        module = create_swift_project(checkout)
+        adapter = module / "worker/ReferenceWorker.swift"
+        adapter.write_text(adapter.read_text().replace("running: { false }", "running: { true }").replace(
+            "codec: ReferenceSaveCodec())", "codec: ReferenceSaveCodec(), running: { true })"
+        ))
+        path = checkout / "Sources/Backend/Save/SaveTransaction.swift"
+        source = path.read_text()
+        anchor = "            func verifySet() throws {"
+        assert source.count(anchor) == 1
+        path.write_text(source.replace(anchor, anchor + """
+                let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
+                if FileManager.default.fileExists(atPath: home.appendingPathComponent("reject-install").path) {
+                    throw SaveFailure.restore("Fixture rejects bytes after installation.")
+                }
+        """))
+        resources = root / "Fixture.app/Contents/Resources"
+        assert not stage_project(checkout, resources).exists()
+        manifest = resources / "Modules" / MODULE_ID / "module.json"
+        assert (manifest.parent / "reference_fixture.en.json").is_file()
+        worker = root / "worker"
+        tool(checkout, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+        home = root / "home"
+        slot = home / "ReferenceFixture/Saves/Slot1.json"
+        slot.parent.mkdir(parents=True)
         slot.write_bytes(ORIGINAL)
-        manifest_path = module / "module.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest["saveManagement"]["roots"][0]["path"] = str(saves.resolve())
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        resources = base / "Reference.app/Contents/Resources"
-        backend = stage_project(checkout, resources)
-        sys.path.insert(0, str(backend))
-        from core.protocol import JsonlRequestRouter
-        from core.registry import create_adapter
-        from core.save_restore import SaveRestoreTransaction
-        from games.reference_fixture.save_editor import FixtureSaveCodec
+        failure_gate = home / "reject-install"
 
-        codec = FixtureSaveCodec()
-        assert codec.encode(codec.decode(ORIGINAL)) == ORIGINAL
-        for invalid in (
-            ORIGINAL.replace(b'"formatVersion":1', b'"formatVersion":2'),
-            ORIGINAL.replace(b'"formatVersion":1', b'"formatVersion":true'),
-            ORIGINAL.replace(b'"gold" : 12', b'"gold":1,"gold":12'),
-        ):
-            try:
-                codec.decode(invalid)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError(f"Accepted invalid fixture save: {invalid!r}")
+        with WorkerSession([worker, manifest, "--game", MODULE_ID], home=home, manifest=manifest) as session:
+            for name, raw in (
+                ("future", ORIGINAL.replace(b'"formatVersion":1', b'"formatVersion":2')),
+                ("boolean", ORIGINAL.replace(b'"formatVersion":1', b'"formatVersion":true')),
+                ("duplicate", ORIGINAL.replace(b'"gold" : 12', b'"gold":1,"gold":12')),
+            ):
+                slot.write_bytes(raw)
+                request(session, name, "save_editor_open",
+                        refusal=("invalid_request", "host.backend.error.invalidRequest"))
+                assert slot.read_bytes() == raw
+            slot.write_bytes(ORIGINAL)
 
-        adapter = create_adapter(MODULE_ID, home=home)
-        resource = adapter.context.module_resource_path("reference_fixture.en.json")
-        assert resource.is_file() and resource.parent == resources.resolve() / "Modules" / MODULE_ID
-        router = JsonlRequestRouter(adapter, target_running_probe=lambda: True)
-        request_id = 0
+            def stage(name):
+                opened = request(session, name + "-open", "save_editor_open", language="zh-CN")
+                assert opened["target"]["relativePath"] == slot.name
+                scope = {key: opened[key] for key in ("workspaceId", "baselineGeneration")}
+                request(session, name + "-stage", "save_editor_stage", **scope,
+                        entryId="gold", operation="set", value=46)
+                return scope
 
-        def request(command, **params):
-            nonlocal request_id
-            request_id += 1
-            return router.handle({"id": str(request_id), "command": command, "params": params})
-
-        def ok(command, **params):
-            reply = request(command, **params)
-            assert reply["ok"], reply
-            return reply["result"]
-
-        try:
-            opened = ok("save_editor_open", language="zh-CN")
-            workspace = {"workspaceId": opened["workspaceId"], "baselineGeneration": opened["baselineGeneration"]}
-            assert opened["target"]["relativePath"] == "Slot1.json", opened
-            rows = ok("save_editor_query", workspaceId=opened["workspaceId"], domain="inventory", language="zh-CN")["rows"]
-            assert [(row["id"], row["name"], row["value"]) for row in rows] == [("gold", "金币", 12)]
-            stage = {"entryId": "gold", "operation": "set", **workspace}
-            review = ok("save_editor_stage", **stage, value=-1)
-            assert review["validationError"]["presentation"] == "referenceFixture.saveEditor.negativeGold", review
-            denied = request("save_editor_apply", **workspace)
-            assert not denied["ok"] and denied["error"]["presentation"] == "referenceFixture.saveEditor.negativeGold", denied
+            scope = stage("failed")
             assert slot.read_bytes() == ORIGINAL
-
-            ok("save_editor_stage", **stage, value=46)
-            verify_state = SaveRestoreTransaction._verify_state
-
-            def reject_installed_candidate(transaction, expected_hashes, owned_keys=None):
-                if slot.read_bytes() == UPDATED:
-                    return False
-                return verify_state(transaction, expected_hashes, owned_keys)
-
-            with patch.object(SaveRestoreTransaction, "_verify_state", reject_installed_candidate):
-                rejected = request("save_editor_apply", **workspace)
-            assert not rejected["ok"] and rejected["error"]["code"] == "restore_failed", rejected
+            failure_gate.touch()
+            reply = session.send({"id": "reject", "command": "save_editor_apply", "params": scope})
+            assert not reply["ok"] and reply["error"]["code"] == "restore_failed", reply
             assert slot.read_bytes() == ORIGINAL
-
-            opened = ok("save_editor_open")
-            workspace = {"workspaceId": opened["workspaceId"], "baselineGeneration": opened["baselineGeneration"]}
-            ok("save_editor_stage", entryId="gold", operation="set", value=46, **workspace)
-            applied = ok("save_editor_apply", **workspace)
-            assert applied["applied"] and applied["hot"], applied
+            failure_gate.unlink()
+            scope = stage("retry")
+            applied = request(session, "apply", "save_editor_apply", **scope)
+            assert applied["applied"] and applied["hot"] and applied["verified"] and not applied["runtimeReloaded"]
             assert slot.read_bytes() == UPDATED
-            _, backup = router.save_service.read_source_file("main", "Slot1.json", applied["previousSnapshotId"])
-            assert backup == ORIGINAL
-        finally:
-            router.close()
+            opened = request(session, "backup", "save_editor_open", snapshotId=applied["previousSnapshotId"],
+                             source={"rootId": "main", "relativePath": slot.name})
+            assert opened["sourceSHA256"] == sha256(ORIGINAL).hexdigest()
 
 
 if __name__ == "__main__":

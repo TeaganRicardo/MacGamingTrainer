@@ -1,0 +1,95 @@
+"""Independent stdlib peer for the Swift Host large-message lifecycle test.
+
+The temporary filename selects a blocked worker, malformed reply, or the
+normal echo. It knows only the fixture's framing and replies.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import sys
+import time
+from uuid import uuid4
+directory = Path(os.environ['MGT_JSONL_SESSION_V1'])
+with (Path(__file__).parent / 'sessions.jsonl').open('a') as log:
+    log.write(json.dumps(str(directory)) + '\n')
+if Path(__file__).name == 'blocked.py':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    child = os.fork()
+    if child == 0:
+        os.closerange(3, os.sysconf('SC_OPEN_MAX'))
+        time.sleep(30)
+        os._exit(0)
+    (Path(__file__).parent / 'child').write_text(str(child))
+    (Path(__file__).parent / 'ready').write_text('ready')
+    time.sleep(30)
+    raise SystemExit(0)
+invalid_replies = {
+    'invalid-overflow.py': b'1e309',
+    'invalid-nan.py': b'NaN',
+    'invalid-infinity.py': b'Infinity',
+    'invalid-key.py': b'{1:2}',
+    'invalid-utf8.py': b'"\xff"',
+    'invalid-string.py': b'"\\uZZZZ"',
+}
+if Path(__file__).name in invalid_replies:
+    request = json.loads(sys.stdin.readline())
+    prefix = json.dumps({'type': 'result', 'id': request['id'], 'protocolVersion': 6,
+                         'moduleProtocolVersion': 1, 'gameID': 'fixture', 'ok': True})[:-1]
+    sys.stdout.buffer.write(prefix.encode() + b', "result":{"value":'
+                            + invalid_replies[Path(__file__).name] + b'}}\n')
+    sys.stdout.buffer.flush()
+    sys.stdin.read()
+    raise SystemExit(0)
+
+inline_bytes = json.loads((directory / "session.json").read_bytes())["inlineBytes"]
+
+
+def read_request(line):
+    envelope = json.loads(line)
+    if envelope.get("type") != "mgt.file":
+        return envelope
+    assert set(envelope) == {"type", "id", "file", "bytes"}
+    assert re.fullmatch(r"payload-[0-9a-f]{32}\.json", envelope["file"])
+    path = directory / envelope["file"]
+    payload = path.read_bytes()
+    assert len(payload) == envelope["bytes"] >= inline_bytes
+    path.unlink()
+    request = json.loads(payload)
+    assert request["id"] == envelope["id"]
+    return request
+
+
+def send_reply(reply):
+    payload = json.dumps(reply, ensure_ascii=False, allow_nan=False).encode()
+    if len(payload) + 1 > inline_bytes:
+        name = f"payload-{uuid4().hex}.json"
+        with os.fdopen(os.open(directory / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as file:
+            file.write(payload)
+        payload = json.dumps(dict(type="mgt.file", id=reply["id"], file=name, bytes=len(payload))).encode()
+    sys.stdout.buffer.write(payload + b"\n")
+    sys.stdout.buffer.flush()
+
+
+for calls, line in enumerate(sys.stdin.buffer, start=1):
+    request = read_request(line)
+    params = request["params"]
+    result = {"payload": params.get("payload"), "calls": calls}
+    if "numbers" in params:
+        result["numbers"] = params["numbers"]
+        result["numberBits"] = [format(struct.unpack(">Q", struct.pack(">d", value))[0], "x")
+                                for value in params["numbers"]]
+        result["negativeZero"] = -0.0
+        detail = -0.0
+        for level in reversed(range(250)):
+            detail = {"entries": [level, detail]}
+        result["detail"] = detail
+        result["integerMetadata"] = params["integerMetadata"]
+        result["integerTypes"] = [type(value) is int for value in params["integerMetadata"].values()]
+        result["witnessContent"] = {"n": "0", "s:n": {"n": "1"}, "\u0301key": "\u0301value",
+                                    "values": [True, False, None, '{"n":"0"}']}
+    send_reply(dict(type="result", id=request["id"], protocolVersion=6,
+                    moduleProtocolVersion=1, gameID="fixture", ok=True, result=result))

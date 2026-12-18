@@ -15,10 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from Tools.command_metadata import load_command_rows, parse_command_contract  # noqa: E402
-from Tools.headless_worker import WorkerSession  # noqa: E402
+from Tools.headless_worker import WorkerSession, decode_json  # noqa: E402
 from Tools.module_inventory import find_module_manifest  # noqa: E402
-from core.framing import decode_json  # noqa: E402
-from reference_module_project import MODULE_ID, create_project  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
 
 
 def difference(before: dict, after: dict) -> dict:
@@ -57,11 +56,11 @@ def exercise(args, base: Path, report: dict) -> None:
     home = base / "home"
     reference = args.module in ("reference", MODULE_ID)
     if reference:
-        module = create_project(base / "project")
+        module = create_swift_project(base / "project")
         manifest = module / "module.json"
         allowed = None  # The Reference adapter has no live transport.
     else:
-        if args.implementation != "swift" or args.scenario:
+        if args.scenario:
             raise ValueError("product modules require a reviewed offline Swift fixture and explicit requests")
         manifest = find_module_manifest(args.module)
         policy = manifest.parent / "tests/fixtures/headless.json"
@@ -81,7 +80,7 @@ def exercise(args, base: Path, report: dict) -> None:
             {"id": "mutation", "command": "set_gold", "params": {"value": 42}},
         ]
     if args.scenario == "reference-save":
-        from test_reference_module_save_editor import ORIGINAL
+        from reference_save_data import ORIGINAL
 
         slot = home / "ReferenceFixture/Saves/Slot1.json"
         slot.parent.mkdir(parents=True)
@@ -99,12 +98,9 @@ def exercise(args, base: Path, report: dict) -> None:
         command = request["command"]
         if command not in budgets or (allowed is not None and command not in allowed):
             raise ValueError(f"not an authorized offline command for {game}: {command}")
-    if args.implementation == "python":
-        argv = [sys.executable, "-I", "-B", "-u", manifest.parents[2] / "Backend/core/server.py"]
-    else:
-        argv = [args.worker.resolve(), manifest]
+    argv = [args.worker.resolve(), manifest]
     session = WorkerSession([*argv, "--game", game], home=home, manifest=manifest)
-    report.update(module=game, implementation=args.implementation, steps=session.steps, cleanShutdown=False)
+    report.update(module=game, implementation="swift", steps=session.steps, cleanShutdown=False)
 
     def send(request):
         reply = session.send(request, timeout=budgets[request["command"]])
@@ -163,7 +159,7 @@ def exercise(args, base: Path, report: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--module", default="reference")
-    parser.add_argument("--implementation", choices=("python", "swift"), default="python")
+    parser.add_argument("--implementation", choices=("swift",))
     parser.add_argument("--worker", type=Path, help="trusted local Swift worker built for the selected module")
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument("--request", action="append", metavar="JSON", help="repeat for an ordered sequence")
@@ -172,7 +168,7 @@ def main() -> int:
     report = {"ok": False}
     try:
         if args.scenario and args.scenario not in ("reference-smoke", "reference-save"):
-            if args.worker or args.implementation != "python" or args.module != "reference":
+            if args.worker or args.implementation or args.module != "reference":
                 raise ValueError("replay scenarios own their worker and module; use --scenario alone")
             try:
                 from Tools.offline_replay import run_scenario
@@ -181,8 +177,8 @@ def main() -> int:
 
             report = run_scenario(args.scenario)
         else:
-            if (args.implementation == "swift") != bool(args.worker):
-                raise ValueError("supply --worker PATH exactly when using --implementation swift")
+            if not args.worker:
+                raise ValueError("supply --worker PATH to a built Swift worker")
             with TemporaryDirectory(prefix="mgt-headless-") as directory:
                 exercise(args, Path(directory).resolve(), report)
     except (OSError, ValueError, RuntimeError, KeyError, ImportError, AssertionError) as error:

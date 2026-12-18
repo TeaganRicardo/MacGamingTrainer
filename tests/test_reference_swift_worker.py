@@ -1,4 +1,4 @@
-"""Drive the real Reference worker and both production Host pipes."""
+"""Drive real Swift Reference workers through the production Host pipes."""
 
 import json
 import os
@@ -12,7 +12,7 @@ import tempfile
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
-from reference_module_project import MODULE_ID, create_project, tool
+from reference_module_project import MODULE_ID, create_swift_project, tool
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,29 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Exercise unusual receipts and abrupt exits without adding test commands to
 # either module contract. Only the disposable fixture copies receive probes.
-PYTHON_PROBES = r"""
-_dispatch = ReferenceFixtureAdapter.dispatch
-def dispatch(self, command, params, request_id):
-    mode = params.get("probe")
-    self.current_error = None
-    if mode == "exit":
-        import os
-        os._exit(7)
-    if mode == "hold":
-        import time
-        time.sleep(30)
-    if mode == "echo":
-        return {"echo": params["text"]}
-    if mode == "unknown":
-        _dispatch(self, command, params, request_id)
-        self.current_error = ScopedReply({"gold": self.gold}, {"kind": "process", "pid": 42})
-        raise AdapterError("outcome_unknown", "host.backend.error.outcomeUnknown")
-    return _dispatch(self, command, params, request_id)
-
-ReferenceFixtureAdapter.dispatch = dispatch
-ReferenceFixtureAdapter.state_for_error = lambda self: getattr(self, "current_error", None)
-"""
-
 SWIFT_PROBES = r"""
         currentError = nil
         switch params["probe"] as? String {
@@ -90,9 +67,9 @@ final class Context {
     var messages: [[String: Any]] = []
     var status: Int32?
 
-    init(_ path: String, _ entry: String, python: Bool) {
+    init(_ path: String, _ entry: String) {
         worker = BackendProcess(executableURL: URL(fileURLWithPath: path),
-                                argumentsPrefix: python ? ["-I", "-B", "-u"] : [])
+                                argumentsPrefix: [])
         self.entry = URL(fileURLWithPath: entry)
     }
 
@@ -116,9 +93,9 @@ final class Context {
 }
 
 @MainActor
-func exercise(_ executable: String, _ entry: String, python: Bool) throws -> Data {
-    let a = Context(executable, entry, python: python)
-    let b = Context(executable, entry, python: python)
+func exercise(_ executable: String, _ entry: String) throws {
+    let a = Context(executable, entry)
+    let b = Context(executable, entry)
     try a.start()
     try b.start()
     let payload = String(repeating: "合法\n", count: 27000)
@@ -144,6 +121,13 @@ func exercise(_ executable: String, _ entry: String, python: Bool) throws -> Dat
     let m = a.messages
     func code(_ index: Int) -> String? { (m[index]["error"] as? [String: Any])?["code"] as? String }
     func result(_ index: Int) -> [String: Any] { m[index]["result"] as! [String: Any] }
+    precondition(m.map { $0["id"] as! String } == ["1", "2", "3", "4", "5", "6", "5", "5", "7", "8", "9", "10",
+                                                      "11", "12", "13", "14", "15", "16"])
+    precondition(m[0]["gameID"] as? String == "reference_fixture")
+    precondition(result(1)["connected"] as? Bool == false && result(3)["connected"] as? Bool == true)
+    precondition(m[4] as NSDictionary == m[6] as NSDictionary)
+    precondition(result(9)["enabled"] as? Bool == true && result(14)["enabled"] as? Bool == false)
+    precondition(result(17)["connected"] as? Bool == false)
     precondition(code(2) == "not_connected" && result(6)["gold"] as? Int == 123)
     precondition(code(7) == "duplicate_conflict" && result(8)["gold"] as? Int == 456)
     precondition(code(11) == "reference_failure" && code(12) == "invalid_value")
@@ -190,25 +174,20 @@ func exercise(_ executable: String, _ entry: String, python: Bool) throws -> Dat
     precondition(session.currentStatus.requiresTargetRestart)
     session.stop()
     wait { !session.isStarted }
-    return try JSONSerialization.data(withJSONObject: a.messages + b.messages, options: .sortedKeys)
 }
 
 ''' + main_actor_entrypoint(r'''
 let args = CommandLine.arguments
-if args.count == 7 {
-    let old = Context(args[1], args[2], python: true)
-    let new = Context(args[3], args[4], python: false)
-    let reverse = args[5] == "swift"
-    try exerciseSaves(reverse ? new : old, reverse ? old : new, directory: URL(fileURLWithPath: args[6]))
+if args.count == 5 {
+    try exerciseSaves(Context(args[1], args[2]), Context(args[1], args[2]),
+                      directory: URL(fileURLWithPath: args[4]))
     return
 }
-let python = try exercise(args[1], args[2], python: true)
-let swift = try exercise(args[3], args[4], python: false)
-precondition(python == swift, "Reference replies diverged")
-// A Python-authored profile survives a Swift edit, then the old worker reads
-// that same file back without losing shortcut metadata or a Unicode name.
-let original = Context(args[1], args[2], python: true)
-let native = Context(args[3], args[4], python: false)
+try exercise(args[1], args[2])
+// Independent worker lifetimes persist edits and preserve shortcut metadata
+// and Unicode names without an in-memory handoff.
+let original = Context(args[1], args[2])
+let successor = Context(args[1], args[2])
 let name = "测试档案"
 let chords: [String: Any] = ["_layoutVersion": 2, "toggleFeature": [
     "keyCode": 18, "modifiers": 6144, "keyLabel": "1"
@@ -219,19 +198,19 @@ original.send("p2", "save_profile", ["name": name, "shortcuts": chords])
 wait { original.messages.count == 2 }
 precondition(original.messages.last?["ok"] as? Bool == true)
 original.stop()
-try native.start()
-native.send("s1", "load_profile", ["name": name])
-native.send("s2", "disable_all")
-native.send("s3", "save_profile", ["name": name])
-native.send("s4", "diagnostics")
-wait { native.messages.count == 4 }
-let loaded = native.messages[0]["result"] as! [String: Any]
+try successor.start()
+successor.send("s1", "load_profile", ["name": name])
+successor.send("s2", "disable_all")
+successor.send("s3", "save_profile", ["name": name])
+successor.send("s4", "diagnostics")
+wait { successor.messages.count == 4 }
+let loaded = successor.messages[0]["result"] as! [String: Any]
 precondition(loaded["enabled"] as? Bool == true && loaded["shortcuts"] as? NSDictionary == chords as NSDictionary)
-precondition(native.messages[2]["ok"] as? Bool == true)
-let report = (native.messages[3]["result"] as! [String: Any])["diagnostics"] as! [String: Any]
+precondition(successor.messages[2]["ok"] as? Bool == true)
+let report = (successor.messages[3]["result"] as! [String: Any])["diagnostics"] as! [String: Any]
 let checks = report["checks"] as! [[String: Any]]
 precondition(checks.last?["detailArguments"] as? [String] == ["1"])
-native.stop()
+successor.stop()
 try original.start()
 original.send("p3", "load_profile", ["name": name])
 original.send("p4", "delete_profile", ["name": name])
@@ -242,9 +221,9 @@ precondition(original.messages.last?["ok"] as? Bool == true)
 original.stop()
 // SIGTERM must reach adapter.close on an ordinary Host stop. An abrupt
 // death must release the OS lease while leaving the in-flight record intact.
-let scratch = URL(fileURLWithPath: args[5])
+let scratch = URL(fileURLWithPath: args[3])
 let marker = scratch.appendingPathComponent("closed")
-let worker = Context(args[3], args[4], python: false)
+let worker = Context(args[1], args[2])
 try worker.start()
 worker.send("normal", "status", ["probe": "lease", "root": scratch.path])
 wait { worker.messages.count == 1 }
@@ -267,55 +246,35 @@ print("reference_swift_worker_ok")
 ''')
 
 
-def exercise_host(root, checkout, worker, manifest, env):
+def exercise_host(root, worker, manifest, env):
     host = root / "host"
     main = root / "main.swift"
     main.write_text(HOST)
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main, ROOT / "tests/fixtures/reference_fixture/WorkerSaveJourney.swift"],
                        output=host, swiftc=shutil.which("swiftc"), cwd=ROOT)
-    launch_fixture([str(host), FixtureWorker(sys.executable), str(checkout / "Backend/core/server.py"),
-                    FixtureWorker(str(worker)), str(manifest), str(root)], env=env, check=True,
+    launch_fixture([str(host), FixtureWorker(str(worker)), str(manifest), str(root)], env=env, check=True,
                    journey="native.reference_swift_worker", budgets=JOURNEY_BUDGETS)
 
-    # Opposite directions on disjoint disposable trees. Each worker reads
-    # checkpoints made by its peer, then migrates back to the initial worker.
-    from test_reference_module_save_editor import ORIGINAL
+    from reference_save_data import ORIGINAL
     spec = json.loads(manifest.read_text())
     spec["saveManagement"]["roots"].append(
         {"id": "mirror", "path": "~/ReferenceFixture/Mirror", "include": ["Slot1.json"]}
     )
     manifest.write_text(json.dumps(spec))
-    replies = []
-    for order in ("python", "swift"):
-        isolated = root / order
-        for name in ("Saves", "Mirror"):
-            slot = isolated / "ReferenceFixture" / name / "Slot1.json"
-            slot.parent.mkdir(parents=True)
-            slot.write_bytes(ORIGINAL)
-        launch_fixture([str(host), FixtureWorker(sys.executable), str(checkout / "Backend/core/server.py"),
-                        FixtureWorker(str(worker)), str(manifest), order, str(isolated)],
-                       env=dict(env, HOME=str(isolated), CFFIXED_USER_HOME=str(isolated)), check=True,
-                       journey="native.reference_worker_saves", budgets={"native.reference_worker_saves": 30.0})
-        # Retain equality relationships across every occurrence of generated IDs.
-        identities = {}
-        def normalized(row):
-            for key in ("workspaceId", "baselineGeneration", "previousSnapshotId", "snapshotId"):
-                value = row.get(key)
-                if value:
-                    row[key] = identities.setdefault(value, len(identities))
-            row.pop("diagnostic", None)
-            return row
-        ordered = json.dumps(json.loads((isolated / "responses.json").read_text()), sort_keys=True)
-        replies.append(json.loads(ordered, object_hook=normalized))
-    assert replies[0] == replies[1], [(a, b) for a, b in zip(*replies) if a != b]
+    isolated = root / "save-restart"
+    for name in ("Saves", "Mirror"):
+        slot = isolated / "ReferenceFixture" / name / "Slot1.json"
+        slot.parent.mkdir(parents=True)
+        slot.write_bytes(ORIGINAL)
+    launch_fixture([str(host), FixtureWorker(str(worker)), str(manifest), str(root), str(isolated)],
+                   env=dict(env, HOME=str(isolated), CFFIXED_USER_HOME=str(isolated)), check=True,
+                   journey="native.reference_worker_saves", budgets={"native.reference_worker_saves": 30.0})
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     root = Path(directory)
     checkout = root / "project"
-    module = create_project(checkout)
-    with (module / "backend/adapter.py").open("a") as adapter:
-        adapter.write(PYTHON_PROBES)
+    module = create_swift_project(checkout)
     adapter = module / "worker/ReferenceWorker.swift"
     source = adapter.read_text().replace("func close() {", """
     private var lease: Int32 = -1
@@ -343,7 +302,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     home.mkdir()
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
     manifest = module / "module.json"
-    exercise_host(root, checkout, worker, manifest, env)
+    exercise_host(root, worker, manifest, env)
 
     # Kill the worker after reserving a mutation, then restart with the same
     # home and synthetic lifetime. Unknown is a durable receipt, not a replay.
