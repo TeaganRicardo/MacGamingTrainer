@@ -1,6 +1,8 @@
 """Indexed runtime input validation and declared Lua packaging contracts."""
 
 import json
+import os
+import plistlib
 from pathlib import Path
 import shutil
 import sys
@@ -12,6 +14,74 @@ from reference_module_project import MODULE_ID, create_swift_project, stage_proj
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from package_app import app_build_identity
+
+
+def test_app_asset_catalog_reuse():
+    with TemporaryDirectory(prefix="mgt-assets-") as temporary:
+        root = Path(temporary)
+        count = root / "actool.calls"
+        actool = root / "actool"
+        actool.write_text(f"#!{sys.executable}\n" + """
+import os
+from pathlib import Path
+import plistlib
+import sys
+
+catalog = Path(sys.argv[1])
+def arg(option):
+    return sys.argv[sys.argv.index(option) + 1]
+
+with Path(os.environ["ACTOOL_CALLS"]).open("a") as stream:
+    stream.write("compile\\n")
+data = (catalog / "Contents.json").read_bytes()
+compiled = Path(arg("--compile"))
+(compiled / "Assets.car").write_bytes(data)
+(compiled / "additional-resource").write_bytes(b"keep all actool outputs")
+Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
+    "NSAccentColorName": arg("--accent-color"),
+    "FixtureSDK": os.environ["SDKROOT"],
+    "FixtureMinimum": arg("--minimum-deployment-target"),
+}))
+""")
+        actool.chmod(0o755)
+        cache = root / "cache"
+
+        def build(name, inputs=b"same inputs", sdk="MacOSX.sdk", minimum="26.0", accent="AccentColor", cached=True):
+            staging = root / name
+            catalog = staging / "Assets.xcassets"
+            catalog.mkdir(parents=True)
+            (catalog / "Contents.json").write_bytes(inputs)
+            resources = staging / "App.app/Contents/Resources"
+            resources.mkdir(parents=True)
+            info = staging / "partial.plist"
+            env = dict(os.environ, ACTOOL_CALLS=str(count))
+            env.pop("MGT_BUILD_APP_ASSET_CACHE_DIR", None)
+            if cached:
+                env["MGT_BUILD_APP_ASSET_CACHE_DIR"] = str(cache)
+            run = subprocess.run(
+                [sys.executable, ROOT / "Tools/app_asset_catalog.py", actool, catalog,
+                 resources, info, root / sdk, minimum, accent],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            assert (resources / "Assets.car").read_bytes() == inputs
+            assert (resources / "additional-resource").read_bytes() == b"keep all actool outputs"
+            assert plistlib.loads(info.read_bytes()) == {
+                "NSAccentColorName": accent, "FixtureSDK": str(root / sdk), "FixtureMinimum": minimum,
+            }
+            return run.stdout.strip()
+
+        assert build("unified") == "MGT_APP_ASSET_CACHE miss"
+        for game in ("hades", "hades2", "deadcells"):
+            assert build(game) == "MGT_APP_ASSET_CACHE hit"
+        assert count.read_text().splitlines() == ["compile"]
+
+        assert build("new-asset", inputs=b"new bytes") == "MGT_APP_ASSET_CACHE miss"
+        assert build("new-sdk", sdk="MacOSX-next.sdk") == "MGT_APP_ASSET_CACHE miss"
+        assert build("new-deployment", minimum="27.0") == "MGT_APP_ASSET_CACHE miss"
+        assert build("new-accent", accent="Blue") == "MGT_APP_ASSET_CACHE miss"
+        assert build("cold-release", cached=False) == ""
+        assert count.read_text().splitlines() == ["compile"] * 6
+        assert len(list(cache.iterdir())) == 5
 
 
 def test_build_identity_checkout_states():
@@ -247,6 +317,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 
 
 if __name__ == "__main__":
+    test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()

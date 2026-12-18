@@ -114,6 +114,7 @@ jobs:
         run: |
           started=$SECONDS
           export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
+          export MGT_BUILD_APP_ASSET_CACHE_DIR="$RUNNER_TEMP/app-asset-cache"
           build_log="$RUNNER_TEMP/app-build.log"
           : > "$build_log"
           touch "$RUNNER_TEMP/app-build-started"
