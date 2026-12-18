@@ -11,7 +11,10 @@ struct HadesManagementUtilities: View {
 }
 
 struct HadesProfileManagerView: View {
-    let model: HadesTrainerModel
+    let section: HadesProfileSection
+    let activity: () -> HadesProfileSection.Activity
+    let enabled: () -> Bool
+    let actions: TrainerProfileManagerActions
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     private func text(_ key: String) -> String {
@@ -19,20 +22,18 @@ struct HadesProfileManagerView: View {
     }
 
     var body: some View {
+        let activity = activity()
         TrainerProfileManagerView(
             labels: .init(title: text("hades.manage.profiles"), explanation: text("hades.profile.explanation"),
                 name: text("hades.profile.name"), picker: text("hades.manage.profiles"),
                 save: text("hades.profile.save"), load: text("hades.profile.load"), empty: text("hades.profile.empty")),
-            entries: model.profiles,
-            busy: model.busy, enabled: model.canUseBackend && model.canAcceptRuntimeAction,
-            warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
-            error: hadesManagementError(model, localization: localization),
-            actions: .init(refresh: model.listProfiles,
-                save: { name, completion in model.saveProfile(name, completion: completion) }, load: model.loadProfile,
-                delete: model.deleteProfile, manageNewer: model.manageNewerProfile,
-                dismiss: { model.profilesPresented = false })
+            entries: section.entries,
+            busy: activity.busy, enabled: enabled(),
+            warning: section.warning.map { localization.string($0) } ?? "",
+            error: activity.error.map { localization.string($0) } ?? "",
+            actions: actions
         )
-        .onDisappear { model.clearProfileShortcutWarning() }
+        .onDisappear { section.clearWarning() }
     }
 }
 
