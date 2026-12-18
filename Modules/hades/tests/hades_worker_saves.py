@@ -160,7 +160,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_aspects(saves, context.data_dir / "saves/snapshots", request, run)
     check_relationships(saves, context.data_dir / "saves/snapshots", request, run)
     check_narrative(saves, context.data_dir / "saves/snapshots", request, run)
-    check_runs(home, saves, router.save_service, request, run)
+    check_runs(saves, context.data_dir / "saves/snapshots", request, run)
     check_balances(saves, context.data_dir / "saves/snapshots", request, run)
     check_all(saves, request, run)
     check_records(saves, context.data_dir / "saves/snapshots", request, run)
