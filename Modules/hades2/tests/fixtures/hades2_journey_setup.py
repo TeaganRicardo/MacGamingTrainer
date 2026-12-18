@@ -48,6 +48,13 @@ def stage(base, kind, module):
             + json.dumps(name, ensure_ascii=False) + " }"
             for identifier, name in names.items()
         ))
+    (hash_resource,) = (row for row in manifest["appResources"]
+                        if row["source"] == "@supportedBuild/installed_source_hashes.json")
+    staged_hashes = base / hash_resource["destination"]
+    if kind != "record":
+        # Normal packaged Apps have the declaration even without an installed game.
+        reference = module / manifest["supportedBuild"]["referenceDirectory"]
+        staged_hashes.write_bytes((reference / "installed_source_hashes.json").read_bytes())
     if kind == "record":
         scripts = base / "native-game/Contents/Resources/Content/Scripts"
         scripts.mkdir(parents=True)
@@ -80,10 +87,7 @@ def stage(base, kind, module):
         # Bind the authored scripts to the same staged source declaration as the worker.
         def digests(*files):
             return {name: hashlib.sha256((scripts / name).read_bytes()).hexdigest() for name in files}
-        declarations = [row for row in manifest["appResources"]
-                        if row["source"] == "@supportedBuild/installed_source_hashes.json"]
-        (declaration,) = declarations
-        (base / declaration["destination"]).write_text(json.dumps({"owners": {
+        staged_hashes.write_text(json.dumps({"owners": {
             "storyReset": {"files": digests("StoryResetData.lua")},
             "questRewardOwners": {"files": digests("QuestLogLogic.lua", "ResourceData.lua", "ResourceLogic.lua")},
         }}))
