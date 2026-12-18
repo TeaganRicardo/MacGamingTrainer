@@ -1,8 +1,7 @@
 # Advanced typed Save editing
 
-`Modules/hades2/backend/save_advanced.py` owns raw writes by actual Lua type and a
-unique path; `save_container.py` owns header, main-root structure and extra Lua
-payload edits. Unknown game meaning produces a warning; it does not remove write
+The Swift worker owns raw writes by actual Lua type and a unique physical path.
+Its Advanced and Payload editors own header, main-root and extra Lua changes. Unknown game meaning produces a warning; it does not remove write
 capability. Semantic workflows remain useful owners for recognizable operations
 and linked effects. Advanced edits do not claim the game will accept or reload
 an arbitrary value simply because the codec can write it.
@@ -13,7 +12,9 @@ Existing field IDs remain `advanced:<JSON key path>:<physical index>`. The
 pinned source must resolve every path component uniquely, and the terminal
 occurrence must still match its index. Lua boolean, number and string keys are
 distinct. A duplicated key or ambiguous ancestor cannot authorize an individual
-write; its row gives a specific technical read-only reason. Other fields in the
+write; its row gives a specific technical read-only reason. Query lists both
+physical occurrences. Individual Detail refuses an ambiguous identity rather
+than inventing an effective value ([#1466](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1466)). Other fields in the
 same document remain editable. A uniquely addressed whole table can still be
 edited as an ordered typed value, including preservation of unknown entries.
 
@@ -76,10 +77,17 @@ the actual physical changes of the combined semantic actions, including linked
 effects. The rejected new action never replaces the existing basket. This
 prevents canonical apply order from silently choosing a winner.
 
-Apply reuses `Hades2SaveEditSession` and the Core Save transaction: fixed original
+Apply uses the Swift Save codec and the Core Save transaction: fixed original
 document, explicit physical target, verified pre-write backup, atomic install,
 installed-byte validation and recoverable rollback. It does not reread or rebase
 the source. Source/header/unknown data that are not explicitly edited remain
 preserved. The new tests exercise query → stage/revise/remove → Changes → actual
 Core Apply → decode/reopen through temporary SGB1 files. Real-game reload,
 game-authored overwrite and rendered acceptance remain user-run.
+
+
+The 19 `hades2_save_advanced_contract.py` tests run through the actual JSONL
+worker and read the resulting SGB1 files independently. They keep duplicate
+occurrences, allocation hints, signed zero and NaN payload bits visible to the
+oracle. The typed JSONL interface refuses ambiguous edits and root replacement
+without suppressing unrelated leaf writes.

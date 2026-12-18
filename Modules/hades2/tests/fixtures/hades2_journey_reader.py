@@ -9,8 +9,10 @@ from hades2_raw_corpus import unpack_lz4
 
 class Table:
     """Boolean true and numeric 1 are different Lua keys."""
-    def __init__(self, pairs):
-        self._values = {(isinstance(k, bool), k): v for k, v in pairs}
+    def __init__(self, pairs, array_size):
+        self.pairs = list(pairs)
+        self.array_size = array_size
+        self._values = {(isinstance(k, bool), k): v for k, v in self.pairs}
 
     def __getitem__(self, key):
         return self._values[isinstance(key, bool), key]
@@ -68,8 +70,8 @@ def read_save(path):
         if tag == b"S":
             return sized().decode("utf-8", errors="surrogateescape")
         assert tag == b"T", (path, tag)
-        count = sum(fields("<II"))
-        return Table((value(), value()) for _ in range(count))
+        array, hashed = fields("<II")
+        return Table(((value(), value()) for _ in range(array + hashed)), array)
 
     roots = [value() for _ in range(fields("<B")[0])]
     assert not stream.read(1), path

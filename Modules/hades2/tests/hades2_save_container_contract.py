@@ -1,82 +1,27 @@
 """Container namespaces, typed mutations and native codec limits over physical SGB1 files."""
 import json
 import math
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 from fixtures.hades2_journey_reader import read_save
-from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_save import save_bytes
-from headless_worker import WorkerSession
+from fixtures.hades2_save_case import Refused, SwiftSaveCase, node
 
 
-def node(kind, value):
-    return {"luaType": kind, "value": value}
-
-
-class Refused(ValueError):
-    def __init__(self, error):
-        self.error = error
-        super().__init__(error.get("diagnostic") or error["presentation"])
-
-
-class ContainerEdits(unittest.TestCase):
+class ContainerEdits(SwiftSaveCase):
     def setUp(self):
-        temporary = TemporaryDirectory(prefix="mgt-native-container-")
-        self.addCleanup(temporary.cleanup)
-        base = Path(temporary.name).resolve()
-        stage(base, "container", Path(__file__).resolve().parents[1])
-        self.path = base / "saves/Profile1.sav"
+        self.start()
         self.main = {"GameState": {"Resources": {"MetaCurrency": 3}, "saveContainer": "a real native Lua key"},
                      "header": "native header key", "payload": "native payload key", "\udcff": {"ByteChild": True},
                      "Same": {1.5: [("First", "one"), ("Second", "two"), (True, "literal")]}}
         self.values = [self.main, 12.5, {"Child": "original"}, None]
         self.notable = ("GameState", "CurrentRun")
-        manifest = base / "module.json"
-        session = WorkerSession([self.worker, manifest, "--game", "hades2"], home=base / "home", manifest=manifest)
-        self.session = session.__enter__()
-        self.addCleanup(session.__exit__, None, None, None)
-        self.own = {}
         self.install()
         self.original = self.path.read_bytes()
 
     def install(self):
         self.path.write_bytes(save_bytes(self.values, timestamp=2**64 - 1, flags=7, progress=(1, 2, 3, 4, 5), notable=self.notable))
-        key = {"rootId": "main", "relativePath": self.path.name}
-        opened = self.call("open", source=key, target=key)
-        self.own = {k: opened[k] for k in ("workspaceId", "baselineGeneration")}
-
-    def call(self, command, **params):
-        reply = self.session.send({"id": str(len(self.session.steps)), "command": "save_editor_" + command,
-                                   "params": self.own | {"language": "en"} | params})
-        if not reply["ok"]:
-            raise Refused(reply["error"])
-        return reply["result"]
-
-    def stage(self, entry, operation, value=None):
-        params = {"entryId": entry, "operation": operation}
-        if value is not None:
-            params["value"] = value
-        return self.call("stage", **params)
-
-    def apply(self, drafts=()):
-        receipt = self.call("apply", draftEntryIds=list(drafts))
-        assert receipt["verified"] and not receipt["runtimeReloaded"]
-        self.own["baselineGeneration"] = receipt["baselineGeneration"]
-        return receipt
-
-    def review(self):
-        return self.call("review")
-
-    def cancel(self):
-        return self.call("cancel")
-
-    def detail(self, entry):
-        return self.call("detail", entryId=entry)
-
-    def rows(self, path=()):
-        return self.call("query", domain="advanced", path=list(path), limit=200)["items"]
+        self.reopen()
 
     def namespace(self, name):
         return next(row for row in self.rows() if row["path"] == [{"saveContainer": name}])
