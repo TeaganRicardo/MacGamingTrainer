@@ -134,7 +134,7 @@ CurrentRun = loadedRun
 print("hades_resource_owner_ok")
 '''
 
-source = resident_source((ROOT / 'Modules/hades/backend/runtime.lua').read_text())
+source = resident_source((ROOT / 'Modules/hades/runtime/hades.lua').read_text())
 result = subprocess.run([require_lua52('Hades resource owner'), '-'],
                         input='local SOURCE=' + json.dumps(source) + '\n' + fixture + journey,
                         capture_output=True, text=True)

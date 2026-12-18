@@ -138,7 +138,7 @@ class Hades2ResidentSession:
         if recovery is not None and set_bootstrap_guard is not None:
             set_bootstrap_guard(self._guard_bootstrap)
         if bootstrap is None:
-            bootstrap = (Path(__file__).with_name("runtime") / "hades.lua").read_text()
+            bootstrap = (Path(__file__).parents[1] / "runtime/hades.lua").read_text()
         self._bootstrap = resident_source(bootstrap)
         self._game_path = Path(game_path) if game_path is not None else None
         self._generation_ready = False

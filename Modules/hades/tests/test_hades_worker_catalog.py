@@ -160,6 +160,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
 
     symbols = root / "backend/symbols.json"
     symbols.write_text(json.dumps({"symbols": {"marker": 1}}))
+    # The Python oracle reads the checkout layout; Swift reads the installed
+    # layout. Both should observe the same fixture as the test changes it.
+    source_symbols = root / "runtime/symbols.json"
+    source_symbols.parent.mkdir()
+    source_symbols.symlink_to(symbols)
 
     def invoke(home, launcher, batch, *, replace_journal=None, worker=binary, module=fixture):
         inputs, output = home / "requests", home / "replies"
@@ -265,6 +270,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
                 for check, reference in zip(report["checks"], oracle["checks"], strict=True):
                     if reference["id"] == "backend":
                         assert check["detail"].startswith("Swift · ")
+                        reference["detail"] = check["detail"]
+                    if reference["id"] == "symbols" and not reference["ok"]:
+                        assert reference["detail"] == str(source_symbols), reference
+                        assert check["detail"] == str(symbols), check
                         reference["detail"] = check["detail"]
                     if reference["id"] in ("nativeMailbox", "rosetta"):
                         reference["status"] = "unknown"
