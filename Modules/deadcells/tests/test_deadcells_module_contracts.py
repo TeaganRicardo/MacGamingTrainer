@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-adapter-") as home:
 # 2. Generated Swift bindings match the backend command contract, within budget.
 check_command_contract_codegen("deadcells")
 declared = load_command_rows(ROOT / "Modules/deadcells/module.json")
-swift_only = {"item_description_catalog"}
+swift_only = {"item_description_catalog", "workshop_catalog", "export_workshop"}
 assert swift_only <= {row["name"] for row in declared}
 save_editor = {spec.name for spec in save_editor_command_specs(
     open_timeout=35.0, open_inner=0.0, operation_timeout=30.0, operation_inner=0.0,
