@@ -227,17 +227,14 @@ compile_swift_modules() {
     done < "$SWIFT_MODULE_ORDER"
 }
 
-# The lightweight command still checks every frontend independently. A full
-# build checks those same inputs in its strict optimized compile instead.
+# The lightweight command still checks every frontend and worker independently.
+# A full build checks those same inputs in its optimized compiles instead.
 if [[ "$BUILD_MODE" == "typecheck" ]]; then
     for arch in "${ARCHITECTURES[@]}"; do
         compile_swift_modules typecheck "$arch"
     done
-fi
-"$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
-record_build_timing "swift-typecheck"
-
-if [[ "$BUILD_MODE" == "typecheck" ]]; then
+    "$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
+    record_build_timing "swift-typecheck"
     printf 'Validated Swift product catalog and typechecked %s for %s (%s).\n' \
         "$APP_NAME" "$BUILD_SELECTION" "${ARCHITECTURES[*]}"
     exit 0

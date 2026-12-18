@@ -1,17 +1,20 @@
-"""Exercise the App library cache without needing an Apple SDK."""
+"""Exercise the App build cache without needing an Apple SDK."""
 
 import concurrent.futures
+import contextlib
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
-from swift_build_cache import CACHE_DIR_ENV, KEY_FILE
+from swift_build_cache import CACHE_DIR_ENV, KEY_FILE, compile_executable, toolchain_identity
 
 HELPER = ROOT / "Tools/swift_build_cache.py"
 FAKE_COMPILER = """
@@ -30,6 +33,17 @@ module.with_suffix(".swiftdoc").write_bytes(b"compiled docs")
 module.with_suffix(".swiftsourceinfo").write_bytes(b"compiled source info")
 if "-o" in args:
     Path(args[args.index("-o") + 1]).write_bytes(b"compiled library")
+"""
+
+FAKE_LINKER = """
+import os
+from pathlib import Path
+import sys
+
+binary = Path(sys.argv[sys.argv.index("-o") + 1])
+with open(os.environ["COMPILE_LOG"], "a") as journal:
+    journal.write(binary.name + "\\n")
+binary.write_bytes(Path(sys.argv[-1]).read_bytes())
 """
 
 
@@ -148,6 +162,42 @@ class SwiftBuildCacheTests(unittest.TestCase):
         self.assertEqual(sum(" miss " in line for line in results), 1)
         self.assertEqual(sum(" hit " in line for line in results), 1)
         self.assertEqual(self.journal.read_text().splitlines(), ["Core", "Core"])
+
+    def test_executable_is_reused_until_an_input_changes(self):
+        linker = self.root / "linker.py"
+        linker.write_text(FAKE_LINKER, encoding="utf-8")
+        header = self.root / "Native.h"
+        header.write_text("int native(void);\n", encoding="utf-8")
+
+        def link(run, *, binding="1", flags=("-O",), sdk="sdk-version-a"):
+            generated = self.root / run
+            generated.mkdir()
+            (generated / "Binding.swift").write_text(f"let binding = {binding}\n", encoding="utf-8")
+            output = generated / "worker.arm64"
+            environment = mock.patch.dict(os.environ, self.env, MGT_SWIFT_BUILD_SDK_VERSION=sdk)
+            with environment, contextlib.redirect_stdout(io.StringIO()):
+                compile_executable(
+                    self.cache, output, toolchain_identity(sys.executable, "/example/SDK"),
+                    [sys.executable, str(linker), *flags],
+                    [str(self.repo_source), "Binding.swift"], [str(header)], generated,
+                )
+            return output, len(self.journal.read_text().splitlines())
+
+        original, count = link("original")
+        self.assertEqual(count, 1)
+        reused, count = link("reused")
+        self.assertEqual(count, 1)
+        self.assertEqual(reused.read_bytes(), original.read_bytes())
+        self.assertTrue(os.access(reused, os.X_OK))
+
+        self.assertEqual(link("binding", binding="2")[1], 2)
+        self.assertEqual(link("flags", flags=("-Onone",))[1], 3)
+        self.assertEqual(link("sdk", sdk="sdk-version-b")[1], 4)
+        self.repo_source.write_text("let core = 2\n", encoding="utf-8")
+        self.assertEqual(link("source")[1], 5)
+        header.write_text("int native(int);\n", encoding="utf-8")
+        self.assertEqual(link("header")[1], 6)
+        self.assertEqual(link("unchanged")[1], 6)
 
     def test_unset_cache_runs_compiler_without_creating_entries(self):
         env = dict(self.env)

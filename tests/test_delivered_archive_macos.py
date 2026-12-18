@@ -42,7 +42,7 @@ def staged_app(project, dist, selection):
             native.parent.mkdir(parents=True, exist_ok=True)
             native.write_bytes(b"fixture library")
     # build.sh sets these modes after staging. Without this the result depends on the
-    # checkout's umask: the Mac runners check out with 077, so sources arrive as 0600.
+    # checkout's umask: sources arrive as 0600 under umask 077.
     for name in ("Backend", "Modules"):
         for path in (resources / name).rglob("*"):
             if path.is_file():
