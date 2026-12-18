@@ -28,12 +28,12 @@ def lua_roots(values):
     return bytes([len(values)]) + b"".join(_lua(v) for v in values)
 
 
-def save_bytes(values, *, timestamp=100):
+def save_bytes(values, *, timestamp=100, flags=0, progress=(1, 0, 0, 0, 0), notable=("GameState", "CurrentRun")):
     block = literal_lz4(lua_roots(values))
     body = (
-        struct.pack("<HHQ", 18, 0, timestamp) + _sized(b"Crossroads")
-        + struct.pack("<IIIIIBBI", 1, 0, 0, 0, 0, 0, 0, 2)
-        + _sized(b"GameState") + _sized(b"CurrentRun") + _sized(b"Hub_Main") + _sized(b"F_Opening01")
+        struct.pack("<HHQ", 18, flags, timestamp) + _sized(b"Crossroads")
+        + struct.pack("<IIIIIBBI", *progress, 0, 0, len(notable))
+        + b"".join(_sized(name.encode()) for name in notable) + _sized(b"Hub_Main") + _sized(b"F_Opening01")
     )
     return with_checksum(body + _sized(block))
 

@@ -1,7 +1,7 @@
 # Complete Save container editing
 
-The authoritative format remains `save_document.py`: `Hades2SaveHeader`, the
-SGB1 reader/writer and the ordered `lua_values` vector. The source document is
+The shipping format is implemented by `Hades2SaveDocument.swift`: the SGB1
+header and its ordered vector of Lua values. The source document is
 pinned; Stage and review do not write. Apply still uses the existing explicit
 physical target and recoverable Core Save transaction.
 
@@ -18,16 +18,18 @@ expose the previously omitted container state:
   removal; positions are normalized after an explicit deletion.
 - `{"saveContainer":"main"}` opens a typed structure action for the main root.
   It offers no second child navigation tree. Root member additions/removals
-  become the existing canonical `advanced:` child identities, so a missing
-  `GameState` or another root member can be created without a new alias.
+  become the existing canonical `advanced:` child identities. Independent
+  members are addressable; adding or deleting the reserved `GameState` or
+  `CurrentRun` owner is not permitted ([#1634](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1634)).
 
 These are exact object-shaped path components. A native string key named
 `header`, `payload` or `saveContainer` remains a native Lua key. Mixed or unknown
 namespace objects are rejected rather than guessed. The `save-container:` action
 prefix is distinct from native `advanced:` field identities.
 
-The main root must remain a Lua table because that is the supported document
-codec's root contract. Header fields that the binary codec cannot represent
+The main-root sheet stages changed, uniquely identified scalar leaves as one
+action. It rejects key insertion, deletion, reordering and structural replacement;
+an untouched semantic draft survives ([#1642](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1642)). Header fields that the binary codec cannot represent
 cannot be added; required header fields cannot be removed. The list of encoded
 header fields is not a native gameplay authorization list. Their actual bit
 widths are checked with the codec's existing integer writer; the complete
@@ -83,13 +85,12 @@ remain independent of unrelated native main-tree actions. Multiple sequence
 appends use numeric native positions (9 before 10), without changing stable
 physical action identities or weakening removal/shift conflict detection.
 
-`test_hades2_save_container_edits.py` first reproduced the missing header entry,
-then the detail/query namespace refusal, a conditional field being silently
-dropped from a replacement header, and codec-supported nonfinite values being
-policy read-only. Its real temporary Core Save journeys cover precision,
-conditional versions, codec limits, membership, root repair, overlap rejection,
-finite JSON, Apply, snapshots and reopened bytes. The nearest Advanced tests
-continue to cover existing successful raw/semantic operations.
+`hades2_save_container_contract.py` runs 17 independent SGB1 cases through the
+real Swift Save-only worker on macOS. They check 64-bit timestamps, tagged
+nonfinite and binary keys, the native depth limit, format transitions, typed
+membership, path conflicts, protected-root refusal, draft continuity, verified
+backups and the reopened files. The historical Python write surface is not
+used as a test oracle.
 
 `test_hades2_save_journeys_macos.py` (`container`) uses native Swift controls through the
 production JSONL workspace/codec/transaction. It edits header numbers and a
