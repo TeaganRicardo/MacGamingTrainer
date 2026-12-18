@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "Backend"))
 # Use one interpreter and fresh case namespaces. Each case retains its own
 # disposable input saves, and a failure does not suppress the other families.
 CASES = (
-    ("history", None),
     ("history_mutations", "HistoryMutationTests"),
     ("history_scaling", "HistoryScalingTests"),
     ("relationship_transactions", "GiftTransactionTests"),

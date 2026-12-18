@@ -272,7 +272,11 @@ results. The [entity workspace](../../../Modules/hades2/tests/hades2_save_entity
 checks paging, per-entity edits, bilingual queries and verified NPC grouping.
 [Field meanings](../../../Modules/hades2/tests/hades2_save_field_meanings.py)
 exercise localized interaction and objective labels, physical write identity,
-and unknown fields that must remain available only in Advanced. The
+and unknown fields that must remain available only in Advanced.
+The [history projection](../../../Modules/hades2/tests/hades2_save_history.py)
+checks owner-local pages, bilingual history search, stored zero versus absence,
+malformed and duplicate owners, and unchanged slot bytes after cancelling.
+The legacy history-scaling and mutation cases are tracked separately. The
 [quest lifecycle](../../../Modules/hades2/tests/hades2_save_quest_workflow.py)
 checks source conditions, duplicate record owners and the stored completion
 flag linked to a quest status change; it does not infer future game eligibility.
