@@ -17,6 +17,8 @@ def check_resource_editor(saves, snapshots, request, run):
     extra = (b"\x80", False, None)
     original = build_save(state=state, extra=extra)
     (saves / "Profile1.sav").write_bytes(original)
+    destination = saves / "Profile2.sav"
+    destination.write_bytes(build_save(371, "unchanged-before-resource-edit"))
     (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile1"))
     archived, = run(request("archive", "core.save.backup"))
     sid = archived["result"]["operation"]["id"]
@@ -25,7 +27,6 @@ def check_resource_editor(saves, snapshots, request, run):
     (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile2"))
     (saves / "Profile1.sav").write_bytes(build_save(91))
     before = {file: file.read_bytes() for file in saves.iterdir()}
-    destination = saves / "Profile2.sav"
 
     def edit(op, **params):
         return request(op, "save_editor_" + op, workspaceId="$open", **params)
