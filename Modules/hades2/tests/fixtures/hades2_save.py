@@ -24,8 +24,12 @@ def _lua(value):
     )
 
 
+def lua_roots(values):
+    return bytes([len(values)]) + b"".join(_lua(v) for v in values)
+
+
 def save_bytes(values, *, timestamp=100):
-    block = literal_lz4(bytes([len(values)]) + b"".join(_lua(v) for v in values))
+    block = literal_lz4(lua_roots(values))
     body = (
         struct.pack("<HHQ", 18, 0, timestamp) + _sized(b"Crossroads")
         + struct.pack("<IIIIIBBI", 1, 0, 0, 0, 0, 0, 0, 2)
@@ -34,7 +38,7 @@ def save_bytes(values, *, timestamp=100):
     return with_checksum(body + _sized(block))
 
 
-def document(amount, marker, *, records=False, container=False):
+def journey_roots(amount, marker, *, records=False, container=False):
     state = {
         "Resources": {"MetaCurrency": float(amount), "GiftPoints": 2.0},
         "GameplayTime": 100.0, "TotalTime": 200.0, "TotalRequiredEnemyKills": 3.0,
@@ -94,4 +98,9 @@ def document(amount, marker, *, records=False, container=False):
     if container:
         values.extend([12.5, {"Child": "original"}, None,
             [(float("inf"), {"Nested": "original"}), ("UniqueSibling", "original")]])
-    return save_bytes(values, timestamp=2**64 - 1 if container else 100)
+    return values
+
+
+def document(amount, marker, *, records=False, container=False):
+    return save_bytes(journey_roots(amount, marker, records=records, container=container),
+                      timestamp=2**64 - 1 if container else 100)

@@ -27,6 +27,7 @@ from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_journey_reader import read_save
 from hades2_save_fixture_build import compile_save_fixture
 from hades2_save_adoption import exercise as check_offline_adoption
+from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 
 
 def _launch_save_journey(
@@ -325,6 +326,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
     failures: list[str] = []
     for name, fn in (
         ("adoption", lambda ui: check_offline_adoption(ui.with_name("hades2-save-worker"))),
+        ("dialogue_reset", lambda ui: check_dialogue_reset(ui.with_name("hades2-save-worker"))),
         ("editor", _run_editor_journey),
         ("advanced", _run_advanced_journey),
         ("record", _run_record_journey),
