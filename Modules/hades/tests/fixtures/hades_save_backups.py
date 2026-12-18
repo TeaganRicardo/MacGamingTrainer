@@ -64,10 +64,32 @@ def check_backups(saves, snapshots, request, run):
     # The validator, not the timestamp of the recovery copy, selects the active document.
     stamp = 1_700_000_000_000_000_000
     os.utime(saves / "Profile1.sav", ns=(stamp, stamp))
+    os.utime(saves / "Profile1_Temp.sav", ns=(stamp + 2, stamp + 2))
+    validator = saves / "Profile1.v.sav"
+
+    def check_default_open(name):
+        opened, = run(request("open-default", "save_editor_open"))
+        assert opened["ok"], opened
+        selection = {"kind": "currentFile", "rootId": "main", "relativePath": name}
+        assert opened["result"]["source"] == selection
+        assert opened["result"]["sourceSHA256"] == hashlib.sha256(files[name]).hexdigest()
+
     for delta, expected in ((-1, "Profile1.sav"), (0, "Profile1.sav"), (1, "Profile1_Temp.sav")):
-        os.utime(saves / "Profile1.v.sav", ns=(stamp, stamp + delta))
+        os.utime(validator, ns=(stamp, stamp + delta))
         live, = compare(request(f"source-{delta}"))
         assert live["result"]["defaultSource"]["relativePath"] == expected, (delta, live)
+        check_default_open(expected)
+
+    validator.unlink()
+    no_validator, = run(request("no-validator"))
+    assert no_validator["ok"], no_validator
+    listing = no_validator["result"]
+    assert listing["defaultSource"] == {"rootId": "main", "relativePath": "Profile1.sav"}
+    assert {row["relativePath"] for row in listing["sources"]} == {"Profile1.sav", "Profile1_Temp.sav", "Profile2.sav"}
+    assert (saves / "activeProfile").read_bytes() == files["activeProfile"]
+    check_default_open("Profile1.sav")
+    validator.write_bytes(files[validator.name])
+    os.utime(validator, ns=(stamp, stamp + 1))
 
     backup = request("backup", "core.save.backup")
     receipt, replay = run(backup, backup)

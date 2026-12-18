@@ -77,3 +77,45 @@ def check_all(saves, request, run):
             assist + "/1", assist + "/3", entry("CurrentRun", "Hero"), entry("CurrentRun", "GameplayTime")} <= set(ids)
     assert resources + "/1" not in ids and (saves / "Profile1.sav").read_bytes() == raw
     print("Hades Swift Save: unified ordinary pagination, overlap, search and duplicate occurrences verified")
+    check_ordinary_owner_pages(saves, request, run)
+
+
+def check_ordinary_owner_pages(saves, request, run):
+    # The small ordinary document is separate from the broad frozen corpus.
+    # Check all ordinary domains independently, then one owner at a limit of one.
+    source = {"rootId": "main", "relativePath": "Profile1.sav"}
+    source_file = saves / source["relativePath"]
+    raw = build_save(state=root_state())
+    source_file.write_bytes(raw)
+    domains = ("all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history")
+
+    def page(label, domain, **options):
+        return request(label, "save_editor_query", workspaceId="$owners", domain=domain, **options)
+
+    responses = run(
+        request("owners", "save_editor_open", source=source),
+        *(page(domain, domain, language="zh-CN") for domain in domains),
+        page("equipment-all", "equipment", language="en", limit=200),
+        page("equipment-one", "equipment", language="en", limit=1),
+    )
+    by_id = {reply["id"]: reply for reply in responses}
+
+    def result(label):
+        reply = by_id[label]
+        assert reply["ok"], reply
+        return reply["result"]
+
+    assert result("owners")["domains"] == [*domains, "advanced"]
+    for domain in domains:
+        rows = result(domain)["rows"]
+        assert rows and all(row["editable"] and row["ownerId"] and row["groupId"] and "set" in row["operations"]
+                            for row in rows), domain
+
+    complete = result("equipment-all")["rows"]
+    partial = result("equipment-one")
+    assert partial["rows"]
+    owner = partial["rows"][0]["ownerId"]
+    assert partial["rows"] == [row for row in complete if row["ownerId"] == owner]
+    assert partial["nextOffset"] == partial["offset"] + partial["limit"]
+    assert source_file.read_bytes() == raw
+    print("Hades Swift Save: all ordinary domains expose editable owners; equipment limit=1 preserves its first owner")
