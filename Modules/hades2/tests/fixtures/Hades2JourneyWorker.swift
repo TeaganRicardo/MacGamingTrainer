@@ -78,6 +78,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     private let codec: Hades2SaveCodec
     private let saves: WorkerSave<Hades2SaveCodec>
     private let commands: FileHandle
+    #if HADES2_HISTORY_VISITS
+    private let reportHistory = FileManager.default.fileExists(
+        atPath: WorkerConfiguration.base.appendingPathComponent("history-visits.enabled").path)
+    #endif
 
     init(dataDirectory: URL) throws {
         let game = base.appendingPathComponent("native-game")
@@ -125,6 +129,14 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             Thread.sleep(forTimeInterval: 0.005)
         }
         defer { codec.finishRequest() }
+        #if HADES2_HISTORY_VISITS
+        if reportHistory {
+            let (result, visits) = try Hades2HistoryVisitProbe.measure {
+                try saves.hades2(command, params: params)
+            }
+            return WorkerReply(result.merging(["historyPhysicalVisits": visits]) { _, added in added })
+        }
+        #endif
         return WorkerReply(try saves.hades2(command, params: params))
     }
 

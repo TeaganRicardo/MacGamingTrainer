@@ -8,6 +8,8 @@ extension SelectedWorkerAdapter {
             case "reward-evidence": try checkRewards()
             #if HADES2_HISTORY_VISITS
             case "history-visits": try Hades2HistoryVisitProbe.exercise()
+            case "history-work": try Hades2HistoryVisitProbe.profile(WorkerConfiguration.base)
+            case "history-lookups": try Hades2HistoryVisitProbe.lookups(WorkerConfiguration.base)
             #endif
             default: return 64
             }

@@ -33,6 +33,7 @@ from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_history import exercise as check_history
 from hades2_save_history import exercise_visits as check_history_visits
+from hades2_save_history_scaling import exercise as check_history_scaling
 from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_save_quest_workflow import exercise as check_quest_workflow
 from hades2_save_quest_rewards import exercise as check_quest_rewards
@@ -355,6 +356,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("field_meanings", lambda ui: check_field_meanings(ui.with_name("hades2-save-worker"))),
         ("history", lambda ui: check_history(ui.with_name("hades2-save-worker"))),
         ("history_visits", lambda ui: check_history_visits(ui.with_name("hades2-save-worker"))),
+        ("history_scaling", lambda ui: check_history_scaling(ui.with_name("hades2-save-worker"))),
         ("narrative_edits", lambda ui: check_narrative_edits(ui.with_name("hades2-save-worker"))),
         ("quest_rewards", lambda ui: check_quest_rewards(ui.with_name("hades2-save-worker"))),
         ("gift_transactions", lambda ui: check_gift_transactions(ui.with_name("hades2-save-worker"))),

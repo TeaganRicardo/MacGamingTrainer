@@ -278,8 +278,14 @@ checks owner-local pages, bilingual history search, stored zero versus absence,
 malformed and duplicate owners, and unchanged slot bytes after cancelling.
 A compiled History probe counts physical TraitCache visits for a selected
 Run Result across both fixture sizes. It stays at zero; a mixed selection
-visits only the explicitly requested trait owner. The legacy scaling fixture
-still checks other access-count bounds and owner cases. The independent
+visits only the explicitly requested trait owner. The
+[history scaling fixture](../../../Modules/hades2/tests/hades2_save_history_scaling.py)
+counts physical Lua visits for rows, entity query, exact lookup, Detail, Stage
+and Review across both size axes, with the former 2.2x + 100 bounds. It also
+checks literal bilingual identities, ambiguous owners and reopened sources.
+An open Swift workspace stays pinned when its source file changes; this is not
+the former mutable Python workspace's in-place edit/Review contract. The
+legacy scaling fixture retains that distinction. The independent
 [history mutations](../../../Modules/hades2/tests/hades2_save_history_mutations.py)
 exercise typed current and lifetime changes and verify the complete saved
 Lua payload and header. The
