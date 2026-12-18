@@ -42,6 +42,14 @@ func saveDocument() throws {
                     precondition(header.mapName == "Hub_Main" && header.nextMapName == "F_Opening01", name)
                 }
                 print("\(name): checked golden SGB1 fields and exact round trip")
+            } else if name == "ordered-edit" {
+                try doc.setNumber(999.0, path: ["GameState", "MetaPoints"])
+                try doc.encoded().write(to: file.appendingPathExtension("edited"))
+            } else if name == "partition-edit" {
+                try doc.setScalar(nil, path: [1], createParent: false)
+                try doc.encoded().write(to: file.appendingPathExtension("array-edited"))
+                try doc.setScalar(nil, path: ["named"], createParent: false)
+                try doc.encoded().write(to: file.appendingPathExtension("hash-edited"))
             } else if name.hasPrefix("edit-") {
                 try doc.setNumber(1.25, path: ["GameState", "GameplayTime"])
                 try doc.setNumber(53, path: ["GameState", "TotalRequiredEnemyKills"])

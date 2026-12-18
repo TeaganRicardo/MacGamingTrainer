@@ -35,7 +35,7 @@ These are not counts of assertions or estimates of porting effort.
 | `test_hades_scene_replay.py` has **no** direct match. The launcher is independent, but the `hades_scene_replay.py` child uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
 | `test_hades_cold_connect.py`, `hades_worker_recovery.py`, `test_hades_worker_mailbox_clock.py` and the embedded child in `test_hades_recovery.py` | Preserve unsupported-build refusal, first ready vs mere reply, confirmed vs unknown, reconnect, stale responses, speed reset and zero duplicate effects after replacement (#1492, #1497). Keep portable replay distinct from owned macOS/Rosetta runs. Retire LLDB-specific discovery assertions only with the corresponding consumer, not the failure behavior. |
 | `test_hades_worker_catalog.py` calls `hades_worker_profiles.py` and `hades_worker_saves.py`. The synthetic SGB1 writer in `hades_save.py` is stdlib-only; comparison suites opt into `hades_save_comparison.py` separately. | Separate input construction from interpretation. Keep safe byte generators; verify preference migration, profile selection, hot Apply, interrupted writes, backup/restore and unchanged companion bytes against fixed independent inputs (#1498). Preserve rejected, accepted and uncertain outcomes separately. |
-| `test_hades_save_error_presentation.py` passes three real Swift Save decode errors (checksum, unsupported version, invalid format) through the Host's Hades resolver in English and Simplified Chinese. It no longer reads legacy sources. `test_hades_frontend.py` and `test_hades_rendezvous_time_scale_macos.py` have child imports **as well as** direct imports. | Keep the localized error fixture independent and inspect the remaining child environments before claiming independence for #1499. |
+| `test_hades_save_error_presentation.py` passes three real Swift Save decode errors through the Host's Hades resolver in English and Simplified Chinese. The frontend and workbench peers use standalone Python. | Keep the independent localized Save errors and the frontend's sparse late-recovery reply. The macOS time-scale rendezvous still has legacy imports. |
 
 ### Hades Save provider and byte fixtures (#1527)
 
@@ -47,8 +47,12 @@ driver and synthetic writer. Twenty-two SGB1 inputs cover literal and match-base
 LZ4, exact header-only edits, ordered Lua bytes after mutation, raw strings
 and numeric bits, depth and size bounds, bad headers and checksums. Malformed
 documents must emit their exact refusal and produce no edited copy. Hades
-snapshot naming is Swift-only; the shared Python transaction fixture still
-checks verified backup/restore and the legacy editor still has separate tests.
+snapshot naming is Swift-only. The same portable provider entry now drives
+Swift backup and live restore with the Hades manifest's actual membership rules.
+It verifies the restored and previous-snapshot bytes for every owned file,
+keeps the log untouched, and confirms no pending restore is left. This replaces
+the legacy-only `test_hades_save_provider.py`; the legacy editor transaction
+comparisons are separate.
 
 The Swift editor progression and reward cases, run separately by
 `test_hades_worker_save_replay.py` after a shared compile, check the written SGB1
@@ -56,6 +60,12 @@ header, checksum and complete decompressed Lua bytes without the Python backend 
 The synthetic writer supplies the expected quest status, reward balances,
 lifetime totals, permanent traits and companion ranks. The comparison preserves
 duplicate and unknown entries and checks the current run stays untouched.
+
+The typed-value and deep-details case now uses a stdlib wire oracle, not a
+legacy workspace. The existing Swift Save replay also reads and applies those
+same deep values through the worker and checks every decompressed Lua byte.
+This retains duplicate physical keys, raw byte strings, negative zero, NaN
+payloads, and the untouched source at depths 169 to 249.
 
 Shared Hades consumers for #1528 (names under `tests/` and
 `Modules/hades/tests/`, suffix `.py` omitted):
@@ -78,6 +88,11 @@ Shared Hades consumers for #1528 (names under `tests/` and
   Check `test_hades_{profile_shortcuts,run_log_watcher,save_editor_frontend,shortcut_semantics}`
   even though none imports a backend directly. Verify which call actually asks
   for layout; a compiler import alone is not evidence it did so.
+
+The portable connected-state entry now constructs its own profile and resident
+receipts. It keeps exact command and ACK traces, durable preferences and
+shortcut separation, lock reconciliation, localized refusals, and recovery
+without importing the retired Python adapters or starting Lua.
 
 ## Core and Reference exit checks (#1528)
 

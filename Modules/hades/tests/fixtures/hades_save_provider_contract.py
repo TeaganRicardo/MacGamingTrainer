@@ -16,6 +16,16 @@ MARKER_NAMES = [b"Profile23", b"Profile007", b"Profile", b"Profile2.v", b"Xprofi
 MARKERS = [b"SGB1" + sized(value) + b"trailer" for value in MARKER_NAMES]
 MARKERS += [b"", b"SGB1\x09\0\0\0Profile", b"bad!", None]
 SLOTS = ["23", "007", None, None, None, None, None, None, None, None, None]
+SAVE_PATH = Path("home/Library/Application Support/Supergiant Games/Hades")
+BACKUP_FILES = {
+    "Profile1.sav": b"native-current-profile",
+    "Profile1_Temp.sav": b"native-current-temp",
+    "Profile1.v.sav": b"native-current-validation",
+    "Profile1.sjson": b"native-profile-settings",
+    "Profile1.ctrls": b"native-controller-settings",
+    "activeProfile": b"SGB1" + sized(b"Profile1"),
+}
+UNOWNED_FILES = {"Hades.log": b"unowned-native-log"}
 
 PHYSICAL = Entries([
     ("duplicate", 1), ("duplicate", 2), (True, b"\xff\x00"), (1, "numeric"),
@@ -84,7 +94,40 @@ def snapshot(slot):
             }}
 
 
-def check_provider(output):
+def seed_backup(root, manifest):
+    metadata = json.loads(manifest.read_bytes())
+    assert metadata["protocolVersion"] == 10
+    spec = metadata["saveManagement"]
+    assert spec.get("provider") is None
+    assert spec["restorePolicy"] == "hotPreferred" and spec["stagedRestore"]
+    saves = root / SAVE_PATH
+    saves.mkdir(parents=True)
+    for name, raw in (BACKUP_FILES | UNOWNED_FILES).items():
+        (saves / name).write_bytes(raw)
+
+
+def check_backup(root, output):
+    assert set(output["members"]) == set(BACKUP_FILES), output
+    original, = output["initial"]
+    assert original["id"] == output["original"]["id"] and original["valid"]
+    assert original["hot"] is False and output["live"]["hot"] is True
+    restored = output["restore"]
+    assert restored["restored"] is True and restored["hot"] is True and output["pending"] is None
+    previous = output["previous"]
+    assert previous["id"] == restored["previousSnapshotId"] not in (original["id"], output["live"]["id"])
+    assert previous["valid"]
+
+    def files(directory):
+        return {path.name: path.read_bytes() for path in directory.iterdir()}
+
+    changed = {name: b"changed:" + name.encode() if name != "activeProfile" else raw
+               for name, raw in BACKUP_FILES.items()}
+    assert files(root / SAVE_PATH) == BACKUP_FILES | UNOWNED_FILES
+    assert files(Path(original["path"]) / "files/main") == BACKUP_FILES
+    assert files(Path(previous["path"]) / "files/main") == changed
+
+
+def check_provider(root, output):
     expected_editor = [
         {"rootId": "main", "relativePath": path, "profile": profile, "variant": suffix}
         for path, profile, suffix in [
@@ -92,10 +135,11 @@ def check_provider(output):
             ("Profile1.v2.sav", "Profile1", ".v2"), ("Profile4__.sav", "Profile4", "__"),
         ]
     ]
-    assert output == [
+    assert output["markers"] == [
         {"editor": expected_editor, "members": NAMES, "snapshot": snapshot(slot)} for slot in SLOTS
     ], output
-    print(f"Hades independent Save provider: {len(SLOTS)} markers")
+    check_backup(root, output["backup"])
+    print(f"Hades independent Save provider: {len(SLOTS)} markers and verified hot backup/restore")
 
 
 def check_codec(root, statuses):
@@ -122,7 +166,7 @@ if __name__ == "__main__":
     mode, root = sys.argv[1], Path(sys.argv[2])
     output = json.loads((root / "results.json").read_bytes())
     if mode == "provider":
-        check_provider(output)
+        check_provider(root, output)
     elif mode == "codec":
         check_codec(root, output)
     else:

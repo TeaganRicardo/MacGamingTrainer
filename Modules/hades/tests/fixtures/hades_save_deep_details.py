@@ -1,16 +1,16 @@
-"""Deep v16 Save Editor detail-and-edit comparison against the legacy workspace."""
+"""Independent deep Lua details and their expected v16 Save bytes."""
 
+import base64
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
 import tempfile
-from pathlib import Path
 
-from hades_save import build_save
-from hades_save_comparison import environment
-from games.hades import save_values
-from games.hades.save_document import HadesSaveDocument, LuaNumber, LuaTable, encode_lua
-from games.hades.save_workspace import HadesSaveWorkspace
+from hades_save import Entries, RawNumber, build_save, check_edited_save, root_state, roots
 
+DEPTHS = (169, 170, 171, 200, 249)
 
 HARNESS = r'''
 import Foundation
@@ -37,59 +37,93 @@ for depth in [169, 170, 171, 200, 249] {
 '''
 
 
-def deep_value(depth):
-    node = LuaTable(1, 6, [
-        (1.0, 'edit-me'), ('same', True), ('same', False),
-        ('zero', LuaNumber(bytes.fromhex('0000000000000080'))),
-        ('nan', LuaNumber(bytes.fromhex('010000000000f87f'))),
-        ('bytes', b'\xff\x00'.decode('utf-8', 'surrogateescape')),
-        (True, 2.0 ** 100),
-    ])
+def _pairs(entries, array):
+    return {"luaType": "table", "encoding": "pairs", "arraySize": array, "hashSize": len(entries) - array,
+            "entries": [item for key, value in entries for item in (key, value)]}
+
+
+def wire(node):
+    if node is None:
+        return {"luaType": "nil"}
+    if isinstance(node, Entries):
+        return _pairs([(wire(key), wire(value)) for key, value in node.entries], node.array)
+    if isinstance(node, RawNumber):
+        return {"luaType": "number", "encoding": "ieee754", "value": node.raw.hex()}
+    if isinstance(node, bytes):
+        return {"luaType": "string", "encoding": "base64", "value": base64.b64encode(node).decode("ascii")}
+    if isinstance(node, bool):
+        return {"luaType": "boolean", "value": node}
+    if isinstance(node, (int, float)):
+        return {"luaType": "number", "value": node}
+    if isinstance(node, str):
+        return {"luaType": "string", "value": node}
+    raise TypeError(type(node))
+
+
+def deep_value(depth, label="edit-me"):
+    node = Entries([
+        (1, label), ("same", True), ("same", False),
+        ("zero", RawNumber("0000000000000080")), ("nan", RawNumber("010000000000f87f")),
+        ("bytes", b"\xff\x00"), (True, 2 ** 100),
+    ], array=1)
     for index in range(depth):
-        node = LuaTable(0, 1, [('child-' + str(index), node)])
+        node = Entries([("child-" + str(index), node)])
     return node
 
 
 def run_deep_details(binary):
-    with tempfile.TemporaryDirectory(prefix='mgt-hades-deep-details-') as temporary:
+    with tempfile.TemporaryDirectory(prefix="mgt-hades-deep-details-") as temporary:
         base = Path(temporary)
-        fixtures = {}
-        for depth in (169, 170, 171, 200, 249):
-            saves, service = environment(base / str(depth))
-            document = HadesSaveDocument.from_bytes(build_save())
-            node = deep_value(depth)
-            document.lua_values.append(node)
-            original = document.to_bytes()
-            assert HadesSaveDocument.from_bytes(original).to_bytes() == original
-            (saves / 'Profile1.sav').write_bytes(original)
-            workspace = HadesSaveWorkspace.open(service,
-                source={'rootId': 'main', 'relativePath': 'Profile1.sav'},
-                target={'rootId': 'main', 'relativePath': 'Profile2.sav'})
-            identifier = save_values.identifier((1,), workspace.baseline_generation)
-            detail = workspace.detail(identifier)
-            (base / (str(depth) + '.json')).write_text(json.dumps({'ok': True, 'result': detail}))
-            fixtures[depth] = (saves, workspace, original, node)
+        for depth in DEPTHS:
+            row = {"id": "p:fixture:1", "baselineGeneration": "fixture", "name": "Saved globals",
+                   "englishName": "Saved globals", "group": "Global state", "groupId": "root:1",
+                   "owner": "", "ownerId": "root:1", "valueType": "table", "displayValue": "1 entries",
+                   "typedValue": wire(deep_value(depth)), "hasChildren": True, "editable": True, "operations": ["set"]}
+            (base / f"{depth}.json").write_text(json.dumps({"ok": True, "result": {"row": row}}))
 
         output = subprocess.check_output([str(binary), str(base)], text=True)
-        for line in output.splitlines():
-            result = json.loads(line)
-            saves, workspace, original, node = fixtures[result['depth']]
-            unchanged = save_values.from_typed(result['unchanged'])
-            assert encode_lua([unchanged]) == encode_lua([node])
-            document = HadesSaveDocument.from_bytes(original)
-            document.lua_values[1] = unchanged
-            assert document.to_bytes() == original
-            params = result['request']['params']
-            workspace.stage(params['entryId'], params['operation'], params['value'],
-                            baseline_generation=params['baselineGeneration'])
-            workspace.apply(baseline_generation=workspace.baseline_generation)
-            written = HadesSaveDocument.load(saves / 'Profile2.sav')
-            cursor = written.lua_values[1]
-            for _ in range(result['depth']):
-                cursor = cursor.entries()[0][1]
-            expected = deep_value(0)
-            expected.replace(0, 'edited')
-            assert encode_lua([cursor]) == encode_lua([expected])
-            assert (saves / 'Profile1.sav').read_bytes() == original
-        assert len(output.splitlines()) == len(fixtures)
-    print('hades_deep_details_swift_edit_native_roundtrip_ok')
+        results = [json.loads(line) for line in output.splitlines()]
+        assert [result["depth"] for result in results] == list(DEPTHS)
+        for result in results:
+            depth = result["depth"]
+            assert result["unchanged"] == wire(deep_value(depth)), depth
+            assert result["request"] == {
+                "command": "save_editor_stage", "params": {
+                    "entryId": "p:fixture:1", "baselineGeneration": "fixture", "operation": "set",
+                    "value": wire(deep_value(depth, "edited")),
+                }
+            }, depth
+    print("hades_deep_details_swift_edit_wire_ok")
+
+
+def exercise(binary):
+    from macos_fixture_policy import launch_fixture
+
+    module = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(prefix="mgt-hades-deep-save-") as temporary:
+        base = Path(temporary)
+        saves = base / "saves"
+        saves.mkdir()
+        (base / "data").mkdir()
+        for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
+            shutil.copyfile(module / "data" / name, base / "data" / name)
+        manifest = json.loads((module / "module.json").read_bytes())
+        manifest["saveManagement"]["roots"][0]["path"] = str(saves)
+        (base / "module.json").write_text(json.dumps(manifest))
+
+        originals = {}
+        for depth in DEPTHS:
+            source = saves / f"Profile{depth}.sav"
+            target = saves / f"Profile{depth}_Temp.sav"
+            originals[depth] = build_save(extra=(deep_value(depth),))
+            source.write_bytes(originals[depth])
+            target.write_bytes(build_save(marker="not-the-source"))
+            (base / f"edit-{depth}.json").write_text(json.dumps(wire(deep_value(depth, "edited"))))
+
+        launch_fixture([binary, base, "deep", *map(str, DEPTHS)], journey="hades.save_deep", provisional=True,
+                       env=dict(os.environ, HOME=str(base)), check=True)
+        for depth in DEPTHS:
+            assert json.loads((base / f"detail-{depth}.json").read_bytes()) == wire(deep_value(depth)), depth
+            assert (saves / f"Profile{depth}.sav").read_bytes() == originals[depth], depth
+            check_edited_save(saves / f"Profile{depth}_Temp.sav", roots(root_state(), deep_value(depth, "edited")))
+    print("hades_deep_details_swift_edit_native_roundtrip_ok")

@@ -107,7 +107,11 @@ func saveProvider() throws {
 
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     let provider = Hades2SaveProvider { id, language in
-        id == "Home" ? (language == "en" ? "The Crossroads" : "三岔路口") : nil
+        switch id {
+        case "Home", "Location_Home": return language == "en" ? "The Crossroads" : "三岔路口"
+        case "Location_BiomeF": return language == "en" ? "Erebus" : "厄瑞玻斯"
+        default: return nil
+        }
     }
     var results = [[String: Any]]()
     for path in try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() {
@@ -119,9 +123,11 @@ func saveProvider() throws {
                 files.append(SaveFile(key: SaveKey(rootID: id, relativePath: name), url: folder.appendingPathComponent(name)))
             }
         }
+        let local = files.filter { $0.key.rootID == "main" }
+        let resolved = try provider.resolve(roots: ["main": home.appendingPathComponent("main")], declared: local)
+        precondition(resolved == local.map(\.key), "Save resolution changed declared membership for \(path)")
         let key = Hades2SaveProvider.defaultSource(files)
-        let snapshot = provider.describeSnapshot(files: files.filter { $0.key.rootID == "main" },
-                                                 createdAt: CommandLine.arguments[2])
+        let snapshot = provider.describeSnapshot(files: local, createdAt: CommandLine.arguments[2])
         results.append(["source": key?.identity as Any, "snapshot": snapshot as Any])
     }
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: results))

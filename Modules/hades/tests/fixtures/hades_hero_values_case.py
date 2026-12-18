@@ -1,4 +1,4 @@
-"""Hero numbers, gains and permanent edits: compare generated Lua receipts, ACKs and on-disk locks."""
+"""Hero numbers, gains and permanent edits through independent receipts and on-disk locks."""
 
 import copy
 import json
@@ -7,116 +7,104 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
-from hades_lua_fixture import PersistentGameLua, adapter_for
-from core.protocol import JsonlRequestRouter
-from games.hades.schema import default_preferences
+from hades_connected_vectors import OWNER, PROCESS, defaults, host_state, observation, receipt
 from portable_worker_fixture import launch_worker_fixture
 
-class Recorded(PersistentGameLua):
-    mailbox_mode = "mailbox"
 
-    def execute(self, source, *, mutating=False):
-        raw = super().execute(source, mutating=mutating)
-        self.rows.append(copy.deepcopy(raw))
-        return raw
-
-
-def baseline(home, locked, permanent=False):
-    game = Recorded()
-    game.native("""
-        RoomSetData = {}
-        CurrentRun.CurrentRoom = { Name = "RoomOpening" }
-        CurrentRun.Hero.SuperMeter = 0
-        CurrentRun.Hero.SuperMeterLimit = 100
-        function BuildSuperMeter(run, delta) run.Hero.SuperMeter = run.Hero.SuperMeter + delta end
-        function UpdateSuperMeterUI() end
-        function AddResource(name, amount)
-          GameState.Resources[name] = (GameState.Resources[name] or 0) + amount
-          UpdateResourceUI(name, GameState.Resources[name])
-        end
-        gainCalls = 0
-        function AddMoney(amount)
-          gainCalls = gainCalls + 1
-          CurrentRun.Money = CurrentRun.Money + (block and 0 or amount)
-          UpdateMoneyUI(CurrentRun.Money)
-        end
-    """)
-    if permanent:
-        game.native("""
-            function UpdateResourceUI(name, value)
-              if name == 'MetaPoints' and value == 14 then GameState.Resources[name] = 12 end
-            end
-        """)
-    adapter, runtime, _, store = adapter_for(home, game)
-    router = JsonlRequestRouter(adapter, target_running_probe=lambda: False)
-    desired = default_preferences()
-    if locked:
-        desired.update(healthLock=dict(current=45, max=50), moneyLock=75, rerollsLock=2, resourceLocks={"Gems": 8})
-    store.save(desired)
+def scenario(locked, permanent=False):
+    state = observation("run", max_gauge=100)
+    desired = defaults(healthLock={"current": 45, "max": 50}, moneyLock=75, rerollsLock=2,
+                       resourceLocks={"Gems": 8}) if locked else defaults()
+    durable = dict(desired)
     steps, expected = [], []
 
-    def step(name, command, **params):
-        game.rows = []
-        request = dict(id=name, command=command, params=params)
-        with patch.object(runtime, "command", wraps=runtime.command) as calls, patch("logging.exception"):
-            response = router.handle(request)
-            sent = list(calls.call_args_list)
-            assert router.handle(request) == response and sent == calls.call_args_list
-        steps.append(dict(request=request, rows=game.rows))
-        expected.append((response, [dict(method=c.args[0], params=c.args[1]) for c in sent], store.load()))
-        return response
+    def step(name, command, params=None, rows=(), error=None, sent=None):
+        request = {"id": name, "command": command, "params": params or {}}
+        steps.append({"request": request, "rows": list(rows)})
+        response = {"ok": error is None, "targetScope": PROCESS}
+        if error is None:
+            response["result"] = host_state(rows[-1]["result"])
+        else:
+            response["error"] = dict(zip(("code", "presentation"), error, strict=True))
+            if error[0] == "gain_unchanged":
+                response["state"] = host_state(rows[-1]["result"])
+        expected.append((response, sent or [], copy.deepcopy(durable)))
 
-    try:
-        target = step("start", "connect")["result"]["target"]
-        if permanent:
-            game.native("CurrentRun.CurrentRoom = nil; CurrentRun.Hero.ObjectId = nil")
-            loading = step("loading", "status")["result"]
-            assert loading["scene"] == "loading" and loading["resourcesReady"] and not loading["heroReady"]
-            edit = step("gems", "set_resource", resource="Gems", value=0, target=target)
-            assert edit["result"]["resources"]["Gems"] == 0
-            assert store.load()["resourceLocks"] == ({"Gems": 0} if locked else {})
-            game.native("CurrentRun = nil; CurrentDeathAreaRoom = { Name = 'DeathArea' }")
-            house = step("hub", "status")["result"]
-            assert house["resourcesReady"] and not house["heroReady"]
-            for key in ("MetaPoints", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints"):
-                observed = step(key, "set_resource", resource=key, value=14)["result"]["resources"][key]
-                assert observed == (12 if key == "MetaPoints" else 14)
-            for rid, key, value in (("gold", "Money", 1), ("invalid", "Other", 1), ("negative", "Gems", -1),
-                                    ("high", "Gems", 1_000_000_001), ("bool", "Gems", True), ("float", "Gems", 1.5)):
-                assert step(rid, "set_resource", resource=key, value=value)["error"]["code"] == "invalid_value"
-            game.native("CurrentDeathAreaRoom = nil")
-            assert not step("menu", "status")["result"]["resourcesReady"]
-            return dict(desired=desired, steps=steps), expected
-        for field, value in (("rerolls", 0), ("health", 38), ("money", 107), ("godGauge", 22)):
-            assert step(field, "set_value", target=target, field=field, value=value)["ok"]
+    def command(name, operation, params, *, unbound=False, error=None):
+        sent = dict(params, requestId=name)
+        if unbound:
+            sent.pop("target", None)
+        step(name, operation, params, [receipt(operation, state)], error, [{"method": operation, "params": sent}])
+
+    def invalid(name, operation, params, error=("invalid_value", "hades.error.invalidValue")):
+        step(name, operation, params, error=error)
+
+    start = [receipt("configure", state)]
+    if locked:
+        state = dict(state, health=45, healthLock={"current": 45, "max": 50}, healthLocked=True,
+                     money=75, moneyLock=75, moneyLocked=True, rerolls=2, rerollsLock=2, rerollsLocked=True,
+                     resourceLocks={"Gems": 8}, resources=dict(state["resources"], Gems=8))
+        start.append(receipt("configure_locks", state))
+    step("start", "connect", rows=start)
+    if permanent:
+        state.update(scene="loading", status="waiting", heroId="", heroReady=False,
+                     health=0, maxHealth=0, money=0, rerolls=0, maxGodGauge=0)
+        del state["roomName"], state["world"]
+        step("loading", "status", rows=[receipt("status", state)])
+
+        state["resources"] = dict(state["resources"], Gems=0)
         if locked:
-            assert step("max", "set_value", target=target, field="maxHealth", value=26)["ok"]
-            assert store.load()["healthLock"] == {"current": 26, "max": 26}
-        for resource in ("Money", "Gems"):
-            reply = step("gain-" + resource, "gain_resource", target=target, resource=resource, amount=7)
-            if locked:
-                assert reply["error"]["presentation"] == "hades.error.gainLocked"
-            else:
-                assert reply["ok"] and "gained" not in reply["result"]
+            state["resourceLocks"] = durable["resourceLocks"] = {"Gems": 0}
+        command("gems", "set_resource", {"resource": "Gems", "value": 0, "target": OWNER}, unbound=True)
+        state.update(scene="house", roomName="DeathArea")
+        step("hub", "status", rows=[receipt("status", state)])
+        for key in ("MetaPoints", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints"):
+            state["resources"][key] = 12 if key == "MetaPoints" else 14
+            command(key, "set_resource", {"resource": key, "value": 14}, unbound=True)
+        for name, key, value in (("gold", "Money", 1), ("invalid", "Other", 1), ("negative", "Gems", -1),
+                                 ("high", "Gems", 1_000_000_001), ("bool", "Gems", True), ("float", "Gems", 1.5)):
+            invalid(name, "set_resource", {"resource": key, "value": value})
+        state.update(scene="main_menu", resourcesReady=False)
+        del state["roomName"]
+        step("menu", "status", rows=[receipt("status", state)])
+        return {"desired": desired, "steps": steps}, expected
+
+    for field, value in (("rerolls", 0), ("health", 38), ("money", 107), ("godGauge", 22)):
+        state[field] = value
+        if locked and field != "godGauge":
+            lock = {"current": 38, "max": 50} if field == "health" else value
+            state[field + "Lock"] = durable[field + "Lock"] = lock
+        command(field, "set_value", {"field": field, "value": value, "target": OWNER})
+    if locked:
+        lock = {"current": 26, "max": 26}
+        state.update(maxHealth=26, health=26, healthLock=lock)
+        durable["healthLock"] = lock
+        command("max", "set_value", {"field": "maxHealth", "value": 26, "target": OWNER})
+    for resource in ("Money", "Gems"):
+        state["gained"] = 0 if locked else 7
         if not locked:
-            game.native("block = true")
-            reply = step("blocked", "gain_resource", target=target, resource="Money", amount=5)
-            assert reply["error"]["presentation"] == "hades.error.gainBlocked"
-            assert game.value("gainCalls") == "2"
-        assert step("no-owner", "set_value", field="rerolls", value=3)["error"]["code"] == "stale_target"
-        for name, command, params in (
-            ("negative", "set_value", dict(field="rerolls", value=-1)),
-            ("bool", "set_value", dict(field="money", value=True)),
-            ("unknown", "set_value", dict(field="other", value=1)),
-            ("fraction", "gain_resource", dict(resource="Gems", amount=1.5)),
-            ("limit", "gain_resource", dict(resource="Money", amount=1_000_001)),
-        ):
-            assert step(name, command, target=target, **params)["error"]["code"] == "invalid_value"
-        conflict = step("rerolls", "set_value", target=target, field="rerolls", value=2)
-        assert conflict["error"]["code"] == "duplicate_conflict"
-        return dict(desired=desired, steps=steps), expected
-    finally:
-        adapter.close()
+            if resource == "Money":
+                state["money"] = 114
+            else:
+                state["resources"]["Gems"] = 7
+        command("gain-" + resource, "gain_resource", {"resource": resource, "amount": 7, "target": OWNER},
+                error=("gain_unchanged", "hades.error.gainLocked") if locked else None)
+    if not locked:
+        state["gained"] = 0
+        command("blocked", "gain_resource", {"resource": "Money", "amount": 5, "target": OWNER},
+                error=("gain_unchanged", "hades.error.gainBlocked"))
+    invalid("no-owner", "set_value", {"field": "rerolls", "value": 3}, ("stale_target", "hades.error.staleTarget"))
+    for name, operation, params in (
+        ("negative", "set_value", {"field": "rerolls", "value": -1}),
+        ("bool", "set_value", {"field": "money", "value": True}),
+        ("unknown", "set_value", {"field": "other", "value": 1}),
+        ("fraction", "gain_resource", {"resource": "Gems", "amount": 1.5}),
+        ("limit", "gain_resource", {"resource": "Money", "amount": 1_000_001}),
+    ):
+        invalid(name, operation, dict(params, target=OWNER))
+    invalid("rerolls", "set_value", {"field": "rerolls", "value": 2, "target": OWNER},
+            ("duplicate_conflict", "host.backend.error.invalidRequest"))
+    return {"desired": desired, "steps": steps}, expected
 
 
 def run(binary):
@@ -124,7 +112,7 @@ def run(binary):
         root = Path(tmp)
         cases, expected = {}, {}
         for name in ("plain", "locked"):
-            cases[name], expected[name] = baseline(root / ("python-" + name), name == "locked")
+            cases[name], expected[name] = scenario(name == "locked")
         for name in ("lost", "ack", "changed", "badCount", "badGain", "refused", "old", "actual"):
             data = copy.deepcopy(cases["plain"])
             action = data["steps"][5 if name == "badGain" else 1]
@@ -168,7 +156,7 @@ def run(binary):
                 result["features"][flag] = True
             cases[name] = data
         for name in ("permanent", "fixed"):
-            cases[name], expected[name] = baseline(root / ("python-" + name), name == "fixed", permanent=True)
+            cases[name], expected[name] = scenario(name == "fixed", permanent=True)
         for fault in ("noSave", "notReady", "replacement", "oldReceipt", "wrongMethod", "lost", "ack", "refused",
                       "balance", "missingLock", "wrongLock", "storage", "hero", "unloaded", "menuBefore", "menuAfter", "staleLock"):
             data = copy.deepcopy(cases["fixed"])
@@ -246,9 +234,7 @@ def run(binary):
                 if reply["ok"] or reply["error"]["code"] == "gain_unchanged":
                     field = "result" if reply["ok"] else "state"
                     actual = reply[field]
-                    wanted = {k: v for k, v in reference[field].items() if k not in (
-                        "version", "runtimeRevision", "releaseMetadataWarnings", "recovery")}
-                    wanted["features"] = {k: v for k, v in wanted["features"].items() if k != "gameSpeed"}
+                    wanted = reference[field]
                     assert actual == wanted, (name, reply["id"], actual.keys() ^ wanted.keys())
                     assert reply["targetScope"] == reference["targetScope"]
         for name in sorted(set(cases) - set(expected)):

@@ -311,9 +311,9 @@ struct Hades2SaveDocument {
     }
 
     private static func transform(_ source: Data, encode: Bool) throws -> Data {
-        // A full decode buffer can mean truncation. Allow exactly the Python codec's
-        // limit and reserve one more byte to distinguish an oversized save.
-        let capacity = encode ? source.count + source.count / 255 + 16 : luaLimit + 1
+        // Apple raw LZ4 requires at least 128 destination bytes even for a smaller block.
+        // A full decode buffer can mean truncation, so keep one byte beyond the save limit.
+        let capacity = encode ? max(128, source.count + source.count / 255 + 16) : luaLimit + 1
         var output = Data(count: capacity)
         let operation = encode ? compression_encode_buffer : compression_decode_buffer
         let length = output.withUnsafeMutableBytes { destination in

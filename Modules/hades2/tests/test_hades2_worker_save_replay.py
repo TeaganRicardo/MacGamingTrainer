@@ -1,6 +1,7 @@
 """Exercise the native Apple Compression path against the Hades II save corpus."""
 
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -8,7 +9,7 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from hades2_worker_save_document import exercise as document
+from macos_fixture_policy import launch_fixture
 from swift_test_compiler import compile_swift_test
 
 
@@ -25,7 +26,9 @@ def main():
             fixtures / "SaveDocumentProbe.swift",
             harness,
         ])
-        document(binary)
+        corpus = shutil.copy2(Path(__file__).with_name("hades2_raw_corpus.py"), root / "raw_corpus.py")
+        launch_fixture([sys.executable, "-I", "-S", corpus, binary, root / "cases"],
+                       journey="hades2.save_document_worker", provisional=True, check=True)
 
 
 if __name__ == "__main__":
