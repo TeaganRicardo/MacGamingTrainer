@@ -284,6 +284,9 @@ The [reward transactions](../../../Modules/hades2/tests/hades2_save_quest_reward
 verify the grant, its linked balances, refusal of overlapping edits, the chosen
 target and its displaced bytes. One authored-source capture serves all rewards
 in a query; reward labels are requested once, in the displayed language.
+[Gift transactions](../../../Modules/hades2/tests/hades2_save_gift_transactions.py)
+keep item quantities, per-resource totals, ordered events and the current run
+separate, including duplicate owners and missing-total reconstruction.
 The [portable Swift provider](../../../Modules/hades2/tests/test_hades2_worker_save_provider.py)
 keeps the 112-field pagination case in the Linux lane.
 The [native-source refresh](../../../Modules/hades2/tests/hades2_save_native_source_refresh.py)

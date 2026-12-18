@@ -283,6 +283,8 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                             try Hades2SaveDialogueReset.check(String(id.dropFirst("dialogueReset:".count)), raw: raw)
                         } else if id.hasPrefix("questClaim:") {
                             try Hades2SaveReward(id, file: document.file, source: codec.rewardSources()).check(raw)
+                        } else if id.hasPrefix("gift:") {
+                            try Hades2SaveGift(id, in: document.file).checkOwners(raw)
                         }
                     }
                     verb = "save_editor_unstage"

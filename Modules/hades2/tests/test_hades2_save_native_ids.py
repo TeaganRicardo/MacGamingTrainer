@@ -22,6 +22,8 @@ assert not ({"FutureUnit", "NPC_Giftable"} & set(catalog["npcInteractionIDs"]))
 assert "UnknownObjective" not in catalog["objectiveIDs"]
 assert "HecatePostTrueEnding01" in catalog["storyResetTextIDs"]
 assert "UnverifiedScene" not in catalog["storyResetTextIDs"]
+actions = json.loads((MODULE / "data/save_editor_metadata.json").read_bytes())["relationships"]["actionLabels"]
+assert {handler for handlers in catalog["specialInteractionFunctions"].values() for handler in handlers} <= actions.keys()
 assert catalog["specialInteractionFunctions"]["FrogFamiliar"] == [
     "FrogFamiliarSpecialInteractUnlockedInHub", "PetFamiliarFrog",
 ]
