@@ -194,10 +194,12 @@ comparisons; the native transaction tests do not replace their visual coverage.
 
 Remaining comparison-helper consumers (including non-entry helpers):
 `lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
-both Hades games. The remaining Hades I legacy workspace case uses
-`hades_save_comparison.environment` to seed its Python Save service. The
-independent Swift Save runners now verify the fault phases against disposable
-slots. The three module contract tests check generated command contracts
+both Hades games. The Hades I Save runner now verifies workspace, pinned
+source, recovery and actual file transactions in Swift against disposable slots.
+The old workspace entry retains only the unavailable error from opening an
+unbound Python adapter. That is not a Swift wire contract: Swift requires a
+configured Save service before it starts the request router.
+The three module contract tests check generated command contracts
 without a historical module adapter, and the Reference command-budget audit
 uses independent expected metadata. Static consumers use
 `module_contract_helpers` without loading a retired backend.
