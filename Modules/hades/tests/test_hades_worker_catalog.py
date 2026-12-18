@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+from time import perf_counter
 from types import SimpleNamespace
 
 MGT_PLATFORM = "macos"
@@ -52,7 +53,9 @@ def queries():
 with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     root = Path(temporary)
     binary = root / "worker"
+    started = perf_counter()
     build_worker("hades", binary, optimize=False)
+    print(f"mgt_hades_catalog_compile build=shipping-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     manifest = load_manifest("hades").runtime
     requests = [{"id": "hi", "command": "hello", "params": {}}]
     requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
@@ -124,7 +127,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     try JSONSerialization.data(withJSONObject: result).write(to: URL(fileURLWithPath: args[4]))
     """))
     host = root / "host"
+    started = perf_counter()
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
+    print(f"mgt_hades_catalog_compile build=host wall_seconds={perf_counter() - started:.3f}", flush=True)
     # The Host can double as a selected, incompatible synthetic process. A
     # unique filename and path keep the probe independent of all real games.
     fixture = root / "module.json"

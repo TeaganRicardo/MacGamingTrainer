@@ -8,6 +8,8 @@ Dispatch **Local Mac CI pilot** from `main` with the exact reviewed `main` SHA a
 
 Run `reference-worker` separately for the first normal test sample. It uses the existing offline Reference Swift worker and synthetic Host peers; it does not connect to games or open real saves. `package` builds the unified App, verifies the extracted ZIP including strict signature and packaged offline worker hello, and records its SHA-256 without uploading a release. It uses the normal atomic App publication, including the [permission preservation in #1759](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1759) (the fix identified in #1758). Do not modify the runner umask to make a comparison pass.
 
+[The first Reference sample](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50045582874/job/154278684857) passed at `8b0866bdbda8d5773800eaccc876509440eb4584` on runner 22 (`mgt-mac-ci`, arm64, macOS 27.0.1, Xcode 27.3 build 27C47, SDK 27.3). Dispatch to Mac job start was 11 s; the Reference step took 31 s and emitted `reference_swift_worker_ok`. Lua and unified packaging were skipped. There is no same-SHA hosted sample, package result, or automatic routing result in this receipt.
+
 Record exact SHA, runner, OS, Xcode, SDK, per-lane execution time and GitHub job pickup delay (job creation or eligibility to start). Compare with the same job on hosted at the same SHA during the pilot, with cache state identified. A repeatable local pass must actually run the test or extraction, not merely validate Xcode. Report observed outcomes separately from estimated queue savings. A missing sample keeps the existing hosted gate in charge.
 
 ## Extend to normal routing
@@ -19,7 +21,7 @@ Record exact SHA, runner, OS, Xcode, SDK, per-lane execution time and GitHub job
 | PR package | Verify strict signature, layout and worker hello on a fresh extraction; attach the same verified ZIP bytes when the workflow requires an artifact | Keep package verification and artifact obligation identical |
 | Release and explicit minimum-OS check | Not eligible | Preserve existing release and minimum-OS verification |
 
-The offline contract in `Tools/ci_macos_overflow.py` models `offer`, `assign` and `require`. No production workflow calls it yet. The manual pilot does not dispatch overflow jobs or replace required checks.
+The offline contract in `Tools/ci_macos_overflow.py` models `offer`, `assign` and `require`. The `--profile reference-worker` option restricts local offers to `tests/test_reference_swift_worker.py` even if other job kinds are enabled in the request. A trusted wrapper applies the same profile to all three operations. Before GO, send the original hosted inventory if the local worker does not claim. After GO, run the Reference slice and the disjoint hosted remainder, and require both receipts. No production workflow calls this contract yet; the manual pilot does not dispatch overflow jobs or replace required checks. The whole-shard route below is separate from this contract.
 
 ### First lane in normal routing: one test shard per owner PR
 

@@ -40,7 +40,11 @@ DEFAULT_SECONDS = 5
 
 def platform_for_test(path):
     """Read literal test-lane declaration from the test itself."""
-    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    return platform_for_source(path.read_text(encoding='utf-8'), str(path))
+
+
+def platform_for_source(source, filename):
+    tree = ast.parse(source, filename=filename)
     platforms = []
     for node in tree.body:
         if isinstance(node, ast.AnnAssign):
@@ -57,7 +61,7 @@ def platform_for_test(path):
         or not isinstance(platforms[0], ast.Constant)
         or platforms[0].value not in ('macos', 'both')
     ):
-        raise ValueError(f"{path}: expected one literal MGT_PLATFORM = 'macos' or 'both' declaration")
+        raise ValueError(f"{filename}: expected one literal MGT_PLATFORM = 'macos' or 'both' declaration")
     return platforms[0].value if platforms else 'linux'
 
 
