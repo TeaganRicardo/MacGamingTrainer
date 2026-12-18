@@ -188,6 +188,278 @@ class Workspace(SwiftSaveCase):
         assert installed.roots[0]["GameState"]["UnknownFutureField"]["KeepMe"] == "B"
 
 
+    def test_narrative_batch_with_six_independent_physical_owners(self):
+        scene, quest = "HecatePostTrueEnding01", "QuestHelpOdysseus"
+        game = state(Flags={"HasShuffledMusicPlayer": True, "UnsupportedHiddenFlag": True},
+                     TextLinesRecord={scene: True, "GiftLine": True}, TextLinesChoiceRecord={scene: "ChoiceA"},
+                     GiftTextLinesOrderRecord={"Hecate": [(1, "GiftLine")]},
+                     QuestStatus={quest: "Unlocked", "QuestHelpDora": "CashedOut", "QuestA": "Unlocked"},
+                     QuestsCompleted={"QuestHelpDora": True}, RunHistory={1: {"Keep": 99}})
+        run = {"TextLinesRecord": {scene: True}, "HubTextLinesRecord": {scene: True},
+               "TextLinesChoiceRecord": {scene: "ChoiceA"}, "CurrentRoom": {"TextLinesRecord": {scene: True}}}
+        self.install(game, run)
+        flag, = self.query("flags", search="HasPinnedAnyBoon")["items"]
+        assert flag["value"] is None and flag["group"] == "Tutorial and presentation records"
+        dialogue = self.query("dialogue", language="zh-CN")["items"]
+        assert {r["rawId"] for r in dialogue} == {scene, "GiftLine"}
+        assert next(r for r in dialogue if r["rawId"] == "GiftLine")["editable"]
+        quests = {r["id"]: r for r in self.query("progression")["items"] if r["id"].startswith("quest:")}
+        assert set(quests) == {"quest:" + quest, "quest:QuestHelpDora"}
+        assert quests["quest:" + quest]["choices"] == ["Unrecorded", "Unlocked", "Complete", "CashedOut"]
+        assert quests["quest:QuestHelpDora"]["editable"]
+        for identity, op, value in (("dialogueReset:GiftLine", "set", False), ("quest:" + quest, "set", "Complete"),
+                                    ("flag:HasPinnedAnyBoon", "set", 1)):
+            with self.assertRaises(Refused):
+                self.stage(identity, op, value)
+        self.stage("flag:HasPinnedAnyBoon", "set", True)
+        self.stage("flag:HasShuffledMusicPlayer", "set", False)
+        self.stage("dialogueReset:" + scene, "set", False)
+        review = self.stage("quest:" + quest, "setEnum", "Complete")
+        assert review["actionCount"] == 4 and review["physicalChangeCount"] == 10
+        ids = {"linked:quest:" + quest, "linked:dialogue:" + scene}
+        ids.update("linked:dialogue:CurrentRun." + owner + ":" + scene for owner in (
+            "TextLinesRecord", "HubTextLinesRecord", "TextLinesChoiceRecord", "CurrentRoom.TextLinesRecord"))
+        assert {r["id"] for r in review["changes"] if r["id"].startswith("linked:")} == ids
+        self.apply()
+        root = read_save(self.path).roots[0]
+        g, r = root["GameState"], root["CurrentRun"]
+        assert g["Flags"]["HasPinnedAnyBoon"] is True and g["Flags"]["HasShuffledMusicPlayer"] is False
+        assert g["Flags"]["UnsupportedHiddenFlag"] is True and g["TextLinesRecord"]["GiftLine"] is True
+        for table in (g["TextLinesRecord"], g["TextLinesChoiceRecord"], r["TextLinesRecord"],
+                      r["HubTextLinesRecord"], r["TextLinesChoiceRecord"], r["CurrentRoom"]["TextLinesRecord"]):
+            assert scene not in table
+        assert g["QuestStatus"][quest] == "Complete" and g["QuestsCompleted"][quest] is True
+        assert g["QuestStatus"]["QuestHelpDora"] == "CashedOut" and g["QuestsCompleted"]["QuestHelpDora"] is True
+        assert g["QuestStatus"]["QuestA"] == "Unlocked" and g["RunHistory"][1]["Keep"] == 99
+        assert g["UnknownFutureField"]["KeepMe"] == "yes"
+        undo = self.stage("quest:" + quest, "setEnum", "Unlocked")
+        assert "linked:quest:" + quest in {r["id"] for r in undo["changes"]}
+        self.apply()
+        g = self.saved()
+        assert g["QuestStatus"][quest] == "Unlocked" and quest not in g["QuestsCompleted"]
+        assert g["QuestsCompleted"]["QuestHelpDora"] is True
+        with self.assertRaises(Refused):
+            self.stage("quest:QuestA", "setEnum", "Complete")
+
+    def test_ambiguous_or_unverified_owners_never_replace_the_valid_basket(self):
+        scene = "HecatePostTrueEnding01"
+        game = state(TextLinesRecord={scene: True}, TextLinesChoiceRecord={scene: "ChoiceA"},
+                     GiftTextLinesOrderRecord={"Hecate": {}})
+        self.install(game)
+        self.stage("resource:MetaCurrency", "set", 500)
+        previous = self.stage("dialogueReset:" + scene, "set", False)
+        original = self.path.read_bytes()
+        evidence = self.base / "native-game/Contents/Resources/Content/Scripts/StoryResetData.lua"
+        verified = evidence.read_bytes()
+        evidence.write_bytes(b"StoryResetData={TextLines={}}")
+        for action in (self.review, self.apply):
+            with self.assertRaises(Refused):
+                action()
+        assert self.path.read_bytes() == original
+        evidence.write_bytes(verified)
+        assert self.review() == previous and previous["actionCount"] == 2
+        for invalid in ({"TextLinesChoiceRecord": [(scene, "ChoiceA"), (scene, "ChoiceB")]},
+                        {"GiftTextLinesOrderRecord": "invalid"}):
+            self.install(game | invalid)
+            original = self.path.read_bytes()
+            surviving = self.stage("resource:MetaCurrency", "set", 500)
+            if "TextLinesChoiceRecord" in invalid:
+                duplicate, = [r for r in self.query("dialogue")["items"] if r["id"] == "dialogueChoice:" + scene]
+                assert duplicate["editable"] is False
+            with self.assertRaises(Refused):
+                self.stage("dialogueReset:" + scene, "set", False)
+            assert self.review() == surviving and self.path.read_bytes() == original
+        self.install(state(QuestStatus={"QuestHelpOdysseus": "Unlocked"}, QuestsCompleted={"QuestHelpOdysseus": 3}))
+        with self.assertRaises(Refused):
+            self.stage("quest:QuestHelpOdysseus", "setEnum", "Complete")
+        assert self.review()["actionCount"] == 0
+        assert self.stage("resource:MetaCurrency", "set", 17)["count"] == 1
+        assert self.cancel()["changes"] == []
+        # A nested choice remains inspectable over JSONL; its existence does not authorize a reset.
+        self.install(state(TextLinesRecord={"ChoiceScene": True}, TextLinesChoiceRecord={"ChoiceScene": {"ChoiceIndex": 2}},
+                           GiftTextLinesOrderRecord={}, QuestStatus={"QuestC": "Unlocked"}))
+        with self.assertRaises(Refused):
+            self.stage("dialogueReset:ChoiceScene", "set", False)
+        assert self.review()["count"] == 0 and self.query("dialogue")["items"]
+        assert self.saved()["TextLinesChoiceRecord"]["ChoiceScene"]["ChoiceIndex"] == 2
+        assert self.saved()["QuestStatus"]["QuestC"] == "Unlocked"
+        game = state(Resources={"MetaCurrency": 5, "GiftPoints": 7})
+        self.install([*game.items(), ("GameplayTime", 999)])
+        original = self.path.read_bytes()
+        survivor = self.stage("resource:MetaCurrency", "set", 50)
+        with self.assertRaises(Refused):
+            self.stage("playerStat:GameplayTime", "set", 300)
+        assert self.path.read_bytes() == original and self.review() == survivor
+        self.install(state(UnknownFutureField=[("KeepMe", "yes"), ("KeepMe", "other physical record")]))
+        self.stage("resource:MetaCurrency", "set", 321)
+        self.apply()
+        g = self.saved()
+        assert g["Resources"]["MetaCurrency"] == 321
+        assert g["UnknownFutureField"].pairs == [("KeepMe", "yes"), ("KeepMe", "other physical record")]
+
+    def test_progression_does_not_replay_event_history(self):
+        gift = [(1, "GiftPoints"), (2, "MedeaPoints"), (3, "GiftPoints"), ("GiftPoints", 2), ("MedeaPoints", 1)]
+        cards = {"ChanneledCast": {"Unlocked": True, "Equipped": True, "Level": 2},
+                 "BonusHealth": {"Level": 1}, "UnknownHiddenCard": {"Unlocked": True, "Level": 17}}
+        game = state(Flags={}, TextLinesRecord={}, QuestStatus={}, NPCInteractions={"NPC_Hecate_01": 2},
+                     SpecialInteractRecord={"NPC_Hecate_01": 1}, GiftRecord={"Hecate": gift},
+                     GiftResourceRecord={"GiftPoints": 5, "MedeaPoints": 1}, MetaUpgradeState=cards,
+                     ObjectivesCompleted={"GiftPrompt": 2}, CompletedObjectiveSets={})
+        self.install(game)
+        rels = {r["id"]: r for r in self.query("relationships", search="Hecate")["items"]}
+        assert all(rels[k]["editable"] for k in ("interaction:NPC_Hecate_01", "specialInteraction:NPC_Hecate_01",
+                                                  "gift:Hecate:GiftPoints", "gift:Hecate:MedeaPoints"))
+        progress = {r["id"]: r for r in self.query("progression")["items"]}
+        assert all(k in progress for k in ("card:ChanneledCast:Unlocked", "card:ChanneledCast:Level",
+                                           "card:BonusHealth:Unlocked", "card:BonusHealth:Level", "objective:GiftPrompt"))
+        assert progress["card:UnknownHiddenCard:Level"]["editable"] and progress["card:UnknownHiddenCard:Level"]["warning"]
+        for identity, value in (("card:ChanneledCast:Level", 4), ("card:BonusHealth:Unlocked", 1),
+                                ("interaction:NPC_Hecate_01", True), ("objective:Unknown", 4)):
+            with self.assertRaises(Refused):
+                self.stage(identity, "set", value)
+        self.stage("interaction:NPC_Hecate_01", "set", 5)
+        self.stage("specialInteraction:NPC_Hecate_01", "set", 4)
+        self.stage("card:ChanneledCast:Unlocked", "set", False)
+        result = self.stage("objective:GiftPrompt", "set", 3)
+        assert (result["actionCount"], result["count"]) == (4, 11)
+        effects = {r["id"] for r in result["changes"] if r["id"].startswith("linked:")}
+        assert effects == {"linked:card:ChanneledCast:Equipped", "linked:card:ChanneledCast:Level"} | {
+            "linked:arcanaCache:" + k for k in ("MetaUpgradeUnlockedCountCache", "MetaUpgradeMaxLevelCountCache",
+                                                "MetaUpgradeCostCache", "MaxMetaUpgradeCostCache", "MetaUpgradeCardLayout")}
+        self.apply()
+        g = self.saved()
+        assert g["NPCInteractions"]["NPC_Hecate_01"] == 5 and g["SpecialInteractRecord"]["NPC_Hecate_01"] == 4
+        assert g["GiftRecord"]["Hecate"].pairs == gift and g["GiftResourceRecord"]["GiftPoints"] == 5
+        card = g["MetaUpgradeState"]["ChanneledCast"]
+        assert "Unlocked" not in card and "Equipped" not in card and card["Level"] == 1
+        assert g["ObjectivesCompleted"]["GiftPrompt"] == 3 and g["MetaUpgradeState"]["UnknownHiddenCard"]["Level"] == 17
+        assert g["UnknownFutureField"]["KeepMe"] == "yes"
+        before = self.path.read_bytes()
+        result = self.stage("card:BonusHealth:Level", "set", 2)
+        assert result["actionCount"] == 1 and "linked:card:BonusHealth:Unlocked" in {r["id"] for r in result["changes"]}
+        assert self.path.read_bytes() == before
+        self.stage("card:BonusHealth:Unlocked", "set", True)
+        self.stage("card:BonusHealth:Level", "set", 2)
+        self.apply()
+        card = self.saved()["MetaUpgradeState"]["BonusHealth"]
+        assert card["Unlocked"] is True and card["Level"] == 2
+        self.install(game | {"MetaUpgradeState": {"ChanneledCast": {"Unlocked": 1, "Level": 2}},
+                             "GiftRecord": {"Hecate": [(1, "GiftPoints"), (2, "MedeaPoints"), ("GiftPoints", 1)]}})
+        assert next(r for r in self.query("relationships", search="Hecate")["items"] if r["id"] == "gift:Hecate:GiftPoints")["editable"]
+        assert next(r for r in self.query("progression")["items"] if r["id"] == "card:ChanneledCast:Level")["editable"]
+        self.stage("card:ChanneledCast:Unlocked", "set", False)
+        self.apply()
+        assert "Unlocked" not in self.saved()["MetaUpgradeState"]["ChanneledCast"]
+        self.install(game | {"GiftRecord": {"Hecate": [(1, "SuperGiftPoints"), ("SuperGiftPoints", 2)]}})
+        giftrow = next(r for r in self.query("relationships", search="Hecate")["items"] if r["id"] == "gift:Hecate:SuperGiftPoints")
+        assert giftrow["value"] == 2 and giftrow["editable"]
+        self.stage(giftrow["id"], "set", 3)
+        self.apply()
+        g = self.saved()
+        assert g["GiftRecord"]["Hecate"].pairs == [(1, "SuperGiftPoints"), ("SuperGiftPoints", 3)]
+        assert g["GiftResourceRecord"]["SuperGiftPoints"] == 3
+
+    def test_equipment_current_ownership_purchase_history_and_default_forms(self):
+        owned = dict.fromkeys(("WeaponDagger", "DaggerBlockAspect", "DaggerBlockAspect2", "ToolShovel"), True)
+        game = state(WeaponsUnlocked=owned, WorldUpgrades=owned, WorldUpgradesAdded=owned,
+                     LastWeaponUpgradeName={"WeaponDagger": "DaggerBlockAspect"},
+                     FamiliarsUnlocked={"HoundFamiliar": True}, EquippedFamiliar="HoundFamiliar")
+        self.install(game, {"MountedEffect": "leave me alone"})
+        rows = {r["id"]: r for r in self.query("weapons", language="zh-CN")["items"]}
+        expected = {"weapon:WeaponDagger": True, "aspect:DaggerBlockAspect": 2, "aspect:DaggerBackstabAspect": 1,
+                    "aspect:StaffClearCastAspect": 0, "aspectSelection:WeaponDagger": "DaggerBlockAspect",
+                    "tool:ToolShovel": 1, "familiar:HoundFamiliar": True, "familiarSelection": "HoundFamiliar"}
+        assert all(rows[k]["value"] == v for k, v in expected.items())
+        assert rows["aspect:DaggerBackstabAspect"]["editable"] and rows["aspect:BaseStaffAspect"]["editable"]
+        assert "DaggerBackstabAspect" in rows["aspectSelection:WeaponDagger"]["choices"]
+        assert rows["aspectSelection:WeaponDagger"]["choiceNames"][""] == "默认形态"
+        assert "weapon:WeaponUnknown" not in rows and all(r["domain"] == "weapons" for r in rows.values())
+        for identity, op, value in (("aspect:DaggerBlockAspect", "set", 6), ("aspect:DaggerBlockAspect", "set", 2.5),
+                                    ("tool:ToolShovel", "set", 3), ("familiar:HoundFamiliar", "set", 1),
+                                    ("familiarSelection", "setEnum", "UnknownFamiliar"),
+                                    ("aspectSelection:WeaponDagger", "setEnum", "WrongAspect"),
+                                    ("weapon:WeaponUnknown", "set", True)):
+            with self.assertRaises(Refused):
+                self.stage(identity, op, value)
+        self.stage("aspect:DaggerBlockAspect", "set", 4)
+        self.stage("tool:ToolShovel", "set", 2)
+        self.stage("familiar:CatFamiliar", "set", True)
+        assert self.stage("familiarSelection", "setEnum", "CatFamiliar")["count"] == 4
+        self.apply()
+        g = self.saved()
+        for owner in ("WeaponsUnlocked", "WorldUpgrades", "WorldUpgradesAdded"):
+            assert all(g[owner][k] is True for k in ("DaggerBlockAspect3", "DaggerBlockAspect4", "ToolShovel2"))
+            assert "DaggerBlockAspect5" not in g[owner]
+        assert g["LastWeaponUpgradeName"]["WeaponDagger"] == "DaggerBlockAspect" and g["FamiliarsUnlocked"]["CatFamiliar"] is True
+        assert g["EquippedFamiliar"] == "CatFamiliar" and g["UnknownFutureField"]["KeepMe"] == "yes"
+        self.stage("aspect:DaggerBlockAspect", "set", 0)
+        result = self.stage("familiar:CatFamiliar", "set", False)
+        assert {"linked:aspectSelection:WeaponDagger", "linked:familiarSelection"} <= {r["id"] for r in result["changes"]}
+        self.apply()
+        g = self.saved()
+        assert "WeaponDagger" not in g["LastWeaponUpgradeName"] and "EquippedFamiliar" not in g and "CatFamiliar" not in g["FamiliarsUnlocked"]
+        for key in ("DaggerBlockAspect", "DaggerBlockAspect2", "DaggerBlockAspect3", "DaggerBlockAspect4"):
+            assert key not in g["WeaponsUnlocked"] and key not in g["WorldUpgrades"] and g["WorldUpgradesAdded"][key] is True
+        previous = self.path.read_bytes()
+        result = self.stage("aspectSelection:WeaponDagger", "setEnum", "DaggerBlockAspect")
+        assert result["actionCount"] == 1 and "linked:aspect:DaggerBlockAspect" in {r["id"] for r in result["changes"]}
+        assert self.path.read_bytes() == previous
+        self.cancel()
+        self.stage("aspect:DaggerBlockAspect", "set", 3)
+        self.stage("aspectSelection:WeaponDagger", "setEnum", "DaggerBlockAspect")
+        self.apply()
+        root = read_save(self.path).roots[0]
+        assert root["GameState"]["WeaponsUnlocked"]["DaggerBlockAspect3"] is True
+        assert root["GameState"]["LastWeaponUpgradeName"]["WeaponDagger"] == "DaggerBlockAspect"
+        assert root["CurrentRun"]["MountedEffect"] == "leave me alone"
+        survivor = self.stage("weapon:WeaponDagger", "set", False)
+        previous = self.path.read_bytes()
+        with self.assertRaises(Refused):
+            self.stage("aspect:DaggerBlockAspect", "set", 4)
+        assert self.review() == survivor and self.path.read_bytes() == previous
+        self.install(state(WeaponsUnlocked={"WeaponStaffSwing": True}, WorldUpgrades={}, WorldUpgradesAdded={}, LastWeaponUpgradeName={}))
+        rows = {r["id"]: r for r in self.query("weapons")["items"]}
+        assert rows["weapon:WeaponStaffSwing"]["value"] is True and rows["weapon:WeaponStaffSwing"]["editable"]
+        assert rows["aspect:BaseStaffAspect"]["value"] == 1 and rows["aspect:StaffClearCastAspect"]["value"] == 0
+        self.stage("aspect:StaffClearCastAspect", "set", 2)
+        self.apply()
+        g = self.saved()
+        assert g["WeaponsUnlocked"]["WeaponStaffSwing"] is True
+        assert g["WorldUpgrades"]["StaffClearCastAspect2"] is True and g["WeaponsUnlocked"]["StaffClearCastAspect2"] is True
+        assert "WeaponStaffSwing" not in g["WorldUpgrades"]
+        self.install(state(WeaponsUnlocked={"WeaponDagger": True, "DaggerBackstabAspect": True}, WorldUpgrades={"WeaponDagger": True},
+                           WorldUpgradesAdded={"WeaponDagger": True}, LastWeaponUpgradeName={}))
+        row = next(r for r in self.query("weapons")["items"] if r["id"] == "aspect:DaggerBackstabAspect")
+        assert row["value"] == 1 and "WeaponDagger" in row["name"]
+        self.stage("weapon:WeaponDagger", "set", False)
+        self.apply()
+        g = self.saved()
+        assert "WeaponDagger" not in g["WeaponsUnlocked"] and "DaggerBackstabAspect" not in g["WeaponsUnlocked"]
+        assert "WeaponDagger" not in g["WorldUpgrades"] and g["UnknownFutureField"]["KeepMe"] == "yes"
+
+    def test_native_counter_identities_and_separate_objective_namespaces(self):
+        self.install(state(QuestStatus={}, NPCInteractions={"NPC_Hecate_01": 3, "FutureUnit": 5},
+                           SpecialInteractRecord={"NPC_Hecate_01": 1, "FutureUnit": 2},
+                           ObjectivesCompleted={"WeaponCast": 2, "UnknownObjective": 4},
+                           CompletedObjectiveSets={"FCastTutorial": True, "WeaponCast": True}))
+        assert self.query("overview")["total"] >= 1
+        rel = {r["id"]: r for r in self.query("relationships")["items"]}
+        assert rel["interaction:NPC_Hecate_01"]["value"] == 3
+        assert rel["interaction:NPC_Nemesis_01"]["value"] == 0 and rel["interaction:NPC_Nemesis_01"]["editable"]
+        assert rel["interaction:FutureUnit"]["editable"] and rel["specialInteraction:FutureUnit"]["editable"]
+        rows = {r["id"]: r for r in self.query("progression")["items"]}
+        assert rows["objective:WeaponCast"]["value"] == 2 and rows["objective:WeaponCast"]["editable"]
+        assert rows["objective:UnknownObjective"]["editable"] and rows["objective:UnknownObjective"]["warning"]
+        self.stage("interaction:NPC_Nemesis_01", "set", 1)
+        self.stage("objective:WeaponCast", "set", 3)
+        self.apply()
+        g = self.saved()
+        assert g["NPCInteractions"]["NPC_Nemesis_01"] == 1 and g["NPCInteractions"]["FutureUnit"] == 5
+        assert g["SpecialInteractRecord"]["FutureUnit"] == 2 and g["ObjectivesCompleted"]["UnknownObjective"] == 4
+        assert g["ObjectivesCompleted"]["WeaponCast"] == 3
+        assert g["CompletedObjectiveSets"].pairs == [("FCastTutorial", True), ("WeaponCast", True)]
+
+
 def exercise(worker):
     Workspace.worker = worker
     result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(Workspace))
