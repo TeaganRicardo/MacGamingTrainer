@@ -2,6 +2,14 @@
 
 MGT_PLATFORM = "macos"
 
+# Needs a logged-in GUI (Aqua) session; passes on hosted runners. On the
+# self-hosted Mac's LaunchDaemon (user _mgtci, no GUI session) the native Save
+# Editor journey failed ("second apply completed") while NSXPCSharedListener
+# reported the 'ClientCallsAuxiliary' and 'HostCallsAuxiliary' connections
+# interrupted (Mac worker run 50218333089). The Mac worker leaves units that
+# run it to their hosted twins (Tools/test_platform.py windows_for_test).
+MGT_MACOS_WINDOWS = 'gui-session'
+
 import json
 import os
 from pathlib import Path

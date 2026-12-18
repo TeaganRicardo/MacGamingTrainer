@@ -15,7 +15,8 @@ gives the lock up itself after ``MGT_MAC_LOCK_MAX_HOLD_SECONDS``: it stops its
 test, reports why, and exits, so waiters never kill another job's processes.
 
 A test that declares the top-level literal ``MGT_MACOS_WINDOWS = 'none'``
-(see ``Tools/test_platform.py``) runs without the lock.
+(see ``Tools/test_platform.py``) runs without the lock; an undeclared test and
+one that declares ``'gui-session'`` take it.
 
 The lock is a no-op on GitHub-hosted runners (one job per VM) and on
 developer machines. It is active when ``MGT_MAC_LOCK_DIR`` is set, or on a
