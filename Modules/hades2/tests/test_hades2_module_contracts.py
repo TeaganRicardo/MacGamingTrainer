@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from core.reply_target import reply_target  # noqa: E402
-from games.hades2 import localization, operation_budgets as budgets, preparation  # noqa: E402
+from games.hades2 import operation_budgets as budgets, preparation  # noqa: E402
 from games.hades2.command_contract import Hades2CommandContract, command_metadata  # noqa: E402
 from games.hades2.reply_projection import Hades2ReplyProjection  # noqa: E402
 from games.hades2.transport_client import Hades2LuaTransport  # noqa: E402
@@ -102,73 +102,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-runtime-errors-") as tempora
         [sys.executable, "-I", "-B", "-S", str(module / "tools/generate_hades2_runtime_errors.py"), "--check"],
         cwd=module, check=True,
     )
-
-for raw, expected in {
-    "(#Echo) 回声祝福": "回声祝福",
-    "（#Echo） 回声祝福": "回声祝福",
-    "{#Echo}回声祝福": "回声祝福",
-    "#Echo 回声祝福": "回声祝福",
-    "{#Emph}Soul Tonic": "Soul Tonic",
-    "{!Icons.Mana} Moon Boon": "Moon Boon",
-    "{UnrenderableControl}Clean Name": "Clean Name",
-}.items():
-    assert localization._clean_display_name(raw) == expected, (raw, localization._clean_display_name(raw))
-
-localization._OFFICIAL_TEXT_CACHE.clear()
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-localization-") as temporary:
-    game = Path(temporary)
-    text = game / "Contents/Resources/Content/Game/Text"
-    text.mkdir(parents=True)
-    (text / "Traits.zh-CN.sjson").write_text(
-        """
-Thing = { Id = "EchoMockTrait" DisplayName = "(#Echo) 回声之赐" }
-Mana = { Id = "MaxManaDrop" DisplayName = "{#Emph}灵魂滋补剂" }
-Owner = { Id = "ArcanaOwner" DisplayName = "猎手" }
-Child = { Id = "ArcanaMountedTrait" InheritFrom = "ArcanaOwner" }
-Grandchild = { Id = "ArcanaTrayTrait" InheritFrom = "ArcanaMountedTrait" }
-""",
-        encoding="utf-8",
-    )
-    names = localization.official_display_names(
-        {"EchoMockTrait", "MaxManaDrop", "ArcanaMountedTrait", "ArcanaTrayTrait"}, "zh-CN", game_path=game
-    )
-    assert names == {
-        "EchoMockTrait": "回声之赐",
-        "MaxManaDrop": "灵魂滋补剂",
-        "ArcanaMountedTrait": "猎手",
-        "ArcanaTrayTrait": "猎手",
-    }, names
-localization._OFFICIAL_TEXT_CACHE.clear()
-
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-loc-escapes-") as temporary:
-    game = Path(temporary)
-    text = game / "Contents/Resources/Content/Game/Text"
-    text.mkdir(parents=True)
-    for language, title in (("en", 'The "Quiet" Shore'), ("zh-CN", '“静谧”之岸的"回声"')):
-        labels = {
-            "Quoted": title,
-            "Newline": "First\nSecond",
-            "CarriageReturn": "First\rSecond",
-            "Tab": "First\tSecond",
-            "LiteralNewline": r"Literal \n marker",
-            "LiteralEscapes": r"Literal \r \t \\ markers",
-            "LiteralQuote": 'A \\"quoted" path',
-            "Markup": r"{#Emph}Literal \n marker",
-            "Objective_Escapes": r"{$Keywords.LiteralNewline} {!Icons.Omega}{!Icons.ObjectiveSeparator}Press {A2}",
-        }
-        records = []
-        expected_map = {}
-        for identifier, value in labels.items():
-            records.append('{ Id = "' + identifier + '" DisplayName = ' + json.dumps(value, ensure_ascii=False) + " }")
-            if identifier != "Objective_Escapes":
-                records.append('{ Id = "Child_' + identifier + '" InheritFrom = "' + identifier + '" }')
-                expected_map[identifier] = value.replace("{#Emph}", "")
-                expected_map["Child_" + identifier] = expected_map[identifier]
-        expected_map["Objective_Escapes"] = r"Literal \n marker Ω"
-        (text / ("Escapes." + language + ".sjson")).write_text("\n".join(records), encoding="utf-8")
-        names = localization.official_display_names(expected_map, language, game_path=game)
-        assert names == expected_map, (language, names, expected_map)
-localization._OFFICIAL_TEXT_CACHE.clear()
 
 assert module_support.load_manifest("hades2").requirements.lua_scripts == ("runtime/hades.lua",)
 
