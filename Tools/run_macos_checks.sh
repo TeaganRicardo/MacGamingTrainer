@@ -33,6 +33,20 @@ esac
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
+# Foundation reads Apple preferences separately from the POSIX locale. Only
+# seed the disposable CI lane home, never the developer's login defaults.
+if [ "${RUNNER_OS:-}" = macOS ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+  export CFFIXED_USER_HOME="$HOME" MGT_CI_LANE_TMP="$LANE_TMP"
+  python3 - "$HOME" <<'PY' || exit 2
+import plistlib
+import sys
+from pathlib import Path
+
+prefs = Path(sys.argv[1]) / "Library/Preferences/.GlobalPreferences.plist"
+prefs.parent.mkdir(parents=True, exist_ok=True)
+prefs.write_bytes(plistlib.dumps({"AppleLanguages": ["en"], "AppleLocale": "en_US"}))
+PY
+fi
 
 # Scope the complete lane first, then shard what was selected, so the report
 # compares against the active scope and parts balance the selected set.

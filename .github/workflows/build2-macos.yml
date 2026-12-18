@@ -200,6 +200,9 @@ jobs:
         job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: macos-26
     steps:
